@@ -38,6 +38,24 @@ pub struct Now {
     pub item: ItemId,
     pub title: String,
     pub state: State,
+    /// The address of the stream the output was handed, if it was handed one. An output that is a browser
+    /// plays this address itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stream: Option<String>,
+}
+
+/// `playback.stop`: stop what Jukelet plays on an output. Succeeds also when the output is silent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct Stop {
+    #[schemars(with = "String")]
+    pub output: ConfigKey,
+}
+
+impl Operation for Stop {
+    const NAME: &'static str = "playback.stop";
+    const KIND: Kind = Kind::Command;
+    type Output = ();
 }
 
 /// The state of what is playing.
