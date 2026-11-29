@@ -146,6 +146,7 @@ fn lives(outputs: &[Output]) -> Option<[Live; 4]> {
         Output::Effect(Effect::ShowTiles {
             surface: DECK,
             tiles,
+            ..
         }) => Some([tiles[0].live, tiles[1].live, tiles[2].live, tiles[3].live]),
         _ => None,
     })
@@ -408,7 +409,7 @@ fn every_surface_shows_what_is_playing() {
     let shown_on: Vec<SurfaceId> = playing
         .iter()
         .filter_map(|output| match output {
-            Output::Effect(Effect::ShowTiles { surface, tiles }) => {
+            Output::Effect(Effect::ShowTiles { surface, tiles, .. }) => {
                 assert_eq!(tiles[1].live, Live::Playing);
                 Some(*surface)
             }
