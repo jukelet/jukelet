@@ -2,7 +2,7 @@
 # by ADR 0019. `spikes/` holds throwaway checks with their own workspaces and is not part of this one.
 [workspace]
 resolver = "3"
-members = ["crates/*", "firmware"]
+members = ["crates/*", "firmware", "tools/*"]
 exclude = ["spikes"]
 
 [workspace.package]
@@ -21,6 +21,9 @@ jukelet-domain = { path = "crates/jukelet-domain", version = "0.0.0" }
 jukelet-host = { path = "crates/jukelet-host", version = "0.0.0" }
 jukelet-plugin-api = { path = "crates/jukelet-plugin-api", version = "0.0.0" }
 jukelet-render = { path = "crates/jukelet-render", version = "0.0.0" }
+
+# External dependencies; each must pass `cargo deny check` (ADR 0026).
+serde_json = "1"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
