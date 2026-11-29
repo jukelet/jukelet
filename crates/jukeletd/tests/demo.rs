@@ -11,6 +11,9 @@ use std::time::{Duration, Instant};
 struct Demo {
     program: Child,
     address: String,
+    /// What the program prints after its first line. Kept open until a test closes it, because a program
+    /// whose reader went away is a case of its own.
+    output: Option<BufReader<std::process::ChildStdout>>,
 }
 
 impl Drop for Demo {
@@ -31,15 +34,18 @@ fn start(folder: &Path) -> Demo {
         .expect("the program starts");
     // The first line says where the demo is.
     let mut line = String::new();
-    BufReader::new(program.stdout.take().unwrap())
-        .read_line(&mut line)
-        .unwrap();
+    let mut output = BufReader::new(program.stdout.take().unwrap());
+    output.read_line(&mut line).unwrap();
     let address = line
         .trim()
         .strip_prefix("Jukelet demo is running at http://")
         .unwrap_or_else(|| panic!("unexpected first line: {line:?}"))
         .to_owned();
-    Demo { program, address }
+    Demo {
+        program,
+        address,
+        output: Some(output),
+    }
 }
 
 /// One HTTP request; returns the status and the body.
@@ -196,4 +202,25 @@ fn a_port_that_is_taken_is_reported_and_the_program_ends() {
         said.contains(&format!("cannot listen on 127.0.0.1:{port}")),
         "{said}"
     );
+}
+
+#[test]
+fn the_demo_keeps_running_when_nobody_reads_what_it_prints() {
+    // As `jukeletd demo | head -1` does: the reader takes the first line and goes away.
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("demo-unread");
+    let mut demo = start(&folder);
+    demo.output = None;
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(
+        demo.program.try_wait().unwrap(),
+        None,
+        "the program is still running"
+    );
+    let (status, _) = request(
+        &demo.address,
+        "GET",
+        "/api/v1/queries/surface.screen?surface=deck",
+        "",
+    );
+    assert_eq!(status, 200, "and its node still answers");
 }
