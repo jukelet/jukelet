@@ -4,7 +4,8 @@ mod common;
 
 use common::*;
 use jukelet_api::error::ErrorKind;
-use jukelet_api::playback::{Now, NowPlaying, Playing, State};
+use jukelet_api::node::Described;
+use jukelet_api::playback::{Now, NowPlaying, Playing, State, Stop};
 use jukelet_api::stream::Event;
 use jukelet_api::surface::{Gesture, Live, Press, Screen, Shown};
 use jukelet_domain::id::ConfigKey;
@@ -38,10 +39,13 @@ fn playing(home: &Household) -> Playing {
 }
 
 fn now(external: &str, title: &str, state: State) -> Option<Now> {
+    // The radio station's own address: a browser tab fetches it as it is.
+    let stream = Some("https://stream.example/trojka.aac".to_owned());
     Some(Now {
         item: item(external),
         title: title.into(),
         state,
+        stream,
     })
 }
 
@@ -133,17 +137,18 @@ fn a_press_through_the_api_is_a_press_on_the_device() {
     );
     assert_eq!(playing(&home).now, now("trojka", "Trójka", State::Starting));
 
-    // The stream is told both: the screen and the playback, each with its new state in full.
+    // The stream is told both, once each and with the new state in full: the screen, and the playback with
+    // the address the output was handed.
     let changes = home.node.take_changes();
     assert_eq!(
         changes,
         [
-            Event::PlaybackChanged {
-                playing: playing(&home)
-            },
             Event::SurfaceChanged {
                 surface: key("deck"),
-                screen: shown
+                screen: shown,
+            },
+            Event::PlaybackChanged {
+                playing: playing(&home),
             },
         ]
     );
@@ -164,7 +169,9 @@ fn a_press_through_the_api_is_a_press_on_the_device() {
     assert_eq!(playing(&home).now, None);
     let changes = home.node.take_changes();
     assert!(
-        matches!(&changes[0], Event::PlaybackChanged { playing } if playing.now.is_none()),
+        changes.iter().any(
+            |change| matches!(change, Event::PlaybackChanged { playing } if playing.now.is_none())
+        ),
         "the end of playback is a change: {changes:?}"
     );
 }
@@ -252,4 +259,62 @@ fn paging_shows_in_the_screen() {
     let second = screen(&home);
     assert_eq!((second.page, second.pages), (1, 2));
     assert_eq!(second.keys[0].label, "Extra 5");
+}
+
+#[test]
+fn a_client_can_stop_what_plays() {
+    let mut home = household(HOUSEHOLD);
+    let stop = Stop {
+        output: key("browser/tab"),
+    };
+
+    // Stopping a silent output succeeds and changes nothing.
+    home.node.take_changes();
+    assert_eq!(home.node.stop(&stop), Ok(()));
+    assert_eq!(home.node.take_changes(), []);
+
+    home.node.press(&press(1)).unwrap();
+    home.tick();
+    home.tick();
+    assert_eq!(playing(&home).now, now("trojka", "Trójka", State::Playing));
+    home.node.take_changes();
+
+    // The output is told to stop and says that it did; that report is what clears the tile.
+    assert_eq!(home.node.stop(&stop), Ok(()));
+    assert_eq!(playing(&home).now, None);
+    assert_eq!(screen(&home).keys[1].live, Live::Idle);
+    assert_eq!(
+        home.node.take_changes().len(),
+        2,
+        "the screen and the playback, once each"
+    );
+
+    let error = home
+        .node
+        .stop(&Stop {
+            output: key("browser/kitchen"),
+        })
+        .unwrap_err();
+    assert_eq!(
+        (error.kind, error.reason.as_deref()),
+        (ErrorKind::Unavailable, Some("no-such-output"))
+    );
+}
+
+#[test]
+fn a_client_learns_what_the_node_has() {
+    let home = household(HOUSEHOLD);
+    assert_eq!(
+        home.node.overview(),
+        Described {
+            surfaces: vec![key("deck")],
+            outputs: vec![key("browser/tab")],
+            default_output: key("browser/tab"),
+        }
+    );
+
+    // The default output is named also when its device is not there.
+    let other = household(&HOUSEHOLD.replacen("output: browser/tab", "output: browser/kitchen", 1));
+    assert_eq!(other.node.overview().default_output, key("browser/kitchen"));
+    assert_eq!(other.node.overview().outputs, [key("browser/tab")]);
 }

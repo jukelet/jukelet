@@ -156,6 +156,12 @@ pub struct Node {
     screens: BTreeMap<SurfaceId, Shown>,
     /// What each attached output plays of Jukelet's, as the API describes it.
     playing: BTreeMap<ConfigKey, Option<Now>>,
+    /// What the clients of the stream were last told about each output's playback.
+    published: BTreeMap<ConfigKey, Option<Now>>,
+    /// The address of the stream each output was last handed, for outputs that are played by a client.
+    streams: BTreeMap<ConfigKey, String>,
+    /// The output that presses play on.
+    default_output: ConfigKey,
     /// What changed for clients of the API since they last asked.
     changes: Vec<stream::Event>,
     events: Vec<Event>,
@@ -279,7 +285,7 @@ impl Node {
         let core = Core::new(Setup {
             home,
             items,
-            default_output,
+            default_output: default_output.clone(),
             transformers,
         });
         let mut node = Self {
@@ -297,6 +303,9 @@ impl Node {
             titles,
             screens: BTreeMap::new(),
             playing: BTreeMap::new(),
+            published: BTreeMap::new(),
+            streams: BTreeMap::new(),
+            default_output: default_output.clone(),
             changes: Vec::new(),
             events: Vec::new(),
             log,
@@ -390,8 +399,10 @@ impl Node {
                 CoreOutput::Effect(Effect::Play {
                     output, play, plan, ..
                 }) => self.play(&output, play, &plan),
+                CoreOutput::Effect(Effect::Stop { output }) => self.stop_output(&output),
             }
         }
+        self.publish();
     }
 
     /// Asks an output plugin for its devices and tells the core which came and which went.
@@ -578,6 +589,10 @@ impl Node {
                 Err(format!("this node has no {transformer:?} for this item"))
             }
         };
+        let stream = match &form {
+            Ok(PlayableForm::HttpStream(stream)) => Some(stream.url.clone()),
+            _ => None,
+        };
         let result = match (found, form) {
             (None, _) => Err(format!("the output '{output}' is gone")),
             (Some(_), Err(reason)) => Err(reason),
@@ -585,6 +600,9 @@ impl Node {
                 .play(device, PlayRequest { play: play.0, form })
                 .map_err(|error| format!("the output '{output}' refused to play: {error:?}")),
         };
+        if result.is_ok() {
+            self.handed(output, stream);
+        }
         if let Err(reason) = result {
             self.log.push(reason);
             self.step(Input::TransportChanged {
@@ -592,6 +610,20 @@ impl Node {
                 play,
                 state: Transport::Stopped,
             });
+        }
+    }
+
+    /// Tells the output to stop. The output reports that it stopped; nothing is assumed here.
+    fn stop_output(&mut self, output: &ConfigKey) {
+        let found = self.outputs.iter_mut().find_map(|instance| {
+            let device = instance.devices.iter().find(|(_, key)| *key == output);
+            device.map(|(device, _)| (device.clone(), &mut instance.plugin))
+        });
+        if let Some((device, plugin)) = found
+            && let Err(error) = plugin.stop(device)
+        {
+            self.log
+                .push(format!("the output '{output}' refused to stop: {error:?}"));
         }
     }
 }
