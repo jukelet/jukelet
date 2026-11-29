@@ -6,7 +6,7 @@ use crate::plugins::Linked;
 use crate::sound::{notes, wav};
 use jukelet_host::config::parse;
 use jukelet_host::node::Node;
-use jukelet_host::server::Server;
+use jukelet_host::server::{Pages, Server};
 use std::io::Write;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
@@ -70,16 +70,25 @@ screens:
       scale: { order: 40, item: { source: files, path: "Practice/Scale.wav" }, icon: { emoji: "🎹" } }
 "#;
 
+/// The pages compiled into this program, if it was built with them (see `build.rs`).
+static EMBEDDED: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/pages.rs"));
+
 /// The folder of the WebUI in the clone this program was built from.
 fn webui() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../webui")
 }
 
-/// The built pages of the WebUI, if they have been built. The demo is run from a clone of the repository, so
-/// it looks where the build writes them; a program that is installed will carry its pages inside itself.
-fn pages() -> Option<PathBuf> {
+/// Where the demo's pages come from: from inside the program if it was built with them, otherwise from where
+/// the WebUI's build writes them in the clone, if they have been built.
+fn pages() -> Pages {
     let built = webui().join("dist");
-    built.join("index.html").is_file().then_some(built)
+    if cfg!(embedded_pages) {
+        Pages::Embedded(EMBEDDED)
+    } else if built.join("index.html").is_file() {
+        Pages::Folder(built)
+    } else {
+        Pages::None
+    }
 }
 
 /// Starts the demo and serves it until the program is stopped.
@@ -90,8 +99,10 @@ pub fn run(port: u16, folder: Option<PathBuf>) -> Result<(), Vec<String>> {
     let address = server.address();
     let media = folder.join("media");
     let page = match pages {
-        Some(_) => "Open it in a browser on this machine and press a tile.".to_owned(),
-        None => format!(
+        Pages::Embedded(_) | Pages::Folder(_) => {
+            "Open it in a browser on this machine and press a tile.".to_owned()
+        }
+        Pages::None => format!(
             "Its page is not built. Run `npm ci && npm run build` in {} and start the demo again.",
             webui().display()
         ),
@@ -122,7 +133,7 @@ pub fn run(port: u16, folder: Option<PathBuf>) -> Result<(), Vec<String>> {
 }
 
 /// Writes the tunes, reads the configuration and starts a server with the node on this machine.
-pub fn start(port: u16, folder: &Path, pages: Option<PathBuf>) -> Result<Server, Vec<String>> {
+pub fn start(port: u16, folder: &Path, pages: Pages) -> Result<Server, Vec<String>> {
     let media = folder.join("media");
     for (name, beat, tune) in TUNES {
         let file = media.join(name);

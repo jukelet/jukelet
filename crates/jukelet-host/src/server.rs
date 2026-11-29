@@ -59,6 +59,19 @@ const PATIENCE: Duration = Duration::from_secs(5);
 /// its simulated devices take a step here.
 pub type Tick = Box<dyn FnMut()>;
 
+/// Where the pages of the WebUI come from.
+#[derive(Debug, Clone)]
+pub enum Pages {
+    /// There are none: `/` is a page that says how to build them.
+    None,
+    /// The folder the WebUI's build writes, read on every request, so that a new build shows at once.
+    Folder(PathBuf),
+    /// Files compiled into the program, by their path below the build's folder: `index.html`,
+    /// `assets/index-B9HDbf03.js`. An installed program carries its pages this way and needs no files beside
+    /// it (ADR 0002, NF-OFF-7).
+    Embedded(&'static [(&'static str, &'static [u8])]),
+}
+
 /// A request to the node, with the place for its answer.
 enum Ask {
     Press(Press, oneshot::Sender<Result<(), Error>>),
@@ -99,14 +112,13 @@ impl Server {
         address: SocketAddr,
         start: impl FnOnce(&str) -> Result<(Node, Tick), Vec<String>> + Send + 'static,
     ) -> Result<Self, Vec<String>> {
-        Self::start_with_pages(address, None, start)
+        Self::start_with_pages(address, Pages::None, start)
     }
 
-    /// As [`start`](Self::start), and serves the WebUI from `pages`, the folder its build writes. Without a
-    /// folder the server answers `/` with a page that says how to build it.
+    /// As [`start`](Self::start), and serves the WebUI from `pages`.
     pub fn start_with_pages(
         address: SocketAddr,
-        pages: Option<PathBuf>,
+        pages: Pages,
         start: impl FnOnce(&str) -> Result<(Node, Tick), Vec<String>> + Send + 'static,
     ) -> Result<Self, Vec<String>> {
         if !address.ip().is_loopback() {
@@ -255,7 +267,7 @@ fn json(value: impl Serialize) -> serde_json::Value {
     serde_json::to_value(value).expect("the types of the API are plain data")
 }
 
-fn router(api: Api, address: SocketAddr, pages: Option<PathBuf>) -> Router {
+fn router(api: Api, address: SocketAddr, pages: Pages) -> Router {
     let base = format!("/api/v{VERSION}");
     Router::new()
         .route(&format!("{base}/commands/{{name}}"), post(command))
@@ -390,7 +402,7 @@ const NO_PAGES: &str = "<!doctype html>
 ";
 
 /// Serves a file of the WebUI. Only files below the folder are served, and none whose name starts with a dot.
-async fn page(pages: Option<PathBuf>, uri: Uri, headers: HeaderMap) -> Response {
+async fn page(pages: Pages, uri: Uri, headers: HeaderMap) -> Response {
     let nothing = || {
         let error = Error {
             kind: ErrorKind::Validation,
@@ -400,7 +412,7 @@ async fn page(pages: Option<PathBuf>, uri: Uri, headers: HeaderMap) -> Response 
         (StatusCode::NOT_FOUND, Json(error)).into_response()
     };
     let path = uri.path().strip_prefix('/').unwrap_or(uri.path());
-    let Some(pages) = pages else {
+    if matches!(pages, Pages::None) {
         return match path {
             "" | "index.html" => {
                 // This page is one file with its style inside; it loads and does nothing else.
@@ -414,7 +426,7 @@ async fn page(pages: Option<PathBuf>, uri: Uri, headers: HeaderMap) -> Response 
             }
             _ => nothing(),
         };
-    };
+    }
     let path = if path.is_empty() { "index.html" } else { path };
     // The address is used as it was sent: a part that is `..`, empty, hidden or encoded names no file here.
     let plain = path.split('/').all(|part| {
@@ -427,7 +439,15 @@ async fn page(pages: Option<PathBuf>, uri: Uri, headers: HeaderMap) -> Response 
     if !plain {
         return nothing();
     }
-    let Ok(file) = tokio::fs::read(pages.join(path)).await else {
+    let file = match &pages {
+        Pages::Folder(folder) => tokio::fs::read(folder.join(path)).await.ok(),
+        Pages::Embedded(files) => files
+            .iter()
+            .find(|(name, _)| *name == path)
+            .map(|(_, bytes)| bytes.to_vec()),
+        Pages::None => None,
+    };
+    let Some(file) = file else {
         return nothing();
     };
     let extension = path.rsplit_once('.').map_or("", |(_, extension)| extension);
