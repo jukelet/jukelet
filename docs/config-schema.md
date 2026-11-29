@@ -12,6 +12,9 @@
   entities of the same type and key in several documents of one layer are an error.
 - All top-level sections are maps from a **configuration key** to an entity. Keys are lower-case slugs, immutable,
   unique per section; pack entities are addressed as `<pack>/<key>`.
+- An **item identifier** is `itm_` and 26 characters: the first 128 bits of SHA-256 over the source kind, a
+  zero byte and the external identifier, as lower-case digits of Crockford's base 32 (ADR 0020). Only this
+  spelling is valid; `jukelet-domain` holds the derivation and its test values.
 - Editors get completion and validation by pointing at the published schema:
 
 ```yaml
