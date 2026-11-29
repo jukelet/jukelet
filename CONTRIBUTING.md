@@ -32,6 +32,9 @@ cargo check --target riscv32imafc-unknown-none-elf \
   -p jukelet-domain -p jukelet-core -p jukelet-render -p jukelet-api -p jukelet-plugin-api -p jukelet-firmware
 ```
 
+`cargo demo` starts a node with simulated devices and generated sound on this machine and prints the address of
+its API; it is the quickest way to see a change at work.
+
 `cargo deny` needs [cargo-deny](https://github.com/EmbarkStudios/cargo-deny). CI also builds the portable crates
 for `xtensa-esp32s3-none-elf`, which needs Espressif's compiler (installed with
 [espup](https://github.com/esp-rs/espup)); running that check locally is optional.

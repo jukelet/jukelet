@@ -687,8 +687,11 @@ dependencies = [
 name = "jukeletd"
 version = "0.0.0"
 dependencies = [
- "jukelet-api",
+ "jukelet-domain",
  "jukelet-host",
+ "jukelet-plugin-api",
+ "jukelet-plugin-local-files",
+ "jukelet-plugin-simulators",
 ]
 
 [[package]]

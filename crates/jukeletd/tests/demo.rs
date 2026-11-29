@@ -1,0 +1,199 @@
+//! Demo mode as a contributor meets it (S-11): the built program, started with one command, answering over
+//! HTTP on this machine, with no account, no device and no network.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+/// The running program; it is stopped when the test ends, also when the test fails.
+struct Demo {
+    program: Child,
+    address: String,
+}
+
+impl Drop for Demo {
+    fn drop(&mut self) {
+        let _ = self.program.kill();
+        let _ = self.program.wait();
+    }
+}
+
+/// Starts `jukeletd demo` on a free port with its files in a folder of this test.
+fn start(folder: &Path) -> Demo {
+    let _ = std::fs::remove_dir_all(folder);
+    let mut program = Command::new(env!("CARGO_BIN_EXE_jukeletd"))
+        .args(["demo", "--port", "0", "--dir"])
+        .arg(folder)
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("the program starts");
+    // The first line says where the demo is.
+    let mut line = String::new();
+    BufReader::new(program.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    let address = line
+        .trim()
+        .strip_prefix("Jukelet demo is running at http://")
+        .unwrap_or_else(|| panic!("unexpected first line: {line:?}"))
+        .to_owned();
+    Demo { program, address }
+}
+
+/// One HTTP request; returns the status and the body.
+fn request(address: &str, method: &str, path: &str, body: &str) -> (u16, String) {
+    let mut stream = TcpStream::connect(address).expect("the demo accepts connections");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let head = format!(
+        "{method} {path} HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
+        body.len()
+    );
+    stream
+        .write_all(format!("{head}{body}").as_bytes())
+        .unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).unwrap();
+    let status = answer
+        .split(' ')
+        .nth(1)
+        .and_then(|status| status.parse().ok())
+        .expect("a status");
+    let body = answer
+        .split_once("\r\n\r\n")
+        .map(|(_, body)| body.to_owned())
+        .unwrap_or_default();
+    (status, body)
+}
+
+#[test]
+fn one_command_starts_a_node_that_shows_tiles_and_plays() {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("demo");
+    let demo = start(&folder);
+
+    // The tunes were written, and they are sound files.
+    for tune in [
+        "Lullabies/Twinkle, Twinkle.wav",
+        "Lullabies/Brother John.wav",
+        "Classics/Ode to Joy.wav",
+        "Practice/Scale.wav",
+    ] {
+        let file = std::fs::read(folder.join("media").join(tune))
+            .unwrap_or_else(|error| panic!("{tune}: {error}"));
+        assert_eq!(
+            (&file[..4], &file[8..12]),
+            (&b"RIFF"[..], &b"WAVE"[..]),
+            "{tune}"
+        );
+        assert!(
+            file.len() > 100_000,
+            "{tune} is {} bytes: a few seconds of sound",
+            file.len()
+        );
+    }
+
+    // The virtual deck shows the four tunes, named after their files.
+    let (status, screen) = request(
+        &demo.address,
+        "GET",
+        "/api/v1/queries/surface.screen?surface=deck",
+        "",
+    );
+    assert_eq!(status, 200, "{screen}");
+    for label in ["Twinkle, Twinkle", "Brother John", "Ode to Joy", "Scale"] {
+        assert!(
+            screen.contains(&format!("\"label\":\"{label}\"")),
+            "{label} is missing in {screen}"
+        );
+    }
+    assert!(
+        screen.contains("\"rows\":2") && screen.contains("\"columns\":3"),
+        "{screen}"
+    );
+
+    // A press plays: the file goes to the simulated browser output through the file server.
+    let press = r#"{"surface":"deck","key":0}"#;
+    assert_eq!(
+        request(
+            &demo.address,
+            "POST",
+            "/api/v1/commands/surface.press",
+            press
+        )
+        .0,
+        200
+    );
+    let start = Instant::now();
+    loop {
+        let (_, playing) = request(
+            &demo.address,
+            "GET",
+            "/api/v1/queries/playback.now-playing?output=demo/browser",
+            "",
+        );
+        if playing.contains("\"state\":\"playing\"") {
+            assert!(
+                playing.contains("\"title\":\"Twinkle, Twinkle\""),
+                "{playing}"
+            );
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(5), "still {playing}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let (_, screen) = request(
+        &demo.address,
+        "GET",
+        "/api/v1/queries/surface.screen?surface=deck",
+        "",
+    );
+    assert!(
+        screen.contains("\"text\":\"Twinkle, Twinkle, playing\""),
+        "{screen}"
+    );
+}
+
+#[test]
+fn a_mistake_on_the_command_line_is_explained() {
+    let output = Command::new(env!("CARGO_BIN_EXE_jukeletd"))
+        .args(["demo", "--loud"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        said.contains("demo has no option '--loud'") && said.contains("Usage: jukeletd demo"),
+        "{said}"
+    );
+
+    let version = Command::new(env!("CARGO_BIN_EXE_jukeletd"))
+        .arg("--version")
+        .output()
+        .unwrap();
+    assert!(version.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&version.stdout),
+        format!("jukeletd {}\n", env!("CARGO_PKG_VERSION"))
+    );
+}
+
+#[test]
+fn a_port_that_is_taken_is_reported_and_the_program_ends() {
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = taken.local_addr().unwrap().port().to_string();
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("demo-port");
+    let output = Command::new(env!("CARGO_BIN_EXE_jukeletd"))
+        .args(["demo", "--port", &port, "--dir"])
+        .arg(&folder)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        said.contains(&format!("cannot listen on 127.0.0.1:{port}")),
+        "{said}"
+    );
+}
