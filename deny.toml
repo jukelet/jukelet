@@ -1,0 +1,28 @@
+# Dependency rules, enforced in CI by cargo-deny (ADR 0003, ADR 0026).
+
+[graph]
+all-features = true
+
+[advisories]
+version = 2
+
+[licenses]
+version = 2
+# Linked dependencies must be compatible with both MIT and Apache-2.0 (ADR 0026). A licence is added here when
+# the first dependency that needs it arrives, in the pull request that adds the dependency.
+allow = [
+    "Apache-2.0",
+    "MIT",
+]
+# MPL-2.0 is allowed per dependency and each one is listed here (ADR 0026):
+#   { crate = "name", allow = ["MPL-2.0"] }
+# GPL and AGPL components are never linked; they run as separate programs (ADR 0021).
+exceptions = []
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

@@ -1,0 +1,85 @@
+# What every pull request must pass (docs/architecture/test-strategy.md, section 5). The toolchain comes from
+# rust-toolchain.toml, except in the Xtensa job.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  format:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      - run: cargo fmt --all --check
+
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      - run: cargo test --locked --workspace --all-features
+
+  # Licences, advisories, bans and sources (deny.toml).
+  dependencies:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check
+          arguments: --all-features
+
+  # OSS-4: the portable crates build for the two Embedded targets (ADR 0003). `jukelet-firmware` depends on all
+  # of them, so it is checked last and catches what only shows when they are built together.
+  portability-riscv32imafc:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      - run: >
+          cargo check --locked --target riscv32imafc-unknown-none-elf
+          -p jukelet-domain -p jukelet-core -p jukelet-render -p jukelet-api -p jukelet-plugin-api
+          -p jukelet-firmware
+
+  # The Xtensa target exists only in Espressif's fork of the compiler, a nightly build that has no prebuilt
+  # `core` for the target; hence the pinned version, `+esp` and `-Zbuild-std`.
+  portability-xtensa-esp32s3:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: esp-rs/xtensa-toolchain@v1.7
+        with:
+          version: "1.97.0.0"
+          buildtargets: esp32s3
+          default: false
+          override: false
+          ldproxy: false
+      - run: >
+          cargo +esp check --locked -Zbuild-std=core,alloc --target xtensa-esp32s3-none-elf
+          -p jukelet-domain -p jukelet-core -p jukelet-render -p jukelet-api -p jukelet-plugin-api
+          -p jukelet-firmware
