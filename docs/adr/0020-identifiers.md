@@ -1,6 +1,6 @@
 # 0020. Identifiers
 
-- Status: proposed
+- Status: accepted (2026-11-29, by the project owner)
 - Date: 2026-11-29
 - Requirements: A-8, F-NODE-3, F-CFG-4, F-SRC-6
 

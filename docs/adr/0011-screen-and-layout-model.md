@@ -1,6 +1,6 @@
 # 0011. Screen and layout model
 
-- Status: proposed
+- Status: accepted (2026-11-29, by the project owner)
 - Date: 2026-11-29
 - Requirements: F-SCR-1 to F-SCR-4, F-CS-1 to F-CS-3, F-CS-7, F-EXP-9, F-TILE-4, A-9, scenario S-18
 
