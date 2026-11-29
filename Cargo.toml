@@ -26,6 +26,7 @@ jukelet-sdk = { path = "sdk/contract", version = "0.0.0" }
 
 # External dependencies; each must pass `cargo deny check` (ADR 0026).
 ab_glyph_rasterizer = { version = "0.1.10", default-features = false, features = ["libm"] }
+axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "query", "tokio", "ws"] }
 harfrust = { version = "0.16.2", default-features = false, features = ["libm"] }
 png = "0.18.1"
 rusqlite = { version = "0.43.0", default-features = false, features = ["bundled", "cache"] }
@@ -35,6 +36,9 @@ serde-saphyr = { version = "2.2.0", default-features = false, features = ["deser
 serde_json = { version = "1", default-features = false, features = ["alloc"] }
 sha2 = { version = "0.11.2", default-features = false }
 syn = { version = "2", default-features = false, features = ["full", "parsing"] }
+tokio = { version = "1.54.1", default-features = false, features = ["macros", "net", "rt", "sync", "time"] }
+# The version axum's WebSocket support uses, so that the tests add no second copy.
+tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
 wit-parser = { version = "0.263.0", default-features = false, features = ["std"] }
 
 [workspace.lints.rust]
