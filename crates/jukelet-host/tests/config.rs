@@ -1,0 +1,298 @@
+//! Configuration documents read from YAML (ADR 0005, `docs/config-schema.md`).
+
+use jukelet_domain::id::{ConfigKey, ItemId};
+use jukelet_domain::tile::Icon;
+use jukelet_host::config::{Diagnostic, parse, read};
+
+const HOUSEHOLD: &str = r#"
+schema: 1
+
+sources:
+  files:
+    plugin: local-files
+    settings: { roots: [/media/stories] }
+
+outputs:
+  browser:
+    plugin: simulated-output
+
+stations:
+  demo:
+    output: browser/tab
+    default-profile: family
+
+profiles:
+  family:
+    name: Rodzina
+    home: stories
+
+screens:
+  stories:
+    name: Bajki
+    placements:
+      bookworm:
+        order: 20
+        item: { source: files, path: stories/bookworm.mp3 }
+        label: "Mól książkowy"
+        icon: { emoji: "📖" }
+      fireman-sam:
+        order: 10
+        item: { source: files, path: "Strażak Sam/01.mp3" }
+      again:
+        order: 30
+        item: { source: files, path: stories/bookworm.mp3 }
+      clock:
+        order: 40
+        label: "Która godzina?"
+  music:
+    name: Muzyka
+"#;
+
+fn key(text: &str) -> ConfigKey {
+    text.parse().unwrap()
+}
+
+/// The diagnostics of a document, as text.
+fn problems(document: &str) -> Vec<String> {
+    parse(document, "home.yaml")
+        .expect_err("the document is not valid")
+        .iter()
+        .map(Diagnostic::to_string)
+        .collect()
+}
+
+/// The household with one line replaced.
+fn household_with(old: &str, new: &str) -> String {
+    assert!(HOUSEHOLD.contains(old), "the fixture has no {old:?}");
+    HOUSEHOLD.replacen(old, new, 1)
+}
+
+#[test]
+fn a_document_becomes_a_configuration() {
+    let config = parse(HOUSEHOLD, "home.yaml").expect("the household is valid");
+
+    assert_eq!(config.station.key, key("demo"));
+    assert_eq!(
+        (
+            config.station.output.clone(),
+            config.station.device.as_str()
+        ),
+        (key("browser"), "tab")
+    );
+    assert_eq!(
+        (config.station.profile.clone(), config.station.home.clone()),
+        (key("family"), key("stories"))
+    );
+    assert_eq!(config.sources[&key("files")].plugin.as_str(), "local-files");
+    assert_eq!(
+        config.sources[&key("files")].settings["roots"][0],
+        "/media/stories"
+    );
+
+    // Placements are in screen order, with their items resolved to identifiers.
+    let stories = &config.screens[&key("stories")];
+    assert_eq!(stories.name(), "Bajki");
+    let keys: Vec<&str> = stories
+        .placements()
+        .iter()
+        .map(|placement| placement.key.as_str())
+        .collect();
+    assert_eq!(keys, ["fireman-sam", "bookworm", "again", "clock"]);
+    let bookworm = &stories.placements()[1];
+    assert_eq!(bookworm.label, "Mól książkowy");
+    assert_eq!(bookworm.icon, Some(Icon::Emoji("📖".into())));
+    let expected = ItemId::derive(&"local-files".parse().unwrap(), "stories/bookworm.mp3");
+    assert_eq!(
+        bookworm.item,
+        Some(expected),
+        "the identifier comes from the source's kind and the path"
+    );
+    assert_eq!(
+        stories.placements()[2].item,
+        Some(expected),
+        "two placements may show one item"
+    );
+    assert_eq!(
+        stories.placements()[3].item,
+        None,
+        "a placement without an item"
+    );
+    assert!(config.screens[&key("music")].placements().is_empty());
+
+    // Each item is listed once for the host to ask its source about.
+    let externals: Vec<&str> = config
+        .items
+        .iter()
+        .map(|item| item.external.as_str())
+        .collect();
+    assert_eq!(externals.len(), 2);
+    assert!(
+        externals.contains(&"stories/bookworm.mp3") && externals.contains(&"Strażak Sam/01.mp3")
+    );
+    assert!(config.items.iter().all(|item| item.source == key("files")));
+}
+
+#[test]
+fn an_item_may_be_named_by_its_identifier_or_by_a_service_uri() {
+    let by_id = household_with(
+        "item: { source: files, path: \"Strażak Sam/01.mp3\" }",
+        "item: itm_01hq3v8k2m9x7c4t6b5n0d1f2g",
+    );
+    let config = parse(&by_id, "home.yaml").unwrap();
+    let item = config.screens[&key("stories")].placements()[0]
+        .item
+        .unwrap();
+    assert_eq!(item.to_string(), "itm_01hq3v8k2m9x7c4t6b5n0d1f2g");
+    assert_eq!(
+        config.items.len(),
+        1,
+        "an item named by identifier has no source to ask"
+    );
+
+    let by_uri = household_with(
+        "item: { source: files, path: \"Strażak Sam/01.mp3\" }",
+        "item: { source: files, uri: \"spotify:album:4aawyAB9vmqN3uQ7FjRGTy\" }",
+    );
+    let config = parse(&by_uri, "home.yaml").unwrap();
+    assert!(
+        config
+            .items
+            .iter()
+            .any(|item| item.external == "spotify:album:4aawyAB9vmqN3uQ7FjRGTy")
+    );
+}
+
+#[test]
+fn a_mistake_in_writing_is_reported_with_its_line() {
+    // S-25: the error names the file, the line and the reason.
+    assert_eq!(
+        problems("schema: 1\nscreens:\n  stories:\n    name: Bajki\n    placements: [oops\n"),
+        ["home.yaml:5:17: expected mapping start"]
+    );
+
+    let unknown = problems(&household_with(
+        "    name: Rodzina\n",
+        "    name: Rodzina\n    colour: blue\n",
+    ));
+    assert_eq!(unknown.len(), 1);
+    assert!(
+        unknown[0].starts_with("home.yaml:21:5: unknown field `colour`"),
+        "{unknown:?}"
+    );
+
+    let wrong_type = problems(&household_with("order: 20", "order: soon"));
+    assert!(
+        wrong_type[0].starts_with("home.yaml:28:16: invalid i32"),
+        "{wrong_type:?}"
+    );
+
+    let bad_key = problems(&household_with(
+        "  stories:\n    name: Bajki",
+        "  Bajki dla dzieci:\n    name: Bajki",
+    ));
+    assert!(bad_key[0].starts_with("home.yaml:24:3: "), "{bad_key:?}");
+    assert!(
+        bad_key[0].contains("'Bajki dla dzieci'") && bad_key[0].contains("a-z"),
+        "{bad_key:?}"
+    );
+
+    let twice = problems(&household_with(
+        "  music:\n    name: Muzyka",
+        "  stories:\n    name: Znowu",
+    ));
+    assert!(
+        twice[0].contains("duplicate mapping key: stories"),
+        "{twice:?}"
+    );
+
+    let missing = problems("screens: {}\n");
+    assert_eq!(missing, ["home.yaml:1:1: missing field `schema`"]);
+}
+
+#[test]
+fn every_contradiction_is_reported_at_once() {
+    let document = HOUSEHOLD
+        .replacen("schema: 1", "schema: 2", 1)
+        .replacen("output: browser/tab", "output: kitchen/speaker", 1)
+        .replacen("home: stories", "home: lullabies", 1)
+        .replacen(
+            "item: { source: files, path: \"Strażak Sam/01.mp3\" }",
+            "item: { source: radio, uri: trojka }",
+            1,
+        )
+        .replacen(
+            "item: { source: files, path: stories/bookworm.mp3 }\n        label",
+            "item: { source: files, path: a.mp3, uri: b }\n        label",
+            1,
+        );
+    assert_eq!(
+        problems(&document),
+        [
+            "home.yaml: schema: this program reads schema 1, the document says 2",
+            "home.yaml: screens.stories.placements.bookworm.item: an item at a source has either a path or a uri",
+            "home.yaml: screens.stories.placements.fireman-sam.item.source: there is no source 'radio'",
+            "home.yaml: profiles.family.home: there is no screen 'lullabies'",
+            "home.yaml: stations.demo.output: there is no output 'kitchen'",
+        ]
+    );
+}
+
+#[test]
+fn a_node_has_one_station_with_an_output_and_a_profile() {
+    assert_eq!(
+        problems("schema: 1\n"),
+        ["home.yaml: stations: a node needs a station"]
+    );
+
+    let two = household_with(
+        "profiles:",
+        "  kitchen:\n    output: browser/tab\n    default-profile: family\n\nprofiles:",
+    );
+    assert_eq!(
+        problems(&two),
+        ["home.yaml: stations: several stations are not supported yet; keep one"]
+    );
+
+    let no_device = household_with("output: browser/tab", "output: browser");
+    assert_eq!(
+        problems(&no_device),
+        [
+            "home.yaml: stations.demo.output: an output is written as '<output>/<device>'; found 'browser'"
+        ]
+    );
+
+    let no_profile = household_with("default-profile: family", "default-profile: mia");
+    assert_eq!(
+        problems(&no_profile),
+        ["home.yaml: stations.demo.default-profile: there is no profile 'mia'"]
+    );
+}
+
+#[test]
+fn what_the_program_does_not_support_yet_is_refused_not_ignored() {
+    // `rules` is in the schema draft and not built: a document that sets limits must not load without them.
+    let with_rules = format!("{HOUSEHOLD}\nrules:\n  bedtime: {{ template: quiet-hours }}\n");
+    let reported = problems(&with_rules);
+    assert!(
+        reported[0].contains("unknown field `rules`"),
+        "{reported:?}"
+    );
+}
+
+#[test]
+fn a_file_is_read_from_disk() {
+    let folder = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("config");
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("home.yaml");
+    std::fs::write(&file, HOUSEHOLD).unwrap();
+    assert_eq!(read(&file).unwrap().station.key, key("demo"));
+
+    let missing = read(folder.join("missing.yaml")).unwrap_err();
+    assert_eq!(missing.len(), 1);
+    assert!(missing[0].file.ends_with("missing.yaml"));
+    assert!(
+        missing[0].message.starts_with("the file cannot be read"),
+        "{}",
+        missing[0]
+    );
+}

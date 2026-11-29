@@ -12,6 +12,9 @@ version = 2
 # the first dependency that needs it arrives, in the pull request that adds the dependency.
 allow = [
     "Apache-2.0",
+    # Permissive; MIT with a clause against using the authors' names to promote. Needed by `encoding_rs`, which
+    # the YAML reader brings in for files that are not UTF-8.
+    "BSD-3-Clause",
     "MIT",
     # Permissive; asks only that the notice travels with the Unicode data tables, as MIT does for code. Needed
     # by `yoke` and `unicode-ident`, which the font libraries of jukelet-render bring in.

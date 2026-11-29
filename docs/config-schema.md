@@ -446,10 +446,45 @@ placements and nested screens, `continue` becomes `core.next` at the matching ru
 becomes a rule from the daily-count template, `file:` and `stream:` entries become items of the local-files and
 radio sources. It is used on the reference household during 0.x and is not part of the 1.0 product.
 
-## 10. Open points
+## 10. Schema 1 as built
+
+The sections above are the draft of the whole schema. What the program reads so far is the walking skeleton's
+part, in `jukelet-core::config` (the model and its validation) and `jukelet-host::config` (YAML in front of it):
+
+| Section | Read so far |
+|---|---|
+| `schema` | Must be 1 |
+| `sources`, `outputs` | `plugin` and free-form `settings` per instance |
+| `stations` | Exactly one station, with `output` (`<output>/<device>`) and `default-profile` |
+| `profiles` | `name` and `home` |
+| `screens` | `name` and `placements` with `order`, `item`, `label` and `icon: { emoji: … }` |
+
+Everything else in this document, and every unknown key, is refused with an error. A document never means less
+than it says: one that sets a limit must not load without the limit.
+
+What the first meeting with a YAML reader (`serde-saphyr` 2.2.0, 2026-11-29) settled or showed:
+
+- A key that appears twice in one map is an error.
+- An item at a source is `{ source: <key>, path: … }` or `{ source: <key>, uri: … }`, exactly one of the two;
+  both name the item's identifier at the source.
+- A placement's `order` defaults to 0; placements with the same order are sorted by key.
+- A mistake in writing (syntax, a wrong type, an unknown key, an invalid configuration key) is reported with
+  file, line and column, one at a time. A contradiction in what the document says (a missing screen, source,
+  output or profile) is reported with the keys that lead to the value, all at once, but **without a line**: the
+  model is validated after reading, and it does not carry positions yet. S-25 asks for the line in both cases.
+- Anchors and aliases are accepted by the reader, although ADR 0005 restricts documents to the JSON data model.
+
+## 11. Open points
 
 1. Whether durations and times are strings (`20m`, `"20:00"`) or structured values; strings are friendlier to
    write and need a strict grammar.
 2. The binary encoding of documents for the Embedded variant.
 3. The exact anchor grammar for layout templates.
 4. Whether inline rule definitions inside a profile are worth the second way of writing the same thing.
+5. An item's identifier is derived from the *kind* of its source and its external identifier (ADR 0020). Two
+   instances of one plugin, for example two `local-files` sources with different folders, then give the same
+   identifier to different files with the same relative path. Either the instance has to enter the derivation
+   for sources whose identifiers are not global, or such a source has to make its identifiers global itself.
+   One instance per plugin is safe until this is decided.
+6. How `sources.<key>.settings.roots` with several folders maps to identifiers; the local-files plugin reads one
+   folder so far.
