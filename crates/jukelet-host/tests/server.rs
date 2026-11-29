@@ -687,3 +687,39 @@ fn a_client_learns_what_the_node_has_and_where_a_stream_is() {
         (503, Some("no-such-output"))
     );
 }
+
+#[test]
+fn the_server_serves_every_operation_of_the_api() {
+    // The list in `jukelet-api` is what the published documents are generated from. An operation that is in the
+    // list and not served, or served under the other method, would make the documents promise what the node
+    // does not do.
+    let server = serve();
+    let at = server.address();
+    for (name, kind) in jukelet_api::document::names() {
+        let (command, query) = (
+            format!("/api/v1/commands/{name}"),
+            format!("/api/v1/queries/{name}"),
+        );
+        let (served, other) = match kind {
+            jukelet_api::Kind::Command => (post(at, &command, json!({})), get(at, &query)),
+            jukelet_api::Kind::Query => (get(at, &query), post(at, &command, json!({}))),
+        };
+        // Without its fields an operation answers "malformed", or succeeds if it has none; it is never unknown.
+        let reason = served.json()["reason"].as_str().map(str::to_owned);
+        assert_ne!(
+            reason.as_deref(),
+            Some("no-such-operation"),
+            "{name} is in the API and not served"
+        );
+        assert!(
+            matches!(served.status, 200 | 400),
+            "{name}: {}",
+            served.status
+        );
+        assert_eq!(
+            other.json()["reason"],
+            "no-such-operation",
+            "{name} is served as the wrong kind"
+        );
+    }
+}
