@@ -1,8 +1,8 @@
 # Jukelet – Project documents
 
 > Bootstrap set, version 0.1 (draft, 2026-11-29). Produced from `requirements.md` 0.9 by following
-> `bootstrap-prompt.md`. Everything here is a proposal until the project owner accepts it; no production code
-> exists yet.
+> `bootstrap-prompt.md`. Everything here is a proposal until the project owner accepts it. Since 2026-11-30 the
+> code of milestone M0 exists next to these documents; where it met a draft, the draft says what changed.
 
 Read in this order:
 
@@ -57,4 +57,14 @@ To be merged into the next revision of `requirements.md`.
    documents in `schemas/` are generated from the API's types. `openapi.json` is read by the generator of the
    WebUI's types; no validator has read `asyncapi.json` yet.
 3. The Embedded and Lite budgets are proposals without measurements.
-4. Nothing is committed; the files are on the branch `docs/open-questions`.
+4. Milestone M0: its code is merged and its two technical exit criteria run in CI (S-11 in a browser; flow 1
+   with the press-feedback benchmark). Still open:
+   - the repository is private and has no "good first issue" labels (the third exit criterion; the owner's);
+   - the documentation site is built in CI with mdBook and is published nowhere; its Mermaid diagrams show as
+     source;
+   - the demo plays generated tunes; a demo pack with real public-domain content is not chosen;
+   - the API listens on the node's own machine only until sign-in exists (ADR 0023), which is narrower than
+     NF-SEC-8 and keeps a network speaker from fetching local files;
+   - a plugin that hangs or panics is not contained (F-PLG-4): the server survives it, the node does not;
+   - an error in what a configuration document says is reported without its line (S-25, due in 0.1);
+   - `requirements.md` has not been revised to 1.0 with the decisions and identifiers of this set (M-1).
