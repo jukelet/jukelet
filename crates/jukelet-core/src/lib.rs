@@ -62,6 +62,8 @@ pub enum Input {
     OutputAttached { output: ConfigKey, accepts: Accepts },
     /// The output is gone.
     OutputDetached { output: ConfigKey },
+    /// Someone asked for the output to stop what it plays. Stopping always works (invariant 4).
+    StopRequested { output: ConfigKey },
     /// The output reports the state of its transport for a play request it was given.
     TransportChanged {
         output: ConfigKey,
@@ -166,6 +168,8 @@ pub enum Effect {
         item: ItemId,
         plan: Plan,
     },
+    /// Tell the output to stop what it plays. The output reports `Stopped` for the request it was playing.
+    Stop { output: ConfigKey },
 }
 
 /// The application core of one node.
@@ -201,6 +205,7 @@ impl Core {
             },
             Input::OutputAttached { output, accepts } => self.playback.attach(output, accepts),
             Input::OutputDetached { output } => self.playback.detach(&output),
+            Input::StopRequested { output } => self.playback.stop(output),
             Input::TransportChanged {
                 output,
                 play,

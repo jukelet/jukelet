@@ -428,3 +428,48 @@ fn every_surface_shows_what_is_playing() {
     };
     assert_eq!(tiles[1].live, Live::Playing);
 }
+
+#[test]
+fn stopping_asks_the_output_and_waits_for_its_report() {
+    let mut core = with_deck_and_speaker();
+    let stop = || Input::StopRequested {
+        output: living_room(),
+    };
+
+    // Nothing of Jukelet's plays: there is nothing to stop.
+    assert_eq!(core.step(stop()), []);
+
+    core.step(press(1));
+    core.step(report(1, Transport::Playing));
+    assert_eq!(
+        core.step(stop()),
+        [Output::Effect(Effect::Stop {
+            output: living_room()
+        })]
+    );
+    // Asking is not stopping: the tile changes when the output says it stopped.
+    let stopped = core.step(report(1, Transport::Stopped));
+    assert_eq!(events(&stopped), changed(&radio(), Transport::Stopped));
+    assert_eq!(lives(&stopped), Some(IDLE));
+    assert_eq!(
+        core.step(stop()),
+        [],
+        "and then there is nothing left to stop"
+    );
+
+    // An item that has not started yet can be stopped too.
+    core.step(press(0));
+    assert_eq!(
+        core.step(stop()),
+        [Output::Effect(Effect::Stop {
+            output: living_room()
+        })]
+    );
+    assert_eq!(
+        core.step(Input::StopRequested {
+            output: "kitchen".parse().unwrap()
+        }),
+        [],
+        "an output that is not attached"
+    );
+}
