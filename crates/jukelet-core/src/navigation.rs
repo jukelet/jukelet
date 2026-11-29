@@ -133,9 +133,14 @@ fn compose(screen: &Screen, cell: &Cell, refused: bool, playback: &Playback) -> 
                 Some(item) => playback.live(item),
                 None => Live::Idle,
             };
+            // A placement without a label of its own is named after its item.
+            let label = match (placement.label.is_empty(), placement.item) {
+                (true, Some(item)) => playback.title(item).unwrap_or_default().into(),
+                _ => placement.label.clone(),
+            };
             Tile {
                 icon: placement.icon.clone(),
-                label: placement.label.clone(),
+                label,
                 live,
             }
         }
