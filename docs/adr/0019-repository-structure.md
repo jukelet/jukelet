@@ -1,6 +1,6 @@
 # 0019. Repository structure
 
-- Status: proposed
+- Status: accepted (2026-11-29, by the project owner)
 - Date: 2026-11-29
 - Requirements: OSS-2 to OSS-7, V-7, NF-DEV-1, F-PLG-6, A-1; decision Q-04
 
