@@ -118,6 +118,17 @@ impl Playback {
         ]
     }
 
+    /// Asks the output to stop. Nothing is recorded as stopped here: the output says when it has stopped, as
+    /// it does when an item ends by itself. An output that plays nothing of Jukelet's is left alone.
+    pub(crate) fn stop(&mut self, output: ConfigKey) -> Vec<Output> {
+        match self.outputs.get(&output) {
+            Some(attached) if attached.playing.is_some() => {
+                vec![Output::Effect(Effect::Stop { output })]
+            }
+            _ => Vec::new(),
+        }
+    }
+
     /// The output reports the transport of a play request. Only a report about the output's current request
     /// counts: one about a request that was replaced, or from an output that plays nothing of Jukelet's, is not
     /// recorded.
