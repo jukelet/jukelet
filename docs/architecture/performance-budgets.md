@@ -1,0 +1,77 @@
+# Jukelet – Performance budgets
+
+> Version 0.1 (draft, 2026-11-29). Required by NF-PERF-1: budgets per platform variant and how they are measured
+> in CI. The numbers for Full on a Raspberry Pi 4 come from the requirement; the others are proposals to be
+> confirmed by the first measurements, and are marked as such.
+
+## 1. What is measured
+
+All latencies are measured inside the node, from the moment the input reaches the core to the moment the last
+effect leaves it. Device transfer time (USB image upload) and service response time are reported separately,
+because the node cannot change them.
+
+| Metric | Start | End |
+|---|---|---|
+| **Press feedback** | Key event received from the surface driver | Feedback tile image handed to the surface driver |
+| **Screen transition, warm** | Key event that navigates | All tiles of the new screen handed to the driver, cache warm |
+| **Screen transition, cold** | As above, cache cold | Labels and placeholders for all tiles handed to the driver |
+| **Command accept** | Command received by the gate | Play effect sent to the output plugin |
+| **Tile render** | Tile description ready | Pixels ready (one tile, cache miss) |
+| **Configuration apply** | Change set received | Affected screens handed to drivers |
+| **Start-up** | Process start | First screen on a connected surface |
+| **Idle resources** | – | Resident memory and CPU with one surface, one output, nothing playing |
+| **State writes** | – | Bytes written to the state store per hour while playing |
+
+## 2. Budgets
+
+Values are the 95th percentile unless stated.
+
+| Metric | Full (Raspberry Pi 4) | Lite (Zero 2 W) – proposed | Embedded (ESP32-P4) – proposed |
+|---|---|---|---|
+| Press feedback | 100 ms (required); target 30 ms | 100 ms | 100 ms |
+| Screen transition, warm | 300 ms (required) for 32 tiles | 500 ms for 15 tiles | 500 ms for 15 tiles |
+| Screen transition, cold (labels) | 300 ms | 500 ms | 800 ms |
+| Command accept | 50 ms | 100 ms | 100 ms |
+| Tile render, 96 px | 5 ms | 15 ms | 40 ms |
+| Configuration apply (one placement) | 500 ms | 1 s | 2 s |
+| Start-up | 5 s | 15 s | 5 s |
+| Idle memory | 150 MB | 80 MB | within internal RAM plus 8 MB of PSRAM |
+| Idle CPU | 2 % of one core | 5 % | – |
+| State writes while playing | 1 MB per hour | 1 MB per hour | 100 KB per hour |
+
+Notes:
+
+- The prototype rendered a 96-pixel tile in 0.5–1.2 ms on a laptop; the Raspberry Pi 4 budget leaves a wide
+  margin, and a 32-tile screen fits the warm budget even without the tile cache.
+- Uploading 32 images to a Stream Deck XL over USB is outside these budgets and has no published figure
+  (checked 2026-11-29); it is measured in the hardware pipeline and is one of the checks of ADR 0002. If it alone
+  exceeds 300 ms, the transition sends changed tiles first and the budget is restated for the user-visible
+  result.
+- Time until sound is audible depends on the output and the service; the node's part is "command accept". The
+  hourglass covers the rest, with a timeout per output.
+
+## 3. Measurement in CI
+
+- **Benchmark scenarios** run the real core with simulated surfaces, outputs and sources that answer instantly:
+  press feedback, warm and cold transitions on 6-, 15- and 32-key geometries with the demo library, configuration
+  apply, start-up. The host emits a span per effect (NF-OBS-1), and the benchmark reads the spans.
+- **Where they run**:
+  - on every pull request on the hosted x86_64 runners, compared against the main branch on the same runner;
+    a regression above a threshold (proposed 15 %) fails the check;
+  - nightly on a self-hosted Raspberry Pi 4 and a Raspberry Pi Zero 2 W, against the absolute budgets above; a
+    breach opens an issue and blocks the next release;
+  - Embedded budgets are measured when the firmware exists; until then the render and layout benchmarks run under
+    an instruction-count tool as a trend indicator.
+- **Hardware pipeline**: device transfer times, time to audible on the reference speaker, and the end-to-end press
+  feedback measured at the device, on the project's own devices, before each release.
+- **Soak test** (NF-REL-1): a simulated household runs for 72 hours in CI weekly and continuously on a reference
+  device; memory growth, handle counts and write volume are tracked.
+- Results are published with each release so that budgets can be tightened on evidence.
+
+## 4. Design rules that keep the budgets
+
+- Feedback is produced before any plugin, network or storage call is awaited (flow 1).
+- The command gate, cascade, layout and rule evaluation are pure functions over in-memory state.
+- Tiles are cached by content hash; only changed tiles are sent.
+- State writes are batched; only limit counters and session changes are written at once (ADR 0006).
+- Exploration requests have lower priority than playback commands and are prefetched one page ahead (ADR 0016).
