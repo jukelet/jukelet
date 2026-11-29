@@ -1,0 +1,427 @@
+# Jukelet – Configuration schema (draft)
+
+> Version 0.1 (draft, 2026-11-29). Schema version `1`. Decisions: ADR 0005 (layers and change sets), ADR 0020
+> (keys), ADR 0009 to 0016 (the entities). The normative form will be a JSON Schema generated from the types in
+> `jukelet-api` and published with each release (F-CFG-2); this document describes its shape with examples.
+
+## 1. Documents and layers
+
+- A configuration **document** is YAML restricted to the JSON data model. Every document starts with
+  `schema: <version>`.
+- A layer (ADR 0005) is a set of documents. A layer may be one file or many; file names carry no meaning, and
+  entities of the same type and key in several documents of one layer are an error.
+- All top-level sections are maps from a **configuration key** to an entity. Keys are lower-case slugs, immutable,
+  unique per section; pack entities are addressed as `<pack>/<key>`.
+- Editors get completion and validation by pointing at the published schema:
+
+```yaml
+# yaml-language-server: $schema=https://jukelet.org/schema/config/1.json
+schema: 1
+```
+
+### Merging between layers
+
+| Value | Rule |
+|---|---|
+| Map | Merged by key, recursively |
+| Scalar, list | Replaced by the higher layer |
+| `$remove: true` inside an entity or field | Removes what lower layers defined |
+| Ordered collections (`placements`, `entries`) | Maps with an `order` number; ties are broken by key |
+
+### Top-level sections
+
+| Section | Entity | ADR |
+|---|---|---|
+| `household` | Name, language, time zone, defaults, theme | – |
+| `sources` | Source plugin instances and their accounts | 0015 |
+| `outputs` | Output plugin instances, per-device settings, groups | 0014 |
+| `stations` | Stations and their surfaces | 0011, 0013 |
+| `profiles` | Listener profiles | 0013 |
+| `modes` | Modes | 0013 |
+| `screens` | Library screens | 0011 |
+| `templates` | Layout templates | 0011 |
+| `series` | Series | 0012 |
+| `collections` | Static and smart collections | – |
+| `trees` | Configured category trees | 0016 |
+| `cards` | Card assignments | – |
+| `rules` | Rules | 0009 |
+| `behaviours` | Behaviour values at the household and item-type rungs | 0010 |
+| `items` | Overrides and behaviour values for individual items | 0010 |
+| `scenes` | Named action sequences | – |
+| `speech` | Speech providers, voices, recorded utterances | 0021 |
+| `plugins` | Installed plugins, granted permissions, settings | 0004 |
+| `packs` | Installed packs and their versions (managed by the program) | 0005 |
+
+Users, tokens and secrets are not configuration (ADR 0006). A secret is referred to as `{ secret: <name> }`.
+
+## 2. Example: a small household
+
+```yaml
+schema: 1
+
+household:
+  name: Home
+  language: pl
+  timezone: Europe/Warsaw
+  default-profile-for-users: family
+  finished-rule: { listened-share: 0.9 }
+
+sources:
+  files:
+    plugin: local-files
+    settings: { roots: [/media/music, /media/stories] }
+  radio:
+    plugin: radio
+  spotify:
+    plugin: spotify
+    accounts:
+      family: { label: Family }
+      kids: { label: Kids }
+
+outputs:
+  sonos:
+    plugin: sonos
+    devices:
+      mia-room: { match: { name: "Pokój Mii" }, volume-ceiling: 60 }
+      living-room: { match: { name: "Salon" } }
+
+stations:
+  mia:
+    surfaces:
+      - { plugin: streamdeck, match: { serial: "CL12K1A00001" } }
+    output: sonos/mia-room
+    default-profile: mia
+    selectable-profiles: [mia, family]
+  living-room:
+    surfaces:
+      - { plugin: streamdeck, match: { model: xl } }
+      - { plugin: card-reader, match: { path: usb-reader-1 } }
+    output: sonos/living-room
+    default-profile: family
+    selectable-profiles: [family, mia, leo]
+    navigation: shared            # shared | per-surface
+```
+
+## 3. Profiles
+
+```yaml
+profiles:
+  mia:
+    name: Mia
+    icon: { emoji: "🦄" }
+    visibility: public            # public | private
+    template: child               # the template it was created from; informational
+    language: pl
+    voice: { provider: piper, voice: gosia-medium }
+    switch:
+      pin: { secret: profile-mia-pin }     # optional
+      card-replaces-pin: true
+    return:                        # F-PRF-8, F-PRF-12
+      after-inactivity: 4h
+      stay-while-own-session-plays: true
+    screens:                       # attached library screens, in home-screen order
+      - stories
+      - { screen: music, hidden-placements: [explicit-mix] }
+      - classic-tales/stories
+    home: stories
+    layout-template: child
+    source-accounts: { spotify: kids }
+    session-protection: false
+    volume: { max: 35 }
+    content: { explicit: deny }
+    exploration:
+      enabled: true
+      roots: [radio/children, files/stories]
+      pin-items: false
+    history: true
+    statistics: true
+    progress: true
+    behaviours:                    # rung 4 and 5 of ADR 0010
+      core.gesture.long-press: speak-name
+      album: { core.on-enter: play }
+    rules: [mia-story-limit]       # rules scoped to this profile may also be defined inline
+
+  dad:
+    name: Dad
+    visibility: private
+    return: { after-inactivity: 30m }      # cannot be disabled for a private profile
+    allow-switch-back-on-device: true
+    screens: [music, jazz]
+    source-accounts: { spotify: family }
+    session-protection: true
+    history: false
+    statistics: false
+```
+
+A profile definition in a pack may contain everything except `switch`, `source-accounts` and references to
+secrets; those are set on the device.
+
+## 4. Screens, templates and placements
+
+```yaml
+templates:
+  child:
+    slots:
+      back: { anchor: top-left, action: nav.back }
+      home: { anchor: bottom-left, action: nav.home }
+      what: { anchor: bottom-right, action: say.now-playing }
+      volume-down: { anchor: "row -1, column -3", action: volume.step, with: { by: -5 } }
+      volume-up: { anchor: "row -1, column -2", action: volume.step, with: { by: 5 } }
+
+screens:
+  stories:
+    name: { message: screens.stories }       # translatable; or plain text
+    icon: { emoji: "📖" }
+    layout:
+      mode: automatic                        # automatic | fixed
+      sort: manual                           # manual | alphabetical | recent
+      new-placement: end                     # end | alphabetical | first-free
+    template: child
+    behaviours: { core.next: none }          # rung 6
+    placements:
+      fireman-sam:
+        order: 10
+        action: play.continue-series
+        with: { series: fireman-sam }
+        icon: { emoji: "🚒" }
+      bookworm:
+        order: 20
+        item: { source: files, path: stories/bookworm.mp3 }
+        label: "Mól książkowy"
+        icon: { file: tiles/bookworm.png }
+      lullabies:
+        order: 30
+        collection: lullabies
+        gestures:
+          long-press: { action: say.tile-name }
+
+  music:
+    layout:
+      mode: fixed
+      variants:
+        "8x4": { beatles: [1, 2], monk: [1, 3] }     # row, column; other placements flow
+    placements:
+      beatles: { order: 10, item: { source: spotify, uri: "spotify:artist:3WrFJ7ztbogyGnTHbHJFl2" } }
+      monk: { order: 20, item: itm_01hq3v8k2m9x7c4t6b5n0d1f2g }
+```
+
+- An `item` is given as a Jukelet identifier or as a source reference, which is resolved to an identifier when
+  the configuration is applied.
+- A placement has either an `item`, a `collection`, a `series`, a `screen` (jump) or a bare `action`. The default
+  action for an item comes from the behaviour `core.on-enter`.
+- `gestures` binds `press`, `long-press`, `double-press`, `turn`, `turn-press` to actions (C-02).
+
+## 5. Series, collections, trees, cards, items
+
+```yaml
+series:
+  fireman-sam:
+    name: "Strażak Sam"
+    recipe:
+      from: { source: spotify, uri: "spotify:artist:…" , kind: albums }
+      order: [album-date, track-number]
+      title-pattern: null
+    mode: next                         # resume | next | unlock; also settable through behaviours
+    corrections:                       # applied after every refresh
+      - { hide: itm_… }                # intro
+      - { rename: itm_…, name: "1. W górach" }
+      - { move: itm_…, after: itm_… }
+
+collections:
+  lullabies:
+    static: [itm_…, itm_…]
+  latest-episodes:
+    smart: { latest-children-of: itm_…, limit: 10 }
+  mia-favourites:
+    smart: { favourites-of: profile }
+
+trees:
+  kids-radio:
+    source: radio
+    roots:
+      - key: children
+        name: { message: trees.children }
+        children:
+          - { key: lullabies, name: "Kołysanki", query: { tags: [lullaby], language: pl } }
+          - { key: stories, name: "Bajki", items: [itm_…, itm_…] }
+
+cards:
+  dinosaur:
+    uid: "04:A2:3B:1C:9D:5E:80"
+    action: play.item
+    with: { item: itm_… }
+    on-removal: pause                  # only on readers that detect removal
+    resume-within: 10m
+  mia-card:
+    uid: "04:11:22:33:44:55:66"
+    action: profile.switch
+    with: { profile: mia }
+
+items:                                 # rung 8: applies wherever the item appears
+  itm_01hq…:
+    core.label: "Sezon 1"
+    core.icon: { emoji: "1️⃣" }
+  itm_01hr…:
+    core.hidden: true
+```
+
+## 6. Rules, modes and scenes
+
+```yaml
+rules:
+  mia-story-limit:
+    template: daily-count-limit        # the form the panel shows; the fields below are what runs
+    scope: { profile: mia }
+    counter: { name: stories-today, window: day, counts: { category: stories, automatic-starts: false } }
+    grace: 60s
+    if: { counter: stories-today, at-least: 3 }
+    then:
+      - restrict: { play: deny, category: stories }
+        feedback: { badge: limit, say: core.limit.stories-reached }
+
+  quiet-hours-mia-room:
+    scope: { output: sonos/mia-room }
+    if: { time-between: ["20:00", "07:00"] }
+    then:
+      - restrict: { volume.max: 25 }
+        feedback: { badge: max }
+    when-uncertain: keep               # ADR 0018
+
+  evening:
+    scope: { station: mia }
+    when: { time: "20:00" }
+    then:
+      - do: output.set-volume
+        with: { percent: 20 }
+      - do: mode.start
+        with: { mode: evening, until: "07:00" }
+    catch-up: 30m
+
+  sleep-timer:
+    scope: { station: mia }
+    when: { inactivity: 20m, while: { mode: evening } }
+    then:
+      - do: playback.fade-out
+        with: { over: 60s }
+
+modes:
+  evening:
+    name: { message: modes.evening }
+    screens: [lullabies-screen]
+    behaviours: { core.next: collection }
+    rules: []
+
+scenes:
+  good-night:
+    steps:
+      - { do: http.call, with: { request: dim-lights } }
+      - { do: play.collection, with: { collection: lullabies } }
+      - { do: timer.stop-playback, with: { after: 20m } }
+```
+
+A rule's effect is either `do:` (a one-off action) or `restrict:` (a standing restriction), which is how F-RULE-7
+is expressed in data.
+
+## 7. Content packs (F-COL-2, F-COL-3)
+
+A pack is an archive containing a manifest, configuration documents, icons, optional recorded utterances and
+translations. It is data only.
+
+```yaml
+# pack.yaml
+schema: 1
+id: classic-tales                  # the namespace of all its entities
+name: { en: "Classic fairy tales", pl: "Klasyczne bajki" }
+version: 1.2.0
+licence: CC0-1.0
+authors: ["…"]
+requires:
+  schema: ">=1"
+  plugins:
+    - { id: spotify, version: ">=0.4" }
+  capabilities: []
+provides:
+  screens: [stories]
+  series: [grimm]
+  trees: []
+attach-suggestion: { profile-template: child }
+content-check:                     # what the import verifies before applying
+  availability: true               # every item is asked of its source for the target account
+```
+
+Rules for packs:
+
+- Entities are created in the layer `packs/classic-tales` and addressed as `classic-tales/<key>`.
+- A pack may contain: screens, templates, series, collections, trees, item overrides, behaviours for its own
+  entities, speech recordings, modes and rule *templates*. It may not contain: sources, outputs, stations, users,
+  secrets, plugin installations, or rules that are active without the administrator attaching them.
+- HTTP actions, remote images and anything that affects volume or schedules are listed for review at import
+  (threat model 4.6).
+- Import shows: missing plugins, unavailable items per account, the profiles it will be attached to, and elements
+  unsupported on this node's capabilities (NF-PLAT-6). Nothing is applied before the administrator confirms.
+- An update replaces the pack's layer. Local changes are overrides in `managed` and stay; the difference of the
+  effective configuration is shown first, including overrides that no longer match.
+- Sharing by URL is a download of the archive with a checksum; the community catalogue is [arch].
+
+## 8. JSON Schema excerpt
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://jukelet.org/schema/config/1.json",
+  "type": "object",
+  "required": ["schema"],
+  "properties": {
+    "schema": { "const": 1 },
+    "profiles": {
+      "type": "object",
+      "propertyNames": { "pattern": "^[a-z0-9][a-z0-9-]*(/[a-z0-9][a-z0-9-]*)?$" },
+      "additionalProperties": { "$ref": "#/$defs/profile" }
+    }
+  },
+  "$defs": {
+    "profile": {
+      "type": "object",
+      "required": ["name"],
+      "properties": {
+        "name": { "$ref": "#/$defs/text" },
+        "visibility": { "enum": ["public", "private"], "default": "public" },
+        "language": { "type": "string" },
+        "screens": { "type": "array", "items": { "$ref": "#/$defs/screen-attachment" } },
+        "volume": { "type": "object", "properties": { "max": { "type": "integer", "minimum": 0, "maximum": 100 } } },
+        "history": { "type": "boolean", "default": true },
+        "return": { "$ref": "#/$defs/return-policy" }
+      },
+      "if": { "properties": { "visibility": { "const": "private" } }, "required": ["visibility"] },
+      "then": { "required": ["return"] },
+      "additionalProperties": false
+    },
+    "text": {
+      "oneOf": [
+        { "type": "string" },
+        { "type": "object", "required": ["message"], "properties": { "message": { "type": "string" } } }
+      ]
+    }
+  }
+}
+```
+
+Validation beyond the schema (references between entities, plugin schemas, capability requirements, rule
+consistency such as "no alarm on `no-alarm` content") is done on the merged configuration and reported with the
+layer, document and position of the offending value.
+
+## 9. Migration from the PoC (C-16)
+
+A script maps the PoC's `config.yaml` to this schema: genres become screens, artists and `items` become
+placements and nested screens, `continue` becomes `core.next` at the matching rung, the artist settings become
+`core.on-enter` and related behaviours, `track_icons` and episode labels become item overrides, `daily_limit`
+becomes a rule from the daily-count template, `file:` and `stream:` entries become items of the local-files and
+radio sources. It is used on the reference household during 0.x and is not part of the 1.0 product.
+
+## 10. Open points
+
+1. Whether durations and times are strings (`20m`, `"20:00"`) or structured values; strings are friendlier to
+   write and need a strict grammar.
+2. The binary encoding of documents for the Embedded variant.
+3. The exact anchor grammar for layout templates.
+4. Whether inline rule definitions inside a profile are worth the second way of writing the same thing.
