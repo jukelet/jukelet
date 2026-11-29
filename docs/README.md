@@ -19,7 +19,7 @@ Read in this order:
 | 5 | [`architecture/threat-model.md`](architecture/threat-model.md) | Threats, mitigations, derived security requirements |
 | 5 | [`architecture/performance-budgets.md`](architecture/performance-budgets.md) | Budgets per platform variant and their measurement |
 | 5 | [`architecture/test-strategy.md`](architecture/test-strategy.md) | Test layers, simulators, demo mode |
-| 6 | [`adr/README.md`](adr/README.md) | Index of 26 architecture decision records |
+| 6 | [`adr/README.md`](adr/README.md) | Index of 27 architecture decision records |
 | 7 | [`plugin-api.md`](plugin-api.md) | Draft plugin contract in WIT, manifest, compatibility |
 | 7 | [`config-schema.md`](config-schema.md) | Draft configuration schema, profile definition, pack format |
 | 8 | [`risks.md`](risks.md) | Risk analysis with sources and the date checked |
@@ -49,9 +49,10 @@ To be merged into the next revision of `requirements.md`.
 
 ## Open work before the set is final
 
-1. ADRs 0002 to 0007, 0011, 0015, 0019, 0020, 0022 and 0026 are accepted; the other ADRs await the owner's
+1. ADRs 0002 to 0007, 0011, 0015, 0019, 0020, 0022, 0026 and 0027 are accepted; the other ADRs await the owner's
    acceptance.
-2. The WIT in `plugin-api.md` and the schema in `config-schema.md` are drafts and have not been compiled or
-   validated by tools.
+2. The WIT in `plugin-api.md` is a draft; the part that is built, contract 0.1, is valid WIT in
+   `crates/jukelet-plugin-api/wit/`. The schema in `config-schema.md` is a draft and has not been validated by
+   tools.
 3. The Embedded and Lite budgets are proposals without measurements.
 4. Nothing is committed; the files are on the branch `docs/open-questions`.
