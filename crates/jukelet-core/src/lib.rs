@@ -14,6 +14,7 @@
 
 extern crate alloc;
 
+pub mod config;
 mod navigation;
 mod playback;
 pub mod storage;
