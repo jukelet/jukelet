@@ -371,10 +371,12 @@ dependencies = [
  "jukelet-core",
  "jukelet-domain",
  "jukelet-plugin-api",
+ "jukelet-plugin-simulators",
  "jukelet-render",
  "rusqlite",
  "serde",
  "serde-saphyr",
+ "serde_json",
 ]
 
 [[package]]

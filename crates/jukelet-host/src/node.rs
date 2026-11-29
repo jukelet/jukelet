@@ -1,0 +1,582 @@
+//! A node: the core, the linked plugins of a configuration, and the loop between them (ADR 0003, ADR 0004).
+//!
+//! The node turns what plugins report into inputs of the core and executes the effects the core returns:
+//! it renders tiles and sends them to surfaces, and it hands play requests to outputs. [`Node::pump`] does
+//! that until nothing is left to do.
+//!
+//! This first node is single-threaded and synchronous: a plugin call runs to its end before the next thing
+//! happens. That is enough for simulators and for tests, which decide when time passes. Running effects
+//! concurrently, with deadlines, and containing a plugin that panics or hangs (F-PLG-4) come with the
+//! asynchronous runtime, in front of the same `pump`.
+
+use jukelet_core::config::{Config, PluginInstance};
+use jukelet_core::{
+    Core, Effect, Event, Input, Output as CoreOutput, PlayId, Setup, SurfaceId, Transport,
+};
+use jukelet_domain::id::{ConfigKey, Slug};
+use jukelet_domain::item::Item;
+use jukelet_domain::layout::Grid;
+use jukelet_domain::playback::{Accepts, Form, Plan, Scheme};
+use jukelet_domain::tile::Tile;
+use jukelet_plugin_api::host_events::HostEvents;
+use jukelet_plugin_api::output::{Output, PlayRequest, Transport as Reported};
+use jukelet_plugin_api::source::Source;
+use jukelet_plugin_api::surface::{Image, KeyGrid, Surface};
+use jukelet_plugin_api::types::{HttpStream, LocalFile, PlayableForm, ServiceUri};
+use jukelet_render::{FontSet, Profile, Theme, render};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::rc::Rc;
+
+/// The settings of a plugin instance, as the configuration document has them.
+pub type Settings = serde_json::Map<String, serde_json::Value>;
+
+/// The linked plugins a program was built with. The node asks for an instance of each plugin its
+/// configuration names; an `Err` says why there is none, in words for the person who wrote the configuration.
+pub trait Plugins {
+    fn source(&self, plugin: &Slug, settings: &Settings) -> Result<Box<dyn Source>, String>;
+    fn output(
+        &self,
+        plugin: &Slug,
+        settings: &Settings,
+        host: Box<dyn HostEvents>,
+    ) -> Result<Box<dyn Output>, String>;
+    fn surface(
+        &self,
+        plugin: &Slug,
+        settings: &Settings,
+        host: Box<dyn HostEvents>,
+    ) -> Result<Box<dyn Surface>, String>;
+}
+
+/// Something a plugin reported, with the plugin it came from.
+enum Report {
+    DevicesChanged(Origin),
+    KeyUp {
+        surface: usize,
+        device: String,
+        row: u8,
+        column: u8,
+    },
+    Transport {
+        output: usize,
+        device: String,
+        play: u64,
+        state: Reported,
+    },
+}
+
+#[derive(Clone, Copy)]
+enum Origin {
+    Output(usize),
+    Surface(usize),
+}
+
+type Queue = Rc<RefCell<VecDeque<Report>>>;
+
+/// The host's side of one plugin instance: what the plugin reports goes into the node's queue and is handled
+/// at the next `pump`, so a plugin never calls into the core.
+struct Sink {
+    queue: Queue,
+    origin: Origin,
+}
+
+impl HostEvents for Sink {
+    fn devices_changed(&mut self) {
+        self.queue
+            .borrow_mut()
+            .push_back(Report::DevicesChanged(self.origin));
+    }
+
+    /// The core takes whole presses for now; a press counts when the key is released.
+    fn key_down(&mut self, _device: String, _row: u8, _column: u8) {}
+
+    fn key_up(&mut self, device: String, row: u8, column: u8) {
+        if let Origin::Surface(surface) = self.origin {
+            self.queue.borrow_mut().push_back(Report::KeyUp {
+                surface,
+                device,
+                row,
+                column,
+            });
+        }
+    }
+
+    fn transport_changed(&mut self, device: String, play: u64, state: Reported) {
+        if let Origin::Output(output) = self.origin {
+            self.queue.borrow_mut().push_back(Report::Transport {
+                output,
+                device,
+                play,
+                state,
+            });
+        }
+    }
+}
+
+struct OutputInstance {
+    key: ConfigKey,
+    plugin: Box<dyn Output>,
+    /// The attached devices: the plugin's identifier and the key the core knows the device by.
+    devices: BTreeMap<String, ConfigKey>,
+}
+
+struct SurfaceInstance {
+    plugin: Box<dyn Surface>,
+    devices: BTreeMap<String, (SurfaceId, KeyGrid)>,
+}
+
+/// A running node.
+pub struct Node {
+    core: Core,
+    queue: Queue,
+    outputs: Vec<OutputInstance>,
+    surfaces: Vec<SurfaceInstance>,
+    next_surface: u32,
+    fonts: FontSet,
+    theme: Theme,
+    /// Rendered tiles by description and size, so that a tile is drawn once.
+    rendered: HashMap<(Tile, u16), Image>,
+    events: Vec<Event>,
+    log: Vec<String>,
+}
+
+impl Node {
+    /// Starts a node from a configuration: creates the plugin instances, asks the sources for the items the
+    /// screens show, and attaches the devices the plugins report.
+    ///
+    /// A plugin the program does not have, or one that refuses its settings, stops the start with the reasons.
+    /// An item that a source does not have does not: its tile is there and refuses to play, and the log says
+    /// why, because a deleted file must not keep the household's jukebox from starting.
+    pub fn start(config: &Config, plugins: &dyn Plugins) -> Result<Self, Vec<String>> {
+        let queue: Queue = Rc::default();
+        let mut problems = Vec::new();
+        let mut log = Vec::new();
+
+        let mut sources: BTreeMap<&ConfigKey, Box<dyn Source>> = BTreeMap::new();
+        for (key, instance) in &config.sources {
+            match plugins.source(&instance.plugin, &instance.settings) {
+                Ok(source) => drop(sources.insert(key, source)),
+                Err(reason) => problems.push(unavailable("source", key, instance, &reason)),
+            }
+        }
+        let mut outputs = Vec::new();
+        for (key, instance) in &config.outputs {
+            let sink = Box::new(Sink {
+                queue: queue.clone(),
+                origin: Origin::Output(outputs.len()),
+            });
+            match plugins.output(&instance.plugin, &instance.settings, sink) {
+                Ok(plugin) => outputs.push(OutputInstance {
+                    key: key.clone(),
+                    plugin,
+                    devices: BTreeMap::new(),
+                }),
+                Err(reason) => problems.push(unavailable("output", key, instance, &reason)),
+            }
+        }
+        let mut surfaces = Vec::new();
+        for instance in &config.station.surfaces {
+            let sink = Box::new(Sink {
+                queue: queue.clone(),
+                origin: Origin::Surface(surfaces.len()),
+            });
+            match plugins.surface(&instance.plugin, &instance.settings, sink) {
+                Ok(plugin) => surfaces.push(SurfaceInstance {
+                    plugin,
+                    devices: BTreeMap::new(),
+                }),
+                Err(reason) => problems.push(unavailable(
+                    "surface",
+                    &config.station.key,
+                    instance,
+                    &reason,
+                )),
+            }
+        }
+        let station = &config.station;
+        let default_output = output_key(&station.output, &station.device);
+        if default_output.is_none() {
+            problems.push(format!(
+                "station '{}': the device '{}' of output '{}' cannot be named; a device identifier is a lower-case \
+                 key for now",
+                station.key, station.device, station.output
+            ));
+        }
+        let (Some(default_output), true) = (default_output, problems.is_empty()) else {
+            return Err(problems);
+        };
+
+        // The items the screens show, as their sources describe them now.
+        let mut items = Vec::new();
+        for item in &config.items {
+            let source = sources
+                .get_mut(&item.source)
+                .expect("validation checked that the source exists");
+            let described = source.get(item.external.clone()).and_then(|described| {
+                let forms = source.forms(item.external.clone())?;
+                Ok((described, forms))
+            });
+            match described {
+                Ok((described, forms)) => {
+                    let forms = forms.iter().filter_map(|form| match domain_form(form) {
+                        Ok(form) => Some(form),
+                        Err(reason) => {
+                            log.push(format!(
+                                "source '{}', item '{}': {reason}",
+                                item.source, item.external
+                            ));
+                            None
+                        }
+                    });
+                    items.push(Item {
+                        id: item.id,
+                        title: described.title,
+                        forms: forms.collect(),
+                    });
+                }
+                Err(error) => log.push(format!(
+                    "source '{}' does not offer '{}' ({error:?}); its tiles will not play",
+                    item.source, item.external
+                )),
+            }
+        }
+
+        let home = config.screens[&station.home].clone();
+        // No transformers yet: the file server and the stream proxy arrive with the HTTP server.
+        let core = Core::new(Setup {
+            home,
+            items,
+            default_output,
+            transformers: Vec::new(),
+        });
+        let mut node = Self {
+            core,
+            queue,
+            outputs,
+            surfaces,
+            next_surface: 1,
+            fonts: FontSet::bundled(),
+            theme: Theme::default(),
+            rendered: HashMap::new(),
+            events: Vec::new(),
+            log,
+        };
+        for output in 0..node.outputs.len() {
+            node.refresh_output(output);
+        }
+        for surface in 0..node.surfaces.len() {
+            node.refresh_surface(surface);
+        }
+        node.pump();
+        Ok(node)
+    }
+
+    /// Handles everything the plugins have reported, and what follows from it, until nothing is left. Returns
+    /// how many reports were handled.
+    pub fn pump(&mut self) -> usize {
+        let mut handled = 0;
+        loop {
+            // Taken out in its own statement, so that the queue is free while the report is handled.
+            let report = self.queue.borrow_mut().pop_front();
+            let Some(report) = report else { return handled };
+            handled += 1;
+            match report {
+                Report::DevicesChanged(Origin::Output(output)) => self.refresh_output(output),
+                Report::DevicesChanged(Origin::Surface(surface)) => self.refresh_surface(surface),
+                Report::KeyUp {
+                    surface,
+                    device,
+                    row,
+                    column,
+                } => {
+                    let Some(&(id, keys)) = self.surfaces[surface].devices.get(&device) else {
+                        continue;
+                    };
+                    if row < keys.rows && column < keys.columns {
+                        let key =
+                            usize::from(row) * usize::from(keys.columns) + usize::from(column);
+                        self.step(Input::KeyPressed { surface: id, key });
+                    }
+                }
+                Report::Transport {
+                    output,
+                    device,
+                    play,
+                    state,
+                } => {
+                    let Some(key) = self.outputs[output].devices.get(&device).cloned() else {
+                        continue;
+                    };
+                    let state = match state {
+                        Reported::Transitioning => Transport::Transitioning,
+                        Reported::Playing => Transport::Playing,
+                        Reported::Paused => Transport::Paused,
+                        Reported::Stopped => Transport::Stopped,
+                    };
+                    self.step(Input::TransportChanged {
+                        output: key,
+                        play: PlayId(play),
+                        state,
+                    });
+                }
+            }
+        }
+    }
+
+    /// The domain events since the last call, in order.
+    pub fn take_events(&mut self) -> Vec<Event> {
+        std::mem::take(&mut self.events)
+    }
+
+    /// What went wrong since the last call, in words: an item a source does not have, a device that refused
+    /// an image. Diagnostics get a proper home with the event log of the panel.
+    pub fn take_log(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.log)
+    }
+
+    fn step(&mut self, input: Input) {
+        for output in self.core.step(input) {
+            match output {
+                CoreOutput::Event(event) => self.events.push(event),
+                CoreOutput::Effect(Effect::ShowTiles { surface, tiles }) => {
+                    self.show(surface, &tiles)
+                }
+                CoreOutput::Effect(Effect::Play {
+                    output, play, plan, ..
+                }) => self.play(&output, play, &plan),
+            }
+        }
+    }
+
+    /// Asks an output plugin for its devices and tells the core which came and which went.
+    fn refresh_output(&mut self, index: usize) {
+        let instance = &mut self.outputs[index];
+        let devices = match instance.plugin.devices() {
+            Ok(devices) => devices,
+            Err(error) => {
+                return self.log.push(format!(
+                    "output '{}' cannot list its devices: {error:?}",
+                    instance.key
+                ));
+            }
+        };
+        let mut inputs = Vec::new();
+        let mut present = BTreeMap::new();
+        for device in devices {
+            let Some(key) = output_key(&instance.key, &device.id) else {
+                self.log.push(format!(
+                    "output '{}': the device '{}' cannot be named and is not used; a device identifier is a \
+                     lower-case key for now",
+                    instance.key, device.id
+                ));
+                continue;
+            };
+            if !instance.devices.contains_key(&device.id) {
+                let accepts = Accepts {
+                    services: device
+                        .accepts
+                        .services
+                        .iter()
+                        .filter_map(|service| service.parse().ok())
+                        .collect(),
+                    schemes: device
+                        .accepts
+                        .http_schemes
+                        .iter()
+                        .filter_map(|scheme| scheme_of(scheme))
+                        .collect(),
+                    local_files: device.accepts.local_files,
+                };
+                inputs.push(Input::OutputAttached {
+                    output: key.clone(),
+                    accepts,
+                });
+            }
+            present.insert(device.id, key);
+        }
+        for (id, key) in &instance.devices {
+            if !present.contains_key(id) {
+                inputs.push(Input::OutputDetached {
+                    output: key.clone(),
+                });
+            }
+        }
+        instance.devices = present;
+        inputs.into_iter().for_each(|input| self.step(input));
+    }
+
+    /// Asks a surface plugin for its devices and tells the core which came and which went.
+    fn refresh_surface(&mut self, index: usize) {
+        let devices = match self.surfaces[index].plugin.devices() {
+            Ok(devices) => devices,
+            Err(error) => {
+                return self
+                    .log
+                    .push(format!("a surface cannot list its devices: {error:?}"));
+            }
+        };
+        let mut inputs = Vec::new();
+        let mut present = BTreeMap::new();
+        for device in devices {
+            let known = self.surfaces[index].devices.get(&device.id).copied();
+            let id = match known {
+                Some((id, keys)) if keys == device.keys => id,
+                // New, or back with another grid: the core lays the screen out again.
+                known => {
+                    let Some(grid) = Grid::new(device.keys.rows, device.keys.columns) else {
+                        self.log.push(format!(
+                            "the surface '{}' has no keys and is not used",
+                            device.id
+                        ));
+                        continue;
+                    };
+                    let id = known.map_or(SurfaceId(self.next_surface), |(id, _)| id);
+                    self.next_surface += u32::from(known.is_none());
+                    inputs.push(Input::SurfaceAttached { surface: id, grid });
+                    id
+                }
+            };
+            present.insert(device.id, (id, device.keys));
+        }
+        for (id, (surface, _)) in &self.surfaces[index].devices {
+            if !present.contains_key(id) {
+                inputs.push(Input::SurfaceDetached { surface: *surface });
+            }
+        }
+        self.surfaces[index].devices = present;
+        inputs.into_iter().for_each(|input| self.step(input));
+    }
+
+    /// Renders tiles and sends them to a surface, one per key.
+    fn show(&mut self, surface: SurfaceId, tiles: &[Tile]) {
+        let found = self.surfaces.iter_mut().find_map(|instance| {
+            let device = instance.devices.iter().find(|(_, (id, _))| *id == surface);
+            device.map(|(device, (_, keys))| (device.clone(), *keys, &mut instance.plugin))
+        });
+        let Some((device, keys, plugin)) = found else {
+            return;
+        };
+        if keys.image_width != keys.image_height {
+            return self.log.push(format!(
+                "the surface '{device}' has keys that are not square; tiles are square"
+            ));
+        }
+        for (index, tile) in tiles.iter().enumerate() {
+            let size = keys.image_width;
+            let image = match self.rendered.get(&(tile.clone(), size)) {
+                Some(image) => image.clone(),
+                None => match render(tile, &Profile { size }, &self.theme, &self.fonts) {
+                    Ok(drawn) => {
+                        let image = Image {
+                            width: drawn.width(),
+                            height: drawn.height(),
+                            rgb: drawn.as_rgb().to_vec(),
+                        };
+                        self.rendered.insert((tile.clone(), size), image.clone());
+                        image
+                    }
+                    Err(error) => {
+                        self.log
+                            .push(format!("the tile {tile:?} cannot be rendered: {error}"));
+                        continue;
+                    }
+                },
+            };
+            let row = (index / usize::from(keys.columns)) as u8;
+            let column = (index % usize::from(keys.columns)) as u8;
+            if let Err(error) = plugin.set_key_image(device.clone(), row, column, image) {
+                self.log.push(format!(
+                    "the surface '{device}' refused the image of key {row}, {column}: {error:?}"
+                ));
+            }
+        }
+    }
+
+    /// Hands a play request to the output. If the output refuses it, the core is told that it stopped, so that
+    /// the tile does not stay "starting" for ever.
+    fn play(&mut self, output: &ConfigKey, play: PlayId, plan: &Plan) {
+        let found = self.outputs.iter_mut().find_map(|instance| {
+            let device = instance.devices.iter().find(|(_, key)| *key == output);
+            device.map(|(device, _)| (device.clone(), &mut instance.plugin))
+        });
+        let result = match (found, plan.via) {
+            (None, _) => Err(format!("the output '{output}' is gone")),
+            (Some(_), Some(transformer)) => Err(format!("this node has no {transformer:?} yet")),
+            (Some((device, plugin)), None) => plugin
+                .play(
+                    device,
+                    PlayRequest {
+                        play: play.0,
+                        form: plugin_form(&plan.form),
+                    },
+                )
+                .map_err(|error| format!("the output '{output}' refused to play: {error:?}")),
+        };
+        if let Err(reason) = result {
+            self.log.push(reason);
+            self.step(Input::TransportChanged {
+                output: output.clone(),
+                play,
+                state: Transport::Stopped,
+            });
+        }
+    }
+}
+
+fn unavailable(kind: &str, key: &ConfigKey, instance: &PluginInstance, reason: &str) -> String {
+    format!(
+        "{kind} '{key}': the plugin '{}' is not available: {reason}",
+        instance.plugin
+    )
+}
+
+/// The key the core knows an output device by: `<instance>/<device>`.
+fn output_key(instance: &ConfigKey, device: &str) -> Option<ConfigKey> {
+    format!("{instance}/{device}").parse().ok()
+}
+
+fn scheme_of(text: &str) -> Option<Scheme> {
+    match text {
+        "http" => Some(Scheme::Http),
+        "https" => Some(Scheme::Https),
+        _ => None,
+    }
+}
+
+/// A form as a plugin reports it, in the core's vocabulary (ADR 0015).
+fn domain_form(form: &PlayableForm) -> Result<Form, String> {
+    match form {
+        PlayableForm::ServiceUri(ServiceUri { service, uri }) => match service.parse() {
+            Ok(service) => Ok(Form::ServiceUri {
+                service,
+                uri: uri.clone(),
+            }),
+            Err(_) => Err(format!("'{service}' is not the name of a service")),
+        },
+        PlayableForm::HttpStream(HttpStream { url }) => {
+            let scheme = url
+                .split_once("://")
+                .and_then(|(scheme, _)| scheme_of(scheme));
+            match scheme {
+                Some(scheme) => Ok(Form::HttpStream {
+                    scheme,
+                    url: url.clone(),
+                }),
+                None => Err(format!("'{url}' is not an http or https address")),
+            }
+        }
+        PlayableForm::LocalFile(LocalFile { path }) => Ok(Form::LocalFile { path: path.clone() }),
+    }
+}
+
+fn plugin_form(form: &Form) -> PlayableForm {
+    match form {
+        Form::ServiceUri { service, uri } => PlayableForm::ServiceUri(ServiceUri {
+            service: service.to_string(),
+            uri: uri.clone(),
+        }),
+        Form::HttpStream { url, .. } => PlayableForm::HttpStream(HttpStream { url: url.clone() }),
+        Form::LocalFile { path } => PlayableForm::LocalFile(LocalFile { path: path.clone() }),
+    }
+}

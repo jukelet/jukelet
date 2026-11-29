@@ -16,10 +16,12 @@ jukelet-api = { workspace = true }
 jukelet-core = { workspace = true }
 jukelet-domain = { workspace = true }
 jukelet-plugin-api = { workspace = true }
-jukelet-render = { workspace = true }
+jukelet-render = { workspace = true, features = ["bundled-fonts"] }
 rusqlite = { workspace = true }
+serde_json = { workspace = true }
 serde = { workspace = true }
 serde-saphyr = { workspace = true }
 
 [dev-dependencies]
 jukelet-core = { workspace = true, features = ["storage-suite"] }
+jukelet-plugin-simulators = { workspace = true }
