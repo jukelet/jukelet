@@ -1,0 +1,712 @@
+# Jukelet – Plugin API specification (draft)
+
+> Version 0.1 (draft, 2026-11-29). Package `jukelet:plugin@0.1.0`. Decisions: ADR 0004 (plugin model), ADR 0015
+> (playback resolution), ADR 0016 (tree providers), ADR 0021 (announcements), ADR 0022 (tiles). The interfaces
+> below are a design draft in WIT; they have not been compiled. Names and shapes will change until the freeze
+> before 1.0.
+
+## 1. Concepts
+
+- A **plugin** is a package: a manifest, a WebAssembly component (or a linked Rust crate implementing the same
+  traits), translations and assets.
+- A plugin **exports** the extension points it provides and **imports** the host services it uses. Imports exist
+  only if the manifest's permissions were granted.
+- A plugin is configured through **instances**: the administrator may create several instances of a source or
+  output plugin (two Spotify accounts, three speakers found by one Sonos plugin are reported by one instance).
+- Calls into a plugin have a deadline. Long work is reported through events to the host sink. The core never
+  waits for a plugin (ADR 0003).
+- Errors are values of one shared type, so the core can turn them into feedback.
+
+## 2. Extension points and services at a glance
+
+| Extension point (exported by plugins) | Interface | Requirement |
+|---|---|---|
+| Content source | `source` | F-SRC-1 to F-SRC-5 |
+| Category tree provider | `tree-provider` | F-EXP-3 |
+| Audio output | `output` | F-OUT-0 |
+| Control surface | `surface` | F-CS-2 |
+| Action | `action` | F-ACT-1 to F-ACT-10 |
+| Widget | `widget` | F-ACT-6 |
+| Icon source | `icon-source` | F-TILE-1 |
+| Service provider: speech | `speech-provider` | F-ACT-11 |
+| Service provider: time | `time-source` | NF-OFF-4 |
+| Service provider: notifications | `notifier` | A-7 |
+| Rule triggers, predicates, effects | `rule-extension` | F-RULE-0 |
+| Behaviour definitions | declared in the manifest | F-BEH-4 |
+| MCP tools | `mcp-tools` | F-PLG-1 |
+| Panel pages, sections, statistics views | declared in the manifest, data through `panel-data` | F-PLG-1 |
+
+| Host service (imported by plugins) | Interface | Permission |
+|---|---|---|
+| Events to the core | `host-events` | always |
+| Logging and metrics | `host-log` | always |
+| Own configuration and key-value storage | `host-store` | always |
+| Own secrets | `host-secrets` | `secrets` |
+| HTTP client (rate-limited, cached) | `host-http` | `network: [hosts]` |
+| Sockets on the LAN | `host-sockets` | `lan` |
+| Discovery (mDNS, SSDP) | `host-discovery` | `lan-discovery` |
+| HID devices | `host-hid` | `hid: [vendor, product]` |
+| Serial ports | `host-serial` | `serial` |
+| Files in named directories | `host-files` | `files: [names]` |
+| Scheduler | `host-jobs` | `jobs` |
+| File server and stream proxy | `host-media` | `media-serving` |
+| Time | `svc-time` | always |
+| Now playing | `svc-now-playing` | `playback-state` |
+| Speech and announcements | `svc-speech`, `svc-announce` | `announce` |
+| Progress and limits (read) | `svc-progress`, `svc-limits` | `listener-state: [profiles]` |
+| History (read) | `svc-history` | `history: [profiles]` |
+| Notifications | `svc-notify` | `notify` |
+| Templates and translations | `svc-text` | always |
+| Commands to the core | `svc-commands` | `commands: [names]` |
+
+## 3. Shared types
+
+```wit
+package jukelet:plugin@0.1.0;
+
+interface types {
+    /// Stable Jukelet item identifier (ADR 0020).
+    type item-id = string;
+    /// Identifier at the provider, opaque to the core.
+    type external-id = string;
+    type instance-id = string;
+    type account-id = string;
+    type message-key = string;
+
+    enum item-kind {
+        artist, album, track, playlist, podcast, episode, audiobook, chapter,
+        station, file, folder, collection, series,
+    }
+
+    record image-ref {
+        /// A URL, a blob hash from the host cache, or a plugin-local asset name.
+        uri: string,
+        width: option<u32>,
+        height: option<u32>,
+    }
+
+    /// Flags a source attaches to content (ADR 0015).
+    flags content-policy {
+        no-overlap,
+        no-alarm,
+        metadata-required,
+        no-transform,
+    }
+
+    record item {
+        external: external-id,
+        kind: item-kind,
+        title: string,
+        subtitle: option<string>,
+        sort-title: option<string>,
+        language: option<string>,
+        duration-ms: option<u64>,
+        artwork: list<image-ref>,
+        explicit: option<bool>,
+        playable: bool,
+        unplayable-reason: option<message-key>,
+        has-children: bool,
+        track-number: option<u32>,
+        disc-number: option<u32>,
+        release-date: option<string>,
+        policy: content-policy,
+        cache-ttl-s: option<u32>,
+    }
+
+    record page {
+        cursor: option<string>,
+        limit: u32,
+    }
+
+    record item-page {
+        items: list<item>,
+        next: option<string>,
+        total: option<u32>,
+    }
+
+    /// One way a source can hand an item to an output (ADR 0015).
+    variant playable-form {
+        service-uri(service-uri),
+        http-stream(http-stream),
+        local-file(local-file),
+    }
+
+    record service-uri {
+        service: string,
+        uri: string,
+        account: option<account-id>,
+    }
+
+    record http-stream {
+        url: string,
+        container: option<string>,
+        codec: option<string>,
+        bitrate: option<u32>,
+        live: bool,
+        seekable: bool,
+        has-inline-metadata: bool,
+    }
+
+    record local-file {
+        path: string,
+        container: option<string>,
+        codec: option<string>,
+    }
+
+    variant error {
+        /// Shown as "offline"; retried when connectivity returns.
+        unreachable(string),
+        /// Shown as "authorisation needed" (F-SRC-9).
+        authorisation-needed,
+        rate-limited(u32),
+        not-found,
+        not-supported,
+        not-playable(message-key),
+        invalid-configuration(string),
+        device-gone,
+        timeout,
+        other(string),
+    }
+}
+```
+
+## 4. Sources
+
+```wit
+interface source {
+    use types.{item, item-page, page, external-id, playable-form, account-id, error, item-kind};
+
+    flags source-capabilities {
+        browse, search, prefix-search, library, favourites-write,
+        change-notifications, per-account-availability, offline,
+    }
+
+    record account-state {
+        account: account-id,
+        label: string,
+        authorised: bool,
+        expires-at: option<u64>,
+        can-play: bool,
+    }
+
+    /// Steps of an interactive sign-in, driven by the panel wizard.
+    variant auth-step {
+        open-url(string),
+        enter-code(string),
+        paste-redirect,
+        done(account-state),
+    }
+
+    capabilities: func() -> source-capabilities;
+    accounts: func() -> result<list<account-state>, error>;
+    begin-auth: func(redirect-base: string) -> result<auth-step, error>;
+    continue-auth: func(input: string) -> result<auth-step, error>;
+
+    get: func(id: external-id, account: option<account-id>) -> result<item, error>;
+    children: func(id: external-id, account: option<account-id>, page: page) -> result<item-page, error>;
+    library-roots: func(account: account-id) -> result<list<item>, error>;
+    search: func(query: string, kinds: list<item-kind>, account: option<account-id>, page: page)
+        -> result<item-page, error>;
+
+    /// Forms in the source's order of preference.
+    forms: func(id: external-id, account: option<account-id>) -> result<list<playable-form>, error>;
+
+    /// Current metadata of a live stream, if the source knows it out of band.
+    live-metadata: func(id: external-id) -> result<option<item>, error>;
+
+    set-favourite: func(id: external-id, account: account-id, value: bool) -> result<_, error>;
+
+    /// Ask for changes since a token: new children, renumbered identifiers, removed items.
+    record change {
+        id: external-id,
+        replaced-by: option<external-id>,
+        removed: bool,
+        new-children: bool,
+    }
+    changes-since: func(token: option<string>) -> result<tuple<list<change>, string>, error>;
+}
+```
+
+## 5. Tree providers
+
+```wit
+interface tree-provider {
+    use types.{item-page, page, image-ref, message-key, external-id, error};
+
+    variant node-name { text(string), message(message-key) }
+
+    enum node-kind { category, listing }
+
+    record node {
+        key: string,
+        name: node-name,
+        icon: option<image-ref>,
+        kind: node-kind,
+        explicit: option<bool>,
+    }
+
+    record node-page { nodes: list<node>, next: option<string> }
+
+    roots: func() -> result<list<node>, error>;
+    child-nodes: func(key: string, page: page) -> result<node-page, error>;
+    /// Entries of a listing node, in the provider's order.
+    entries: func(key: string, page: page) -> result<item-page, error>;
+    /// Entries whose name has a word starting with the prefix; not-supported lets the core filter its cache.
+    entries-by-prefix: func(key: string, prefix: string, page: page) -> result<item-page, error>;
+}
+```
+
+## 6. Outputs
+
+```wit
+interface output {
+    use types.{playable-form, item, error};
+
+    flags output-capabilities {
+        queue, seek, volume, mute, grouping, position, position-events,
+        audible-state, external-change-events, now-playing-metadata, gapless,
+    }
+
+    flags announce-strategies { native-overlay, duck, pause-resume, when-silent }
+
+    /// What the output accepts, matched against playable forms (ADR 0015).
+    record accepted-forms {
+        services: list<accepted-service>,
+        http-schemes: list<string>,
+        http-live: bool,
+        hls: bool,
+        containers: list<string>,
+        codecs: list<string>,
+        local-files: bool,
+    }
+
+    record accepted-service {
+        service: string,
+        /// True when the account is linked on the device itself.
+        account-on-device: bool,
+    }
+
+    record device {
+        id: string,
+        name: string,
+        model: option<string>,
+        capabilities: output-capabilities,
+        accepts: accepted-forms,
+        announce: announce-strategies,
+        volume-max: u8,
+        group: option<string>,
+        is-coordinator: bool,
+    }
+
+    enum transport { stopped, starting, playing, paused, buffering, unknown }
+
+    record state {
+        transport: transport,
+        audible: bool,
+        position-ms: option<u64>,
+        volume: option<u8>,
+        muted: option<bool>,
+        current: option<item>,
+        /// The form the device reports, used to detect foreign playback.
+        current-form: option<playable-form>,
+        queue-index: option<u32>,
+    }
+
+    record play-request {
+        forms: list<playable-form>,
+        start-index: u32,
+        position-ms: u64,
+        metadata: list<item>,
+        shuffle: bool,
+    }
+
+    record clip {
+        form: playable-form,
+        duration-ms: u32,
+        volume: option<u8>,
+        priority-high: bool,
+    }
+
+    devices: func() -> result<list<device>, error>;
+    get-state: func(device: string) -> result<state, error>;
+    play: func(device: string, request: play-request) -> result<_, error>;
+    enqueue: func(device: string, forms: list<playable-form>, metadata: list<item>) -> result<_, error>;
+    pause: func(device: string) -> result<_, error>;
+    resume: func(device: string) -> result<_, error>;
+    stop: func(device: string) -> result<_, error>;
+    next: func(device: string) -> result<_, error>;
+    previous: func(device: string) -> result<_, error>;
+    seek: func(device: string, position-ms: u64) -> result<_, error>;
+    set-volume: func(device: string, volume: u8) -> result<_, error>;
+    set-mute: func(device: string, muted: bool) -> result<_, error>;
+    /// Only called with a strategy the device declared.
+    announce: func(device: string, clip: clip, strategy: announce-strategies) -> result<_, error>;
+    join: func(device: string, coordinator: string) -> result<_, error>;
+    leave: func(device: string) -> result<_, error>;
+}
+```
+
+State changes, device arrival and removal, and group topology changes are reported through `host-events`.
+
+## 7. Control surfaces
+
+```wit
+interface surface {
+    use types.{error};
+
+    record key-grid { rows: u8, columns: u8, image-width: u16, image-height: u16, has-display: bool }
+
+    record dial { index: u8, has-press: bool }
+
+    record strip { width: u16, height: u16, touch: bool }
+
+    flags surface-capabilities {
+        hot-plug, brightness, card-reader, card-removal, key-release,
+        large-areas, sleep,
+    }
+
+    record device {
+        id: string,
+        name: string,
+        model: option<string>,
+        keys: option<key-grid>,
+        dials: list<dial>,
+        strip: option<strip>,
+        capabilities: surface-capabilities,
+    }
+
+    /// Pixels come from the core's renderer in the format the device asked for.
+    record image { width: u16, height: u16, rgb: list<u8> }
+
+    devices: func() -> result<list<device>, error>;
+    set-key-image: func(device: string, row: u8, column: u8, image: image) -> result<_, error>;
+    set-strip-image: func(device: string, x: u16, image: image) -> result<_, error>;
+    set-brightness: func(device: string, percent: u8) -> result<_, error>;
+    clear: func(device: string) -> result<_, error>;
+}
+```
+
+Raw input is reported through `host-events` as key down and up, dial turn, strip touch, card present and card
+removed. The core derives short, long and double presses (F-ACT-7), so every surface behaves the same.
+
+## 8. Actions, widgets, icons
+
+```wit
+interface action {
+    use types.{error, message-key};
+
+    record action-def {
+        name: string,
+        title: message-key,
+        /// JSON Schema of the parameters, used by the panel, validation and MCP.
+        parameters-schema: string,
+        required-capabilities: list<string>,
+    }
+
+    record invocation-context {
+        station: option<string>,
+        profile: string,
+        output: option<string>,
+        language: string,
+        /// Present when invoked by a rule.
+        rule: option<string>,
+    }
+
+    variant outcome {
+        done,
+        /// Feedback tile and optional spoken message.
+        feedback(message-key),
+        /// Commands for the core to run on the plugin's behalf, through the command gate.
+        commands(list<string>),
+    }
+
+    actions: func() -> list<action-def>;
+    invoke: func(name: string, parameters: string, context: invocation-context) -> result<outcome, error>;
+}
+
+interface widget {
+    use types.{error, message-key, image-ref};
+
+    record widget-def { name: string, title: message-key, parameters-schema: string }
+
+    /// A subset of the core's tile description (ADR 0022).
+    record tile-content {
+        icon: option<image-ref>,
+        emoji: option<string>,
+        lines: list<string>,
+        badge: option<string>,
+        progress: option<f32>,
+        /// Ask to be called again after this many milliseconds; none means "only on events".
+        refresh-ms: option<u32>,
+    }
+
+    widgets: func() -> list<widget-def>;
+    render: func(name: string, parameters: string, profile: string, language: string)
+        -> result<tile-content, error>;
+}
+
+interface icon-source {
+    use types.{error};
+    /// Returns encoded image bytes (PNG, JPEG or SVG) for an icon name in this source's namespace.
+    resolve: func(name: string, size: u16) -> result<list<u8>, error>;
+}
+```
+
+A "magic button" (F-ACT-10) is an action that reads services and returns a spoken template, for example
+`weather.say` using `host-http`, `svc-text` and `svc-announce`.
+
+## 9. Service providers and rule extensions
+
+```wit
+interface speech-provider {
+    use types.{error};
+
+    record voice { id: string, name: string, languages: list<string>, supports-language-tags: bool }
+
+    record audio { mime: string, data: list<u8>, duration-ms: u32 }
+
+    voices: func() -> result<list<voice>, error>;
+    synthesise: func(text: string, voice: string, language: string) -> result<audio, error>;
+}
+
+interface time-source {
+    use types.{error};
+    /// Milliseconds since the Unix epoch, and whether this source considers itself synchronised.
+    now: func() -> result<tuple<u64, bool>, error>;
+}
+
+interface notifier {
+    use types.{error, message-key};
+    notify: func(title: message-key, body: message-key, values: string, severity: string) -> result<_, error>;
+}
+
+interface rule-extension {
+    use types.{error, message-key};
+
+    record definition { name: string, title: message-key, parameters-schema: string }
+
+    triggers: func() -> list<definition>;
+    predicates: func() -> list<definition>;
+    effects: func() -> list<definition>;
+
+    /// Predicates must be pure functions of their inputs and the evaluation context (JSON).
+    evaluate: func(predicate: string, parameters: string, context: string) -> result<bool, error>;
+    apply: func(effect: string, parameters: string, context: string) -> result<_, error>;
+}
+
+interface mcp-tools {
+    use types.{error, message-key};
+
+    record tool { name: string, description: message-key, input-schema: string, destructive: bool }
+
+    tools: func() -> list<tool>;
+    /// The caller's permissions were already checked against the tool's declared command scopes.
+    call: func(name: string, input: string, user: string) -> result<string, error>;
+}
+
+interface panel-data {
+    use types.{error};
+    /// Data for a declarative panel page or statistics view declared in the manifest.
+    query: func(view: string, parameters: string, user: string) -> result<string, error>;
+}
+```
+
+Triggers fire by the plugin emitting a `rule-trigger` event through `host-events`.
+
+## 10. Host interfaces (selection)
+
+```wit
+interface host-events {
+    use types.{item};
+
+    variant event {
+        device-added(string),
+        device-removed(string),
+        output-state(tuple<string, string>),        // device, state as JSON of output.state
+        topology-changed,
+        key-down(tuple<string, u8, u8>),
+        key-up(tuple<string, u8, u8>),
+        dial-turned(tuple<string, u8, s16>),
+        dial-pressed(tuple<string, u8, bool>),
+        strip-touched(tuple<string, u16, u16>),
+        card-present(tuple<string, string>),        // reader, card uid
+        card-removed(tuple<string, string>),
+        source-changed(string),                     // instance; core then calls changes-since
+        account-state-changed(string),
+        widget-invalidated(string),
+        rule-trigger(tuple<string, string>),        // trigger name, payload as JSON
+    }
+
+    emit: func(event: event);
+}
+
+interface host-http {
+    use types.{error};
+
+    record request {
+        method: string,
+        url: string,
+        headers: list<tuple<string, string>>,
+        body: option<list<u8>>,
+        /// Seconds a successful GET may be served from the host cache.
+        cache-s: option<u32>,
+        /// Lower numbers are sent first; exploration uses a lower priority than playback.
+        priority: u8,
+        timeout-ms: u32,
+    }
+
+    record response { status: u16, headers: list<tuple<string, string>>, body: list<u8>, from-cache: bool }
+
+    /// Rate limits, retries with back-off and the circuit breaker are applied by the host (A-6).
+    send: func(request: request) -> result<response, error>;
+    /// Declares the limits the plugin wants for a host name; the host may apply stricter ones.
+    set-budget: func(host: string, requests-per-minute: u32, burst: u32);
+}
+
+interface host-hid {
+    use types.{error};
+
+    record device-info { path: string, vendor: u16, product: u16, serial: option<string> }
+
+    resource connection {
+        write: func(data: list<u8>) -> result<_, error>;
+        send-feature-report: func(data: list<u8>) -> result<_, error>;
+        get-feature-report: func(report-id: u8, length: u16) -> result<list<u8>, error>;
+        /// Input reports arrive as events on the plugin's input callback.
+        close: func();
+    }
+
+    enumerate: func() -> result<list<device-info>, error>;
+    open: func(path: string) -> result<connection, error>;
+}
+
+interface host-store {
+    use types.{error};
+    configuration: func(instance: string) -> result<string, error>;
+    get: func(key: string) -> result<option<list<u8>>, error>;
+    set: func(key: string, value: list<u8>) -> result<_, error>;
+    delete: func(key: string) -> result<_, error>;
+}
+
+interface host-secrets {
+    use types.{error};
+    get: func(name: string) -> result<option<string>, error>;
+    set: func(name: string, value: string) -> result<_, error>;
+}
+
+interface host-media {
+    use types.{error, playable-form};
+    /// Returns an HTTP form for a local file, served by the node on the LAN.
+    serve-file: func(path: string) -> result<playable-form, error>;
+    /// Returns a plain-HTTP form for a stream that the output cannot fetch itself.
+    proxy-stream: func(url: string) -> result<playable-form, error>;
+}
+
+interface svc-announce {
+    use types.{error, message-key};
+    /// Speaks a translated template on an output; the core picks the strategy (ADR 0021).
+    say: func(output: string, template: message-key, values: string, profile: string) -> result<_, error>;
+    play-clip: func(output: string, asset: string) -> result<_, error>;
+}
+```
+
+The remaining host interfaces (`host-log`, `host-sockets`, `host-discovery`, `host-serial`, `host-files`,
+`host-jobs`, `svc-time`, `svc-now-playing`, `svc-speech`, `svc-progress`, `svc-limits`, `svc-history`,
+`svc-notify`, `svc-text`, `svc-commands`) follow the same pattern and are specified with the SDK in milestone 0.7.
+
+## 11. Worlds
+
+```wit
+world source-plugin {
+    import host-events;
+    import host-log;
+    import host-store;
+    import host-secrets;
+    import host-http;
+    export source;
+    export tree-provider;
+}
+
+world output-plugin {
+    import host-events;
+    import host-log;
+    import host-store;
+    import host-sockets;
+    import host-discovery;
+    import host-media;
+    export output;
+}
+
+world surface-plugin {
+    import host-events;
+    import host-log;
+    import host-store;
+    import host-hid;
+    export surface;
+}
+
+world action-plugin {
+    import host-log;
+    import host-store;
+    import host-http;
+    import svc-text;
+    import svc-announce;
+    export action;
+    export widget;
+}
+```
+
+A plugin may define its own world combining any exports; these four are the SDK's templates.
+
+## 12. Manifest
+
+```yaml
+# plugin.yaml
+schema: 1
+id: jellyfin                      # namespace for its behaviours, actions, messages
+name: Jellyfin
+version: 0.3.0
+licence: Apache-2.0
+authors: ["…"]
+api: "^0.1"                       # compatible jukelet:plugin range
+provides: [source, tree-provider]
+instances: multiple               # single | multiple
+requires-capabilities: []         # host capabilities (ADR 0008)
+permissions:
+  network: ["{instance.server-host}"]   # may refer to instance configuration
+  secrets: true
+  jobs: true
+configuration-schema: schema/instance.json
+behaviours:
+  - key: jellyfin.prefer-original-audio
+    schema: { type: boolean }
+    default: false
+    applies-to: [album, track]
+translations: i18n/                # Fluent files per language
+panel:
+  settings: generated              # form from the configuration schema
+external-programs: []
+```
+
+## 13. Compatibility, testing and tooling (F-PLG-2, F-PLG-6)
+
+- **Versioning**: semver on the `jukelet:plugin` package. The host loads plugins built against the current and the
+  previous major version. Deprecated functions stay for at least one minor release and are reported at
+  installation.
+- **Contract tests**: the SDK ships one suite per extension point. A source must, for example, return stable
+  identifiers across calls, page without duplicates, report `authorisation-needed` instead of failing, and never
+  block past the deadline. A plugin passes its suites against the SDK's host simulator before it can be listed.
+- **Simulators**: the virtual surface, simulated output and simulated source of `architecture/test-strategy.md`
+  are available to authors, so an output plugin can be exercised by a scripted source and the other way round.
+- **Template and examples**: a project template per world; example plugins: a folder-of-files source, a
+  null output, a "what time is it" action, a clock widget.
+- **Linked plugins** implement Rust traits generated from the same WIT and run the same suites.
+
+## 14. Open points
+
+1. WASI 0.2 with host-managed concurrency or WASI 0.3 native async for the exported interfaces (decide before the
+   freeze; ADR 0004).
+2. Whether large payloads (images to a surface, synthesised audio) are passed as byte lists or as handles to host
+   blobs; to be decided by measurement on a Raspberry Pi Zero 2 W.
+3. The exact form of declarative panel pages.
+4. Streaming of device input for HID through a callback export versus polling a resource.
