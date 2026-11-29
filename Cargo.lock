@@ -373,10 +373,12 @@ dependencies = [
  "jukelet-plugin-api",
  "jukelet-plugin-simulators",
  "jukelet-render",
+ "png",
  "rusqlite",
  "serde",
  "serde-saphyr",
  "serde_json",
+ "sha2",
 ]
 
 [[package]]
