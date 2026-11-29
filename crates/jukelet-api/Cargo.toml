@@ -1,0 +1,15 @@
+[package]
+name = "jukelet-api"
+description = "Types of the Jukelet application API: commands, queries, events and errors"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+jukelet-domain = { workspace = true }

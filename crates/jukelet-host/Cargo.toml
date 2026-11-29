@@ -1,0 +1,19 @@
+[package]
+name = "jukelet-host"
+description = "Jukelet host for Linux, macOS and Windows: executes the effects of the core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+jukelet-api = { workspace = true }
+jukelet-core = { workspace = true }
+jukelet-domain = { workspace = true }
+jukelet-plugin-api = { workspace = true }
+jukelet-render = { workspace = true }
