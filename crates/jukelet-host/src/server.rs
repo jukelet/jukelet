@@ -24,7 +24,8 @@ use axum::body::Bytes;
 use axum::extract::ws::{Message as Frame, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Query, Request, State};
 use axum::http::header::{
-    ACCEPT_RANGES, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, HOST, ORIGIN, RANGE,
+    ACCEPT_RANGES, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_SECURITY_POLICY,
+    CONTENT_TYPE, HOST, ORIGIN, RANGE,
 };
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::middleware::{self, Next};
@@ -262,7 +263,7 @@ fn router(api: Api, address: SocketAddr, pages: Option<PathBuf>) -> Router {
         .route(&format!("{base}/tiles/{{hash}}"), get(tile))
         .route(&format!("{base}/stream"), get(stream))
         .route("/media/{name}", get(media))
-        .fallback(move |uri: Uri| page(pages.clone(), uri))
+        .fallback(move |uri: Uri, headers: HeaderMap| page(pages.clone(), uri, headers))
         .layer(middleware::from_fn(move |request: Request, next: Next| {
             guard(address.port(), request, next)
         }))
@@ -389,7 +390,7 @@ const NO_PAGES: &str = "<!doctype html>
 ";
 
 /// Serves a file of the WebUI. Only files below the folder are served, and none whose name starts with a dot.
-async fn page(pages: Option<PathBuf>, uri: Uri) -> Response {
+async fn page(pages: Option<PathBuf>, uri: Uri, headers: HeaderMap) -> Response {
     let nothing = || {
         let error = Error {
             kind: ErrorKind::Validation,
@@ -402,7 +403,14 @@ async fn page(pages: Option<PathBuf>, uri: Uri) -> Response {
     let Some(pages) = pages else {
         return match path {
             "" | "index.html" => {
-                ([(CONTENT_TYPE, "text/html; charset=utf-8")], NO_PAGES).into_response()
+                // This page is one file with its style inside; it loads and does nothing else.
+                let policy =
+                    "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'";
+                let headers = [
+                    (CONTENT_TYPE, "text/html; charset=utf-8"),
+                    (CONTENT_SECURITY_POLICY, policy),
+                ];
+                (headers, NO_PAGES).into_response()
             }
             _ => nothing(),
         };
@@ -441,7 +449,42 @@ async fn page(pages: Option<PathBuf>, uri: Uri) -> Response {
     } else {
         "no-cache"
     };
-    ([(CONTENT_TYPE, kind), (CACHE_CONTROL, cache)], file).into_response()
+    let mut response = ([(CONTENT_TYPE, kind), (CACHE_CONTROL, cache)], file).into_response();
+    if extension == "html" {
+        // The guard has checked that this is the server's own name.
+        let host = headers
+            .get(HOST)
+            .and_then(|host| host.to_str().ok())
+            .unwrap_or_default();
+        if let Ok(policy) = content_security_policy(host).parse() {
+            response
+                .headers_mut()
+                .insert(CONTENT_SECURITY_POLICY, policy);
+        }
+    }
+    response
+}
+
+/// What a page of the WebUI may do, enforced by the browser: load its own scripts, styles and images, talk to
+/// this node, and play sound from this node or from the address of a stream. Nothing else: no script or style
+/// written into the page, no other site's code, no frame around it. If a page is ever made to show text that
+/// someone else wrote as markup, the damage stops here.
+fn content_security_policy(host: &str) -> String {
+    [
+        "default-src 'self'",
+        "script-src 'self'",
+        "style-src 'self'",
+        // The page's icon is an empty `data:` address.
+        "img-src 'self' data:",
+        // A radio station's stream is at the station's own address.
+        "media-src 'self' http: https:",
+        // The event stream is a WebSocket to this node; browsers differ on whether 'self' covers it.
+        &format!("connect-src 'self' ws://{host}"),
+        "base-uri 'none'",
+        "form-action 'none'",
+        "frame-ancestors 'none'",
+    ]
+    .join("; ")
 }
 
 /// Serves a local file that the node handed to an output, whole or the byte range asked for, so that a player

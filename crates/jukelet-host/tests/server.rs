@@ -551,6 +551,13 @@ fn the_node_serves_the_pages_of_the_webui() {
             page.head
         );
         assert_eq!(page.body, b"<!doctype html><title>Jukelet</title>");
+        // The browser is told what the page may do: its own files, this node, and sound from a stream.
+        let policy = format!(
+            "content-security-policy: default-src 'self'; script-src 'self'; style-src 'self'; \
+             img-src 'self' data:; media-src 'self' http: https:; connect-src 'self' ws://{at}; \
+             base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+        );
+        assert!(page.head.contains(&policy), "{}", page.head);
     }
     let script = get(at, "/assets/index-B9HDbf03.js");
     assert_eq!(
@@ -561,6 +568,10 @@ fn the_node_serves_the_pages_of_the_webui() {
         script.head.contains("content-type: text/javascript"),
         "{}",
         script.head
+    );
+    assert!(
+        !script.head.contains("content-security-policy"),
+        "the policy belongs to pages"
     );
     assert!(
         script
@@ -619,6 +630,12 @@ fn a_node_without_its_pages_says_how_to_build_them() {
     assert!(
         text.contains("npm ci &amp;&amp; npm run build") && text.contains("/api/v1"),
         "{text}"
+    );
+    assert!(
+        page.head
+            .contains("content-security-policy: default-src 'none'"),
+        "{}",
+        page.head
     );
     assert_eq!(get(server.address(), "/assets/index.js").status, 404);
 }
