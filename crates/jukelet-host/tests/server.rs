@@ -5,7 +5,7 @@ mod common;
 
 use common::*;
 use jukelet_host::node::Node;
-use jukelet_host::server::Server;
+use jukelet_host::server::{Pages, Server};
 use serde_json::{Value, json};
 use std::net::{SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
@@ -527,12 +527,16 @@ fn pages(test: &str) -> std::path::PathBuf {
 #[test]
 fn the_node_serves_the_pages_of_the_webui() {
     let folder = pages("served");
-    let server = Server::start_with_pages("127.0.0.1:0".parse().unwrap(), Some(folder), |_| {
-        let config =
-            jukelet_host::config::parse(HOUSEHOLD, "home.yaml").expect("the household is valid");
-        let node = Node::start(&config, &Simulators::default(), None)?;
-        Ok((node, Box::new(|| {}) as Box<dyn FnMut()>))
-    })
+    let server = Server::start_with_pages(
+        "127.0.0.1:0".parse().unwrap(),
+        Pages::Folder(folder),
+        |_| {
+            let config = jukelet_host::config::parse(HOUSEHOLD, "home.yaml")
+                .expect("the household is valid");
+            let node = Node::start(&config, &Simulators::default(), None)?;
+            Ok((node, Box::new(|| {}) as Box<dyn FnMut()>))
+        },
+    )
     .expect("the server starts");
     let at = server.address();
 
@@ -721,5 +725,64 @@ fn the_server_serves_every_operation_of_the_api() {
             "no-such-operation",
             "{name} is served as the wrong kind"
         );
+    }
+}
+
+#[test]
+fn a_program_can_carry_its_pages_inside_itself() {
+    static FILES: &[(&str, &[u8])] = &[
+        ("index.html", b"<!doctype html><title>Embedded</title>"),
+        ("assets/index-B9HDbf03.js", b"console.log('embedded')"),
+    ];
+    let server = Server::start_with_pages(
+        "127.0.0.1:0".parse().unwrap(),
+        Pages::Embedded(FILES),
+        |_| {
+            let config = jukelet_host::config::parse(HOUSEHOLD, "home.yaml")
+                .expect("the household is valid");
+            let node = Node::start(&config, &Simulators::default(), None)?;
+            Ok((node, Box::new(|| {}) as Box<dyn FnMut()>))
+        },
+    )
+    .expect("the server starts");
+    let at = server.address();
+
+    // The same answers as from a folder: the page with its policy, asked for again every time, and the files
+    // the build named after their content, kept for ever.
+    let page = get(at, "/");
+    assert_eq!(
+        (page.status, page.body.as_slice()),
+        (200, &b"<!doctype html><title>Embedded</title>"[..])
+    );
+    assert!(
+        page.head.contains("cache-control: no-cache"),
+        "{}",
+        page.head
+    );
+    assert!(
+        page.head
+            .contains("content-security-policy: default-src 'self'"),
+        "{}",
+        page.head
+    );
+    let script = get(at, "/assets/index-B9HDbf03.js");
+    assert_eq!(
+        (script.status, script.body.as_slice()),
+        (200, &b"console.log('embedded')"[..])
+    );
+    assert!(
+        script.head.contains("content-type: text/javascript"),
+        "{}",
+        script.head
+    );
+    assert!(script.head.contains("immutable"), "{}", script.head);
+
+    for path in [
+        "/assets/missing.js",
+        "/../index.html",
+        "/assets",
+        "/index.htm",
+    ] {
+        assert_eq!(get(at, path).status, 404, "{path}");
     }
 }
