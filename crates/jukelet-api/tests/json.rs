@@ -1,7 +1,8 @@
 //! The JSON form of the API. These documents are the contract: a change here is a change for every client.
 
 use jukelet_api::error::{Error, ErrorKind};
-use jukelet_api::playback::{Now, NowPlaying, Playing, State};
+use jukelet_api::node::{Described, Overview};
+use jukelet_api::playback::{Now, NowPlaying, Playing, State, Stop};
 use jukelet_api::stream::{Event, Message, Subscribe, Topic};
 use jukelet_api::surface::{Gesture, Key, Live, Press, Screen, Shown};
 use jukelet_api::{Kind, Operation};
@@ -48,6 +49,7 @@ fn playing() -> Playing {
             item: "itm_72x8ws9vs0ytzn5rbpe61m8ngr".parse().unwrap(),
             title: "Trójka".into(),
             state: State::Starting,
+            stream: None,
         }),
     }
 }
@@ -239,5 +241,56 @@ fn every_type_has_a_json_schema() {
         schema::<<NowPlaying as Operation>::Output>()
             .to_string()
             .contains("starting")
+    );
+}
+
+#[test]
+fn stopping_and_the_stream_of_a_browser_output() {
+    assert_eq!((Stop::NAME, Stop::KIND), ("playback.stop", Kind::Command));
+    is_written_as(
+        &Stop {
+            output: "demo/browser".parse().unwrap(),
+        },
+        json!({ "output": "demo/browser" }),
+    );
+
+    // The address is there for an output that was handed a stream, and left out otherwise.
+    let with_stream = Now {
+        item: "itm_72x8ws9vs0ytzn5rbpe61m8ngr".parse().unwrap(),
+        title: "Scale".into(),
+        state: State::Playing,
+        stream: Some("http://127.0.0.1:7878/media/0123456789abcdef0123456789abcdef.wav".into()),
+    };
+    is_written_as(
+        &with_stream,
+        json!({
+            "item": "itm_72x8ws9vs0ytzn5rbpe61m8ngr", "title": "Scale", "state": "playing",
+            "stream": "http://127.0.0.1:7878/media/0123456789abcdef0123456789abcdef.wav",
+        }),
+    );
+    let without = serde_json::to_value(Now {
+        stream: None,
+        ..with_stream
+    })
+    .unwrap();
+    assert!(without.get("stream").is_none(), "{without}");
+}
+
+#[test]
+fn the_overview_of_a_node() {
+    assert_eq!(
+        (Overview::NAME, Overview::KIND),
+        ("node.overview", Kind::Query)
+    );
+    is_written_as(&Overview {}, json!({}));
+    assert!(serde_json::from_value::<Overview>(json!({ "verbose": true })).is_err());
+    let described = Described {
+        surfaces: vec!["deck".parse().unwrap()],
+        outputs: vec!["demo/browser".parse().unwrap()],
+        default_output: "demo/browser".parse().unwrap(),
+    };
+    is_written_as(
+        &described,
+        json!({ "surfaces": ["deck"], "outputs": ["demo/browser"], "default-output": "demo/browser" }),
     );
 }

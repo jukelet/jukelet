@@ -19,6 +19,7 @@
 extern crate alloc;
 
 pub mod error;
+pub mod node;
 pub mod playback;
 pub mod stream;
 pub mod surface;

@@ -1,0 +1,34 @@
+//! The node itself: what it has.
+
+use crate::{Kind, Operation};
+use alloc::string::String;
+use alloc::vec::Vec;
+use jukelet_domain::id::ConfigKey;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+/// `node.overview`: the surfaces and outputs of the node, for a client that does not know their names yet.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct Overview {}
+
+impl Operation for Overview {
+    const NAME: &'static str = "node.overview";
+    const KIND: Kind = Kind::Query;
+    type Output = Described;
+}
+
+/// What a node has.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct Described {
+    /// The attached surfaces that can be named in the API, in the order of their names.
+    #[schemars(with = "Vec<String>")]
+    pub surfaces: Vec<ConfigKey>,
+    /// The attached outputs, in the order of their names.
+    #[schemars(with = "Vec<String>")]
+    pub outputs: Vec<ConfigKey>,
+    /// The output that presses on the surfaces play on. It is named also while it is not attached.
+    #[schemars(with = "String")]
+    pub default_output: ConfigKey,
+}
