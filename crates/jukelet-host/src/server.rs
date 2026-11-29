@@ -3,6 +3,8 @@
 //! - `POST /api/v1/commands/{name}` with the command as a JSON body.
 //! - `GET /api/v1/queries/{name}` with the query's fields as parameters.
 //! - `GET /api/v1/tiles/{hash}`: the image of a tile, which never changes.
+//! - Every other path: the WebUI, static files that the node serves itself, so that the page works without the
+//!   internet (NF-OFF-7).
 //! - `GET /media/{name}`: a local file that the node handed to an output as a stream (the file server of
 //!   ADR 0015), whole or in byte ranges.
 //! - `GET /api/v1/stream`: a WebSocket. The client sends a subscription, gets the current state of what it
@@ -93,6 +95,16 @@ impl Server {
         address: SocketAddr,
         start: impl FnOnce(&str) -> Result<(Node, Tick), Vec<String>> + Send + 'static,
     ) -> Result<Self, Vec<String>> {
+        Self::start_with_pages(address, None, start)
+    }
+
+    /// As [`start`](Self::start), and serves the WebUI from `pages`, the folder its build writes. Without a
+    /// folder the server answers `/` with a page that says how to build it.
+    pub fn start_with_pages(
+        address: SocketAddr,
+        pages: Option<PathBuf>,
+        start: impl FnOnce(&str) -> Result<(Node, Tick), Vec<String>> + Send + 'static,
+    ) -> Result<Self, Vec<String>> {
         if !address.ip().is_loopback() {
             return Err(vec![format!(
                 "the API listens on this machine only until sign-in exists; {} is not a loopback address",
@@ -136,7 +148,7 @@ impl Server {
             runtime.block_on(async move {
                 let listener =
                     tokio::net::TcpListener::from_std(listener).expect("the listener is ready");
-                let _ = axum::serve(listener, router(api, address))
+                let _ = axum::serve(listener, router(api, address, pages))
                     .with_graceful_shutdown(async {
                         let _ = stopped.await;
                     })
@@ -237,7 +249,7 @@ fn json(value: impl Serialize) -> serde_json::Value {
     serde_json::to_value(value).expect("the types of the API are plain data")
 }
 
-fn router(api: Api, address: SocketAddr) -> Router {
+fn router(api: Api, address: SocketAddr, pages: Option<PathBuf>) -> Router {
     let base = format!("/api/v{VERSION}");
     Router::new()
         .route(&format!("{base}/commands/{{name}}"), post(command))
@@ -245,13 +257,7 @@ fn router(api: Api, address: SocketAddr) -> Router {
         .route(&format!("{base}/tiles/{{hash}}"), get(tile))
         .route(&format!("{base}/stream"), get(stream))
         .route("/media/{name}", get(media))
-        .fallback(|| async {
-            failure(
-                ErrorKind::Validation,
-                "no-such-path",
-                "there is nothing at this path",
-            )
-        })
+        .fallback(move |uri: Uri| page(pages.clone(), uri))
         .layer(middleware::from_fn(move |request: Request, next: Next| {
             guard(address.port(), request, next)
         }))
@@ -351,6 +357,75 @@ async fn tile(State(api): State<Api>, Path(hash): Path<String>) -> Response {
         ),
         Err(error) => respond(&error),
     }
+}
+
+/// What the server says at `/` when it was not given the WebUI's files.
+const NO_PAGES: &str = "<!doctype html>
+<html lang=\"en\">
+<meta charset=\"utf-8\">
+<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">
+<title>Jukelet</title>
+<body style=\"font-family: system-ui, sans-serif; max-width: 40rem; margin: 2rem auto; padding: 0 1.25rem\">
+<h1>Jukelet</h1>
+<p>This node is running, and its API answers at <code>/api/v1</code>.</p>
+<p>The pages of the WebUI are not here. In a clone of the repository, build them with
+<code>npm ci &amp;&amp; npm run build</code> in the folder <code>webui</code> and start the node again.</p>
+";
+
+/// Serves a file of the WebUI. Only files below the folder are served, and none whose name starts with a dot.
+async fn page(pages: Option<PathBuf>, uri: Uri) -> Response {
+    let nothing = || {
+        let error = Error {
+            kind: ErrorKind::Validation,
+            message: "there is nothing at this path".into(),
+            reason: Some("no-such-path".into()),
+        };
+        (StatusCode::NOT_FOUND, Json(error)).into_response()
+    };
+    let path = uri.path().strip_prefix('/').unwrap_or(uri.path());
+    let Some(pages) = pages else {
+        return match path {
+            "" | "index.html" => {
+                ([(CONTENT_TYPE, "text/html; charset=utf-8")], NO_PAGES).into_response()
+            }
+            _ => nothing(),
+        };
+    };
+    let path = if path.is_empty() { "index.html" } else { path };
+    // The address is used as it was sent: a part that is `..`, empty, hidden or encoded names no file here.
+    let plain = path.split('/').all(|part| {
+        !part.is_empty()
+            && !part.starts_with('.')
+            && part
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    });
+    if !plain {
+        return nothing();
+    }
+    let Ok(file) = tokio::fs::read(pages.join(path)).await else {
+        return nothing();
+    };
+    let extension = path.rsplit_once('.').map_or("", |(_, extension)| extension);
+    let kind = match extension {
+        "html" => "text/html; charset=utf-8",
+        "js" => "text/javascript; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "json" | "map" => "application/json",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "ico" => "image/x-icon",
+        "woff2" => "font/woff2",
+        _ => "application/octet-stream",
+    };
+    // The build names the files in `assets` after their content, so they never change; a page is always asked
+    // for again, so that a new build is seen at once.
+    let cache = if path.starts_with("assets/") {
+        "public, max-age=31536000, immutable"
+    } else {
+        "no-cache"
+    };
+    ([(CONTENT_TYPE, kind), (CACHE_CONTROL, cache)], file).into_response()
 }
 
 /// Serves a local file that the node handed to an output, whole or the byte range asked for, so that a player
