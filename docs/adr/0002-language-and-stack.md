@@ -1,6 +1,6 @@
 # 0002. Language and stack
 
-- Status: proposed (two hardware checks outstanding, see "Evidence still missing")
+- Status: accepted (2026-11-29, by the project owner, after the three checks passed; see "Evidence still missing")
 - Date: 2026-11-29
 - Requirements: A-4, NF-PLAT-1, NF-PLAT-4, NF-PERF-1, OSS-1, OSS-4, V-7; decisions Q-04, Q-10
 
@@ -92,6 +92,75 @@ accepted, three throwaway checks are run and their results appended here:
 If check 3 fails for the renderer's dependencies, the Embedded variant gets a reduced renderer behind the same
 interface (ADR 0022); if checks 1 or 2 fail in Rust, the affected plugin is the place to change, not the core
 language.
+
+### Result of check 1 (2026-11-29)
+
+Passed on a SYMFONISK Bookshelf speaker, driven from macOS on the same LAN.
+
+Playback used the commands of the Rust prototype (`sonos-proto`, with `sonos-api` 0.8.0), which until now had
+only been compiled. Events used `spikes/sonos-check`, a listener written with the standard library only: it
+subscribes to the AVTransport service (UPnP eventing) and receives the notifications over HTTP.
+
+| Item | Play request | Audible after | Events received |
+|---|---|---|---|
+| Radio stream (AAC over HTTP) | 154 ms | 2.4 s | `STOPPED`, `TRANSITIONING`, `PLAYING`; `STOPPED` on pause |
+| Local file served over HTTP from the test machine | 93 ms | 0.5 s | `PLAYING`; `PAUSED_PLAYBACK` on pause |
+| Spotify track through the speaker's own Spotify service | 667 ms | 3.6 s | `STOPPED`, `TRANSITIONING`, `PLAYING`; `PAUSED_PLAYBACK` on pause |
+
+Thirteen notifications arrived in 95 seconds, each with the transport state and the track URI, and the speaker
+accepted the unsubscription. "Audible after" is the prototype's polling of the transport state, not a
+measurement of sound.
+
+Limits of this result: one speaker model and one firmware; no group of speakers; events were received for 95
+seconds, so subscription renewal and recovery after the speaker restarts are untested; the event listener does
+not use the Sonos library's own event support; the newer `sonos-api` 0.11 was not tried.
+
+### Result of check 2 (2026-11-29)
+
+Passed on a Stream Deck XL (32 keys, 96 × 96 pixel JPEG, firmware 2.01.002L) attached to an x86_64 Debian 13
+machine.
+
+`spikes/streamdeck-check` uses `elgato-streamdeck` 0.14.0. Twenty full screens of 32 distinct images:
+
+| | Encode 32 images | Write to the device | Total |
+|---|---|---|---|
+| Minimum | | | 51.9 ms |
+| Median | about 6 ms | about 65 ms | 70.6 ms |
+| Maximum | | | 78.7 ms |
+
+The maximum is about a quarter of the 300 ms screen-transition budget (NF-PERF-1). The time excludes rendering
+the tiles, which the prototype measured at 0.5–1.2 ms each.
+
+Key input: in a 30-second run a person pressed 54 keys across the whole device and the program received 108
+events, a press and a release for each, with the right key index; the shortest press lasted about 30 ms.
+
+One finding for installation: `elgato-streamdeck` depends on `hidapi` with its default Linux backend, hidraw,
+and offers no way to choose another. On the test machine `/dev/hidraw*` is readable by root only and the udev
+rule left by the PoC opens the USB device instead, so the check was built against a patched copy that selects
+the libusb backend (`spikes/streamdeck-check/build-linux.sh`). Jukelet either ships a udev rule for hidraw or
+selects the backend itself; the Stream Deck plugin decides this.
+
+Limits of this result: one model; an x86_64 machine, not a Raspberry Pi 4, where encoding will be slower;
+hot-plugging was not tested.
+
+### Result of check 3 (2026-11-29)
+
+Passed on a developer machine; the CI workflow `.github/workflows/portability.yml` repeats it.
+
+The crate `spikes/no-std-check` is `no_std` with `alloc` and holds a domain type, the layout function and a tile
+renderer on the prototype's text stack (`rustybuzz` 0.20.1 for shaping, `ab_glyph` 0.2.32 for rasterising, both
+without their `std` feature). Its five host tests pass, including a label with Polish diacritics. A bare-metal
+image that calls the renderer and the layout function (`spikes/no-std-check/size-probe`) links for both targets:
+
+| Target | Toolchain | Flash (code and constants, no fonts) |
+|---|---|---|
+| `riscv32imafc-unknown-none-elf` | Rust 1.94.0 stable | 494 KB |
+| `xtensa-esp32s3-none-elf` | Espressif Rust 1.97.0.0 with `-Zbuild-std=core,alloc` | 503 KB |
+
+Limits of this result: the image was linked and measured, not run on a device; rendering speed and memory use on
+an ESP32 are unknown; image decoding, scaling and colour emoji are not in the check; the Xtensa target needs
+Espressif's fork of the compiler, which is a nightly build. Half a megabyte for text shaping and rasterising
+before any font is a cost the Embedded render profile has to weigh (ADR 0022).
 
 ## Reversibility
 
