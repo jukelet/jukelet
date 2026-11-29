@@ -153,6 +153,9 @@ pub enum Effect {
     /// when a surface attaches and whenever what it shows changes.
     ShowTiles {
         surface: SurfaceId,
+        /// The page of the screen the tiles are, counting from 0, and how many pages it has on this surface.
+        page: usize,
+        pages: usize,
         tiles: Vec<Tile>,
     },
     /// Tell the output to play the item as the plan says, replacing what it plays now. The output reports the

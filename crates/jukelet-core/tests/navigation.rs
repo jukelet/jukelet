@@ -46,9 +46,9 @@ fn shown(outputs: &[Output], surface: SurfaceId) -> Vec<String> {
     let tiles = outputs
         .iter()
         .find_map(|output| match output {
-            Output::Effect(Effect::ShowTiles { surface: to, tiles }) if *to == surface => {
-                Some(tiles)
-            }
+            Output::Effect(Effect::ShowTiles {
+                surface: to, tiles, ..
+            }) if *to == surface => Some(tiles),
             _ => None,
         })
         .expect("tiles are shown on the surface");
@@ -110,6 +110,17 @@ fn paging_keys_turn_the_page_and_back() {
     );
 
     let second = core.step(press(DECK, 5));
+    assert!(
+        matches!(
+            second[1],
+            Output::Effect(Effect::ShowTiles {
+                page: 1,
+                pages: 2,
+                ..
+            })
+        ),
+        "the tiles say which page they are"
+    );
     assert_eq!(
         events(&second),
         [&Event::PageTurned {

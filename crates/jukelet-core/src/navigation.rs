@@ -115,7 +115,12 @@ impl Navigation {
                 .collect();
             if shown.sent.as_ref() != Some(&tiles) {
                 shown.sent = Some(tiles.clone());
-                effects.push(Output::Effect(Effect::ShowTiles { surface, tiles }));
+                effects.push(Output::Effect(Effect::ShowTiles {
+                    surface,
+                    page: page.number,
+                    pages: page.count,
+                    tiles,
+                }));
             }
         }
         effects
