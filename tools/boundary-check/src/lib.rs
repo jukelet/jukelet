@@ -16,6 +16,9 @@ pub struct Layer {
     pub portable: bool,
     /// The workspace crates this crate may depend on directly.
     pub may_depend_on: &'static [&'static str],
+    /// Whether the crate may also depend on any first-party plugin. A program is where the linked plugins of
+    /// ADR 0004 are compiled in, so it is the one place that names them.
+    pub links_plugins: bool,
 }
 
 /// The crates that must be `no_std`; the firmware placeholder depends on all of them.
@@ -37,7 +40,17 @@ pub fn layer(name: &str) -> Option<Layer> {
         "jukelet-core" | "jukelet-render" | "jukelet-api" => (true, &["jukelet-domain"]),
         "jukelet-plugin-api" => (true, &["jukelet-api"]),
         "jukelet-host" => (false, PORTABLE),
-        "jukeletd" => (false, &["jukelet-host", "jukelet-api"]),
+        // A program puts the parts together: it starts the host and hands it the plugins it was built with,
+        // for which it needs the contract's traits and the domain's identifiers.
+        "jukeletd" => (
+            false,
+            &[
+                "jukelet-host",
+                "jukelet-api",
+                "jukelet-domain",
+                "jukelet-plugin-api",
+            ],
+        ),
         FIRMWARE => (true, PORTABLE),
         // The SDK is what a plugin author builds against: the contract and nothing behind it.
         "jukelet-sdk" => (false, &["jukelet-plugin-api"]),
@@ -50,6 +63,7 @@ pub fn layer(name: &str) -> Option<Layer> {
     Some(Layer {
         portable,
         may_depend_on,
+        links_plugins: name == "jukeletd",
     })
 }
 
@@ -118,8 +132,11 @@ pub fn violations(packages: &[Package]) -> Vec<String> {
             continue;
         };
         for dependency in &package.dependencies {
+            let plugin =
+                dependency.starts_with("jukelet-plugin-") && dependency != "jukelet-plugin-api";
             if workspace.contains(dependency.as_str())
                 && !layer.may_depend_on.contains(&dependency.as_str())
+                && !(layer.links_plugins && plugin)
             {
                 found.push(format!(
                     "`{}` must not depend on `{dependency}` (ADR 0003)",
@@ -209,6 +226,23 @@ mod tests {
         assert_eq!(
             violations(&with_edge("jukelet-core", "jukelet-api")),
             ["`jukelet-core` must not depend on `jukelet-api` (ADR 0003)"]
+        );
+    }
+
+    #[test]
+    fn a_program_links_plugins_and_nothing_else_does() {
+        assert_eq!(
+            violations(&with_edge("jukeletd", "jukelet-plugin-sonos")),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            violations(&with_edge("jukelet-host", "jukelet-plugin-sonos")),
+            ["`jukelet-host` must not depend on `jukelet-plugin-sonos` (ADR 0003)"]
+        );
+        // The core stays out of a program's reach except through the host.
+        assert_eq!(
+            violations(&with_edge("jukeletd", "jukelet-core")),
+            ["`jukeletd` must not depend on `jukelet-core` (ADR 0003)"]
         );
     }
 
