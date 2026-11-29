@@ -84,7 +84,11 @@ classDiagram
   placement, the item, the behaviours and the current state; it is never stored. A **widget** is a tile whose
   content changes on its own (clock, now playing, remaining limit).
 - **Action** – what a gesture does: navigate, play, control, speak, call HTTP, run a scene. A **gesture binding**
-  ties short press, long press, double press, knob turn or card tap to an action (F-ACT-7, C-02).
+  ties short press, long press, double press, knob turn or card tap to an action or to an **action sequence**
+  (F-ACT-7, F-ACT-15, C-02).
+- **Action sequence** – an ordered list of actions run by one gesture or one rule, for example "set the volume to
+  20, then play the lullabies". A **scene** is an action sequence with a name (F-ACT-5). The semantics are in
+  ADR 0009.
 
 ## 3. People, places, playback and rules
 
