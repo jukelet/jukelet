@@ -1,6 +1,9 @@
 //! Jukelet tile renderer.
 //!
-//! Turns a tile description into pixels (ADR 0022).
+//! Turns a tile description into pixels (ADR 0022): [`render`] takes a [`Tile`](jukelet_domain::tile::Tile), a
+//! [`Profile`], a [`Theme`] and a [`FontSet`] and returns an [`Image`]. Text is shaped and rasterised without
+//! hinting by the fonts it is given and by nothing from the machine, so the same input gives the same pixels on
+//! every host.
 //!
 //! This crate is portable: `no_std` with `alloc`, and no I/O (ADR 0003). CI checks that it builds for
 //! `riscv32imafc-unknown-none-elf` and `xtensa-esp32s3-none-elf`.
@@ -9,4 +12,11 @@
 
 extern crate alloc;
 
-use jukelet_domain as _;
+mod font;
+mod image;
+mod text;
+mod tile;
+
+pub use font::{FontError, FontSet};
+pub use image::{Image, Rgb};
+pub use tile::{Profile, RenderError, Theme, render};
