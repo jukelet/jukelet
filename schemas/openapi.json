@@ -96,6 +96,51 @@
           }
         ]
       },
+      "Event": {
+        "description": "A change, with the new state in full, so that a client needs no earlier message to show it.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "The surface shows this now.",
+            "properties": {
+              "event": {
+                "const": "surface-changed",
+                "type": "string"
+              },
+              "screen": {
+                "$ref": "#/components/schemas/Shown"
+              },
+              "surface": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "event",
+              "surface",
+              "screen"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "The output's playback is this now.",
+            "properties": {
+              "event": {
+                "const": "playback-changed",
+                "type": "string"
+              },
+              "playing": {
+                "$ref": "#/components/schemas/Playing"
+              }
+            },
+            "required": [
+              "event",
+              "playing"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "Gesture": {
         "description": "How a key was pressed. Long and double presses are added with gestures (F-ACT-7).",
         "enum": [
@@ -141,6 +186,26 @@
           "refused"
         ],
         "type": "string"
+      },
+      "Message": {
+        "additionalProperties": false,
+        "description": "From the server: something the client follows has changed.",
+        "properties": {
+          "event": {
+            "$ref": "#/components/schemas/Event"
+          },
+          "position": {
+            "description": "Grows by at least one with every message of the node; never repeats while the node runs.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "position",
+          "event"
+        ],
+        "type": "object"
       },
       "Now": {
         "additionalProperties": false,
@@ -321,6 +386,72 @@
           "output"
         ],
         "type": "object"
+      },
+      "Subscribe": {
+        "additionalProperties": false,
+        "description": "From the client: follow these topics. A new subscription replaces the client's earlier one.",
+        "properties": {
+          "after": {
+            "description": "The position of the last message the client received before it lost the connection.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "topics": {
+            "items": {
+              "$ref": "#/components/schemas/Topic"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "topics"
+        ],
+        "type": "object"
+      },
+      "Topic": {
+        "description": "Something a client can follow.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "The screen of a surface.",
+            "properties": {
+              "surface": {
+                "type": "string"
+              },
+              "topic": {
+                "const": "surface",
+                "type": "string"
+              }
+            },
+            "required": [
+              "topic",
+              "surface"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "The playback of an output.",
+            "properties": {
+              "output": {
+                "type": "string"
+              },
+              "topic": {
+                "const": "playback",
+                "type": "string"
+              }
+            },
+            "required": [
+              "topic",
+              "output"
+            ],
+            "type": "object"
+          }
+        ]
       }
     }
   },

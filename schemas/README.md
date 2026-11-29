@@ -13,4 +13,6 @@ After a change to the types in `crates/jukelet-api`, regenerate and commit them 
 JUKELET_UPDATE_SCHEMAS=1 cargo test -p jukelet-api --test documents
 ```
 
-A test fails when a file is not what the code generates. The API is not frozen before 1.0.
+A test fails when a file is not what the code generates. The WebUI's types of the API are generated from
+`openapi.json` in turn (`npm run api` in `webui/`), and CI checks that they are up to date. The API is not
+frozen before 1.0.
