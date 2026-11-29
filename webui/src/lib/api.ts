@@ -1,56 +1,22 @@
 // The application API of the node (ADR 0007), as this page uses it.
 //
-// These types follow `crates/jukelet-api` by hand. They will be generated from the published OpenAPI document
-// once the node writes one; until then a change there is a change here.
+// The types come from `api-types.ts`, which is generated from the node's published OpenAPI document
+// (`schemas/openapi.json`) with `npm run api`. A change to the API therefore fails this page's type check
+// instead of failing in a browser.
 
-export type Live = "idle" | "starting" | "playing" | "paused" | "refused";
+import type { components } from "./api-types";
 
-export interface Key {
-  /** The hash of the tile's image; see `tileUrl`. */
-  tile: string;
-  label: string;
-  live: Live;
-  /** The tile in words, for assistive technology; empty for an empty key. */
-  text: string;
-}
+type Schemas = components["schemas"];
 
-export interface Shown {
-  rows: number;
-  columns: number;
-  page: number;
-  pages: number;
-  keys: Key[];
-}
-
-export interface Now {
-  item: string;
-  title: string;
-  state: "starting" | "playing" | "paused";
-  /** The address the output was handed, if it was handed a stream. */
-  stream?: string;
-}
-
-export interface Playing {
-  output: string;
-  now: Now | null;
-}
-
-export interface Described {
-  surfaces: string[];
-  outputs: string[];
-  "default-output": string;
-}
-
-export type StreamEvent =
-  | { event: "surface-changed"; surface: string; screen: Shown }
-  | { event: "playback-changed"; playing: Playing };
-
-export interface Message {
-  position: number;
-  event: StreamEvent;
-}
-
-export type Topic = { topic: "surface"; surface: string } | { topic: "playback"; output: string };
+export type Live = Schemas["Live"];
+export type Key = Schemas["Key"];
+export type Shown = Schemas["Shown"];
+export type Now = Schemas["Now"];
+export type Playing = Schemas["Playing"];
+export type Described = Schemas["Described"];
+export type StreamEvent = Schemas["Event"];
+export type Message = Schemas["Message"];
+export type Topic = Schemas["Topic"];
 
 /** An error the node answered with: its kind decides what to do, the message is for a person. */
 export class ApiError extends Error {

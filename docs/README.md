@@ -54,6 +54,7 @@ To be merged into the next revision of `requirements.md`.
 2. The WIT in `plugin-api.md` is a draft; the part that is built, contract 0.1, is valid WIT in
    `crates/jukelet-plugin-api/wit/`. The schema in `config-schema.md` is a draft; the part that is read is listed
    in its section 10, and no JSON Schema file of the configuration is generated yet. The OpenAPI and AsyncAPI
-   documents in `schemas/` are generated from the API's types; no external validator has read them yet.
+   documents in `schemas/` are generated from the API's types. `openapi.json` is read by the generator of the
+   WebUI's types; no validator has read `asyncapi.json` yet.
 3. The Embedded and Lite budgets are proposals without measurements.
 4. Nothing is committed; the files are on the branch `docs/open-questions`.

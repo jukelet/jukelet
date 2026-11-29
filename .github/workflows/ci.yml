@@ -65,6 +65,8 @@ jobs:
           cache: npm
           cache-dependency-path: webui/package-lock.json
       - run: npm ci
+      # The page's types of the API are generated from schemas/openapi.json and must be up to date.
+      - run: npm run api:check
       - run: npm run check
       - run: npm test
       - run: npm run build

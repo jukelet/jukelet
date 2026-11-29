@@ -42,6 +42,14 @@ npm test
 npm run build
 ```
 
+The page's types of the API are generated. After a change to `crates/jukelet-api`, regenerate the published
+documents and then the types, and commit both with the change:
+
+```sh
+JUKELET_UPDATE_SCHEMAS=1 cargo test -p jukelet-api --test documents
+(cd webui && npm run api)
+```
+
 `npm run e2e` starts the demo and drives its page in a real browser, from a press on a tile to the sound in the
 page; before its first run, fetch the browser with `npx playwright install chromium`.
 
