@@ -49,7 +49,8 @@ To be merged into the next revision of `requirements.md`.
 
 ## Open work before the set is final
 
-1. ADRs 0002, 0003, 0011, 0019, 0020, 0022 and 0026 are accepted; the other ADRs await the owner's acceptance.
+1. ADRs 0002 to 0007, 0011, 0015, 0019, 0020, 0022 and 0026 are accepted; the other ADRs await the owner's
+   acceptance.
 2. The WIT in `plugin-api.md` and the schema in `config-schema.md` are drafts and have not been compiled or
    validated by tools.
 3. The Embedded and Lite budgets are proposals without measurements.
