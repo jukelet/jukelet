@@ -6,6 +6,7 @@
 
 mod item;
 mod key;
+mod text;
 
 pub use item::{ItemId, ParseItemIdError};
 pub use key::{ConfigKey, ParseKeyError, Slug};
