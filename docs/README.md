@@ -52,7 +52,8 @@ To be merged into the next revision of `requirements.md`.
 1. ADRs 0002 to 0007, 0011, 0015, 0019, 0020, 0022, 0026 and 0027 are accepted; the other ADRs await the owner's
    acceptance.
 2. The WIT in `plugin-api.md` is a draft; the part that is built, contract 0.1, is valid WIT in
-   `crates/jukelet-plugin-api/wit/`. The schema in `config-schema.md` is a draft; the part that is read is listed in its
-   section 10. No JSON Schema file is generated or validated yet.
+   `crates/jukelet-plugin-api/wit/`. The schema in `config-schema.md` is a draft; the part that is read is listed
+   in its section 10, and no JSON Schema file of the configuration is generated yet. The OpenAPI and AsyncAPI
+   documents in `schemas/` are generated from the API's types; no external validator has read them yet.
 3. The Embedded and Lite budgets are proposals without measurements.
 4. Nothing is committed; the files are on the branch `docs/open-questions`.
