@@ -15,12 +15,31 @@
 extern crate alloc;
 
 mod navigation;
+mod playback;
 
 use alloc::vec::Vec;
+use jukelet_domain::id::{ConfigKey, ItemId};
+use jukelet_domain::item::Item;
 use jukelet_domain::layout::Grid;
+use jukelet_domain::playback::{Accepts, NotPlayable, Plan, Transformer};
 use jukelet_domain::screen::Screen;
 use jukelet_domain::tile::Tile;
-use navigation::Navigation;
+use navigation::{Navigation, Pressed};
+use playback::Playback;
+
+/// What a node is set up with. The configuration document is read into this by the host; until configuration
+/// can change at run time, a core is created once from it.
+#[derive(Debug, Clone)]
+pub struct Setup {
+    /// The screen every surface shows.
+    pub home: Screen,
+    /// The items that placements may refer to.
+    pub items: Vec<Item>,
+    /// The output that presses play on. Stations, which choose an output each, come with profiles (ADR 0013).
+    pub default_output: ConfigKey,
+    /// The transformers this node runs, in its order of preference (ADR 0015).
+    pub transformers: Vec<Transformer>,
+}
 
 /// A control surface attached to the node. The host gives each attached surface a handle and uses it in every
 /// input about that surface; the core treats it as opaque.
@@ -37,6 +56,32 @@ pub enum Input {
     /// A key was pressed and released. Keys are counted along the rows from the top left, as in
     /// [`Grid::position`].
     KeyPressed { surface: SurfaceId, key: usize },
+    /// The output with this configuration key is ready and accepts these forms.
+    OutputAttached { output: ConfigKey, accepts: Accepts },
+    /// The output is gone.
+    OutputDetached { output: ConfigKey },
+    /// The output reports the state of its transport for a play request it was given.
+    TransportChanged {
+        output: ConfigKey,
+        play: PlayId,
+        state: Transport,
+    },
+}
+
+/// One request to an output to play something. The core numbers its requests, and the output names the request
+/// in every report about it, so that the end of a replaced item is not taken for the end of its replacement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct PlayId(pub u64);
+
+/// The state of an output's transport, as the output reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Transport {
+    /// Preparing: connecting, buffering.
+    Transitioning,
+    /// Sound is coming out.
+    Playing,
+    Paused,
+    Stopped,
 }
 
 /// What the core answers with.
@@ -62,6 +107,41 @@ pub enum Event {
         surface: SurfaceId,
         page: usize,
     },
+    OutputAttached {
+        output: ConfigKey,
+    },
+    OutputDetached {
+        output: ConfigKey,
+    },
+    /// A press asked for the item and the output was told to play it.
+    PlayRequested {
+        surface: SurfaceId,
+        output: ConfigKey,
+        item: ItemId,
+    },
+    /// A press asked for the item and it was not played.
+    PlayRefused {
+        surface: SurfaceId,
+        item: ItemId,
+        reason: Refusal,
+    },
+    /// The item that Jukelet started on the output is now in this state. `Stopped` ends it.
+    PlaybackChanged {
+        output: ConfigKey,
+        item: ItemId,
+        state: Transport,
+    },
+}
+
+/// Why a press did not play.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refusal {
+    /// The placement refers to an item the node does not know.
+    UnknownItem,
+    /// The output that would play is not attached.
+    OutputUnavailable { output: ConfigKey },
+    /// The item cannot reach the output (ADR 0015).
+    NotPlayable(NotPlayable),
 }
 
 /// A side effect for the host to execute.
@@ -72,19 +152,28 @@ pub enum Effect {
         surface: SurfaceId,
         tiles: Vec<Tile>,
     },
+    /// Tell the output to play the item as the plan says, replacing what it plays now. The output reports the
+    /// transport of this request with [`Input::TransportChanged`] and the same `play`.
+    Play {
+        output: ConfigKey,
+        play: PlayId,
+        item: ItemId,
+        plan: Plan,
+    },
 }
 
 /// The application core of one node.
 #[derive(Debug, Clone)]
 pub struct Core {
     navigation: Navigation,
+    playback: Playback,
 }
 
 impl Core {
-    /// A core whose surfaces show `home`.
-    pub fn new(home: Screen) -> Self {
+    pub fn new(setup: Setup) -> Self {
         Self {
-            navigation: Navigation::new(home),
+            navigation: Navigation::new(setup.home),
+            playback: Playback::new(setup.items, setup.default_output, setup.transformers),
         }
     }
 
@@ -93,7 +182,17 @@ impl Core {
         match input {
             Input::SurfaceAttached { surface, grid } => self.navigation.attach(surface, grid),
             Input::SurfaceDetached { surface } => self.navigation.detach(surface),
-            Input::KeyPressed { surface, key } => self.navigation.press(surface, key),
+            Input::KeyPressed { surface, key } => match self.navigation.press(surface, key) {
+                Pressed::Handled(outputs) => outputs,
+                Pressed::Item(item) => self.playback.play(surface, item),
+            },
+            Input::OutputAttached { output, accepts } => self.playback.attach(output, accepts),
+            Input::OutputDetached { output } => self.playback.detach(&output),
+            Input::TransportChanged {
+                output,
+                play,
+                state,
+            } => self.playback.transport_changed(output, play, state),
         }
     }
 }

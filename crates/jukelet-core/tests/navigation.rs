@@ -1,6 +1,6 @@
 //! Core scenarios for navigation: scripted inputs, assertions on events and effects (test strategy, section 2).
 
-use jukelet_core::{Core, Effect, Event, Input, Output, SurfaceId};
+use jukelet_core::{Core, Effect, Event, Input, Output, Setup, SurfaceId};
 use jukelet_domain::layout::Grid;
 use jukelet_domain::screen::{Placement, Screen};
 use jukelet_domain::tile::{Icon, Tile};
@@ -18,6 +18,15 @@ fn home(count: usize) -> Screen {
         item: None,
     });
     Screen::new("stories".parse().unwrap(), "Bajki", placements).unwrap()
+}
+
+fn core(stories: usize) -> Core {
+    Core::new(Setup {
+        home: home(stories),
+        items: Vec::new(),
+        default_output: "living-room".parse().unwrap(),
+        transformers: Vec::new(),
+    })
 }
 
 fn mini() -> Grid {
@@ -65,7 +74,7 @@ fn events(outputs: &[Output]) -> Vec<&Event> {
 
 #[test]
 fn an_attached_surface_shows_the_home_screen() {
-    let mut core = Core::new(home(4));
+    let mut core = core(4);
     let outputs = core.step(attach(DECK, mini()));
 
     assert_eq!(
@@ -91,7 +100,7 @@ fn an_attached_surface_shows_the_home_screen() {
 
 #[test]
 fn paging_keys_turn_the_page_and_back() {
-    let mut core = Core::new(home(7));
+    let mut core = core(7);
     let first = core.step(attach(DECK, mini()));
     // No previous page yet: the key is there and dark.
     assert_eq!(
@@ -125,7 +134,7 @@ fn paging_keys_turn_the_page_and_back() {
 
 #[test]
 fn presses_that_lead_nowhere_do_nothing() {
-    let mut core = Core::new(home(7));
+    let mut core = core(7);
     core.step(attach(DECK, mini()));
 
     assert_eq!(core.step(press(DECK, 4)), [], "previous on the first page");
@@ -139,11 +148,7 @@ fn presses_that_lead_nowhere_do_nothing() {
         [],
         "a surface that is not attached"
     );
-    assert_eq!(
-        core.step(press(DECK, 0)),
-        [],
-        "a placement: playing comes later"
-    );
+    assert_eq!(core.step(press(DECK, 0)), [], "a placement without an item");
 
     core.step(press(DECK, 5));
     assert_eq!(core.step(press(DECK, 3)), [], "an empty key");
@@ -152,7 +157,7 @@ fn presses_that_lead_nowhere_do_nothing() {
 
 #[test]
 fn each_surface_has_its_own_page_and_its_own_grid() {
-    let mut core = Core::new(home(7));
+    let mut core = core(7);
     core.step(attach(DECK, mini()));
     let remote = core.step(attach(REMOTE, Grid::new(3, 5).unwrap()));
     // Seven placements fit on fifteen keys without paging.
@@ -178,7 +183,7 @@ fn each_surface_has_its_own_page_and_its_own_grid() {
 
 #[test]
 fn a_detached_surface_is_forgotten() {
-    let mut core = Core::new(home(7));
+    let mut core = core(7);
     core.step(attach(DECK, mini()));
     core.step(press(DECK, 5));
 
@@ -212,7 +217,7 @@ fn the_same_inputs_give_the_same_outputs() {
         ]
     };
     let run = || {
-        let mut core = Core::new(home(9));
+        let mut core = core(9);
         script()
             .into_iter()
             .flat_map(|input| core.step(input))
