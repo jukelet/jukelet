@@ -238,7 +238,7 @@ pub struct Household {
 pub fn household(document: &str) -> Household {
     let config = parse(document, "home.yaml").expect("the document is valid");
     let plugins = Simulators::default();
-    let node = Node::start(&config, &plugins).expect("the node starts");
+    let node = Node::start(&config, &plugins, None).expect("the node starts");
     let output = plugins
         .output
         .borrow()
@@ -319,4 +319,85 @@ impl IntoDomain for jukelet_api::surface::Live {
             Self::Refused => Live::Refused,
         }
     }
+}
+
+// --- A small HTTP client, so that tests see the wire format -----------------------------------------------
+
+use serde_json::Value;
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpStream};
+use std::time::Duration;
+
+pub struct Reply {
+    pub status: u16,
+    pub head: String,
+    pub body: Vec<u8>,
+}
+
+impl Reply {
+    pub fn json(&self) -> Value {
+        serde_json::from_slice(&self.body)
+            .unwrap_or_else(|error| panic!("{error}: {:?}", String::from_utf8_lossy(&self.body)))
+    }
+}
+
+/// One HTTP request on its own connection. `headers` are added to `Host`, unless they name a host themselves.
+pub fn request(
+    address: SocketAddr,
+    method: &str,
+    path: &str,
+    headers: &[&str],
+    body: &str,
+) -> Reply {
+    let mut stream = TcpStream::connect(address).expect("the server accepts connections");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let mut text = format!(
+        "{method} {path} HTTP/1.1\r\nConnection: close\r\nContent-Length: {}\r\n",
+        body.len()
+    );
+    if !headers
+        .iter()
+        .any(|header| header.to_lowercase().starts_with("host:"))
+    {
+        text.push_str(&format!("Host: {address}\r\n"));
+    }
+    for header in headers {
+        text.push_str(&format!("{header}\r\n"));
+    }
+    stream
+        .write_all(format!("{text}\r\n{body}").as_bytes())
+        .unwrap();
+    let mut answer = Vec::new();
+    stream.read_to_end(&mut answer).unwrap();
+    let split = answer
+        .windows(4)
+        .position(|window| window == b"\r\n\r\n")
+        .expect("a head and a body");
+    let head = String::from_utf8_lossy(&answer[..split]).to_lowercase();
+    let status = head
+        .split(' ')
+        .nth(1)
+        .and_then(|status| status.parse().ok())
+        .expect("a status");
+    Reply {
+        status,
+        head,
+        body: answer[split + 4..].to_vec(),
+    }
+}
+
+pub fn get(address: SocketAddr, path: &str) -> Reply {
+    request(address, "GET", path, &[], "")
+}
+
+pub fn post(address: SocketAddr, path: &str, body: Value) -> Reply {
+    request(
+        address,
+        "POST",
+        path,
+        &["Content-Type: application/json"],
+        &body.to_string(),
+    )
 }

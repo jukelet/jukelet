@@ -7,17 +7,16 @@ use common::*;
 use jukelet_host::node::Node;
 use jukelet_host::server::Server;
 use serde_json::{Value, json};
-use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
 
 /// A server whose node runs the household on the simulators; the simulated output takes a step on every tick.
 fn serve() -> Server {
-    Server::start("127.0.0.1:0".parse().unwrap(), || {
+    Server::start("127.0.0.1:0".parse().unwrap(), |_media| {
         let config = jukelet_host::config::parse(HOUSEHOLD, "home.yaml")
             .map_err(|problems| problems.iter().map(ToString::to_string).collect::<Vec<_>>())?;
         let plugins = Simulators::default();
-        let node = Node::start(&config, &plugins)?;
+        let node = Node::start(&config, &plugins, None)?;
         let output = plugins
             .output
             .borrow()
@@ -31,74 +30,6 @@ fn serve() -> Server {
         ))
     })
     .expect("the server starts")
-}
-
-struct Reply {
-    status: u16,
-    head: String,
-    body: Vec<u8>,
-}
-
-impl Reply {
-    fn json(&self) -> Value {
-        serde_json::from_slice(&self.body)
-            .unwrap_or_else(|error| panic!("{error}: {:?}", String::from_utf8_lossy(&self.body)))
-    }
-}
-
-/// One HTTP request on its own connection. `headers` are added to `Host`, unless they name a host themselves.
-fn request(address: SocketAddr, method: &str, path: &str, headers: &[&str], body: &str) -> Reply {
-    let mut stream = TcpStream::connect(address).expect("the server accepts connections");
-    stream
-        .set_read_timeout(Some(Duration::from_secs(10)))
-        .unwrap();
-    let mut text = format!(
-        "{method} {path} HTTP/1.1\r\nConnection: close\r\nContent-Length: {}\r\n",
-        body.len()
-    );
-    if !headers
-        .iter()
-        .any(|header| header.to_lowercase().starts_with("host:"))
-    {
-        text.push_str(&format!("Host: {address}\r\n"));
-    }
-    for header in headers {
-        text.push_str(&format!("{header}\r\n"));
-    }
-    stream
-        .write_all(format!("{text}\r\n{body}").as_bytes())
-        .unwrap();
-    let mut answer = Vec::new();
-    stream.read_to_end(&mut answer).unwrap();
-    let split = answer
-        .windows(4)
-        .position(|window| window == b"\r\n\r\n")
-        .expect("a head and a body");
-    let head = String::from_utf8_lossy(&answer[..split]).to_lowercase();
-    let status = head
-        .split(' ')
-        .nth(1)
-        .and_then(|status| status.parse().ok())
-        .expect("a status");
-    Reply {
-        status,
-        head,
-        body: answer[split + 4..].to_vec(),
-    }
-}
-
-fn get(address: SocketAddr, path: &str) -> Reply {
-    request(address, "GET", path, &[], "")
-}
-
-fn post(address: SocketAddr, path: &str, body: Value) -> Reply {
-    request(
-        address,
-        "POST",
-        path,
-        &["Content-Type: application/json"],
-        &body.to_string(),
-    )
 }
 
 /// Asks again until the answer satisfies `done`, for things that happen as the simulated output ticks.
@@ -515,7 +446,7 @@ fn a_client_gets_only_what_it_subscribed_to() {
 
 #[test]
 fn the_server_listens_on_this_machine_only_and_stops_when_asked() {
-    let refused = Server::start("0.0.0.0:0".parse().unwrap(), || {
+    let refused = Server::start("0.0.0.0:0".parse().unwrap(), |_| {
         unreachable!("the node is not started")
     });
     let Err(problems) = refused.map(|_| ()) else {
@@ -526,7 +457,7 @@ fn the_server_listens_on_this_machine_only_and_stops_when_asked() {
         "{problems:?}"
     );
 
-    let failed = Server::start("127.0.0.1:0".parse().unwrap(), || {
+    let failed = Server::start("127.0.0.1:0".parse().unwrap(), |_media| {
         Err(vec!["no such plugin".into()])
     });
     assert_eq!(

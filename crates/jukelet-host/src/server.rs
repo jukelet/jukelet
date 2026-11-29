@@ -3,6 +3,8 @@
 //! - `POST /api/v1/commands/{name}` with the command as a JSON body.
 //! - `GET /api/v1/queries/{name}` with the query's fields as parameters.
 //! - `GET /api/v1/tiles/{hash}`: the image of a tile, which never changes.
+//! - `GET /media/{name}`: a local file that the node handed to an output as a stream (the file server of
+//!   ADR 0015), whole or in byte ranges.
 //! - `GET /api/v1/stream`: a WebSocket. The client sends a subscription, gets the current state of what it
 //!   follows, and then every change.
 //!
@@ -19,7 +21,9 @@ use axum::Router;
 use axum::body::Bytes;
 use axum::extract::ws::{Message as Frame, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Query, Request, State};
-use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, HOST, ORIGIN};
+use axum::http::header::{
+    ACCEPT_RANGES, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, HOST, ORIGIN, RANGE,
+};
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Json, Response};
@@ -31,11 +35,15 @@ use jukelet_api::surface::{Press, Screen};
 use jukelet_api::{Operation, VERSION};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+use std::io::SeekFrom;
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::mpsc;
 use std::thread::JoinHandle;
 use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio::sync::{broadcast, oneshot};
+use tokio_util::io::ReaderStream;
 
 /// How often the node looks at its plugins when no request arrives.
 const TICK: Duration = Duration::from_millis(20);
@@ -56,6 +64,7 @@ enum Ask {
         oneshot::Sender<Result<serde_json::Value, Error>>,
     ),
     Tile(String, oneshot::Sender<Option<Vec<u8>>>),
+    Media(String, oneshot::Sender<Option<PathBuf>>),
     /// The current state of topics, and the position it is the state at.
     Snapshot(Vec<Topic>, oneshot::Sender<(u64, Vec<Event>)>),
 }
@@ -78,10 +87,11 @@ impl Server {
     /// Port 0 asks the system for a free port; [`address`](Self::address) says which it gave.
     ///
     /// `start` runs on the node's thread and returns the node with what to do on every tick. It is a function
-    /// because a node and its plugins live on one thread and cannot be handed to another.
+    /// because a node and its plugins live on one thread and cannot be handed to another. It is given the
+    /// address under which this server serves local files, for [`Node::start`].
     pub fn start(
         address: SocketAddr,
-        start: impl FnOnce() -> Result<(Node, Tick), Vec<String>> + Send + 'static,
+        start: impl FnOnce(&str) -> Result<(Node, Tick), Vec<String>> + Send + 'static,
     ) -> Result<Self, Vec<String>> {
         if !address.ip().is_loopback() {
             return Err(vec![format!(
@@ -101,7 +111,7 @@ impl Server {
         let (started, starting) = mpsc::channel::<Result<(), Vec<String>>>();
         let outbox = changes.clone();
         let node = std::thread::spawn(move || {
-            match start() {
+            match start(&format!("http://{address}/media")) {
                 Ok((node, tick)) => {
                     let _ = started.send(Ok(()));
                     run(node, tick, &inbox, &outbox);
@@ -185,6 +195,7 @@ fn run(
                 drop(answer.send(node.now_playing(&query).map(json)))
             }
             Ok(Ask::Tile(hash, answer)) => drop(answer.send(node.tile(&hash))),
+            Ok(Ask::Media(name, answer)) => drop(answer.send(node.media(&name).map(PathBuf::from))),
             Ok(Ask::Snapshot(topics, answer)) => {
                 let state = topics.iter().filter_map(|topic| match topic {
                     Topic::Surface { surface } => {
@@ -233,6 +244,7 @@ fn router(api: Api, address: SocketAddr) -> Router {
         .route(&format!("{base}/queries/{{name}}"), get(query))
         .route(&format!("{base}/tiles/{{hash}}"), get(tile))
         .route(&format!("{base}/stream"), get(stream))
+        .route("/media/{name}", get(media))
         .fallback(|| async {
             failure(
                 ErrorKind::Validation,
@@ -338,6 +350,96 @@ async fn tile(State(api): State<Api>, Path(hash): Path<String>) -> Response {
             "there is no tile with this hash",
         ),
         Err(error) => respond(&error),
+    }
+}
+
+/// Serves a local file that the node handed to an output, whole or the byte range asked for, so that a player
+/// can seek in it.
+async fn media(State(api): State<Api>, Path(name): Path<String>, headers: HeaderMap) -> Response {
+    let missing = || {
+        failure(
+            ErrorKind::Validation,
+            "no-such-media",
+            "there is no media with this name",
+        )
+    };
+    let path = match ask(&api, |reply| Ask::Media(name, reply)).await {
+        Ok(Some(path)) => path,
+        Ok(None) => return missing(),
+        Err(error) => return respond(&error),
+    };
+    // The file may have been deleted since it was played.
+    let Ok(mut file) = tokio::fs::File::open(&path).await else {
+        return missing();
+    };
+    let Ok(length) = file.metadata().await.map(|metadata| metadata.len()) else {
+        return missing();
+    };
+
+    let range = headers.get(RANGE).and_then(|range| range.to_str().ok());
+    let (status, first, last) = match range.map(|range| byte_range(range, length)) {
+        None => (StatusCode::OK, 0, length.saturating_sub(1)),
+        Some(Some((first, last))) => (StatusCode::PARTIAL_CONTENT, first, last),
+        Some(None) => {
+            let whole = [(CONTENT_RANGE, format!("bytes */{length}"))];
+            return (StatusCode::RANGE_NOT_SATISFIABLE, whole).into_response();
+        }
+    };
+    let count = if length == 0 { 0 } else { last - first + 1 };
+    if file.seek(SeekFrom::Start(first)).await.is_err() {
+        return missing();
+    }
+    let extension = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or_default();
+    let mut response = Response::builder()
+        .status(status)
+        .header(CONTENT_TYPE, media_type(&extension.to_lowercase()))
+        .header(ACCEPT_RANGES, "bytes")
+        .header(CONTENT_LENGTH, count);
+    if status == StatusCode::PARTIAL_CONTENT {
+        response = response.header(CONTENT_RANGE, format!("bytes {first}-{last}/{length}"));
+    }
+    response
+        .body(axum::body::Body::from_stream(ReaderStream::new(
+            file.take(count),
+        )))
+        .expect("the headers are valid")
+}
+
+/// The first and last byte a `Range` header asks for in a file of `length` bytes; nothing if it asks for what
+/// the file does not have. Only one range is understood, which is what players send.
+fn byte_range(header: &str, length: u64) -> Option<(u64, u64)> {
+    let (first, last) = header.strip_prefix("bytes=")?.split_once('-')?;
+    let last_byte = length.checked_sub(1)?;
+    match (first.trim(), last.trim()) {
+        // The last so-many bytes.
+        ("", count) => {
+            let count: u64 = count.parse().ok().filter(|count| *count > 0)?;
+            Some((length.saturating_sub(count), last_byte))
+        }
+        (first, "") => {
+            let first: u64 = first.parse().ok().filter(|first| *first <= last_byte)?;
+            Some((first, last_byte))
+        }
+        (first, last) => {
+            let first: u64 = first.parse().ok().filter(|first| *first <= last_byte)?;
+            let last: u64 = last.parse().ok().filter(|last| *last >= first)?;
+            Some((first, last.min(last_byte)))
+        }
+    }
+}
+
+fn media_type(extension: &str) -> &'static str {
+    match extension {
+        "aac" => "audio/aac",
+        "flac" => "audio/flac",
+        "m4a" | "m4b" => "audio/mp4",
+        "mp3" => "audio/mpeg",
+        "ogg" | "opus" => "audio/ogg",
+        "wav" => "audio/wav",
+        _ => "application/octet-stream",
     }
 }
 

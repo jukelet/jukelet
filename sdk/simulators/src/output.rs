@@ -14,6 +14,8 @@ struct Simulated {
     device: Device,
     /// The request the device plays or is starting.
     current: Option<u64>,
+    /// The last request the device took, for tests that ask what it was handed.
+    taken: Option<PlayRequest>,
     /// The reports still to come for the current request.
     pending: VecDeque<Transport>,
 }
@@ -26,6 +28,7 @@ impl SimulatedOutput {
             .map(|device| Simulated {
                 device,
                 current: None,
+                taken: None,
                 pending: VecDeque::new(),
             })
             .collect();
@@ -43,6 +46,15 @@ impl SimulatedOutput {
             }
         }
         reported
+    }
+
+    /// The last request the device took, also after it ended; nothing for a device that never played.
+    pub fn taken(&self, device: &str) -> Option<&PlayRequest> {
+        let simulated = self
+            .devices
+            .iter()
+            .find(|simulated| simulated.device.id == device)?;
+        simulated.taken.as_ref()
     }
 
     /// The item on the device comes to its end, as a file does.
@@ -89,6 +101,7 @@ impl Output for SimulatedOutput {
             return Err(Error::NotSupported);
         }
         let replaced = simulated.current.replace(request.play);
+        simulated.taken = Some(request);
         simulated.pending = VecDeque::from([Transport::Transitioning, Transport::Playing]);
         if let Some(replaced) = replaced {
             self.host

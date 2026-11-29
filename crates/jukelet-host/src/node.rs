@@ -21,7 +21,7 @@ use jukelet_core::{
 use jukelet_domain::id::{ConfigKey, ItemId, Slug};
 use jukelet_domain::item::Item;
 use jukelet_domain::layout::Grid;
-use jukelet_domain::playback::{Accepts, Form, Plan, Scheme};
+use jukelet_domain::playback::{Accepts, Form, Plan, Scheme, Transformer};
 use jukelet_domain::tile::Tile;
 use jukelet_plugin_api::host_events::HostEvents;
 use jukelet_plugin_api::output::{Output, PlayRequest, Transport as Reported};
@@ -31,6 +31,7 @@ use jukelet_plugin_api::types::{HttpStream, LocalFile, PlayableForm, ServiceUri}
 use jukelet_render::{FontSet, Profile, Theme, render};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::path::PathBuf;
 use std::rc::Rc;
 
 /// The settings of a plugin instance, as the configuration document has them.
@@ -140,6 +141,11 @@ pub struct Node {
     next_surface: u32,
     fonts: FontSet,
     theme: Theme,
+    /// Where the server serves local files, if the node has a server.
+    media_base: Option<String>,
+    /// The local files that were handed to an output as a stream, by the name they are served under. Only
+    /// these are served: a file is reachable over HTTP once the household has played it, not before.
+    media: HashMap<String, PathBuf>,
     /// Rendered tiles by description and size, so that a tile is drawn once, with the hash of their pixels.
     rendered: HashMap<(Tile, u16), (Image, String)>,
     /// Every image a surface was sent, by the hash of its pixels, for clients that show surfaces themselves.
@@ -163,7 +169,15 @@ impl Node {
     /// A plugin the program does not have, or one that refuses its settings, stops the start with the reasons.
     /// An item that a source does not have does not: its tile is there and refuses to play, and the log says
     /// why, because a deleted file must not keep the household's jukebox from starting.
-    pub fn start(config: &Config, plugins: &dyn Plugins) -> Result<Self, Vec<String>> {
+    ///
+    /// `media` is the address under which the node's server serves local files, such as
+    /// `http://127.0.0.1:7878/media`. With it the node has a file server (ADR 0015) and a local file can play
+    /// on an output that only fetches HTTP; without it, as in a node that has no server, it cannot.
+    pub fn start(
+        config: &Config,
+        plugins: &dyn Plugins,
+        media: Option<&str>,
+    ) -> Result<Self, Vec<String>> {
         let queue: Queue = Rc::default();
         let mut problems = Vec::new();
         let mut log = Vec::new();
@@ -260,12 +274,13 @@ impl Node {
         }
 
         let home = config.screens[&station.home].clone();
-        // No transformers yet: the file server and the stream proxy arrive with the HTTP server.
+        // The stream proxy, the other transformer of ADR 0015, is not built yet.
+        let transformers = media.iter().map(|_| Transformer::FileServer).collect();
         let core = Core::new(Setup {
             home,
             items,
             default_output,
-            transformers: Vec::new(),
+            transformers,
         });
         let mut node = Self {
             core,
@@ -275,6 +290,8 @@ impl Node {
             next_surface: 1,
             fonts: FontSet::bundled(),
             theme: Theme::default(),
+            media_base: media.map(|base| base.trim_end_matches('/').to_owned()),
+            media: HashMap::new(),
             rendered: HashMap::new(),
             images: HashMap::new(),
             titles,
@@ -548,17 +565,24 @@ impl Node {
             let device = instance.devices.iter().find(|(_, key)| *key == output);
             device.map(|(device, _)| (device.clone(), &mut instance.plugin))
         });
-        let result = match (found, plan.via) {
+        // What the output is handed: the form itself, or the address a transformer serves it at.
+        let form = match (plan.via, &plan.form, &self.media_base) {
+            (None, form, _) => Ok(plugin_form(form)),
+            (Some(Transformer::FileServer), Form::LocalFile { path }, Some(base)) => {
+                let name = api::media_name(path);
+                let url = format!("{base}/{name}");
+                self.media.insert(name, PathBuf::from(path));
+                Ok(PlayableForm::HttpStream(HttpStream { url }))
+            }
+            (Some(transformer), _, _) => {
+                Err(format!("this node has no {transformer:?} for this item"))
+            }
+        };
+        let result = match (found, form) {
             (None, _) => Err(format!("the output '{output}' is gone")),
-            (Some(_), Some(transformer)) => Err(format!("this node has no {transformer:?} yet")),
-            (Some((device, plugin)), None) => plugin
-                .play(
-                    device,
-                    PlayRequest {
-                        play: play.0,
-                        form: plugin_form(&plan.form),
-                    },
-                )
+            (Some(_), Err(reason)) => Err(reason),
+            (Some((device, plugin)), Ok(form)) => plugin
+                .play(device, PlayRequest { play: play.0, form })
                 .map_err(|error| format!("the output '{output}' refused to play: {error:?}")),
         };
         if let Err(reason) = result {
