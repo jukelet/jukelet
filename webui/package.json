@@ -13,7 +13,9 @@
     "build": "vite build",
     "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
     "test": "vitest run",
-    "e2e": "npm run build && playwright test"
+    "e2e": "npm run build && playwright test",
+    "api": "openapi-typescript ../schemas/openapi.json --output src/lib/api-types.ts",
+    "api:check": "openapi-typescript ../schemas/openapi.json --output src/lib/api-types.ts --check"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",
@@ -22,9 +24,10 @@
     "@testing-library/svelte": "5.4.2",
     "@types/node": "24.19.4",
     "jsdom": "31.0.1",
+    "openapi-typescript": "7.13.0",
     "svelte": "5.59.2",
     "svelte-check": "4.7.8",
-    "typescript": "6.0.3",
+    "typescript": "5.9.3",
     "vite": "8.4.0",
     "vitest": "5.1.2"
   }
