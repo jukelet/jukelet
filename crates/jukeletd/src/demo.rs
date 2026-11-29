@@ -7,6 +7,7 @@ use crate::sound::{notes, wav};
 use jukelet_host::config::parse;
 use jukelet_host::node::Node;
 use jukelet_host::server::Server;
+use std::io::Write;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 
@@ -74,18 +75,25 @@ pub fn run(port: u16, folder: Option<PathBuf>) -> Result<(), Vec<String>> {
     let folder = folder.unwrap_or_else(|| std::env::temp_dir().join("jukelet-demo"));
     let server = start(port, &folder)?;
     let address = server.address();
-    println!("Jukelet demo is running at http://{address}");
-    println!();
-    println!("  Its tunes are in {}", folder.join("media").display());
-    println!("  There is no page to look at yet; the API answers, for example:");
-    println!();
-    println!("    curl 'http://{address}/api/v1/queries/surface.screen?surface=deck'");
-    println!(
-        "    curl -X POST http://{address}/api/v1/commands/surface.press -d '{{\"surface\":\"deck\",\"key\":0}}'"
+    let media = folder.join("media");
+    let banner = format!(
+        "Jukelet demo is running at http://{address}
+
+  Its tunes are in {}
+  There is no page to look at yet; the API answers, for example:
+
+    curl 'http://{address}/api/v1/queries/surface.screen?surface=deck'
+    curl -X POST http://{address}/api/v1/commands/surface.press -d '{{\"surface\":\"deck\",\"key\":0}}'
+    curl 'http://{address}/api/v1/queries/playback.now-playing?output=demo/browser'
+
+  Stop it with Ctrl-C.
+",
+        media.display()
     );
-    println!("    curl 'http://{address}/api/v1/queries/playback.now-playing?output=demo/browser'");
-    println!();
-    println!("  Stop it with Ctrl-C.");
+    // Whoever started the demo may have stopped reading, as `jukeletd demo | head -1` does. The node is what
+    // matters; it keeps running whether or not the banner could be written.
+    let _ = std::io::stdout().write_all(banner.as_bytes());
+    let _ = std::io::stdout().flush();
     // The server and the node run on their own threads; this one has nothing left to do.
     loop {
         std::thread::park();
