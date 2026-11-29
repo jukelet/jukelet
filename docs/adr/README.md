@@ -7,7 +7,7 @@ project owner accepts them.
 |---|---|---|
 | [0001](0001-record-architecture-decisions.md) | Record architecture decisions | MADR files in this directory |
 | [0002](0002-language-and-stack.md) | Language and stack | Rust core and hosts, TypeScript WebUI, WebAssembly components for plugins – **accepted** 2026-11-29 |
-| [0003](0003-core-split-for-portability.md) | Core split for portability to ESP32 | `no_std` core without I/O that returns effects; hosts execute them |
+| [0003](0003-core-split-for-portability.md) | Core split for portability to ESP32 | `no_std` core without I/O that returns effects; hosts execute them – **accepted** 2026-11-29 |
 | [0004](0004-plugin-model.md) | Plugin model | One WIT contract; linked or sandboxed hosting |
 | [0005](0005-configuration-source-of-truth.md) | Configuration source of truth | Layered text documents; the program writes only its own layer |
 | [0006](0006-data-store.md) | Data store | A narrow storage port; SQLite on Full and Lite, a flash store on Embedded |
@@ -23,7 +23,7 @@ project owner accepts them.
 | [0016](0016-category-tree-source.md) | Category tree source | A tree provider port: source-native, configured, pack |
 | [0017](0017-history-and-statistics-storage.md) | History and statistics storage | Filtered journal with retention plus daily rollups |
 | [0018](0018-time-sources-and-offline-operation.md) | Time sources and offline operation | Time with a confidence; a household date that only moves forward |
-| [0019](0019-repository-structure.md) | Repository structure | Monorepo for what is released together |
+| [0019](0019-repository-structure.md) | Repository structure | Monorepo for what is released together – **accepted** 2026-11-29 |
 | [0020](0020-identifiers.md) | Identifiers | Configuration keys, deterministic item identifiers, time-ordered record identifiers |
 | [0021](0021-announcements-and-speech.md) | Announcements and speech | A strategy chain per output, limited by content policy |
 | [0022](0022-tile-rendering.md) | Tile rendering | A portable pure-Rust renderer from a tile description |

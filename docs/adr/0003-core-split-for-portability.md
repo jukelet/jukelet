@@ -1,6 +1,6 @@
 # 0003. Core split for portability to ESP32
 
-- Status: proposed
+- Status: accepted (2026-11-29, by the project owner)
 - Date: 2026-11-29
 - Requirements: A-1, A-2, A-3, A-7, NF-PLAT-4, NF-PLAT-6, OSS-4, NF-TEST-1, F-NODE-3
 
