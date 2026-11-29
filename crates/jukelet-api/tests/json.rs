@@ -1,0 +1,243 @@
+//! The JSON form of the API. These documents are the contract: a change here is a change for every client.
+
+use jukelet_api::error::{Error, ErrorKind};
+use jukelet_api::playback::{Now, NowPlaying, Playing, State};
+use jukelet_api::stream::{Event, Message, Subscribe, Topic};
+use jukelet_api::surface::{Gesture, Key, Live, Press, Screen, Shown};
+use jukelet_api::{Kind, Operation};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+
+/// The value is written as `document` and reads back from it unchanged.
+fn is_written_as<T: Serialize + DeserializeOwned + PartialEq + std::fmt::Debug>(
+    value: &T,
+    document: Value,
+) {
+    assert_eq!(serde_json::to_value(value).unwrap(), document);
+    assert_eq!(&serde_json::from_value::<T>(document).unwrap(), value);
+}
+
+fn shown() -> Shown {
+    Shown {
+        rows: 1,
+        columns: 2,
+        page: 0,
+        pages: 1,
+        keys: vec![
+            Key {
+                tile: "9a240d53e21a598c".into(),
+                label: "Strażak Sam".into(),
+                live: Live::Playing,
+                text: "Strażak Sam, playing".into(),
+            },
+            Key {
+                tile: "06285bd1355d6429".into(),
+                label: String::new(),
+                live: Live::Idle,
+                text: String::new(),
+            },
+        ],
+    }
+}
+
+fn playing() -> Playing {
+    Playing {
+        output: "living-room".parse().unwrap(),
+        now: Some(Now {
+            item: "itm_72x8ws9vs0ytzn5rbpe61m8ngr".parse().unwrap(),
+            title: "Trójka".into(),
+            state: State::Starting,
+        }),
+    }
+}
+
+#[test]
+fn operations_have_stable_names() {
+    assert_eq!((Press::NAME, Press::KIND), ("surface.press", Kind::Command));
+    assert_eq!(
+        (Screen::NAME, Screen::KIND),
+        ("surface.screen", Kind::Query)
+    );
+    assert_eq!(
+        (NowPlaying::NAME, NowPlaying::KIND),
+        ("playback.now-playing", Kind::Query)
+    );
+}
+
+#[test]
+fn a_press() {
+    let press = Press {
+        surface: "virtual-deck".parse().unwrap(),
+        key: 5,
+        gesture: Gesture::Press,
+    };
+    is_written_as(
+        &press,
+        json!({ "surface": "virtual-deck", "key": 5, "gesture": "press" }),
+    );
+    // The gesture may be left out; a plain press is meant.
+    let short: Press =
+        serde_json::from_value(json!({ "surface": "virtual-deck", "key": 5 })).unwrap();
+    assert_eq!(short, press);
+}
+
+#[test]
+fn a_screen() {
+    is_written_as(
+        &Screen {
+            surface: "virtual-deck".parse().unwrap(),
+        },
+        json!({ "surface": "virtual-deck" }),
+    );
+    is_written_as(
+        &shown(),
+        json!({
+            "rows": 1, "columns": 2, "page": 0, "pages": 1,
+            "keys": [
+                { "tile": "9a240d53e21a598c", "label": "Strażak Sam", "live": "playing",
+                  "text": "Strażak Sam, playing" },
+                { "tile": "06285bd1355d6429", "label": "", "live": "idle", "text": "" },
+            ],
+        }),
+    );
+}
+
+#[test]
+fn now_playing() {
+    is_written_as(
+        &NowPlaying {
+            output: "living-room".parse().unwrap(),
+        },
+        json!({ "output": "living-room" }),
+    );
+    is_written_as(
+        &playing(),
+        json!({
+            "output": "living-room",
+            "now": { "item": "itm_72x8ws9vs0ytzn5rbpe61m8ngr", "title": "Trójka", "state": "starting" },
+        }),
+    );
+    let silent = Playing {
+        output: "living-room".parse().unwrap(),
+        now: None,
+    };
+    is_written_as(&silent, json!({ "output": "living-room", "now": null }));
+}
+
+#[test]
+fn the_stream() {
+    let subscribe = Subscribe {
+        topics: vec![
+            Topic::Surface {
+                surface: "virtual-deck".parse().unwrap(),
+            },
+            Topic::Playback {
+                output: "living-room".parse().unwrap(),
+            },
+        ],
+        after: Some(41),
+    };
+    is_written_as(
+        &subscribe,
+        json!({
+            "topics": [
+                { "topic": "surface", "surface": "virtual-deck" },
+                { "topic": "playback", "output": "living-room" },
+            ],
+            "after": 41,
+        }),
+    );
+    let first: Subscribe = serde_json::from_value(json!({ "topics": [] })).unwrap();
+    assert_eq!(first.after, None, "a first subscription names no position");
+
+    let message = Message {
+        position: 42,
+        event: Event::PlaybackChanged { playing: playing() },
+    };
+    let document = serde_json::to_value(&message).unwrap();
+    assert_eq!(document["position"], 42);
+    assert_eq!(document["event"]["event"], "playback-changed");
+    assert_eq!(document["event"]["playing"]["now"]["title"], "Trójka");
+    assert_eq!(
+        serde_json::from_value::<Message>(document).unwrap(),
+        message
+    );
+
+    let surface = Event::SurfaceChanged {
+        surface: "virtual-deck".parse().unwrap(),
+        screen: shown(),
+    };
+    let document = serde_json::to_value(&surface).unwrap();
+    assert_eq!(document["event"], "surface-changed");
+    assert_eq!(document["screen"]["keys"][0]["live"], "playing");
+}
+
+#[test]
+fn an_error() {
+    let error = Error {
+        kind: ErrorKind::NotPlayable,
+        message: "the output cannot play content of the service 'spotify'".into(),
+        reason: Some("service-not-supported".into()),
+    };
+    is_written_as(
+        &error,
+        json!({
+            "kind": "not-playable",
+            "message": "the output cannot play content of the service 'spotify'",
+            "reason": "service-not-supported",
+        }),
+    );
+    let kinds = [
+        (ErrorKind::Validation, "validation"),
+        (ErrorKind::Permission, "permission"),
+        (ErrorKind::Restriction, "restriction"),
+        (ErrorKind::NotPlayable, "not-playable"),
+        (ErrorKind::Conflict, "conflict"),
+        (ErrorKind::ConfirmationPending, "confirmation-pending"),
+        (ErrorKind::Unavailable, "unavailable"),
+    ];
+    for (kind, name) in kinds {
+        is_written_as(&kind, json!(name));
+    }
+}
+
+#[test]
+fn what_the_api_does_not_know_is_refused() {
+    let unknown_field = json!({ "surface": "virtual-deck", "key": 5, "force": true });
+    assert!(serde_json::from_value::<Press>(unknown_field).is_err());
+    let bad_key = json!({ "surface": "Virtual Deck", "key": 5 });
+    let error = serde_json::from_value::<Press>(bad_key)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("Virtual Deck"), "{error}");
+    assert!(
+        serde_json::from_value::<Press>(json!({ "surface": "virtual-deck", "key": -1 })).is_err()
+    );
+    assert!(serde_json::from_value::<Topic>(json!({ "topic": "weather" })).is_err());
+}
+
+#[test]
+fn every_type_has_a_json_schema() {
+    fn schema<T: schemars::JsonSchema>() -> Value {
+        serde_json::to_value(schemars::schema_for!(T)).unwrap()
+    }
+    let press = schema::<Press>();
+    assert_eq!(press["properties"]["surface"]["type"], "string");
+    assert_eq!(press["required"], json!(["surface", "key"]));
+    assert_eq!(press["additionalProperties"], false);
+
+    let shown = schema::<<Screen as Operation>::Output>();
+    assert_eq!(shown["properties"]["keys"]["type"], "array");
+
+    let message = schema::<Message>();
+    assert!(message.to_string().contains("playback-changed"));
+    let error = schema::<Error>();
+    assert!(error.to_string().contains("confirmation-pending"));
+    assert!(schema::<Subscribe>().to_string().contains("surface"));
+    assert!(
+        schema::<<NowPlaying as Operation>::Output>()
+            .to_string()
+            .contains("starting")
+    );
+}

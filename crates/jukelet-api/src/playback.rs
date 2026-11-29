@@ -1,0 +1,51 @@
+//! Playback: what an output plays.
+
+use crate::{Kind, Operation};
+use alloc::string::String;
+use jukelet_domain::id::{ConfigKey, ItemId};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+/// `playback.now-playing`: what Jukelet is playing on an output.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct NowPlaying {
+    #[schemars(with = "String")]
+    pub output: ConfigKey,
+}
+
+impl Operation for NowPlaying {
+    const NAME: &'static str = "playback.now-playing";
+    const KIND: Kind = Kind::Query;
+    type Output = Playing;
+}
+
+/// The playback of an output. Only what Jukelet started is reported: a speaker that someone started from a
+/// phone plays nothing here (F-SES-8).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct Playing {
+    #[schemars(with = "String")]
+    pub output: ConfigKey,
+    /// The item and its state, or nothing if the output plays nothing of Jukelet's.
+    pub now: Option<Now>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct Now {
+    #[schemars(with = "String")]
+    pub item: ItemId,
+    pub title: String,
+    pub state: State,
+}
+
+/// The state of what is playing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum State {
+    /// Asked for, not audible yet.
+    Starting,
+    Playing,
+    Paused,
+}
