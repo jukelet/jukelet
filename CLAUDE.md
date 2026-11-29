@@ -27,10 +27,10 @@ a household, with profiles, limits and plugins. It is written from scratch in Ru
 ## Architecture in one paragraph
 
 A `no_std` + `alloc` core without I/O (`jukelet-domain`, `jukelet-core`, `jukelet-render`, and beside them
-`jukelet-api` and `jukelet-plugin-api`) takes events and returns effects; hosts execute the effects (ADR 0003). The core must keep building for
-`riscv32imafc-unknown-none-elf` and `xtensa-esp32s3-none-elf`; CI checks it. Plugins implement a WIT contract and
-are linked or sandboxed (ADR 0004). Configuration is layered YAML and the program never rewrites hand-written
-files (ADR 0005). The API, the WebUI and MCP serve the local network only (NF-SEC-8).
+`jukelet-api` and `jukelet-plugin-api`) takes events and returns effects; hosts execute the effects (ADR 0003). The
+core must keep building for `riscv32imafc-unknown-none-elf` and `xtensa-esp32s3-none-elf`; CI checks it. Plugins
+implement a WIT contract and are linked or sandboxed (ADR 0004). Configuration is layered YAML and the program never
+rewrites hand-written files (ADR 0005). The API, the WebUI and MCP serve the local network only (NF-SEC-8).
 
 ## Repository rules
 
