@@ -1,7 +1,7 @@
 # Jukelet – Reference flows
 
 > Version 0.1 (draft, 2026-11-29). The ten flows required by `bootstrap-prompt.md` section 4.5. Participants are
-> the containers and components of [`README.md`](README.md). "Core" is the portable core; arrows from it are
+> the containers and components of the [architecture overview](./). "Core" is the portable core; arrows from it are
 > effects executed by the host, and arrows into it are commands or events.
 
 ## 1. Tile press → sound
