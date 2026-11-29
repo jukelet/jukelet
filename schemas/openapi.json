@@ -1,0 +1,560 @@
+{
+  "components": {
+    "schemas": {
+      "Described": {
+        "additionalProperties": false,
+        "description": "What a node has.",
+        "properties": {
+          "default-output": {
+            "description": "The output that presses on the surfaces play on. It is named also while it is not attached.",
+            "type": "string"
+          },
+          "outputs": {
+            "description": "The attached outputs, in the order of their names.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "surfaces": {
+            "description": "The attached surfaces that can be named in the API, in the order of their names.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "surfaces",
+          "outputs",
+          "default-output"
+        ],
+        "type": "object"
+      },
+      "Error": {
+        "additionalProperties": false,
+        "description": "Why an operation was not carried out.",
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/ErrorKind"
+          },
+          "message": {
+            "description": "An explanation for a person, in English. Clients show their own text for the kind and the reason.",
+            "type": "string"
+          },
+          "reason": {
+            "description": "A stable word for the exact cause within the kind, where there is one: `service-not-supported`,\n`unknown-item`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "message"
+        ],
+        "type": "object"
+      },
+      "ErrorKind": {
+        "description": "The kinds of error (ADR 0007).",
+        "oneOf": [
+          {
+            "const": "validation",
+            "description": "The input is malformed or names something that does not exist.",
+            "type": "string"
+          },
+          {
+            "const": "permission",
+            "description": "The caller may not do this.",
+            "type": "string"
+          },
+          {
+            "const": "restriction",
+            "description": "A rule refused it.",
+            "type": "string"
+          },
+          {
+            "const": "not-playable",
+            "description": "The item cannot be played on the output.",
+            "type": "string"
+          },
+          {
+            "const": "conflict",
+            "description": "The state changed under the caller.",
+            "type": "string"
+          },
+          {
+            "const": "confirmation-pending",
+            "description": "The operation waits for a confirmation outside the conversation (F-MCP-7).",
+            "type": "string"
+          },
+          {
+            "const": "unavailable",
+            "description": "What the operation needs is not there now: an output, a surface, a plugin.",
+            "type": "string"
+          }
+        ]
+      },
+      "Gesture": {
+        "description": "How a key was pressed. Long and double presses are added with gestures (F-ACT-7).",
+        "enum": [
+          "press"
+        ],
+        "type": "string"
+      },
+      "Key": {
+        "additionalProperties": false,
+        "description": "What one key shows.",
+        "properties": {
+          "label": {
+            "description": "The label on the tile; empty if it has none.",
+            "type": "string"
+          },
+          "live": {
+            "$ref": "#/components/schemas/Live"
+          },
+          "text": {
+            "description": "The tile in words, for assistive technology and as the accessible name of the button: \"Fireman Sam,\nplaying\". Empty for an empty key.",
+            "type": "string"
+          },
+          "tile": {
+            "description": "The content hash of the rendered tile; the image is at `/api/v1/tiles/{hash}` and never changes.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tile",
+          "label",
+          "live",
+          "text"
+        ],
+        "type": "object"
+      },
+      "Live": {
+        "description": "The live state of a tile.",
+        "enum": [
+          "idle",
+          "starting",
+          "playing",
+          "paused",
+          "refused"
+        ],
+        "type": "string"
+      },
+      "Now": {
+        "additionalProperties": false,
+        "properties": {
+          "item": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/State"
+          },
+          "stream": {
+            "description": "The address of the stream the output was handed, if it was handed one. An output that is a browser\nplays this address itself.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "item",
+          "title",
+          "state"
+        ],
+        "type": "object"
+      },
+      "NowPlaying": {
+        "additionalProperties": false,
+        "description": "`playback.now-playing`: what Jukelet is playing on an output.",
+        "properties": {
+          "output": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "output"
+        ],
+        "type": "object"
+      },
+      "Overview": {
+        "additionalProperties": false,
+        "description": "`node.overview`: the surfaces and outputs of the node, for a client that does not know their names yet.",
+        "type": "object"
+      },
+      "Playing": {
+        "additionalProperties": false,
+        "description": "The playback of an output. Only what Jukelet started is reported: a speaker that someone started from a\nphone plays nothing here (F-SES-8).",
+        "properties": {
+          "now": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Now"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The item and its state, or nothing if the output plays nothing of Jukelet's."
+          },
+          "output": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "output"
+        ],
+        "type": "object"
+      },
+      "Press": {
+        "additionalProperties": false,
+        "description": "`surface.press`: a key of a surface was pressed.",
+        "properties": {
+          "gesture": {
+            "$ref": "#/components/schemas/Gesture",
+            "default": "press"
+          },
+          "key": {
+            "description": "The key, counted along the rows from the top left, starting at 0.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "surface": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "surface",
+          "key"
+        ],
+        "type": "object"
+      },
+      "Screen": {
+        "additionalProperties": false,
+        "description": "`surface.screen`: what a surface shows now.",
+        "properties": {
+          "surface": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "surface"
+        ],
+        "type": "object"
+      },
+      "Shown": {
+        "additionalProperties": false,
+        "description": "The resolved screen of a surface.",
+        "properties": {
+          "columns": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "keys": {
+            "description": "One entry per key, along the rows from the top left.",
+            "items": {
+              "$ref": "#/components/schemas/Key"
+            },
+            "type": "array"
+          },
+          "page": {
+            "description": "The page shown, counting from 0, and how many pages the screen has on this surface.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "pages": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "rows": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rows",
+          "columns",
+          "page",
+          "pages",
+          "keys"
+        ],
+        "type": "object"
+      },
+      "State": {
+        "description": "The state of what is playing.",
+        "oneOf": [
+          {
+            "enum": [
+              "playing",
+              "paused"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "starting",
+            "description": "Asked for, not audible yet.",
+            "type": "string"
+          }
+        ]
+      },
+      "Stop": {
+        "additionalProperties": false,
+        "description": "`playback.stop`: stop what Jukelet plays on an output. Succeeds also when the output is silent.",
+        "properties": {
+          "output": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "output"
+        ],
+        "type": "object"
+      }
+    }
+  },
+  "info": {
+    "description": "Commands, queries and tile images of a Jukelet node (ADR 0007). The API is not frozen before 1.0. The event stream is described in the AsyncAPI document next to this one.",
+    "license": {
+      "identifier": "MIT OR Apache-2.0",
+      "name": "MIT OR Apache-2.0"
+    },
+    "title": "Jukelet application API",
+    "version": "0.0.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/v1/commands/playback.stop": {
+      "post": {
+        "operationId": "playback.stop",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Stop"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "null"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "summary": "`playback.stop`: stop what Jukelet plays on an output"
+      }
+    },
+    "/api/v1/commands/surface.press": {
+      "post": {
+        "operationId": "surface.press",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Press"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "null"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "summary": "`surface.press`: a key of a surface was pressed"
+      }
+    },
+    "/api/v1/queries/node.overview": {
+      "get": {
+        "operationId": "node.overview",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Described"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "summary": "`node.overview`: the surfaces and outputs of the node, for a client that does not know their names yet"
+      }
+    },
+    "/api/v1/queries/playback.now-playing": {
+      "get": {
+        "operationId": "playback.now-playing",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "output",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Playing"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "summary": "`playback.now-playing`: what Jukelet is playing on an output"
+      }
+    },
+    "/api/v1/queries/surface.screen": {
+      "get": {
+        "operationId": "surface.screen",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "surface",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Shown"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "summary": "`surface.screen`: what a surface shows now"
+      }
+    },
+    "/api/v1/tiles/{hash}": {
+      "get": {
+        "description": "The hash names the pixels, so the image at an address never changes and may be kept for ever.",
+        "operationId": "tiles.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "hash",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/png": {
+                "schema": {
+                  "contentMediaType": "image/png",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The image."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "summary": "The image of a tile, by the hash a screen names it with"
+      }
+    }
+  }
+}

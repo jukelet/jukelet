@@ -1,0 +1,156 @@
+//! The published descriptions of the API are what the code generates.
+//!
+//! `schemas/openapi.json` and `schemas/asyncapi.json` are compared with the output of `jukelet_api::document`.
+//! After a change to the API's types, regenerate them and commit them with the change, so that a review shows
+//! what changed for clients:
+//!
+//! ```sh
+//! JUKELET_UPDATE_SCHEMAS=1 cargo test -p jukelet-api --test documents
+//! ```
+
+use jukelet_api::Kind;
+use jukelet_api::document::{asyncapi, names, openapi, text};
+use serde_json::Value;
+use std::path::PathBuf;
+
+fn published(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../schemas")
+        .join(name)
+}
+
+fn check(name: &str, document: &Value) {
+    let path = published(name);
+    let generated = text(document);
+    if std::env::var_os("JUKELET_UPDATE_SCHEMAS").is_some() {
+        std::fs::write(&path, &generated).unwrap();
+        return;
+    }
+    let stored = std::fs::read_to_string(&path).unwrap_or_default();
+    assert!(
+        stored == generated,
+        "{} is not what the code generates. If the change is intended, regenerate it with\n  \
+         JUKELET_UPDATE_SCHEMAS=1 cargo test -p jukelet-api --test documents\nand commit it.",
+        path.display()
+    );
+}
+
+#[test]
+fn the_published_documents_are_up_to_date() {
+    check("openapi.json", &openapi());
+    check("asyncapi.json", &asyncapi());
+}
+
+#[test]
+fn every_operation_has_its_path_and_its_method() {
+    let document = openapi();
+    assert_eq!(document["openapi"], "3.1.0");
+    let operations = names();
+    assert_eq!(
+        operations.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
+        [
+            "node.overview",
+            "playback.now-playing",
+            "playback.stop",
+            "surface.press",
+            "surface.screen"
+        ]
+    );
+    for (name, kind) in operations {
+        let (folder, method, other) = match kind {
+            Kind::Command => ("commands", "post", "get"),
+            Kind::Query => ("queries", "get", "post"),
+        };
+        let path = &document["paths"][format!("/api/v1/{folder}/{name}")];
+        assert_eq!(path[method]["operationId"], name, "{name}");
+        assert!(path[other].is_null(), "{name} has one method");
+        assert!(
+            path[method]["responses"]["200"].is_object()
+                && path[method]["responses"]["default"].is_object()
+        );
+        assert!(
+            path[method]["summary"]
+                .as_str()
+                .is_some_and(|summary| !summary.is_empty()),
+            "{name} has a summary"
+        );
+    }
+}
+
+#[test]
+fn a_command_takes_a_body_and_a_query_takes_parameters() {
+    let document = openapi();
+    let press = &document["paths"]["/api/v1/commands/surface.press"]["post"];
+    assert_eq!(
+        press["requestBody"]["content"]["application/json"]["schema"]["$ref"],
+        "#/components/schemas/Press"
+    );
+    assert_eq!(
+        press["responses"]["200"]["content"]["application/json"]["schema"]["type"],
+        "null"
+    );
+
+    let screen = &document["paths"]["/api/v1/queries/surface.screen"]["get"];
+    assert_eq!(screen["parameters"][0]["name"], "surface");
+    assert_eq!(
+        (
+            &screen["parameters"][0]["in"],
+            &screen["parameters"][0]["required"]
+        ),
+        (&"query".into(), &true.into())
+    );
+    assert_eq!(
+        screen["responses"]["200"]["content"]["application/json"]["schema"]["$ref"],
+        "#/components/schemas/Shown"
+    );
+    assert_eq!(
+        document["paths"]["/api/v1/queries/node.overview"]["get"]["parameters"],
+        Value::Array(vec![])
+    );
+
+    // Every reference in the document leads to a schema that is in it.
+    let schemas = document["components"]["schemas"].as_object().unwrap();
+    let text = document.to_string();
+    for reference in text.split("\"#/components/schemas/").skip(1) {
+        let name = reference.split('"').next().unwrap();
+        assert!(
+            schemas.contains_key(name),
+            "the schema {name} is referred to and missing"
+        );
+    }
+    assert!(schemas.contains_key("Error") && schemas.contains_key("Key"));
+}
+
+#[test]
+fn the_stream_is_described_with_its_three_messages() {
+    let document = asyncapi();
+    assert_eq!(document["asyncapi"], "3.0.0");
+    let channel = &document["channels"]["stream"];
+    assert_eq!(channel["address"], "/api/v1/stream");
+    assert_eq!(
+        channel["messages"]["subscribe"]["payload"]["$ref"],
+        "#/components/schemas/Subscribe"
+    );
+    assert_eq!(
+        channel["messages"]["change"]["payload"]["$ref"],
+        "#/components/schemas/Message"
+    );
+    assert_eq!(
+        channel["messages"]["refusal"]["payload"]["$ref"],
+        "#/components/schemas/Error"
+    );
+    assert_eq!(document["operations"]["subscribe"]["action"], "receive");
+    assert_eq!(document["operations"]["publish"]["action"], "send");
+    let schemas = document["components"]["schemas"].as_object().unwrap();
+    for name in [
+        "Subscribe",
+        "Message",
+        "Topic",
+        "Event",
+        "Shown",
+        "Playing",
+        "Error",
+    ] {
+        assert!(schemas.contains_key(name), "{name}");
+    }
+}

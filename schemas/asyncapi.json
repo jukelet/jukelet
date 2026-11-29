@@ -1,0 +1,418 @@
+{
+  "asyncapi": "3.0.0",
+  "channels": {
+    "stream": {
+      "address": "/api/v1/stream",
+      "messages": {
+        "change": {
+          "contentType": "application/json",
+          "payload": {
+            "$ref": "#/components/schemas/Message"
+          },
+          "summary": "Something the client follows has changed, or its state right after subscribing"
+        },
+        "refusal": {
+          "contentType": "application/json",
+          "payload": {
+            "$ref": "#/components/schemas/Error"
+          },
+          "summary": "What the client sent was not a subscription"
+        },
+        "subscribe": {
+          "contentType": "application/json",
+          "payload": {
+            "$ref": "#/components/schemas/Subscribe"
+          },
+          "summary": "Follow these topics; replaces the client's earlier subscription"
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Error": {
+        "additionalProperties": false,
+        "description": "Why an operation was not carried out.",
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/ErrorKind"
+          },
+          "message": {
+            "description": "An explanation for a person, in English. Clients show their own text for the kind and the reason.",
+            "type": "string"
+          },
+          "reason": {
+            "description": "A stable word for the exact cause within the kind, where there is one: `service-not-supported`,\n`unknown-item`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "message"
+        ],
+        "type": "object"
+      },
+      "ErrorKind": {
+        "description": "The kinds of error (ADR 0007).",
+        "oneOf": [
+          {
+            "const": "validation",
+            "description": "The input is malformed or names something that does not exist.",
+            "type": "string"
+          },
+          {
+            "const": "permission",
+            "description": "The caller may not do this.",
+            "type": "string"
+          },
+          {
+            "const": "restriction",
+            "description": "A rule refused it.",
+            "type": "string"
+          },
+          {
+            "const": "not-playable",
+            "description": "The item cannot be played on the output.",
+            "type": "string"
+          },
+          {
+            "const": "conflict",
+            "description": "The state changed under the caller.",
+            "type": "string"
+          },
+          {
+            "const": "confirmation-pending",
+            "description": "The operation waits for a confirmation outside the conversation (F-MCP-7).",
+            "type": "string"
+          },
+          {
+            "const": "unavailable",
+            "description": "What the operation needs is not there now: an output, a surface, a plugin.",
+            "type": "string"
+          }
+        ]
+      },
+      "Event": {
+        "description": "A change, with the new state in full, so that a client needs no earlier message to show it.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "The surface shows this now.",
+            "properties": {
+              "event": {
+                "const": "surface-changed",
+                "type": "string"
+              },
+              "screen": {
+                "$ref": "#/components/schemas/Shown"
+              },
+              "surface": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "event",
+              "surface",
+              "screen"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "The output's playback is this now.",
+            "properties": {
+              "event": {
+                "const": "playback-changed",
+                "type": "string"
+              },
+              "playing": {
+                "$ref": "#/components/schemas/Playing"
+              }
+            },
+            "required": [
+              "event",
+              "playing"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "Key": {
+        "additionalProperties": false,
+        "description": "What one key shows.",
+        "properties": {
+          "label": {
+            "description": "The label on the tile; empty if it has none.",
+            "type": "string"
+          },
+          "live": {
+            "$ref": "#/components/schemas/Live"
+          },
+          "text": {
+            "description": "The tile in words, for assistive technology and as the accessible name of the button: \"Fireman Sam,\nplaying\". Empty for an empty key.",
+            "type": "string"
+          },
+          "tile": {
+            "description": "The content hash of the rendered tile; the image is at `/api/v1/tiles/{hash}` and never changes.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tile",
+          "label",
+          "live",
+          "text"
+        ],
+        "type": "object"
+      },
+      "Live": {
+        "description": "The live state of a tile.",
+        "enum": [
+          "idle",
+          "starting",
+          "playing",
+          "paused",
+          "refused"
+        ],
+        "type": "string"
+      },
+      "Message": {
+        "additionalProperties": false,
+        "description": "From the server: something the client follows has changed.",
+        "properties": {
+          "event": {
+            "$ref": "#/components/schemas/Event"
+          },
+          "position": {
+            "description": "Grows by at least one with every message of the node; never repeats while the node runs.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "position",
+          "event"
+        ],
+        "type": "object"
+      },
+      "Now": {
+        "additionalProperties": false,
+        "properties": {
+          "item": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/State"
+          },
+          "stream": {
+            "description": "The address of the stream the output was handed, if it was handed one. An output that is a browser\nplays this address itself.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "item",
+          "title",
+          "state"
+        ],
+        "type": "object"
+      },
+      "Playing": {
+        "additionalProperties": false,
+        "description": "The playback of an output. Only what Jukelet started is reported: a speaker that someone started from a\nphone plays nothing here (F-SES-8).",
+        "properties": {
+          "now": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Now"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The item and its state, or nothing if the output plays nothing of Jukelet's."
+          },
+          "output": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "output"
+        ],
+        "type": "object"
+      },
+      "Shown": {
+        "additionalProperties": false,
+        "description": "The resolved screen of a surface.",
+        "properties": {
+          "columns": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "keys": {
+            "description": "One entry per key, along the rows from the top left.",
+            "items": {
+              "$ref": "#/components/schemas/Key"
+            },
+            "type": "array"
+          },
+          "page": {
+            "description": "The page shown, counting from 0, and how many pages the screen has on this surface.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "pages": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "rows": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rows",
+          "columns",
+          "page",
+          "pages",
+          "keys"
+        ],
+        "type": "object"
+      },
+      "State": {
+        "description": "The state of what is playing.",
+        "oneOf": [
+          {
+            "enum": [
+              "playing",
+              "paused"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "starting",
+            "description": "Asked for, not audible yet.",
+            "type": "string"
+          }
+        ]
+      },
+      "Subscribe": {
+        "additionalProperties": false,
+        "description": "From the client: follow these topics. A new subscription replaces the client's earlier one.",
+        "properties": {
+          "after": {
+            "description": "The position of the last message the client received before it lost the connection.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "topics": {
+            "items": {
+              "$ref": "#/components/schemas/Topic"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "topics"
+        ],
+        "type": "object"
+      },
+      "Topic": {
+        "description": "Something a client can follow.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "The screen of a surface.",
+            "properties": {
+              "surface": {
+                "type": "string"
+              },
+              "topic": {
+                "const": "surface",
+                "type": "string"
+              }
+            },
+            "required": [
+              "topic",
+              "surface"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "The playback of an output.",
+            "properties": {
+              "output": {
+                "type": "string"
+              },
+              "topic": {
+                "const": "playback",
+                "type": "string"
+              }
+            },
+            "required": [
+              "topic",
+              "output"
+            ],
+            "type": "object"
+          }
+        ]
+      }
+    }
+  },
+  "info": {
+    "description": "The WebSocket of a Jukelet node (ADR 0007). A client sends a subscription, receives the current state of what it follows, and then every change. Messages are JSON text frames.",
+    "license": {
+      "identifier": "MIT OR Apache-2.0",
+      "name": "MIT OR Apache-2.0"
+    },
+    "title": "Jukelet event stream",
+    "version": "0.0.0"
+  },
+  "operations": {
+    "publish": {
+      "action": "send",
+      "channel": {
+        "$ref": "#/channels/stream"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/stream/messages/change"
+        },
+        {
+          "$ref": "#/channels/stream/messages/refusal"
+        }
+      ]
+    },
+    "subscribe": {
+      "action": "receive",
+      "channel": {
+        "$ref": "#/channels/stream"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/stream/messages/subscribe"
+        }
+      ]
+    }
+  }
+}
