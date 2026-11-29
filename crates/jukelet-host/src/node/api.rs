@@ -5,7 +5,8 @@
 
 use super::Node;
 use jukelet_api::error::{Error, ErrorKind};
-use jukelet_api::playback::{Now, NowPlaying, Playing, State};
+use jukelet_api::node::Described;
+use jukelet_api::playback::{Now, NowPlaying, Playing, State, Stop};
 use jukelet_api::stream;
 use jukelet_api::surface::{Key, Live, Press, Screen, Shown};
 use jukelet_core::{Event, Input, SurfaceId, Transport};
@@ -13,6 +14,7 @@ use jukelet_domain::id::ConfigKey;
 use jukelet_domain::tile::{Icon, Live as TileLive, Tile};
 use jukelet_plugin_api::surface::{Image, KeyGrid};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 impl Node {
@@ -64,6 +66,39 @@ impl Node {
         }
     }
 
+    /// `playback.stop`: stop what Jukelet plays on an output. The output reports when it has stopped, and that
+    /// report is what changes the tiles and the stream; stopping a silent output succeeds and changes nothing.
+    pub fn stop(&mut self, stop: &Stop) -> Result<(), Error> {
+        if !self.playing.contains_key(&stop.output) {
+            return Err(Error {
+                kind: ErrorKind::Unavailable,
+                message: format!("there is no output '{}'", stop.output),
+                reason: Some("no-such-output".into()),
+            });
+        }
+        self.step(Input::StopRequested {
+            output: stop.output.clone(),
+        });
+        self.pump();
+        Ok(())
+    }
+
+    /// `node.overview`: the surfaces and outputs of the node.
+    pub fn overview(&self) -> Described {
+        let surfaces = self
+            .surfaces
+            .iter()
+            .flat_map(|instance| instance.devices.keys());
+        let mut surfaces: Vec<ConfigKey> =
+            surfaces.filter_map(|device| device.parse().ok()).collect();
+        surfaces.sort();
+        Described {
+            surfaces,
+            outputs: self.playing.keys().cloned().collect(),
+            default_output: self.default_output.clone(),
+        }
+    }
+
     /// The image of a tile as a PNG file, by the hash a screen names it with. An image never changes, so a
     /// client may keep it for ever.
     pub fn tile(&self, hash: &str) -> Option<Vec<u8>> {
@@ -107,7 +142,9 @@ impl Node {
             Event::OutputAttached { output } => (output, Some(None)),
             Event::OutputDetached { output } => (output, None),
             Event::PlayRequested { output, item, .. } => {
-                (output, Some(self.now(*item, State::Starting)))
+                // The output is about to be handed something new; the address of the last stream is over.
+                self.streams.remove(output);
+                (output, Some(self.now(output, *item, State::Starting)))
             }
             Event::PlaybackChanged {
                 output,
@@ -115,35 +152,70 @@ impl Node {
                 state,
             } => {
                 let now = match state {
-                    Transport::Transitioning => self.now(*item, State::Starting),
-                    Transport::Playing => self.now(*item, State::Playing),
-                    Transport::Paused => self.now(*item, State::Paused),
+                    Transport::Transitioning => self.now(output, *item, State::Starting),
+                    Transport::Playing => self.now(output, *item, State::Playing),
+                    Transport::Paused => self.now(output, *item, State::Paused),
                     Transport::Stopped => None,
                 };
                 (output, Some(now))
             }
             _ => return,
         };
-        let before = self.playing.get(output).cloned();
-        match &now {
-            Some(now) => drop(self.playing.insert(output.clone(), now.clone())),
+        match now {
+            Some(now) => drop(self.playing.insert(output.clone(), now)),
             None => drop(self.playing.remove(output)),
-        }
-        // An output that is gone plays nothing; clients that follow it are told so once.
-        let now = now.flatten();
-        if before != Some(now.clone()) && (before.is_some() || now.is_some()) {
-            self.changes.push(stream::Event::PlaybackChanged {
-                playing: Playing {
-                    output: output.clone(),
-                    now,
-                },
-            });
         }
     }
 
-    fn now(&self, item: jukelet_domain::id::ItemId, state: State) -> Option<Now> {
+    /// Tells the clients of the stream what changed in playback since they were last told. It runs at the end
+    /// of a step, when the events and the effects of the step have both been dealt with, so that one press is
+    /// one change: the item, its state and the address the output was handed.
+    pub(super) fn publish(&mut self) {
+        // Each output once, whether it is in one list or in both.
+        let outputs: BTreeSet<ConfigKey> = self
+            .playing
+            .keys()
+            .chain(self.published.keys())
+            .cloned()
+            .collect();
+        for output in outputs {
+            // An output that is silent and one that is gone both play nothing.
+            let now = self.playing.get(&output).cloned().flatten();
+            let before = self.published.get(&output).cloned().flatten();
+            if now != before {
+                let playing = Playing { output, now };
+                self.changes
+                    .push(stream::Event::PlaybackChanged { playing });
+            }
+        }
+        self.published = self.playing.clone();
+    }
+
+    fn now(
+        &self,
+        output: &ConfigKey,
+        item: jukelet_domain::id::ItemId,
+        state: State,
+    ) -> Option<Now> {
         let title = self.titles.get(&item).cloned().unwrap_or_default();
-        Some(Now { item, title, state })
+        let stream = self.streams.get(output).cloned();
+        Some(Now {
+            item,
+            title,
+            state,
+            stream,
+        })
+    }
+
+    /// Records what an output was handed for the request it just took: the address of a stream, or nothing
+    /// for a form the output plays without one. Clients that play the output's stream themselves learn the
+    /// address here.
+    pub(super) fn handed(&mut self, output: &ConfigKey, stream: Option<String>) {
+        let Some(stream) = stream else { return };
+        self.streams.insert(output.clone(), stream.clone());
+        if let Some(Some(now)) = self.playing.get_mut(output) {
+            now.stream = Some(stream);
+        }
     }
 }
 

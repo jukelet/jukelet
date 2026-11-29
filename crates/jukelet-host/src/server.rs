@@ -31,7 +31,8 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, post};
 use jukelet_api::error::{Error, ErrorKind};
-use jukelet_api::playback::NowPlaying;
+use jukelet_api::node::Overview;
+use jukelet_api::playback::{NowPlaying, Stop};
 use jukelet_api::stream::{Event, Message, Subscribe, Topic};
 use jukelet_api::surface::{Press, Screen};
 use jukelet_api::{Operation, VERSION};
@@ -60,6 +61,8 @@ pub type Tick = Box<dyn FnMut()>;
 /// A request to the node, with the place for its answer.
 enum Ask {
     Press(Press, oneshot::Sender<Result<(), Error>>),
+    Stop(Stop, oneshot::Sender<Result<(), Error>>),
+    Overview(oneshot::Sender<Result<serde_json::Value, Error>>),
     Screen(Screen, oneshot::Sender<Result<serde_json::Value, Error>>),
     NowPlaying(
         NowPlaying,
@@ -202,6 +205,8 @@ fn run(
     loop {
         match inbox.recv_timeout(TICK) {
             Ok(Ask::Press(press, answer)) => drop(answer.send(node.press(&press))),
+            Ok(Ask::Stop(stop, answer)) => drop(answer.send(node.stop(&stop))),
+            Ok(Ask::Overview(answer)) => drop(answer.send(Ok(json(node.overview())))),
             Ok(Ask::Screen(query, answer)) => drop(answer.send(node.screen(&query).map(json))),
             Ok(Ask::NowPlaying(query, answer)) => {
                 drop(answer.send(node.now_playing(&query).map(json)))
@@ -304,6 +309,13 @@ async fn command(State(api): State<Api>, Path(name): Path<String>, body: Bytes) 
                 .into_response_or_error(),
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
+        Stop::NAME => match serde_json::from_slice::<Stop>(&body) {
+            Ok(stop) => answer(&api, |reply| Ask::Stop(stop, reply))
+                .await
+                .map(json)
+                .into_response_or_error(),
+            Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
+        },
         _ => failure(
             ErrorKind::Validation,
             "no-such-operation",
@@ -329,6 +341,10 @@ async fn query(State(api): State<Api>, Path(name): Path<String>, uri: Uri) -> Re
         },
         NowPlaying::NAME => match read::<NowPlaying>(&uri) {
             Ok(query) => answer(&api, |reply| Ask::NowPlaying(query, reply)).await,
+            Err(error) => Err(error),
+        },
+        Overview::NAME => match read::<Overview>(&uri) {
+            Ok(Overview {}) => answer(&api, Ask::Overview).await,
             Err(error) => Err(error),
         },
         _ => Err(Error {

@@ -409,9 +409,31 @@ fn the_stream_gives_the_state_and_then_every_change() {
     }
     assert_eq!(
         seen,
-        ["starting", "tile starting", "playing"],
+        ["tile starting", "starting", "tile playing", "playing"],
         "each change once, in order"
     );
+
+    // Stopping, by any client, arrives the same way, and the output is silent again.
+    let stopped = post(
+        at,
+        "/api/v1/commands/playback.stop",
+        json!({ "output": "browser/tab" }),
+    );
+    assert_eq!((stopped.status, stopped.json()), (200, Value::Null));
+    let mut ended = Vec::new();
+    while ended.len() < 2 {
+        let message = next(&mut socket);
+        let event = &message["event"];
+        ended.push(match event["event"].as_str().unwrap() {
+            "playback-changed" => format!("now {}", event["playing"]["now"]),
+            _ => format!(
+                "tile {}",
+                event["screen"]["keys"][1]["live"].as_str().unwrap()
+            ),
+        });
+    }
+    ended.sort();
+    assert_eq!(ended, ["now null", "tile idle"]);
 }
 
 #[test]
@@ -599,4 +621,52 @@ fn a_node_without_its_pages_says_how_to_build_them() {
         "{text}"
     );
     assert_eq!(get(server.address(), "/assets/index.js").status, 404);
+}
+
+#[test]
+fn a_client_learns_what_the_node_has_and_where_a_stream_is() {
+    let server = serve();
+    let at = server.address();
+    let overview = get(at, "/api/v1/queries/node.overview");
+    assert_eq!(overview.status, 200);
+    assert_eq!(
+        overview.json(),
+        json!({ "surfaces": ["deck"], "outputs": ["browser/tab"], "default-output": "browser/tab" })
+    );
+    assert_eq!(
+        get(at, "/api/v1/queries/node.overview?verbose=1").status,
+        400,
+        "it takes no parameters"
+    );
+
+    // What plays carries the address the output was handed, for an output that is a browser.
+    post(
+        at,
+        "/api/v1/commands/surface.press",
+        json!({ "surface": "deck", "key": 1 }),
+    );
+    let playing = eventually(
+        || {
+            get(
+                at,
+                "/api/v1/queries/playback.now-playing?output=browser/tab",
+            )
+            .json()
+        },
+        |playing| playing["now"]["state"] == "playing",
+    );
+    assert_eq!(
+        playing["now"]["stream"],
+        "https://stream.example/trojka.aac"
+    );
+
+    let unknown = post(
+        at,
+        "/api/v1/commands/playback.stop",
+        json!({ "output": "browser/kitchen" }),
+    );
+    assert_eq!(
+        (unknown.status, unknown.json()["reason"].as_str()),
+        (503, Some("no-such-output"))
+    );
 }
