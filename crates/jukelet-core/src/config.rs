@@ -1,0 +1,307 @@
+//! Configuration: the document model and its validation (ADR 0005).
+//!
+//! A configuration **document** is plain data in the JSON data model. Hosts read it from YAML; the Embedded
+//! variant will read the same model from a binary encoding. [`Document`] is that model as far as it is built,
+//! and [`validate`] turns a document into a [`Config`] the node can run, or into the list of everything that
+//! is wrong with it. A document is applied whole or not at all.
+//!
+//! This is the walking skeleton's part of `docs/config-schema.md`: sources, outputs, one station, profiles
+//! with a home screen, and library screens with placements. What the schema describes and this model does not
+//! know yet is refused with an error instead of being ignored, so a document never means less than it says.
+//! Layers, merging between them and change sets are milestone 0.1.
+
+use alloc::collections::BTreeMap;
+use alloc::format;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+use jukelet_domain::id::{ConfigKey, ItemId, Slug};
+use jukelet_domain::screen::{Placement, Screen};
+use jukelet_domain::tile::Icon;
+use serde::Deserialize;
+
+/// The schema version this program reads.
+pub const SCHEMA: u32 = 1;
+
+/// A configuration document, as written.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct Document {
+    pub schema: u32,
+    #[serde(default)]
+    pub sources: BTreeMap<ConfigKey, PluginInstance>,
+    #[serde(default)]
+    pub outputs: BTreeMap<ConfigKey, PluginInstance>,
+    #[serde(default)]
+    pub stations: BTreeMap<ConfigKey, StationDocument>,
+    #[serde(default)]
+    pub profiles: BTreeMap<ConfigKey, ProfileDocument>,
+    #[serde(default)]
+    pub screens: BTreeMap<ConfigKey, ScreenDocument>,
+}
+
+/// An instance of a source or output plugin.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct PluginInstance {
+    pub plugin: Slug,
+    /// Settings that only the plugin understands.
+    #[serde(default)]
+    pub settings: serde_json::Map<String, serde_json::Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct StationDocument {
+    /// `<output instance>/<device>`.
+    pub output: String,
+    pub default_profile: ConfigKey,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct ProfileDocument {
+    pub name: String,
+    /// The screen the profile starts on.
+    pub home: ConfigKey,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct ScreenDocument {
+    pub name: String,
+    #[serde(default)]
+    pub placements: BTreeMap<Slug, PlacementDocument>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct PlacementDocument {
+    #[serde(default)]
+    pub order: i32,
+    #[serde(default)]
+    pub item: Option<ItemReference>,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub icon: Option<IconDocument>,
+}
+
+/// An item, by its Jukelet identifier or by where a source has it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum ItemReference {
+    Identifier(ItemId),
+    AtSource(SourceReference),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct SourceReference {
+    pub source: ConfigKey,
+    /// The item's identifier at the source, written as `path` for files and as `uri` for services. Exactly
+    /// one of the two.
+    #[serde(default)]
+    pub path: Option<String>,
+    #[serde(default)]
+    pub uri: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub enum IconDocument {
+    Emoji(String),
+}
+
+/// A configuration that passed validation: what a node runs.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Config {
+    pub sources: BTreeMap<ConfigKey, PluginInstance>,
+    pub outputs: BTreeMap<ConfigKey, PluginInstance>,
+    pub station: Station,
+    /// The screens, with every item reference resolved to an identifier.
+    pub screens: BTreeMap<ConfigKey, Screen>,
+    /// The items that placements refer to at a source, each once. The host asks the sources for them.
+    pub items: Vec<ItemAtSource>,
+}
+
+/// The one station of the node. Several stations come with profiles (ADR 0013).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Station {
+    pub key: ConfigKey,
+    /// The output instance and the device of it that the station plays on.
+    pub output: ConfigKey,
+    pub device: String,
+    pub profile: ConfigKey,
+    /// The home screen of the station's default profile.
+    pub home: ConfigKey,
+}
+
+/// An item as a source knows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemAtSource {
+    /// Derived from the kind of the source and the external identifier (ADR 0020).
+    pub id: ItemId,
+    pub source: ConfigKey,
+    pub external: String,
+}
+
+/// Something wrong with a document.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Problem {
+    /// Where, as the keys that lead to the value: `screens.stories.placements.sam.item.source`.
+    pub path: String,
+    pub message: String,
+}
+
+/// Checks a document as a whole and returns the configuration it describes, or everything that is wrong with
+/// it, so that an author can fix a file in one go.
+pub fn validate(document: &Document) -> Result<Config, Vec<Problem>> {
+    let mut problems = Vec::new();
+    let mut problem = |path: String, message: String| problems.push(Problem { path, message });
+
+    if document.schema != SCHEMA {
+        let found = document.schema;
+        problem(
+            "schema".into(),
+            format!("this program reads schema {SCHEMA}, the document says {found}"),
+        );
+    }
+
+    // Screens, with their items resolved.
+    let mut screens = BTreeMap::new();
+    let mut items: BTreeMap<ItemId, ItemAtSource> = BTreeMap::new();
+    for (key, screen) in &document.screens {
+        let mut placements = Vec::new();
+        for (placement_key, placement) in &screen.placements {
+            let at = format!("screens.{key}.placements.{placement_key}");
+            let item = match &placement.item {
+                None => None,
+                Some(ItemReference::Identifier(id)) => Some(*id),
+                Some(ItemReference::AtSource(reference)) => {
+                    let source = document.sources.get(&reference.source);
+                    if source.is_none() {
+                        let name = &reference.source;
+                        problem(
+                            format!("{at}.item.source"),
+                            format!("there is no source '{name}'"),
+                        );
+                    }
+                    let external = match (&reference.path, &reference.uri) {
+                        (Some(external), None) | (None, Some(external)) => Some(external),
+                        _ => {
+                            problem(
+                                format!("{at}.item"),
+                                "an item at a source has either a path or a uri".into(),
+                            );
+                            None
+                        }
+                    };
+                    source.zip(external).map(|(source, external)| {
+                        let id = ItemId::derive(&source.plugin, external);
+                        items.entry(id).or_insert_with(|| ItemAtSource {
+                            id,
+                            source: reference.source.clone(),
+                            external: external.clone(),
+                        });
+                        id
+                    })
+                }
+            };
+            placements.push(Placement {
+                key: placement_key.clone(),
+                order: placement.order,
+                label: placement.label.clone().unwrap_or_default(),
+                icon: placement
+                    .icon
+                    .as_ref()
+                    .map(|IconDocument::Emoji(emoji)| Icon::Emoji(emoji.clone())),
+                item,
+            });
+        }
+        // Keys of a map are distinct, so a screen cannot have two placements with one key.
+        if let Ok(resolved) = Screen::new(key.clone(), screen.name.clone(), placements) {
+            screens.insert(key.clone(), resolved);
+        }
+    }
+
+    for (key, profile) in &document.profiles {
+        if !document.screens.contains_key(&profile.home) {
+            let home = &profile.home;
+            problem(
+                format!("profiles.{key}.home"),
+                format!("there is no screen '{home}'"),
+            );
+        }
+    }
+
+    // The station.
+    let mut stations = document.stations.iter();
+    let station = match (stations.next(), stations.next()) {
+        (Some((key, station)), None) => {
+            let at = format!("stations.{key}");
+            let output = match station.output.split_once('/') {
+                Some((instance, device)) if !device.is_empty() => {
+                    match instance.parse::<ConfigKey>() {
+                        Ok(instance) if document.outputs.contains_key(&instance) => {
+                            Some((instance, device))
+                        }
+                        _ => {
+                            problem(
+                                format!("{at}.output"),
+                                format!("there is no output '{instance}'"),
+                            );
+                            None
+                        }
+                    }
+                }
+                _ => {
+                    let written = &station.output;
+                    problem(
+                        format!("{at}.output"),
+                        format!("an output is written as '<output>/<device>'; found '{written}'"),
+                    );
+                    None
+                }
+            };
+            let profile = document.profiles.get(&station.default_profile);
+            if profile.is_none() {
+                let name = &station.default_profile;
+                problem(
+                    format!("{at}.default-profile"),
+                    format!("there is no profile '{name}'"),
+                );
+            }
+            output
+                .zip(profile)
+                .map(|((instance, device), profile)| Station {
+                    key: key.clone(),
+                    output: instance,
+                    device: device.to_string(),
+                    profile: station.default_profile.clone(),
+                    home: profile.home.clone(),
+                })
+        }
+        (None, _) => {
+            problem("stations".into(), "a node needs a station".into());
+            None
+        }
+        (Some(_), Some(_)) => {
+            problem(
+                "stations".into(),
+                "several stations are not supported yet; keep one".into(),
+            );
+            None
+        }
+    };
+
+    match station {
+        Some(station) if problems.is_empty() => Ok(Config {
+            sources: document.sources.clone(),
+            outputs: document.outputs.clone(),
+            station,
+            screens,
+            items: items.into_values().collect(),
+        }),
+        _ => Err(problems),
+    }
+}

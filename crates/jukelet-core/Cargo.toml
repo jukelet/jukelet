@@ -13,6 +13,8 @@ workspace = true
 
 [dependencies]
 jukelet-domain = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
 
 [features]
 # The contract suite of the storage port, for the tests of every implementation (ADR 0006).
