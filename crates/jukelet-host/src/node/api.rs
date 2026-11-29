@@ -13,6 +13,7 @@ use jukelet_domain::id::ConfigKey;
 use jukelet_domain::tile::{Icon, Live as TileLive, Tile};
 use jukelet_plugin_api::surface::{Image, KeyGrid};
 use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
 
 impl Node {
     /// `surface.press`: a key of a surface was pressed, as if on the device. What it leads to shows on the
@@ -77,6 +78,11 @@ impl Node {
         Some(file)
     }
 
+    /// The local file that is served under a name, if the node handed that name to an output.
+    pub fn media(&self, name: &str) -> Option<&Path> {
+        self.media.get(name).map(PathBuf::as_path)
+    }
+
     /// What changed since the last call, for the event stream: each change carries the new state in full.
     pub fn take_changes(&mut self) -> Vec<stream::Event> {
         std::mem::take(&mut self.changes)
@@ -138,6 +144,24 @@ impl Node {
     fn now(&self, item: jukelet_domain::id::ItemId, state: State) -> Option<Now> {
         let title = self.titles.get(&item).cloned().unwrap_or_default();
         Some(Now { item, title, state })
+    }
+}
+
+/// The name a local file is served under: a hash of its path, so that the address says nothing about the
+/// node's folders and cannot be guessed, with the file's extension, which some players go by.
+pub(super) fn media_name(path: &str) -> String {
+    let hash: String = Sha256::digest(path.as_bytes())[..16]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let extension = Path::new(path)
+        .extension()
+        .and_then(|extension| extension.to_str());
+    match extension {
+        Some(extension) if extension.chars().all(|c| c.is_ascii_alphanumeric()) => {
+            format!("{hash}.{}", extension.to_lowercase())
+        }
+        _ => hash,
     }
 }
 

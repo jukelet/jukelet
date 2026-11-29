@@ -180,7 +180,7 @@ fn a_plugin_the_program_does_not_have_stops_the_start() {
         .replacen("plugin: simulated-source", "plugin: spotify", 1)
         .replacen("plugin: virtual-surface", "plugin: streamdeck", 1);
     let config = parse(&document, "home.yaml").unwrap();
-    let Err(problems) = Node::start(&config, &Simulators::default()).map(|_| ()) else {
+    let Err(problems) = Node::start(&config, &Simulators::default(), None).map(|_| ()) else {
         panic!("the node must not start")
     };
     assert_eq!(
@@ -193,7 +193,7 @@ fn a_plugin_the_program_does_not_have_stops_the_start() {
 
     let bad_settings = HOUSEHOLD.replacen("rows: 2, ", "", 1);
     let config = parse(&bad_settings, "home.yaml").unwrap();
-    let Err(problems) = Node::start(&config, &Simulators::default()).map(|_| ()) else {
+    let Err(problems) = Node::start(&config, &Simulators::default(), None).map(|_| ()) else {
         panic!("the node must not start")
     };
     assert_eq!(
@@ -224,7 +224,7 @@ fn an_output_that_refuses_or_goes_away_does_not_leave_a_tile_starting() {
     )
     .unwrap();
     let plugins = Simulators::default();
-    let mut node = Node::start(&config, &plugins).unwrap();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
     let state = plugins.fickle.borrow().clone().unwrap();
     let surface = plugins.surface.borrow().clone().unwrap();
     node.take_events();
