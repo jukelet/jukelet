@@ -1,0 +1,10 @@
+//! Jukelet host for Linux, macOS and Windows.
+//!
+//! Executes the effects that the core returns: runtime, HTTP and WebSocket server, storage, plugin hosting, file
+//! server and stream proxy (ADR 0003). This is the only library crate that uses `std`.
+
+use jukelet_api as _;
+use jukelet_core as _;
+use jukelet_domain as _;
+use jukelet_plugin_api as _;
+use jukelet_render as _;

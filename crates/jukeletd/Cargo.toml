@@ -1,0 +1,16 @@
+[package]
+name = "jukeletd"
+description = "The Jukelet daemon"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+jukelet-api = { workspace = true }
+jukelet-host = { workspace = true }
