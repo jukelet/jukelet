@@ -1,0 +1,225 @@
+//! Core scenarios for navigation: scripted inputs, assertions on events and effects (test strategy, section 2).
+
+use jukelet_core::{Core, Effect, Event, Input, Output, SurfaceId};
+use jukelet_domain::layout::Grid;
+use jukelet_domain::screen::{Placement, Screen};
+use jukelet_domain::tile::{Icon, Tile};
+
+const DECK: SurfaceId = SurfaceId(1);
+const REMOTE: SurfaceId = SurfaceId(2);
+
+/// A home screen with `count` stories named "Bajka 1", "Bajka 2", …
+fn home(count: usize) -> Screen {
+    let placements = (1..=count).map(|number| Placement {
+        key: format!("story-{number}").parse().unwrap(),
+        order: number as i32,
+        label: format!("Bajka {number}"),
+        icon: Some(Icon::Emoji("📖".into())),
+        item: None,
+    });
+    Screen::new("stories".parse().unwrap(), "Bajki", placements).unwrap()
+}
+
+fn mini() -> Grid {
+    Grid::new(2, 3).unwrap()
+}
+
+fn attach(surface: SurfaceId, grid: Grid) -> Input {
+    Input::SurfaceAttached { surface, grid }
+}
+
+fn press(surface: SurfaceId, key: usize) -> Input {
+    Input::KeyPressed { surface, key }
+}
+
+/// What each key shows after these outputs: the label, or the icon if there is no label, or nothing.
+fn shown(outputs: &[Output], surface: SurfaceId) -> Vec<String> {
+    let tiles = outputs
+        .iter()
+        .find_map(|output| match output {
+            Output::Effect(Effect::ShowTiles { surface: to, tiles }) if *to == surface => {
+                Some(tiles)
+            }
+            _ => None,
+        })
+        .expect("tiles are shown on the surface");
+    tiles
+        .iter()
+        .map(|tile| match (&tile.icon, tile.label.as_str()) {
+            (_, label) if !label.is_empty() => label.to_string(),
+            (Some(Icon::Emoji(emoji)), _) => emoji.clone(),
+            (None, _) => String::new(),
+        })
+        .collect()
+}
+
+fn events(outputs: &[Output]) -> Vec<&Event> {
+    outputs
+        .iter()
+        .filter_map(|output| match output {
+            Output::Event(event) => Some(event),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn an_attached_surface_shows_the_home_screen() {
+    let mut core = Core::new(home(4));
+    let outputs = core.step(attach(DECK, mini()));
+
+    assert_eq!(
+        events(&outputs),
+        [&Event::SurfaceAttached { surface: DECK }]
+    );
+    assert_eq!(
+        shown(&outputs, DECK),
+        ["Bajka 1", "Bajka 2", "Bajka 3", "Bajka 4", "", ""]
+    );
+    // The tile carries the placement's icon and label for the renderer.
+    let Output::Effect(Effect::ShowTiles { tiles, .. }) = &outputs[1] else {
+        panic!("the second output shows tiles")
+    };
+    assert_eq!(
+        tiles[0],
+        Tile {
+            icon: Some(Icon::Emoji("📖".into())),
+            label: "Bajka 1".into()
+        }
+    );
+}
+
+#[test]
+fn paging_keys_turn_the_page_and_back() {
+    let mut core = Core::new(home(7));
+    let first = core.step(attach(DECK, mini()));
+    // No previous page yet: the key is there and dark.
+    assert_eq!(
+        shown(&first, DECK),
+        ["Bajka 1", "Bajka 2", "Bajka 3", "Bajka 4", "", "▶"]
+    );
+
+    let second = core.step(press(DECK, 5));
+    assert_eq!(
+        events(&second),
+        [&Event::PageTurned {
+            surface: DECK,
+            page: 1
+        }]
+    );
+    assert_eq!(
+        shown(&second, DECK),
+        ["Bajka 5", "Bajka 6", "Bajka 7", "", "◀", ""]
+    );
+
+    let back = core.step(press(DECK, 4));
+    assert_eq!(
+        events(&back),
+        [&Event::PageTurned {
+            surface: DECK,
+            page: 0
+        }]
+    );
+    assert_eq!(shown(&back, DECK), shown(&first, DECK));
+}
+
+#[test]
+fn presses_that_lead_nowhere_do_nothing() {
+    let mut core = Core::new(home(7));
+    core.step(attach(DECK, mini()));
+
+    assert_eq!(core.step(press(DECK, 4)), [], "previous on the first page");
+    assert_eq!(
+        core.step(press(DECK, 6)),
+        [],
+        "a key the grid does not have"
+    );
+    assert_eq!(
+        core.step(press(REMOTE, 5)),
+        [],
+        "a surface that is not attached"
+    );
+    assert_eq!(
+        core.step(press(DECK, 0)),
+        [],
+        "a placement: playing comes later"
+    );
+
+    core.step(press(DECK, 5));
+    assert_eq!(core.step(press(DECK, 3)), [], "an empty key");
+    assert_eq!(core.step(press(DECK, 5)), [], "next on the last page");
+}
+
+#[test]
+fn each_surface_has_its_own_page_and_its_own_grid() {
+    let mut core = Core::new(home(7));
+    core.step(attach(DECK, mini()));
+    let remote = core.step(attach(REMOTE, Grid::new(3, 5).unwrap()));
+    // Seven placements fit on fifteen keys without paging.
+    assert_eq!(
+        shown(&remote, REMOTE)[..8],
+        [
+            "Bajka 1", "Bajka 2", "Bajka 3", "Bajka 4", "Bajka 5", "Bajka 6", "Bajka 7", ""
+        ]
+    );
+
+    let turned = core.step(press(DECK, 5));
+    assert_eq!(shown(&turned, DECK)[0], "Bajka 5");
+    assert!(turned.iter().all(|output| !matches!(
+        output,
+        Output::Effect(Effect::ShowTiles {
+            surface: REMOTE,
+            ..
+        })
+    )));
+    // Key 5 is a placement on the remote, not a paging key.
+    assert_eq!(core.step(press(REMOTE, 5)), []);
+}
+
+#[test]
+fn a_detached_surface_is_forgotten() {
+    let mut core = Core::new(home(7));
+    core.step(attach(DECK, mini()));
+    core.step(press(DECK, 5));
+
+    assert_eq!(
+        core.step(Input::SurfaceDetached { surface: DECK }),
+        [Output::Event(Event::SurfaceDetached { surface: DECK })]
+    );
+    assert_eq!(
+        core.step(Input::SurfaceDetached { surface: DECK }),
+        [],
+        "it was already gone"
+    );
+    assert_eq!(core.step(press(DECK, 4)), []);
+
+    // Plugged in again, it starts on the first page.
+    let again = core.step(attach(DECK, mini()));
+    assert_eq!(shown(&again, DECK)[0], "Bajka 1");
+}
+
+#[test]
+fn the_same_inputs_give_the_same_outputs() {
+    let script = || {
+        vec![
+            attach(DECK, mini()),
+            attach(REMOTE, Grid::new(1, 4).unwrap()),
+            press(DECK, 5),
+            press(REMOTE, 3),
+            press(DECK, 4),
+            Input::SurfaceDetached { surface: REMOTE },
+            press(DECK, 5),
+        ]
+    };
+    let run = || {
+        let mut core = Core::new(home(9));
+        script()
+            .into_iter()
+            .flat_map(|input| core.step(input))
+            .collect::<Vec<Output>>()
+    };
+    let first = run();
+    assert_eq!(first, run());
+    // Two outputs per attachment and per page turn, one for the detachment.
+    assert_eq!(first.len(), 13);
+}
