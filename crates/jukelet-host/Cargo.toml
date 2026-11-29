@@ -31,3 +31,8 @@ serde-saphyr = { workspace = true }
 tungstenite = { workspace = true }
 jukelet-core = { workspace = true, features = ["storage-suite"] }
 jukelet-plugin-simulators = { workspace = true }
+
+# Benchmarks print their own table and check the budgets of docs/architecture/performance-budgets.md.
+[[bench]]
+name = "press_feedback"
+harness = false

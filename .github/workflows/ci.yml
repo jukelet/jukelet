@@ -99,6 +99,18 @@ jobs:
             webui/test-results
           if-no-files-found: ignore
 
+  # NF-PERF-1: press feedback and command accept, measured inside the node on flow 1. The table goes to the
+  # run's summary; the job fails if a 95th percentile exceeds the budget of the Full variant.
+  benchmark:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      - run: >
+          set -o pipefail;
+          cargo bench --locked --package jukelet-host --bench press_feedback
+          | tee -a "$GITHUB_STEP_SUMMARY"
+
   # Licences, advisories, bans and sources (deny.toml).
   dependencies:
     runs-on: ubuntu-24.04

@@ -69,6 +69,7 @@ for `xtensa-esp32s3-none-elf`, which needs Espressif's compiler (installed with
   scenario (`S-14`).
 - A claim about performance comes with a measurement
   ([performance budgets](docs/architecture/performance-budgets.md)).
+  `cargo bench -p jukelet-host --bench press_feedback` measures press feedback and command accept on the node.
 - Code, comments and documents are in English. Lines in Markdown wrap at 120 characters.
 
 ## Commits

@@ -68,6 +68,24 @@ Notes:
   device; memory growth, handle counts and write volume are tracked.
 - Results are published with each release so that budgets can be tightened on evidence.
 
+### What exists so far (milestone M0)
+
+- `crates/jukelet-host/benches/press_feedback.rs` measures **press feedback** and **command accept** on the real
+  node (configuration, core, renderer) with simulated devices, on 6-, 15- and 32-key grids, with the tile cache
+  warm and cold. The pressed key is the last of a full screen, because the node still sends a whole page when one
+  tile changes.
+- It takes its own timestamps where the image and the play request are handed to the simulated devices. Spans
+  per effect (NF-OBS-1) do not exist yet.
+- It runs on every pull request on a hosted x86_64 runner and fails if a 95th percentile exceeds the Full budget.
+  On such a machine that catches a regression of orders of magnitude, not one of 15 %.
+- Not there yet: the comparison with the main branch, which first needs to know how much two runs on a hosted
+  runner differ; the Raspberry Pi runners and their absolute budgets; the other metrics of section 1.
+- First figures, on an Apple M-series laptop on 2026-11-30, in milliseconds at the 95th percentile over four
+  runs: press feedback 0.004 to 0.03 warm and 0.12 to 0.27 cold; command accept the same within a few
+  microseconds. They say that the node's own share of the 100 ms is small; they say nothing about a Raspberry
+  Pi. The same figure differed by up to a factor of two between runs on the same idle machine, which is why
+  a 15 % comparison with the main branch is not switched on yet.
+
 ## 4. Design rules that keep the budgets
 
 - Feedback is produced before any plugin, network or storage call is awaited (flow 1).
