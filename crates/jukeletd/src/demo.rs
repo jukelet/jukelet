@@ -70,17 +70,40 @@ screens:
       scale: { order: 40, item: { source: files, path: "Practice/Scale.wav" }, icon: { emoji: "🎹" } }
 "#;
 
+/// The folder of the WebUI in the clone this program was built from.
+fn webui() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../webui")
+}
+
+/// The built pages of the WebUI, if they have been built. The demo is run from a clone of the repository, so
+/// it looks where the build writes them; a program that is installed will carry its pages inside itself.
+fn pages() -> Option<PathBuf> {
+    let built = webui().join("dist");
+    built.join("index.html").is_file().then_some(built)
+}
+
 /// Starts the demo and serves it until the program is stopped.
 pub fn run(port: u16, folder: Option<PathBuf>) -> Result<(), Vec<String>> {
     let folder = folder.unwrap_or_else(|| std::env::temp_dir().join("jukelet-demo"));
-    let server = start(port, &folder)?;
+    let pages = pages();
+    let server = start(port, &folder, pages.clone())?;
     let address = server.address();
     let media = folder.join("media");
+    let page = match pages {
+        Some(_) => {
+            "Open it in a browser; the page is only the skeleton of the WebUI so far.".to_owned()
+        }
+        None => format!(
+            "Its page is not built. Run `npm ci && npm run build` in {} and start the demo again.",
+            webui().display()
+        ),
+    };
     let banner = format!(
         "Jukelet demo is running at http://{address}
 
+  {page}
   Its tunes are in {}
-  There is no page to look at yet; the API answers, for example:
+  The API answers, for example:
 
     curl 'http://{address}/api/v1/queries/surface.screen?surface=deck'
     curl -X POST http://{address}/api/v1/commands/surface.press -d '{{\"surface\":\"deck\",\"key\":0}}'
@@ -101,7 +124,7 @@ pub fn run(port: u16, folder: Option<PathBuf>) -> Result<(), Vec<String>> {
 }
 
 /// Writes the tunes, reads the configuration and starts a server with the node on this machine.
-pub fn start(port: u16, folder: &Path) -> Result<Server, Vec<String>> {
+pub fn start(port: u16, folder: &Path, pages: Option<PathBuf>) -> Result<Server, Vec<String>> {
     let media = folder.join("media");
     for (name, beat, tune) in TUNES {
         let file = media.join(name);
@@ -122,7 +145,7 @@ pub fn start(port: u16, folder: &Path) -> Result<Server, Vec<String>> {
         .map_err(|problems| problems.iter().map(ToString::to_string).collect::<Vec<_>>())?;
 
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
-    Server::start(address, move |media| {
+    Server::start_with_pages(address, pages, move |media| {
         let plugins = Linked::default();
         let mut node = Node::start(&config, &plugins, Some(media))?;
         // What went wrong at the start is worth a line; a demo that plays nothing should say why.

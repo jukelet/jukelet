@@ -16,7 +16,8 @@ tunes, started with one command after cloning. It needs no account, no device an
 cargo demo
 ```
 
-It has no page to look at yet; it prints the address of its API and a few requests to try.
+It prints its address and a few requests to try. Its page is the skeleton of the WebUI so far and is built
+separately, with `npm ci && npm run build` in `webui/`.
 
 ## Where to read
 
