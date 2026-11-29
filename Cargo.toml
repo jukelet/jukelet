@@ -26,7 +26,9 @@ jukelet-render = { path = "crates/jukelet-render", version = "0.0.0" }
 ab_glyph_rasterizer = { version = "0.1.10", default-features = false, features = ["libm"] }
 harfrust = { version = "0.16.2", default-features = false, features = ["libm"] }
 png = "0.18.1"
-serde_json = "1"
+schemars = { version = "1.2.3", default-features = false, features = ["derive"] }
+serde = { version = "1.0.229", default-features = false, features = ["alloc", "derive"] }
+serde_json = { version = "1", default-features = false, features = ["alloc"] }
 sha2 = { version = "0.11.2", default-features = false }
 
 [workspace.lints.rust]
