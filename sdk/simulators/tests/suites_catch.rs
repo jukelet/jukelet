@@ -1,0 +1,346 @@
+//! The contract suites refuse plugins that break the contract. Each test wraps a simulator, breaks one rule and
+//! expects the suite to say which.
+
+use jukelet_plugin_api::host_events::HostEvents;
+use jukelet_plugin_api::output::{
+    AcceptedForms, Device as OutputDevice, Output, PlayRequest, Transport,
+};
+use jukelet_plugin_api::source::Source;
+use jukelet_plugin_api::surface::{Device as SurfaceDevice, Image, KeyGrid, Surface};
+use jukelet_plugin_api::types::{
+    Error, ExternalId, HttpStream, Item, ItemPage, LocalFile, Page, PlayableForm,
+};
+use jukelet_plugin_simulators::{Node, SimulatedOutput, SimulatedSource, VirtualSurface};
+use jukelet_sdk::{Recorder, Reported, output, source, surface};
+
+fn file(path: &str) -> PlayableForm {
+    PlayableForm::LocalFile(LocalFile { path: path.into() })
+}
+
+// --- Sources ----------------------------------------------------------------------------------------------
+
+/// What a broken source gets wrong.
+#[derive(Clone, Copy, PartialEq)]
+enum SourceFault {
+    RenamesOnGet,
+    IgnoresTheCursor,
+    PlayableWithoutForms,
+    KnowsEverything,
+}
+
+struct BrokenSource {
+    inner: SimulatedSource,
+    fault: SourceFault,
+}
+
+fn broken_source(fault: SourceFault) -> BrokenSource {
+    let tracks = (1..=4)
+        .map(|n| Node::track(&format!("t{n}"), &format!("Track {n}"), file("a.mp3")))
+        .collect();
+    BrokenSource {
+        inner: SimulatedSource::new(vec![Node::folder("album", "Album", tracks)]),
+        fault,
+    }
+}
+
+impl Source for BrokenSource {
+    fn roots(&mut self) -> Result<Vec<Item>, Error> {
+        self.inner.roots()
+    }
+
+    fn get(&mut self, id: ExternalId) -> Result<Item, Error> {
+        match (self.fault, self.inner.get(id.clone())) {
+            (SourceFault::RenamesOnGet, Ok(item)) => Ok(Item {
+                title: item.title.to_uppercase(),
+                ..item
+            }),
+            (SourceFault::KnowsEverything, Err(_)) => Ok(Item {
+                external: id,
+                title: "?".into(),
+                playable: false,
+                has_children: false,
+            }),
+            (_, answer) => answer,
+        }
+    }
+
+    fn children(&mut self, id: ExternalId, page: Page) -> Result<ItemPage, Error> {
+        let page = match self.fault {
+            SourceFault::IgnoresTheCursor => Page {
+                cursor: None,
+                ..page
+            },
+            _ => page,
+        };
+        self.inner.children(id, page)
+    }
+
+    fn forms(&mut self, id: ExternalId) -> Result<Vec<PlayableForm>, Error> {
+        match self.fault {
+            SourceFault::PlayableWithoutForms => self.inner.forms(id).map(|_| Vec::new()),
+            _ => self.inner.forms(id),
+        }
+    }
+}
+
+#[test]
+#[should_panic(expected = "`get` describes 'album' as its listing did")]
+fn a_source_that_describes_an_item_two_ways() {
+    source::check(&mut broken_source(SourceFault::RenamesOnGet), "nothing");
+}
+
+#[test]
+#[should_panic(expected = "the cursor of 'album' does not move")]
+fn a_source_that_pages_in_circles() {
+    source::check(&mut broken_source(SourceFault::IgnoresTheCursor), "nothing");
+}
+
+#[test]
+#[should_panic(expected = "'t4' is playable exactly if it has a form")]
+fn a_source_with_a_playable_item_that_cannot_be_played() {
+    source::check(
+        &mut broken_source(SourceFault::PlayableWithoutForms),
+        "nothing",
+    );
+}
+
+#[test]
+#[should_panic(expected = "`get` of an unknown identifier")]
+fn a_source_that_never_says_not_found() {
+    source::check(&mut broken_source(SourceFault::KnowsEverything), "nothing");
+}
+
+// --- Outputs ----------------------------------------------------------------------------------------------
+
+#[derive(Clone, Copy, PartialEq)]
+enum OutputFault {
+    ForgetsTheRequestNumber,
+    NeverStarts,
+    PlaysAnything,
+    KeepsSilentAboutStopping,
+}
+
+/// A host in front of the recorder that lets a broken output misreport.
+struct Meddling {
+    host: Recorder,
+    fault: OutputFault,
+}
+
+impl HostEvents for Meddling {
+    fn devices_changed(&mut self) {
+        self.host.devices_changed();
+    }
+
+    fn key_down(&mut self, device: String, row: u8, column: u8) {
+        self.host.key_down(device, row, column);
+    }
+
+    fn key_up(&mut self, device: String, row: u8, column: u8) {
+        self.host.key_up(device, row, column);
+    }
+
+    fn transport_changed(&mut self, device: String, play: u64, state: Transport) {
+        match (self.fault, state) {
+            (OutputFault::ForgetsTheRequestNumber, _) => {
+                self.host.transport_changed(device, 0, state)
+            }
+            (OutputFault::NeverStarts, Transport::Playing) => {}
+            (OutputFault::KeepsSilentAboutStopping, Transport::Stopped) => {}
+            _ => self.host.transport_changed(device, play, state),
+        }
+    }
+}
+
+struct BrokenOutput {
+    inner: SimulatedOutput,
+    host: Recorder,
+    fault: OutputFault,
+}
+
+fn broken_output(fault: OutputFault) -> BrokenOutput {
+    let host = Recorder::new();
+    let accepts = AcceptedForms {
+        http_schemes: vec!["http".into()],
+        ..AcceptedForms::default()
+    };
+    let device = OutputDevice {
+        id: "speaker".into(),
+        name: "Speaker".into(),
+        accepts,
+    };
+    let meddling = Meddling {
+        host: host.clone(),
+        fault,
+    };
+    BrokenOutput {
+        inner: SimulatedOutput::new(vec![device], Box::new(meddling)),
+        host,
+        fault,
+    }
+}
+
+impl Output for BrokenOutput {
+    fn devices(&mut self) -> Result<Vec<OutputDevice>, Error> {
+        self.inner.devices()
+    }
+
+    fn play(&mut self, device: String, request: PlayRequest) -> Result<(), Error> {
+        match (self.fault, self.inner.play(device, request)) {
+            (OutputFault::PlaysAnything, Err(Error::NotSupported)) => Ok(()),
+            (_, answer) => answer,
+        }
+    }
+
+    fn stop(&mut self, device: String) -> Result<(), Error> {
+        self.inner.stop(device)
+    }
+}
+
+impl output::Harness for BrokenOutput {
+    fn output(&mut self) -> &mut dyn Output {
+        self
+    }
+
+    fn reported(&mut self) -> Vec<Reported> {
+        self.host.take()
+    }
+
+    fn settle(&mut self) {
+        while self.inner.tick() {}
+    }
+
+    fn playable(&mut self, _: &OutputDevice) -> PlayableForm {
+        PlayableForm::HttpStream(HttpStream {
+            url: "http://stream.example/radio.mp3".into(),
+        })
+    }
+
+    fn unacceptable(&mut self, _: &OutputDevice) -> Option<PlayableForm> {
+        Some(file("a.mp3"))
+    }
+}
+
+#[test]
+#[should_panic(expected = "reported Transitioning for request 0 while request 1 was current")]
+fn an_output_that_does_not_name_the_request() {
+    output::check(&mut broken_output(OutputFault::ForgetsTheRequestNumber));
+}
+
+#[test]
+#[should_panic(expected = "'speaker' ends up playing")]
+fn an_output_that_never_reports_playing() {
+    output::check(&mut broken_output(OutputFault::NeverStarts));
+}
+
+#[test]
+#[should_panic(expected = "'speaker' refuses a form it does not accept")]
+fn an_output_that_takes_a_form_it_did_not_declare() {
+    output::check(&mut broken_output(OutputFault::PlaysAnything));
+}
+
+#[test]
+#[should_panic(expected = "'speaker' reports that the request stopped")]
+fn an_output_that_stops_without_saying_so() {
+    output::check(&mut broken_output(OutputFault::KeepsSilentAboutStopping));
+}
+
+// --- Surfaces ---------------------------------------------------------------------------------------------
+
+#[derive(Clone, Copy, PartialEq)]
+enum SurfaceFault {
+    TakesAnyImage,
+    HasMoreKeysThanItSays,
+    ForgetsTheRelease,
+}
+
+struct BrokenSurface {
+    inner: VirtualSurface,
+    host: Recorder,
+    fault: SurfaceFault,
+}
+
+fn broken_surface(fault: SurfaceFault) -> BrokenSurface {
+    let host = Recorder::new();
+    let keys = KeyGrid {
+        rows: 2,
+        columns: 3,
+        image_width: 72,
+        image_height: 72,
+    };
+    let device = SurfaceDevice {
+        id: "deck".into(),
+        name: "Deck".into(),
+        keys,
+    };
+    BrokenSurface {
+        inner: VirtualSurface::new(vec![device], Box::new(host.clone())),
+        host,
+        fault,
+    }
+}
+
+impl Surface for BrokenSurface {
+    fn devices(&mut self) -> Result<Vec<SurfaceDevice>, Error> {
+        self.inner.devices()
+    }
+
+    fn set_key_image(
+        &mut self,
+        device: String,
+        row: u8,
+        column: u8,
+        image: Image,
+    ) -> Result<(), Error> {
+        let answer = self.inner.set_key_image(device, row, column, image.clone());
+        let in_grid = row < 2 && column < 3;
+        match (self.fault, answer) {
+            (SurfaceFault::TakesAnyImage, Err(Error::NotSupported)) if in_grid => Ok(()),
+            (SurfaceFault::HasMoreKeysThanItSays, Err(Error::NotSupported)) if !in_grid => Ok(()),
+            (_, answer) => answer,
+        }
+    }
+
+    fn clear(&mut self, device: String) -> Result<(), Error> {
+        self.inner.clear(device)
+    }
+}
+
+impl surface::Harness for BrokenSurface {
+    fn surface(&mut self) -> &mut dyn Surface {
+        self
+    }
+
+    fn reported(&mut self) -> Vec<Reported> {
+        let reported = self.host.take();
+        match self.fault {
+            SurfaceFault::ForgetsTheRelease => reported
+                .into_iter()
+                .filter(|report| !matches!(report, Reported::KeyUp { .. }))
+                .collect(),
+            _ => reported,
+        }
+    }
+
+    fn press(&mut self, device: &SurfaceDevice, row: u8, column: u8) -> bool {
+        self.inner.press(&device.id, row, column).unwrap();
+        true
+    }
+}
+
+#[test]
+#[should_panic(expected = "'deck' takes images of its own size only")]
+fn a_surface_that_takes_an_image_of_any_size() {
+    surface::check(&mut broken_surface(SurfaceFault::TakesAnyImage));
+}
+
+#[test]
+#[should_panic(expected = "'deck' has no row 2")]
+fn a_surface_with_more_keys_than_it_declares() {
+    surface::check(&mut broken_surface(SurfaceFault::HasMoreKeysThanItSays));
+}
+
+#[test]
+#[should_panic(expected = "'deck' reports a press of its last key")]
+fn a_surface_that_reports_half_a_press() {
+    surface::check(&mut broken_surface(SurfaceFault::ForgetsTheRelease));
+}

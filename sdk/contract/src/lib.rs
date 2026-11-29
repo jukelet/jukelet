@@ -1,0 +1,91 @@
+//! The Jukelet plugin SDK.
+//!
+//! For now it holds the **contract suites** (NF-TEST-1, F-PLG-6): one per extension point, in [`source`],
+//! [`output`] and [`surface`]. A suite takes a plugin through the contract and panics, as a test does, at the
+//! first thing the plugin gets wrong. Every plugin of a kind passes the same suite, a simulator and a real
+//! integration alike, which is what lets the core treat them the same.
+//!
+//! A suite checks what the WIT cannot say: that identifiers are stable, that pages do not overlap, that an
+//! unknown device is reported as gone, that transport reports name their request.
+//!
+//! [`Recorder`] is the host's side for such tests: a [`HostEvents`] that remembers what a plugin reported.
+
+pub mod output;
+pub mod source;
+pub mod surface;
+
+use jukelet_plugin_api::host_events::HostEvents;
+use jukelet_plugin_api::output::Transport;
+use std::cell::RefCell;
+use std::rc::Rc;
+
+/// Something a plugin reported to the host.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Reported {
+    DevicesChanged,
+    KeyDown {
+        device: String,
+        row: u8,
+        column: u8,
+    },
+    KeyUp {
+        device: String,
+        row: u8,
+        column: u8,
+    },
+    TransportChanged {
+        device: String,
+        play: u64,
+        state: Transport,
+    },
+}
+
+/// A host that only listens. Clones share one list, so a test keeps one and gives the other to the plugin.
+#[derive(Debug, Clone, Default)]
+pub struct Recorder {
+    reported: Rc<RefCell<Vec<Reported>>>,
+}
+
+impl Recorder {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// What was reported since the last call, in order.
+    pub fn take(&self) -> Vec<Reported> {
+        self.reported.take()
+    }
+}
+
+impl HostEvents for Recorder {
+    fn devices_changed(&mut self) {
+        self.reported.borrow_mut().push(Reported::DevicesChanged);
+    }
+
+    fn key_down(&mut self, device: String, row: u8, column: u8) {
+        self.reported.borrow_mut().push(Reported::KeyDown {
+            device,
+            row,
+            column,
+        });
+    }
+
+    fn key_up(&mut self, device: String, row: u8, column: u8) {
+        self.reported.borrow_mut().push(Reported::KeyUp {
+            device,
+            row,
+            column,
+        });
+    }
+
+    fn transport_changed(&mut self, device: String, play: u64, state: Transport) {
+        self.reported.borrow_mut().push(Reported::TransportChanged {
+            device,
+            play,
+            state,
+        });
+    }
+}
+
+/// A device identifier that no plugin has; suites use it to ask about a device that is gone.
+pub(crate) const NO_SUCH_DEVICE: &str = "jukelet-sdk:no-such-device";

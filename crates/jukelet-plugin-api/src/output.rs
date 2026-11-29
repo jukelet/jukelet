@@ -1,4 +1,7 @@
 //! An output: something that plays sound (`interface output`).
+//!
+//! A device the output does not have is answered with [`Error::DeviceGone`], and a form the device does not
+//! accept with [`Error::NotSupported`]. The output suite of `jukelet-sdk` checks these rules.
 
 use crate::types::{Error, PlayableForm};
 use alloc::string::String;

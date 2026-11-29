@@ -39,6 +39,8 @@ pub fn layer(name: &str) -> Option<Layer> {
         "jukelet-host" => (false, PORTABLE),
         "jukeletd" => (false, &["jukelet-host", "jukelet-api"]),
         FIRMWARE => (true, PORTABLE),
+        // The SDK is what a plugin author builds against: the contract and nothing behind it.
+        "jukelet-sdk" => (false, &["jukelet-plugin-api"]),
         // Repository tooling stands outside the layers and uses none of them.
         "jukelet-boundary-check" => (false, &[]),
         // First-party plugins see the plugin contract and nothing else of the project.

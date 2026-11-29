@@ -1,4 +1,8 @@
 //! A control surface: keys with displays (`interface surface`).
+//!
+//! A device the surface does not have is answered with [`Error::DeviceGone`]; a key outside the grid and an
+//! image that is not of the declared size with [`Error::NotSupported`]. The surface suite of `jukelet-sdk`
+//! checks these rules.
 
 use crate::types::Error;
 use alloc::string::String;

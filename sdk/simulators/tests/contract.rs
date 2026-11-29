@@ -1,0 +1,314 @@
+//! The simulators pass the contract suites of their kinds, as every plugin must (NF-TEST-1).
+
+use jukelet_plugin_api::output::{
+    AcceptedForms, Device as OutputDevice, Output, PlayRequest, Transport,
+};
+use jukelet_plugin_api::surface::{Device as SurfaceDevice, Image, KeyGrid, Surface};
+use jukelet_plugin_api::types::{HttpStream, LocalFile, PlayableForm, ServiceUri};
+use jukelet_plugin_simulators::{Node, SimulatedOutput, SimulatedSource, VirtualSurface};
+use jukelet_sdk::{Recorder, Reported, output, source, surface};
+
+fn file(path: &str) -> PlayableForm {
+    PlayableForm::LocalFile(LocalFile { path: path.into() })
+}
+
+fn stream(url: &str) -> PlayableForm {
+    PlayableForm::HttpStream(HttpStream { url: url.into() })
+}
+
+fn track(service: &str) -> PlayableForm {
+    PlayableForm::ServiceUri(ServiceUri {
+        service: service.into(),
+        uri: format!("{service}:track:1"),
+    })
+}
+
+// --- Source -----------------------------------------------------------------------------------------------
+
+fn catalogue() -> Vec<Node> {
+    let episodes = (1..=7)
+        .map(|n| {
+            Node::track(
+                &format!("sam/{n}"),
+                &format!("Odcinek {n}"),
+                file(&format!("sam/{n}.mp3")),
+            )
+        })
+        .collect();
+    vec![
+        Node::folder(
+            "stories",
+            "Bajki",
+            vec![
+                Node::folder("sam", "Strażak Sam", episodes),
+                Node::track("bookworm", "Mól książkowy", file("bookworm.mp3")),
+                Node::folder("empty", "Pusta półka", vec![]),
+            ],
+        ),
+        Node::track(
+            "trojka",
+            "Trójka",
+            stream("https://stream.example/trojka.aac"),
+        ),
+        // An album that can be played as a whole and opened.
+        Node {
+            id: "album".into(),
+            title: "Kind of Blue".into(),
+            forms: vec![
+                track("spotify"),
+                stream("http://example.org/kind-of-blue.m3u"),
+            ],
+            children: vec![Node::track("album/1", "So What", track("spotify"))],
+        },
+    ]
+}
+
+#[test]
+fn the_simulated_source_passes_the_source_suite() {
+    source::check(&mut SimulatedSource::new(catalogue()), "no-such-item");
+}
+
+#[test]
+fn an_empty_source_passes_too() {
+    source::check(&mut SimulatedSource::new(Vec::new()), "anything");
+}
+
+// --- Output -----------------------------------------------------------------------------------------------
+
+struct Speakers {
+    output: SimulatedOutput,
+    host: Recorder,
+}
+
+fn speakers() -> Speakers {
+    let device = |id: &str, accepts| OutputDevice {
+        id: id.into(),
+        name: id.to_uppercase(),
+        accepts,
+    };
+    let host = Recorder::new();
+    let devices = vec![
+        // A network speaker: plain HTTP and its own client for one service.
+        device(
+            "living-room",
+            AcceptedForms {
+                services: vec!["spotify".into()],
+                http_schemes: vec!["http".into()],
+                local_files: false,
+            },
+        ),
+        // The node's own audio output.
+        device(
+            "jack",
+            AcceptedForms {
+                services: vec![],
+                http_schemes: vec!["http".into(), "https".into()],
+                local_files: true,
+            },
+        ),
+        // The browser of demo mode: anything over HTTP, and no other form is left to refuse.
+        device(
+            "browser",
+            AcceptedForms {
+                services: vec!["spotify".into()],
+                http_schemes: vec!["http".into(), "https".into()],
+                local_files: true,
+            },
+        ),
+    ];
+    Speakers {
+        output: SimulatedOutput::new(devices, Box::new(host.clone())),
+        host,
+    }
+}
+
+impl output::Harness for Speakers {
+    fn output(&mut self) -> &mut dyn Output {
+        &mut self.output
+    }
+
+    fn reported(&mut self) -> Vec<Reported> {
+        self.host.take()
+    }
+
+    fn settle(&mut self) {
+        while self.output.tick() {}
+    }
+
+    fn playable(&mut self, _: &OutputDevice) -> PlayableForm {
+        stream("http://stream.example/radio.mp3")
+    }
+
+    fn unacceptable(&mut self, device: &OutputDevice) -> Option<PlayableForm> {
+        let candidates = [
+            file("a.mp3"),
+            stream("https://stream.example/radio.mp3"),
+            track("spotify"),
+            track("tidal"),
+        ];
+        candidates.into_iter().find(|form| match form {
+            PlayableForm::LocalFile(_) => !device.accepts.local_files,
+            PlayableForm::HttpStream(_) => !device.accepts.http_schemes.contains(&"https".into()),
+            PlayableForm::ServiceUri(uri) => !device.accepts.services.contains(&uri.service),
+        })
+    }
+}
+
+#[test]
+fn the_simulated_output_passes_the_output_suite() {
+    output::check(&mut speakers());
+}
+
+#[test]
+fn the_simulated_transport_moves_one_step_per_tick() {
+    let Speakers { mut output, host } = speakers();
+    let jack = || String::from("jack");
+    output
+        .play(
+            jack(),
+            PlayRequest {
+                play: 1,
+                form: file("a.mp3"),
+            },
+        )
+        .unwrap();
+    assert_eq!(host.take(), [], "nothing happens until time passes");
+
+    let changed = |play, state| Reported::TransportChanged {
+        device: jack(),
+        play,
+        state,
+    };
+    assert!(output.tick());
+    assert_eq!(host.take(), [changed(1, Transport::Transitioning)]);
+    assert!(output.tick());
+    assert_eq!(host.take(), [changed(1, Transport::Playing)]);
+    assert!(
+        !output.tick(),
+        "a playing device has nothing more to report"
+    );
+
+    // A file comes to its end.
+    output.finish("jack").unwrap();
+    assert_eq!(host.take(), [changed(1, Transport::Stopped)]);
+
+    // A request that is replaced before it started still ends.
+    output
+        .play(
+            jack(),
+            PlayRequest {
+                play: 2,
+                form: file("a.mp3"),
+            },
+        )
+        .unwrap();
+    output.tick();
+    output
+        .play(
+            jack(),
+            PlayRequest {
+                play: 3,
+                form: file("b.mp3"),
+            },
+        )
+        .unwrap();
+    while output.tick() {}
+    assert_eq!(
+        host.take(),
+        [
+            changed(2, Transport::Transitioning),
+            changed(2, Transport::Stopped),
+            changed(3, Transport::Transitioning),
+            changed(3, Transport::Playing),
+        ]
+    );
+}
+
+// --- Surface ----------------------------------------------------------------------------------------------
+
+struct Decks {
+    surface: VirtualSurface,
+    host: Recorder,
+}
+
+fn decks() -> Decks {
+    let device = |id: &str, rows, columns, size| SurfaceDevice {
+        id: id.into(),
+        name: id.to_uppercase(),
+        keys: KeyGrid {
+            rows,
+            columns,
+            image_width: size,
+            image_height: size,
+        },
+    };
+    let host = Recorder::new();
+    let devices = vec![
+        device("mini", 2, 3, 72),
+        device("xl", 4, 8, 96),
+        device("button", 1, 1, 1),
+    ];
+    Decks {
+        surface: VirtualSurface::new(devices, Box::new(host.clone())),
+        host,
+    }
+}
+
+impl surface::Harness for Decks {
+    fn surface(&mut self) -> &mut dyn Surface {
+        &mut self.surface
+    }
+
+    fn reported(&mut self) -> Vec<Reported> {
+        self.host.take()
+    }
+
+    fn press(&mut self, device: &SurfaceDevice, row: u8, column: u8) -> bool {
+        self.surface
+            .press(&device.id, row, column)
+            .expect("the suite presses a key that exists");
+        true
+    }
+}
+
+#[test]
+fn the_virtual_surface_passes_the_surface_suite() {
+    surface::check(&mut decks());
+}
+
+#[test]
+fn the_virtual_surface_remembers_what_it_shows() {
+    let Decks { mut surface, .. } = decks();
+    let image = |shade| Image {
+        width: 72,
+        height: 72,
+        rgb: vec![shade; 72 * 72 * 3],
+    };
+    assert_eq!(surface.image("mini", 1, 2), None, "a new surface is dark");
+
+    surface
+        .set_key_image("mini".into(), 1, 2, image(10))
+        .unwrap();
+    surface
+        .set_key_image("mini".into(), 1, 2, image(20))
+        .unwrap();
+    assert_eq!(
+        surface.image("mini", 1, 2),
+        Some(&image(20)),
+        "the last image is the one shown"
+    );
+    assert_eq!(surface.image("mini", 0, 0), None);
+    assert_eq!(
+        surface.image("mini", 2, 0),
+        None,
+        "a key the grid does not have"
+    );
+    assert_eq!((surface.received("mini"), surface.received("xl")), (2, 0));
+
+    surface.clear("mini".into()).unwrap();
+    assert_eq!(surface.image("mini", 1, 2), None);
+    assert!(
+        surface.press("mini", 5, 5).is_err(),
+        "there is no such key to press"
+    );
+}
