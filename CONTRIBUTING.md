@@ -80,7 +80,9 @@ Signed-off-by: Your Name <your.address@example.org>
 1. Branch from `main`; do not build on another unmerged branch.
 2. Keep the pull request small and about one thing. Say what it changes, why, what you verified and how, and what
    you did not verify.
-3. A change to the renderer includes the regenerated reference images.
+3. A change to the renderer includes the regenerated reference images, so that the review shows the old and the
+   new picture: `JUKELET_UPDATE_REFERENCES=1 cargo test -p jukelet-render --test reference`. When the test
+   fails, the images it compared are in `target/reference-differences/`, and CI uploads them.
 4. A maintainer reviews and merges. Only maintainers merge.
 
 ## Reporting bugs and proposing features

@@ -1,0 +1,251 @@
+//! Reference-image tests (NF-TEST-2, ADR 0022).
+//!
+//! Every case is rendered for every profile and compared, pixel for pixel, with the image stored in
+//! `tests/reference/<size>/<case>.png`. The renderer uses nothing from the machine, so the comparison is exact
+//! and runs on every platform in CI.
+//!
+//! When a comparison fails, the test writes three images side by side (stored, drawn now, and the pixels that
+//! differ in red) to `target/reference-differences/`, which CI uploads.
+//!
+//! After a deliberate change to the renderer or the fonts, regenerate the stored images and commit them with
+//! the change, so that the review shows the old and the new picture:
+//!
+//! ```sh
+//! JUKELET_UPDATE_REFERENCES=1 cargo test -p jukelet-render --test reference
+//! ```
+
+use jukelet_domain::tile::{Icon, Tile};
+use jukelet_render::{FontSet, Image, Profile, Theme, render};
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// Tile sides in pixels: Stream Deck MK.2, Stream Deck XL, and a tile enlarged in the WebUI.
+const SIZES: [u16; 3] = [72, 96, 144];
+
+/// File name and tile. A new feature of the tile description adds its cases here.
+fn cases() -> Vec<(&'static str, Tile)> {
+    let tile = |icon: Option<&str>, label: &str| Tile {
+        icon: icon.map(|emoji| Icon::Emoji(emoji.into())),
+        label: label.into(),
+    };
+    vec![
+        ("empty", tile(None, "")),
+        ("label", tile(None, "Radio")),
+        ("label-polish-letters", tile(None, "Zażółć gęślą jaźń")),
+        ("label-three-lines", tile(None, "Mała nocna muzyka")),
+        (
+            "label-truncated",
+            tile(
+                None,
+                "Zażółć gęślą jaźń w Szczebrzeszynie chrząszcz brzmi w trzcinie",
+            ),
+        ),
+        (
+            "label-long-word",
+            tile(None, "Konstantynopolitańczykowianeczka"),
+        ),
+        ("icon", tile(Some("📖"), "")),
+        ("icon-sequence", tile(Some("👨\u{200d}👩\u{200d}👧"), "")),
+        ("icon-and-label", tile(Some("🚒"), "Strażak Sam")),
+        (
+            "icon-and-label-truncated",
+            tile(
+                Some("📖"),
+                "Baśnie braci Grimm i inne opowieści na dobranoc",
+            ),
+        ),
+    ]
+}
+
+#[test]
+fn tiles_match_their_reference_images() {
+    let fonts = FontSet::new(
+        include_bytes!("../fonts/NotoSans-Regular.ttf"),
+        include_bytes!("../fonts/NotoEmoji[wght].ttf"),
+    )
+    .expect("the bundled fonts are readable");
+    let update = std::env::var_os("JUKELET_UPDATE_REFERENCES").is_some();
+    let references = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/reference");
+    let differences = differences_directory();
+    // Differences of an earlier run would be uploaded as if they were of this one.
+    let _ = fs::remove_dir_all(&differences);
+
+    let mut failures = Vec::new();
+    let mut expected_files = BTreeSet::new();
+    for size in SIZES {
+        for (name, tile) in cases() {
+            let drawn = render(&tile, &Profile { size }, &Theme::default(), &fonts)
+                .expect("the tile renders");
+            let path = references
+                .join(size.to_string())
+                .join(format!("{name}.png"));
+            expected_files.insert(path.clone());
+
+            let stored = path.exists().then(|| read_png(&path));
+            if stored.as_ref() == Some(&Picture::of(&drawn)) {
+                continue;
+            }
+            if update {
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                write_png(&path, &Picture::of(&drawn));
+                continue;
+            }
+            match stored {
+                None => failures.push(format!(
+                    "{size}/{name}: no reference image at {}",
+                    path.display()
+                )),
+                Some(stored) => {
+                    let report = differences.join(format!("{size}-{name}.png"));
+                    fs::create_dir_all(&differences).unwrap();
+                    write_png(&report, &side_by_side(&stored, &Picture::of(&drawn)));
+                    failures.push(format!(
+                        "{size}/{name}: differs from the reference, see {}",
+                        report.display()
+                    ));
+                }
+            }
+        }
+    }
+
+    // A reference image that no case draws is a leftover of a removed or renamed case.
+    for path in stored_files(&references) {
+        if !expected_files.contains(&path) {
+            if update {
+                fs::remove_file(&path).unwrap();
+            } else {
+                failures.push(format!(
+                    "{}: no case draws this reference image",
+                    path.display()
+                ));
+            }
+        }
+    }
+
+    assert!(
+        failures.is_empty(),
+        "{} reference image(s) do not match:\n  {}\n\nIf the change is intended, regenerate them with\n  \
+         JUKELET_UPDATE_REFERENCES=1 cargo test -p jukelet-render --test reference\nand commit the images.",
+        failures.len(),
+        failures.join("\n  ")
+    );
+}
+
+/// Pixels as they are stored in a file: rows of red, green and blue bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Picture {
+    width: u32,
+    height: u32,
+    rgb: Vec<u8>,
+}
+
+impl Picture {
+    fn of(image: &Image) -> Self {
+        Self {
+            width: image.width().into(),
+            height: image.height().into(),
+            rgb: image.as_rgb().to_vec(),
+        }
+    }
+
+    fn pixel(&self, x: u32, y: u32) -> Option<[u8; 3]> {
+        (x < self.width && y < self.height).then(|| {
+            let at = ((y * self.width + x) * 3) as usize;
+            [self.rgb[at], self.rgb[at + 1], self.rgb[at + 2]]
+        })
+    }
+}
+
+/// The stored image, the drawn image and their difference, with a gap between them. In the third panel a pixel
+/// that differs is red and one that agrees is a dark copy of the stored image.
+fn side_by_side(stored: &Picture, drawn: &Picture) -> Picture {
+    const GAP: u32 = 4;
+    const GAP_COLOUR: [u8; 3] = [128, 128, 128];
+    let width = stored.width.max(drawn.width);
+    let height = stored.height.max(drawn.height);
+    let mut rgb = Vec::new();
+    for y in 0..height {
+        for panel in 0..3 {
+            for x in 0..width {
+                let (was, is) = (stored.pixel(x, y), drawn.pixel(x, y));
+                let colour = match panel {
+                    0 => was.unwrap_or(GAP_COLOUR),
+                    1 => is.unwrap_or(GAP_COLOUR),
+                    _ if was != is => [255, 0, 0],
+                    _ => was
+                        .map(|colour| colour.map(|channel| channel / 3))
+                        .unwrap_or(GAP_COLOUR),
+                };
+                rgb.extend_from_slice(&colour);
+            }
+            if panel < 2 {
+                rgb.extend_from_slice(&GAP_COLOUR.repeat(GAP as usize));
+            }
+        }
+    }
+    Picture {
+        width: width * 3 + GAP * 2,
+        height,
+        rgb,
+    }
+}
+
+fn read_png(path: &Path) -> Picture {
+    let file = fs::File::open(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+    let mut reader = png::Decoder::new(std::io::BufReader::new(file))
+        .read_info()
+        .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+    let size = reader
+        .output_buffer_size()
+        .expect("the image fits in memory");
+    let mut rgb = vec![0; size];
+    let info = reader
+        .next_frame(&mut rgb)
+        .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+    assert_eq!(
+        (info.color_type, info.bit_depth),
+        (png::ColorType::Rgb, png::BitDepth::Eight),
+        "{}: reference images are 8-bit RGB",
+        path.display()
+    );
+    rgb.truncate(info.buffer_size());
+    Picture {
+        width: info.width,
+        height: info.height,
+        rgb,
+    }
+}
+
+fn write_png(path: &Path, picture: &Picture) {
+    let file = fs::File::create(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+    let mut encoder =
+        png::Encoder::new(std::io::BufWriter::new(file), picture.width, picture.height);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(&picture.rgb).unwrap();
+    writer.finish().unwrap();
+}
+
+fn stored_files(references: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    let Ok(sizes) = fs::read_dir(references) else {
+        return files;
+    };
+    for size in sizes.flatten() {
+        if let Ok(images) = fs::read_dir(size.path()) {
+            files.extend(images.flatten().map(|image| image.path()));
+        }
+    }
+    files
+}
+
+/// `target/reference-differences` of the workspace, wherever Cargo was started.
+fn differences_directory() -> PathBuf {
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(2)
+        .expect("crates/<name>");
+    workspace.join("target/reference-differences")
+}

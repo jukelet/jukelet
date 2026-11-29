@@ -1,7 +1,6 @@
 //! The renderer seen from outside: a tile description in, pixels out.
 //!
-//! These tests check properties of the image. Comparison with reference images, with the difference shown in
-//! the pull request (NF-TEST-2), is a separate harness.
+//! These tests check properties of the image; `reference.rs` compares whole images with stored ones.
 
 use jukelet_domain::tile::{Icon, Tile};
 use jukelet_render::{FontSet, Image, Profile, Rgb, Theme, render};
@@ -38,16 +37,6 @@ fn ink(image: &Image) -> Option<(u16, u16, u16, u16)> {
         }
     }
     found
-}
-
-/// FNV-1a over the pixels: enough to tell whether two machines drew the same image.
-fn fingerprint(image: &Image) -> u64 {
-    image
-        .as_rgb()
-        .iter()
-        .fold(0xcbf2_9ce4_8422_2325, |hash, &byte| {
-            (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
-        })
 }
 
 const SIZES: [u16; 3] = [72, 96, 144];
@@ -225,31 +214,5 @@ fn tiny_and_empty_profiles_do_not_panic() {
     for size in [0, 1, 2, 7, 16] {
         let image = draw(&tile(Some("📖"), "Baśnie braci Grimm"), size);
         assert_eq!((image.width(), image.height()), (size, size));
-    }
-}
-
-/// The renderer promises the same pixels on every machine (ADR 0022). These values were produced on macOS on
-/// arm64; CI repeats them on Linux on x86_64 and arm64. A deliberate change to the renderer or the fonts changes
-/// them, together with the reference images.
-#[test]
-fn pixels_are_the_same_on_every_machine() {
-    let cases = [
-        (tile(Some("🚒"), "Strażak Sam"), 96, 0x9a240d53e21a598c_u64),
-        (tile(None, "Zażółć gęślą jaźń"), 72, 0x06285bd1355d6429),
-        (
-            tile(Some("👨\u{200d}👩\u{200d}👧"), ""),
-            144,
-            0x55c8dffac4bf0ae3,
-        ),
-    ];
-    for (case, size, expected) in cases {
-        let image = draw(&case, size);
-        assert_eq!(image, draw(&case, size), "two runs differ");
-        assert_eq!(
-            fingerprint(&image),
-            expected,
-            "{case:?} at {size}: got {:#018x}",
-            fingerprint(&image)
-        );
     }
 }
