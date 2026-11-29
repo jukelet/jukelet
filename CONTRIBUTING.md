@@ -1,0 +1,88 @@
+# Contributing to Jukelet
+
+Thank you for considering a contribution. This file says how to build and test the project and what a change must
+look like to be merged. By taking part you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
+
+## Before you start
+
+- [`docs/README.md`](docs/README.md) lists the project documents in reading order.
+- [`docs/requirements.md`](docs/requirements.md) is the specification. Refer to requirements by their identifier
+  (for example F-ACT-15 or NF-SEC-8) in issues, commits and tests.
+- Decisions are recorded as ADRs in [`docs/adr/`](docs/adr/README.md). Code follows the accepted ones. An accepted
+  ADR is changed by writing a new ADR, not by editing the old one.
+- For anything larger than a small fix, open an issue first, so that the direction is agreed before the work is
+  done. [GOVERNANCE.md](GOVERNANCE.md) says who decides.
+
+No device, account or service is needed to contribute: tests run against simulators
+([test strategy](docs/architecture/test-strategy.md)).
+
+## Building and testing
+
+Install Rust with [rustup](https://rustup.rs). The toolchain version, its components and the RISC-V target are
+pinned in `rust-toolchain.toml` and installed by `rustup toolchain install` in the repository root.
+
+A pull request must pass the same checks as CI (`.github/workflows/ci.yml`):
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo test --workspace --all-features
+cargo deny --all-features check
+cargo check --target riscv32imafc-unknown-none-elf \
+  -p jukelet-domain -p jukelet-core -p jukelet-render -p jukelet-api -p jukelet-plugin-api -p jukelet-firmware
+```
+
+`cargo deny` needs [cargo-deny](https://github.com/EmbarkStudios/cargo-deny). CI also builds the portable crates
+for `xtensa-esp32s3-none-elf`, which needs Espressif's compiler (installed with
+[espup](https://github.com/esp-rs/espup)); running that check locally is optional.
+
+## Rules for code
+
+- The portable crates (`jukelet-domain`, `jukelet-core`, `jukelet-render`, `jukelet-api`, `jukelet-plugin-api`)
+  are `no_std` with `alloc`, do no I/O and depend on each other only as the table in
+  [ADR 0003](docs/adr/0003-core-split-for-portability.md) allows.
+- A linked dependency must have a licence compatible with both MIT and Apache-2.0. MPL-2.0 is allowed per
+  dependency and listed in `deny.toml`; GPL and AGPL code is never linked
+  ([ADR 0026](docs/adr/0026-licence.md)). A pull request that adds a dependency with a licence not yet in
+  `deny.toml` adds the licence there and says why it is compatible.
+- Tests follow the [test strategy](docs/architecture/test-strategy.md). A scenario test is named after its
+  scenario (`S-14`).
+- A claim about performance comes with a measurement
+  ([performance budgets](docs/architecture/performance-budgets.md)).
+- Code, comments and documents are in English. Lines in Markdown wrap at 120 characters.
+
+## Commits
+
+- [Conventional Commits 1.0](https://www.conventionalcommits.org/en/v1.0.0/): `<type>(<scope>): <description>`,
+  in English, imperative, without a trailing period, at most 72 characters. The scope is the top-level area:
+  `core`, `domain`, `render`, `api`, `host`, `webui`, `sdk`, `docs`, `plugin-sonos` and so on
+  ([ADR 0019](docs/adr/0019-repository-structure.md)). Releases and the changelog are generated from these lines.
+- The body explains why the change is made.
+- One commit is one logical change. Pull requests are merged by rebase, so every commit lands on `main` as you
+  wrote it, and each one should build and pass the checks.
+- Do not add tool attribution to commits or pull requests. You answer for what you submit, whichever tools helped
+  to write it.
+
+## Sign-off
+
+Contributions are accepted under the project's licences: code under `MIT OR Apache-2.0`, documentation under
+CC BY 4.0. There is no contributor licence agreement. Instead, every commit carries a sign-off that certifies the
+[Developer Certificate of Origin 1.1](https://developercertificate.org):
+
+```
+Signed-off-by: Your Name <your.address@example.org>
+```
+
+`git commit -s` adds the line from your Git identity. Use your real name.
+
+## Pull requests
+
+1. Branch from `main`; do not build on another unmerged branch.
+2. Keep the pull request small and about one thing. Say what it changes, why, what you verified and how, and what
+   you did not verify.
+3. A change to the renderer includes the regenerated reference images.
+4. A maintainer reviews and merges. Only maintainers merge.
+
+## Reporting bugs and proposing features
+
+Use the issue templates. Report vulnerabilities privately, as [SECURITY.md](SECURITY.md) describes.
