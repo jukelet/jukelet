@@ -18,6 +18,8 @@ jukelet-domain = { workspace = true }
 jukelet-plugin-api = { workspace = true }
 jukelet-render = { workspace = true }
 rusqlite = { workspace = true }
+serde = { workspace = true }
+serde-saphyr = { workspace = true }
 
 [dev-dependencies]
 jukelet-core = { workspace = true, features = ["storage-suite"] }
