@@ -106,11 +106,12 @@ and a state view).
   *next*; progress badges; "continue series" (ADR 0012, 0014 basics).
 - Card readers: keyboard-emulating and PC/SC; card assignment; removal handling (F-CS-5).
 - Favourites per profile (F-ACT-14); static and smart collections (F-COL-1) that do not need history.
-- Gestures: short, long, double press (F-ACT-7); "oops" (F-ACT-3).
+- Gestures: short, long, double press (F-ACT-7); "oops" (F-ACT-3); action sequences on a gesture or a card, for
+  example volume then play (F-ACT-15, S-31).
 - RSS podcast source (F-SRC-8).
 
 **Exit criteria**
-- S-01, S-02, S-09, S-18 pass.
+- S-01, S-02, S-09, S-18 pass; S-31 passes except for its limit and ceiling criteria, which wait for 0.3.
 - State survives a power cut during playback in the fault-injection test, with at most one sampling interval of
   position lost (NF-REL-2).
 
@@ -130,7 +131,8 @@ is "new play replaces" without resume (0.5).
   strategy chain; "what's this song", "what's this?", and the magic-button examples of F-ACT-10 (ADR 0021).
 - Exploration mechanism: tree provider port, source-native trees for radio and files, configured trees, letter
   search, caching, profile governance (ADR 0016).
-- Scenes (F-ACT-5); HTTP actions and incoming webhooks (F-ACT-4).
+- Scenes, which are named action sequences on the executor of 0.2 (F-ACT-5); HTTP actions and incoming webhooks
+  (F-ACT-4).
 - Stream Deck Plus dials and strip; knob gestures.
 - Measurements: Polish voices on Raspberry Pi 4, 5 and Zero 2 W (R-07); announcement latency and restore success
   per strategy on the reference speaker (R-06).

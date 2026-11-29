@@ -2,7 +2,8 @@
 
 - Status: proposed
 - Date: 2026-11-29
-- Requirements: V-8, F-RULE-0 to F-RULE-7, F-SES-2, F-SES-3, F-PRF-13, F-PRG-3 (unlock pace), C-01, C-08
+- Requirements: V-8, F-RULE-0 to F-RULE-7, F-ACT-5, F-ACT-15, F-SES-2, F-SES-3, F-PRF-13, F-PRG-3 (unlock pace),
+  C-01, C-08
 
 ## Context and problem statement
 
@@ -75,6 +76,37 @@ rules:
 - **Timers** (sleep timer, grace period, mode end) are state with a deadline, so they survive a restart.
 - **Actions run through the same command path as a press**, with the rule as origin and the rule's scope as
   context, so they are subject to restrictions of a wider scope.
+
+### Action sequences (F-ACT-5, F-ACT-15)
+
+The owner asked for a button that plays, for example, a playlist at a given volume: several actions under one
+press. Wherever one action is accepted – a gesture on a tile, a card, a dial, a webhook, a rule's `then` – an
+ordered list of steps is accepted too. A **scene** is such a list with a name, so that several bindings can share
+it; an inline list and a scene run on the same executor.
+
+- **Checked when the configuration is applied**: every step names a known action with valid parameters; a scene
+  may call a scene, but a cycle is an error; a sequence has at most 16 steps.
+- **Refused as a whole before anything runs.** The core first evaluates the restrictions against every step. If a
+  step would be denied – the daily limit is reached, the item is not playable on the output – the press is
+  refused with the usual feedback and no step runs, so a tile that cannot play does not change the volume either.
+- **Clamped, not refused, where a restriction is a ceiling.** "Set volume to 60" under `volume.max: 35` sets 35
+  and shows the ceiling's feedback; the sequence goes on.
+- **Order.** Steps run in the order written; each waits until the previous command is accepted by its target, not
+  until playback ends. Setting the volume before playing therefore takes effect before the first sound. A step
+  cannot wait for time to pass: a delay is a timer action ("stop in 20 minutes"), and timers are state that
+  survives a restart.
+- **Failure.** A step that fails at run time stops the sequence, unless the step says `on-error: continue`.
+  Earlier steps are not rolled back. The feedback shows the failure, and the log names the binding and the step.
+- **One press, one origin.** All steps carry the same origin, station and profile; the history has one listening
+  record for the play step; the rule log shows the sequence as one entry with its steps.
+- **Context.** A step without a target acts on the station's output and session, as a single action would. The
+  step `tile.default` runs what the tile would do without the binding (play its item, continue its series), so a
+  tile keeps its item, artwork and badges while a press does more than play.
+- **Volume stays.** A volume set by a step is an ordinary one-off action: it remains after the item ends, and
+  anyone may change it within their limits. Restoring the earlier volume when the session ends is not part of 1.0.
+- **"Oops"** (F-ACT-3) returns to the state captured before the sequence: the previous track, position and volume.
+- **Packs.** A sequence in a pack that changes volume or calls HTTP is listed for review at import, like any such
+  action (NF-SEC-4).
 
 ### What ships as templates
 

@@ -1,7 +1,7 @@
 # Jukelet – Reference scenarios
 
 > Version 0.1 (draft, 2026-11-29). Scenarios S-01 to S-18 come from `requirements.md` section 10, with the changes
-> agreed in `open-questions.md`; S-19 to S-30 are new.
+> agreed in `open-questions.md`; S-19 to S-31 are new.
 
 Each scenario is a test of the domain model and the application API. The acceptance criteria are written so that
 they can run automatically in demo mode (virtual surfaces, simulated outputs and sources, a controllable clock).
@@ -195,6 +195,21 @@ A tablet in Leo's room shows a virtual surface without sign-in.
 - Disabling the surface in the panel disconnects the tablet at once.
 
 Requirements: F-WEB-1, F-CS-8, Q-06. Milestone: 0.5.
+
+### S-31 One press, several actions
+The tile "Quiet lullabies" on Mia's screen is bound to two steps: set the volume to 20, then play the lullabies
+collection. The speaker stands at volume 45.
+
+- Mia presses the tile: the volume is 20 before the first sound, and the lullabies play.
+- The tile shows the collection's artwork and badges like any tile of that collection.
+- After the lullabies end the volume is still 20; a volume key changes it as usual.
+- With a rule holding `volume.max: 15`, the press sets 15, shows the ceiling's feedback and plays.
+- With the daily limit reached, the press is refused with the limit's feedback and the volume stays at 45.
+- "Oops" after an accidental press returns the previous track, position and volume 45.
+- The same two steps on an NFC card behave identically.
+
+Requirements: F-ACT-15, F-ACT-5, F-ACT-3, F-ACT-7, F-RULE-3, F-CS-5. Milestone: 0.2; the limit and ceiling
+criteria at 0.3.
 
 ## Exploration
 

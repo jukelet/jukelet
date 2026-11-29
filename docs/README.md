@@ -12,7 +12,7 @@ Read in this order:
 | – | [`bootstrap-prompt.md`](bootstrap-prompt.md) | The task that produced the rest (input) |
 | 1 | [`open-questions.md`](open-questions.md) | Findings, decisions taken, contradictions resolved, new requirements |
 | 2 | [`vision.md`](vision.md) | Problem, personas, goals, non-goals |
-| 3 | [`scenarios.md`](scenarios.md) | 30 reference scenarios with acceptance criteria and milestones |
+| 3 | [`scenarios.md`](scenarios.md) | 31 reference scenarios with acceptance criteria and milestones |
 | 4 | [`domain-model.md`](domain-model.md) | Concepts, diagrams, invariants, glossary |
 | 5 | [`architecture/README.md`](architecture/README.md) | C4 context, containers, core components |
 | 5 | [`architecture/flows.md`](architecture/flows.md) | The ten reference flows |
@@ -37,6 +37,7 @@ To be merged into the next revision of `requirements.md`.
 | F-OUT-8 | Content-policy flags honoured by the core | [1.0] | open-questions G-04, ADR 0015 |
 | F-CS-9 | Stations: surfaces sharing a profile, mode and output | [1.0] | open-questions G-05, ADR 0013 |
 | F-ACT-14 | Favourites as per-profile local state | [1.0] | open-questions G-06 |
+| F-ACT-15 | Action sequences: one gesture, card or rule runs an ordered list of actions (for example volume, then play) | [1.0] | owner's request 2026-11-29, ADR 0009, S-31 |
 | F-SES-8 | Foreign sessions | [1.0] | open-questions G-07, ADR 0014 |
 | F-SES-9 | Every play command has an owning profile | [1.0] | open-questions G-08, ADR 0014 |
 | F-PRF-12 | Definition of inactivity for the automatic return | [1.0] | open-questions G-09, ADR 0013 |

@@ -210,6 +210,31 @@ screens:
 - A placement has either an `item`, a `collection`, a `series`, a `screen` (jump) or a bare `action`. The default
   action for an item comes from the behaviour `core.on-enter`.
 - `gestures` binds `press`, `long-press`, `double-press`, `turn`, `turn-press` to actions (C-02).
+- A gesture takes one action or an ordered list of steps (F-ACT-15, ADR 0009). The step `tile.default` runs what
+  the tile would do without the binding, so the tile keeps its item, artwork and badges:
+
+```yaml
+      lullabies-quiet:
+        order: 40
+        collection: lullabies
+        gestures:
+          press:
+            - { do: output.set-volume, with: { percent: 20 } }
+            - { do: tile.default }
+      party:
+        order: 50
+        icon: { emoji: "🎉" }
+        gestures:
+          press:
+            - { do: output.set-volume, with: { percent: 45 } }
+            - do: play.item
+              with: { item: { source: spotify, uri: "spotify:playlist:37i9dQZF1DXa2PvUpywmrr" }, shuffle: true }
+            - { do: http.call, with: { request: party-lights }, on-error: continue }
+          long-press: { do: scene.run, with: { scene: good-night } }
+```
+
+  A list is written with `do:` per step, as in rules and scenes. A single action may be written either as
+  `{ action: …, with: … }` or as a one-step list.
 
 ## 5. Series, collections, trees, cards, items
 
