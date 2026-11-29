@@ -1,0 +1,55 @@
+# Jukelet – Project documents
+
+> Bootstrap set, version 0.1 (draft, 2026-11-29). Produced from `requirements.md` 0.9 by following
+> `bootstrap-prompt.md`. Everything here is a proposal until the project owner accepts it; no production code
+> exists yet.
+
+Read in this order:
+
+| # | Document | Contents |
+|---|---|---|
+| – | [`requirements.md`](requirements.md) | The requirements specification (input) |
+| – | [`bootstrap-prompt.md`](bootstrap-prompt.md) | The task that produced the rest (input) |
+| 1 | [`open-questions.md`](open-questions.md) | Findings, decisions taken, contradictions resolved, new requirements |
+| 2 | [`vision.md`](vision.md) | Problem, personas, goals, non-goals |
+| 3 | [`scenarios.md`](scenarios.md) | 30 reference scenarios with acceptance criteria and milestones |
+| 4 | [`domain-model.md`](domain-model.md) | Concepts, diagrams, invariants, glossary |
+| 5 | [`architecture/README.md`](architecture/README.md) | C4 context, containers, core components |
+| 5 | [`architecture/flows.md`](architecture/flows.md) | The ten reference flows |
+| 5 | [`architecture/threat-model.md`](architecture/threat-model.md) | Threats, mitigations, derived security requirements |
+| 5 | [`architecture/performance-budgets.md`](architecture/performance-budgets.md) | Budgets per platform variant and their measurement |
+| 5 | [`architecture/test-strategy.md`](architecture/test-strategy.md) | Test layers, simulators, demo mode |
+| 6 | [`adr/README.md`](adr/README.md) | Index of 25 architecture decision records |
+| 7 | [`plugin-api.md`](plugin-api.md) | Draft plugin contract in WIT, manifest, compatibility |
+| 7 | [`config-schema.md`](config-schema.md) | Draft configuration schema, profile definition, pack format |
+| 8 | [`risks.md`](risks.md) | Risk analysis with sources and the date checked |
+| 9 | [`roadmap.md`](roadmap.md) | Milestones with scope, exit criteria and postponed items |
+
+## Requirement identifiers introduced by this set
+
+To be merged into the next revision of `requirements.md`.
+
+| ID | Summary | Tag | Defined in |
+|---|---|---|---|
+| F-SRC-8 | RSS podcasts as a built-in source | [1.0] | open-questions G-01 |
+| F-SRC-9 | "Authorisation needed" as a source state | [1.0] | open-questions G-02 |
+| F-SRC-10 | Several accounts per source, chosen through the cascade | [1.0] | open-questions G-03 |
+| F-OUT-8 | Content-policy flags honoured by the core | [1.0] | open-questions G-04, ADR 0015 |
+| F-CS-9 | Stations: surfaces sharing a profile, mode and output | [1.0] | open-questions G-05, ADR 0013 |
+| F-ACT-14 | Favourites as per-profile local state | [1.0] | open-questions G-06 |
+| F-SES-8 | Foreign sessions | [1.0] | open-questions G-07, ADR 0014 |
+| F-SES-9 | Every play command has an owning profile | [1.0] | open-questions G-08, ADR 0014 |
+| F-PRF-12 | Definition of inactivity for the automatic return | [1.0] | open-questions G-09, ADR 0013 |
+| F-PRF-13 | Modes | [1.0] | open-questions G-12, ADR 0013 |
+| F-CFG-10 | Identity data as its own category | [1.0] | open-questions G-10, ADR 0006 |
+| F-MCP-7 | Confirmation outside the conversation for privileged operations | [1.0] | open-questions G-11, ADR 0023 |
+| NF-SEC-2 to NF-SEC-7 | Setup code, origin checks, import review flags, secret-leak test, rate-limited sign-in, security review | [1.0] | threat model section 5 |
+| NF-SEC-8 | API, WebUI and MCP serve the local network only; no tunnel recipe, no relay | [1.0] | open-questions Q-09 (owner's decision), threat model 4.10, ADR 0023 |
+
+## Open work before the set is final
+
+1. The three hardware and portability checks of ADR 0002 have not been run.
+2. The WIT in `plugin-api.md` and the schema in `config-schema.md` are drafts and have not been compiled or
+   validated by tools.
+3. The Embedded and Lite budgets are proposals without measurements.
+4. Nothing is committed; the files are on the branch `docs/open-questions`.
