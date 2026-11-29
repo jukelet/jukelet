@@ -11,4 +11,5 @@ use jukelet_render as _;
 
 pub mod config;
 pub mod node;
+pub mod server;
 pub mod storage;

@@ -1,0 +1,491 @@
+//! The HTTP and WebSocket server of the application API (ADR 0007).
+//!
+//! - `POST /api/v1/commands/{name}` with the command as a JSON body.
+//! - `GET /api/v1/queries/{name}` with the query's fields as parameters.
+//! - `GET /api/v1/tiles/{hash}`: the image of a tile, which never changes.
+//! - `GET /api/v1/stream`: a WebSocket. The client sends a subscription, gets the current state of what it
+//!   follows, and then every change.
+//!
+//! The node runs on a thread of its own, because it is single-threaded by design, and takes requests through
+//! a channel; the server is a thin layer in front of it. A request that the node does not answer in time is
+//! an error for the client, so a plugin that hangs does not hang the server with it.
+//!
+//! **Who may call.** There are no users and no permissions yet (ADR 0023), so the server serves the machine it
+//! runs on and nobody else: it listens on a loopback address only, and it refuses requests that a web page of
+//! another site makes a browser send (NF-SEC-3). Serving the local network (NF-SEC-8) waits for sign-in.
+
+use crate::node::Node;
+use axum::Router;
+use axum::body::Bytes;
+use axum::extract::ws::{Message as Frame, WebSocket, WebSocketUpgrade};
+use axum::extract::{Path, Query, Request, State};
+use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, HOST, ORIGIN};
+use axum::http::{HeaderMap, StatusCode, Uri};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Json, Response};
+use axum::routing::{get, post};
+use jukelet_api::error::{Error, ErrorKind};
+use jukelet_api::playback::NowPlaying;
+use jukelet_api::stream::{Event, Message, Subscribe, Topic};
+use jukelet_api::surface::{Press, Screen};
+use jukelet_api::{Operation, VERSION};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use std::net::SocketAddr;
+use std::sync::mpsc;
+use std::thread::JoinHandle;
+use std::time::Duration;
+use tokio::sync::{broadcast, oneshot};
+
+/// How often the node looks at its plugins when no request arrives.
+const TICK: Duration = Duration::from_millis(20);
+
+/// How long a request waits for the node before the client is told that it is unavailable.
+const PATIENCE: Duration = Duration::from_secs(5);
+
+/// Something to do each time the node wakes up, before it handles what its plugins reported: demo mode lets
+/// its simulated devices take a step here.
+pub type Tick = Box<dyn FnMut()>;
+
+/// A request to the node, with the place for its answer.
+enum Ask {
+    Press(Press, oneshot::Sender<Result<(), Error>>),
+    Screen(Screen, oneshot::Sender<Result<serde_json::Value, Error>>),
+    NowPlaying(
+        NowPlaying,
+        oneshot::Sender<Result<serde_json::Value, Error>>,
+    ),
+    Tile(String, oneshot::Sender<Option<Vec<u8>>>),
+    /// The current state of topics, and the position it is the state at.
+    Snapshot(Vec<Topic>, oneshot::Sender<(u64, Vec<Event>)>),
+}
+
+#[derive(Clone)]
+struct Api {
+    node: mpsc::Sender<Ask>,
+    changes: broadcast::Sender<Message>,
+}
+
+/// A running server with its node.
+pub struct Server {
+    address: SocketAddr,
+    stop: Option<oneshot::Sender<()>>,
+    threads: Vec<JoinHandle<()>>,
+}
+
+impl Server {
+    /// Starts a node on a thread of its own and serves its API at `address`, which must be a loopback address.
+    /// Port 0 asks the system for a free port; [`address`](Self::address) says which it gave.
+    ///
+    /// `start` runs on the node's thread and returns the node with what to do on every tick. It is a function
+    /// because a node and its plugins live on one thread and cannot be handed to another.
+    pub fn start(
+        address: SocketAddr,
+        start: impl FnOnce() -> Result<(Node, Tick), Vec<String>> + Send + 'static,
+    ) -> Result<Self, Vec<String>> {
+        if !address.ip().is_loopback() {
+            return Err(vec![format!(
+                "the API listens on this machine only until sign-in exists; {} is not a loopback address",
+                address.ip()
+            )]);
+        }
+        let listener = std::net::TcpListener::bind(address)
+            .and_then(|listener| listener.set_nonblocking(true).map(|()| listener))
+            .map_err(|error| vec![format!("cannot listen on {address}: {error}")])?;
+        let address = listener
+            .local_addr()
+            .map_err(|error| vec![error.to_string()])?;
+
+        let (asks, inbox) = mpsc::channel::<Ask>();
+        let (changes, _) = broadcast::channel::<Message>(256);
+        let (started, starting) = mpsc::channel::<Result<(), Vec<String>>>();
+        let outbox = changes.clone();
+        let node = std::thread::spawn(move || {
+            match start() {
+                Ok((node, tick)) => {
+                    let _ = started.send(Ok(()));
+                    run(node, tick, &inbox, &outbox);
+                }
+                Err(problems) => drop(started.send(Err(problems))),
+            };
+        });
+        starting
+            .recv()
+            .unwrap_or_else(|_| Err(vec!["the node stopped while it was starting".into()]))?;
+
+        let (stop, stopped) = oneshot::channel::<()>();
+        let api = Api {
+            node: asks,
+            changes,
+        };
+        let server = std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("a runtime can be built");
+            runtime.block_on(async move {
+                let listener =
+                    tokio::net::TcpListener::from_std(listener).expect("the listener is ready");
+                let _ = axum::serve(listener, router(api, address))
+                    .with_graceful_shutdown(async {
+                        let _ = stopped.await;
+                    })
+                    .await;
+            });
+        });
+        Ok(Self {
+            address,
+            stop: Some(stop),
+            threads: vec![server, node],
+        })
+    }
+
+    /// Where the server listens.
+    pub fn address(&self) -> SocketAddr {
+        self.address
+    }
+
+    /// Stops the server and the node and waits for both.
+    pub fn stop(mut self) {
+        self.shut_down();
+    }
+
+    fn shut_down(&mut self) {
+        // Stopping the server drops the last sender of requests, which ends the node's loop.
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+        for thread in self.threads.drain(..) {
+            let _ = thread.join();
+        }
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.shut_down();
+    }
+}
+
+/// The node's loop: answer what is asked, let time pass, and publish what changed.
+fn run(
+    mut node: Node,
+    mut tick: Tick,
+    inbox: &mpsc::Receiver<Ask>,
+    outbox: &broadcast::Sender<Message>,
+) {
+    // The changes of the start are the state a first subscription gets as its snapshot.
+    node.take_changes();
+    let mut position = 0;
+    loop {
+        match inbox.recv_timeout(TICK) {
+            Ok(Ask::Press(press, answer)) => drop(answer.send(node.press(&press))),
+            Ok(Ask::Screen(query, answer)) => drop(answer.send(node.screen(&query).map(json))),
+            Ok(Ask::NowPlaying(query, answer)) => {
+                drop(answer.send(node.now_playing(&query).map(json)))
+            }
+            Ok(Ask::Tile(hash, answer)) => drop(answer.send(node.tile(&hash))),
+            Ok(Ask::Snapshot(topics, answer)) => {
+                let state = topics.iter().filter_map(|topic| match topic {
+                    Topic::Surface { surface } => {
+                        let screen = node
+                            .screen(&Screen {
+                                surface: surface.clone(),
+                            })
+                            .ok()?;
+                        Some(Event::SurfaceChanged {
+                            surface: surface.clone(),
+                            screen,
+                        })
+                    }
+                    Topic::Playback { output } => {
+                        let playing = node
+                            .now_playing(&NowPlaying {
+                                output: output.clone(),
+                            })
+                            .ok()?;
+                        Some(Event::PlaybackChanged { playing })
+                    }
+                });
+                drop(answer.send((position, state.collect())));
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => return,
+        }
+        tick();
+        node.pump();
+        for event in node.take_changes() {
+            position += 1;
+            // Nobody listening is not an error.
+            let _ = outbox.send(Message { position, event });
+        }
+    }
+}
+
+fn json(value: impl Serialize) -> serde_json::Value {
+    serde_json::to_value(value).expect("the types of the API are plain data")
+}
+
+fn router(api: Api, address: SocketAddr) -> Router {
+    let base = format!("/api/v{VERSION}");
+    Router::new()
+        .route(&format!("{base}/commands/{{name}}"), post(command))
+        .route(&format!("{base}/queries/{{name}}"), get(query))
+        .route(&format!("{base}/tiles/{{hash}}"), get(tile))
+        .route(&format!("{base}/stream"), get(stream))
+        .fallback(|| async {
+            failure(
+                ErrorKind::Validation,
+                "no-such-path",
+                "there is nothing at this path",
+            )
+        })
+        .layer(middleware::from_fn(move |request: Request, next: Next| {
+            guard(address.port(), request, next)
+        }))
+        .with_state(api)
+}
+
+/// Refuses what a page of another site makes a browser send (NF-SEC-3).
+///
+/// A browser may be tricked into calling this server in two ways. A page of another site can address
+/// `localhost` directly; the browser then names that site in `Origin`. Or the site's own name can be made to
+/// resolve to this machine (DNS rebinding); the browser then names the site in `Host`. So `Host` must be this
+/// server, and `Origin`, where a browser sends one, must be this server too.
+async fn guard(port: u16, request: Request, next: Next) -> Response {
+    if from_this_machine(port, request.headers()) {
+        next.run(request).await
+    } else {
+        failure(
+            ErrorKind::Permission,
+            "foreign-origin",
+            "this API answers requests made to and from this machine only",
+        )
+    }
+}
+
+fn from_this_machine(port: u16, headers: &HeaderMap) -> bool {
+    let local = |authority: &str| {
+        ["127.0.0.1", "localhost", "[::1]"]
+            .iter()
+            .any(|name| authority == format!("{name}:{port}"))
+    };
+    let header = |name| headers.get(name).and_then(|value| value.to_str().ok());
+    let host = header(HOST).is_some_and(local);
+    let origin =
+        header(ORIGIN).is_none_or(|origin| origin.strip_prefix("http://").is_some_and(local));
+    host && origin
+}
+
+async fn command(State(api): State<Api>, Path(name): Path<String>, body: Bytes) -> Response {
+    match name.as_str() {
+        Press::NAME => match serde_json::from_slice::<Press>(&body) {
+            Ok(press) => answer(&api, |reply| Ask::Press(press, reply))
+                .await
+                .map(json)
+                .into_response_or_error(),
+            Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
+        },
+        _ => failure(
+            ErrorKind::Validation,
+            "no-such-operation",
+            &format!("there is no command '{name}'"),
+        ),
+    }
+}
+
+async fn query(State(api): State<Api>, Path(name): Path<String>, uri: Uri) -> Response {
+    fn read<T: DeserializeOwned>(uri: &Uri) -> Result<T, Error> {
+        Query::<T>::try_from_uri(uri)
+            .map(|Query(query)| query)
+            .map_err(|rejection| Error {
+                kind: ErrorKind::Validation,
+                message: rejection.body_text(),
+                reason: Some("malformed".into()),
+            })
+    }
+    let answer = match name.as_str() {
+        Screen::NAME => match read::<Screen>(&uri) {
+            Ok(query) => answer(&api, |reply| Ask::Screen(query, reply)).await,
+            Err(error) => Err(error),
+        },
+        NowPlaying::NAME => match read::<NowPlaying>(&uri) {
+            Ok(query) => answer(&api, |reply| Ask::NowPlaying(query, reply)).await,
+            Err(error) => Err(error),
+        },
+        _ => Err(Error {
+            kind: ErrorKind::Validation,
+            message: format!("there is no query '{name}'"),
+            reason: Some("no-such-operation".into()),
+        }),
+    };
+    answer.into_response_or_error()
+}
+
+async fn tile(State(api): State<Api>, Path(hash): Path<String>) -> Response {
+    match ask(&api, |reply| Ask::Tile(hash, reply)).await {
+        Ok(Some(png)) => {
+            // The hash names the pixels, so the image at this address never changes.
+            let headers = [
+                (CONTENT_TYPE, "image/png"),
+                (CACHE_CONTROL, "public, max-age=31536000, immutable"),
+            ];
+            (headers, png).into_response()
+        }
+        Ok(None) => failure(
+            ErrorKind::Validation,
+            "no-such-tile",
+            "there is no tile with this hash",
+        ),
+        Err(error) => respond(&error),
+    }
+}
+
+async fn stream(State(api): State<Api>, upgrade: WebSocketUpgrade) -> Response {
+    upgrade.on_upgrade(move |socket| follow(api, socket))
+}
+
+/// One client of the stream: its subscription decides which changes it is sent.
+async fn follow(api: Api, mut socket: WebSocket) {
+    let mut changes = api.changes.subscribe();
+    let mut topics: Vec<Topic> = Vec::new();
+    // Changes up to this position are already in the snapshot the client got.
+    let mut seen = 0;
+    loop {
+        tokio::select! {
+            frame = socket.recv() => match frame {
+                Some(Ok(Frame::Text(text))) => match serde_json::from_str::<Subscribe>(&text) {
+                    Ok(subscribe) => {
+                        topics = subscribe.topics;
+                        if snapshot(&api, &topics, &mut seen, &mut socket).await.is_err() {
+                            return;
+                        }
+                    }
+                    Err(error) => {
+                        let refusal = Error {
+                            kind: ErrorKind::Validation,
+                            message: error.to_string(),
+                            reason: Some("malformed".into()),
+                        };
+                        if send(&mut socket, &refusal).await.is_err() {
+                            return;
+                        }
+                    }
+                },
+                Some(Ok(Frame::Close(_))) | Some(Err(_)) | None => return,
+                Some(Ok(_)) => {}
+            },
+            change = changes.recv() => match change {
+                Ok(message) => {
+                    if message.position > seen && wanted(&topics, &message.event) && send(&mut socket, &message).await.is_err() {
+                        return;
+                    }
+                }
+                // The client fell behind and changes were dropped: it gets the current state instead.
+                Err(broadcast::error::RecvError::Lagged(_)) => {
+                    if snapshot(&api, &topics, &mut seen, &mut socket).await.is_err() {
+                        return;
+                    }
+                }
+                Err(broadcast::error::RecvError::Closed) => return,
+            },
+        }
+    }
+}
+
+/// Sends the current state of the topics, as messages at the position the state was read at.
+async fn snapshot(
+    api: &Api,
+    topics: &[Topic],
+    seen: &mut u64,
+    socket: &mut WebSocket,
+) -> Result<(), ()> {
+    let (position, events) = ask(api, |reply| Ask::Snapshot(topics.to_vec(), reply))
+        .await
+        .map_err(drop)?;
+    *seen = position;
+    for event in events {
+        send(socket, &Message { position, event }).await?;
+    }
+    Ok(())
+}
+
+async fn send(socket: &mut WebSocket, message: &impl Serialize) -> Result<(), ()> {
+    let text = serde_json::to_string(message).expect("the types of the API are plain data");
+    socket.send(Frame::Text(text.into())).await.map_err(drop)
+}
+
+fn wanted(topics: &[Topic], event: &Event) -> bool {
+    topics.iter().any(|topic| match (topic, event) {
+        (
+            Topic::Surface { surface },
+            Event::SurfaceChanged {
+                surface: changed, ..
+            },
+        ) => surface == changed,
+        (Topic::Playback { output }, Event::PlaybackChanged { playing }) => {
+            *output == playing.output
+        }
+        _ => false,
+    })
+}
+
+/// Asks the node and waits for its answer, but not for ever.
+async fn ask<T>(api: &Api, request: impl FnOnce(oneshot::Sender<T>) -> Ask) -> Result<T, Error> {
+    let unavailable = |message: &str| Error {
+        kind: ErrorKind::Unavailable,
+        message: message.into(),
+        reason: Some("node-unavailable".into()),
+    };
+    let (reply, answer) = oneshot::channel();
+    api.node
+        .send(request(reply))
+        .map_err(|_| unavailable("the node has stopped"))?;
+    match tokio::time::timeout(PATIENCE, answer).await {
+        Ok(Ok(answer)) => Ok(answer),
+        Ok(Err(_)) => Err(unavailable("the node has stopped")),
+        Err(_) => Err(unavailable("the node did not answer in time")),
+    }
+}
+
+/// Asks the node for something that can itself fail.
+async fn answer<T>(
+    api: &Api,
+    request: impl FnOnce(oneshot::Sender<Result<T, Error>>) -> Ask,
+) -> Result<T, Error> {
+    ask(api, request).await?
+}
+
+trait IntoResponseOrError {
+    fn into_response_or_error(self) -> Response;
+}
+
+impl IntoResponseOrError for Result<serde_json::Value, Error> {
+    fn into_response_or_error(self) -> Response {
+        match self {
+            Ok(value) => Json(value).into_response(),
+            Err(error) => respond(&error),
+        }
+    }
+}
+
+fn failure(kind: ErrorKind, reason: &str, message: &str) -> Response {
+    respond(&Error {
+        kind,
+        message: message.into(),
+        reason: Some(reason.into()),
+    })
+}
+
+/// An error of the API as an HTTP response: the kind decides the status, the body is the error.
+fn respond(error: &Error) -> Response {
+    let status = match error.kind {
+        ErrorKind::Validation => StatusCode::BAD_REQUEST,
+        ErrorKind::Permission | ErrorKind::Restriction => StatusCode::FORBIDDEN,
+        ErrorKind::NotPlayable => StatusCode::UNPROCESSABLE_ENTITY,
+        ErrorKind::Conflict => StatusCode::CONFLICT,
+        ErrorKind::ConfirmationPending => StatusCode::ACCEPTED,
+        ErrorKind::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
+    };
+    (status, Json(error)).into_response()
+}
