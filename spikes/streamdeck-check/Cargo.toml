@@ -1,0 +1,13 @@
+# Throwaway hardware check 2 of ADR 0002. Not production code; it is deleted
+# once ADR 0002 is accepted.
+[package]
+name = "streamdeck-check"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+elgato-streamdeck = "0.14.0"
+image = { version = "0.25", default-features = false }
