@@ -1,6 +1,6 @@
 # 0005. Configuration source of truth
 
-- Status: proposed
+- Status: accepted (2026-11-29, by the project owner)
 - Date: 2026-11-29
 - Requirements: F-CFG-1 to F-CFG-9, F-COL-2, F-COL-3, F-MCP-5, F-SCR-1, V-1; scenario S-25
 

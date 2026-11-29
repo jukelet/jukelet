@@ -1,6 +1,6 @@
 # 0004. Plugin model
 
-- Status: proposed
+- Status: accepted (2026-11-29, by the project owner)
 - Date: 2026-11-29
 - Requirements: V-3, F-PLG-1 to F-PLG-6, F-BEH-4, F-RULE-0, NF-PLAT-4, NF-SEC-1, A-6, A-7; decisions Q-08, C-09
 

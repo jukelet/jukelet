@@ -1,6 +1,6 @@
 # 0015. Playback resolution and content policy
 
-- Status: proposed
+- Status: accepted (2026-11-29, by the project owner)
 - Date: 2026-11-29
 - Requirements: A-10, F-OUT-0, F-OUT-5, F-OUT-8, F-SRC-5, F-SRC-10, NF-OFF-2; decision Q-01
 

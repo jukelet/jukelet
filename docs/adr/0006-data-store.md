@@ -1,6 +1,6 @@
 # 0006. Data store
 
-- Status: proposed
+- Status: accepted (2026-11-29, by the project owner)
 - Date: 2026-11-29
 - Requirements: A-5, NF-REL-2, F-CFG-6, F-CFG-7, F-CFG-10, F-STAT-5, F-NODE-3, NF-PLAT-4, NF-OFF-3
 

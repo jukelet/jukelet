@@ -1,6 +1,6 @@
 # 0007. Application API and WebUI protocol
 
-- Status: proposed
+- Status: accepted (2026-11-29, by the project owner)
 - Date: 2026-11-29
 - Requirements: A-2, A-3, F-WEB-1, F-WEB-2, F-MCP-1, F-MCP-6, F-CFG-8, F-ACT-12, F-TILE-4, NF-OFF-7, NF-PLAT-4
 
