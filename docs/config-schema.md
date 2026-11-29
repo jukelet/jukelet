@@ -455,7 +455,7 @@ part, in `jukelet-core::config` (the model and its validation) and `jukelet-host
 |---|---|
 | `schema` | Must be 1 |
 | `sources`, `outputs` | `plugin` and free-form `settings` per instance |
-| `stations` | Exactly one station, with `output` (`<output>/<device>`) and `default-profile` |
+| `stations` | Exactly one station, with `surfaces` (`plugin` and `settings` each; every device the plugin reports is used), `output` (`<output>/<device>`) and `default-profile` |
 | `profiles` | `name` and `home` |
 | `screens` | `name` and `placements` with `order`, `item`, `label` and `icon: { emoji: … }` |
 
@@ -473,6 +473,9 @@ What the first meeting with a YAML reader (`serde-saphyr` 2.2.0, 2026-11-29) set
   output or profile) is reported with the keys that lead to the value, all at once, but **without a line**: the
   model is validated after reading, and it does not carry positions yet. S-25 asks for the line in both cases.
 - Anchors and aliases are accepted by the reader, although ADR 0005 restricts documents to the JSON data model.
+- The device in `<output>/<device>` is the identifier the output plugin reports, and it must have the form of a
+  configuration key. The draft's `outputs.<key>.devices` with `match`, which gives a device a key of the
+  household's choosing, and `match` on surfaces are not read yet.
 
 ## 11. Open points
 

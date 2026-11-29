@@ -10,4 +10,5 @@ use jukelet_plugin_api as _;
 use jukelet_render as _;
 
 pub mod config;
+pub mod node;
 pub mod storage;
