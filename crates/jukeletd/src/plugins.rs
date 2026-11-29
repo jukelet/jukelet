@@ -1,0 +1,134 @@
+//! The plugins this program is built with (ADR 0004): linked into the binary, and handed to the node by the
+//! name a configuration calls them.
+
+use jukelet_domain::id::Slug;
+use jukelet_host::node::{Plugins, Settings};
+use jukelet_plugin_api::host_events::HostEvents;
+use jukelet_plugin_api::output::{AcceptedForms, Device as OutputDevice, Output, PlayRequest};
+use jukelet_plugin_api::source::Source;
+use jukelet_plugin_api::surface::{Device as SurfaceDevice, KeyGrid, Surface};
+use jukelet_plugin_api::types::Error;
+use jukelet_plugin_local_files::LocalFiles;
+use jukelet_plugin_simulators::{SimulatedOutput, VirtualSurface};
+use std::cell::RefCell;
+use std::rc::Rc;
+
+/// The linked plugins: `local-files`, `simulated-output` and `virtual-surface`.
+#[derive(Default)]
+pub struct Linked {
+    /// The simulated outputs that were created, so that the program can let their time pass.
+    simulated: RefCell<Vec<Rc<RefCell<SimulatedOutput>>>>,
+}
+
+impl Linked {
+    /// Lets every simulated output take one step of its transport.
+    pub fn ticker(&self) -> impl FnMut() + use<> {
+        let outputs = self.simulated.borrow().clone();
+        move || {
+            for output in &outputs {
+                output.borrow_mut().tick();
+            }
+        }
+    }
+}
+
+impl Plugins for Linked {
+    /// `local-files` with `settings: { roots: [<folder>] }`. One folder for now.
+    fn source(&self, plugin: &Slug, settings: &Settings) -> Result<Box<dyn Source>, String> {
+        match plugin.as_str() {
+            "local-files" => {
+                let roots = settings.get("roots").and_then(|roots| roots.as_array());
+                match roots.map(Vec::as_slice) {
+                    Some([root]) => match root.as_str() {
+                        Some(root) => Ok(Box::new(LocalFiles::new(root))),
+                        None => Err("'roots' holds folders, as text".into()),
+                    },
+                    Some(_) => Err("'roots' holds exactly one folder for now".into()),
+                    None => Err(
+                        "the setting 'roots' is missing: a list with the folder to offer".into(),
+                    ),
+                }
+            }
+            _ => Err("this program has no such source plugin".into()),
+        }
+    }
+
+    /// `simulated-output`: one device, `browser`, that takes any HTTP stream, as a browser tab does.
+    fn output(
+        &self,
+        plugin: &Slug,
+        _: &Settings,
+        host: Box<dyn HostEvents>,
+    ) -> Result<Box<dyn Output>, String> {
+        match plugin.as_str() {
+            "simulated-output" => {
+                let accepts = AcceptedForms {
+                    http_schemes: vec!["http".into(), "https".into()],
+                    ..AcceptedForms::default()
+                };
+                let device = OutputDevice {
+                    id: "browser".into(),
+                    name: "Browser".into(),
+                    accepts,
+                };
+                let output = Rc::new(RefCell::new(SimulatedOutput::new(vec![device], host)));
+                self.simulated.borrow_mut().push(output.clone());
+                Ok(Box::new(Shared(output)))
+            }
+            _ => Err("this program has no such output plugin".into()),
+        }
+    }
+
+    /// `virtual-surface` with `settings: { rows, columns, size }`: one device, `deck`, with that key grid and
+    /// square keys of `size` pixels.
+    fn surface(
+        &self,
+        plugin: &Slug,
+        settings: &Settings,
+        host: Box<dyn HostEvents>,
+    ) -> Result<Box<dyn Surface>, String> {
+        match plugin.as_str() {
+            "virtual-surface" => {
+                let number = |name: &str, most: u64| match settings
+                    .get(name)
+                    .and_then(|value| value.as_u64())
+                {
+                    Some(value) if (1..=most).contains(&value) => Ok(value),
+                    Some(value) => Err(format!("'{name}' is between 1 and {most}; found {value}")),
+                    None => Err(format!("the setting '{name}' is missing: a whole number")),
+                };
+                let size = number("size", 512)? as u16;
+                let keys = KeyGrid {
+                    rows: number("rows", 16)? as u8,
+                    columns: number("columns", 16)? as u8,
+                    image_width: size,
+                    image_height: size,
+                };
+                let device = SurfaceDevice {
+                    id: "deck".into(),
+                    name: "Virtual deck".into(),
+                    keys,
+                };
+                Ok(Box::new(VirtualSurface::new(vec![device], host)))
+            }
+            _ => Err("this program has no such surface plugin".into()),
+        }
+    }
+}
+
+/// A simulated output that the node uses and the program keeps a hand on.
+struct Shared(Rc<RefCell<SimulatedOutput>>);
+
+impl Output for Shared {
+    fn devices(&mut self) -> Result<Vec<OutputDevice>, Error> {
+        self.0.borrow_mut().devices()
+    }
+
+    fn play(&mut self, device: String, request: PlayRequest) -> Result<(), Error> {
+        self.0.borrow_mut().play(device, request)
+    }
+
+    fn stop(&mut self, device: String) -> Result<(), Error> {
+        self.0.borrow_mut().stop(device)
+    }
+}

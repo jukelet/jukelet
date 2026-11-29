@@ -1,0 +1,126 @@
+//! Demo mode (NF-DEV-1): a node anyone can start after cloning the repository. It has a virtual control
+//! surface, a simulated output, and a local-files source over tunes the program writes itself; it needs no
+//! account, no device and no network.
+
+use crate::plugins::Linked;
+use crate::sound::{notes, wav};
+use jukelet_host::config::parse;
+use jukelet_host::node::Node;
+use jukelet_host::server::Server;
+use std::net::{Ipv4Addr, SocketAddr};
+use std::path::{Path, PathBuf};
+
+/// The tunes of the demo: file name below the media folder, seconds per beat, and the notes.
+const TUNES: [(&str, f32, &str); 4] = [
+    (
+        "Lullabies/Twinkle, Twinkle.wav",
+        0.45,
+        "c c g g a a g2 f f e e d d c2 g g f f e e d2 g g f f e e d2 c c g g a a g2 f f e e d d c2",
+    ),
+    (
+        "Lullabies/Brother John.wav",
+        0.4,
+        "c d e c c d e c e f g2 e f g2 g0.5 a0.5 g0.5 f0.5 e c g0.5 a0.5 g0.5 f0.5 e c c g c2 c g c2",
+    ),
+    (
+        "Classics/Ode to Joy.wav",
+        0.4,
+        "e e f g g f e d c c d e e1.5 d0.5 d2 e e f g g f e d c c d e d1.5 c0.5 c2",
+    ),
+    (
+        "Practice/Scale.wav",
+        0.35,
+        "c d e f g a b C C b a g f e d c2",
+    ),
+];
+
+/// The configuration of the demo; `{media}` is replaced by the folder of the tunes.
+const CONFIGURATION: &str = r#"
+schema: 1
+
+sources:
+  files:
+    plugin: local-files
+    settings: { roots: ["{media}"] }
+
+outputs:
+  demo:
+    plugin: simulated-output
+
+stations:
+  demo:
+    surfaces:
+      - { plugin: virtual-surface, settings: { rows: 2, columns: 3, size: 96 } }
+    output: demo/browser
+    default-profile: everyone
+
+profiles:
+  everyone:
+    name: Everyone
+    home: tunes
+
+screens:
+  tunes:
+    name: Tunes
+    placements:
+      twinkle: { order: 10, item: { source: files, path: "Lullabies/Twinkle, Twinkle.wav" }, icon: { emoji: "⭐" } }
+      brother-john: { order: 20, item: { source: files, path: "Lullabies/Brother John.wav" }, icon: { emoji: "🔔" } }
+      ode-to-joy: { order: 30, item: { source: files, path: "Classics/Ode to Joy.wav" }, icon: { emoji: "🎻" } }
+      scale: { order: 40, item: { source: files, path: "Practice/Scale.wav" }, icon: { emoji: "🎹" } }
+"#;
+
+/// Starts the demo and serves it until the program is stopped.
+pub fn run(port: u16, folder: Option<PathBuf>) -> Result<(), Vec<String>> {
+    let folder = folder.unwrap_or_else(|| std::env::temp_dir().join("jukelet-demo"));
+    let server = start(port, &folder)?;
+    let address = server.address();
+    println!("Jukelet demo is running at http://{address}");
+    println!();
+    println!("  Its tunes are in {}", folder.join("media").display());
+    println!("  There is no page to look at yet; the API answers, for example:");
+    println!();
+    println!("    curl 'http://{address}/api/v1/queries/surface.screen?surface=deck'");
+    println!(
+        "    curl -X POST http://{address}/api/v1/commands/surface.press -d '{{\"surface\":\"deck\",\"key\":0}}'"
+    );
+    println!("    curl 'http://{address}/api/v1/queries/playback.now-playing?output=demo/browser'");
+    println!();
+    println!("  Stop it with Ctrl-C.");
+    // The server and the node run on their own threads; this one has nothing left to do.
+    loop {
+        std::thread::park();
+    }
+}
+
+/// Writes the tunes, reads the configuration and starts a server with the node on this machine.
+pub fn start(port: u16, folder: &Path) -> Result<Server, Vec<String>> {
+    let media = folder.join("media");
+    for (name, beat, tune) in TUNES {
+        let file = media.join(name);
+        let written = std::fs::create_dir_all(file.parent().expect("a tune is in a folder"))
+            .and_then(|()| std::fs::write(&file, wav(&notes(tune), beat)));
+        written.map_err(|error| vec![format!("cannot write {}: {error}", file.display())])?;
+    }
+    let media = media.to_str().ok_or_else(|| {
+        vec![format!(
+            "the folder {} has a name that is not Unicode",
+            media.display()
+        )]
+    })?;
+    // The folder goes into a YAML string in double quotes.
+    let configuration =
+        CONFIGURATION.replace("{media}", &media.replace('\\', "\\\\").replace('"', "\\\""));
+    let config = parse(&configuration, "the demo configuration")
+        .map_err(|problems| problems.iter().map(ToString::to_string).collect::<Vec<_>>())?;
+
+    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    Server::start(address, move |media| {
+        let plugins = Linked::default();
+        let mut node = Node::start(&config, &plugins, Some(media))?;
+        // What went wrong at the start is worth a line; a demo that plays nothing should say why.
+        for line in node.take_log() {
+            eprintln!("jukeletd: {line}");
+        }
+        Ok((node, Box::new(plugins.ticker()) as Box<dyn FnMut()>))
+    })
+}

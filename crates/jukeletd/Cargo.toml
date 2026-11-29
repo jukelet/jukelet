@@ -12,5 +12,8 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-jukelet-api = { workspace = true }
+jukelet-domain = { workspace = true }
 jukelet-host = { workspace = true }
+jukelet-plugin-api = { workspace = true }
+jukelet-plugin-local-files = { workspace = true }
+jukelet-plugin-simulators = { workspace = true }

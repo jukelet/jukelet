@@ -20,6 +20,7 @@ jukelet-core = { path = "crates/jukelet-core", version = "0.0.0" }
 jukelet-domain = { path = "crates/jukelet-domain", version = "0.0.0" }
 jukelet-host = { path = "crates/jukelet-host", version = "0.0.0" }
 jukelet-plugin-api = { path = "crates/jukelet-plugin-api", version = "0.0.0" }
+jukelet-plugin-local-files = { path = "plugins/local-files", version = "0.0.0" }
 jukelet-plugin-simulators = { path = "sdk/simulators", version = "0.0.0" }
 jukelet-render = { path = "crates/jukelet-render", version = "0.0.0" }
 jukelet-sdk = { path = "sdk/contract", version = "0.0.0" }

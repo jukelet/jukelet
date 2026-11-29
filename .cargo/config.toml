@@ -1,0 +1,4 @@
+# `cargo demo` builds and starts a node with simulated devices and generated sound: no account, no device and
+# no network (NF-DEV-1).
+[alias]
+demo = "run --package jukeletd -- demo"

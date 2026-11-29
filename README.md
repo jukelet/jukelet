@@ -6,9 +6,17 @@ home already has. A browser and AI agents manage the same device.
 
 ## Status
 
-The specification and the architecture are written. Production code is starting with milestone M0 of the
-[roadmap](docs/roadmap.md): a walking skeleton that runs in a browser with simulated devices. Nothing here can be
-installed or used yet.
+The specification and the architecture are written, and milestone M0 of the [roadmap](docs/roadmap.md) is being
+built: a walking skeleton with simulated devices. Nothing here can be installed for a household yet.
+
+What runs today is the demo: a node with a virtual control surface, a simulated output and a few generated
+tunes, started with one command after cloning. It needs no account, no device and no network.
+
+```sh
+cargo demo
+```
+
+It has no page to look at yet; it prints the address of its API and a few requests to try.
 
 ## Where to read
 
