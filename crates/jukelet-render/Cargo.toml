@@ -15,3 +15,6 @@ workspace = true
 jukelet-domain = { workspace = true }
 ab_glyph_rasterizer = { workspace = true }
 harfrust = { workspace = true }
+
+[dev-dependencies]
+png = { workspace = true }

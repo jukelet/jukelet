@@ -43,6 +43,13 @@ jobs:
       - uses: actions/checkout@v7
       - run: rustup toolchain install
       - run: cargo test --locked --workspace --all-features
+      # A renderer test that fails leaves the expected image, the image it drew and their difference.
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: reference-image-differences-${{ matrix.os }}
+          path: target/reference-differences
+          if-no-files-found: ignore
 
   # Licences, advisories, bans and sources (deny.toml).
   dependencies:
