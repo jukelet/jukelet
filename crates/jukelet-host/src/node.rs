@@ -9,11 +9,16 @@
 //! concurrently, with deadlines, and containing a plugin that panics or hangs (F-PLG-4) come with the
 //! asynchronous runtime, in front of the same `pump`.
 
+mod api;
+
+use jukelet_api::playback::Now;
+use jukelet_api::stream;
+use jukelet_api::surface::Shown;
 use jukelet_core::config::{Config, PluginInstance};
 use jukelet_core::{
     Core, Effect, Event, Input, Output as CoreOutput, PlayId, Setup, SurfaceId, Transport,
 };
-use jukelet_domain::id::{ConfigKey, Slug};
+use jukelet_domain::id::{ConfigKey, ItemId, Slug};
 use jukelet_domain::item::Item;
 use jukelet_domain::layout::Grid;
 use jukelet_domain::playback::{Accepts, Form, Plan, Scheme};
@@ -135,8 +140,18 @@ pub struct Node {
     next_surface: u32,
     fonts: FontSet,
     theme: Theme,
-    /// Rendered tiles by description and size, so that a tile is drawn once.
-    rendered: HashMap<(Tile, u16), Image>,
+    /// Rendered tiles by description and size, so that a tile is drawn once, with the hash of their pixels.
+    rendered: HashMap<(Tile, u16), (Image, String)>,
+    /// Every image a surface was sent, by the hash of its pixels, for clients that show surfaces themselves.
+    images: HashMap<String, Image>,
+    /// The titles of the items the node knows.
+    titles: BTreeMap<ItemId, String>,
+    /// What each surface shows, as the API describes it.
+    screens: BTreeMap<SurfaceId, Shown>,
+    /// What each attached output plays of Jukelet's, as the API describes it.
+    playing: BTreeMap<ConfigKey, Option<Now>>,
+    /// What changed for clients of the API since they last asked.
+    changes: Vec<stream::Event>,
     events: Vec<Event>,
     log: Vec<String>,
 }
@@ -209,6 +224,7 @@ impl Node {
 
         // The items the screens show, as their sources describe them now.
         let mut items = Vec::new();
+        let mut titles = BTreeMap::new();
         for item in &config.items {
             let source = sources
                 .get_mut(&item.source)
@@ -229,6 +245,7 @@ impl Node {
                             None
                         }
                     });
+                    titles.insert(item.id, described.title.clone());
                     items.push(Item {
                         id: item.id,
                         title: described.title,
@@ -259,6 +276,11 @@ impl Node {
             fonts: FontSet::bundled(),
             theme: Theme::default(),
             rendered: HashMap::new(),
+            images: HashMap::new(),
+            titles,
+            screens: BTreeMap::new(),
+            playing: BTreeMap::new(),
+            changes: Vec::new(),
             events: Vec::new(),
             log,
         };
@@ -338,10 +360,16 @@ impl Node {
     fn step(&mut self, input: Input) {
         for output in self.core.step(input) {
             match output {
-                CoreOutput::Event(event) => self.events.push(event),
-                CoreOutput::Effect(Effect::ShowTiles { surface, tiles }) => {
-                    self.show(surface, &tiles)
+                CoreOutput::Event(event) => {
+                    self.follow(&event);
+                    self.events.push(event);
                 }
+                CoreOutput::Effect(Effect::ShowTiles {
+                    surface,
+                    page,
+                    pages,
+                    tiles,
+                }) => self.show(surface, page, pages, &tiles),
                 CoreOutput::Effect(Effect::Play {
                     output, play, plan, ..
                 }) => self.play(&output, play, &plan),
@@ -449,7 +477,7 @@ impl Node {
     }
 
     /// Renders tiles and sends them to a surface, one per key.
-    fn show(&mut self, surface: SurfaceId, tiles: &[Tile]) {
+    fn show(&mut self, surface: SurfaceId, page: usize, pages: usize, tiles: &[Tile]) {
         let found = self.surfaces.iter_mut().find_map(|instance| {
             let device = instance.devices.iter().find(|(_, (id, _))| *id == surface);
             device.map(|(device, (_, keys))| (device.clone(), *keys, &mut instance.plugin))
@@ -462,10 +490,11 @@ impl Node {
                 "the surface '{device}' has keys that are not square; tiles are square"
             ));
         }
+        let mut shown = Vec::with_capacity(tiles.len());
         for (index, tile) in tiles.iter().enumerate() {
             let size = keys.image_width;
-            let image = match self.rendered.get(&(tile.clone(), size)) {
-                Some(image) => image.clone(),
+            let (image, hash) = match self.rendered.get(&(tile.clone(), size)) {
+                Some(rendered) => rendered.clone(),
                 None => match render(tile, &Profile { size }, &self.theme, &self.fonts) {
                     Ok(drawn) => {
                         let image = Image {
@@ -473,8 +502,11 @@ impl Node {
                             height: drawn.height(),
                             rgb: drawn.as_rgb().to_vec(),
                         };
-                        self.rendered.insert((tile.clone(), size), image.clone());
-                        image
+                        let hash = api::hash(&image);
+                        self.images.insert(hash.clone(), image.clone());
+                        let rendered = (image, hash);
+                        self.rendered.insert((tile.clone(), size), rendered.clone());
+                        rendered
                     }
                     Err(error) => {
                         self.log
@@ -483,6 +515,7 @@ impl Node {
                     }
                 },
             };
+            shown.push(api::key(tile, hash));
             let row = (index / usize::from(keys.columns)) as u8;
             let column = (index % usize::from(keys.columns)) as u8;
             if let Err(error) = plugin.set_key_image(device.clone(), row, column, image) {
@@ -491,6 +524,21 @@ impl Node {
                 ));
             }
         }
+        let screen = Shown {
+            rows: keys.rows,
+            columns: keys.columns,
+            page: page as u32,
+            pages: pages as u32,
+            keys: shown,
+        };
+        // A surface whose identifier is not a key cannot be named in the API; it still gets its tiles.
+        if let Ok(named) = device.parse() {
+            self.changes.push(stream::Event::SurfaceChanged {
+                surface: named,
+                screen: screen.clone(),
+            });
+        }
+        self.screens.insert(surface, screen);
     }
 
     /// Hands a play request to the output. If the output refuses it, the core is told that it stopped, so that
