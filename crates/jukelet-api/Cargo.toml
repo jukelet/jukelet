@@ -13,3 +13,8 @@ workspace = true
 
 [dependencies]
 jukelet-domain = { workspace = true }
+schemars = { workspace = true }
+serde = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
