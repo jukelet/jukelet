@@ -30,6 +30,7 @@ project owner accepts them.
 | [0023](0023-authentication-and-authorisation.md) | Authentication and authorisation | Setup code, users, scoped tokens, confirmation outside the conversation |
 | [0024](0024-internationalisation.md) | Internationalisation | Fluent messages across core, WebUI, plugins and packs |
 | [0025](0025-platform-support-tiers.md) | Platform support tiers | Three tiers; Linux is tier 1 |
+| [0026](0026-licence.md) | Licence | MIT or Apache-2.0 for code, CC BY 4.0 for documentation – **accepted** 2026-11-29 |
 
-ADRs 0002 to 0019 cover the list required by `bootstrap-prompt.md` section 4.6; 0020 to 0025 were added because
+ADRs 0002 to 0019 cover the list required by `bootstrap-prompt.md` section 4.6; 0020 to 0026 were added because
 other decisions depend on them.

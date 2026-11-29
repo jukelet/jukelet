@@ -63,7 +63,7 @@ authors can start from a clean repository without the project maintaining a seco
 - Conventional Commits with a scope per top-level area (`core`, `webui`, `plugin-sonos`, `sdk`, `docs`, …);
   releases and changelogs are generated from them (OSS-3).
 - The OSS-2 files (README, CONTRIBUTING, CODE_OF_CONDUCT, SECURITY, GOVERNANCE, MAINTAINERS, templates, CHANGELOG)
-  are added before any code; LICENSE when the licence is chosen (C-13).
+  are added before any code; LICENSE when the licence is chosen (C-13; chosen in ADR 0026).
 - Ownership of areas is recorded in a CODEOWNERS file once there is more than one maintainer.
 
 ### Consequences

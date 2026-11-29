@@ -15,7 +15,7 @@ Four questions asked for information, not for agreement. Until the owner says ot
 |---|---|
 | Q-04, team | The owner alone, working with AI agents, for the first year |
 | Q-06, tablet without sign-in | Designed for; off by default; an administrator enables it per virtual surface |
-| Q-10, who chooses the licence | The owner, as an exit criterion of the "public repository" milestone |
+| Q-10, who chooses the licence | The owner, as an exit criterion of the "public repository" milestone – chosen on 2026-11-29 (ADR 0026) |
 | Q-12, hardware and commits | Hardware checks are planned but not yet run; the documents are uncommitted on a branch |
 
 How to read this document:
@@ -245,6 +245,9 @@ Proposal: until the licence is chosen, linked dependencies must be compatible wi
 file-level copyleft (MPL-2.0) is allowed and listed; GPL components run only as separate optional processes.
 Questions: is that the right working rule, and who decides the licence and when? The repository is private today, and
 the roadmap's first milestone ("public repository") waits for it.
+
+**Owner's decision (2026-11-29):** code under MIT or Apache-2.0 at the recipient's option, documentation under
+CC BY 4.0; the working rule above becomes permanent (ADR 0026).
 
 ### Q-11 Should Spotify on the device's own audio output be in 1.0?
 

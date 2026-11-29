@@ -19,7 +19,7 @@ Read in this order:
 | 5 | [`architecture/threat-model.md`](architecture/threat-model.md) | Threats, mitigations, derived security requirements |
 | 5 | [`architecture/performance-budgets.md`](architecture/performance-budgets.md) | Budgets per platform variant and their measurement |
 | 5 | [`architecture/test-strategy.md`](architecture/test-strategy.md) | Test layers, simulators, demo mode |
-| 6 | [`adr/README.md`](adr/README.md) | Index of 25 architecture decision records |
+| 6 | [`adr/README.md`](adr/README.md) | Index of 26 architecture decision records |
 | 7 | [`plugin-api.md`](plugin-api.md) | Draft plugin contract in WIT, manifest, compatibility |
 | 7 | [`config-schema.md`](config-schema.md) | Draft configuration schema, profile definition, pack format |
 | 8 | [`risks.md`](risks.md) | Risk analysis with sources and the date checked |

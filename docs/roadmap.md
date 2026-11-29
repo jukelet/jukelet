@@ -51,8 +51,8 @@ configuration drafts, risk analysis, roadmap.
 ## M0 Public repository and walking skeleton
 
 **Scope**
-- Licence chosen (Q-10, OSS-1); OSS-2 files; contribution and commit rules; CI on Linux x86_64 and ARM64 and
-  macOS with formatting, lints, boundary and licence checks, the ESP32 portability build (OSS-4).
+- Licence chosen (Q-10, OSS-1 – done, ADR 0026); OSS-2 files; contribution and commit rules; CI on Linux x86_64
+  and ARM64 and macOS with formatting, lints, boundary and licence checks, the ESP32 portability build (OSS-4).
 - The crate layout of ADR 0003 with the effect loop; storage port with the in-memory and SQLite implementations
   and their contract suite.
 - Plugin contract 0.1 with linked hosting; simulators: virtual surface, simulated output, simulated source.
