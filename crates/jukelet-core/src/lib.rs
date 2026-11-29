@@ -16,6 +16,7 @@ extern crate alloc;
 
 mod navigation;
 mod playback;
+pub mod storage;
 
 use alloc::vec::Vec;
 use jukelet_domain::id::{ConfigKey, ItemId};

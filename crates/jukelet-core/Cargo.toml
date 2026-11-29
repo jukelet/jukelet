@@ -13,3 +13,11 @@ workspace = true
 
 [dependencies]
 jukelet-domain = { workspace = true }
+
+[features]
+# The contract suite of the storage port, for the tests of every implementation (ADR 0006).
+storage-suite = []
+
+[[test]]
+name = "storage"
+required-features = ["storage-suite"]
