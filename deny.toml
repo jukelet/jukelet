@@ -13,6 +13,9 @@ version = 2
 allow = [
     "Apache-2.0",
     "MIT",
+    # Permissive; asks only that the notice travels with the Unicode data tables, as MIT does for code. Needed
+    # by `yoke` and `unicode-ident`, which the font libraries of jukelet-render bring in.
+    "Unicode-3.0",
 ]
 # MPL-2.0 is allowed per dependency and each one is listed here (ADR 0026):
 #   { crate = "name", allow = ["MPL-2.0"] }
