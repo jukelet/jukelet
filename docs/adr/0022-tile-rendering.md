@@ -1,6 +1,6 @@
 # 0022. Tile rendering
 
-- Status: proposed
+- Status: accepted (2026-11-29, by the project owner)
 - Date: 2026-11-29
 - Requirements: F-TILE-1 to F-TILE-5, F-ACT-6, F-EXP-9, NF-PERF-1, NF-TEST-2, F-WEB-5, NF-PLAT-4; decision C-10
 
