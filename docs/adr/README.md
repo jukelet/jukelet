@@ -1,12 +1,12 @@
 # Architecture decision records
 
-Format and rules: [ADR 0001](0001-record-architecture-decisions.md). All records below are **proposed** until the
+Format and rules: [ADR 0001](0001-record-architecture-decisions.md). Records below are **proposed** unless marked otherwise, until the
 project owner accepts them.
 
 | No. | Decision | Outcome in one line |
 |---|---|---|
 | [0001](0001-record-architecture-decisions.md) | Record architecture decisions | MADR files in this directory |
-| [0002](0002-language-and-stack.md) | Language and stack | Rust core and hosts, TypeScript WebUI, WebAssembly components for plugins |
+| [0002](0002-language-and-stack.md) | Language and stack | Rust core and hosts, TypeScript WebUI, WebAssembly components for plugins – **accepted** 2026-11-29 |
 | [0003](0003-core-split-for-portability.md) | Core split for portability to ESP32 | `no_std` core without I/O that returns effects; hosts execute them |
 | [0004](0004-plugin-model.md) | Plugin model | One WIT contract; linked or sandboxed hosting |
 | [0005](0005-configuration-source-of-truth.md) | Configuration source of truth | Layered text documents; the program writes only its own layer |

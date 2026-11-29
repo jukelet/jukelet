@@ -48,7 +48,7 @@ To be merged into the next revision of `requirements.md`.
 
 ## Open work before the set is final
 
-1. The three hardware and portability checks of ADR 0002 have not been run.
+1. ADR 0002 is accepted; the other ADRs await the owner's acceptance.
 2. The WIT in `plugin-api.md` and the schema in `config-schema.md` are drafts and have not been compiled or
    validated by tools.
 3. The Embedded and Lite budgets are proposals without measurements.
