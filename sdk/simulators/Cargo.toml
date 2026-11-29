@@ -1,0 +1,18 @@
+[package]
+name = "jukelet-plugin-simulators"
+description = "Jukelet simulators: a source, an output and a control surface without devices"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+jukelet-plugin-api = { workspace = true }
+
+[dev-dependencies]
+jukelet-sdk = { workspace = true }

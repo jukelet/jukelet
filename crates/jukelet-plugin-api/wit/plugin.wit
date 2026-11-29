@@ -29,7 +29,8 @@ interface types {
 
     record item-page {
         items: list<item>,
-        /// The cursor of the next page; none if this was the last.
+        /// The cursor of the next page; none if this was the last. A page holds at most `limit` items, and an
+        /// empty page is the last.
         next: option<string>,
     }
 
@@ -74,6 +75,10 @@ interface types {
 }
 
 /// A source of items: files, radio stations, a music service.
+///
+/// Answers are stable: the same question gets the same answer, and an item is described the same way wherever
+/// it appears. An identifier the source does not have is answered with `not-found`. An item is `playable`
+/// exactly if `forms` returns at least one form, and an item without children has an empty first page.
 interface source {
     use types.{item, item-page, page, external-id, playable-form, error};
 
@@ -86,6 +91,9 @@ interface source {
 }
 
 /// An output: something that plays sound.
+///
+/// A device the output does not have is answered with `device-gone`, and a form the device does not accept with
+/// `not-supported`.
 interface output {
     use types.{playable-form, error};
 
@@ -122,6 +130,9 @@ interface output {
 }
 
 /// A control surface: keys with displays.
+///
+/// A device the surface does not have is answered with `device-gone`; a key outside the grid and an image that
+/// is not of the declared size with `not-supported`.
 interface surface {
     use types.{error};
 

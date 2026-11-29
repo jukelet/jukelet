@@ -1,0 +1,18 @@
+//! Jukelet simulators (NF-TEST-1, NF-DEV-1): a source, an output and a control surface that need no device, no
+//! account and no network.
+//!
+//! Each is a plugin that implements the real contract and passes the contract suite of its kind, so what works
+//! against a simulator is held to the same rules as what works against a speaker or a Stream Deck. Tests script
+//! them, and demo mode runs on them.
+//!
+//! This is their first cut. The test strategy also asks for latency, errors, rate limits and expired
+//! authorisation in the source, stalls, dropped events and foreign takeover in the output, and dials, long
+//! presses and card readers on the surface; each is added with the scenario that needs it.
+
+mod output;
+mod source;
+mod surface;
+
+pub use output::SimulatedOutput;
+pub use source::{Node, SimulatedSource};
+pub use surface::VirtualSurface;

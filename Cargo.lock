@@ -277,6 +277,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "jukelet-plugin-simulators"
+version = "0.0.0"
+dependencies = [
+ "jukelet-plugin-api",
+ "jukelet-sdk",
+]
+
+[[package]]
 name = "jukelet-render"
 version = "0.0.0"
 dependencies = [
@@ -284,6 +292,13 @@ dependencies = [
  "harfrust",
  "jukelet-domain",
  "png",
+]
+
+[[package]]
+name = "jukelet-sdk"
+version = "0.0.0"
+dependencies = [
+ "jukelet-plugin-api",
 ]
 
 [[package]]

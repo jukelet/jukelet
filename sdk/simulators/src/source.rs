@@ -1,0 +1,107 @@
+use jukelet_plugin_api::source::Source;
+use jukelet_plugin_api::types::{Error, ExternalId, Item, ItemPage, Page, PlayableForm};
+
+/// One entry of a simulated catalogue: an item with the forms it can be played in and what is inside it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Node {
+    pub id: ExternalId,
+    pub title: String,
+    /// The playable forms, in order of preference; empty for something that can only be opened.
+    pub forms: Vec<PlayableForm>,
+    pub children: Vec<Node>,
+}
+
+impl Node {
+    /// Something to open: an album, a folder, a category.
+    pub fn folder(id: &str, title: &str, children: Vec<Node>) -> Self {
+        Self {
+            id: id.into(),
+            title: title.into(),
+            forms: Vec::new(),
+            children,
+        }
+    }
+
+    /// Something to play in one form.
+    pub fn track(id: &str, title: &str, form: PlayableForm) -> Self {
+        Self {
+            id: id.into(),
+            title: title.into(),
+            forms: vec![form],
+            children: Vec::new(),
+        }
+    }
+
+    fn item(&self) -> Item {
+        Item {
+            external: self.id.clone(),
+            title: self.title.clone(),
+            playable: !self.forms.is_empty(),
+            has_children: !self.children.is_empty(),
+        }
+    }
+
+    fn find(&self, id: &str) -> Option<&Node> {
+        if self.id == id {
+            return Some(self);
+        }
+        self.children.iter().find_map(|child| child.find(id))
+    }
+}
+
+/// A source with a fixed catalogue.
+#[derive(Debug, Clone)]
+pub struct SimulatedSource {
+    roots: Vec<Node>,
+}
+
+impl SimulatedSource {
+    /// A source that offers `roots` and everything inside them. Identifiers must be distinct in the whole
+    /// catalogue.
+    pub fn new(roots: Vec<Node>) -> Self {
+        Self { roots }
+    }
+
+    fn find(&self, id: &str) -> Result<&Node, Error> {
+        self.roots
+            .iter()
+            .find_map(|root| root.find(id))
+            .ok_or(Error::NotFound)
+    }
+}
+
+impl Source for SimulatedSource {
+    fn roots(&mut self) -> Result<Vec<Item>, Error> {
+        Ok(self.roots.iter().map(Node::item).collect())
+    }
+
+    fn get(&mut self, id: ExternalId) -> Result<Item, Error> {
+        self.find(&id).map(Node::item)
+    }
+
+    /// The cursor is the index of the first child of the page.
+    fn children(&mut self, id: ExternalId, page: Page) -> Result<ItemPage, Error> {
+        let children = &self.find(&id)?.children;
+        let start = match page.cursor {
+            None => 0,
+            Some(cursor) => cursor
+                .parse::<usize>()
+                .ok()
+                .filter(|start| *start <= children.len())
+                .ok_or_else(|| {
+                    Error::Other(format!("'{cursor}' is not a cursor of this source"))
+                })?,
+        };
+        let end = children
+            .len()
+            .min(start.saturating_add(page.limit as usize));
+        Ok(ItemPage {
+            items: children[start..end].iter().map(Node::item).collect(),
+            next: (end < children.len()).then(|| end.to_string()),
+        })
+    }
+
+    fn forms(&mut self, id: ExternalId) -> Result<Vec<PlayableForm>, Error> {
+        self.find(&id).map(|node| node.forms.clone())
+    }
+}

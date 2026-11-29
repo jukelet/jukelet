@@ -1,4 +1,9 @@
 //! A source of items: files, radio stations, a music service (`interface source`).
+//!
+//! Answers are stable: the same question gets the same answer, and an item is described the same way wherever
+//! it appears. An identifier the source does not have is answered with [`Error::NotFound`]. An item is
+//! `playable` exactly if `forms` returns at least one form, and an item without children has an empty first
+//! page. The source suite of `jukelet-sdk` checks these rules.
 
 use crate::types::{Error, ExternalId, Item, ItemPage, Page, PlayableForm};
 use alloc::vec::Vec;

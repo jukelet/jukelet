@@ -1,0 +1,142 @@
+//! The contract suite for sources.
+
+use jukelet_plugin_api::source::Source;
+use jukelet_plugin_api::types::{Error, Item, Page};
+use std::collections::BTreeSet;
+
+/// How many items the suite visits at most, so that it ends on a source with a large or endless catalogue.
+const VISIT_LIMIT: usize = 200;
+
+/// Takes a source through its contract. `unknown` is an identifier the source does not have.
+///
+/// What a source must do:
+///
+/// - Answer the same question the same way twice: `roots`, `get`, `children` and `forms` are stable.
+/// - Describe an item the same way wherever it appears: `get` returns what the listing showed.
+/// - Page without gaps or repeats, with no more items on a page than asked for, and reach the same items
+///   whatever the page size.
+/// - Offer at least one form for an item it calls playable, and none for one it does not.
+/// - Return no children for an item it says has none.
+/// - Answer `not-found` for an identifier it does not have.
+pub fn check(source: &mut dyn Source, unknown: &str) {
+    let roots = source.roots().expect("roots succeeds");
+    assert_eq!(
+        source.roots().expect("roots succeeds twice"),
+        roots,
+        "roots is stable"
+    );
+    assert_distinct(&roots, "the roots");
+
+    let mut queue = roots;
+    let mut visited = BTreeSet::new();
+    while let Some(item) = queue.pop() {
+        if visited.len() == VISIT_LIMIT || !visited.insert(item.external.clone()) {
+            continue;
+        }
+        let id = &item.external;
+        assert_eq!(
+            source.get(id.clone()).as_ref(),
+            Ok(&item),
+            "`get` describes '{id}' as its listing did"
+        );
+
+        let forms = source
+            .forms(id.clone())
+            .unwrap_or_else(|error| panic!("forms of '{id}': {error:?}"));
+        assert_eq!(
+            source.forms(id.clone()),
+            Ok(forms.clone()),
+            "the forms of '{id}' are stable"
+        );
+        assert_eq!(
+            !forms.is_empty(),
+            item.playable,
+            "'{id}' is playable exactly if it has a form"
+        );
+
+        let children = all_children(source, id, 50);
+        assert_distinct(&children, &format!("the children of '{id}'"));
+        if !item.has_children {
+            assert_eq!(children, [], "'{id}' says it has no children");
+        }
+        for limit in [1, 2, 3] {
+            // Small pages are slow on a long list and prove nothing more than on a short one.
+            if children.len() <= 12 {
+                assert_eq!(
+                    all_children(source, id, limit),
+                    children,
+                    "'{id}' in pages of {limit}"
+                );
+            }
+        }
+        queue.extend(children);
+    }
+
+    assert_eq!(
+        source.get(unknown.into()),
+        Err(Error::NotFound),
+        "`get` of an unknown identifier"
+    );
+    assert_eq!(
+        source.forms(unknown.into()),
+        Err(Error::NotFound),
+        "`forms` of an unknown identifier"
+    );
+    let page = Page {
+        cursor: None,
+        limit: 10,
+    };
+    assert_eq!(
+        source.children(unknown.into(), page),
+        Err(Error::NotFound),
+        "`children` of an unknown identifier"
+    );
+}
+
+/// Every child of `id`, fetched in pages of `limit`.
+fn all_children(source: &mut dyn Source, id: &str, limit: u32) -> Vec<Item> {
+    let mut children = Vec::new();
+    let mut cursor = None;
+    loop {
+        let page = Page {
+            cursor: cursor.clone(),
+            limit,
+        };
+        let answer = source
+            .children(id.into(), page)
+            .unwrap_or_else(|error| panic!("children of '{id}' at {cursor:?}: {error:?}"));
+        assert!(
+            answer.items.len() <= limit as usize,
+            "a page of '{id}' has more than {limit} items"
+        );
+        assert!(
+            !answer.items.is_empty() || answer.next.is_none(),
+            "an empty page of '{id}' names a next page"
+        );
+        children.extend(answer.items);
+        match answer.next {
+            Some(next) => {
+                assert_ne!(
+                    Some(&next),
+                    cursor.as_ref(),
+                    "the cursor of '{id}' does not move"
+                );
+                cursor = Some(next);
+            }
+            None => return children,
+        }
+        assert!(
+            children.len() <= 10_000,
+            "the children of '{id}' do not end"
+        );
+    }
+}
+
+fn assert_distinct(items: &[Item], what: &str) {
+    let identifiers: BTreeSet<&str> = items.iter().map(|item| item.external.as_str()).collect();
+    assert_eq!(
+        identifiers.len(),
+        items.len(),
+        "{what} contain an identifier twice"
+    );
+}
