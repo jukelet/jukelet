@@ -32,16 +32,19 @@ cargo check --target riscv32imafc-unknown-none-elf \
   -p jukelet-domain -p jukelet-core -p jukelet-render -p jukelet-api -p jukelet-plugin-api -p jukelet-firmware
 ```
 
-The WebUI is in `webui/` and needs [Node.js](https://nodejs.org) 22.12 or later (20.19 is enough to build):
+The WebUI is in `webui/` and needs [Node.js](https://nodejs.org) 22.12 or later:
 
 ```sh
 cd webui
 npm ci
 npm run check
+npm test
 npm run build
 ```
 
-`npm run build` writes the pages to `webui/dist`, where the demo finds them.
+`npm run build` writes the pages to `webui/dist`, where the demo finds them. While working on a page, run
+`cargo demo` in one terminal and `npm run dev` in another: the development server shows changes at once and
+passes requests for the API on to the demo.
 
 `cargo demo` starts a node with simulated devices and generated sound on this machine and prints the address of
 its API; it is the quickest way to see a change at work.
