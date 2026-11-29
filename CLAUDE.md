@@ -5,8 +5,10 @@ a household, with profiles, limits and plugins. It is written from scratch in Ru
 
 ## State of the project
 
-- The specification and architecture are written; production code has not started. The next milestone is **M0**
-  in `docs/roadmap.md` (walking skeleton with simulators, no real devices).
+- The specification and architecture are written, and the code of milestone **M0** in `docs/roadmap.md` exists:
+  a walking skeleton with simulators and no real devices. `cargo demo` starts it; `README.md` and
+  `CONTRIBUTING.md` say how to build, test and run every part. What M0 still lacks is in the open work of
+  `docs/README.md`. The next milestone is **0.1**, the first with real devices.
 - `docs/README.md` is the entry point: reading order, new requirement identifiers and open work.
 - `spikes/` holds throwaway checks made for ADR 0002. They are evidence, not a base to build on, and each has its
   own workspace. Do not add them to the production workspace.
@@ -24,8 +26,8 @@ a household, with profiles, limits and plugins. It is written from scratch in Ru
 
 ## Architecture in one paragraph
 
-A `no_std` + `alloc` core without I/O (`jukelet-domain`, `jukelet-core`, `jukelet-render`) takes events and
-returns effects; hosts execute the effects (ADR 0003). The core must keep building for
+A `no_std` + `alloc` core without I/O (`jukelet-domain`, `jukelet-core`, `jukelet-render`, and beside them
+`jukelet-api` and `jukelet-plugin-api`) takes events and returns effects; hosts execute the effects (ADR 0003). The core must keep building for
 `riscv32imafc-unknown-none-elf` and `xtensa-esp32s3-none-elf`; CI checks it. Plugins implement a WIT contract and
 are linked or sandboxed (ADR 0004). Configuration is layered YAML and the program never rewrites hand-written
 files (ADR 0005). The API, the WebUI and MCP serve the local network only (NF-SEC-8).
@@ -50,5 +52,9 @@ files (ADR 0005). The API, the WebUI and MCP serve the local network only (NF-SE
 - Performance claims need a measurement; budgets are in `docs/architecture/performance-budgets.md`.
 - Tests follow `docs/architecture/test-strategy.md`; scenarios in `docs/scenarios.md` are the acceptance criteria
   of each milestone.
+- Several files are generated and checked in CI: the renderer's reference images, `schemas/*.json`, and the
+  WebUI's `api-types.ts`. Regenerate them with the commands in `CONTRIBUTING.md` and commit them with the change
+  that caused them; never edit them by hand.
+- The WebUI needs Node.js 22.12 or later; its end-to-end tests drive the demo in a real browser.
 - Tests on real hardware (speakers, Stream Deck) make sound and stop the household's running jukebox: ask the
   owner before each run and restore the previous state afterwards.
