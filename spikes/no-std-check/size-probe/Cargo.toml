@@ -1,0 +1,18 @@
+# Links the check crate into a bare-metal image so that the linker proves
+# there are no missing symbols and the flash footprint can be measured.
+[package]
+name = "size-probe"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+no-std-check = { path = ".." }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
