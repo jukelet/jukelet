@@ -69,6 +69,36 @@ jobs:
       - run: npm test
       - run: npm run build
 
+  # S-11 as a test: the built program started as a contributor starts it, and its page in a real browser, from
+  # the press on a tile to the sound in the page.
+  e2e:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: webui/package-lock.json
+      - run: npm ci
+        working-directory: webui
+      - run: npx playwright install --with-deps chromium
+        working-directory: webui
+      # Built here, so that a compile error is this step's and the tests do not wait for the compiler.
+      - run: cargo build --locked --package jukeletd
+      - run: npm run e2e
+        working-directory: webui
+      # What the browser saw when a test failed: a trace to open with Playwright's viewer.
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-report
+          path: |
+            webui/playwright-report
+            webui/test-results
+          if-no-files-found: ignore
+
   # Licences, advisories, bans and sources (deny.toml).
   dependencies:
     runs-on: ubuntu-24.04

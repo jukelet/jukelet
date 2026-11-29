@@ -42,6 +42,9 @@ npm test
 npm run build
 ```
 
+`npm run e2e` starts the demo and drives its page in a real browser, from a press on a tile to the sound in the
+page; before its first run, fetch the browser with `npx playwright install chromium`.
+
 `npm run build` writes the pages to `webui/dist`, where the demo finds them. While working on a page, run
 `cargo demo` in one terminal and `npm run dev` in another: the development server shows changes at once and
 passes requests for the API on to the demo.
