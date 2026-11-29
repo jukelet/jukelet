@@ -51,7 +51,7 @@ jobs:
           path: target/reference-differences
           if-no-files-found: ignore
 
-  # The WebUI: its types check and it builds into the static files the node serves.
+  # The WebUI: its types check, its tests pass and it builds into the static files the node serves.
   webui:
     runs-on: ubuntu-24.04
     defaults:
@@ -66,6 +66,7 @@ jobs:
           cache-dependency-path: webui/package-lock.json
       - run: npm ci
       - run: npm run check
+      - run: npm test
       - run: npm run build
 
   # Licences, advisories, bans and sources (deny.toml).

@@ -1,37 +1,134 @@
 <script lang="ts">
-  // The first page of the WebUI. The virtual control surface and the state view of milestone M0 are built on
-  // top of this skeleton.
-  const node = window.location.host;
+  // The page of milestone M0: the node's control surface, to press, and what it plays, to hear.
+  import { onMount } from "svelte";
+  import * as api from "./lib/api";
+  import type { Playing, Shown } from "./lib/api";
+  import Player from "./lib/Player.svelte";
+  import { follow, type Status } from "./lib/stream";
+  import Surface from "./lib/Surface.svelte";
+
+  let surface: string | undefined = $state();
+  let output: string | undefined = $state();
+  let shown: Shown | undefined = $state();
+  let playing: Playing | undefined = $state();
+  let status: Status = $state("connecting");
+  let problem: string | undefined = $state();
+
+  const say = (error: unknown): void => {
+    problem = error instanceof Error ? error.message : String(error);
+  };
+
+  onMount(() => {
+    let close: (() => void) | undefined;
+    let left = false;
+    api.overview().then((node) => {
+      if (left) {
+        return;
+      }
+      surface = node.surfaces[0];
+      output = node["default-output"];
+      if (!surface) {
+        problem = "This node has no control surface to show.";
+      }
+      const topics: api.Topic[] = [{ topic: "playback", output }];
+      if (surface) {
+        topics.push({ topic: "surface", surface });
+      }
+      close = follow(topics, {
+        onEvent(event) {
+          if (event.event === "surface-changed" && event.surface === surface) {
+            shown = event.screen;
+          } else if (event.event === "playback-changed" && event.playing.output === output) {
+            playing = event.playing;
+          }
+        },
+        onStatus: (next) => (status = next),
+      });
+    }, say);
+    return () => {
+      left = true;
+      close?.();
+    };
+  });
+
+  function press(key: number): void {
+    problem = undefined;
+    if (surface) {
+      api.press(surface, key).catch(say);
+    }
+  }
+
+  function ended(): void {
+    if (output) {
+      api.stop(output).catch(say);
+    }
+  }
+
+  const states = { starting: "Starting", playing: "Playing", paused: "Paused" } as const;
 </script>
 
 <main>
   <h1>Jukelet</h1>
-  <p>This node is running at <code>{node}</code>.</p>
-  <p class="muted">
-    The page that shows the control surface is not built yet. Until then the node answers through its API at
-    <code>/api/v1</code>.
+
+  {#if shown}
+    <Surface {shown} onpress={press} />
+  {/if}
+
+  <section class="state" aria-live="polite">
+    {#if playing?.now}
+      <p><span class="what">{states[playing.now.state]}</span> {playing.now.title}</p>
+    {:else}
+      <p class="muted">Nothing is playing. Press a tile.</p>
+    {/if}
+    <Player now={playing?.now ?? null} onended={ended} />
+  </section>
+
+  <p class="muted small" role="status">
+    {#if problem}
+      {problem}
+    {:else if status === "open"}
+      Connected to the node at {window.location.host}.
+    {:else}
+      Connecting to the node…
+    {/if}
   </p>
 </main>
 
 <style>
   main {
-    max-width: 40rem;
+    max-width: 34rem;
     margin: 0 auto;
-    padding: 2rem 1.25rem;
+    padding: 1.5rem 1.25rem;
   }
 
   h1 {
     margin: 0 0 1rem;
-    font-size: 1.75rem;
+    font-size: 1.5rem;
   }
 
-  code {
+  .state {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    min-height: 3rem;
+    margin-top: 1rem;
+    padding: 0.25rem 1rem;
     background: var(--surface);
-    padding: 0.1em 0.35em;
-    border-radius: 0.25rem;
+    border-radius: 0.6rem;
+  }
+
+  .what {
+    color: var(--accent);
+    font-weight: 600;
   }
 
   .muted {
     color: var(--muted);
+  }
+
+  .small {
+    font-size: 0.85rem;
   }
 </style>
