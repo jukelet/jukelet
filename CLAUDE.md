@@ -1,0 +1,54 @@
+# Jukelet – instructions for coding agents
+
+Jukelet is an open-source, local-first home jukebox: physical buttons and cards that play music and stories for
+a household, with profiles, limits and plugins. It is written from scratch in Rust with a TypeScript WebUI.
+
+## State of the project
+
+- The specification and architecture are written; production code has not started. The next milestone is **M0**
+  in `docs/roadmap.md` (walking skeleton with simulators, no real devices).
+- `docs/README.md` is the entry point: reading order, new requirement identifiers and open work.
+- `spikes/` holds throwaway checks made for ADR 0002. They are evidence, not a base to build on, and each has its
+  own workspace. Do not add them to the production workspace.
+
+## What binds you
+
+- `docs/requirements.md` is the specification. Refer to requirements by identifier (F-ACT-15, NF-SEC-8). A new
+  requirement gets a new identifier and a tag (`[1.0]` or `[arch]`) and a row in `docs/README.md`.
+- ADRs in `docs/adr/` record decisions; `docs/adr/README.md` shows which are accepted. Follow accepted ADRs. An
+  accepted ADR is not edited apart from its status line: a change of mind is a new ADR. A proposed ADR may be
+  edited, and deviating from one needs the owner's agreement first.
+- Only the project owner accepts ADRs, chooses between options that the documents leave open, and merges.
+- The drafts in `docs/plugin-api.md` (WIT) and `docs/config-schema.md` have not been compiled or validated; expect
+  to correct them when they first meet a tool, and record what changed.
+
+## Architecture in one paragraph
+
+A `no_std` + `alloc` core without I/O (`jukelet-domain`, `jukelet-core`, `jukelet-render`) takes events and
+returns effects; hosts execute the effects (ADR 0003). The core must keep building for
+`riscv32imafc-unknown-none-elf` and `xtensa-esp32s3-none-elf`; CI checks it. Plugins implement a WIT contract and
+are linked or sandboxed (ADR 0004). Configuration is layered YAML and the program never rewrites hand-written
+files (ADR 0005). The API, the WebUI and MCP serve the local network only (NF-SEC-8).
+
+## Repository rules
+
+- Work on a feature branch from `origin/main`; never commit to `main`. Open a pull request against `main`; pull
+  requests are merged by rebase, so every commit lands on `main` as written.
+- Commit, push and merge only when the owner asks.
+- Conventional Commits 1.0: `<type>(<scope>): <description>`, English, imperative, no trailing period, at most
+  72 characters; the body explains why. One commit is one logical change.
+- No `Co-Authored-By` trailers and no tool attribution in commits or pull requests.
+- Code is licensed `MIT OR Apache-2.0`, documentation CC BY 4.0 (ADR 0026). Linked dependencies must be compatible
+  with both licences; MPL-2.0 is allowed and listed; GPL and AGPL components run only as separate programs.
+- Documents and code are in English. Lines in Markdown wrap at 120 characters.
+
+## How to work
+
+- Check facts against current sources and state the date checked; do not rely on memory for library versions,
+  service policies or protocol revisions.
+- Say what was verified and how, and what was not. "Compiles" is not "runs on the device".
+- Performance claims need a measurement; budgets are in `docs/architecture/performance-budgets.md`.
+- Tests follow `docs/architecture/test-strategy.md`; scenarios in `docs/scenarios.md` are the acceptance criteria
+  of each milestone.
+- Tests on real hardware (speakers, Stream Deck) make sound and stop the household's running jukebox: ask the
+  owner before each run and restore the previous state afterwards.
