@@ -1,0 +1,238 @@
+//! The state store of the Full and Lite variants: one SQLite database file (ADR 0006).
+//!
+//! The database runs in write-ahead mode with synchronous commits, so a batch that `apply` has returned for
+//! survives a loss of power, and one that was cut off half-way is not there at all (NF-REL-2).
+
+use jukelet_core::storage::{Entry, Record, Store, StoreError, Write, validate};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use std::path::Path;
+
+/// The version of the tables below, kept in the database's `user_version`. A change to the tables raises it
+/// and adds a migration.
+const SCHEMA: i64 = 1;
+
+const TABLES: &str = "
+    CREATE TABLE records (
+        collection TEXT NOT NULL,
+        key        BLOB NOT NULL,
+        value      BLOB NOT NULL,
+        PRIMARY KEY (collection, key)
+    ) WITHOUT ROWID;
+
+    CREATE TABLE journals (
+        journal TEXT PRIMARY KEY,
+        last    INTEGER NOT NULL
+    ) WITHOUT ROWID;
+
+    CREATE TABLE entries (
+        journal  TEXT NOT NULL,
+        position INTEGER NOT NULL,
+        entry    BLOB NOT NULL,
+        PRIMARY KEY (journal, position)
+    ) WITHOUT ROWID;
+";
+
+/// A store in a SQLite database file.
+///
+/// Keys are stored as bytes, so that they order as the port says, by their bytes, whatever they contain.
+/// `journals` keeps the last position of each journal apart from its entries, so that a journal emptied by
+/// truncation does not start counting again.
+pub struct SqliteStore {
+    connection: Connection,
+}
+
+impl SqliteStore {
+    /// Opens the database at `path`, creating it if there is none. A database written by a newer Jukelet is
+    /// refused and left as it is.
+    pub fn open(path: impl AsRef<Path>) -> Result<Self, StoreError> {
+        let mut connection = Connection::open(path).map_err(failed)?;
+        // Write-ahead logging is a property of the file; synchronous commits are asked for by each connection.
+        let mode: String = connection
+            .query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))
+            .map_err(failed)?;
+        if !mode.eq_ignore_ascii_case("wal") {
+            return Err(StoreError::Failed(format!(
+                "the database is in journal mode '{mode}', not WAL"
+            )));
+        }
+        connection
+            .pragma_update(None, "synchronous", "FULL")
+            .map_err(failed)?;
+
+        let version: i64 = connection
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .map_err(failed)?;
+        match version {
+            0 => {
+                let transaction = connection
+                    .transaction_with_behavior(TransactionBehavior::Immediate)
+                    .map_err(failed)?;
+                transaction.execute_batch(TABLES).map_err(failed)?;
+                transaction
+                    .pragma_update(None, "user_version", SCHEMA)
+                    .map_err(failed)?;
+                transaction.commit().map_err(failed)?;
+            }
+            SCHEMA => {}
+            newer => {
+                return Err(StoreError::Failed(format!(
+                    "the database has schema {newer} and this program knows schema {SCHEMA}; it was written by a \
+                     newer version"
+                )));
+            }
+        }
+        Ok(Self { connection })
+    }
+}
+
+fn failed(error: rusqlite::Error) -> StoreError {
+    StoreError::Failed(error.to_string())
+}
+
+fn named(name: &str) -> Result<(), StoreError> {
+    if name.is_empty() {
+        Err(StoreError::InvalidName)
+    } else {
+        Ok(())
+    }
+}
+
+/// SQLite counts with signed 64-bit numbers. A position or a limit beyond them is beyond every entry.
+fn signed(number: u64) -> i64 {
+    i64::try_from(number).unwrap_or(i64::MAX)
+}
+
+impl Store for SqliteStore {
+    fn get(&self, collection: &str, key: &str) -> Result<Option<Vec<u8>>, StoreError> {
+        named(collection)?;
+        self.connection
+            .prepare_cached("SELECT value FROM records WHERE collection = ?1 AND key = ?2")
+            .and_then(|mut statement| {
+                statement
+                    .query_row(params![collection, key.as_bytes()], |row| row.get(0))
+                    .optional()
+            })
+            .map_err(failed)
+    }
+
+    fn scan(&self, collection: &str, from: &str, limit: usize) -> Result<Vec<Record>, StoreError> {
+        named(collection)?;
+        let mut statement = self
+            .connection
+            .prepare_cached(
+                "SELECT key, value FROM records WHERE collection = ?1 AND key >= ?2 ORDER BY key LIMIT ?3",
+            )
+            .map_err(failed)?;
+        let rows = statement
+            .query_map(
+                params![collection, from.as_bytes(), signed(limit as u64)],
+                |row| Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, Vec<u8>>(1)?)),
+            )
+            .map_err(failed)?;
+        rows.map(|row| {
+            let (key, value) = row.map_err(failed)?;
+            // Only `apply` writes keys, and it writes text.
+            let key = String::from_utf8(key)
+                .map_err(|_| StoreError::Failed("a stored key is not text".into()))?;
+            Ok(Record { key, value })
+        })
+        .collect()
+    }
+
+    fn read(&self, journal: &str, from: u64, limit: usize) -> Result<Vec<Entry>, StoreError> {
+        named(journal)?;
+        if i64::try_from(from).is_err() {
+            return Ok(Vec::new());
+        }
+        let mut statement = self
+            .connection
+            .prepare_cached(
+                "SELECT position, entry FROM entries WHERE journal = ?1 AND position >= ?2 ORDER BY position LIMIT ?3",
+            )
+            .map_err(failed)?;
+        let rows = statement
+            .query_map(
+                params![journal, signed(from), signed(limit as u64)],
+                |row| {
+                    Ok(Entry {
+                        position: row.get::<_, i64>(0)? as u64,
+                        entry: row.get(1)?,
+                    })
+                },
+            )
+            .map_err(failed)?;
+        rows.map(|row| row.map_err(failed)).collect()
+    }
+
+    fn apply(&mut self, batch: Vec<Write>) -> Result<Vec<u64>, StoreError> {
+        validate(&batch)?;
+        // If anything below fails, the transaction is dropped without a commit and nothing was written.
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(failed)?;
+        let mut positions = Vec::new();
+        for write in &batch {
+            match write {
+                Write::Put {
+                    collection,
+                    key,
+                    value,
+                } => {
+                    transaction
+                        .prepare_cached(
+                            "INSERT INTO records (collection, key, value) VALUES (?1, ?2, ?3)
+                             ON CONFLICT (collection, key) DO UPDATE SET value = excluded.value",
+                        )
+                        .and_then(|mut statement| {
+                            statement.execute(params![collection, key.as_bytes(), value])
+                        })
+                        .map_err(failed)?;
+                }
+                Write::Delete { collection, key } => {
+                    transaction
+                        .prepare_cached("DELETE FROM records WHERE collection = ?1 AND key = ?2")
+                        .and_then(|mut statement| {
+                            statement.execute(params![collection, key.as_bytes()])
+                        })
+                        .map_err(failed)?;
+                }
+                Write::Append { journal, entry } => {
+                    let position: i64 = transaction
+                        .prepare_cached(
+                            "INSERT INTO journals (journal, last) VALUES (?1, 1)
+                             ON CONFLICT (journal) DO UPDATE SET last = last + 1
+                             RETURNING last",
+                        )
+                        .and_then(|mut statement| {
+                            statement.query_row(params![journal], |row| row.get(0))
+                        })
+                        .map_err(failed)?;
+                    transaction
+                        .prepare_cached(
+                            "INSERT INTO entries (journal, position, entry) VALUES (?1, ?2, ?3)",
+                        )
+                        .and_then(|mut statement| {
+                            statement.execute(params![journal, position, entry])
+                        })
+                        .map_err(failed)?;
+                    positions.push(position as u64);
+                }
+                Write::Truncate { journal, before } => {
+                    // A position beyond SQLite's numbers is beyond every entry: everything goes.
+                    let all = i64::try_from(*before).is_err();
+                    transaction
+                        .prepare_cached(
+                            "DELETE FROM entries WHERE journal = ?1 AND (?3 OR position < ?2)",
+                        )
+                        .and_then(|mut statement| {
+                            statement.execute(params![journal, signed(*before), all])
+                        })
+                        .map_err(failed)?;
+                }
+            }
+        }
+        transaction.commit().map_err(failed)?;
+        Ok(positions)
+    }
+}

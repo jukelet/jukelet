@@ -17,3 +17,7 @@ jukelet-core = { workspace = true }
 jukelet-domain = { workspace = true }
 jukelet-plugin-api = { workspace = true }
 jukelet-render = { workspace = true }
+rusqlite = { workspace = true }
+
+[dev-dependencies]
+jukelet-core = { workspace = true, features = ["storage-suite"] }
