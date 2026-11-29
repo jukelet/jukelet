@@ -99,6 +99,10 @@ pub fn openapi() -> Value {
     let mut generator = generator();
     let operations = operations(&mut generator);
     let error = generator.subschema_for::<Error>().to_value();
+    // The messages of the event stream are described in the AsyncAPI document. Their schemas are here too, so
+    // that a client generated from this document has the types of both.
+    generator.subschema_for::<Subscribe>();
+    generator.subschema_for::<Message>();
     let schemas = generator.take_definitions(true);
 
     let failure = json!({
