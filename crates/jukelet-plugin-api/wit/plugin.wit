@@ -1,0 +1,180 @@
+/// The Jukelet plugin contract (ADR 0004).
+///
+/// This file is the contract. Sandboxed plugins are WebAssembly components built against it; linked plugins
+/// implement the Rust traits of the crate `jukelet-plugin-api`, which a test keeps in step with this file
+/// (ADR 0027).
+///
+/// Version 0.1 holds what the walking skeleton uses: a source that lists and offers items, an output that plays
+/// one item, a control surface with a key grid, and the events a plugin reports to the host. It is a subset of
+/// the draft in `docs/plugin-api.md` and grows towards it.
+package jukelet:plugin@0.1.0;
+
+interface types {
+    /// Identifier at the provider, opaque to the core.
+    type external-id = string;
+
+    record item {
+        external: external-id,
+        title: string,
+        /// Whether the item itself can be played, as opposed to only opened.
+        playable: bool,
+        has-children: bool,
+    }
+
+    record page {
+        /// Where to continue, as returned in `item-page.next`; none for the first page.
+        cursor: option<string>,
+        limit: u32,
+    }
+
+    record item-page {
+        items: list<item>,
+        /// The cursor of the next page; none if this was the last.
+        next: option<string>,
+    }
+
+    /// One way a source can hand an item to an output (ADR 0015).
+    variant playable-form {
+        service-uri(service-uri),
+        http-stream(http-stream),
+        local-file(local-file),
+    }
+
+    record service-uri {
+        service: string,
+        uri: string,
+    }
+
+    record http-stream {
+        /// An absolute URL with the scheme `http` or `https`.
+        url: string,
+    }
+
+    record local-file {
+        /// A path on the node.
+        path: string,
+    }
+
+    variant error {
+        /// Shown as "offline"; retried when connectivity returns.
+        unreachable(string),
+        /// Shown as "authorisation needed" (F-SRC-9).
+        authorisation-needed,
+        /// Retry after this many seconds.
+        rate-limited(u32),
+        not-found,
+        not-supported,
+        /// The reason, as a message key.
+        not-playable(string),
+        invalid-configuration(string),
+        device-gone,
+        timeout,
+        other(string),
+    }
+}
+
+/// A source of items: files, radio stations, a music service.
+interface source {
+    use types.{item, item-page, page, external-id, playable-form, error};
+
+    /// The top of what the source offers.
+    roots: func() -> result<list<item>, error>;
+    get: func(id: external-id) -> result<item, error>;
+    children: func(id: external-id, page: page) -> result<item-page, error>;
+    /// The forms the item can be played in, in the source's order of preference.
+    forms: func(id: external-id) -> result<list<playable-form>, error>;
+}
+
+/// An output: something that plays sound.
+interface output {
+    use types.{playable-form, error};
+
+    /// What the output accepts, matched against playable forms (ADR 0015).
+    record accepted-forms {
+        /// Services whose URIs the device plays with its own client.
+        services: list<string>,
+        /// Schemes of HTTP streams the device fetches itself: `http`, `https`.
+        http-schemes: list<string>,
+        local-files: bool,
+    }
+
+    record device {
+        id: string,
+        name: string,
+        accepts: accepted-forms,
+    }
+
+    enum transport { transitioning, playing, paused, stopped }
+
+    record play-request {
+        /// The core's number for this request. Every `transport-changed` about it names the number, so that the
+        /// end of an item that was replaced is not taken for the end of its replacement.
+        play: u64,
+        /// A form the device accepts, after any transformer.
+        form: playable-form,
+    }
+
+    devices: func() -> result<list<device>, error>;
+    /// Starts the request, replacing what the device plays. Returns when the device has taken the request, not
+    /// when sound comes out; progress is reported with `transport-changed`.
+    play: func(device: string, request: play-request) -> result<_, error>;
+    stop: func(device: string) -> result<_, error>;
+}
+
+/// A control surface: keys with displays.
+interface surface {
+    use types.{error};
+
+    record key-grid {
+        rows: u8,
+        columns: u8,
+        /// The size of a key's image in pixels.
+        image-width: u16,
+        image-height: u16,
+    }
+
+    record device {
+        id: string,
+        name: string,
+        keys: key-grid,
+    }
+
+    /// Pixels from the core's renderer: rows from the top, three bytes per pixel (red, green, blue).
+    record image {
+        width: u16,
+        height: u16,
+        rgb: list<u8>,
+    }
+
+    devices: func() -> result<list<device>, error>;
+    /// Rows and columns count from 0 at the top left.
+    set-key-image: func(device: string, row: u8, column: u8, image: image) -> result<_, error>;
+    /// Makes every key dark.
+    clear: func(device: string) -> result<_, error>;
+}
+
+/// What a plugin reports to the host. These calls return at once; the core handles them later.
+interface host-events {
+    use output.{transport};
+
+    /// The answer of `devices` has changed: a device arrived, left or changed what it declares.
+    devices-changed: func();
+    key-down: func(device: string, row: u8, column: u8);
+    key-up: func(device: string, row: u8, column: u8);
+    /// The device's transport for the play request with this number.
+    transport-changed: func(device: string, play: u64, state: transport);
+}
+
+world source-plugin {
+    export source;
+}
+
+world output-plugin {
+    import host-events;
+    export output;
+}
+
+world surface-plugin {
+    import host-events;
+    export surface;
+}

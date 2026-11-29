@@ -700,9 +700,31 @@ external-programs: []
   are available to authors, so an output plugin can be exercised by a scripted source and the other way round.
 - **Template and examples**: a project template per world; example plugins: a folder-of-files source, a
   null output, a "what time is it" action, a clock widget.
-- **Linked plugins** implement Rust traits generated from the same WIT and run the same suites.
+- **Linked plugins** implement Rust traits that a test keeps in step with the same WIT (ADR 0027) and run the
+  same suites.
 
-## 14. Open points
+## 14. Contract 0.1 as built
+
+The WIT in this document is a draft of the whole contract. The part that exists is
+`crates/jukelet-plugin-api/wit/plugin.wit`, version 0.1.0: the interfaces `types`, `source`, `output`, `surface`
+and `host-events`, each cut down to what the walking skeleton uses. When the draft first met `wasm-tools` 1.252.0
+on 2026-11-29 it did not parse as one package: the worlds import host interfaces (`host-log`, `host-store` and
+others) that section 10 shows only as a selection. Contract 0.1 therefore imports `host-events` alone.
+
+What 0.1 changed with respect to the draft above:
+
+| Draft | Contract 0.1 | Why |
+|---|---|---|
+| `output.transport`: stopped, starting, playing, paused, buffering, unknown | transitioning, playing, paused, stopped | The states the core tells apart today; "starting" and "buffering" are one state to it |
+| `output.play-request` with a list of forms, queue index, position, metadata | `play` (the core's request number) and one `form` | The core resolves the plan and hands over one form (ADR 0015); the number ties the device's reports to the request |
+| Events described in prose | `host-events` with `devices-changed`, `key-down`, `key-up`, `transport-changed(device, play, state)` | The draft had no WIT for them |
+| `source.library-roots(account)` | `source.roots()` | No accounts yet |
+| `surface.device.keys` optional, with `has-display` | `keys` required | Only key grids with displays exist so far |
+| Accounts, paging totals, capabilities flags, artwork, content policy, containers and codecs | Left out | Added with the first plugin that needs each |
+
+Sections 3 to 11 keep the draft as the direction; they are corrected as each part is built.
+
+## 15. Open points
 
 1. WASI 0.2 with host-managed concurrency or WASI 0.3 native async for the exported interfaces (decide before the
    freeze; ADR 0004).

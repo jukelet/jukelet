@@ -1,6 +1,16 @@
-//! The Jukelet plugin contract.
+//! The Jukelet plugin contract (ADR 0004).
 //!
-//! The contract in WIT and the Rust traits that linked plugins implement (ADR 0004).
+//! The contract is the WIT package in `wit/plugin.wit`. This crate is its Rust form for **linked** plugins: one
+//! module per WIT interface, with a trait for the interface's functions and plain types for its records, enums
+//! and variants. The traits are written by hand and a test compares them with the WIT, name by name, in both
+//! directions (ADR 0027).
+//!
+//! A plugin implements the traits of the extension points it provides: [`source::Source`],
+//! [`output::Output`], [`surface::Surface`]. It reports what happens on its devices through
+//! [`host_events::HostEvents`], which the host hands to a linked plugin when it creates it.
+//!
+//! Calls into a plugin are short: they start work and return, and progress comes back as events, because the
+//! core never waits for a plugin (ADR 0003).
 //!
 //! This crate is portable: `no_std` with `alloc`, and no I/O (ADR 0003). CI checks that it builds for
 //! `riscv32imafc-unknown-none-elf` and `xtensa-esp32s3-none-elf`.
@@ -10,3 +20,15 @@
 extern crate alloc;
 
 use jukelet_api as _;
+
+pub mod host_events;
+pub mod output;
+pub mod source;
+pub mod surface;
+pub mod types;
+
+/// The version of the contract, as in the `package` line of the WIT.
+pub const VERSION: &str = "0.1.0";
+
+/// The contract itself, for hosts and tools that need the text.
+pub const WIT: &str = include_str!("../wit/plugin.wit");
