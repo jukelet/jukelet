@@ -16,10 +16,16 @@ allow = [
     # Permissive; asks only that the notice travels with the Unicode data tables, as MIT does for code. Needed
     # by `yoke` and `unicode-ident`, which the font libraries of jukelet-render bring in.
     "Unicode-3.0",
+    # Permissive; like MIT, with the added request not to misrepresent the origin of the software. Needed by
+    # `foldhash`, which the statement cache of rusqlite brings in.
+    "Zlib",
 ]
 # MPL-2.0 is allowed per dependency and each one is listed here (ADR 0026):
 #   { crate = "name", allow = ["MPL-2.0"] }
 # GPL and AGPL components are never linked; they run as separate programs (ADR 0021).
+#
+# Not visible to this check: `libsqlite3-sys` (MIT) compiles and links SQLite itself, which is in the public
+# domain (https://sqlite.org/copyright.html).
 exceptions = []
 
 [bans]
