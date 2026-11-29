@@ -277,6 +277,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "jukelet-plugin-local-files"
+version = "0.0.0"
+dependencies = [
+ "jukelet-plugin-api",
+ "jukelet-sdk",
+]
+
+[[package]]
 name = "jukelet-plugin-simulators"
 version = "0.0.0"
 dependencies = [

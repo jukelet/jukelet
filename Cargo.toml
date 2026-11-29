@@ -2,7 +2,7 @@
 # by ADR 0019. `spikes/` holds throwaway checks with their own workspaces and is not part of this one.
 [workspace]
 resolver = "3"
-members = ["crates/*", "firmware", "sdk/*", "tools/*"]
+members = ["crates/*", "firmware", "plugins/*", "sdk/*", "tools/*"]
 exclude = ["spikes"]
 
 [workspace.package]

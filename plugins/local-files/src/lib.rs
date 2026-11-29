@@ -1,0 +1,260 @@
+//! The local-files source: audio files in a folder on the node (F-SRC-2).
+//!
+//! The folder is the catalogue. A folder is an item to open and an audio file an item to play, offered as a
+//! local file (ADR 0015). An item's identifier is its path below the root, with `/` between the parts, so it
+//! stays the same for as long as the file is not moved.
+//!
+//! This is the walking skeleton's version: names come from file names, and a file is audio if its extension
+//! says so. Tags, embedded artwork and watching the folder for changes come with milestone 0.1.
+
+use jukelet_plugin_api::source::Source;
+use jukelet_plugin_api::types::{Error, ExternalId, Item, ItemPage, LocalFile, Page, PlayableForm};
+use std::cmp::Ordering;
+use std::io;
+use std::path::{Component, Path, PathBuf};
+
+/// Extensions of the files offered as audio, in lower case.
+const AUDIO: [&str; 8] = ["aac", "flac", "m4a", "m4b", "mp3", "ogg", "opus", "wav"];
+
+/// A source that offers the audio files below one folder.
+#[derive(Debug, Clone)]
+pub struct LocalFiles {
+    root: PathBuf,
+}
+
+impl LocalFiles {
+    /// A source over `root`. The folder is read on every call, so files added later appear without a restart.
+    pub fn new(root: impl Into<PathBuf>) -> Self {
+        Self { root: root.into() }
+    }
+
+    /// The place on disk that an identifier names. Nothing outside the root has an identifier: not a path with
+    /// `..`, not an absolute path, and not a link that leads out of the root. And a file has one identifier
+    /// only: on a file system that ignores case, `bajki` opens `Bajki`, but it is not its identifier.
+    fn locate(&self, id: &str) -> Result<PathBuf, Error> {
+        let relative = Path::new(id);
+        let plain = !id.is_empty()
+            && relative
+                .components()
+                .all(|part| matches!(part, Component::Normal(_)));
+        if !plain || id.contains('\\') {
+            return Err(Error::NotFound);
+        }
+        let root = self
+            .root
+            .canonicalize()
+            .map_err(|error| failure(&self.root, &error))?;
+        let path = root
+            .join(relative)
+            .canonicalize()
+            .map_err(|error| failure(relative, &error))?;
+        let visible = relative
+            .components()
+            .all(|part| !hidden(part.as_os_str().to_str()));
+        let offered = path.is_dir() || is_audio(&path);
+        if path.starts_with(&root) && visible && offered && spelled_as_on_disk(&root, relative) {
+            Ok(path)
+        } else {
+            Err(Error::NotFound)
+        }
+    }
+
+    /// The items directly inside a folder, in the order people expect: by name, ignoring case, with numbers
+    /// compared as numbers.
+    fn list(&self, folder: &Path, parent: Option<&str>) -> Result<Vec<Item>, Error> {
+        let mut names = Vec::new();
+        for entry in folder.read_dir().map_err(|error| failure(folder, &error))? {
+            let entry = entry.map_err(|error| failure(folder, &error))?;
+            // A name that is not Unicode cannot be an identifier; such a file is not offered.
+            let Ok(name) = entry.file_name().into_string() else {
+                continue;
+            };
+            let path = entry.path();
+            if !hidden(Some(&name)) && (path.is_dir() || is_audio(&path)) {
+                names.push(name);
+            }
+        }
+        names.sort_by(|a, b| natural(a, b));
+        let items = names.into_iter().map(|name| {
+            let id = match parent {
+                Some(parent) => format!("{parent}/{name}"),
+                None => name.clone(),
+            };
+            describe(id, &folder.join(name))
+        });
+        Ok(items.collect())
+    }
+}
+
+impl Source for LocalFiles {
+    fn roots(&mut self) -> Result<Vec<Item>, Error> {
+        let root = self
+            .root
+            .canonicalize()
+            .map_err(|error| failure(&self.root, &error))?;
+        self.list(&root, None)
+    }
+
+    fn get(&mut self, id: ExternalId) -> Result<Item, Error> {
+        let path = self.locate(&id)?;
+        Ok(describe(id, &path))
+    }
+
+    /// The cursor is the index of the first item of the page.
+    fn children(&mut self, id: ExternalId, page: Page) -> Result<ItemPage, Error> {
+        let path = self.locate(&id)?;
+        let children = if path.is_dir() {
+            self.list(&path, Some(&id))?
+        } else {
+            Vec::new()
+        };
+        let start = match &page.cursor {
+            None => 0,
+            Some(cursor) => cursor
+                .parse::<usize>()
+                .ok()
+                .filter(|start| *start <= children.len())
+                .ok_or_else(|| {
+                    Error::Other(format!("'{cursor}' is not a cursor of this source"))
+                })?,
+        };
+        let end = children
+            .len()
+            .min(start.saturating_add(page.limit as usize));
+        Ok(ItemPage {
+            items: children[start..end].to_vec(),
+            next: (end < children.len()).then(|| end.to_string()),
+        })
+    }
+
+    fn forms(&mut self, id: ExternalId) -> Result<Vec<PlayableForm>, Error> {
+        let path = self.locate(&id)?;
+        if path.is_dir() {
+            return Ok(Vec::new());
+        }
+        match path.into_os_string().into_string() {
+            Ok(path) => Ok(vec![PlayableForm::LocalFile(LocalFile { path })]),
+            // The root itself is not Unicode, so the file cannot be named to an output.
+            Err(_) => Err(Error::InvalidConfiguration(
+                "the path of the media folder is not Unicode".into(),
+            )),
+        }
+    }
+}
+
+fn describe(id: String, path: &Path) -> Item {
+    let folder = path.is_dir();
+    // A file is named without its extension, a folder with all of its name ("Vol. 2").
+    let name = if folder {
+        path.file_name()
+    } else {
+        path.file_stem()
+    };
+    Item {
+        title: name
+            .and_then(|name| name.to_str())
+            .unwrap_or(&id)
+            .to_owned(),
+        external: id,
+        playable: !folder,
+        has_children: folder && has_entries(path),
+    }
+}
+
+/// Whether a folder has anything this source offers.
+fn has_entries(folder: &Path) -> bool {
+    let Ok(entries) = folder.read_dir() else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        let path = entry.path();
+        !hidden(entry.file_name().to_str()) && (path.is_dir() || is_audio(&path))
+    })
+}
+
+/// Whether every part of the path is the name of an entry exactly as its folder lists it.
+fn spelled_as_on_disk(root: &Path, relative: &Path) -> bool {
+    let mut folder = root.to_path_buf();
+    for part in relative.components() {
+        let name = part.as_os_str();
+        let listed = folder.read_dir().is_ok_and(|mut entries| {
+            entries.any(|entry| entry.is_ok_and(|entry| entry.file_name() == name))
+        });
+        if !listed {
+            return false;
+        }
+        folder.push(name);
+    }
+    true
+}
+
+fn is_audio(path: &Path) -> bool {
+    let extension = path.extension().and_then(|extension| extension.to_str());
+    path.is_file()
+        && extension.is_some_and(|extension| AUDIO.contains(&extension.to_lowercase().as_str()))
+}
+
+/// Files and folders that start with a dot are housekeeping of the system or of other programs.
+fn hidden(name: Option<&str>) -> bool {
+    name.is_none_or(|name| name.starts_with('.'))
+}
+
+fn failure(path: &Path, error: &io::Error) -> Error {
+    match error.kind() {
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => Error::NotFound,
+        _ => Error::Other(format!("{}: {error}", path.display())),
+    }
+}
+
+/// Compares names as a person would: ignoring case, and "2" before "10".
+fn natural(a: &str, b: &str) -> Ordering {
+    let (mut left, mut right) = (a.chars().peekable(), b.chars().peekable());
+    loop {
+        match (left.peek().copied(), right.peek().copied()) {
+            (None, None) => return a.cmp(b),
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(x), Some(y)) if x.is_ascii_digit() && y.is_ascii_digit() => {
+                let number = |digits: &mut std::iter::Peekable<std::str::Chars<'_>>| {
+                    let mut text = String::new();
+                    while let Some(digit) = digits.next_if(char::is_ascii_digit) {
+                        text.push(digit);
+                    }
+                    text.trim_start_matches('0').to_owned()
+                };
+                let (x, y) = (number(&mut left), number(&mut right));
+                let order = x.len().cmp(&y.len()).then_with(|| x.cmp(&y));
+                if order != Ordering::Equal {
+                    return order;
+                }
+            }
+            (Some(x), Some(y)) => {
+                let order = x.to_lowercase().cmp(y.to_lowercase());
+                if order != Ordering::Equal {
+                    return order;
+                }
+                left.next();
+                right.next();
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_sort_as_people_expect() {
+        let mut names = vec![
+            "Track 10", "track 2", "Track 1", "żaba", "Zebra", "2", "10", "01", "Track 02",
+        ];
+        names.sort_by(|a, b| natural(a, b));
+        assert_eq!(
+            names,
+            [
+                "01", "2", "10", "Track 1", "Track 02", "track 2", "Track 10", "Zebra", "żaba"
+            ]
+        );
+    }
+}
