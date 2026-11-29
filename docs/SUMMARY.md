@@ -1,0 +1,62 @@
+# Summary
+
+<!-- The table of contents of the documentation site. A document that is not listed here is not on the site;
+     a test in CI fails when a Markdown file under docs/ is missing from this list. -->
+
+[About these documents](README.md)
+
+# The project
+
+- [Vision](vision.md)
+- [Requirements](requirements.md)
+- [Scenarios](scenarios.md)
+- [Roadmap](roadmap.md)
+- [Risks](risks.md)
+- [Open questions and decisions](open-questions.md)
+
+# Design
+
+- [Domain model](domain-model.md)
+- [Architecture overview](architecture/README.md)
+  - [Reference flows](architecture/flows.md)
+  - [Threat model](architecture/threat-model.md)
+  - [Performance budgets](architecture/performance-budgets.md)
+  - [Test strategy](architecture/test-strategy.md)
+- [Plugin API](plugin-api.md)
+- [Configuration schema](config-schema.md)
+
+# Decisions
+
+- [Architecture decision records](adr/README.md)
+  - [0001. Record architecture decisions](adr/0001-record-architecture-decisions.md)
+  - [0002. Language and stack](adr/0002-language-and-stack.md)
+  - [0003. Core split for portability to ESP32](adr/0003-core-split-for-portability.md)
+  - [0004. Plugin model](adr/0004-plugin-model.md)
+  - [0005. Configuration source of truth](adr/0005-configuration-source-of-truth.md)
+  - [0006. Data store](adr/0006-data-store.md)
+  - [0007. Application API and WebUI protocol](adr/0007-application-api-and-webui-protocol.md)
+  - [0008. Platform variants](adr/0008-platform-variants.md)
+  - [0009. Rule engine](adr/0009-rule-engine.md)
+  - [0010. Behaviour cascade](adr/0010-behaviour-cascade.md)
+  - [0011. Screen and layout model](adr/0011-screen-and-layout-model.md)
+  - [0012. Series and progress model](adr/0012-series-and-progress-model.md)
+  - [0013. Profile and user model](adr/0013-profile-and-user-model.md)
+  - [0014. Playback session model](adr/0014-playback-session-model.md)
+  - [0015. Playback resolution and content policy](adr/0015-playback-resolution.md)
+  - [0016. Category tree source](adr/0016-category-tree-source.md)
+  - [0017. History and statistics storage](adr/0017-history-and-statistics-storage.md)
+  - [0018. Time sources and offline operation](adr/0018-time-sources-and-offline-operation.md)
+  - [0019. Repository structure](adr/0019-repository-structure.md)
+  - [0020. Identifiers](adr/0020-identifiers.md)
+  - [0021. Announcements and speech](adr/0021-announcements-and-speech.md)
+  - [0022. Tile rendering](adr/0022-tile-rendering.md)
+  - [0023. Authentication and authorisation](adr/0023-authentication-and-authorisation.md)
+  - [0024. Internationalisation](adr/0024-internationalisation.md)
+  - [0025. Platform support tiers](adr/0025-platform-support-tiers.md)
+  - [0026. Licence](adr/0026-licence.md)
+  - [0027. Rust form of the plugin contract](adr/0027-rust-form-of-the-plugin-contract.md)
+
+# About
+
+- [The task that produced the first documents](bootstrap-prompt.md)
+- [Licence of the documentation](LICENSE.md)

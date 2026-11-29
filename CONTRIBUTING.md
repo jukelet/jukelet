@@ -66,6 +66,16 @@ its API; it is the quickest way to see a change at work.
 for `xtensa-esp32s3-none-elf`, which needs Espressif's compiler (installed with
 [espup](https://github.com/esp-rs/espup)); running that check locally is optional.
 
+The documents in `docs/` are also a website, built with [mdBook](https://rust-lang.github.io/mdBook/) 0.5.4:
+
+```sh
+mdbook serve docs
+python3 tools/check-docs-site.py
+```
+
+`docs/SUMMARY.md` is its table of contents. A new document is added there; the check fails for a document that
+is not listed and for a link between pages that leads nowhere.
+
 ## Rules for code
 
 - The portable crates (`jukelet-domain`, `jukelet-core`, `jukelet-render`, `jukelet-api`, `jukelet-plugin-api`)
