@@ -5,7 +5,7 @@ use crate::image::{Image, Rgb};
 use crate::text::{Face, wrap};
 use core::fmt;
 use harfrust::ShapeError;
-use jukelet_domain::tile::{Icon, Tile};
+use jukelet_domain::tile::{Icon, Live, Tile};
 
 /// The properties of the surface a tile is rendered for (ADR 0022). Rotation and colour formats other than
 /// 24-bit RGB are added with the first surface that needs them.
@@ -20,6 +20,10 @@ pub struct Profile {
 pub struct Theme {
     pub background: Rgb,
     pub foreground: Rgb,
+    /// The colour of the frame around what is playing.
+    pub accent: Rgb,
+    /// The colour of the frame around a tile whose press was refused.
+    pub warning: Rgb,
 }
 
 impl Default for Theme {
@@ -27,6 +31,8 @@ impl Default for Theme {
         Self {
             background: Rgb(0x1b, 0x1f, 0x2a),
             foreground: Rgb(0xf2, 0xf2, 0xf2),
+            accent: Rgb(0x3d, 0xb8, 0xf5),
+            warning: Rgb(0xff, 0x6b, 0x57),
         }
     }
 }
@@ -63,6 +69,7 @@ const LABEL_LINES_UNDER_ICON: usize = 2;
 const LABEL_LINES_ALONE: usize = 3;
 const ICON_SIZE_WITH_LABEL: f32 = 0.42;
 const ICON_SIZE_ALONE: f32 = 0.6;
+const FRAME: f32 = 0.04;
 
 /// Renders a tile. The same arguments give the same image on every machine.
 pub fn render(
@@ -119,8 +126,31 @@ pub fn render(
         }
     }
 
+    // The live state is a frame around the tile, in the margin that text and icons leave free.
+    let frame = match tile.live {
+        Live::Idle => None,
+        Live::Starting => Some((theme.foreground, HALF)),
+        Live::Playing => Some((theme.accent, FULL)),
+        Live::Paused => Some((theme.accent, HALF)),
+        Live::Refused => Some((theme.warning, FULL)),
+    };
+    if let Some((colour, coverage)) = frame {
+        let thickness = (round(side * FRAME) as u16).max(2);
+        for y in 0..profile.size {
+            for x in 0..profile.size {
+                let from_edge = x.min(y).min(profile.size - 1 - x).min(profile.size - 1 - y);
+                if from_edge < thickness {
+                    image.blend(x, y, colour, coverage);
+                }
+            }
+        }
+    }
+
     Ok(image)
 }
+
+const FULL: u8 = 255;
+const HALF: u8 = 128;
 
 /// Rounds to the nearest whole pixel. `core` has no rounding for floats, and the values here are a few hundred
 /// at most, so a cast is exact.

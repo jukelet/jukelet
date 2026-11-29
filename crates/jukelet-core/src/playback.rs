@@ -11,6 +11,7 @@ use alloc::vec::Vec;
 use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::item::Item;
 use jukelet_domain::playback::{Accepts, Transformer, resolve};
+use jukelet_domain::tile::Live;
 
 #[derive(Debug, Clone)]
 pub(crate) struct Playback {
@@ -26,8 +27,16 @@ pub(crate) struct Playback {
 #[derive(Debug, Clone)]
 struct Attached {
     accepts: Accepts,
-    /// The request Jukelet last gave this output and its item, until the output reports that it stopped.
-    playing: Option<(PlayId, ItemId)>,
+    /// The request Jukelet last gave this output, until the output reports that it stopped.
+    playing: Option<Current>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Current {
+    play: PlayId,
+    item: ItemId,
+    /// The last transport the output reported for the request; nothing before its first report.
+    transport: Option<Transport>,
 }
 
 impl Playback {
@@ -89,7 +98,11 @@ impl Playback {
         };
         let play = PlayId(self.next_play);
         self.next_play += 1;
-        attached.playing = Some((play, item));
+        attached.playing = Some(Current {
+            play,
+            item,
+            transport: None,
+        });
         vec![
             Output::Event(Event::PlayRequested {
                 surface,
@@ -117,12 +130,14 @@ impl Playback {
         let Some(attached) = self.outputs.get_mut(&output) else {
             return Vec::new();
         };
-        let Some((current, item)) = attached.playing else {
+        let Some(current) = &mut attached.playing else {
             return Vec::new();
         };
-        if play != current {
+        if play != current.play {
             return Vec::new();
         }
+        let item = current.item;
+        current.transport = Some(state);
         if state == Transport::Stopped {
             attached.playing = None;
         }
@@ -131,5 +146,22 @@ impl Playback {
             item,
             state,
         })]
+    }
+
+    /// How a tile that shows `item` should look, given what the default output plays.
+    pub(crate) fn live(&self, item: ItemId) -> Live {
+        let current = self
+            .outputs
+            .get(&self.default_output)
+            .and_then(|attached| attached.playing);
+        match current {
+            Some(current) if current.item == item => match current.transport {
+                None | Some(Transport::Transitioning) => Live::Starting,
+                Some(Transport::Playing) => Live::Playing,
+                Some(Transport::Paused) => Live::Paused,
+                Some(Transport::Stopped) => Live::Idle,
+            },
+            _ => Live::Idle,
+        }
     }
 }

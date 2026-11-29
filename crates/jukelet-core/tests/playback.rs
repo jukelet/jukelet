@@ -8,6 +8,7 @@ use jukelet_domain::item::Item;
 use jukelet_domain::layout::Grid;
 use jukelet_domain::playback::{Accepts, Form, NotPlayable, Plan, Scheme, Transformer};
 use jukelet_domain::screen::{Placement, Screen};
+use jukelet_domain::tile::Live;
 
 const DECK: SurfaceId = SurfaceId(1);
 
@@ -113,62 +114,108 @@ fn report(play: u64, state: Transport) -> Input {
     }
 }
 
-fn changed(item: &Item, state: Transport) -> Vec<Output> {
-    vec![Output::Event(Event::PlaybackChanged {
+fn changed(item: &Item, state: Transport) -> Vec<Event> {
+    vec![Event::PlaybackChanged {
         output: living_room(),
         item: item.id,
         state,
-    })]
+    }]
 }
 
-fn refused(item: ItemId, reason: Refusal) -> Vec<Output> {
-    vec![Output::Event(Event::PlayRefused {
+fn refused(item: ItemId, reason: Refusal) -> Vec<Event> {
+    vec![Event::PlayRefused {
         surface: DECK,
         item,
         reason,
-    })]
+    }]
+}
+
+fn events(outputs: &[Output]) -> Vec<Event> {
+    outputs
+        .iter()
+        .filter_map(|output| match output {
+            Output::Event(event) => Some(event.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The live states of the four tiles, if these outputs send tiles to the deck.
+fn lives(outputs: &[Output]) -> Option<[Live; 4]> {
+    outputs.iter().find_map(|output| match output {
+        Output::Effect(Effect::ShowTiles {
+            surface: DECK,
+            tiles,
+        }) => Some([tiles[0].live, tiles[1].live, tiles[2].live, tiles[3].live]),
+        _ => None,
+    })
+}
+
+const IDLE: [Live; 4] = [Live::Idle; 4];
+
+fn only(key: usize, live: Live) -> Option<[Live; 4]> {
+    let mut lives = IDLE;
+    lives[key] = live;
+    Some(lives)
 }
 
 #[test]
-fn a_press_on_a_tile_plays_its_item_on_the_default_output() {
+fn a_press_on_a_tile_plays_its_item_and_the_tile_follows_the_output() {
     let mut core = with_deck_and_speaker();
 
-    // The speaker fetches plain HTTP, so the stream is handed over as it is.
-    let form = radio().forms[0].clone();
+    // The press is answered with the event, the feedback on the tile, and the request to the output, in this
+    // order. The speaker fetches plain HTTP, so the stream is handed over as it is.
+    let outputs = core.step(press(1));
     assert_eq!(
-        core.step(press(1)),
-        [
-            Output::Event(Event::PlayRequested {
-                surface: DECK,
-                output: living_room(),
-                item: radio().id
-            }),
-            Output::Effect(Effect::Play {
-                output: living_room(),
-                play: PlayId(1),
-                item: radio().id,
-                plan: Plan { form, via: None },
-            }),
-        ]
+        events(&outputs),
+        [Event::PlayRequested {
+            surface: DECK,
+            output: living_room(),
+            item: radio().id
+        }]
     );
+    assert!(matches!(
+        outputs[1],
+        Output::Effect(Effect::ShowTiles { .. })
+    ));
+    assert_eq!(lives(&outputs), only(1, Live::Starting));
+    assert_eq!(
+        outputs[2],
+        Output::Effect(Effect::Play {
+            output: living_room(),
+            play: PlayId(1),
+            item: radio().id,
+            plan: Plan {
+                form: radio().forms[0].clone(),
+                via: None
+            },
+        })
+    );
+    assert_eq!(outputs.len(), 3);
 
     // The output reports as the stream starts, and later that it ended.
+    let transitioning = core.step(report(1, Transport::Transitioning));
     assert_eq!(
-        core.step(report(1, Transport::Transitioning)),
+        events(&transitioning),
         changed(&radio(), Transport::Transitioning)
     );
     assert_eq!(
-        core.step(report(1, Transport::Playing)),
-        changed(&radio(), Transport::Playing)
+        lives(&transitioning),
+        None,
+        "the tile already shows that it is starting"
     );
-    assert_eq!(
-        core.step(report(1, Transport::Paused)),
-        changed(&radio(), Transport::Paused)
-    );
-    assert_eq!(
-        core.step(report(1, Transport::Stopped)),
-        changed(&radio(), Transport::Stopped)
-    );
+
+    let playing = core.step(report(1, Transport::Playing));
+    assert_eq!(events(&playing), changed(&radio(), Transport::Playing));
+    assert_eq!(lives(&playing), only(1, Live::Playing));
+
+    let paused = core.step(report(1, Transport::Paused));
+    assert_eq!(lives(&paused), only(1, Live::Paused));
+
+    let stopped = core.step(report(1, Transport::Stopped));
+    assert_eq!(events(&stopped), changed(&radio(), Transport::Stopped));
+    assert_eq!(lives(&stopped), Some(IDLE));
+
     assert_eq!(
         core.step(report(1, Transport::Playing)),
         [],
@@ -188,21 +235,51 @@ fn a_local_file_goes_to_a_network_speaker_through_the_file_server() {
 }
 
 #[test]
-fn what_cannot_be_played_is_refused_with_the_reason() {
+fn what_cannot_be_played_is_refused_with_the_reason_and_marked_on_the_tile() {
     let mut core = with_deck_and_speaker();
     let not_playable = NotPlayable::ServiceNotSupported {
         service: "spotify".parse().unwrap(),
     };
+    let album_refused = core.step(press(2));
     assert_eq!(
-        core.step(press(2)),
+        events(&album_refused),
         refused(album().id, Refusal::NotPlayable(not_playable))
     );
+    assert_eq!(lives(&album_refused), only(2, Live::Refused));
+
+    // The mark moves with the next refusal.
+    let missing_refused = core.step(press(3));
     assert_eq!(
-        core.step(press(3)),
+        events(&missing_refused),
         refused(missing(), Refusal::UnknownItem)
     );
-    // A refusal changes nothing: the output is still free.
+    assert_eq!(lives(&missing_refused), only(3, Live::Refused));
+
+    // A refusal changes nothing else: the output is still free.
     assert_eq!(core.step(report(1, Transport::Playing)), []);
+
+    // The next press on the surface clears the mark, also a press that does nothing.
+    let cleared = core.step(press(5));
+    assert_eq!(events(&cleared), []);
+    assert_eq!(lives(&cleared), Some(IDLE));
+}
+
+#[test]
+fn a_refusal_does_not_hide_what_is_playing() {
+    let mut core = with_deck_and_speaker();
+    core.step(press(1));
+    core.step(report(1, Transport::Playing));
+
+    let outputs = core.step(press(2));
+    assert_eq!(
+        lives(&outputs),
+        Some([Live::Idle, Live::Playing, Live::Refused, Live::Idle])
+    );
+    assert!(
+        !outputs
+            .iter()
+            .any(|output| matches!(output, Output::Effect(Effect::Play { .. })))
+    );
 }
 
 #[test]
@@ -216,7 +293,7 @@ fn nothing_plays_without_the_output() {
         output: living_room(),
     };
     assert_eq!(
-        core.step(press(1)),
+        events(&core.step(press(1))),
         refused(radio().id, unavailable.clone())
     );
 
@@ -229,7 +306,10 @@ fn nothing_plays_without_the_output() {
         }),
         [Output::Event(Event::OutputAttached { output: kitchen })]
     );
-    assert_eq!(core.step(press(1)), refused(radio().id, unavailable));
+    assert_eq!(
+        events(&core.step(press(1))),
+        refused(radio().id, unavailable)
+    );
 }
 
 #[test]
@@ -246,17 +326,17 @@ fn a_new_press_replaces_what_plays_and_old_reports_are_ignored() {
             ..
         }))
     ));
+    assert_eq!(
+        lives(&outputs),
+        only(0, Live::Starting),
+        "the radio tile is no longer marked"
+    );
 
     // The speaker ends the radio stream before it starts the file. That is not the end of the file.
     assert_eq!(core.step(report(1, Transport::Stopped)), []);
-    assert_eq!(
-        core.step(report(2, Transport::Transitioning)),
-        changed(&bookworm(), Transport::Transitioning)
-    );
-    assert_eq!(
-        core.step(report(2, Transport::Playing)),
-        changed(&bookworm(), Transport::Playing)
-    );
+    let playing = core.step(report(2, Transport::Playing));
+    assert_eq!(events(&playing), changed(&bookworm(), Transport::Playing));
+    assert_eq!(lives(&playing), only(0, Live::Playing));
 }
 
 #[test]
@@ -276,19 +356,21 @@ fn reports_about_nothing_jukelet_started_are_not_recorded() {
 }
 
 #[test]
-fn an_output_that_comes_back_starts_with_nothing_playing() {
+fn an_output_that_goes_away_takes_its_mark_with_it() {
     let mut core = with_deck_and_speaker();
     core.step(press(1));
     core.step(report(1, Transport::Playing));
 
+    let detached = core.step(Input::OutputDetached {
+        output: living_room(),
+    });
     assert_eq!(
-        core.step(Input::OutputDetached {
+        events(&detached),
+        [Event::OutputDetached {
             output: living_room()
-        }),
-        [Output::Event(Event::OutputDetached {
-            output: living_room()
-        })]
+        }]
     );
+    assert_eq!(lives(&detached), Some(IDLE));
     assert_eq!(
         core.step(Input::OutputDetached {
             output: living_room()
@@ -297,12 +379,12 @@ fn an_output_that_comes_back_starts_with_nothing_playing() {
     );
     assert_eq!(core.step(report(1, Transport::Paused)), []);
 
+    // Back again, it starts with nothing playing, and requests keep their numbers across the gap.
     core.step(Input::OutputAttached {
         output: living_room(),
         accepts: speaker(),
     });
     assert_eq!(core.step(report(1, Transport::Playing)), []);
-    // Requests keep their numbers across the gap.
     let outputs = core.step(press(1));
     assert!(matches!(
         outputs.last(),
@@ -311,4 +393,37 @@ fn an_output_that_comes_back_starts_with_nothing_playing() {
             ..
         }))
     ));
+}
+
+#[test]
+fn every_surface_shows_what_is_playing() {
+    let mut core = with_deck_and_speaker();
+    const REMOTE: SurfaceId = SurfaceId(2);
+    core.step(Input::SurfaceAttached {
+        surface: REMOTE,
+        grid: Grid::new(1, 4).unwrap(),
+    });
+    core.step(press(1));
+    let playing = core.step(report(1, Transport::Playing));
+    let shown_on: Vec<SurfaceId> = playing
+        .iter()
+        .filter_map(|output| match output {
+            Output::Effect(Effect::ShowTiles { surface, tiles }) => {
+                assert_eq!(tiles[1].live, Live::Playing);
+                Some(*surface)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(shown_on, [DECK, REMOTE]);
+
+    // A surface that attaches later sees it too.
+    let late = core.step(Input::SurfaceAttached {
+        surface: SurfaceId(3),
+        grid: Grid::new(2, 3).unwrap(),
+    });
+    let Some(Output::Effect(Effect::ShowTiles { tiles, .. })) = late.last() else {
+        panic!("the new surface is shown tiles")
+    };
+    assert_eq!(tiles[1].live, Live::Playing);
 }

@@ -93,7 +93,8 @@ fn an_attached_surface_shows_the_home_screen() {
         tiles[0],
         Tile {
             icon: Some(Icon::Emoji("📖".into())),
-            label: "Bajka 1".into()
+            label: "Bajka 1".into(),
+            ..Tile::default()
         }
     );
 }

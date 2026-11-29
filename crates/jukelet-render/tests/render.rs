@@ -17,6 +17,7 @@ fn tile(icon: Option<&str>, label: &str) -> Tile {
     Tile {
         icon: icon.map(|emoji| Icon::Emoji(emoji.into())),
         label: label.into(),
+        ..Tile::default()
     }
 }
 
