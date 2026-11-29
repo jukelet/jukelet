@@ -148,6 +148,11 @@ impl Playback {
         })]
     }
 
+    /// The title of an item the node knows.
+    pub(crate) fn title(&self, item: ItemId) -> Option<&str> {
+        self.items.get(&item).map(|item| item.title.as_str())
+    }
+
     /// How a tile that shows `item` should look, given what the default output plays.
     pub(crate) fn live(&self, item: ItemId) -> Live {
         let current = self

@@ -19,6 +19,17 @@ impl FontSet {
             emoji: Font::new(emoji, 0).ok_or(FontError::Emoji)?,
         })
     }
+
+    /// Noto Sans and the monochrome Noto Emoji from this crate's `fonts` folder; see its README for their
+    /// versions and licence.
+    #[cfg(feature = "bundled-fonts")]
+    pub fn bundled() -> Self {
+        Self::new(
+            include_bytes!("../fonts/NotoSans-Regular.ttf"),
+            include_bytes!("../fonts/NotoEmoji[wght].ttf"),
+        )
+        .expect("the bundled fonts are readable; the reference-image tests draw with them")
+    }
 }
 
 /// The data given as a font is not a font the renderer can read.

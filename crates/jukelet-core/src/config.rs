@@ -49,9 +49,13 @@ pub struct PluginInstance {
     pub settings: serde_json::Map<String, serde_json::Value>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct StationDocument {
+    /// The control surfaces of the station: an instance of a surface plugin each, with every device it reports.
+    /// Choosing among a plugin's devices (`match` in the schema draft) is not supported yet.
+    #[serde(default)]
+    pub surfaces: Vec<PluginInstance>,
     /// `<output instance>/<device>`.
     pub output: String,
     pub default_profile: ConfigKey,
@@ -125,9 +129,10 @@ pub struct Config {
 }
 
 /// The one station of the node. Several stations come with profiles (ADR 0013).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Station {
     pub key: ConfigKey,
+    pub surfaces: Vec<PluginInstance>,
     /// The output instance and the device of it that the station plays on.
     pub output: ConfigKey,
     pub device: String,
@@ -275,6 +280,7 @@ pub fn validate(document: &Document) -> Result<Config, Vec<Problem>> {
                 .zip(profile)
                 .map(|((instance, device), profile)| Station {
                     key: key.clone(),
+                    surfaces: station.surfaces.clone(),
                     output: instance,
                     device: device.to_string(),
                     profile: station.default_profile.clone(),
