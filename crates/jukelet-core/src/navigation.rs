@@ -8,6 +8,7 @@ use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+use jukelet_domain::id::ItemId;
 use jukelet_domain::layout::{Cell, Direction, Grid, Page, Turn};
 use jukelet_domain::screen::Screen;
 use jukelet_domain::tile::{Icon, Tile};
@@ -16,6 +17,14 @@ use jukelet_domain::tile::{Icon, Tile};
 pub(crate) struct Navigation {
     home: Screen,
     surfaces: BTreeMap<SurfaceId, Shown>,
+}
+
+/// What a press on a surface turned out to be.
+pub(crate) enum Pressed {
+    /// Navigation dealt with it; these are the outputs.
+    Handled(Vec<Output>),
+    /// The key shows this item.
+    Item(ItemId),
 }
 
 /// What an attached surface shows.
@@ -49,25 +58,32 @@ impl Navigation {
         }
     }
 
-    /// A press on a paging key that leads somewhere turns the page. A press on a placement does nothing yet,
-    /// and a press on an empty key, on a key the grid does not have or on an unknown surface never does.
-    pub(crate) fn press(&mut self, surface: SurfaceId, key: usize) -> Vec<Output> {
+    /// What a press means. A paging key that leads somewhere turns the page; a placement with an item asks for
+    /// that item. A press on an empty key, on a key the grid does not have, on a placement without an item or
+    /// on an unknown surface does nothing.
+    pub(crate) fn press(&mut self, surface: SurfaceId, key: usize) -> Pressed {
         let Some(shown) = self.surfaces.get_mut(&surface) else {
-            return Vec::new();
+            return Pressed::Handled(Vec::new());
         };
         let current = self.home.page(shown.grid, shown.page);
-        let Some(Cell::Turn(Turn { to: Some(to), .. })) = current.cells.get(key) else {
-            return Vec::new();
-        };
-        let page = self.home.page(shown.grid, *to);
-        shown.page = page.number;
-        vec![
-            Output::Event(Event::PageTurned {
-                surface,
-                page: page.number,
-            }),
-            self.show(surface, &page),
-        ]
+        match current.cells.get(key) {
+            Some(Cell::Turn(Turn { to: Some(to), .. })) => {
+                let page = self.home.page(shown.grid, *to);
+                shown.page = page.number;
+                Pressed::Handled(vec![
+                    Output::Event(Event::PageTurned {
+                        surface,
+                        page: page.number,
+                    }),
+                    self.show(surface, &page),
+                ])
+            }
+            Some(Cell::Entry(index)) => match self.home.placements()[*index].item {
+                Some(item) => Pressed::Item(item),
+                None => Pressed::Handled(Vec::new()),
+            },
+            _ => Pressed::Handled(Vec::new()),
+        }
     }
 
     fn show(&self, surface: SurfaceId, page: &Page) -> Output {

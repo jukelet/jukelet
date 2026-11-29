@@ -11,6 +11,7 @@
 extern crate alloc;
 
 pub mod id;
+pub mod item;
 pub mod layout;
 pub mod playback;
 pub mod screen;
