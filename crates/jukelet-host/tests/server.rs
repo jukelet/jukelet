@@ -225,11 +225,11 @@ fn mistakes_are_answered_with_a_typed_error() {
     );
     expect(
         get(at, "/api/v2/queries/surface.screen?surface=deck"),
-        400,
+        404,
         "validation",
         "no-such-path",
     );
-    expect(get(at, "/"), 400, "validation", "no-such-path");
+    expect(get(at, "/nothing-here"), 404, "validation", "no-such-path");
 
     // A query does not change anything and a command is not a link: the methods are not interchangeable.
     assert_eq!(get(at, "/api/v1/commands/surface.press").status, 405);
@@ -477,4 +477,126 @@ fn the_server_listens_on_this_machine_only_and_stops_when_asked() {
         TcpStream::connect(at).is_err(),
         "nothing listens after the stop"
     );
+}
+
+/// A folder as the WebUI's build writes it, with a file that must stay private next to it.
+fn pages(test: &str) -> std::path::PathBuf {
+    let folder = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("pages")
+        .join(test);
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(folder.join("dist/assets")).unwrap();
+    std::fs::write(
+        folder.join("dist/index.html"),
+        "<!doctype html><title>Jukelet</title>",
+    )
+    .unwrap();
+    std::fs::write(
+        folder.join("dist/assets/index-B9HDbf03.js"),
+        "console.log('jukelet')",
+    )
+    .unwrap();
+    std::fs::write(folder.join("dist/assets/index-BNUw.css"), "body{}").unwrap();
+    std::fs::write(folder.join("dist/.env"), "SECRET=1").unwrap();
+    std::fs::write(folder.join("private.txt"), "not a page").unwrap();
+    folder.join("dist")
+}
+
+#[test]
+fn the_node_serves_the_pages_of_the_webui() {
+    let folder = pages("served");
+    let server = Server::start_with_pages("127.0.0.1:0".parse().unwrap(), Some(folder), |_| {
+        let config =
+            jukelet_host::config::parse(HOUSEHOLD, "home.yaml").expect("the household is valid");
+        let node = Node::start(&config, &Simulators::default(), None)?;
+        Ok((node, Box::new(|| {}) as Box<dyn FnMut()>))
+    })
+    .expect("the server starts");
+    let at = server.address();
+
+    // The page is asked for again every time; what the build named after its content is kept for ever.
+    for path in ["/", "/index.html"] {
+        let page = get(at, path);
+        assert_eq!(page.status, 200, "{path}");
+        assert!(
+            page.head.contains("content-type: text/html; charset=utf-8"),
+            "{}",
+            page.head
+        );
+        assert!(
+            page.head.contains("cache-control: no-cache"),
+            "{}",
+            page.head
+        );
+        assert_eq!(page.body, b"<!doctype html><title>Jukelet</title>");
+    }
+    let script = get(at, "/assets/index-B9HDbf03.js");
+    assert_eq!(
+        (script.status, script.body.as_slice()),
+        (200, &b"console.log('jukelet')"[..])
+    );
+    assert!(
+        script.head.contains("content-type: text/javascript"),
+        "{}",
+        script.head
+    );
+    assert!(
+        script
+            .head
+            .contains("cache-control: public, max-age=31536000, immutable"),
+        "{}",
+        script.head
+    );
+    assert!(
+        get(at, "/assets/index-BNUw.css")
+            .head
+            .contains("content-type: text/css")
+    );
+
+    // Nothing outside the folder, nothing hidden, nothing that is not there.
+    for path in [
+        "/.env",
+        "/../private.txt",
+        "/assets/../../private.txt",
+        "/%2e%2e/private.txt",
+        "/assets/",
+        "/assets",
+        "/missing.js",
+        "//index.html",
+    ] {
+        let reply = get(at, path);
+        assert_eq!(
+            (reply.status, reply.json()["reason"].as_str()),
+            (404, Some("no-such-path")),
+            "{path}"
+        );
+    }
+
+    // The pages are behind the same guard as the API, and the API is still there.
+    assert_eq!(
+        request(at, "GET", "/", &["Host: evil.example"], "").status,
+        403
+    );
+    assert_eq!(
+        get(at, "/api/v1/queries/surface.screen?surface=deck").status,
+        200
+    );
+}
+
+#[test]
+fn a_node_without_its_pages_says_how_to_build_them() {
+    let server = serve();
+    let page = get(server.address(), "/");
+    assert_eq!(page.status, 200);
+    assert!(
+        page.head.contains("content-type: text/html"),
+        "{}",
+        page.head
+    );
+    let text = String::from_utf8(page.body).unwrap();
+    assert!(
+        text.contains("npm ci &amp;&amp; npm run build") && text.contains("/api/v1"),
+        "{text}"
+    );
+    assert_eq!(get(server.address(), "/assets/index.js").status, 404);
 }
