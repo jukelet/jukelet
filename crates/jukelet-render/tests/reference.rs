@@ -14,7 +14,7 @@
 //! JUKELET_UPDATE_REFERENCES=1 cargo test -p jukelet-render --test reference
 //! ```
 
-use jukelet_domain::tile::{Icon, Tile};
+use jukelet_domain::tile::{Icon, Live, Tile};
 use jukelet_render::{FontSet, Image, Profile, Theme, render};
 use std::collections::BTreeSet;
 use std::fs;
@@ -28,6 +28,11 @@ fn cases() -> Vec<(&'static str, Tile)> {
     let tile = |icon: Option<&str>, label: &str| Tile {
         icon: icon.map(|emoji| Icon::Emoji(emoji.into())),
         label: label.into(),
+        ..Tile::default()
+    };
+    let live = |live| Tile {
+        live,
+        ..tile(Some("🚒"), "Strażak Sam")
     };
     vec![
         ("empty", tile(None, "")),
@@ -57,7 +62,11 @@ fn cases() -> Vec<(&'static str, Tile)> {
                 Some("📖"),
                 "Baśnie braci Grimm i inne opowieści na dobranoc",
             ),
-        ),
+        ), // Live states: a frame around the tile.
+        ("live-starting", live(Live::Starting)),
+        ("live-playing", live(Live::Playing)),
+        ("live-paused", live(Live::Paused)),
+        ("live-refused", live(Live::Refused)),
     ]
 }
 

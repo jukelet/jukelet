@@ -147,7 +147,8 @@ pub enum Refusal {
 /// A side effect for the host to execute.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Effect {
-    /// Render these tiles and send them to the surface: one per key, along the rows from the top left.
+    /// Render these tiles and send them to the surface: one per key, along the rows from the top left. Sent
+    /// when a surface attaches and whenever what it shows changes.
     ShowTiles {
         surface: SurfaceId,
         tiles: Vec<Tile>,
@@ -177,14 +178,21 @@ impl Core {
         }
     }
 
-    /// Takes one input and returns what follows from it, in order.
+    /// Takes one input and returns what follows from it: first the events, then the tiles that changed, then
+    /// the other effects. Tiles come before the rest because they are the feedback for a press.
     pub fn step(&mut self, input: Input) -> Vec<Output> {
-        match input {
+        let outputs = match input {
             Input::SurfaceAttached { surface, grid } => self.navigation.attach(surface, grid),
             Input::SurfaceDetached { surface } => self.navigation.detach(surface),
             Input::KeyPressed { surface, key } => match self.navigation.press(surface, key) {
                 Pressed::Handled(outputs) => outputs,
-                Pressed::Item(item) => self.playback.play(surface, item),
+                Pressed::Item(item) => {
+                    let outputs = self.playback.play(surface, item);
+                    if matches!(outputs[..], [Output::Event(Event::PlayRefused { .. })]) {
+                        self.navigation.refuse(surface, key);
+                    }
+                    outputs
+                }
             },
             Input::OutputAttached { output, accepts } => self.playback.attach(output, accepts),
             Input::OutputDetached { output } => self.playback.detach(&output),
@@ -193,6 +201,11 @@ impl Core {
                 play,
                 state,
             } => self.playback.transport_changed(output, play, state),
-        }
+        };
+        let (events, effects): (Vec<Output>, Vec<Output>) = outputs
+            .into_iter()
+            .partition(|output| matches!(output, Output::Event(_)));
+        let tiles = self.navigation.refresh(&self.playback);
+        events.into_iter().chain(tiles).chain(effects).collect()
     }
 }
