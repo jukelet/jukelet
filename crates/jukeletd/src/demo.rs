@@ -90,9 +90,7 @@ pub fn run(port: u16, folder: Option<PathBuf>) -> Result<(), Vec<String>> {
     let address = server.address();
     let media = folder.join("media");
     let page = match pages {
-        Some(_) => {
-            "Open it in a browser; the page is only the skeleton of the WebUI so far.".to_owned()
-        }
+        Some(_) => "Open it in a browser on this machine and press a tile.".to_owned(),
         None => format!(
             "Its page is not built. Run `npm ci && npm run build` in {} and start the demo again.",
             webui().display()

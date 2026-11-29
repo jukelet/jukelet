@@ -16,8 +16,9 @@ tunes, started with one command after cloning. It needs no account, no device an
 cargo demo
 ```
 
-It prints its address and a few requests to try. Its page is the skeleton of the WebUI so far and is built
-separately, with `npm ci && npm run build` in `webui/`.
+It prints its address. Open it in a browser on the same machine: the page shows the virtual control surface,
+and a press on a tile plays its tune. The page is built separately, once, with `npm ci && npm run build` in
+`webui/`.
 
 ## Where to read
 
