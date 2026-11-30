@@ -67,7 +67,7 @@ device; such runs need the owner's permission (`CLAUDE.md`).
 
 | No. | Pull request | Hardware | Done |
 |---|---|---|---|
-| D-1 | The protocol crate for the 15-key and 32-key models, tested on recorded reports (D2) | to verify | |
+| D-1 | The protocol crate for the 15-key and 32-key models, tested on recorded reports (D2) | to verify | yes: `crates/jukelet-streamdeck`, tried on an XL (2022) |
 | D-2 | The protocol of the Mini, which is a different, older one | to verify | |
 | D-3 | The surface plugin on hidapi: keys and images | yes | |
 | D-4 | Hot-plug and reconnection (F-CS-4); S-26 on the simulator and on the device | yes | |
@@ -99,8 +99,9 @@ The repository is to become public, and a self-hosted runner executes what a wor
 
 ## 4. What is known about the Stream Deck protocol
 
-Read from Elgato's HID documentation (<https://docs.elgato.com/streamdeck/hid/>) on 2026-11-30. Nothing here has
-been tried on a device yet; the rows D-1 to D-3 do that and correct this section.
+Read from Elgato's HID documentation (<https://docs.elgato.com/streamdeck/hid/>) on 2026-11-30. What follows on
+the 32-key family was tried the same day on a Stream Deck XL (2022, product 0x008F, firmware 2.01.002) attached
+to a Mac; nothing was tried on a 15-key device or on a Mini.
 
 - Vendor 0x0FD9. The 15-key family: products 0x006D, 0x0080, 0x00A5 and the module 0x00B9; keys of 72 × 72
   pixels. The 32-key family: 0x006C, 0x008F and the module 0x00BA; keys of 96 × 96 pixels. Both take JPEG rotated
@@ -111,7 +112,14 @@ been tried on a device yet; the rows D-1 to D-3 do that and correct this section
   one byte per key from byte 4. Feature reports have 32 bytes: brightness 0x03 0x08 and a value from 0 to 100, the
   logo 0x03 0x02, a key filled with a colour 0x03 0x06, the serial number in report 0x06 from byte 2.
 - The documentation does not say whether keys count from 0, in which order they are numbered, or whether an image
-  is also mirrored. It recommends reading every 50 ms and names no keep-alive.
+  is also mirrored. On the XL keys count from 0 along the rows from the top left, in images and in input reports
+  alike, and an image turned by 180° without mirroring reads correctly. The documentation recommends reading
+  every 50 ms and names no keep-alive.
+- On the XL an input report is 512 bytes long whatever it says, and the serial number in report 0x06 has 14
+  characters. JPEG with full colour resolution (4:4:4) is accepted. A screen of 32 rendered tiles took 96 reports
+  and 64 to 76 ms to render, encode and send from a release build on an Apple-silicon Mac (three runs).
+- A program of the vendor that runs on the same machine holds the device and repaints it; it must be closed
+  while Jukelet uses the deck.
 - The Mini (0x0063, 0x0090 and others) uses an older protocol: BMP of 80 × 80 pixels rotated by 90°, a header of
   16 bytes without a length, an input report of 65 bytes, and feature reports of its own. Its documentation
   leaves more open than that of the other two.
