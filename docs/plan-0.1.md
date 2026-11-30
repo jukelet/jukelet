@@ -250,9 +250,15 @@ Built in A2 on 2026-11-30; `config-schema.md`, section 10, says what a document 
   its own settings; no plugin has such settings yet.
 - The effective document is not kept after `Layers::config`: `config show --effective` and `config diff` (A5)
   need it, with the layer of each value, which `Merged::origin` already answers.
-- A folder below the configuration folder that cannot be read is passed over (the owner's choice, 2026-11-30,
-  after the review of A2 asked): `Layers::passed_over` names such folders, `jukeletd run` says them once at its
-  start and `jukelet config check` and `show` on standard error. The watcher does not say them again.
+- A folder below the configuration folder that the program is not allowed to read is passed over (the owner's
+  choice, 2026-11-30, after the review of A2 asked). Only a refused permission is passed over; a folder that
+  fails otherwise, as on a disk or a mount in trouble, is still an error. The layers carry the folders that were
+  passed over (`Layers::passed_over`): `jukeletd run` says them at its start, and `jukelet config check`, `show`
+  and `diff` on standard error. If no document is left, that is the error, and it names those folders.
+- A running node does not lose documents that way: when a folder that could be read at the node's last
+  configuration no longer can, the watcher hands on a problem and no configuration, also after edits to other
+  documents, until the folder can be read again or the node is restarted. `jukeletd run` was not tried with such
+  a folder; the watcher's part is tested with scripted looks and the commands with the built `jukelet`.
 - A6 (2026-11-30): the API changes the configuration. `config.change` takes edits, each a path as a list of keys
   with a value to set or the word to drop it; `config.overrides` lists what the managed layer overrides, with
   where the overridden value is defined. `jukelet_host::config::managed::Managed` makes the change: it edits the
