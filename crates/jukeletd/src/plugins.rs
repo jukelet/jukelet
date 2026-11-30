@@ -1,9 +1,12 @@
 //! The plugins this program is built with (ADR 0004): linked into the binary, and handed to the node by the
 //! name a configuration calls them.
 
+use jukelet_api::config::{Change, Overridden};
+use jukelet_api::error::Error as Refused;
 use jukelet_domain::id::Slug;
+use jukelet_host::config::managed::Managed;
 use jukelet_host::config::watch::Watcher;
-use jukelet_host::node::{Node, Plugins, Settings};
+use jukelet_host::node::{Configuration, Node, Plugins, Settings};
 use jukelet_host::server::Tick;
 use jukelet_plugin_api::host_events::HostEvents;
 use jukelet_plugin_api::output::{AcceptedForms, Device as OutputDevice, Output, PlayRequest};
@@ -43,7 +46,7 @@ impl Linked {
     ///
     /// The plugins go with it: a changed configuration may need new instances of them, and they are created
     /// on the node's thread, where this runs.
-    pub fn ticker(self, watcher: Option<Watcher>) -> Tick {
+    pub fn ticker(self: Rc<Self>, watcher: Option<Rc<Watcher>>) -> Tick {
         Box::new(move |node: &mut Node| {
             for output in alive(&self.simulated) {
                 output.borrow_mut().tick();
@@ -55,7 +58,7 @@ impl Linked {
                     crate::say(&line);
                 }
             }
-            while let Some(outcome) = watcher.as_ref().and_then(Watcher::next) {
+            while let Some(outcome) = watcher.as_ref().and_then(|watcher| watcher.next()) {
                 for line in changed(node, &self, outcome) {
                     crate::say(&line);
                 }
@@ -64,6 +67,27 @@ impl Linked {
                 crate::say(&line);
             }
         })
+    }
+}
+
+/// What changes the node's configuration through the API (ADR 0005): the managed layer on disk, the plugins a
+/// changed configuration may need, and the watcher of the files, which is told what the program wrote itself.
+pub struct Changes {
+    pub managed: Managed,
+    pub plugins: Rc<Linked>,
+    pub watcher: Rc<Watcher>,
+}
+
+impl Configuration for Changes {
+    fn change(&mut self, node: &mut Node, change: &Change) -> Result<(), Refused> {
+        let layers = self.managed.change(node, &*self.plugins, &change.edits)?;
+        self.watcher.expect(layers);
+        crate::say("the configuration was changed through the API and applied");
+        Ok(())
+    }
+
+    fn overrides(&mut self) -> Result<Overridden, Refused> {
+        self.managed.overrides()
     }
 }
 
