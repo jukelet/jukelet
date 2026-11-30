@@ -28,8 +28,9 @@ struct Shown {
     /// The key whose last press was refused. The mark stays until the next press on the surface; it will fade
     /// by itself once the core has timers.
     refused: Option<usize>,
-    /// The tiles the surface was last sent, so that it is sent tiles only when they change.
-    sent: Option<Vec<Tile>>,
+    /// What the surface was last sent, so that it is sent tiles only when something changes: the page, the
+    /// number of pages, and the tiles. The number of pages can change while the tiles stay.
+    sent: Option<(usize, usize, Vec<Tile>)>,
 }
 
 /// What a press on a surface turned out to be.
@@ -48,14 +49,21 @@ impl Navigation {
         }
     }
 
-    /// The home screen changed. A surface stays on the page it shows, or on the last one the screen now has.
-    /// What a key meant when a press on it was refused may be something else now, so the mark goes.
-    pub(crate) fn set_home(&mut self, home: Screen) {
+    /// The home screen changed. A surface stays on the page it shows, or goes to the last one the screen now
+    /// has, which is an event as a turned page is. What a key meant when a press on it was refused may be
+    /// something else now, so the mark goes.
+    pub(crate) fn set_home(&mut self, home: Screen) -> Vec<Output> {
         self.home = home;
-        for shown in self.surfaces.values_mut() {
-            shown.page = self.home.page(shown.grid, shown.page).number;
+        let mut events = Vec::new();
+        for (&surface, shown) in &mut self.surfaces {
+            let page = self.home.page(shown.grid, shown.page).number;
+            if page != shown.page {
+                shown.page = page;
+                events.push(Output::Event(Event::PageTurned { surface, page }));
+            }
             shown.refused = None;
         }
+        events
     }
 
     /// A surface that attaches, also one that attaches again with another grid, starts on the first page.
@@ -123,8 +131,10 @@ impl Navigation {
                 .enumerate()
                 .map(|(key, cell)| compose(&self.home, cell, shown.refused == Some(key), playback))
                 .collect();
-            if shown.sent.as_ref() != Some(&tiles) {
-                shown.sent = Some(tiles.clone());
+            let now = (page.number, page.count, tiles);
+            if shown.sent.as_ref() != Some(&now) {
+                let tiles = now.2.clone();
+                shown.sent = Some(now);
                 effects.push(Output::Effect(Effect::ShowTiles {
                     surface,
                     page: page.number,
