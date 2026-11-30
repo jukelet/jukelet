@@ -5,6 +5,8 @@
 //! reason (S-25), and nothing of it is applied.
 
 use jukelet_core::config::{Config, Document, validate};
+use serde_saphyr::granit_parser::{Event, Parser};
+use std::collections::BTreeMap;
 use std::fmt;
 use std::path::Path;
 
@@ -73,14 +75,120 @@ pub fn parse(text: &str, file: &str) -> Result<Config, Vec<Diagnostic>> {
         }]
     })?;
     validate(&document).map_err(|problems| {
+        let places = places(text);
         problems
             .into_iter()
             .map(|problem| Diagnostic {
                 file: file.into(),
-                position: None,
+                position: place(&places, &problem.path),
                 path: Some(problem.path),
                 message: problem.message,
             })
             .collect()
     })
+}
+
+/// Where the value at a path is written, or the nearest value around it that is: a problem with something
+/// that is missing is shown at what it is missing from. Nothing for a path that names nothing in the file.
+fn place(places: &BTreeMap<String, (u64, u64)>, path: &str) -> Option<(u64, u64)> {
+    let mut path = path;
+    loop {
+        if let Some(place) = places.get(path) {
+            return Some(*place);
+        }
+        path = path.rsplit_once('.')?.0;
+    }
+}
+
+/// Where every value of a YAML document starts, by the keys that lead to it, as [`Problem::path`] writes
+/// them: `screens.stories.placements.sam.item`. Elements of a list are counted from 0. Lines and columns
+/// count from 1.
+///
+/// The reader that fills the model does not say where a value was, so the text is gone through once more for
+/// that, and only when a document has problems. What this does not follow (a key that is not plain text, an
+/// alias) is left out, and a problem there is shown at what is around it.
+///
+/// [`Problem::path`]: jukelet_core::config::Problem::path
+fn places(text: &str) -> BTreeMap<String, (u64, u64)> {
+    /// What the walk is inside of.
+    enum Inside {
+        /// A map; `true` while its next node is a key.
+        Map(bool),
+        /// A list, with the number of its next element.
+        List(usize),
+        /// A key that is itself a map or a list: nothing in it has a path.
+        Key,
+    }
+    let mut places = BTreeMap::new();
+    let mut inside: Vec<Inside> = Vec::new();
+    let mut path: Vec<String> = Vec::new();
+    // Where the key of the value at hand is: a map or a list under a key is shown at its key, because in
+    // block style it starts on the next line, at its first entry.
+    let mut key_at = None;
+
+    for parsed in Parser::new_from_str(text) {
+        // The document was read once already; if this reader gives up, what it found so far still helps.
+        let Ok((event, span)) = parsed else { break };
+        let (opens, closes, name) = match &event {
+            Event::MappingStart(..) => (Some(Inside::Map(true)), false, None),
+            Event::SequenceStart(..) => (Some(Inside::List(0)), false, None),
+            Event::MappingEnd | Event::SequenceEnd => (None, true, None),
+            Event::Scalar(value, ..) => (None, false, Some(value.to_string())),
+            Event::Alias(..) => (None, false, None),
+            _ => continue,
+        };
+
+        if closes {
+            let closed = inside.pop();
+            if matches!(closed, Some(Inside::Key)) {
+                // The end of a key that was a map or a list, or of something inside one.
+                if !matches!(inside.last(), Some(Inside::Key)) {
+                    path.push("?".into());
+                }
+                continue;
+            }
+        } else {
+            match inside.last_mut() {
+                Some(Inside::Key) => {
+                    if opens.is_some() {
+                        inside.push(Inside::Key);
+                    }
+                    continue;
+                }
+                Some(Inside::Map(key)) if *key => {
+                    *key = false;
+                    key_at = Some(span.start);
+                    match (name, opens) {
+                        (_, Some(_)) => inside.push(Inside::Key),
+                        (name, None) => path.push(name.unwrap_or_else(|| "?".into())),
+                    }
+                    continue;
+                }
+                Some(Inside::List(next)) => {
+                    path.push(next.to_string());
+                    *next += 1;
+                    key_at = None;
+                }
+                Some(Inside::Map(_)) | None => {}
+            }
+            if !path.is_empty() {
+                let start = key_at
+                    .take()
+                    .filter(|_| opens.is_some())
+                    .unwrap_or(span.start);
+                let place = (start.line() as u64, start.col() as u64 + 1);
+                places.entry(path.join(".")).or_insert(place);
+            }
+            if let Some(opened) = opens {
+                inside.push(opened);
+                continue;
+            }
+        }
+        // A value is complete: its key or its number is behind, and a map awaits its next key.
+        path.pop();
+        if let Some(Inside::Map(key)) = inside.last_mut() {
+            *key = true;
+        }
+    }
+    places
 }
