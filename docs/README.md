@@ -69,5 +69,4 @@ To be merged into the next revision of `requirements.md`.
    - the API listens on the node's own machine only until sign-in exists (ADR 0023), which is narrower than
      NF-SEC-8 and keeps a network speaker from fetching local files;
    - a plugin that hangs or panics is not contained (F-PLG-4): the server survives it, the node does not;
-   - an error in what a configuration document says is reported without its line (S-25, due in 0.1);
    - `requirements.md` has not been revised to 1.0 with the decisions and identifiers of this set (M-1).

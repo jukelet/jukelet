@@ -33,7 +33,7 @@ device; such runs need the owner's permission (`CLAUDE.md`).
 
 | No. | Pull request | Hardware | Done |
 |---|---|---|---|
-| A1 | Errors in what a configuration says carry the file and the line (S-25, F-CFG-2) | no | |
+| A1 | Errors in what a configuration says carry the file and the line (S-25, F-CFG-2) | no | yes |
 | A2 | The layers `defaults`, `files`, `managed` and their merge rules (ADR 0005) | no | |
 | A3 | A change is applied as a whole without a restart, or rejected as a whole | no | |
 | A4 | Watching the configuration files | no | |
