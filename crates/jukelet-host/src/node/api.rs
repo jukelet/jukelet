@@ -304,8 +304,8 @@ pub(super) fn key(tile: &Tile, hash: String) -> Key {
         TileLive::Starting => "starting",
         TileLive::Playing => "playing",
         TileLive::Paused => "paused",
-        // A press that was refused, or a start that timed out.
-        TileLive::Refused => "did not play",
+        TileLive::Refused => "cannot be played",
+        TileLive::Failed => "did not play",
     };
     let badges = tile.badges.iter().map(|badge| match badge.kind {
         BadgeKind::Unavailable => "unavailable",

@@ -209,8 +209,8 @@ fn the_widget_shows_a_start_that_timed_out_until_the_next_press() {
     core.step(press(DECK, 0));
     let millis = u32::try_from(STARTING_TIMEOUT.as_millis()).unwrap();
     let deck = tiles(&core.step(Input::TimePassed { millis }), DECK).unwrap();
-    assert_eq!(deck[0].live, Live::Refused);
-    assert_eq!(deck[5], showing_sam(Live::Refused));
+    assert_eq!(deck[0].live, Live::Failed);
+    assert_eq!(deck[5], showing_sam(Live::Failed));
     // A press on the widget does nothing else.
     let deck = tiles(&core.step(press(DECK, 5)), DECK).unwrap();
     assert_eq!((deck[0].live, &deck[5]), (Live::Idle, &nothing()));

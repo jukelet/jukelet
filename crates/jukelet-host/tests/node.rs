@@ -460,7 +460,7 @@ fn a_start_that_never_becomes_audible_is_given_up_and_reported() {
     );
     assert_eq!(
         home.key(0, 0),
-        drawn(Some("🚒"), "Wielki pożar", Live::Refused)
+        drawn(Some("🚒"), "Wielki pożar", Live::Failed)
     );
     assert_eq!(home.surface.borrow().received("deck"), received + 1);
     let log = home.node.take_log();

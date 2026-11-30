@@ -284,13 +284,14 @@
         "type": "object"
       },
       "Live": {
-        "description": "The live state of a tile.",
+        "description": "The live state of a tile: `refused` when a press on it was refused because the item cannot be played now, and\n`failed` when its item was asked for and did not play, because the node gave its start up.",
         "enum": [
           "idle",
           "starting",
           "playing",
           "paused",
-          "refused"
+          "refused",
+          "failed"
         ],
         "type": "string"
       },
