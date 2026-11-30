@@ -70,8 +70,6 @@ pub trait Link {
 /// The Stream Deck devices of a node, as one control surface plugin.
 pub struct StreamDeck<B: Bus> {
     bus: B,
-    /// The brightness every deck is given when it is opened, in per cent; none leaves it as it is.
-    brightness: Option<u8>,
     decks: Vec<Deck<B::Link>>,
     host: Box<dyn HostEvents>,
     /// What could not be done with a device that was found, for the program's log.
@@ -119,19 +117,12 @@ struct Deck<L: Link> {
 }
 
 impl<B: Bus> StreamDeck<B> {
-    /// Opens every Stream Deck the bus sees and this plugin knows, and leaves their brightness as it is.
+    /// Opens every Stream Deck the bus sees and this plugin knows. How bright they are is the host's to say
+    /// (`set_brightness`); a deck keeps the brightness it was last given until it loses power or another
+    /// program sets one, because the protocol does not let a host read it and put it back.
     pub fn new(bus: B, host: Box<dyn HostEvents>) -> Self {
-        Self::with_brightness(bus, host, None)
-    }
-
-    /// As [`new`](Self::new), and sets the brightness of every deck it opens, now and later, in per cent. A
-    /// deck keeps the brightness it was last given until it loses power or another program sets one: the
-    /// protocol does not let a host read it, so the plugin cannot put the earlier one back when it ends. At 0
-    /// a deck shows nothing, also not the logo it is handed back with.
-    pub fn with_brightness(bus: B, host: Box<dyn HostEvents>, brightness: Option<u8>) -> Self {
         let mut plugin = Self {
             bus,
-            brightness,
             decks: Vec::new(),
             host,
             log: Vec::new(),
@@ -211,17 +202,7 @@ impl<B: Bus> StreamDeck<B> {
                 // A deck that left and came back between two looks is opened at the next one: the host has
                 // to hear that it was gone, or it would take the new device for the old one and draw nothing.
                 Ok(deck) if gone.contains(&deck.id) => {}
-                Ok(mut deck) => {
-                    let dimmed = self
-                        .brightness
-                        .map(|percent| deck.link.send_feature(&brightness(percent)));
-                    if dimmed == Some(Err(Lost)) {
-                        // It may still take images: the two kinds of report go different ways.
-                        self.log.push(format!(
-                            "the Stream Deck '{}' did not take its brightness and keeps the one it had",
-                            deck.id
-                        ));
-                    }
+                Ok(deck) => {
                     if self.started {
                         self.log
                             .push(format!("the Stream Deck '{}' is in use", deck.id));

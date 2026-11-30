@@ -370,3 +370,80 @@ fn places_are_found_in_every_way_of_writing_yaml() {
         ]
     );
 }
+
+#[test]
+fn a_station_says_how_bright_its_surfaces_are_and_when_they_dim() {
+    use jukelet_core::light::{Dim, Light};
+
+    let light = |station: &str| {
+        let document = household_with("    default-profile: family\n", station);
+        parse(&document, "home.yaml").map(|config| config.station.light)
+    };
+    let with = |lines: &str| format!("    default-profile: family\n{lines}");
+
+    // Nothing said: surfaces are left as they are.
+    assert_eq!(light(&with("")), Ok(None));
+    assert_eq!(
+        light(&with("    brightness: 60\n")),
+        Ok(Some(Light {
+            awake: 60,
+            dim: None
+        }))
+    );
+    assert_eq!(
+        light(&with(
+            "    brightness: 60\n    dim: { after-inactivity: 2m, to: 5 }\n"
+        )),
+        Ok(Some(Light {
+            awake: 60,
+            dim: Some(Dim { after: 120, to: 5 })
+        }))
+    );
+    // Dimming alone: a surface in use is as bright as it can be.
+    for (written, seconds) in [("90s", 90), ("1h", 3600), ("15m", 900)] {
+        let station = with(&format!(
+            "    dim: {{ after-inactivity: {written}, to: 0 }}\n"
+        ));
+        assert_eq!(
+            light(&station),
+            Ok(Some(Light {
+                awake: 100,
+                dim: Some(Dim {
+                    after: seconds,
+                    to: 0
+                })
+            }))
+        );
+    }
+
+    let refused = |lines: &str| {
+        let document = household_with("    default-profile: family\n", &with(lines));
+        problems(&document)
+    };
+    assert_eq!(
+        refused("    brightness: 140\n"),
+        [
+            "home.yaml:17:17: stations.demo.brightness: a brightness is from 0 to 100 per cent; found 140"
+        ]
+    );
+    assert_eq!(
+        refused("    brightness: 20\n    dim: { after-inactivity: 2m, to: 50 }\n"),
+        [
+            "home.yaml:18:38: stations.demo.dim.to: a dimmed surface is no brighter than one in use, which is \
+             20 per cent; found 50"
+        ]
+    );
+    for written in ["soon", "2", "0s", "-5m", "2 m", "1d"] {
+        let found = refused(&format!(
+            "    dim: {{ after-inactivity: \"{written}\", to: 5 }}\n"
+        ));
+        assert_eq!(found.len(), 1, "{written}: {found:?}");
+        assert!(
+            found[0].contains("stations.demo.dim.after-inactivity")
+                && found[0].ends_with(&format!("found '{written}'")),
+            "{found:?}"
+        );
+    }
+    // A key the reader does not know is refused, as everywhere.
+    assert!(refused("    dim: { after: 2m, to: 5 }\n")[0].contains("unknown field `after`"));
+}

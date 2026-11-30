@@ -177,31 +177,22 @@ fn every_stream_deck_is_one_surface() {
 }
 
 #[test]
-fn a_brightness_that_is_no_per_cent_and_an_unknown_setting_are_refused() {
-    let with = |settings: &str| {
-        let surface = format!("- {{ plugin: streamdeck, settings: {settings} }}");
-        let configuration = CONFIGURATION.replace(
-            "- { plugin: virtual-surface, settings: { rows: 3, columns: 5, size: 72 } }",
-            &surface,
-        );
-        let (_, file) = folder("run-brightness", &configuration);
-        let output = Command::new(env!("CARGO_BIN_EXE_jukeletd"))
-            .args(["run", "--port", "0"])
-            .arg(&file)
-            .output()
-            .expect("the program starts");
-        (
-            output.status.code(),
-            String::from_utf8_lossy(&output.stderr).into_owned(),
-        )
-    };
-    let (code, said) = with("{ brightness: 140 }");
-    assert_eq!(code, Some(1), "{said}");
-    assert!(said.contains("from 0 to 100; found 140"), "{said}");
-    let (code, said) = with("{ brightness: dim }");
-    assert_eq!(code, Some(1), "{said}");
-    assert!(said.contains("from 0 to 100; found 'dim'"), "{said}");
-    let (code, said) = with("{ glow: 3 }");
-    assert_eq!(code, Some(1), "{said}");
-    assert!(said.contains("no setting 'glow'"), "{said}");
+fn the_stream_deck_plugin_takes_no_settings() {
+    let surface = "- { plugin: streamdeck, settings: { brightness: 60 } }";
+    let configuration = CONFIGURATION.replace(
+        "- { plugin: virtual-surface, settings: { rows: 3, columns: 5, size: 72 } }",
+        surface,
+    );
+    let (_, file) = folder("run-settings", &configuration);
+    let output = Command::new(env!("CARGO_BIN_EXE_jukeletd"))
+        .args(["run", "--port", "0"])
+        .arg(&file)
+        .output()
+        .expect("the program starts");
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{said}");
+    assert!(
+        said.contains("has no settings; found 'brightness'"),
+        "{said}"
+    );
 }

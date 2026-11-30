@@ -27,12 +27,15 @@ use jukelet_plugin_api::host_events::HostEvents;
 use jukelet_plugin_api::output::{Output, PlayRequest, Transport as Reported};
 use jukelet_plugin_api::source::Source;
 use jukelet_plugin_api::surface::{Image, KeyGrid, Surface};
-use jukelet_plugin_api::types::{HttpStream, LocalFile, PlayableForm, ServiceUri};
+use jukelet_plugin_api::types::{
+    Error as PluginError, HttpStream, LocalFile, PlayableForm, ServiceUri,
+};
 use jukelet_render::{FontSet, Profile, Theme, render};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::Duration;
 
 /// The settings of a plugin instance, as the configuration document has them.
 pub type Settings = serde_json::Map<String, serde_json::Value>;
@@ -135,6 +138,8 @@ struct SurfaceInstance {
 /// A running node.
 pub struct Node {
     core: Core,
+    /// Time that went by and has not been handed to the core yet.
+    unspent: Duration,
     queue: Queue,
     outputs: Vec<OutputInstance>,
     surfaces: Vec<SurfaceInstance>,
@@ -287,9 +292,11 @@ impl Node {
             items,
             default_output: default_output.clone(),
             transformers,
+            light: station.light,
         });
         let mut node = Self {
             core,
+            unspent: Duration::ZERO,
             queue,
             outputs,
             surfaces,
@@ -318,6 +325,36 @@ impl Node {
         }
         node.pump();
         Ok(node)
+    }
+
+    /// Tells the node that time went by. The core has no clock: surfaces dim, and whatever else waits for a
+    /// while, when the program that runs the node says how long it has been. Time is handed on in tenths of a
+    /// second, which is finer than anything a household notices.
+    pub fn advance(&mut self, elapsed: Duration) {
+        const STEP: Duration = Duration::from_millis(100);
+        self.unspent += elapsed;
+        if self.unspent >= STEP {
+            let millis = u32::try_from(self.unspent.as_millis()).unwrap_or(u32::MAX);
+            self.unspent = Duration::ZERO;
+            self.step(Input::TimePassed { millis });
+        }
+    }
+
+    /// Sets the brightness of a surface. A surface that has none to set is left alone.
+    fn set_brightness(&mut self, surface: SurfaceId, percent: u8) {
+        let found = self.surfaces.iter_mut().find_map(|instance| {
+            let device = instance.devices.iter().find(|(_, (id, _))| *id == surface);
+            device.map(|(device, _)| (device.clone(), &mut instance.plugin))
+        });
+        let Some((device, plugin)) = found else {
+            return;
+        };
+        match plugin.set_brightness(device.clone(), percent) {
+            Ok(()) | Err(PluginError::NotSupported) => {}
+            Err(error) => self.log.push(format!(
+                "the surface '{device}' did not take the brightness {percent}: {error:?}"
+            )),
+        }
     }
 
     /// Handles everything the plugins have reported, and what follows from it, until nothing is left. Returns
@@ -400,6 +437,9 @@ impl Node {
                     output, play, plan, ..
                 }) => self.play(&output, play, &plan),
                 CoreOutput::Effect(Effect::Stop { output }) => self.stop_output(&output),
+                CoreOutput::Effect(Effect::SetBrightness { surface, percent }) => {
+                    self.set_brightness(surface, percent);
+                }
             }
         }
         self.publish();
