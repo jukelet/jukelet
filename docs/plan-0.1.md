@@ -234,6 +234,15 @@ Built in A2 on 2026-11-30; `config-schema.md`, section 10, says what a document 
   fold into their files, and drop them. Dropping is a change to the managed layer, which nothing writes before
   A6. `check` does not ask the plugins: a plugin the program does not have, or settings a plugin refuses, show
   only when a node applies the configuration.
+- `config show` and `config diff` print the merge and the overrides also when the configuration is not valid, and
+  then say what is wrong with it and end with 1. A managed file that is named and not there is said on standard
+  error and is no error. `config show --effective`, as ADR 0005 writes it, is the same as `config show`.
+- A path is keys joined with dots, in diagnostics, origins and overrides alike. Keys of entities have no dots, but
+  keys inside a plugin's free-form `settings` may, and two such values then share a path and a position. The
+  review of A5 found it; it stays, because the path is the configuration's convention from the core to the CLI.
+  The API of A6 should carry a path as a list of keys.
+- An argument that is not Unicode, which a path on Unix may be, is refused by `jukelet` and `jukeletd` with a
+  message; such a path cannot be named.
 - `status` speaks plain HTTP to an address of this machine with a client of its own, a dozen lines; the generated
   client of ADR 0007 does not exist. Its test answers like a node from canned text; with a real node it was
   tried by hand against `jukeletd demo`.
