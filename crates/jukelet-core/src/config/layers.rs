@@ -10,14 +10,16 @@
 //! - Anything else, a list too, is replaced by the higher layer.
 //! - A map that says `$remove: true` removes what lower layers have in its place. What else it says is then
 //!   all there is in that place: the marker alone removes, the marker with other keys replaces.
-//! - Within one layer the documents add up, and an entity (`screens.stories`) is in one of them only.
+//! - Within one layer the documents add up, and an entity (`screens.stories`) is in one of them only. They
+//!   are one layer whatever their order: a marker in one of them removes what lower layers say and nothing
+//!   of what another document of its own layer says.
 //!
 //! Every document says its schema, and the effective document is of the schema this program reads.
 
 use super::SCHEMA;
 use alloc::collections::BTreeMap;
 use alloc::format;
-use alloc::string::{String, ToString};
+use alloc::string::String;
 use alloc::vec::Vec;
 use serde_json::{Map, Value};
 
@@ -77,8 +79,8 @@ pub struct Merged {
     origins: BTreeMap<String, Origin>,
 }
 
-/// Which document says a value. For a map that several documents add to, it is the lowest of them: the one
-/// that defines the entity.
+/// Which document says a value. For a map that several documents add to, it is the highest of them: the
+/// merged map was valid, or was another's problem, until that document changed it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Origin {
     document: usize,
@@ -96,26 +98,35 @@ impl Origin {
 
 impl Merged {
     /// The number of the document that says the value at a path (`screens.stories.name`), or that says the
-    /// nearest value around it; nothing if no document says anything on the way there.
-    ///
-    /// A path is cut at its dots, so a key that has a dot in it is found only as far as the map it is in.
+    /// nearest value around it; nothing if no document says anything on the way there. For a map it is the
+    /// highest document that adds to it.
     #[must_use]
     pub fn origin(&self, path: &str) -> Option<usize> {
         let mut origins = &self.origins;
         let mut found = None;
-        for name in path.split('.') {
-            let Some(origin) = origins.get(name) else {
+        let mut rest = path;
+        while !rest.is_empty() {
+            // A key may have dots of its own, so the longest key that the path goes on with is taken.
+            let next = (origins.iter())
+                .filter(|(key, _)| {
+                    rest.strip_prefix(key.as_str())
+                        .is_some_and(|after| after.is_empty() || after.starts_with('.'))
+                })
+                .max_by_key(|(key, _)| key.len());
+            let Some((key, origin)) = next else {
                 break;
             };
             found = Some(origin.document);
             origins = &origin.below;
+            rest = rest[key.len()..].trim_start_matches('.');
         }
         found
     }
 }
 
 /// Merges documents into the effective one. The documents may come in any order: layers are taken from the
-/// lowest to the highest, and the documents of one layer in the order given.
+/// lowest to the highest, and the order of the documents of one layer changes nothing but which of two
+/// documents with the same entity is the one refused.
 #[must_use]
 pub fn merge(sheets: &[Sheet<'_>]) -> Merged {
     let mut merged = Merged {
@@ -123,144 +134,233 @@ pub fn merge(sheets: &[Sheet<'_>]) -> Merged {
         problems: Vec::new(),
         origins: BTreeMap::new(),
     };
-    let mut order: Vec<usize> = (0..sheets.len()).collect();
-    order.sort_by_key(|number| sheets[*number].layer);
-    // Which document of a layer has an entity, to find one that is in two.
-    let mut entities: BTreeMap<(Layer, &str, &str), usize> = BTreeMap::new();
+    let mut layers: BTreeMap<Layer, Vec<usize>> = BTreeMap::new();
+    for (number, sheet) in sheets.iter().enumerate() {
+        layers.entry(sheet.layer).or_default().push(number);
+    }
 
-    for number in order {
-        let sheet = &sheets[number];
-        let mut problem = |path: String, message: String| {
-            merged.problems.push(Misplaced {
-                document: number,
-                path,
-                message,
-            });
-        };
-
-        match sheet.content.get("schema") {
-            None => problem(
-                "schema".into(),
-                format!("a document says its schema, as in 'schema: {SCHEMA}'"),
-            ),
-            Some(found) if found.as_u64() != Some(u64::from(SCHEMA)) => problem(
-                "schema".into(),
-                format!("this program reads schema {SCHEMA}, the document says {found}"),
-            ),
-            Some(_) => {}
-        }
-        if sheet.content.contains_key(REMOVE) {
-            problem(
-                REMOVE.into(),
-                format!(
-                    "'{REMOVE}' removes one entity or field; a document cannot remove everything"
-                ),
-            );
-        }
-        for (section, entries) in sheet.content {
-            let Value::Object(entries) = entries else {
-                continue;
+    for (layer, numbers) in layers {
+        // What is wrong with a document by itself.
+        for &number in &numbers {
+            let content = sheets[number].content;
+            let mut problem = |path: &str, message: String| {
+                merged.problems.push(Misplaced {
+                    document: number,
+                    path: path.into(),
+                    message,
+                });
             };
-            for key in entries.keys().filter(|key| *key != REMOVE) {
-                let first = entities
-                    .entry((sheet.layer, section, key))
-                    .or_insert(number);
-                if *first != number {
-                    let (layer, other) = (sheet.layer.name(), sheets[*first].name);
-                    problem(
-                        format!("{section}.{key}"),
-                        format!(
-                            "this is also in {other}; in the layer '{layer}' an entity is in one document"
-                        ),
-                    );
-                }
+            match content.get("schema") {
+                None => problem(
+                    "schema",
+                    format!("a document says its schema, as in 'schema: {SCHEMA}'"),
+                ),
+                Some(found) if found.as_u64() != Some(u64::from(SCHEMA)) => problem(
+                    "schema",
+                    format!("this program reads schema {SCHEMA}, the document says {found}"),
+                ),
+                Some(_) => {}
+            }
+            if content.contains_key(REMOVE) {
+                problem(
+                    REMOVE,
+                    format!(
+                        "'{REMOVE}' removes one entity or field; a document cannot remove everything"
+                    ),
+                );
             }
         }
 
-        lay(
-            &mut merged.document,
-            &mut merged.origins,
-            sheet.content,
-            number,
-            "",
-            &mut merged.problems,
-        );
+        // The sections of the layer, each with the documents that say it.
+        let mut sections: BTreeMap<&str, Vec<(usize, &Value)>> = BTreeMap::new();
+        for &number in &numbers {
+            for (section, value) in sheets[number].content {
+                if section != "schema" && section != REMOVE {
+                    sections.entry(section).or_default().push((number, value));
+                }
+            }
+        }
+        for (section, said) in sections {
+            let also = |first: usize| {
+                let (layer, other) = (layer.name(), sheets[first].name);
+                format!("this is also in {other}; in the layer '{layer}' it is in one document")
+            };
+            let (first, value) = said[0];
+            if !said.iter().all(|(_, value)| value.is_object()) {
+                // Something that is not a map of entities cannot be added up.
+                lay_entry(
+                    &mut merged.document,
+                    &mut merged.origins,
+                    (section, value),
+                    first,
+                    "",
+                    &mut merged.problems,
+                );
+                for &(number, _) in &said[1..] {
+                    merged.problems.push(Misplaced {
+                        document: number,
+                        path: section.into(),
+                        message: also(first),
+                    });
+                }
+                continue;
+            }
+
+            // A marker in any document of the layer removes the section of the lower layers, once and before
+            // any of the layer's own entities are laid.
+            let mut removes = false;
+            for &(number, value) in &said {
+                removes |= marker(value, section, number, &mut merged.problems);
+            }
+            if removes {
+                merged.document.remove(section);
+                merged.origins.remove(section);
+            }
+            let mut entities: BTreeMap<&str, usize> = BTreeMap::new();
+            for &(number, value) in &said {
+                for (key, entity) in value.as_object().into_iter().flatten() {
+                    if key == REMOVE {
+                        continue;
+                    }
+                    let holder = *entities.entry(key).or_insert(number);
+                    if holder != number {
+                        merged.problems.push(Misplaced {
+                            document: number,
+                            path: format!("{section}.{key}"),
+                            message: also(holder),
+                        });
+                        continue;
+                    }
+                    let below = merged
+                        .document
+                        .entry(section)
+                        .or_insert_with(|| Value::Object(Map::new()));
+                    if !below.is_object() {
+                        *below = Value::Object(Map::new());
+                        merged.origins.remove(section);
+                    }
+                    let origin = (merged.origins.entry(section.into()))
+                        .or_insert_with(|| Origin::of(number));
+                    origin.document = number;
+                    if let Value::Object(below) = below {
+                        lay_entry(
+                            below,
+                            &mut origin.below,
+                            (key, entity),
+                            number,
+                            section,
+                            &mut merged.problems,
+                        );
+                    }
+                }
+            }
+            if entities.is_empty() && !removes {
+                // A section that is written and has nothing in it: `screens: {}`.
+                let below =
+                    (merged.document.entry(section)).or_insert_with(|| Value::Object(Map::new()));
+                if !below.is_object() {
+                    *below = Value::Object(Map::new());
+                }
+                (merged.origins.entry(section.into())).or_insert_with(|| Origin::of(first));
+            }
+        }
     }
     // Every document is of the schema this program reads, or said otherwise and is refused for it.
     merged.document.insert("schema".into(), SCHEMA.into());
     merged
 }
 
-/// Lays a map of a higher document over what is there.
-fn lay(
-    target: &mut Map<String, Value>,
-    origins: &mut BTreeMap<String, Origin>,
-    from: &Map<String, Value>,
-    document: usize,
-    path: &str,
-    problems: &mut Vec<Misplaced>,
-) {
-    for (key, value) in from {
-        if key == REMOVE {
-            // The map that holds the marker was dealt with one level up.
-            continue;
-        }
-        let at = if path.is_empty() {
-            key.clone()
-        } else {
-            format!("{path}.{key}")
-        };
-        let Value::Object(map) = value else {
-            markers_in_a_list(value, &at, document, problems);
-            target.insert(key.clone(), value.clone());
-            origins.insert(key.clone(), Origin::of(document));
-            continue;
-        };
-        match map.get(REMOVE) {
-            None => {}
-            Some(Value::Bool(true)) => {
-                target.remove(key);
-                origins.remove(key);
-                if map.len() == 1 {
-                    continue;
-                }
-            }
-            Some(other) => problems.push(Misplaced {
+/// Whether a map says that it removes what lower layers have in its place. A marker written with anything but
+/// `true` is a problem and removes nothing.
+fn marker(value: &Value, path: &str, document: usize, problems: &mut Vec<Misplaced>) -> bool {
+    match value.get(REMOVE) {
+        None => false,
+        Some(Value::Bool(true)) => true,
+        Some(other) => {
+            problems.push(Misplaced {
                 document,
-                path: format!("{at}.{REMOVE}"),
+                path: format!("{path}.{REMOVE}"),
                 message: format!(
                     "'{REMOVE}' is written with 'true' and nothing else; found {other}"
                 ),
-            }),
-        }
-        let below = target.entry(key.clone()).or_insert(Value::Null);
-        if !below.is_object() {
-            // Nothing was there, or something that is not a map: this document says all of it.
-            *below = Value::Object(Map::new());
-            origins.insert(key.clone(), Origin::of(document));
-        }
-        let origin = origins
-            .entry(key.clone())
-            .or_insert_with(|| Origin::of(document));
-        if let Value::Object(below) = below {
-            lay(below, &mut origin.below, map, document, &at, problems);
+            });
+            false
         }
     }
 }
 
-/// A list is replaced as a whole, so a removal marker inside one would remove nothing.
-fn markers_in_a_list(value: &Value, path: &str, document: usize, problems: &mut Vec<Misplaced>) {
+/// Lays one entry of a map of a higher document over what is there.
+fn lay_entry(
+    target: &mut Map<String, Value>,
+    origins: &mut BTreeMap<String, Origin>,
+    (key, value): (&str, &Value),
+    document: usize,
+    path: &str,
+    problems: &mut Vec<Misplaced>,
+) {
+    let at = if path.is_empty() {
+        key.into()
+    } else {
+        format!("{path}.{key}")
+    };
+    let Value::Object(map) = value else {
+        let mut value = value.clone();
+        markers_in_a_list(&mut value, &at, document, problems);
+        target.insert(key.into(), value);
+        origins.insert(key.into(), Origin::of(document));
+        return;
+    };
+    if marker(value, &at, document, problems) {
+        target.remove(key);
+        origins.remove(key);
+        if map.len() == 1 {
+            return;
+        }
+    }
+    let below = target.entry(key).or_insert(Value::Null);
+    if !below.is_object() {
+        // Nothing was there, or something that is not a map: this document says all of it.
+        *below = Value::Object(Map::new());
+        origins.remove(key);
+    }
+    let origin = (origins.entry(key.into())).or_insert_with(|| Origin::of(document));
+    origin.document = document;
+    if let Value::Object(below) = below {
+        for (key, value) in map {
+            // The marker of this map was dealt with above.
+            if key != REMOVE {
+                lay_entry(
+                    below,
+                    &mut origin.below,
+                    (key, value),
+                    document,
+                    &at,
+                    problems,
+                );
+            }
+        }
+    }
+}
+
+/// A list is replaced as a whole, so a removal marker inside one would remove nothing. It is a problem, and it
+/// is taken out, so that the model is not also given a key it does not know.
+fn markers_in_a_list(
+    value: &mut Value,
+    path: &str,
+    document: usize,
+    problems: &mut Vec<Misplaced>,
+) {
     match value {
         Value::Array(elements) => {
-            for (number, element) in elements.iter().enumerate() {
+            for (number, element) in elements.iter_mut().enumerate() {
                 markers_in_a_list(element, &format!("{path}.{number}"), document, problems);
             }
         }
         Value::Object(map) => {
-            if map.contains_key(REMOVE) {
+            if map.remove(REMOVE).is_some() {
                 problems.push(Misplaced {
                     document,
-                    path: path.to_string(),
+                    path: path.into(),
                     message: format!(
                         "a list is replaced as a whole; '{REMOVE}' cannot remove anything inside one"
                     ),
