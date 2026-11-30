@@ -65,8 +65,9 @@ its API; it is the quickest way to see a change at work.
 `cargo run -p jukeletd -- run <file>` starts a node with the configuration in a file and the devices attached to
 this machine. A surface with `plugin: streamdeck` is every Stream Deck with 15 or 32 keys that is attached,
 also one that is plugged in later; each is named by its serial number in lower case, and
-`settings: { brightness: 60 }` sets their brightness in per cent. Close the vendor's Stream
-Deck program first: it holds the device. On Linux the program needs the right to open the device's `hidraw` node.
+`settings: { brightness: 60 }` sets their brightness in per cent, which a deck keeps after the program ends.
+Close the vendor's Stream Deck program first: it holds the device. On Linux the program needs the right to open
+the device's `hidraw` node.
 
 `cargo deny` needs [cargo-deny](https://github.com/EmbarkStudios/cargo-deny). CI also builds the portable crates
 for `xtensa-esp32s3-none-elf`, which needs Espressif's compiler (installed with

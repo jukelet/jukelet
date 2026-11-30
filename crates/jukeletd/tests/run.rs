@@ -200,7 +200,7 @@ fn a_brightness_that_is_no_per_cent_and_an_unknown_setting_are_refused() {
     assert!(said.contains("from 0 to 100; found 140"), "{said}");
     let (code, said) = with("{ brightness: dim }");
     assert_eq!(code, Some(1), "{said}");
-    assert!(said.contains("from 0 to 100"), "{said}");
+    assert!(said.contains("from 0 to 100; found 'dim'"), "{said}");
     let (code, said) = with("{ glow: 3 }");
     assert_eq!(code, Some(1), "{said}");
     assert!(said.contains("no setting 'glow'"), "{said}");
