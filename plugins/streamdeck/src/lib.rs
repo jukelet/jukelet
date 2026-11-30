@@ -91,10 +91,21 @@ struct Trouble {
     times: u32,
     /// How many looks to leave it alone.
     wait: u32,
+    /// For how many looks in a row it has been open since.
+    steady: u32,
 }
 
-/// The most looks a device that keeps giving trouble is left alone: half a minute.
-const PATIENCE: u32 = 120;
+/// How many looks fit in a number of seconds.
+const fn looks(seconds: u64) -> u32 {
+    (seconds * 1000 / LOOK.as_millis() as u64) as u32
+}
+
+/// How long a device is left alone after its first trouble; twice as long after each further one.
+const FIRST_WAIT: u32 = looks(2);
+/// The most a device that keeps giving trouble is left alone.
+const PATIENCE: u32 = looks(30);
+/// How long a device has to stay open for its trouble to be forgotten.
+const STEADY: u32 = looks(1);
 /// For a device that will not become usable while it is attached.
 const NEVER: u32 = u32::MAX;
 
@@ -141,22 +152,22 @@ impl<B: Bus> StreamDeck<B> {
     /// [`LOOK`]; a program need not call it.
     ///
     /// A device that could not be opened, or that was lost while the system still lists it, is tried again
-    /// after a growing number of looks, so that a deck that needs a moment is found and one that is broken is
-    /// not opened and drawn on every second.
+    /// after 2, 4, 8 and 16 seconds and then every 30, so that a deck that needs a moment is found and one that
+    /// is broken is not opened and drawn on at every look.
     pub fn look(&mut self) -> bool {
         // If the system cannot say what is attached, nothing is known to have changed.
         let Some(found) = self.bus.list() else {
             return false;
         };
         let listed = |path: &str| found.iter().any(|found| found.path == path);
-        // Trouble is over when the device is pulled, and when it has stayed open from one look to the next.
+        // Trouble is over when the device is pulled, and when it has stayed open for a while.
         let decks = &self.decks;
-        self.troubled.retain(|trouble| {
-            listed(&trouble.path) && !decks.iter().any(|deck| deck.path == trouble.path)
-        });
-        for trouble in &mut self.troubled {
+        self.troubled.retain_mut(|trouble| {
+            let open = decks.iter().any(|deck| deck.path == trouble.path);
+            trouble.steady = if open { trouble.steady + 1 } else { 0 };
             trouble.wait = trouble.wait.saturating_sub(1);
-        }
+            listed(&trouble.path) && trouble.steady < STEADY
+        });
 
         let gone: Vec<String> = self
             .decks
@@ -239,14 +250,16 @@ impl<B: Bus> StreamDeck<B> {
         {
             Some(trouble) => {
                 trouble.times += 1;
-                trouble.wait = wait.unwrap_or_else(|| PATIENCE.min(1 << trouble.times.min(16)));
+                let doubled = FIRST_WAIT.saturating_mul(1 << (trouble.times - 1).min(16));
+                trouble.wait = wait.unwrap_or(doubled.min(PATIENCE));
                 false
             }
             None => {
                 self.troubled.push(Trouble {
                     path: path.into(),
                     times: 1,
-                    wait: wait.unwrap_or(2),
+                    wait: wait.unwrap_or(FIRST_WAIT),
+                    steady: 0,
                 });
                 true
             }
