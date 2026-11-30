@@ -78,6 +78,7 @@ fn node() -> Core {
         items: vec![bookworm(), radio(), album()],
         default_output: living_room(),
         transformers: vec![Transformer::FileServer, Transformer::StreamProxy],
+        light: None,
     })
 }
 

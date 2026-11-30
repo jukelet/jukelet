@@ -26,6 +26,7 @@ fn core(stories: usize) -> Core {
         items: Vec::new(),
         default_output: "living-room".parse().unwrap(),
         transformers: Vec::new(),
+        light: None,
     })
 }
 
