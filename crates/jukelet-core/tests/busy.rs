@@ -265,3 +265,38 @@ fn a_press_elsewhere_takes_the_mark_of_a_timeout_away() {
     let outputs = core.step(press(5));
     assert_eq!(lives(&outputs), Some([Live::Idle, Live::Idle]));
 }
+
+/// A stop asked for while the item starts ends the start at once and without a mark: a person asked for it, so it
+/// is no failure, and the timeout does not come (found by the review of B5, where 15 s later the tiles said "did not
+/// play" and a second stop was sent).
+#[test]
+fn a_stop_asked_for_while_starting_ends_the_start_without_a_mark() {
+    let mut core = node();
+    core.step(press(0));
+    let outputs = core.step(Input::StopRequested { output: speaker() });
+    assert_eq!(
+        events(&outputs),
+        [Event::StartCancelled {
+            output: speaker(),
+            item: radio("trojka").id
+        }]
+    );
+    assert!(outputs.contains(&Output::Effect(Effect::Stop { output: speaker() })));
+    assert_eq!(lives(&outputs), Some([Live::Idle, Live::Idle]));
+    assert!(!core.waits());
+    assert_eq!(
+        core.step(pass(TIMEOUT)),
+        Vec::new(),
+        "no timeout, no second stop"
+    );
+    assert_eq!(core.step(report(1, Transport::Stopped)), Vec::new());
+
+    // A stop of an item that plays still waits for the output to say it stopped.
+    core.step(press(1));
+    core.step(report(2, Transport::Playing));
+    let outputs = core.step(Input::StopRequested { output: speaker() });
+    assert_eq!(events(&outputs), []);
+    assert_eq!(lives(&outputs), None);
+    let outputs = core.step(report(2, Transport::Stopped));
+    assert_eq!(lives(&outputs), Some([Live::Idle, Live::Idle]));
+}

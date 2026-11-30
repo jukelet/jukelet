@@ -210,14 +210,27 @@ impl Playback {
         ]
     }
 
-    /// Asks the output to stop. Nothing is recorded as stopped here: the output says when it has stopped, as
-    /// it does when an item ends by itself. An output that plays nothing of Jukelet's is left alone.
+    /// Asks the output to stop. Of an item the output has made audible nothing is recorded as stopped here: the
+    /// output says when it has stopped, as it does when an item ends by itself. A start that is not audible yet is
+    /// over at once, without a mark, because a person asked for it to end (found by the review of B5, where the
+    /// timeout then said that it did not play). An output that plays nothing of Jukelet's is left alone.
     pub(crate) fn stop(&mut self, output: ConfigKey) -> Vec<Output> {
-        match self.outputs.get(&output) {
-            Some(attached) if attached.playing.is_some() => {
+        let Some(attached) = self.outputs.get_mut(&output) else {
+            return Vec::new();
+        };
+        match attached.playing.take() {
+            Some(current) if current.starting() => vec![
+                Output::Event(Event::StartCancelled {
+                    output: output.clone(),
+                    item: current.asked.item,
+                }),
+                Output::Effect(Effect::Stop { output }),
+            ],
+            Some(current) => {
+                attached.playing = Some(current);
                 vec![Output::Effect(Effect::Stop { output })]
             }
-            _ => Vec::new(),
+            None => Vec::new(),
         }
     }
 
