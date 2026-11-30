@@ -22,6 +22,13 @@ fn problems(diagnostics: &[Diagnostic], what: &str) -> String {
 
 /// A word about a managed file that was named and is not there. It is no problem, since nothing may have been
 /// changed through the program yet; but a mistyped path must not pass for that.
+fn notes(files: &Path, managed: Option<&Path>) -> String {
+    let passed: String = (Layers::passed_over(files).iter())
+        .map(|line| format!("jukelet: {line}\n"))
+        .collect();
+    passed + &absent(managed)
+}
+
 fn absent(managed: Option<&Path>) -> String {
     match managed {
         Some(path) if !path.exists() => format!(
@@ -49,13 +56,13 @@ pub fn check(files: &Path, managed: Option<&Path>) -> Said {
                     count(config.screens.len(), "screen"),
                     count(config.items.len(), "item"),
                 ),
-                notes: absent(managed),
+                notes: notes(files, managed),
                 ..Said::default()
             }
         }
         Err(diagnostics) => Said {
             problems: problems(&diagnostics, "a node would not apply this configuration"),
-            notes: absent(managed),
+            notes: notes(files, managed),
             ..Said::default()
         },
     }
@@ -136,7 +143,7 @@ pub fn show(files: &Path, managed: Option<&Path>, origins: bool) -> Said {
     Said {
         out,
         problems,
-        notes: absent(managed),
+        notes: notes(files, managed),
     }
 }
 

@@ -54,6 +54,9 @@ fn banner(address: &str, files: &Path, managed: Option<&Path>) -> String {
 pub fn start(files: &Path, managed: Option<&Path>, port: u16) -> Result<Server, Vec<String>> {
     let said = |problems: Vec<_>| problems.iter().map(ToString::to_string).collect::<Vec<_>>();
     let layers = Layers::read(files, managed).map_err(said)?;
+    for line in Layers::passed_over(files) {
+        crate::say(&line);
+    }
     let config = layers.config().map_err(said)?;
     // From now on the files are watched: a change is applied without a restart, or not at all (S-25).
     let watcher = Watcher::start(files.into(), managed.map(Into::into), LOOK, layers);
