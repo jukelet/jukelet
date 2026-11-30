@@ -265,11 +265,12 @@ fn an_output_that_refuses_or_goes_away_does_not_leave_a_tile_starting() {
     );
 
     // The speaker is unplugged while it takes a request: the plugin says its devices changed.
-    *state.borrow_mut() = FickleState {
-        refuses: false,
-        unplugged: true,
-        announce: true,
-    };
+    {
+        let mut state = state.borrow_mut();
+        state.refuses = false;
+        state.unplugged = true;
+        state.announce = true;
+    }
     let (events, tile) = press(&mut node);
     let output: jukelet_domain::id::ConfigKey = "browser/tab".parse().unwrap();
     assert!(
@@ -482,4 +483,51 @@ fn a_start_that_never_becomes_audible_is_given_up_and_reported() {
     // The simulated output was told to stop; nothing it has left to say changes the tile.
     assert!(!home.output.borrow_mut().tick());
     assert_eq!(home.tick(), Vec::new());
+}
+
+/// An output that transitions after it made the item audible is not starting again: the tile and the API say it
+/// plays, and the node never stops it on its own however long it lasts (found by the review of B5).
+#[test]
+fn an_output_that_buffers_after_it_played_is_left_playing() {
+    use jukelet_api::playback::{NowPlaying, State};
+    use jukelet_plugin_api::output::Transport as Reported;
+    let config = parse(
+        &HOUSEHOLD.replacen("plugin: simulated-output", "plugin: fickle-output", 1),
+        "home.yaml",
+    )
+    .unwrap();
+    let plugins = Simulators::default();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    let state = plugins.fickle.borrow().clone().unwrap();
+    let surface = plugins.surface.borrow().clone().unwrap();
+    let output: jukelet_domain::id::ConfigKey = "browser/tab".parse().unwrap();
+    let now = |node: &Node| {
+        let playing = node.now_playing(&NowPlaying {
+            output: output.clone(),
+        });
+        playing.unwrap().now.map(|now| now.state)
+    };
+
+    surface.borrow_mut().press("deck", 0, 0).unwrap();
+    node.pump();
+    let play = state.borrow().played[0];
+    state.borrow_mut().report(play, Reported::Playing);
+    node.pump();
+    assert_eq!(now(&node), Some(State::Playing));
+    state.borrow_mut().report(play, Reported::Transitioning);
+    node.pump();
+    assert_eq!(now(&node), Some(State::Playing));
+    assert_eq!(
+        surface.borrow().image("deck", 0, 0).cloned(),
+        drawn(Some("🚒"), "Wielki pożar", Live::Playing)
+    );
+    for _ in 0..1000 {
+        node.advance(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(
+        state.borrow().stops,
+        0,
+        "the node never stops it on its own"
+    );
+    assert_eq!(now(&node), Some(State::Playing));
 }

@@ -180,8 +180,13 @@ impl Node {
                 item,
                 state,
             } => {
+                // An output that transitions after it made the item audible is as it was, as the core's tiles are.
+                let was = self.playing.get(output).cloned().flatten();
                 let now = match state {
-                    Transport::Transitioning => self.now(output, *item, State::Starting),
+                    Transport::Transitioning => match was {
+                        Some(was) if was.item == *item && was.state != State::Starting => Some(was),
+                        _ => self.now(output, *item, State::Starting),
+                    },
                     Transport::Playing => self.now(output, *item, State::Playing),
                     Transport::Paused => self.now(output, *item, State::Paused),
                     Transport::Stopped => None,

@@ -217,18 +217,25 @@ fn another_item_replaces_a_start_and_has_its_own_time() {
 }
 
 #[test]
-fn transitioning_after_playing_is_a_new_start_with_its_own_time() {
+fn transitioning_after_it_was_audible_is_not_a_start_and_is_never_given_up() {
     let mut core = node();
     core.step(press(0));
     core.step(pass(TIMEOUT - 1000));
     core.step(report(1, Transport::Playing));
-    // Buffering in the middle of a stream: busy again, counted from the report.
+    // A stream that buffers, or a speaker between the tracks of its queue: the tile stays as it was, no timer runs,
+    // and the core does not stop the output however long it lasts (found by the review of B5, which had it stopped
+    // after 15 s; ADR 0014 has no way back from playing to starting).
     let outputs = core.step(report(1, Transport::Transitioning));
-    assert_eq!(lives(&outputs), Some([Live::Starting, Live::Idle]));
-    assert_eq!(core.step(pass(TIMEOUT - 1)), Vec::new());
-    let outputs = core.step(report(1, Transport::Playing));
-    assert_eq!(lives(&outputs), Some([Live::Playing, Live::Idle]));
-    assert_eq!(core.step(pass(TIMEOUT)), Vec::new());
+    assert_eq!(lives(&outputs), None, "the tiles are as they were");
+    assert!(!core.waits());
+    assert_eq!(core.step(pass(10 * TIMEOUT)), Vec::new());
+    assert_eq!(lives(&core.step(report(1, Transport::Playing))), None);
+
+    // Paused, then transitioning: still paused.
+    let outputs = core.step(report(1, Transport::Paused));
+    assert_eq!(lives(&outputs), Some([Live::Paused, Live::Idle]));
+    assert_eq!(lives(&core.step(report(1, Transport::Transitioning))), None);
+    assert_eq!(core.step(pass(10 * TIMEOUT)), Vec::new());
 }
 
 #[test]
