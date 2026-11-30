@@ -28,9 +28,10 @@ use jukelet_domain::item::Item;
 use jukelet_domain::playback::{Accepts, Transformer, resolve};
 use jukelet_domain::tile::Live;
 
-/// How long an output may take to make a request audible before the core gives up on it, from the press. Sonos made a radio stream audible after
-/// 2.4 s and a Spotify track after 3.6 s (ADR 0002, check 1); the timeout leaves several times that. One value
-/// for every output until outputs say how long they take (`performance-budgets.md`: "a timeout per output").
+/// How long an output may take to make a request audible before the core gives up on it, from the press. Sonos
+/// made a radio stream audible after 2.4 s and a Spotify track after 3.6 s (ADR 0002, check 1); the timeout leaves
+/// several times that. One value for every output until outputs say how long they take (`performance-budgets.md`:
+/// "a timeout per output").
 pub const STARTING_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Debug, Clone)]
