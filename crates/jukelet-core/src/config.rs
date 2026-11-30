@@ -8,7 +8,11 @@
 //! This is the walking skeleton's part of `docs/config-schema.md`: sources, outputs, one station, profiles
 //! with a home screen, and library screens with placements. What the schema describes and this model does not
 //! know yet is refused with an error instead of being ignored, so a document never means less than it says.
-//! Layers, merging between them and change sets are milestone 0.1.
+//!
+//! A configuration is written in several documents in layers; [`layers`] merges them into the one effective
+//! document that is read into this model. Change sets are milestone 0.1.
+
+pub mod layers;
 
 use crate::light::{Dim, Light};
 use alloc::collections::BTreeMap;
