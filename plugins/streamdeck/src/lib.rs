@@ -9,8 +9,8 @@
 //! keys are read.
 //!
 //! The 15-key and the 32-key devices are covered. A device is named by its serial number in lower case.
-//! Devices are found when the plugin starts; one that is unplugged is forgotten, and finding devices that are
-//! plugged in later comes with the next change (F-CS-4).
+//! A device may be plugged in and unplugged while the plugin runs (F-CS-4): it looks at what is attached once
+//! in [`LOOK`], and a device that stops answering is forgotten at once and found again at the next look.
 
 pub mod hid;
 
@@ -20,6 +20,11 @@ use jukelet_plugin_api::types::Error;
 use jukelet_plugin_streamdeck_protocol::{
     FEATURE_LENGTH, INPUT_LENGTH, Keys, Model, SERIAL_REPORT, VENDOR, serial, show_logo,
 };
+use std::time::{Duration, Instant};
+
+/// How often the plugin looks for devices that were plugged in. A surface is to show its screen within two
+/// seconds of being plugged in (S-26); the rest of that time is for opening the device and drawing on it.
+pub const LOOK: Duration = Duration::from_secs(1);
 
 /// A device the bus sees.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,14 +68,21 @@ pub trait Link {
 
 /// The Stream Deck devices of a node, as one control surface plugin.
 pub struct StreamDeck<B: Bus> {
+    bus: B,
     decks: Vec<Deck<B::Link>>,
     host: Box<dyn HostEvents>,
     /// What could not be done with a device that was found, for the program's log.
     log: Vec<String>,
+    /// The devices that are attached and cannot be used, by path, so that each is said once.
+    unusable: Vec<String>,
+    /// When the plugin last looked at what is attached.
+    looked: Instant,
 }
 
 struct Deck<L: Link> {
     id: String,
+    /// What the bus opened the device by; a device that is plugged in again has another.
+    path: String,
     model: Model,
     link: L,
     keys: Keys,
@@ -78,48 +90,90 @@ struct Deck<L: Link> {
 
 impl<B: Bus> StreamDeck<B> {
     /// Opens every Stream Deck the bus sees and this plugin knows.
-    pub fn new(mut bus: B, host: Box<dyn HostEvents>) -> Self {
+    pub fn new(bus: B, host: Box<dyn HostEvents>) -> Self {
         let mut plugin = Self {
+            bus,
             decks: Vec::new(),
             host,
             log: Vec::new(),
+            unusable: Vec::new(),
+            looked: Instant::now(),
         };
-        for found in bus.list() {
-            if found.vendor != VENDOR {
-                continue;
-            }
-            let Some(model) = Model::from_product(found.product) else {
-                // The Mini and the first Stream Deck speak older protocols; Elgato also makes devices that
-                // are not decks. Said, because a deck that stays on its logo needs a reason.
-                plugin.log.push(format!(
-                    "the Elgato device with the product number {:#06x} is not a Stream Deck this plugin knows; \
-                     the 15-key and the 32-key models are",
-                    found.product
-                ));
-                continue;
-            };
-            match open(&mut bus, &found, model) {
-                Ok(deck) if plugin.decks.iter().any(|known| known.id == deck.id) => {
-                    plugin.log.push(format!(
-                        "two devices answer with the serial number '{}'; the second is not used",
-                        deck.id
-                    ));
-                }
-                Ok(deck) => plugin.decks.push(deck),
-                Err(problem) => plugin
-                    .log
-                    .push(format!("a {} is not used: {problem}", model.name())),
-            }
-        }
+        plugin.look();
         if plugin.decks.is_empty() {
             plugin.log.push("no Stream Deck is in use".into());
         }
         plugin
     }
 
+    /// Looks at what is attached now: opens Stream Decks that are new, and forgets those that are no longer
+    /// there. Returns whether the devices of the plugin changed. [`poll`](Self::poll) does this once in
+    /// [`LOOK`]; a program need not call it.
+    pub fn look(&mut self) -> bool {
+        let found = self.bus.list();
+        let listed = |path: &str| found.iter().any(|found| found.path == path);
+        // What could not be used is said once, and again only if it is plugged in again.
+        self.unusable.retain(|path| listed(path));
+        let before = self.decks.len();
+        let gone: Vec<String> = self
+            .decks
+            .iter()
+            .filter(|deck| !listed(&deck.path))
+            .map(|deck| deck.id.clone())
+            .collect();
+        for id in &gone {
+            self.decks.retain(|deck| deck.id != *id);
+            self.log.push(format!("the Stream Deck '{id}' is gone"));
+        }
+        let mut changed = self.decks.len() != before;
+
+        for found in &found {
+            let known = self.decks.iter().any(|deck| deck.path == found.path);
+            if found.vendor != VENDOR || known || self.unusable.contains(&found.path) {
+                continue;
+            }
+            let Some(model) = Model::from_product(found.product) else {
+                // The Mini and the first Stream Deck speak older protocols; Elgato also makes devices that
+                // are not decks. Said, because a deck that stays on its logo needs a reason.
+                self.log.push(format!(
+                    "the Elgato device with the product number {:#06x} is not a Stream Deck this plugin knows; \
+                     the 15-key and the 32-key models are",
+                    found.product
+                ));
+                self.unusable.push(found.path.clone());
+                continue;
+            };
+            match open(&mut self.bus, found, model) {
+                Ok(deck) if self.decks.iter().any(|known| known.id == deck.id) => {
+                    self.log.push(format!(
+                        "two devices answer with the serial number '{}'; the second is not used",
+                        deck.id
+                    ));
+                    self.unusable.push(found.path.clone());
+                }
+                Ok(deck) => {
+                    self.decks.push(deck);
+                    changed = true;
+                }
+                Err(problem) => {
+                    self.log
+                        .push(format!("a {} is not used: {problem}", model.name()));
+                    self.unusable.push(found.path.clone());
+                }
+            }
+        }
+        changed
+    }
+
     /// Reads the keys of every device and reports presses and releases to the host. A device that no longer
-    /// answers is forgotten and the host is told that the devices changed.
+    /// answers is forgotten, one that was plugged in is opened, and the host is told that the devices changed.
     pub fn poll(&mut self) {
+        if self.looked.elapsed() >= LOOK {
+            self.looked = Instant::now();
+            if self.look() {
+                self.host.devices_changed();
+            }
+        }
         let mut report = [0; INPUT_LENGTH];
         let mut lost = Vec::new();
         for deck in &mut self.decks {
@@ -202,6 +256,7 @@ fn open<B: Bus>(bus: &mut B, found: &Found, model: Model) -> Result<Deck<B::Link
     }
     Ok(Deck {
         id,
+        path: found.path.clone(),
         model,
         link,
         keys: Keys::new(model),

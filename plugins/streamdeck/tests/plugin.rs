@@ -3,7 +3,7 @@
 
 use jukelet_plugin_api::surface::{Device, Image, Surface};
 use jukelet_plugin_api::types::Error;
-use jukelet_plugin_streamdeck::{Bus, Found, Link, Lost, StreamDeck};
+use jukelet_plugin_streamdeck::{Bus, Found, LOOK, Link, Lost, StreamDeck};
 use jukelet_sdk::{Recorder, Reported, surface};
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -51,22 +51,58 @@ fn keys_down(device: &Shared, down: &[usize]) {
     device.ready.push_back(report);
 }
 
-struct Script(Vec<(u16, u16, Shared)>);
+/// What is attached to the scripted bus: a path, the vendor, the product, and the device. A test keeps a clone
+/// and plugs devices in and out.
+#[derive(Clone, Default)]
+struct Script(Rc<RefCell<Vec<Attached>>>);
+
+/// A path, the vendor, the product, and the device.
+type Attached = (String, u16, u16, Shared);
+
+impl Script {
+    /// A bus with these devices, at the paths "0", "1", …
+    fn with(devices: Vec<(u16, u16, Shared)>) -> Self {
+        let script = Self::default();
+        for (number, (vendor, product, device)) in devices.into_iter().enumerate() {
+            script.plug(&number.to_string(), vendor, product, device);
+        }
+        script
+    }
+
+    fn plug(&self, path: &str, vendor: u16, product: u16, device: Shared) {
+        self.0
+            .borrow_mut()
+            .push((path.into(), vendor, product, device));
+    }
+
+    /// Pulls the cable: the device stops answering and the bus no longer lists it.
+    fn unplug(&self, path: &str) {
+        let mut attached = self.0.borrow_mut();
+        for (_, _, _, device) in attached.iter().filter(|(at, ..)| at == path) {
+            device.borrow_mut().unplugged = true;
+        }
+        attached.retain(|(at, ..)| at != path);
+    }
+}
 
 impl Bus for Script {
     type Link = Wire;
 
     fn list(&mut self) -> Vec<Found> {
-        let found = |(number, (vendor, product, _)): (usize, &(u16, u16, Shared))| Found {
-            path: number.to_string(),
+        let found = |(path, vendor, product, _): &Attached| Found {
+            path: path.clone(),
             vendor: *vendor,
             product: *product,
         };
-        self.0.iter().enumerate().map(found).collect()
+        self.0.borrow().iter().map(found).collect()
     }
 
     fn open(&mut self, found: &Found) -> Result<Wire, String> {
-        let (_, _, device) = &self.0[found.path.parse::<usize>().unwrap()];
+        let attached = self.0.borrow();
+        let (.., device) = attached
+            .iter()
+            .find(|(path, ..)| *path == found.path)
+            .ok_or("it is not there")?;
         if device.borrow().held {
             Err("it cannot be opened".into())
         } else {
@@ -165,7 +201,7 @@ impl surface::Harness for Harness {
 fn the_plugin_keeps_the_contract_of_a_surface() {
     let (xl, mk2) = (fake("A00XX00000TEST", 32), fake("CL00X0X00000", 15));
     let host = Recorder::new();
-    let bus = Script(vec![(ELGATO, XL, xl.clone()), (ELGATO, MK2, mk2.clone())]);
+    let bus = Script::with(vec![(ELGATO, XL, xl.clone()), (ELGATO, MK2, mk2.clone())]);
     let mut harness = Harness {
         plugin: StreamDeck::new(bus, Box::new(host.clone())),
         host,
@@ -178,7 +214,7 @@ fn the_plugin_keeps_the_contract_of_a_surface() {
 #[test]
 fn devices_are_named_by_serial_number_and_described_by_model() {
     let host = Recorder::new();
-    let bus = Script(vec![
+    let bus = Script::with(vec![
         (ELGATO, XL, fake("A00XX00000TEST", 32)),
         (ELGATO, MK2, fake("CL00X0X00000", 15)),
     ]);
@@ -214,7 +250,7 @@ fn what_is_not_a_known_deck_or_does_not_open_is_left_alone() {
         fake("A00XX00000TEST", 32),
     );
     held.borrow_mut().held = true;
-    let bus = Script(vec![
+    let bus = Script::with(vec![
         (0x05ac, XL, keyboard.clone()),
         (ELGATO, MINI, mini.clone()),
         (ELGATO, XL, held),
@@ -246,7 +282,7 @@ fn what_is_not_a_known_deck_or_does_not_open_is_left_alone() {
 
 #[test]
 fn a_plugin_without_a_deck_says_so() {
-    let bus = Script(vec![(0x05ac, XL, fake("KEYBOARD", 0))]);
+    let bus = Script::with(vec![(0x05ac, XL, fake("KEYBOARD", 0))]);
     let mut plugin = StreamDeck::new(bus, Box::new(Recorder::new()));
     assert_eq!(plugin.devices().unwrap(), []);
     assert_eq!(plugin.take_log(), ["no Stream Deck is in use"]);
@@ -255,7 +291,7 @@ fn a_plugin_without_a_deck_says_so() {
 #[test]
 fn an_image_goes_to_its_key_and_clear_darkens_every_key() {
     let xl = fake("A00XX00000TEST", 32);
-    let bus = Script(vec![(ELGATO, XL, xl.clone())]);
+    let bus = Script::with(vec![(ELGATO, XL, xl.clone())]);
     let mut plugin = StreamDeck::new(bus, Box::new(Recorder::new()));
     let id = String::from("a00xx00000test");
 
@@ -277,7 +313,7 @@ fn an_image_goes_to_its_key_and_clear_darkens_every_key() {
 fn an_unplugged_device_is_forgotten_and_its_held_key_is_not_a_press() {
     let (xl, mk2) = (fake("A00XX00000TEST", 32), fake("CL00X0X00000", 15));
     let host = Recorder::new();
-    let bus = Script(vec![(ELGATO, XL, xl.clone()), (ELGATO, MK2, mk2.clone())]);
+    let bus = Script::with(vec![(ELGATO, XL, xl.clone()), (ELGATO, MK2, mk2.clone())]);
     let mut plugin = StreamDeck::new(bus, Box::new(host.clone()));
     let id = String::from("a00xx00000test");
 
@@ -324,9 +360,136 @@ fn an_unplugged_device_is_forgotten_and_its_held_key_is_not_a_press() {
 #[test]
 fn a_device_gets_its_logo_back_when_the_plugin_ends() {
     let xl = fake("A00XX00000TEST", 32);
-    let bus = Script(vec![(ELGATO, XL, xl.clone())]);
+    let bus = Script::with(vec![(ELGATO, XL, xl.clone())]);
     drop(StreamDeck::new(bus, Box::new(Recorder::new())));
     let device = xl.borrow();
     assert_eq!(device.features.len(), 1);
     assert_eq!(device.features[0][..2], [0x03, 0x02]);
+}
+
+#[test]
+fn a_deck_that_is_plugged_in_is_found_at_the_next_look() {
+    let host = Recorder::new();
+    let bus = Script::default();
+    let mut plugin = StreamDeck::new(bus.clone(), Box::new(host.clone()));
+    assert_eq!(plugin.take_log(), ["no Stream Deck is in use"]);
+    assert!(!plugin.look(), "nothing is attached");
+
+    bus.plug("usb-1", ELGATO, XL, fake("A00XX00000TEST", 32));
+    assert!(plugin.look());
+    assert!(!plugin.look(), "found once");
+    let ids: Vec<String> = plugin
+        .devices()
+        .unwrap()
+        .into_iter()
+        .map(|d| d.id)
+        .collect();
+    assert_eq!(ids, ["a00xx00000test"]);
+    plugin
+        .set_key_image("a00xx00000test".into(), 0, 0, image(96))
+        .unwrap();
+    assert_eq!(plugin.take_log(), Vec::<String>::new());
+    assert_eq!(host.take(), [], "the one who looks tells the host");
+}
+
+#[test]
+fn a_deck_that_comes_back_is_the_same_surface_and_its_keys_start_up() {
+    let host = Recorder::new();
+    let first = fake("A00XX00000TEST", 32);
+    let bus = Script::with(vec![(ELGATO, XL, first.clone())]);
+    let mut plugin = StreamDeck::new(bus.clone(), Box::new(host.clone()));
+    let id = String::from("a00xx00000test");
+
+    keys_down(&first, &[5]);
+    plugin.poll();
+    host.take();
+    bus.unplug("0");
+    assert!(plugin.look(), "its absence is seen without reading it");
+    assert_eq!(plugin.devices().unwrap(), []);
+    assert_eq!(
+        plugin.take_log(),
+        ["the Stream Deck 'a00xx00000test' is gone"]
+    );
+
+    // The same deck at another place on the bus.
+    let again = fake("A00XX00000TEST", 32);
+    bus.plug("usb-7", ELGATO, XL, again.clone());
+    assert!(plugin.look());
+    assert_eq!(plugin.devices().unwrap()[0].id, id);
+
+    // The key that was down when the cable was pulled is up now: its release is not owed.
+    keys_down(&again, &[]);
+    keys_down(&again, &[5]);
+    plugin.poll();
+    assert_eq!(
+        host.take(),
+        [Reported::KeyDown {
+            device: id,
+            row: 0,
+            column: 5
+        }]
+    );
+}
+
+#[test]
+fn a_deck_that_failed_once_is_opened_again() {
+    let host = Recorder::new();
+    let xl = fake("A00XX00000TEST", 32);
+    let bus = Script::with(vec![(ELGATO, XL, xl.clone())]);
+    let mut plugin = StreamDeck::new(bus, Box::new(host.clone()));
+
+    // One write fails although the device stays attached: the machine slept, the cable flickered.
+    xl.borrow_mut().unplugged = true;
+    assert_eq!(
+        plugin.set_key_image("a00xx00000test".into(), 0, 0, image(96)),
+        Err(Error::DeviceGone)
+    );
+    assert_eq!(host.take(), [Reported::DevicesChanged]);
+    xl.borrow_mut().unplugged = false;
+
+    assert!(plugin.look(), "it is still listed, so it is opened again");
+    assert_eq!(plugin.devices().unwrap().len(), 1);
+}
+
+#[test]
+fn what_cannot_be_used_is_said_once_until_it_is_plugged_in_again() {
+    let held = fake("A00XX00000HELD", 32);
+    held.borrow_mut().held = true;
+    let bus = Script::with(vec![(ELGATO, MINI, fake("BL00X0X00000", 6))]);
+    bus.plug("held", ELGATO, XL, held.clone());
+    let mut plugin = StreamDeck::new(bus.clone(), Box::new(Recorder::new()));
+    assert_eq!(
+        plugin.take_log().len(),
+        3,
+        "the Mini, the held one, no deck"
+    );
+
+    for _ in 0..3 {
+        assert!(!plugin.look());
+    }
+    assert_eq!(plugin.take_log(), Vec::<String>::new(), "not again");
+
+    // The other program lets go and the deck is plugged in again.
+    bus.unplug("held");
+    assert!(!plugin.look());
+    held.borrow_mut().held = false;
+    held.borrow_mut().unplugged = false;
+    bus.plug("held", ELGATO, XL, held);
+    assert!(plugin.look());
+    assert_eq!(plugin.take_log(), Vec::<String>::new());
+}
+
+#[test]
+fn reading_the_keys_also_looks_for_devices_once_in_a_while() {
+    let host = Recorder::new();
+    let bus = Script::default();
+    let mut plugin = StreamDeck::new(bus.clone(), Box::new(host.clone()));
+    bus.plug("usb-1", ELGATO, XL, fake("A00XX00000TEST", 32));
+
+    plugin.poll();
+    assert_eq!(host.take(), [], "it has just looked");
+    std::thread::sleep(LOOK);
+    plugin.poll();
+    assert_eq!(host.take(), [Reported::DevicesChanged]);
+    assert_eq!(plugin.devices().unwrap().len(), 1);
 }
