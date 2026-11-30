@@ -277,6 +277,19 @@ fn the_virtual_surface_passes_the_surface_suite() {
 }
 
 #[test]
+fn the_virtual_surface_remembers_its_brightness() {
+    let mut decks = decks();
+    assert_eq!(decks.surface.brightness("xl"), Some(100), "until told");
+    decks.surface.set_brightness("xl".into(), 15).unwrap();
+    assert_eq!(decks.surface.brightness("xl"), Some(15));
+    assert_eq!(decks.surface.brightness("mini"), Some(100), "each its own");
+    // A host sends no more than 100; if one does, all of it is all there is.
+    decks.surface.set_brightness("xl".into(), 250).unwrap();
+    assert_eq!(decks.surface.brightness("xl"), Some(100));
+    assert_eq!(decks.surface.brightness("nobody"), None);
+}
+
+#[test]
 fn the_virtual_surface_remembers_what_it_shows() {
     let Decks { mut surface, .. } = decks();
     let image = |shade| Image {

@@ -657,8 +657,20 @@ fn the_host_sets_the_brightness_of_a_deck() {
     plugin.set_brightness(id.clone(), 15).unwrap();
     assert_eq!(xl.borrow().features.last().unwrap()[..3], [0x03, 0x08, 15]);
 
-    // A deck that does not take it is gone, as with an image.
-    xl.borrow_mut().unplugged = true;
-    assert_eq!(plugin.set_brightness(id, 80), Err(Error::DeviceGone));
-    assert_eq!(host.take(), [Reported::DevicesChanged]);
+    // A deck that does not take it is told apart from one that is gone: it may still take images.
+    xl.borrow_mut().deaf_to_features = true;
+    assert!(matches!(
+        plugin.set_brightness(id.clone(), 80),
+        Err(Error::Other(_))
+    ));
+    assert_eq!(host.take(), [], "the devices did not change");
+    plugin.set_key_image(id.clone(), 0, 0, image(96)).unwrap();
+    assert_eq!(
+        plugin.take_log(),
+        ["the Stream Deck 'a00xx00000test' did not take its brightness and keeps the one it had"]
+    );
+    assert_eq!(
+        plugin.set_brightness("nobody".into(), 80),
+        Err(Error::DeviceGone)
+    );
 }
