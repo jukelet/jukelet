@@ -1,6 +1,23 @@
 {
   "components": {
     "schemas": {
+      "Change": {
+        "additionalProperties": false,
+        "description": "`config.change`: change the managed layer. All edits are made together; the configuration that results is\nvalidated as a whole and applied without a restart, or nothing is changed and the error says what is wrong.",
+        "properties": {
+          "edits": {
+            "description": "The edits, made in this order.",
+            "items": {
+              "$ref": "#/components/schemas/Edit"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "edits"
+        ],
+        "type": "object"
+      },
       "Described": {
         "additionalProperties": false,
         "description": "What a node has.",
@@ -8,6 +25,11 @@
           "default-output": {
             "description": "The output that presses on the surfaces play on. It is named also while it is not attached.",
             "type": "string"
+          },
+          "keeps-changes": {
+            "default": false,
+            "description": "Whether the node has a place to keep changes of its configuration (ADR 0005). Without one,\n`config.change` and `config.overrides` are refused, and a client need not offer or ask them.",
+            "type": "boolean"
           },
           "outputs": {
             "description": "The attached outputs, in the order of their names.",
@@ -30,6 +52,91 @@
           "default-output"
         ],
         "type": "object"
+      },
+      "Edit": {
+        "description": "One edit of the managed layer.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "Put a value at a path, in place of what the managed layer has there. The value overrides what the\nlayers below say; a map merges with theirs, and the map `{ \"$remove\": true }` removes what they say.",
+            "properties": {
+              "set": {
+                "additionalProperties": false,
+                "properties": {
+                  "path": {
+                    "description": "The keys that lead to the value: `[\"screens\", \"stories\", \"placements\", \"sam\", \"label\"]`.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "value": true
+                },
+                "required": [
+                  "path",
+                  "value"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "set"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Take what the managed layer has at a path out of it, so that the layers below show again. Dropping\nwhat is not there changes nothing.",
+            "properties": {
+              "drop": {
+                "additionalProperties": false,
+                "properties": {
+                  "path": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "path"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "drop"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "Effect": {
+        "description": "What an override does to the layers below.",
+        "oneOf": [
+          {
+            "enum": [
+              "changes",
+              "removes"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "adds",
+            "description": "There was nothing below.",
+            "type": "string"
+          },
+          {
+            "const": "changes-nothing",
+            "description": "It says what the layers below say already.",
+            "type": "string"
+          },
+          {
+            "const": "removes-nothing",
+            "description": "It removes what is not there.",
+            "type": "string"
+          }
+        ]
       },
       "Error": {
         "additionalProperties": false,
@@ -247,9 +354,104 @@
         ],
         "type": "object"
       },
+      "Overridden": {
+        "additionalProperties": false,
+        "description": "The overrides of the managed layer.",
+        "properties": {
+          "overrides": {
+            "items": {
+              "$ref": "#/components/schemas/Override"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "overrides"
+        ],
+        "type": "object"
+      },
+      "Override": {
+        "additionalProperties": false,
+        "description": "One value that the managed layer says.",
+        "properties": {
+          "after": {
+            "description": "What the managed layer puts there; nothing where it removes."
+          },
+          "before": {
+            "description": "What the layers below say there, if they say anything."
+          },
+          "defined": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Place"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the value below is written, if there is one: the panel shows that it is defined in a file."
+          },
+          "effect": {
+            "$ref": "#/components/schemas/Effect"
+          },
+          "path": {
+            "description": "The keys that lead to the value.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "path",
+          "effect"
+        ],
+        "type": "object"
+      },
+      "Overrides": {
+        "additionalProperties": false,
+        "description": "`config.overrides`: what the managed layer overrides in the layers below it, value by value.",
+        "type": "object"
+      },
       "Overview": {
         "additionalProperties": false,
         "description": "`node.overview`: the surfaces and outputs of the node, for a client that does not know their names yet.",
+        "type": "object"
+      },
+      "Place": {
+        "additionalProperties": false,
+        "description": "Where a value of the configuration is written.",
+        "properties": {
+          "column": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "document": {
+            "description": "The document: a file's path on the node.",
+            "type": "string"
+          },
+          "layer": {
+            "description": "The layer: `defaults`, `files` or `managed`.",
+            "type": "string"
+          },
+          "line": {
+            "description": "The line and the column in the document, counted from 1, where they are known.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "layer",
+          "document"
+        ],
         "type": "object"
       },
       "Playing": {
@@ -466,6 +668,44 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/commands/config.change": {
+      "post": {
+        "operationId": "config.change",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Change"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "null"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "summary": "`config.change`: change the managed layer"
+      }
+    },
     "/api/v1/commands/playback.stop": {
       "post": {
         "operationId": "playback.stop",
@@ -540,6 +780,35 @@
           }
         },
         "summary": "`surface.press`: a key of a surface was pressed"
+      }
+    },
+    "/api/v1/queries/config.overrides": {
+      "get": {
+        "operationId": "config.overrides",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Overridden"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "summary": "`config.overrides`: what the managed layer overrides in the layers below it, value by value"
       }
     },
     "/api/v1/queries/node.overview": {

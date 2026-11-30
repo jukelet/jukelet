@@ -377,7 +377,8 @@ fn status_says_what_a_running_node_has_and_does() {
              Surfaces:\n  deck: 32 keys in 4 rows, page 2 of 3\n\n\
              Outputs:\n  sonos/kitchen: paused, \"Kind of Blue\"\n  \
              sonos/salon: the node refused playback.now-playing: there is no output 'sonos/salon'\n\n\
-             A press on a surface plays on local/speaker, which is not attached.\n"
+             A press on a surface plays on local/speaker, which is not attached.\n\
+             The node keeps no changes of its configuration: it was started without a place for them.\n"
         )
     );
 

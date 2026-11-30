@@ -288,9 +288,97 @@ fn the_overview_of_a_node() {
         surfaces: vec!["deck".parse().unwrap()],
         outputs: vec!["demo/browser".parse().unwrap()],
         default_output: "demo/browser".parse().unwrap(),
+        keeps_changes: true,
     };
     is_written_as(
         &described,
-        json!({ "surfaces": ["deck"], "outputs": ["demo/browser"], "default-output": "demo/browser" }),
+        json!({
+            "surfaces": ["deck"], "outputs": ["demo/browser"], "default-output": "demo/browser",
+            "keeps-changes": true,
+        }),
+    );
+    // A node of before the field was there keeps none.
+    let older = json!({ "surfaces": [], "outputs": [], "default-output": "demo/browser" });
+    assert!(
+        !serde_json::from_value::<Described>(older)
+            .unwrap()
+            .keeps_changes
+    );
+}
+
+#[test]
+fn the_configuration_is_changed_by_edits_and_its_overrides_are_listed() {
+    use jukelet_api::config::{Change, Edit, Effect, Overridden, Override, Overrides, Place};
+
+    assert_eq!(
+        (Change::NAME, Change::KIND),
+        ("config.change", Kind::Command)
+    );
+    assert_eq!(
+        (Overrides::NAME, Overrides::KIND),
+        ("config.overrides", Kind::Query)
+    );
+    let label = vec!["screens".to_string(), "stories".into(), "name".into()];
+    let change = Change {
+        edits: vec![
+            Edit::Set {
+                path: label.clone(),
+                value: json!("Tales"),
+            },
+            Edit::Set {
+                path: vec!["screens".into(), "music".into()],
+                value: json!({ "$remove": true }),
+            },
+            Edit::Drop {
+                path: label.clone(),
+            },
+        ],
+    };
+    is_written_as(
+        &change,
+        json!({ "edits": [
+            { "set": { "path": ["screens", "stories", "name"], "value": "Tales" } },
+            { "set": { "path": ["screens", "music"], "value": { "$remove": true } } },
+            { "drop": { "path": ["screens", "stories", "name"] } },
+        ] }),
+    );
+    assert!(serde_json::from_value::<Change>(json!({})).is_err());
+    assert!(serde_json::from_value::<Change>(json!({ "edits": [{ "rename": {} }] })).is_err());
+    assert!(
+        serde_json::from_value::<Change>(json!({ "edits": [{ "set": { "path": [] } }] })).is_err()
+    );
+
+    let overridden = Overridden {
+        overrides: vec![
+            Override {
+                path: label,
+                effect: Effect::Changes,
+                before: Some(json!("Stories")),
+                after: Some(json!("Tales")),
+                defined: Some(Place {
+                    layer: "files".into(),
+                    document: "home.yaml".into(),
+                    line: Some(12),
+                    column: Some(11),
+                }),
+            },
+            Override {
+                path: vec!["screens".into(), "gone".into()],
+                effect: Effect::RemovesNothing,
+                before: None,
+                after: None,
+                defined: None,
+            },
+        ],
+    };
+    is_written_as(
+        &overridden,
+        json!({ "overrides": [
+            {
+                "path": ["screens", "stories", "name"], "effect": "changes", "before": "Stories", "after": "Tales",
+                "defined": { "layer": "files", "document": "home.yaml", "line": 12, "column": 11 },
+            },
+            { "path": ["screens", "gone"], "effect": "removes-nothing" },
+        ] }),
     );
 }

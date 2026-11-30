@@ -58,6 +58,20 @@ pub trait Plugins {
     ) -> Result<Box<dyn Surface>, String>;
 }
 
+/// What keeps the node's managed layer and changes it (ADR 0005). The program that runs the node gives it one
+/// if it has a place for the layer: changing the configuration needs the files and the plugins, which are the
+/// program's.
+pub trait Configuration {
+    /// Makes the edits in the managed layer and has the node apply what results, or changes nothing.
+    fn change(
+        &mut self,
+        node: &mut Node,
+        change: &jukelet_api::config::Change,
+    ) -> Result<(), jukelet_api::error::Error>;
+    /// What the managed layer overrides.
+    fn overrides(&mut self) -> Result<jukelet_api::config::Overridden, jukelet_api::error::Error>;
+}
+
 /// Something a plugin reported, with the plugin it came from.
 enum Report {
     DevicesChanged(Origin),
@@ -151,6 +165,8 @@ pub struct Node {
     queue: Queue,
     /// The configuration the node runs.
     config: Config,
+    /// What changes the configuration through the API, if the program gave the node one.
+    configuration: Option<Box<dyn Configuration>>,
     sources: BTreeMap<ConfigKey, SourceInstance>,
     /// The output and surface instances, by a number that is never used twice: a plugin reports under its
     /// number, and what an instance that is gone still had to say is dropped.
@@ -270,6 +286,7 @@ impl Node {
             unspent: Duration::ZERO,
             queue,
             config: config.clone(),
+            configuration: None,
             sources,
             outputs,
             surfaces,
@@ -306,6 +323,12 @@ impl Node {
     /// The configuration the node runs.
     pub fn config(&self) -> &Config {
         &self.config
+    }
+
+    /// Gives the node what changes its configuration through the API. Without it the node refuses such
+    /// changes: it has nowhere to keep them.
+    pub fn set_configuration(&mut self, configuration: Box<dyn Configuration>) {
+        self.configuration = Some(configuration);
     }
 
     /// Applies a changed configuration without a restart, as a whole or not at all (ADR 0005, S-25). `Ok`

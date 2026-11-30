@@ -4,6 +4,23 @@
  */
 
 export interface paths {
+    "/api/v1/commands/config.change": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** `config.change`: change the managed layer */
+        post: operations["config.change"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/commands/playback.stop": {
         parameters: {
             query?: never;
@@ -32,6 +49,23 @@ export interface paths {
         put?: never;
         /** `surface.press`: a key of a surface was pressed */
         post: operations["surface.press"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/queries/config.overrides": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** `config.overrides`: what the managed layer overrides in the layers below it, value by value */
+        get: operations["config.overrides"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -113,15 +147,43 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * @description `config.change`: change the managed layer. All edits are made together; the configuration that results is
+         *     validated as a whole and applied without a restart, or nothing is changed and the error says what is wrong.
+         */
+        Change: {
+            /** @description The edits, made in this order. */
+            edits: components["schemas"]["Edit"][];
+        };
         /** @description What a node has. */
         Described: {
             /** @description The output that presses on the surfaces play on. It is named also while it is not attached. */
             "default-output": string;
+            /**
+             * @description Whether the node has a place to keep changes of its configuration (ADR 0005). Without one,
+             *     `config.change` and `config.overrides` are refused, and a client need not offer or ask them.
+             * @default false
+             */
+            "keeps-changes": boolean;
             /** @description The attached outputs, in the order of their names. */
             outputs: string[];
             /** @description The attached surfaces that can be named in the API, in the order of their names. */
             surfaces: string[];
         };
+        /** @description One edit of the managed layer. */
+        Edit: {
+            set: {
+                /** @description The keys that lead to the value: `["screens", "stories", "placements", "sam", "label"]`. */
+                path: string[];
+                value: unknown;
+            };
+        } | {
+            drop: {
+                path: string[];
+            };
+        };
+        /** @description What an override does to the layers below. */
+        Effect: ("changes" | "removes") | "adds" | "changes-nothing" | "removes-nothing";
         /** @description Why an operation was not carried out. */
         Error: {
             kind: components["schemas"]["ErrorKind"];
@@ -192,8 +254,40 @@ export interface components {
         NowPlaying: {
             output: string;
         };
+        /** @description The overrides of the managed layer. */
+        Overridden: {
+            overrides: components["schemas"]["Override"][];
+        };
+        /** @description One value that the managed layer says. */
+        Override: {
+            /** @description What the managed layer puts there; nothing where it removes. */
+            after?: unknown;
+            /** @description What the layers below say there, if they say anything. */
+            before?: unknown;
+            /** @description Where the value below is written, if there is one: the panel shows that it is defined in a file. */
+            defined?: components["schemas"]["Place"] | null;
+            effect: components["schemas"]["Effect"];
+            /** @description The keys that lead to the value. */
+            path: string[];
+        };
+        /** @description `config.overrides`: what the managed layer overrides in the layers below it, value by value. */
+        Overrides: Record<string, never>;
         /** @description `node.overview`: the surfaces and outputs of the node, for a client that does not know their names yet. */
         Overview: Record<string, never>;
+        /** @description Where a value of the configuration is written. */
+        Place: {
+            /** Format: uint64 */
+            column?: number | null;
+            /** @description The document: a file's path on the node. */
+            document: string;
+            /** @description The layer: `defaults`, `files` or `managed`. */
+            layer: string;
+            /**
+             * Format: uint64
+             * @description The line and the column in the document, counted from 1, where they are known.
+             */
+            line?: number | null;
+        };
         /**
          * @description The playback of an output. Only what Jukelet started is reported: a speaker that someone started from a
          *     phone plays nothing here (F-SES-8).
@@ -268,6 +362,39 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    "config.change": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Change"];
+            };
+        };
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": null;
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     "playback.stop": {
         parameters: {
             query?: never;
@@ -321,6 +448,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": null;
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "config.overrides": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Overridden"];
                 };
             };
             /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */

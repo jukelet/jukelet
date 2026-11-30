@@ -5,6 +5,7 @@
 //! their merge. A configuration that cannot be read or does not validate is reported with the document, the
 //! place and the reason (S-25), and nothing of it is applied.
 
+pub mod managed;
 pub mod watch;
 
 pub use jukelet_core::config::layers::{Effect, Layer, Override};

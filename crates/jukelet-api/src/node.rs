@@ -31,4 +31,8 @@ pub struct Described {
     /// The output that presses on the surfaces play on. It is named also while it is not attached.
     #[schemars(with = "String")]
     pub default_output: ConfigKey,
+    /// Whether the node has a place to keep changes of its configuration (ADR 0005). Without one,
+    /// `config.change` and `config.overrides` are refused, and a client need not offer or ask them.
+    #[serde(default)]
+    pub keeps_changes: bool,
 }
