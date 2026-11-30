@@ -289,6 +289,21 @@ fn layers_are_read_from_a_folder_and_a_managed_file() {
         ["sam=Fireman Sam", "bookworm=Bookworm"]
     );
 
+    // A managed file among the documents would be read as both layers; that is said plainly.
+    std::fs::write(folder.join("screens/managed.yaml"), "schema: 1\n").unwrap();
+    let inside = folder.join("screens/../screens/managed.yaml");
+    let found = Layers::read(&folder, Some(&inside)).unwrap_err();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].layer, Some(Layer::Managed));
+    assert!(
+        found[0]
+            .message
+            .starts_with("the managed file is among the documents of"),
+        "{}",
+        found[0]
+    );
+    std::fs::remove_file(folder.join("screens/managed.yaml")).unwrap();
+
     // A problem names the file as it was found.
     std::fs::write(&managed, "schema: 1\nprofiles:\n  family: { home: gone }\n").unwrap();
     let found = Layers::read(&folder, Some(&managed))
