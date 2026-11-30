@@ -982,3 +982,42 @@ fn two_slots_that_hold_one_key_of_a_variants_grid_are_refused() {
     );
     parse(&dropped, "home.yaml").expect("one slot is dropped");
 }
+
+#[test]
+fn a_refused_template_says_what_it_found() {
+    // A screen's template that is no key is quoted, as every other key is.
+    let empty = with_templates(NAVIGATION).replacen(
+        "    name: Music\n",
+        "    name: Music\n    template: ''\n",
+        1,
+    );
+    let found = problems(&empty);
+    assert!(
+        found.len() == 1 && found[0].contains("screens.music.template: '': "),
+        "{found:?}"
+    );
+    let upper = empty.replacen("template: ''", "template: Sparse", 1);
+    let found = problems(&upper);
+    assert!(
+        found.len() == 1 && found[0].contains("screens.music.template: 'Sparse': "),
+        "{found:?}"
+    );
+
+    // A variant that leaves too little room on a grid where the template holds no key, only paging slots, is told
+    // so without counting slots that hold nothing there.
+    let paging_only = format!(
+        "{}household: {{ layout-template: paging }}\ntemplates:\n  paging:\n    slots:\n      \
+         later: {{ anchor: bottom-right, action: nav.next-page }}\n",
+        stories_laid_out(
+            "      mode: fixed\n      variants:\n        3x1: { clock: [1, 1], again: [1, 2] }\n"
+        )
+    );
+    assert_eq!(
+        problems(&paging_only),
+        [
+            "home.yaml:29:9: screens.stories.layout.variants.3x1: the variant leaves 1 of its 3 keys free, and \
+             the 2 placements it does not position need more than that; it has to leave two keys free for turning \
+             the pages"
+        ]
+    );
+}
