@@ -34,7 +34,7 @@ device; such runs need the owner's permission (`CLAUDE.md`).
 | No. | Pull request | Hardware | Done |
 |---|---|---|---|
 | A1 | Errors in what a configuration says carry the file and the line (S-25, F-CFG-2) | no | yes |
-| A2 | The layers `defaults`, `files`, `managed` and their merge rules (ADR 0005) | no | |
+| A2 | The layers `defaults`, `files`, `managed` and their merge rules (ADR 0005) | no | yes: read and merged at the start; section 5 |
 | A3 | A change is applied as a whole without a restart, or rejected as a whole | no | |
 | A4 | Watching the configuration files | no | |
 | A5 | The CLI: `jukelet config check`, `config diff`, diagnostics | no | |
@@ -165,3 +165,22 @@ to a Mac; nothing was tried on a 15-key device or on a Mini.
 - The Mini (0x0063, 0x0090 and others) uses an older protocol: BMP of 80 × 80 pixels rotated by 90°, a header of
   16 bytes without a length, an input report of 65 bytes, and feature reports of its own. Its documentation
   leaves more open than that of the other two.
+
+## 5. What is known about the configuration layers
+
+Built in A2 on 2026-11-30; `config-schema.md`, section 10, says what a document may say and how it is read.
+
+- The merge is the core's (`jukelet_core::config::layers::merge`): documents as data in, the effective document
+  and the origin of every value out. It knows no YAML and no files, so the Embedded variant can use it.
+- The host's `jukelet_host::config::Layers` holds the documents as text and makes a `Config` of them, or
+  diagnostics. It is built once, at the start, by `jukeletd run <file or folder> [--managed <file>]`. A3 has to
+  keep a `Layers` and the running `Config`, build a candidate from changed documents and swap or reject; nothing
+  of that exists, and `Node::start` is still the only way a configuration reaches a node.
+- `Layers` cannot yet replace or drop one document; A3 and A4 need that (a changed file, a deleted file).
+- The effective document is not kept after `Layers::config`: `config show --effective` and `config diff` (A5)
+  need it, with the layer of each value, which `Merged::origin` already answers.
+- Nothing writes the managed layer (A6), and where it lives without `--managed` is open
+  (`config-schema.md`, open point 8). Change sets, their inverse and the audit trail of ADR 0005 are not begun.
+- Two readings of the documents were chosen while building and wait for the owner: a removal marker with other
+  keys replaces the map (open point 7), and a value is typed by how it is written, so `label: 123` needs quotes
+  (section 10).
