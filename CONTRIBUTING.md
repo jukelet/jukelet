@@ -66,8 +66,9 @@ its API; it is the quickest way to see a change at work.
 this machine. A folder in place of the file is read as every `*.yaml` and `*.yml` file in and below it, and
 `--managed <file>` names a document that overrides them value by value (the layers of ADR 0005;
 `docs/config-schema.md`, section 10). While the node runs, an edit to these files is applied within about a
-second, without a restart; an edit that is not valid is reported on standard error with its file and line, and
-changes nothing. A surface with `plugin: streamdeck` is every Stream Deck with 15 or 32
+second, without a restart; an edit that is not valid is reported on standard error with its file and line, one
+that the node cannot apply with its reason, and neither changes anything. A new document is noticed within about
+ten seconds. A surface with `plugin: streamdeck` is every Stream Deck with 15 or 32
 keys that is attached, also one that is plugged in later; each is named by its serial number in lower case.
 `brightness: 60` on the
 station sets how bright its surfaces are, in per cent, and `dim: { after-inactivity: 2m, to: 5 }` dims them when

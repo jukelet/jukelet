@@ -524,11 +524,14 @@ Since milestone 0.1 (2026-11-30) a configuration is read as the layers `defaults
   A folder below the configuration folder that cannot be read stops the start, also one that holds no document
   (`lost+found` at the root of a volume): it may hold one, and a configuration must not mean less than it says. Such a
   folder is kept out by keeping the documents one folder deeper.
-- While `jukeletd run` runs, it looks at the documents of both layers twice a second and applies a change within about a
-  second of the last write, as a whole or not at all: an edit that does not validate, or that names a plugin the program
-  does not have, is written to the program's log with the document, the line and the reason, and the node runs on as it
-  was (S-25). Files that appear and disappear are changes like any other. A document that is saved while it is half
-  written is waited for: a change counts when two looks in a row read the same.
+- While `jukeletd run` runs, it reads the documents of both layers again twice a second and applies a change within
+  about a second of the last write, as a whole or not at all (S-25). An edit that does not validate is written to the
+  program's log with the document, the line and the reason. One that validates and that the node cannot apply, because
+  it names a plugin the program does not have or a device that cannot be opened, is written with the instance and the
+  reason, without a line; it is not tried again until a file changes. In both cases the node runs on as it was. A
+  document that is saved while it is half written is waited for: a change counts when two looks in a row read the same.
+  Documents that appear or disappear are changes like any other, and are noticed later than an edit, within about ten
+  seconds: the folder is walked at every twentieth look, because it may hold much besides documents.
 - `jukeletd run` names the managed file when it starts and says when it is not there, so that a mistyped path does not
   pass for a household that changed nothing.
 - A mistake of shape (an unknown key, a wrong type, a missing field) is found in the merged document, so its text now
