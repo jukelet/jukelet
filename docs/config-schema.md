@@ -492,8 +492,13 @@ Since milestone 0.1 (2026-11-30) a configuration is read as the layers `defaults
   `.yml` is a document, also in the folders inside it (the owner's choice, 2026-11-30). Names that start with a dot are
   passed over, files and folders alike, and so is a link to a folder. A folder without a document is an error. A copy of
   a document left in a folder below is therefore read too, and is refused as an entity in two documents.
-- `managed` is one file, named with `--managed <file>`. It need not exist. Nothing writes it yet (row A6 of
-  `plan-0.1.md`), and where it is kept when the option is not given is not decided.
+- `managed` is one file: `managed.yaml` in the folder that `jukeletd run --state <folder>` names (ADR 0028, proposed),
+  or the file that `--managed <file>` names. It need not exist. The node writes it when the configuration is changed
+  through the API (`config.change`): the edits are made in the document, the layers with it are validated as a whole,
+  the node applies the result, and only then is the document written, whole and in one step. Without a place for it the
+  node refuses such changes. The document is YAML with maps in block style and every other value as JSON; it starts with
+  a comment that says what it is. A person may edit it, and what they write is kept by the next change, apart from
+  comments.
 - Every document says `schema: 1`, also one that only overrides. A document that is empty or is not a map is refused.
 - The merge follows the table in section 1. Free-form `settings` of a plugin instance are a map like any other and merge
   by key; a list in them is replaced.
@@ -560,4 +565,5 @@ Since milestone 0.1 (2026-11-30) a configuration is read as the layers `defaults
    One instance per plugin is safe until this is decided.
 6. How `sources.<key>.settings.roots` with several folders maps to identifiers; the local-files plugin reads one
    folder so far.
-7. Where the `managed` layer is kept when no option names it. It must be outside what the `files` layer reads.
+7. Whether a node that is started by hand finds a state folder by itself when none is named (ADR 0028 leaves it
+   to the first package).

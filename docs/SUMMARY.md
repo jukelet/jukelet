@@ -56,6 +56,7 @@
   - [0025. Platform support tiers](adr/0025-platform-support-tiers.md)
   - [0026. Licence](adr/0026-licence.md)
   - [0027. Rust form of the plugin contract](adr/0027-rust-form-of-the-plugin-contract.md)
+  - [0028. The node's state folder](adr/0028-node-state-folder.md)
 
 # About
 

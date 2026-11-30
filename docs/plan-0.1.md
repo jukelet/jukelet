@@ -38,7 +38,7 @@ device; such runs need the owner's permission (`CLAUDE.md`).
 | A3 | A change is applied as a whole without a restart, or rejected as a whole | no | yes: `Node::apply`; nothing calls it in the program until A4; section 5 |
 | A4 | Watching the configuration files | no | yes: `jukeletd run` applies an edited file within about a second; S-25's first two points pass with the built program; section 5 |
 | A5 | The CLI: `jukelet config check`, `config diff`, diagnostics | no | yes: the program `jukelet` with `config check`, `config show`, `config diff` and `status`; section 5 |
-| A6 | Overrides written to the managed layer through the API; S-25 as a whole | no | |
+| A6 | Overrides written to the managed layer through the API; S-25 as a whole | no | yes: `config.change` and `config.overrides`, `jukeletd run --state`; S-25 passes with the built program, the panel's part of it as far as section 5 says |
 
 ### B. Screens and tiles (ADR 0011)
 
@@ -201,9 +201,7 @@ Built in A2 on 2026-11-30; `config-schema.md`, section 10, says what a document 
   a change is written to the program's log (standard error): applied, or not applied with the file, line and
   reason. `Linked` knows its simulated outputs and Stream Decks without owning them, so an instance the node
   drops is gone and "a Stream Deck can be a surface only once" counts the decks that exist.
-- What S-25 still lacks after A4: the panel does not show a rejected change (nothing of the API says it), and its
-  third point, an override in the managed layer and `jukelet config diff`, is A5 and A6. A change of the managed
-  file on disk is watched and applied like a change of the others.
+- A change of the managed file on disk is watched and applied like a change of the others.
 - The Stream Deck plugin was not run with a changed configuration on a device: removing `streamdeck` from a
   station and adding it again while the node runs is untried.
 - A request through the API (A6) reaches the node through the server's `Ask`, and the server has no plugins: the
@@ -254,8 +252,34 @@ Built in A2 on 2026-11-30; `config-schema.md`, section 10, says what a document 
   need it, with the layer of each value, which `Merged::origin` already answers.
 - The review of A2 left one question for the owner: whether a folder below the configuration folder that cannot be
   read should stop the start, as built, or be passed over.
-- Nothing writes the managed layer (A6), and where it lives without `--managed` is open
-  (`config-schema.md`, open point 7). Change sets, their inverse and the audit trail of ADR 0005 are not begun.
+- A6 (2026-11-30): the API changes the configuration. `config.change` takes edits, each a path as a list of keys
+  with a value to set or the word to drop it; `config.overrides` lists what the managed layer overrides, with
+  where the overridden value is defined. `jukelet_host::config::managed::Managed` makes the change: it edits the
+  managed document, validates the layers with it as a whole, has the node apply the result, and then writes the
+  document under another name and renames it into place. If the document cannot be written, the node is given
+  back what it ran. The node reaches all this through `node::Configuration`, which the program gives it, because
+  the files and the plugins are the program's; `jukeletd` tells the watcher what it wrote, so that its own write
+  is not taken for an edit.
+- Where the node keeps what it writes is ADR 0028, which is **proposed**: `jukeletd run --state <folder>`, with
+  `managed.yaml` inside, and no default folder. It was built as proposed because the owner asked on 2026-11-30
+  for the work to go on with this recommendation; accepting the ADR is still the owner's. Without `--state` or
+  `--managed` the node refuses changes (`no-managed-layer`), and `node.overview` says so in `keeps-changes`.
+- S-25 as a whole, with the built program (`crates/jukeletd/tests/watch.rs`): a broken edit of a file is rejected
+  and reported with file, line and reason; the fix applies without a restart; a change through the API is an
+  override in the managed layer, the maker's file is byte for byte as it was, the node says that the value is
+  defined in that file, the override is what `jukelet config diff` lists, and it holds after a restart and after
+  the maker's next edit.
+- What of S-25 is the panel's: the page lists the overrides under "Changed here", says of each in which file its
+  value is defined and that the file is not changed, and can take an override back. The page cannot *make* a
+  change: it has no editor of screens, so "a change from the panel" is a command to the API until the panel of
+  roadmap 0.4 exists. A rejected edit of a file shows in the program's log and in `jukelet config check`, not in
+  the page.
+- Not built of ADR 0005's changes: a change set with an identifier, author, description and inverse; proposing a
+  change without applying it; the audit trail; undo. They need the state database (ADR 0006, ADR 0028). The API
+  has no sign-in yet (ADR 0023), so whoever reaches the node's own machine can change its configuration, as they
+  can press its keys.
+- A change through the API reads the files from disk at that moment. If the maker is in the middle of an edit
+  that does not validate, the change is refused with the file's problem.
 - The owner decided on 2026-11-30: a removal marker with other keys beside it replaces the map; a value is typed
   by how it is written, so `label: 123` needs quotes; and the `files` layer looks into the folders inside its
   folder. A4 therefore watches a tree, not one folder.
