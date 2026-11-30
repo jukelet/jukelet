@@ -123,6 +123,15 @@ impl Written {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Layers {
     documents: Vec<Written>,
+    /// The folders that were passed over when the documents were found, each as a line for a person.
+    passed_over: Vec<String>,
+}
+
+/// The documents of the layer `files` as a walk found them, for [`Layers::load`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Walked {
+    documents: Vec<PathBuf>,
+    passed_over: Vec<String>,
 }
 
 impl Default for Layers {
@@ -141,6 +150,7 @@ impl Layers {
                 name: "the defaults of this release".into(),
                 text: DEFAULTS.into(),
             }],
+            passed_over: Vec::new(),
         }
     }
 
@@ -158,8 +168,8 @@ impl Layers {
     /// Reads the layers from disk. The layer `files` is one file, or every file in a folder and in the folders
     /// inside it whose name ends in `.yaml` or `.yml`; names that start with a dot are passed over. The layer
     /// `managed` is one file, which need not exist: nothing was changed through the program yet. A managed
-    /// file that lies where the layer `files` finds it is refused. A folder below that cannot be read is
-    /// passed over; [`Layers::passed_over`] names such folders.
+    /// file that lies where the layer `files` finds it is refused. A folder below that the program may not
+    /// read is passed over; [`Layers::passed_over`] names such folders.
     ///
     /// Nothing is checked here beyond that the files can be read; [`Layers::config`] does the rest.
     pub fn read(files: &Path, managed: Option<&Path>) -> Result<Self, Vec<Diagnostic>> {
@@ -169,30 +179,50 @@ impl Layers {
     /// Finds the documents of the layer `files`: the file itself, or the documents in and below a folder, in
     /// an order that is the same from run to run. This is the part of [`Layers::read`] that walks folders; a
     /// watcher does it less often than it reads the documents it knows.
-    pub fn find(files: &Path, managed: Option<&Path>) -> Result<Vec<PathBuf>, Vec<Diagnostic>> {
-        let problem = |layer, path: &Path, message: String| {
-            vec![Diagnostic {
-                layer: Some(layer),
-                file: Some(path.display().to_string()),
-                position: None,
-                path: None,
-                message,
-            }]
+    ///
+    /// A folder below that the program is not allowed to read is passed over and noted, as a volume's own
+    /// `lost+found` is (the owner's choice, 2026-11-30). Every other failure to read a folder is an error, and
+    /// so is a configuration folder that has no document, which then names the folders that were passed over.
+    pub fn find(files: &Path, managed: Option<&Path>) -> Result<Walked, Vec<Diagnostic>> {
+        let problem = |layer, path: &Path, message: String| Diagnostic {
+            layer: Some(layer),
+            file: Some(path.display().to_string()),
+            position: None,
+            path: None,
+            message,
         };
-        let mut paths = Vec::new();
+        let mut walked = Walked {
+            documents: Vec::new(),
+            passed_over: Vec::new(),
+        };
         if files.is_dir() {
-            documents_below(files, &mut paths, &mut Vec::new()).map_err(|(path, error)| {
-                let message = format!("the folder cannot be read: {error}");
-                problem(Layer::Files, &path, message)
-            })?;
+            let mut refused = Vec::new();
+            documents_below(files, &mut walked.documents, &mut refused).map_err(
+                |(path, error)| {
+                    let message = format!("the folder cannot be read: {error}");
+                    vec![problem(Layer::Files, &path, message)]
+                },
+            )?;
             // File names carry no meaning; the order only keeps diagnostics the same from run to run.
-            paths.sort();
-            if paths.is_empty() {
+            walked.documents.sort();
+            refused.sort_by(|(one, _), (other, _)| one.cmp(other));
+            if walked.documents.is_empty() {
                 let message = "the folder has no configuration document (*.yaml, *.yml)";
-                return Err(problem(Layer::Files, files, message.into()));
+                let mut problems = vec![problem(Layer::Files, files, message.into())];
+                problems.extend(refused.iter().map(|(folder, error)| {
+                    let message = format!("the folder cannot be read: {error}");
+                    problem(Layer::Files, folder, message)
+                }));
+                return Err(problems);
             }
+            walked.passed_over = (refused.iter())
+                .map(|(folder, error)| {
+                    let folder = folder.display();
+                    format!("{folder}: the folder cannot be read and is passed over: {error}")
+                })
+                .collect();
         } else {
-            paths.push(files.to_path_buf());
+            walked.documents.push(files.to_path_buf());
         }
         // A managed file that the walk found would be a document of both layers, and the clash between its
         // two readings would be reported as if the person had written an entity twice.
@@ -204,28 +234,20 @@ impl Layers {
                  name starts with a dot",
                 files.display()
             );
-            return Err(problem(Layer::Managed, managed, message));
+            return Err(vec![problem(Layer::Managed, managed, message)]);
         }
-        Ok(paths)
+        Ok(walked)
     }
 
-    /// The folders below a configuration folder that [`Layers::find`] passes over because they cannot be
-    /// read, each as a line for a person. Documents in them, if there are any, are not part of the
-    /// configuration, which is worth saying once when a node starts or a configuration is checked.
-    pub fn passed_over(files: &Path) -> Vec<String> {
-        let mut unreadable = Vec::new();
-        if files.is_dir() {
-            let _ = documents_below(files, &mut Vec::new(), &mut unreadable);
-        }
-        let line = |(folder, error): &(PathBuf, std::io::Error)| {
-            let folder = folder.display();
-            format!("{folder}: the folder cannot be read and is passed over: {error}")
-        };
-        unreadable.iter().map(line).collect()
+    /// The folders below the configuration folder that were passed over because the program may not read
+    /// them, each as a line for a person. A document in one of them is not part of this configuration, which
+    /// whoever starts a node or checks a configuration is told.
+    pub fn passed_over(&self) -> &[String] {
+        &self.passed_over
     }
 
-    /// Reads the documents at these paths as the layer `files`, and the managed file if it is there.
-    pub fn load(files: &[PathBuf], managed: Option<&Path>) -> Result<Self, Vec<Diagnostic>> {
+    /// Reads the documents a walk found as the layer `files`, and the managed file if it is there.
+    pub fn load(walked: &Walked, managed: Option<&Path>) -> Result<Self, Vec<Diagnostic>> {
         let unreadable = |layer, path: &Path, error: std::io::Error| Diagnostic {
             layer: Some(layer),
             file: Some(path.display().to_string()),
@@ -234,8 +256,9 @@ impl Layers {
             message: format!("the file cannot be read: {error}"),
         };
         let mut layers = Layers::new();
+        layers.passed_over = walked.passed_over.clone();
         let mut problems = Vec::new();
-        for path in files {
+        for path in &walked.documents {
             match std::fs::read_to_string(path) {
                 Ok(text) => layers = layers.with(Layer::Files, path.display().to_string(), text),
                 Err(error) => problems.push(unreadable(Layer::Files, path, error)),
@@ -346,6 +369,7 @@ impl Layers {
                 .filter(|document| document.layer < Layer::Managed)
                 .cloned()
                 .collect(),
+            passed_over: Vec::new(),
         };
         let below = below.effective()?;
         let mut found = Vec::new();
@@ -474,13 +498,15 @@ fn among_documents(files: &Path, managed: &Path) -> bool {
 /// `.yml`. A name that starts with a dot is passed over, file or folder, and so is a link to a folder, which
 /// could lead back to where the walk came from.
 ///
-/// A folder below that cannot be read is passed over as well and noted in `unreadable`: a volume has such
-/// folders of its own (`lost+found`), and a household's jukebox should start beside them (the owner's choice,
-/// 2026-11-30). The folder the walk starts in must be readable; if it is not, that is the error.
+/// A folder below that the program is not allowed to read is passed over as well and noted in `refused`: a
+/// volume has such folders of its own (`lost+found`), and a household's jukebox should start beside them (the
+/// owner's choice, 2026-11-30). Only that is passed over. A folder that fails otherwise, as on a disk or a
+/// mount in trouble, may hold documents the configuration is made of, and the failure is the error; so is a
+/// refusal of the folder the walk starts in.
 fn documents_below(
     folder: &Path,
     found: &mut Vec<PathBuf>,
-    unreadable: &mut Vec<(PathBuf, std::io::Error)>,
+    refused: &mut Vec<(PathBuf, std::io::Error)>,
 ) -> Result<(), (PathBuf, std::io::Error)> {
     let failed = |error| (folder.to_path_buf(), error);
     for entry in std::fs::read_dir(folder).map_err(failed)? {
@@ -494,8 +520,12 @@ fn documents_below(
         let document =
             (path.extension()).is_some_and(|extension| extension == "yaml" || extension == "yml");
         if entry.file_type().map_err(failed)?.is_dir() {
-            if let Err(below) = documents_below(&path, found, unreadable) {
-                unreadable.push(below);
+            // Whether a folder may be read shows when it is opened, before anything of it was found.
+            match std::fs::read_dir(&path) {
+                Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+                    refused.push((path, error));
+                }
+                _ => documents_below(&path, found, refused)?,
             }
         } else if document && path.is_file() {
             found.push(path);

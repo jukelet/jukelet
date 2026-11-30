@@ -451,42 +451,74 @@ fn the_effective_configuration_says_where_its_values_are_written() {
     assert_eq!(household("").overrides().unwrap(), []);
 }
 
-/// A folder below the configuration folder that cannot be read is passed over, as a volume's own folders
-/// are (`lost+found`), and is named for whoever starts the node.
+/// A folder that the program may not read for as long as this lives; it can be read and removed afterwards,
+/// also when the test fails in between.
+#[cfg(unix)]
+struct Locked(PathBuf);
+
+#[cfg(unix)]
+impl Locked {
+    /// Takes the right to read a folder away. Nothing if that does not hold whoever runs the test, as root.
+    fn lock(folder: &Path) -> Option<Self> {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let locked = Locked(folder.to_path_buf());
+        std::fs::read_dir(folder).is_err().then_some(locked)
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Locked {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+    }
+}
+
+/// A folder below the configuration folder that the program may not read is passed over, as a volume's own
+/// folders are (`lost+found`), and is named for whoever starts the node.
 #[cfg(unix)]
 #[test]
-fn a_folder_below_that_cannot_be_read_is_passed_over_and_named() {
-    use std::os::unix::fs::PermissionsExt;
-
+fn a_folder_below_that_may_not_be_read_is_passed_over_and_named() {
     let folder = folder("unreadable-below");
     std::fs::write(folder.join("devices.yaml"), DEVICES).unwrap();
     std::fs::write(folder.join("library.yaml"), LIBRARY).unwrap();
-    let locked = folder.join("lost+found");
-    std::fs::create_dir(&locked).unwrap();
-    std::fs::write(locked.join("more.yaml"), "not: [yaml").unwrap();
-    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
-    if std::fs::read_dir(&locked).is_ok() {
-        // Whoever runs this test may read everything, as root does; there is nothing to try then.
-        return;
+    let below = folder.join("lost+found");
+    std::fs::create_dir(&below).unwrap();
+    std::fs::write(below.join("more.yaml"), "not: [yaml").unwrap();
+    {
+        let Some(_locked) = Locked::lock(&below) else {
+            return;
+        };
+        let layers = Layers::read(&folder, None).expect("the folder is passed over");
+        assert_eq!(layers.config().map(|config| config.screens.len()), Ok(2));
+        let passed = layers.passed_over();
+        assert_eq!(passed.len(), 1, "{passed:?}");
+        assert!(
+            passed[0].contains("lost+found: the folder cannot be read and is passed over: "),
+            "{passed:?}"
+        );
     }
-    let read = Layers::read(&folder, None)
-        .map(|layers| layers.config().map(|config| config.screens.len()));
-    let passed = Layers::passed_over(&folder);
-    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // Readable again, the folder is read, and its broken document is a problem like any other.
+    let layers = Layers::read(&folder, None).unwrap();
+    assert_eq!(layers.passed_over(), [] as [String; 0]);
+    assert!(layers.config().is_err());
 
-    assert_eq!(read, Ok(Ok(2)));
-    assert_eq!(passed.len(), 1, "{passed:?}");
+    // If the only documents are in such a folder, there is no configuration, and the folder is named.
+    std::fs::remove_file(folder.join("devices.yaml")).unwrap();
+    std::fs::remove_file(folder.join("library.yaml")).unwrap();
+    let Some(_locked) = Locked::lock(&below) else {
+        return;
+    };
+    let found: Vec<String> = Layers::read(&folder, None)
+        .unwrap_err()
+        .iter()
+        .map(Diagnostic::to_string)
+        .collect();
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert!(found[0].ends_with("the folder has no configuration document (*.yaml, *.yml)"));
     assert!(
-        passed[0].contains("lost+found: the folder cannot be read and is passed over: "),
-        "{passed:?}"
-    );
-    assert_eq!(
-        Layers::passed_over(&folder),
-        [] as [String; 0],
-        "readable now"
-    );
-    assert_eq!(
-        Layers::passed_over(&folder.join("devices.yaml")),
-        [] as [String; 0]
+        found[1].contains("lost+found: the folder cannot be read: "),
+        "{found:?}"
     );
 }

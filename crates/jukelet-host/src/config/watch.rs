@@ -49,6 +49,14 @@ pub struct Watcher {
     expected: mpsc::Sender<Layers>,
 }
 
+/// The folders that were passed over when these layers were found.
+fn passed_over(found: &Found) -> Vec<String> {
+    found
+        .as_ref()
+        .map(|layers| layers.passed_over().to_vec())
+        .unwrap_or_default()
+}
+
 /// A diagnostic about the watching itself, which is in no document.
 fn trouble(message: &str) -> Vec<Diagnostic> {
     vec![Diagnostic {
@@ -98,6 +106,8 @@ impl Watcher {
             // What was last handed on, or was running at the start, and what the look before this one found.
             let mut handled: Found = Ok(running);
             let mut before = handled.clone();
+            // The folders that were passed over in the configuration the node runs.
+            let mut passed_over = passed_over(&handled);
             // How many expectations this thread has taken in.
             let mut known = 0;
             // Nothing is ever sent on this channel: it ends the wait when the watcher is dropped.
@@ -109,6 +119,7 @@ impl Watcher {
                     let mut walk = false;
                     while let Ok(layers) = expects.try_recv() {
                         handled = Ok(layers);
+                        passed_over = self::passed_over(&handled);
                         known += 1;
                         walk = true;
                     }
@@ -119,7 +130,26 @@ impl Watcher {
                         return None;
                     }
                     handled = before.clone();
-                    Some(handled.clone().and_then(|layers| layers.config()))
+                    // A folder that could be read when the node took its configuration and cannot be now
+                    // would take its documents out of the configuration without a word. That is no edit:
+                    // the node keeps what it runs until the folder can be read again.
+                    let lost: Vec<Diagnostic> = (self::passed_over(&handled).iter())
+                        .filter(|line| !passed_over.contains(line))
+                        .flat_map(|line| {
+                            trouble(&format!(
+                                "{line}; the documents in it were part of the configuration, which is kept \
+                                 as it runs until the folder can be read again"
+                            ))
+                        })
+                        .collect();
+                    if !lost.is_empty() {
+                        return Some(Err(lost));
+                    }
+                    let outcome = handled.clone().and_then(|layers| layers.config());
+                    if outcome.is_ok() {
+                        passed_over = self::passed_over(&handled);
+                    }
+                    Some(outcome)
                 }));
                 let outcome = match looked {
                     Ok(None) => continue,
@@ -317,6 +347,46 @@ mod tests {
             1,
             "{walks:?}"
         );
+    }
+
+    /// A folder that could be read and no longer can would take its documents out of the configuration
+    /// without a word: that is reported, and no configuration is handed on until it can be read again.
+    #[test]
+    fn a_configuration_that_lost_a_folder_is_not_handed_on() {
+        let without = |label: &str| {
+            let mut layers = household(label).unwrap();
+            layers.passed_over =
+                vec!["home.d/kids: the folder cannot be read and is passed over: denied".into()];
+            Ok(layers)
+        };
+        let looks = vec![
+            Some(without("Start")),
+            Some(without("Start")),
+            // The maker edits another document while the folder is still out of reach.
+            Some(without("Edited")),
+            Some(without("Edited")),
+            Some(household("Edited")),
+        ];
+        let (watcher, done) = scripted(household("Start"), looks);
+        let handed = handed_on(&watcher, &done, 12);
+        assert_eq!(handed.len(), 3, "{handed:?}");
+        assert!(
+            handed[0].starts_with("problem: home.d/kids: the folder cannot be read"),
+            "{handed:?}"
+        );
+        assert!(
+            handed[0].contains("kept as it runs until the folder can be read again"),
+            "{handed:?}"
+        );
+        assert_eq!(
+            handed[1], handed[0],
+            "the edit does not let the smaller configuration through"
+        );
+        assert_eq!(handed[2], "Edited");
+
+        // A folder that was passed over when the node started is no news.
+        let (watcher, done) = scripted(without("Start"), vec![Some(without("Edited"))]);
+        assert_eq!(handed_on(&watcher, &done, 8), ["Edited"]);
     }
 
     #[test]
