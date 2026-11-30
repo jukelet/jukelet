@@ -159,7 +159,7 @@ pub fn start(port: u16, folder: &Path, pages: Pages) -> Result<Server, Vec<Strin
         let mut node = Node::start(&config, &plugins, Some(media))?;
         // What went wrong at the start is worth a line; a demo that plays nothing should say why.
         for line in node.take_log() {
-            eprintln!("jukeletd: {line}");
+            crate::say(&line);
         }
         // The demo's configuration is inside the program: there is no file to watch.
         Ok((node, plugins.ticker(None)))

@@ -149,12 +149,11 @@ fn an_edited_file_is_applied_without_a_restart_and_a_broken_one_is_not() {
     until("the renamed tile shows", || {
         node.screen().contains(r#""label":"Second""#)
     });
-    assert!(
+    // The log is read on a thread of its own, so its lines are waited for as well.
+    until("the log says that it was applied", || {
         node.log()
-            .contains("the configuration changed and was applied"),
-        "{}",
-        node.log()
-    );
+            .contains("the configuration changed and was applied")
+    });
 
     // The maker saves a profile that starts on a screen which is not there, and renames the tile again.
     let broken = renamed
@@ -164,19 +163,43 @@ fn an_edited_file_is_applied_without_a_restart_and_a_broken_one_is_not() {
     until("the broken file is reported", || {
         node.log().contains("there is no screen 'nowhere'")
     });
+    until("the log says where", || {
+        node.log()
+            .contains("home.yaml:23:11: profiles.everyone.home")
+    });
     let log = node.log();
     assert!(
         log.contains("was not applied; the node runs as before"),
         "{log}"
     );
     assert!(
-        log.contains("home.yaml:23:11: profiles.everyone.home"),
-        "{log}"
-    );
-    assert!(
         node.screen().contains(r#""label":"Second""#),
         "nothing of it shows"
     );
+
+    // A valid document that names a plugin this program does not have: the node refuses it, with the
+    // instance and the reason, and what the node shows stays.
+    let unknown = renamed
+        .replace("plugin: simulated-output", "plugin: sonos")
+        .replace("label: Second", "label: Never");
+    std::fs::write(&file, &unknown).unwrap();
+    until("the refused change is reported", || {
+        node.log()
+            .contains("output 'demo': the plugin 'sonos' is not available")
+    });
+    assert!(
+        node.log().contains("the node could not apply it"),
+        "{}",
+        node.log()
+    );
+    assert!(node.screen().contains(r#""label":"Second""#));
+
+    // The maker takes the edit back: the files say what runs, and nothing happens.
+    std::fs::write(&file, &renamed).unwrap();
+    until("the way back is noticed", || {
+        node.log()
+            .contains("the configuration is the one that runs")
+    });
 
     // The fix also gives the output another name: the plugin instance behind it is a new one, and the program
     // lets its time pass as it did for the first.

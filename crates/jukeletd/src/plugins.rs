@@ -52,16 +52,16 @@ impl Linked {
                 let mut deck = deck.borrow_mut();
                 deck.poll();
                 for line in deck.take_log() {
-                    eprintln!("jukeletd: {line}");
+                    crate::say(&line);
                 }
             }
             while let Some(outcome) = watcher.as_ref().and_then(Watcher::next) {
                 for line in changed(node, &self, outcome) {
-                    eprintln!("jukeletd: {line}");
+                    crate::say(&line);
                 }
             }
             for line in node.take_log() {
-                eprintln!("jukeletd: {line}");
+                crate::say(&line);
             }
         })
     }
@@ -75,17 +75,21 @@ fn changed(
     outcome: jukelet_host::config::watch::Outcome,
 ) -> Vec<String> {
     const KEPT: &str = "the configuration changed and was not applied; the node runs as before";
+    // What the node refuses is not in the text of a document: a plugin the program does not have, a device
+    // that cannot be opened. The same text is not tried again, so the line says what brings another try.
+    const REFUSED: &str = "the configuration changed and the node could not apply it; it runs as before, \
+                           and tries again when a file changes";
+    let with = |first: &str, reasons: Vec<String>| {
+        let reasons = reasons.into_iter().map(|reason| format!("  {reason}"));
+        std::iter::once(first.to_string()).chain(reasons).collect()
+    };
     match outcome {
-        Err(problems) => std::iter::once(KEPT.to_string())
-            .chain(problems.iter().map(|problem| format!("  {problem}")))
-            .collect(),
+        Err(problems) => with(KEPT, problems.iter().map(ToString::to_string).collect()),
         Ok(config) => match node.apply(&config, plugins) {
             Ok(true) => vec!["the configuration changed and was applied".into()],
             // The files say again what runs: after a change that was not applied and was taken back.
             Ok(false) => vec!["the configuration is the one that runs".into()],
-            Err(problems) => std::iter::once(KEPT.to_string())
-                .chain(problems.iter().map(|problem| format!("  {problem}")))
-                .collect(),
+            Err(reasons) => with(REFUSED, reasons),
         },
     }
 }
@@ -184,7 +188,7 @@ impl Plugins for Linked {
                 }
                 let mut plugin = StreamDeck::new(System::new()?, host);
                 for line in plugin.take_log() {
-                    eprintln!("jukeletd: {line}");
+                    crate::say(&line);
                 }
                 let plugin = Rc::new(RefCell::new(plugin));
                 self.decks.borrow_mut().push(Rc::downgrade(&plugin));
