@@ -162,17 +162,12 @@ fn nothing_is_drawn_in_the_margin() {
         tile(Some("👨\u{200d}👩\u{200d}👧"), "WWWWWWWWWWWWWWWWWWWWWWWW"),
         // Badges stay inside the margin, where the frame of the live state does not cover them.
         Tile {
-            badges: [
-                Corner::TopLeft,
-                Corner::TopRight,
-                Corner::BottomLeft,
-                Corner::BottomRight,
-            ]
-            .map(|corner| Badge {
-                kind: BadgeKind::Unavailable,
-                corner,
-            })
-            .to_vec(),
+            badges: [Corner::TopLeft, Corner::TopRight]
+                .map(|corner| Badge {
+                    kind: BadgeKind::Unavailable,
+                    corner,
+                })
+                .to_vec(),
             ..tile(Some("📖"), "Bajki")
         },
     ];
@@ -333,5 +328,57 @@ fn tiny_and_empty_profiles_do_not_panic_with_a_picture() {
             size,
         );
         assert_eq!((image.width(), image.height()), (size, size));
+    }
+}
+
+/// A badge never covers the label: a tile with a badge has its label where it would be under an icon, below the
+/// badges (found by the review of B4: the disc covered the end of the first line of a label of three lines).
+#[test]
+fn a_badge_does_not_cover_the_label() {
+    let unavailable = |corner| Badge {
+        kind: BadgeKind::Unavailable,
+        corner,
+    };
+    for size in SIZES {
+        let label = tile(None, "Wielki pożar w kuchni strażaka");
+        let badged = Tile {
+            badges: vec![unavailable(Corner::TopRight), unavailable(Corner::TopLeft)],
+            ..label.clone()
+        };
+        let badges_only = Tile {
+            badges: badged.badges.clone(),
+            ..Tile::default()
+        };
+        let (_, _, _, badge_bottom) = ink(&draw(&badges_only, size)).unwrap();
+        let below = draw(
+            &Tile {
+                badges: Vec::new(),
+                ..tile(Some("📖"), "Wielki pożar w kuchni strażaka")
+            },
+            size,
+        );
+        // The label is drawn as under an icon: every pixel of it is below the badges.
+        let drawn = draw(&badged, size);
+        let alone = draw(&badges_only, size);
+        for y in 0..=badge_bottom {
+            for x in 0..size {
+                let (with, plain) = (drawn.pixel(x, y), alone.pixel(x, y));
+                assert_eq!(
+                    with, plain,
+                    "{size}: the label reaches ({x}, {y}) among the badges"
+                );
+            }
+        }
+        let rows = |image: &Image| {
+            (badge_bottom + 1..size)
+                .map(|y| (0..size).map(|x| image.pixel(x, y)).collect::<Vec<_>>())
+                .collect::<Vec<_>>()
+        };
+        let lowest = size * 3 / 5;
+        assert_eq!(
+            rows(&drawn)[usize::from(lowest - badge_bottom)..],
+            rows(&below)[usize::from(lowest - badge_bottom)..],
+            "{size}: the label stands where it stands under an icon"
+        );
     }
 }

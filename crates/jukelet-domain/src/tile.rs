@@ -37,13 +37,12 @@ pub enum BadgeKind {
     Unavailable,
 }
 
-/// A corner of a tile.
+/// A corner of a tile that takes a badge. Only the top corners do: the label stands at the bottom of a tile with
+/// a badge, and a badge there would cover it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Corner {
     TopLeft,
     TopRight,
-    BottomLeft,
-    BottomRight,
 }
 
 /// The live state of a tile: feedback for a press and the mark of what is playing.
