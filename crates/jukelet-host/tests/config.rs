@@ -1051,6 +1051,17 @@ fn an_icon_is_an_emoji_a_picture_file_or_both() {
         icon_of("icon: { emoji: \"📖\" }"),
         Some(Icon::Emoji("📖".into()))
     );
+    // One file is one picture however it is written, and is read once (found by the review of B4).
+    for written in ["./tiles/a.png", "././tiles/a.png", "tiles/./a.png"] {
+        assert_eq!(
+            icon_of(&format!("icon: {{ file: \"{written}\" }}")),
+            Some(Icon::Picture {
+                image: ImageRef::File("tiles/a.png".into()),
+                instead: None
+            }),
+            "{written}"
+        );
+    }
 }
 
 /// A path that would lead out of the folder of the configuration, a remote address, and a file of a kind that is not

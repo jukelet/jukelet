@@ -538,3 +538,47 @@ fn a_named_pipe_is_not_opened() {
     let read = jukelet_host::pictures::read(&folder, &ImageRef::File("tiles/pipe.png".into()));
     assert_eq!(read.err().as_deref(), Some("it is not a file"));
 }
+
+/// A file is read again only when its size or time changed, so that looking at many large pictures every few
+/// seconds costs little; a file rewritten with the same size and given back its old time is therefore seen only at
+/// the next full look, once a minute (`pictures::FULL_LOOK`).
+#[test]
+fn a_file_with_the_same_size_and_time_is_read_again_at_the_full_look() {
+    let folder = folder("stamp");
+    let file = folder.join("tiles/sun.png");
+    std::fs::write(&file, png_of(&plain(16, 16, [250, 200, 40]))).unwrap();
+    let modified = std::fs::metadata(&file).unwrap().modified().unwrap();
+    let (mut node, plugins) = started(
+        &folder,
+        &household_with(&[("Słońce", "{ file: tiles/sun.png }")]),
+    );
+    assert!(node.wait_for_pictures(PATIENCE));
+    let sun = picture_tile("tiles/sun.png", None, "Słońce");
+
+    // One step of green less: a picture of the same size on disk.
+    let other = plain(16, 16, [250, 199, 40]);
+    let bytes = png_of(&other);
+    assert_eq!(
+        bytes.len() as u64,
+        std::fs::metadata(&file).unwrap().len(),
+        "the same size"
+    );
+    std::fs::write(&file, &bytes).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&file)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    for _ in 1..jukelet_host::pictures::FULL_LOOK {
+        node.advance(LOOK);
+        assert!(node.wait_for_pictures(PATIENCE));
+    }
+    assert_eq!(
+        key(&plugins, 0, 0),
+        drawn_with(&sun, Some(plain(16, 16, [250, 200, 40])))
+    );
+    node.advance(LOOK);
+    assert!(node.wait_for_pictures(PATIENCE));
+    assert_eq!(key(&plugins, 0, 0), drawn_with(&sun, Some(other)));
+}
