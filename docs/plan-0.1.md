@@ -70,7 +70,7 @@ device; such runs need the owner's permission (`CLAUDE.md`).
 | D-1 | The protocol crate for the 15-key and 32-key models, tested on recorded reports (D2) | to verify | yes: `plugins/streamdeck-protocol`, tried on an XL (2022) |
 | D-2 | The protocol of the Mini, which is a different, older one | to verify | not started: the owner has no Mini (2026-11-30), and its documentation leaves too much open to write it unseen. Whether the Mini leaves the scope of 0.1 in `roadmap.md` is the owner's to say |
 | D-3 | The surface plugin on hidapi: keys and images | yes | yes: `plugins/streamdeck` and `jukeletd run`, tried on an XL (2022) on macOS |
-| D-4 | Hot-plug and reconnection (F-CS-4); S-26 on the simulator and on the device | yes | on the simulator yes; on the device measured with a look once a second only, to be repeated (section 4) |
+| D-4 | Hot-plug and reconnection (F-CS-4); S-26 on the simulator and on the device | yes | yes: on the simulator, and on an XL on macOS within the 3 s of S-26 (section 4) |
 | D-5 | Brightness and night dimming (F-CS-6, basic) | yes | in part: a brightness setting, not yet confirmed by eye. Dimming waits for the owner's word on its scope |
 
 ### E. Boundaries
@@ -141,6 +141,9 @@ to a Mac; nothing was tried on a 15-key device or on a Mini.
   decided on 2026-11-30 that the time of S-26 counts from the cable going in and that 2 to 3 s is what is asked;
   the scenario now says 3 s, and the plugin looks four times a second, which takes up to 0.75 s off. The listing
   above then runs four times a second on the node's thread; it is unmeasured on a Raspberry Pi.
+- S-26 on the device with a look four times a second (macOS, the same day, four times): the node listed the
+  surface, with its screen drawn, 0.16, 0.29, 0.10 and 0.32 s after the system listed the USB device, and dropped
+  it within 1 ms of the system losing it. The owner timed about 1.5 s from the cable going in to the tiles.
 - A surface that comes back starts on the first page of its screen: the core keeps nothing about a surface that
   left. S-26 says "its current screen"; with one screen there is no difference yet, and row B1 (navigation with
   history) has to decide what a returning surface shows.
