@@ -71,12 +71,15 @@ fn generator() -> SchemaGenerator {
     settings.into_generator()
 }
 
-fn info(title: &str, description: &str) -> Value {
+/// The licence of the code (ADR 0026) as an SPDX expression.
+const LICENCE: &str = "MIT OR Apache-2.0";
+
+fn info(title: &str, description: &str, license: Value) -> Value {
     json!({
         "title": title,
         "version": env!("CARGO_PKG_VERSION"),
         "description": description,
-        "license": { "name": "MIT OR Apache-2.0", "identifier": "MIT OR Apache-2.0" },
+        "license": license,
     })
 }
 
@@ -169,6 +172,7 @@ pub fn openapi() -> Value {
             "Jukelet application API",
             "Commands, queries and tile images of a Jukelet node (ADR 0007). The API is not frozen before \
              1.0. The event stream is described in the AsyncAPI document next to this one.",
+            json!({ "name": LICENCE, "identifier": LICENCE }),
         ),
         "paths": paths,
         "components": { "schemas": schemas },
@@ -209,6 +213,8 @@ pub fn asyncapi() -> Value {
             "Jukelet event stream",
             "The WebSocket of a Jukelet node (ADR 0007). A client sends a subscription, receives the current \
              state of what it follows, and then every change. Messages are JSON text frames.",
+            // AsyncAPI 3.0 has no SPDX field in its licence object; OpenAPI 3.1 has.
+            json!({ "name": LICENCE }),
         ),
         "channels": {
             "stream": {

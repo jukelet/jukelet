@@ -382,7 +382,6 @@
   "info": {
     "description": "The WebSocket of a Jukelet node (ADR 0007). A client sends a subscription, receives the current state of what it follows, and then every change. Messages are JSON text frames.",
     "license": {
-      "identifier": "MIT OR Apache-2.0",
       "name": "MIT OR Apache-2.0"
     },
     "title": "Jukelet event stream",
