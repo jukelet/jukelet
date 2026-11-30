@@ -598,3 +598,26 @@ fn reading_the_keys_also_looks_for_devices_once_in_a_while() {
     plugin.poll_at(before + LOOK * 3 + LOOK / 2);
     assert_eq!(host.take(), [], "not before the next look is due");
 }
+
+#[test]
+fn every_deck_that_is_opened_is_given_the_brightness() {
+    let (first, later) = (fake("A00XX00000TEST", 32), fake("CL00X0X00000", 15));
+    let bus = Script::with(vec![(ELGATO, XL, first.clone())]);
+    let host = Box::new(Recorder::new());
+    let mut plugin = StreamDeck::with_brightness(bus.clone(), host, Some(40));
+    assert_eq!(first.borrow().features.len(), 1);
+    assert_eq!(first.borrow().features[0][..3], [0x03, 0x08, 40]);
+
+    // One that is plugged in later, too; the first is not told again.
+    bus.plug("usb-2", ELGATO, MK2, later.clone());
+    plugin.look();
+    assert_eq!(later.borrow().features[0][..3], [0x03, 0x08, 40]);
+    assert_eq!(first.borrow().features.len(), 1);
+
+    // Without a brightness a deck is left as it is.
+    let untouched = fake("A00XX00000ASIS", 32);
+    let bus = Script::with(vec![(ELGATO, XL, untouched.clone())]);
+    let plugin = StreamDeck::new(bus, Box::new(Recorder::new()));
+    assert_eq!(untouched.borrow().features, Vec::<Vec<u8>>::new());
+    drop(plugin);
+}
