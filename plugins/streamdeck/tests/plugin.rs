@@ -471,8 +471,12 @@ fn a_deck_that_failed_once_is_opened_again_a_little_later() {
     assert_eq!(host.take(), [Reported::DevicesChanged]);
     xl.borrow_mut().unplugged = false;
 
-    assert!(!plugin.look(), "left alone for one look");
-    assert!(plugin.look(), "it is still listed, so it is opened again");
+    let looks = (1..=20).find(|_| plugin.look());
+    assert_eq!(
+        looks,
+        Some(8),
+        "left alone for two seconds, then opened again"
+    );
     assert_eq!(plugin.devices().unwrap().len(), 1);
     assert_eq!(
         plugin.take_log(),
@@ -493,7 +497,7 @@ fn a_deck_that_keeps_failing_is_opened_less_and_less_often() {
 
     // It opens and gives its serial number, and every image after that fails: a broken cable or hub.
     let mut opened_at = Vec::new();
-    for look in 1..=40 {
+    for look in 1..=500 {
         xl.borrow_mut().unplugged = true;
         let _ = plugin.set_key_image(id.clone(), 0, 0, image(96));
         xl.borrow_mut().unplugged = false;
@@ -503,16 +507,18 @@ fn a_deck_that_keeps_failing_is_opened_less_and_less_often() {
             opened_at.push(look);
         }
     }
-    assert_eq!(opened_at, [2, 6, 14, 30], "after 2, 4, 8 and 16 looks");
+    // After 2, 4, 8 and 16 seconds, and then every 30: four looks to the second.
+    assert_eq!(opened_at, [8, 24, 56, 120, 240, 360, 480]);
 
-    // Once it holds from one look to the next, the trouble is forgotten.
-    assert!((0..31).any(|_| plugin.look()), "it is opened in the end");
-    plugin.look();
+    // Once it has stayed open for a second, the trouble is forgotten: the next one waits two seconds again.
+    assert!((0..=120).any(|_| plugin.look()), "it is opened in the end");
+    for _ in 0..4 {
+        plugin.look();
+    }
     xl.borrow_mut().unplugged = true;
     let _ = plugin.set_key_image(id.clone(), 0, 0, image(96));
     xl.borrow_mut().unplugged = false;
-    assert!(!plugin.look());
-    assert!(plugin.look(), "after two looks again, not after many");
+    assert_eq!((1..=200).find(|_| plugin.look()), Some(8));
 }
 
 #[test]
@@ -569,7 +575,7 @@ fn what_cannot_be_used_is_said_once_and_tried_again() {
 
     // The other program lets go: the deck is found without being plugged in again.
     held.borrow_mut().held = false;
-    let found = (0..40).any(|_| plugin.look());
+    let found = (0..=120).any(|_| plugin.look());
     assert!(found, "within the plugin's patience");
     assert_eq!(
         plugin.take_log(),
