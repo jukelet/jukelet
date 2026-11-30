@@ -309,7 +309,8 @@ Requirements: NF-OFF-1 to NF-OFF-5, NF-REL-2. Milestone: 0.3.
 The Stream Deck's cable is pulled and plugged in again.
 
 - Playback and rules continue while the surface is absent; the panel shows the surface as disconnected.
-- On reconnect the surface shows its current screen in its active profile within 2 seconds, without a restart.
+- On reconnect the surface shows its current screen in its active profile within 3 seconds of the cable going in,
+  without a restart.
 
 Requirements: F-CS-4, NF-REL-1. Milestone: 0.1.
 

@@ -68,9 +68,9 @@ device; such runs need the owner's permission (`CLAUDE.md`).
 | No. | Pull request | Hardware | Done |
 |---|---|---|---|
 | D-1 | The protocol crate for the 15-key and 32-key models, tested on recorded reports (D2) | to verify | yes: `plugins/streamdeck-protocol`, tried on an XL (2022) |
-| D-2 | The protocol of the Mini, which is a different, older one | to verify | |
+| D-2 | The protocol of the Mini, which is a different, older one | to verify | not in 0.1: the owner has no Mini (2026-11-30), and its documentation leaves too much open to write it unseen |
 | D-3 | The surface plugin on hidapi: keys and images | yes | yes: `plugins/streamdeck` and `jukeletd run`, tried on an XL (2022) on macOS |
-| D-4 | Hot-plug and reconnection (F-CS-4); S-26 on the simulator and on the device | yes | yes; see section 4 for the two seconds of S-26 |
+| D-4 | Hot-plug and reconnection (F-CS-4); S-26 on the simulator and on the device | yes | yes; see section 4 for the time S-26 allows |
 | D-5 | Brightness and night dimming (F-CS-6, basic) | yes | in part: a brightness setting, not yet confirmed by eye. Dimming waits for the owner's word on its scope |
 
 ### E. Boundaries
@@ -129,17 +129,19 @@ to a Mac; nothing was tried on a 15-key device or on a Mini.
   renderer needs a margin per surface (ADR 0022 leaves surface properties to the profile); row B5 is where the
   now-playing display is next worked on.
 - The plugin reads keys when the program's loop calls it, every 20 ms, on the node's thread, and sends images on
-  that thread too. Once a second it also lists the system's HID devices there (D-4), to open decks that were
+  that thread too. Four times a second it also lists the system's HID devices there (D-4), to open decks that were
   plugged in. Listing Elgato's devices took 1.3 to 5.1 ms on an Apple M3 Pro (release build, 100 calls; listing
   all 36 HID devices of that machine took 3.4 to 8.1 ms); it was not measured on Linux or on a Raspberry Pi.
 - A device that cannot be opened, or that is lost while the system still lists it, is tried again after 2, 4, 8,
-  16 and then every 30 looks, and at once after it was pulled and plugged in.
+  16 looks and so on up to every 120 looks, which is half a minute, and at once after it was pulled and plugged
+  in.
 - S-26 on the device (D-4, macOS, three times): pulling the cable took the surface off the node within 60 ms of
   the system losing the USB device. After plugging in, the node listed the surface, with its screen drawn, 0.90,
   0.25 and 0.91 s after the system listed the USB device. The owner saw the tiles about 3 s after pushing the
-  cable in: the deck needs about 2 s before the system sees it. Whether the two seconds of S-26 count from the
-  cable or from the system is the owner's to say; looking more often than once a second would take up to 0.75 s
-  off, at the price of the listing above on the node's thread, which is unmeasured on a Raspberry Pi.
+  cable in: the deck needs about 2 s before the system sees it. That was with a look once a second. The owner
+  decided on 2026-11-30 that the time of S-26 counts from the cable going in and that 2 to 3 s is what is asked;
+  the scenario now says 3 s, and the plugin looks four times a second, which takes up to 0.75 s off. The listing
+  above then runs four times a second on the node's thread; it is unmeasured on a Raspberry Pi.
 - A surface that comes back starts on the first page of its screen: the core keeps nothing about a surface that
   left. S-26 says "its current screen"; with one screen there is no difference yet, and row B1 (navigation with
   history) has to decide what a returning surface shows.

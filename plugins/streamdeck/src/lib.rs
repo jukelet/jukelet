@@ -22,9 +22,9 @@ use jukelet_plugin_streamdeck_protocol::{
 };
 use std::time::{Duration, Instant};
 
-/// How often the plugin looks for devices that were plugged in. A surface is to show its screen within two
-/// seconds of being plugged in (S-26); the rest of that time is for opening the device and drawing on it.
-pub const LOOK: Duration = Duration::from_secs(1);
+/// How often the plugin looks for devices that were plugged in. A surface is to show its screen within three
+/// seconds of its cable going in (S-26), and a deck takes about two of them before the system sees it.
+pub const LOOK: Duration = Duration::from_millis(250);
 
 /// A device the bus sees.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,8 +93,8 @@ struct Trouble {
     wait: u32,
 }
 
-/// The most looks a device that keeps giving trouble is left alone.
-const PATIENCE: u32 = 30;
+/// The most looks a device that keeps giving trouble is left alone: half a minute.
+const PATIENCE: u32 = 120;
 /// For a device that will not become usable while it is attached.
 const NEVER: u32 = u32::MAX;
 
