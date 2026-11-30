@@ -288,3 +288,60 @@ fn an_output_that_refuses_or_goes_away_does_not_leave_a_tile_starting() {
         "{events:?}"
     );
 }
+
+/// S-26 with the simulators: the cable of the surface is pulled and plugged in again.
+#[test]
+fn an_unplugged_surface_comes_back_with_what_the_node_shows_now() {
+    use jukelet_api::playback::{NowPlaying, State};
+
+    let mut home = household(HOUSEHOLD);
+    let output: jukelet_domain::id::ConfigKey = "browser/tab".parse().unwrap();
+    let playing = |home: &Household| {
+        let query = NowPlaying {
+            output: output.clone(),
+        };
+        let now = home.node.now_playing(&query).unwrap().now;
+        now.map(|now| (now.item, now.state))
+    };
+    home.press(0, 0);
+    while playing(&home) != Some((item("sam/1"), State::Playing)) {
+        home.tick();
+    }
+    let sent = home.surface.borrow().received("deck");
+    home.node.take_events();
+
+    // Pulled: the surface leaves the node, and what plays goes on.
+    home.surface.borrow_mut().unplug("deck");
+    home.node.pump();
+    let surface = jukelet_core::SurfaceId(1);
+    assert_eq!(
+        home.node.take_events(),
+        [Event::SurfaceDetached { surface }]
+    );
+    assert_eq!(home.node.overview().surfaces, []);
+    home.tick();
+    assert_eq!(playing(&home), Some((item("sam/1"), State::Playing)));
+    assert_eq!(home.key(0, 0), None, "an unplugged deck shows nothing");
+
+    // Plugged in: the surface is back under its name, and every key is drawn anew, with what plays marked.
+    // The core knows it by a new handle; it kept nothing about the old one.
+    home.surface.borrow_mut().plug("deck");
+    home.node.pump();
+    assert!(
+        matches!(home.node.take_events()[..], [Event::SurfaceAttached { surface: back }] if back != surface)
+    );
+    assert_eq!(home.node.overview().surfaces, ["deck".parse().unwrap()]);
+    assert_eq!(
+        home.key(0, 0),
+        drawn(Some("🚒"), "Wielki pożar", Live::Playing)
+    );
+    assert_eq!(home.key(0, 1), drawn(None, "Radio", Live::Idle));
+    assert_eq!(
+        home.surface.borrow().received("deck"),
+        sent + 6,
+        "the whole screen, not only what changed since"
+    );
+    // And its keys work.
+    home.press(0, 1);
+    assert_eq!(home.key(0, 1), drawn(None, "Radio", Live::Starting));
+}

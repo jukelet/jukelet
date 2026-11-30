@@ -15,6 +15,8 @@ struct Virtual {
     keys: Vec<Option<Image>>,
     /// How many images the device has been sent.
     received: usize,
+    /// Whether the device is plugged in. One that is not is not listed and takes nothing.
+    attached: bool,
 }
 
 impl VirtualSurface {
@@ -26,6 +28,7 @@ impl VirtualSurface {
                 keys: vec![None; usize::from(device.keys.rows) * usize::from(device.keys.columns)],
                 device,
                 received: 0,
+                attached: true,
             })
             .collect();
         Self { devices, host }
@@ -38,6 +41,30 @@ impl VirtualSurface {
         self.host.key_down(device.into(), row, column);
         self.host.key_up(device.into(), row, column);
         Ok(())
+    }
+
+    /// Pulls the cable of a device: it is no longer listed, it takes no image, and the host is told that the
+    /// devices changed. Nothing happens if it is not plugged in.
+    pub fn unplug(&mut self, device: &str) {
+        self.attach(device, false);
+    }
+
+    /// Plugs a device in again, with every key dark as a device that just got power, and tells the host.
+    /// Nothing happens if it is plugged in already.
+    pub fn plug(&mut self, device: &str) {
+        self.attach(device, true);
+    }
+
+    fn attach(&mut self, device: &str, attached: bool) {
+        let known = self.devices.iter_mut();
+        let Some(known) = known.into_iter().find(|known| known.device.id == device) else {
+            return;
+        };
+        if known.attached != attached {
+            known.attached = attached;
+            known.keys.fill(None);
+            self.host.devices_changed();
+        }
     }
 
     /// What a key shows now; nothing if it is dark or does not exist.
@@ -63,7 +90,7 @@ impl VirtualSurface {
     fn find(&mut self, device: &str) -> Result<&mut Virtual, Error> {
         self.devices
             .iter_mut()
-            .find(|known| known.device.id == device)
+            .find(|known| known.device.id == device && known.attached)
             .ok_or(Error::DeviceGone)
     }
 }
@@ -82,6 +109,7 @@ impl Surface for VirtualSurface {
         Ok(self
             .devices
             .iter()
+            .filter(|known| known.attached)
             .map(|known| known.device.clone())
             .collect())
     }
