@@ -8,6 +8,7 @@ use jukelet_sdk::{Recorder, Reported, surface};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
+use std::time::Instant;
 
 const ELGATO: u16 = 0x0fd9;
 const XL: u16 = 0x008f;
@@ -54,7 +55,16 @@ fn keys_down(device: &Shared, down: &[usize]) {
 /// What is attached to the scripted bus: a path, the vendor, the product, and the device. A test keeps a clone
 /// and plugs devices in and out.
 #[derive(Clone, Default)]
-struct Script(Rc<RefCell<Vec<Attached>>>);
+struct Script(Rc<RefCell<Vec<Attached>>>, Rc<RefCell<Switches>>);
+
+/// What a test does to the bus itself and reads from it.
+#[derive(Default)]
+struct Switches {
+    /// Whether the system cannot say what is attached.
+    silent: bool,
+    /// How often a device was opened.
+    opened: usize,
+}
 
 /// A path, the vendor, the product, and the device.
 type Attached = (String, u16, u16, Shared);
@@ -88,13 +98,16 @@ impl Script {
 impl Bus for Script {
     type Link = Wire;
 
-    fn list(&mut self) -> Vec<Found> {
+    fn list(&mut self) -> Option<Vec<Found>> {
+        if self.1.borrow().silent {
+            return None;
+        }
         let found = |(path, vendor, product, _): &Attached| Found {
             path: path.clone(),
             vendor: *vendor,
             product: *product,
         };
-        self.0.borrow().iter().map(found).collect()
+        Some(self.0.borrow().iter().map(found).collect())
     }
 
     fn open(&mut self, found: &Found) -> Result<Wire, String> {
@@ -106,6 +119,7 @@ impl Bus for Script {
         if device.borrow().held {
             Err("it cannot be opened".into())
         } else {
+            self.1.borrow_mut().opened += 1;
             Ok(Wire(device.clone()))
         }
     }
@@ -388,7 +402,11 @@ fn a_deck_that_is_plugged_in_is_found_at_the_next_look() {
     plugin
         .set_key_image("a00xx00000test".into(), 0, 0, image(96))
         .unwrap();
-    assert_eq!(plugin.take_log(), Vec::<String>::new());
+    assert_eq!(
+        plugin.take_log(),
+        ["the Stream Deck 'a00xx00000test' is in use"],
+        "the log's last word was that none is"
+    );
     assert_eq!(host.take(), [], "the one who looks tells the host");
 }
 
@@ -416,6 +434,10 @@ fn a_deck_that_comes_back_is_the_same_surface_and_its_keys_start_up() {
     bus.plug("usb-7", ELGATO, XL, again.clone());
     assert!(plugin.look());
     assert_eq!(plugin.devices().unwrap()[0].id, id);
+    assert_eq!(
+        plugin.take_log(),
+        ["the Stream Deck 'a00xx00000test' is in use"]
+    );
 
     // The key that was down when the cable was pulled is up now: its release is not owed.
     keys_down(&again, &[]);
@@ -432,7 +454,7 @@ fn a_deck_that_comes_back_is_the_same_surface_and_its_keys_start_up() {
 }
 
 #[test]
-fn a_deck_that_failed_once_is_opened_again() {
+fn a_deck_that_failed_once_is_opened_again_a_little_later() {
     let host = Recorder::new();
     let xl = fake("A00XX00000TEST", 32);
     let bus = Script::with(vec![(ELGATO, XL, xl.clone())]);
@@ -447,12 +469,86 @@ fn a_deck_that_failed_once_is_opened_again() {
     assert_eq!(host.take(), [Reported::DevicesChanged]);
     xl.borrow_mut().unplugged = false;
 
+    assert!(!plugin.look(), "left alone for one look");
     assert!(plugin.look(), "it is still listed, so it is opened again");
+    assert_eq!(plugin.devices().unwrap().len(), 1);
+    assert_eq!(
+        plugin.take_log(),
+        [
+            "the Stream Deck 'a00xx00000test' is gone",
+            "the Stream Deck 'a00xx00000test' is in use"
+        ]
+    );
+}
+
+#[test]
+fn a_deck_that_keeps_failing_is_opened_less_and_less_often() {
+    let host = Recorder::new();
+    let xl = fake("A00XX00000TEST", 32);
+    let bus = Script::with(vec![(ELGATO, XL, xl.clone())]);
+    let mut plugin = StreamDeck::new(bus.clone(), Box::new(host));
+    let id = String::from("a00xx00000test");
+
+    // It opens and gives its serial number, and every image after that fails: a broken cable or hub.
+    let mut opened_at = Vec::new();
+    for look in 1..=40 {
+        xl.borrow_mut().unplugged = true;
+        let _ = plugin.set_key_image(id.clone(), 0, 0, image(96));
+        xl.borrow_mut().unplugged = false;
+        let before = bus.1.borrow().opened;
+        plugin.look();
+        if bus.1.borrow().opened != before {
+            opened_at.push(look);
+        }
+    }
+    assert_eq!(opened_at, [2, 6, 14, 30], "after 2, 4, 8 and 16 looks");
+
+    // Once it holds from one look to the next, the trouble is forgotten.
+    assert!((0..31).any(|_| plugin.look()), "it is opened in the end");
+    plugin.look();
+    xl.borrow_mut().unplugged = true;
+    let _ = plugin.set_key_image(id.clone(), 0, 0, image(96));
+    xl.borrow_mut().unplugged = false;
+    assert!(!plugin.look());
+    assert!(plugin.look(), "after two looks again, not after thirty");
+}
+
+#[test]
+fn a_bus_that_cannot_list_its_devices_changes_nothing() {
+    let host = Recorder::new();
+    let bus = Script::with(vec![(ELGATO, XL, fake("A00XX00000TEST", 32))]);
+    let mut plugin = StreamDeck::new(bus.clone(), Box::new(host.clone()));
+
+    bus.1.borrow_mut().silent = true;
+    assert!(!plugin.look());
+    assert_eq!(plugin.devices().unwrap().len(), 1, "the deck is kept");
+    plugin
+        .set_key_image("a00xx00000test".into(), 0, 0, image(96))
+        .unwrap();
+    assert_eq!(plugin.take_log(), Vec::<String>::new());
+    assert_eq!(host.take(), []);
+}
+
+#[test]
+fn a_deck_that_left_and_came_back_between_two_looks_is_gone_for_one_look() {
+    let bus = Script::with(vec![(ELGATO, XL, fake("A00XX00000TEST", 32))]);
+    let mut plugin = StreamDeck::new(bus.clone(), Box::new(Recorder::new()));
+
+    // The machine slept: the same deck is at another path when the plugin next looks.
+    bus.unplug("0");
+    bus.plug("usb-7", ELGATO, XL, fake("A00XX00000TEST", 32));
+    assert!(plugin.look());
+    assert_eq!(
+        plugin.devices().unwrap(),
+        [],
+        "the host has to see it gone, or it would not draw on the new one"
+    );
+    assert!(plugin.look());
     assert_eq!(plugin.devices().unwrap().len(), 1);
 }
 
 #[test]
-fn what_cannot_be_used_is_said_once_until_it_is_plugged_in_again() {
+fn what_cannot_be_used_is_said_once_and_tried_again() {
     let held = fake("A00XX00000HELD", 32);
     held.borrow_mut().held = true;
     let bus = Script::with(vec![(ELGATO, MINI, fake("BL00X0X00000", 6))]);
@@ -464,32 +560,41 @@ fn what_cannot_be_used_is_said_once_until_it_is_plugged_in_again() {
         "the Mini, the held one, no deck"
     );
 
-    for _ in 0..3 {
+    for _ in 0..10 {
         assert!(!plugin.look());
     }
     assert_eq!(plugin.take_log(), Vec::<String>::new(), "not again");
 
-    // The other program lets go and the deck is plugged in again.
-    bus.unplug("held");
-    assert!(!plugin.look());
+    // The other program lets go: the deck is found without being plugged in again.
     held.borrow_mut().held = false;
-    held.borrow_mut().unplugged = false;
-    bus.plug("held", ELGATO, XL, held);
-    assert!(plugin.look());
-    assert_eq!(plugin.take_log(), Vec::<String>::new());
+    let found = (0..40).any(|_| plugin.look());
+    assert!(found, "within the plugin's patience");
+    assert_eq!(
+        plugin.take_log(),
+        ["the Stream Deck 'a00xx00000held' is in use"]
+    );
+
+    // A Mini that is plugged in again is said again.
+    bus.unplug("0");
+    plugin.look();
+    bus.plug("0", ELGATO, MINI, fake("BL00X0X00000", 6));
+    plugin.look();
+    assert_eq!(plugin.take_log().len(), 1);
 }
 
 #[test]
 fn reading_the_keys_also_looks_for_devices_once_in_a_while() {
+    let before = Instant::now();
     let host = Recorder::new();
     let bus = Script::default();
     let mut plugin = StreamDeck::new(bus.clone(), Box::new(host.clone()));
     bus.plug("usb-1", ELGATO, XL, fake("A00XX00000TEST", 32));
 
-    plugin.poll();
+    plugin.poll_at(before);
     assert_eq!(host.take(), [], "it has just looked");
-    std::thread::sleep(LOOK);
-    plugin.poll();
+    plugin.poll_at(before + LOOK * 3);
     assert_eq!(host.take(), [Reported::DevicesChanged]);
     assert_eq!(plugin.devices().unwrap().len(), 1);
+    plugin.poll_at(before + LOOK * 3 + LOOK / 2);
+    assert_eq!(host.take(), [], "not before the next look is due");
 }

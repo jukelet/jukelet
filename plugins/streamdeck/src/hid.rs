@@ -2,6 +2,7 @@
 
 use crate::{Bus, Found, Link, Lost};
 use hidapi::{HidApi, HidDevice};
+use jukelet_plugin_streamdeck_protocol::VENDOR;
 use std::ffi::CString;
 
 /// The HID devices of this machine.
@@ -21,20 +22,19 @@ impl System {
 impl Bus for System {
     type Link = Device;
 
-    fn list(&mut self) -> Vec<Found> {
-        // A device the system no longer lists is found gone when it is used; a failed refresh leaves the
-        // last list, which is the best there is.
-        let _ = self.api.refresh_devices();
-        self.api
-            .device_list()
-            .filter_map(|device| {
-                Some(Found {
-                    path: device.path().to_str().ok()?.to_owned(),
-                    vendor: device.vendor_id(),
-                    product: device.product_id(),
-                })
+    fn list(&mut self) -> Option<Vec<Found>> {
+        // Only Elgato's devices are asked for. A list that could not be made is no list: the plugin takes a
+        // device that is missing from a list for unplugged, and hidapi empties its list before it fills it.
+        self.api.reset_devices().ok()?;
+        self.api.add_devices(VENDOR, 0).ok()?;
+        let found = self.api.device_list().filter_map(|device| {
+            Some(Found {
+                path: device.path().to_str().ok()?.to_owned(),
+                vendor: device.vendor_id(),
+                product: device.product_id(),
             })
-            .collect()
+        });
+        Some(found.collect())
     }
 
     fn open(&mut self, found: &Found) -> Result<Device, String> {
