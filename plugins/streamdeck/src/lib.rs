@@ -426,6 +426,15 @@ impl<B: Bus> Surface for StreamDeck<B> {
         }
         Ok(())
     }
+    fn set_brightness(&mut self, device: String, percent: u8) -> Result<(), Error> {
+        let report = brightness(percent);
+        if self.deck(&device)?.link.send_feature(&report).is_ok() {
+            Ok(())
+        } else {
+            self.forget(&device);
+            Err(Error::DeviceGone)
+        }
+    }
 }
 
 impl<B: Bus> Drop for StreamDeck<B> {

@@ -645,3 +645,20 @@ fn a_deck_that_does_not_take_its_brightness_is_used_and_the_log_says_so() {
         ["the Stream Deck 'a00xx00000test' did not take its brightness and keeps the one it had"]
     );
 }
+
+#[test]
+fn the_host_sets_the_brightness_of_a_deck() {
+    let xl = fake("A00XX00000TEST", 32);
+    let host = Recorder::new();
+    let bus = Script::with(vec![(ELGATO, XL, xl.clone())]);
+    let mut plugin = StreamDeck::new(bus, Box::new(host.clone()));
+    let id = String::from("a00xx00000test");
+
+    plugin.set_brightness(id.clone(), 15).unwrap();
+    assert_eq!(xl.borrow().features.last().unwrap()[..3], [0x03, 0x08, 15]);
+
+    // A deck that does not take it is gone, as with an image.
+    xl.borrow_mut().unplugged = true;
+    assert_eq!(plugin.set_brightness(id, 80), Err(Error::DeviceGone));
+    assert_eq!(host.take(), [Reported::DevicesChanged]);
+}

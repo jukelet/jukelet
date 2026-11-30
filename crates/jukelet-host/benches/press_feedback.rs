@@ -84,6 +84,9 @@ impl Surface for TimedSurface {
     fn clear(&mut self, device: String) -> Result<(), Error> {
         self.inner.borrow_mut().clear(device)
     }
+    fn set_brightness(&mut self, device: String, percent: u8) -> Result<(), Error> {
+        self.inner.borrow_mut().set_brightness(device, percent)
+    }
 }
 
 /// A simulated output that notes when it was handed a play request.

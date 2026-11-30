@@ -720,6 +720,7 @@ What 0.1 changed with respect to the draft above:
 | Events described in prose | `host-events` with `devices-changed`, `key-down`, `key-up`, `transport-changed(device, play, state)` | The draft had no WIT for them |
 | `source.library-roots(account)` | `source.roots()` | No accounts yet |
 | `surface.device.keys` optional, with `has-display` | `keys` required | Only key grids with displays exist so far |
+| `surface.set-brightness(device, percent)` | The same, added on 2026-11-30 without a new version number | The first contract change after M0; 0.1 is not frozen and has no plugin outside this repository. Row C1 of the plan for 0.1 makes it 0.2 |
 | Accounts, paging totals, capabilities flags, artwork, content policy, containers and codecs | Left out | Added with the first plugin that needs each |
 
 Sections 3 to 11 keep the draft as the direction; they are corrected as each part is built.
