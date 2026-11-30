@@ -1,14 +1,16 @@
 //! `jukeletd run`: a node with a household's own configuration and the devices attached to this machine.
 
 use crate::demo::pages;
-use crate::plugins::Linked;
+use crate::plugins::{Changes, Linked};
 use jukelet_host::config::Layers;
+use jukelet_host::config::managed::Managed;
 use jukelet_host::config::watch::Watcher;
 use jukelet_host::node::Node;
 use jukelet_host::server::Server;
 use std::io::Write;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::Path;
+use std::rc::Rc;
 use std::time::Duration;
 
 /// How often the files of the configuration are looked at. A change is applied after two looks that read the
@@ -39,7 +41,7 @@ fn banner(address: &str, files: &Path, managed: Option<&Path>) -> String {
             "  Changes made through it are in {}, which is not there yet\n",
             path.display()
         ),
-        None => String::new(),
+        None => "  Changes cannot be made through it: it was started without --state\n".into(),
     };
     format!(
         "Jukelet is running at http://{address}\n\n  Its configuration is {}\n{changes}  Stop it with Ctrl-C.\n",
@@ -56,13 +58,24 @@ pub fn start(files: &Path, managed: Option<&Path>, port: u16) -> Result<Server, 
     // From now on the files are watched: a change is applied without a restart, or not at all (S-25).
     let watcher = Watcher::start(files.into(), managed.map(Into::into), LOOK, layers);
 
+    // With a place for the managed layer, the API can change the configuration; without one it refuses.
+    let managed = managed.map(|path| Managed::new(files, path));
+
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     Server::start_with_pages(address, pages(), move |media| {
-        let plugins = Linked::default();
-        let mut node = Node::start(&config, &plugins, Some(media))?;
+        let plugins = Rc::new(Linked::default());
+        let mut node = Node::start(&config, &*plugins, Some(media))?;
         // What went wrong at the start is worth a line: a device that is not there, a file that is missing.
         for line in node.take_log() {
             crate::say(&line);
+        }
+        let watcher = Rc::new(watcher);
+        if let Some(managed) = managed {
+            node.set_configuration(Box::new(Changes {
+                managed,
+                plugins: plugins.clone(),
+                watcher: watcher.clone(),
+            }));
         }
         Ok((node, plugins.ticker(Some(watcher))))
     })
@@ -78,7 +91,10 @@ mod tests {
         let here = Path::new(env!("CARGO_MANIFEST_DIR"));
         let said = banner("127.0.0.1:7878", Path::new("home.d"), None);
         assert!(said.starts_with("Jukelet is running at http://127.0.0.1:7878\n"));
-        assert!(said.contains("Its configuration is home.d\n") && !said.contains("Changes"));
+        assert!(
+            said.contains("Its configuration is home.d\n")
+                && said.contains("Changes cannot be made through it")
+        );
 
         let said = banner("a", Path::new("home.d"), Some(&here.join("Cargo.toml")));
         assert!(said.contains("Cargo.toml\n"), "{said}");

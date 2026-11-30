@@ -14,16 +14,20 @@ use std::process::ExitCode;
 
 const USAGE: &str = "\
 Usage: jukeletd demo [--port <port>] [--dir <folder>]
-       jukeletd run <configuration> [--managed <file>] [--port <port>]
+       jukeletd run <configuration> [--state <folder>] [--port <port>]
        jukeletd --version
 
   demo           Start a node with simulated devices and generated sound.
   run            Start a node with a configuration and the devices of this machine. The configuration is
                  a file, or a folder with every *.yaml and *.yml file in and below it. An edit to it is
                  applied while the node runs, or reported and left out if it is not valid.
+  --state <folder>
+                 Where the node keeps what it writes itself: for now managed.yaml, the changes made
+                 through the panel and the API, which override the configuration value by value.
+                 Without it the node keeps no such change and refuses them. Keep it outside the
+                 configuration folder, or below a folder there whose name starts with a dot.
   --managed <file>
-                 The file with what was changed through the program; it overrides the configuration
-                 value by value and need not exist. Keep it outside the configuration folder.
+                 That one file by its own path, in place of managed.yaml in --state.
   --port <port>  The port of the API on this machine (default 7878; 0 picks a free one).
   --dir <folder> Where the demo keeps its sound files (default: a folder in the system's temporary directory).
 ";
@@ -67,12 +71,16 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
             Ok(Command::Demo { port, folder })
         }
         Some("run") => {
-            let (mut port, mut file, mut managed) = (7878, None, None);
+            let (mut port, mut file, mut managed, mut state) = (7878, None, None, None);
             while let Some(argument) = arguments.next() {
                 match argument {
                     "--managed" => {
                         let path = arguments.next().ok_or("--managed needs a value")?;
                         managed = Some(PathBuf::from(path));
+                    }
+                    "--state" => {
+                        let folder = arguments.next().ok_or("--state needs a value")?;
+                        state = Some(PathBuf::from(folder));
                     }
                     "--port" => {
                         let text = arguments.next().ok_or("--port needs a value")?;
@@ -92,6 +100,8 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
                 }
             }
             let files = file.ok_or("run needs a configuration: a file or a folder")?;
+            // The managed layer is a file in the node's folder, unless it is named by itself.
+            let managed = managed.or(state.map(|folder: PathBuf| folder.join("managed.yaml")));
             Ok(Command::Run {
                 files,
                 managed,
@@ -232,6 +242,26 @@ mod tests {
         assert_eq!(
             command("run"),
             Err("run needs a configuration: a file or a folder".into())
+        );
+        assert_eq!(
+            command("run home.d --state /var/lib/jukelet"),
+            Ok(Command::Run {
+                files: "home.d".into(),
+                managed: Some("/var/lib/jukelet/managed.yaml".into()),
+                port: 7878
+            })
+        );
+        assert_eq!(
+            command("run home.d --state state --managed elsewhere.yaml"),
+            Ok(Command::Run {
+                files: "home.d".into(),
+                managed: Some("elsewhere.yaml".into()),
+                port: 7878
+            })
+        );
+        assert_eq!(
+            command("run home.yaml --state"),
+            Err("--state needs a value".into())
         );
         assert_eq!(
             command("run home.yaml --managed"),

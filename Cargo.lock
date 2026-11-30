@@ -781,6 +781,7 @@ name = "jukeletd"
 version = "0.0.0"
 dependencies = [
  "ctrlc",
+ "jukelet-api",
  "jukelet-domain",
  "jukelet-host",
  "jukelet-plugin-api",

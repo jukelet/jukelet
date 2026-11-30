@@ -54,9 +54,15 @@ impl Drop for Running {
 }
 
 fn start(folder: &Path) -> Running {
+    start_with(folder, &[])
+}
+
+/// Starts `jukeletd run` on a folder with more arguments.
+fn start_with(folder: &Path, arguments: &[&std::ffi::OsStr]) -> Running {
     let mut program = Command::new(env!("CARGO_BIN_EXE_jukeletd"))
         .args(["run", "--port", "0"])
         .arg(folder)
+        .args(arguments)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -88,8 +94,15 @@ fn start(folder: &Path) -> Running {
 }
 
 impl Running {
-    /// One HTTP request; returns the body.
+    /// One HTTP request that must succeed; returns the answer.
     fn request(&self, method: &str, path: &str, body: &str) -> String {
+        let answer = self.ask(method, path, body);
+        assert!(answer.starts_with("HTTP/1.1 200"), "{path}: {answer}");
+        answer
+    }
+
+    /// One HTTP request; returns the answer, whatever its status.
+    fn ask(&self, method: &str, path: &str, body: &str) -> String {
         let address = &self.address;
         let mut stream = TcpStream::connect(address).expect("the node accepts connections");
         stream
@@ -105,7 +118,6 @@ impl Running {
             .unwrap();
         let mut answer = String::new();
         stream.read_to_string(&mut answer).unwrap();
-        assert!(answer.starts_with("HTTP/1.1 200"), "{path}: {answer}");
         answer
     }
 
@@ -229,4 +241,127 @@ fn an_edited_file_is_applied_without_a_restart_and_a_broken_one_is_not() {
         )
         .contains(r#""state":"playing""#)
     });
+}
+
+/// A household in a folder: its file, with the sound kept outside what the layer of files reads.
+fn household(name: &str) -> (std::path::PathBuf, String) {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(folder.join(".media")).unwrap();
+    std::fs::write(folder.join(".media/tune.wav"), b"RIFF").unwrap();
+    let media = folder.join(".media").display().to_string();
+    let media = media.replace('\\', "\\\\").replace('"', "\\\"");
+    let configuration = CONFIGURATION.replace("{media}", &media);
+    std::fs::write(folder.join("home.yaml"), &configuration).unwrap();
+    (folder, configuration)
+}
+
+/// S-25, third point: a change from the panel does not rewrite the maker's file. It is an override in the
+/// managed layer, the node says that the value is defined in a file, and the listing behind
+/// `jukelet config diff` has the override.
+#[test]
+fn a_change_through_the_api_is_an_override_in_the_managed_layer() {
+    let (folder, configuration) = household("managed-run");
+    let state = folder.join(".state");
+    let node = start_with(&folder, &["--state".as_ref(), state.as_os_str()]);
+    assert!(node.screen().contains(r#""label":"First""#));
+
+    let label = r#"["screens","tunes","placements","first","label"]"#;
+    node.request(
+        "POST",
+        "/api/v1/commands/config.change",
+        &format!(r#"{{"edits":[{{"set":{{"path":{label},"value":"From the panel"}}}}]}}"#),
+    );
+    // The change is applied when the command answers, not when a watcher notices a file.
+    assert!(node.screen().contains(r#""label":"From the panel""#));
+
+    // The maker's file is as it was; the change is in the managed layer.
+    assert_eq!(
+        std::fs::read_to_string(folder.join("home.yaml")).unwrap(),
+        configuration
+    );
+    let managed = std::fs::read_to_string(state.join("managed.yaml")).unwrap();
+    assert!(managed.contains("label: \"From the panel\""), "{managed}");
+
+    // The node says where the overridden value is defined.
+    let overrides = node.request("GET", "/api/v1/queries/config.overrides", "");
+    assert!(overrides.contains(r#""effect":"changes""#), "{overrides}");
+    assert!(overrides.contains(r#""before":"First""#), "{overrides}");
+    assert!(
+        overrides.contains(r#""layer":"files""#) && overrides.contains("home.yaml"),
+        "{overrides}"
+    );
+
+    // What `jukelet config diff` lists is this, read from the same files.
+    let listed = jukelet_host::config::Layers::read(&folder, Some(&state.join("managed.yaml")))
+        .and_then(|layers| layers.overrides())
+        .unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(
+        listed[0].change.path,
+        "screens.tunes.placements.first.label"
+    );
+    assert!(
+        listed[0]
+            .below
+            .as_ref()
+            .unwrap()
+            .file
+            .ends_with("home.yaml")
+    );
+
+    // The program wrote the managed file itself: the watcher finds no change in it.
+    std::thread::sleep(Duration::from_millis(2500));
+    let log = node.log();
+    assert!(log.contains("changed through the API and applied"), "{log}");
+    assert!(
+        !log.contains("the configuration changed and was applied"),
+        "{log}"
+    );
+    assert!(!log.contains("the one that runs"), "{log}");
+
+    // A change that is not valid is refused and nothing is written.
+    let refused = node.ask(
+        "POST",
+        "/api/v1/commands/config.change",
+        r#"{"edits":[{"set":{"path":["profiles","everyone","home"],"value":"nowhere"}}]}"#,
+    );
+    assert!(refused.starts_with("HTTP/1.1 400"), "{refused}");
+    assert!(
+        refused.contains("there is no screen 'nowhere'"),
+        "{refused}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(state.join("managed.yaml")).unwrap(),
+        managed
+    );
+
+    // After a restart the node runs the files with the override over them.
+    drop(node);
+    let node = start_with(&folder, &["--state".as_ref(), state.as_os_str()]);
+    assert!(node.screen().contains(r#""label":"From the panel""#));
+
+    // And the maker's next edit to the file is merged below it: the override still holds, the rest follows.
+    let edited = configuration
+        .replace("label: First", "label: From the maker")
+        .replace("name: Tunes", "name: Melodies");
+    std::fs::write(folder.join("home.yaml"), edited).unwrap();
+    until("the maker's edit is applied", || {
+        node.log()
+            .contains("the configuration changed and was applied")
+    });
+    assert!(node.screen().contains(r#""label":"From the panel""#));
+}
+
+#[test]
+fn a_node_started_without_a_place_for_changes_refuses_them() {
+    let (folder, _) = household("managed-none");
+    let node = start(&folder);
+    let refused = node.ask(
+        "POST",
+        "/api/v1/commands/config.change",
+        r#"{"edits":[{"drop":{"path":["screens","tunes"]}}]}"#,
+    );
+    assert!(refused.starts_with("HTTP/1.1 503"), "{refused}");
+    assert!(refused.contains("no-managed-layer"), "{refused}");
 }
