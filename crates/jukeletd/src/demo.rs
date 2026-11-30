@@ -80,7 +80,7 @@ fn webui() -> PathBuf {
 
 /// Where the demo's pages come from: from inside the program if it was built with them, otherwise from where
 /// the WebUI's build writes them in the clone, if they have been built.
-fn pages() -> Pages {
+pub fn pages() -> Pages {
     let built = webui().join("dist");
     if cfg!(embedded_pages) {
         Pages::Embedded(EMBEDDED)
