@@ -1,0 +1,184 @@
+//! `jukelet config`: a configuration on disk, read as a node reads it (ADR 0005).
+
+use crate::Said;
+use jukelet_host::config::{Diagnostic, Effect, Layers, Overridden};
+use serde_json::Value;
+use std::fmt::Write as _;
+use std::path::Path;
+
+/// The diagnostics as lines, and how many there are, in words.
+fn problems(diagnostics: &[Diagnostic], what: &str) -> String {
+    let mut text = String::new();
+    for diagnostic in diagnostics {
+        let _ = writeln!(text, "{diagnostic}");
+    }
+    let count = match diagnostics.len() {
+        1 => "1 problem".to_string(),
+        count => format!("{count} problems"),
+    };
+    let _ = writeln!(text, "{count}; {what}");
+    text
+}
+
+/// `config check`: whether a node would apply the configuration.
+pub fn check(files: &Path, managed: Option<&Path>) -> Said {
+    let read = Layers::read(files, managed).and_then(|layers| layers.config());
+    match read {
+        Ok(config) => {
+            let count = |count: usize, one: &str| match count {
+                1 => format!("1 {one}"),
+                count => format!("{count} {one}s"),
+            };
+            Said {
+                out: format!(
+                    "The configuration is valid: {}, {}, {} with {}.\n",
+                    count(config.sources.len(), "source"),
+                    count(config.outputs.len(), "output"),
+                    count(config.screens.len(), "screen"),
+                    count(config.items.len(), "item"),
+                ),
+                ..Said::default()
+            }
+        }
+        Err(diagnostics) => Said {
+            problems: problems(&diagnostics, "a node would not apply this configuration"),
+            ..Said::default()
+        },
+    }
+}
+
+/// A value on one line, shortened if it is long.
+fn brief(value: &Value) -> String {
+    let text = value.to_string();
+    if text.chars().count() > 60 {
+        let start: String = text.chars().take(57).collect();
+        format!("{start}...")
+    } else {
+        text
+    }
+}
+
+/// The values of a document that are not maps, and the maps that are empty, by the keys that lead to them.
+fn leaves<'a>(value: &'a Value, path: String, found: &mut Vec<(String, &'a Value)>) {
+    match value {
+        Value::Object(map) if !map.is_empty() => {
+            for (key, value) in map {
+                let below = if path.is_empty() {
+                    key.clone()
+                } else {
+                    format!("{path}.{key}")
+                };
+                leaves(value, below, found);
+            }
+        }
+        _ => found.push((path, value)),
+    }
+}
+
+/// `config show`: the effective configuration, as JSON or as one line per value with where it is written.
+/// The merge is printed also when it is not valid, and then what is wrong with it is said as well.
+pub fn show(files: &Path, managed: Option<&Path>, origins: bool) -> Said {
+    let layers = match Layers::read(files, managed) {
+        Ok(layers) => layers,
+        Err(diagnostics) => {
+            return Said {
+                problems: problems(&diagnostics, "there is no configuration to show"),
+                ..Said::default()
+            };
+        }
+    };
+    let effective = match layers.effective() {
+        Ok(effective) => effective,
+        Err(diagnostics) => {
+            return Said {
+                problems: problems(&diagnostics, "there is no configuration to show"),
+                ..Said::default()
+            };
+        }
+    };
+    let document = Value::Object(effective.document().clone());
+    let mut out = String::new();
+    if origins {
+        let mut found = Vec::new();
+        leaves(&document, String::new(), &mut found);
+        for (path, value) in found {
+            let _ = write!(out, "{path}: {}", brief(value));
+            match effective.origin(&path) {
+                // The schema of the merge is the program's, whatever a document says.
+                Some(origin) if path != "schema" => {
+                    let _ = writeln!(out, "  # {}: {origin}", origin.layer.name());
+                }
+                _ => out.push('\n'),
+            }
+        }
+    } else {
+        let text = serde_json::to_string_pretty(&document).expect("a document is plain data");
+        out = format!("{text}\n");
+    }
+    let problems = match layers.config() {
+        Ok(_) => String::new(),
+        Err(diagnostics) => problems(&diagnostics, "a node would not apply this configuration"),
+    };
+    Said { out, problems }
+}
+
+/// One override, as a line.
+fn line(found: &Overridden) -> String {
+    let (path, at) = (&found.change.path, &found.at);
+    let before = found.change.before.as_ref().map(brief).unwrap_or_default();
+    let after = found.change.after.as_ref().map(brief).unwrap_or_default();
+    let below = match &found.below {
+        Some(below) => format!(" ({below})"),
+        None => String::new(),
+    };
+    match found.change.effect() {
+        Effect::Adds => format!("{at}: {path}: adds {after}"),
+        Effect::Changes => format!("{at}: {path}: {before}{below} -> {after}"),
+        Effect::Removes => format!("{at}: {path}: removes {before}{below}"),
+        Effect::ChangesNothing => {
+            format!("{at}: {path}: {after} is what the configuration says already{below}")
+        }
+        Effect::RemovesNothing => format!("{at}: {path}: removes nothing; there is no such value"),
+    }
+}
+
+/// `config diff`: what the managed layer overrides, value by value.
+pub fn diff(files: &Path, managed: &Path) -> Said {
+    let read = Layers::read(files, Some(managed)).and_then(|layers| layers.overrides());
+    let overrides = match read {
+        Ok(overrides) => overrides,
+        Err(diagnostics) => {
+            return Said {
+                problems: problems(&diagnostics, "the overrides cannot be listed"),
+                ..Said::default()
+            };
+        }
+    };
+    let mut out = String::new();
+    for found in &overrides {
+        let _ = writeln!(out, "{}", line(found));
+    }
+    let idle = (overrides.iter())
+        .filter(|found| {
+            matches!(
+                found.change.effect(),
+                Effect::ChangesNothing | Effect::RemovesNothing
+            )
+        })
+        .count();
+    let name = managed.display();
+    let _ = match (overrides.len(), idle) {
+        (0, _) if !managed.exists() => writeln!(out, "No overrides: {name} is not there."),
+        (0, _) => writeln!(out, "No overrides in {name}."),
+        (1, 0) => writeln!(out, "1 override in {name}."),
+        (count, 0) => writeln!(out, "{count} overrides in {name}."),
+        (count, idle) => writeln!(
+            out,
+            "{count} overrides in {name}; {idle} of them change nothing."
+        ),
+    };
+    Said {
+        out,
+        ..Said::default()
+    }
+}

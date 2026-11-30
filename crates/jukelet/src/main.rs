@@ -1,0 +1,249 @@
+//! The Jukelet command line (F-CFG-8, as far as milestone 0.1 goes).
+//!
+//! `jukelet config` reads the documents of a configuration from disk, as `jukeletd run` does, and needs no
+//! running node: `check` says whether they would be applied, `show` prints what they merge to, and `diff`
+//! lists what the managed layer overrides (ADR 0005). `jukelet status` asks a running node what it has.
+
+mod config;
+mod status;
+
+use std::io::Write;
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+const USAGE: &str = "\
+Usage: jukelet config check <configuration> [--managed <file>]
+       jukelet config show <configuration> [--managed <file>] [--origins]
+       jukelet config diff <configuration> --managed <file>
+       jukelet status [--node <host:port>]
+       jukelet --version
+
+  config check   Read a configuration and say whether a node would apply it, or what is wrong with it,
+                 with file and line. Nothing is started and nothing is changed.
+  config show    Print the effective configuration: what the layers merge to. It is printed as JSON, which
+                 is YAML too. With --origins, one line per value, with the document and line that says it.
+  config diff    List what the managed file overrides in the configuration, value by value.
+  status         Ask a running node for its surfaces and outputs and what they do now.
+
+  <configuration>   A file, or a folder with every *.yaml and *.yml file in and below it.
+  --managed <file>  The file with what was changed through the program; it need not exist.
+  --node <host:port>
+                    Where the node's API listens (default 127.0.0.1:7878).
+";
+
+/// What the command line asks for.
+#[derive(Debug, PartialEq)]
+enum Command {
+    Check {
+        files: PathBuf,
+        managed: Option<PathBuf>,
+    },
+    Show {
+        files: PathBuf,
+        managed: Option<PathBuf>,
+        origins: bool,
+    },
+    Diff {
+        files: PathBuf,
+        managed: PathBuf,
+    },
+    Status {
+        node: String,
+    },
+    Version,
+    Help,
+}
+
+/// What a command has to say, and whether all is well.
+#[derive(Debug, Default, PartialEq)]
+pub struct Said {
+    /// For standard output: what was asked for.
+    pub out: String,
+    /// For standard error: what is wrong.
+    pub problems: String,
+}
+
+impl Said {
+    fn well(&self) -> bool {
+        self.problems.is_empty()
+    }
+}
+
+fn parse(arguments: &[String]) -> Result<Command, String> {
+    let mut arguments = arguments.iter().map(String::as_str);
+    match arguments.next() {
+        None | Some("--help" | "-h" | "help") => Ok(Command::Help),
+        Some("--version" | "-V") => Ok(Command::Version),
+        Some("status") => {
+            let mut node = "127.0.0.1:7878".to_string();
+            while let Some(argument) = arguments.next() {
+                match argument {
+                    "--node" => node = arguments.next().ok_or("--node needs a value")?.into(),
+                    other => return Err(format!("status has no argument '{other}'")),
+                }
+            }
+            Ok(Command::Status { node })
+        }
+        Some("config") => {
+            let action = arguments
+                .next()
+                .ok_or("config needs one of: check, show, diff")?;
+            if !["check", "show", "diff"].contains(&action) {
+                return Err(format!("there is no command 'config {action}'"));
+            }
+            let (mut files, mut managed, mut origins) = (None, None, false);
+            while let Some(argument) = arguments.next() {
+                match argument {
+                    "--managed" => {
+                        let path = arguments.next().ok_or("--managed needs a value")?;
+                        managed = Some(PathBuf::from(path));
+                    }
+                    "--origins" if action == "show" => origins = true,
+                    option if option.starts_with('-') => {
+                        return Err(format!("config {action} has no option '{option}'"));
+                    }
+                    path if files.is_none() => files = Some(PathBuf::from(path)),
+                    extra => {
+                        return Err(format!(
+                            "config {action} takes one configuration; '{extra}' is one more"
+                        ));
+                    }
+                }
+            }
+            let files = files.ok_or(format!(
+                "config {action} needs a configuration: a file or a folder"
+            ))?;
+            Ok(match action {
+                "check" => Command::Check { files, managed },
+                "show" => Command::Show {
+                    files,
+                    managed,
+                    origins,
+                },
+                _ => Command::Diff {
+                    files,
+                    managed: managed
+                        .ok_or("config diff needs --managed: the file with the overrides")?,
+                },
+            })
+        }
+        Some(other) => Err(format!("there is no command '{other}'")),
+    }
+}
+
+fn main() -> ExitCode {
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let said = match parse(&arguments) {
+        Ok(Command::Help) => Said {
+            out: USAGE.into(),
+            ..Said::default()
+        },
+        Ok(Command::Version) => Said {
+            out: format!("jukelet {}\n", env!("CARGO_PKG_VERSION")),
+            ..Said::default()
+        },
+        Ok(Command::Check { files, managed }) => config::check(&files, managed.as_deref()),
+        Ok(Command::Show {
+            files,
+            managed,
+            origins,
+        }) => config::show(&files, managed.as_deref(), origins),
+        Ok(Command::Diff { files, managed }) => config::diff(&files, &managed),
+        Ok(Command::Status { node }) => status::status(&node),
+        Err(problem) => {
+            let _ = write!(std::io::stderr(), "jukelet: {problem}\n\n{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    // Whoever started the program may have stopped reading, as `jukelet config show | head` does.
+    let _ = std::io::stdout().write_all(said.out.as_bytes());
+    let _ = std::io::stderr().write_all(said.problems.as_bytes());
+    if said.well() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn command(line: &str) -> Result<Command, String> {
+        parse(
+            &line
+                .split_whitespace()
+                .map(String::from)
+                .collect::<Vec<_>>(),
+        )
+    }
+
+    #[test]
+    fn the_command_line() {
+        assert_eq!(command(""), Ok(Command::Help));
+        assert_eq!(command("--version"), Ok(Command::Version));
+        assert_eq!(
+            command("config check home.d"),
+            Ok(Command::Check {
+                files: "home.d".into(),
+                managed: None
+            })
+        );
+        assert_eq!(
+            command("config show --managed m.yaml home.yaml --origins"),
+            Ok(Command::Show {
+                files: "home.yaml".into(),
+                managed: Some("m.yaml".into()),
+                origins: true
+            })
+        );
+        assert_eq!(
+            command("config diff home.d --managed m.yaml"),
+            Ok(Command::Diff {
+                files: "home.d".into(),
+                managed: "m.yaml".into()
+            })
+        );
+        assert_eq!(
+            command("config diff home.d"),
+            Err("config diff needs --managed: the file with the overrides".into())
+        );
+        assert_eq!(
+            command("config check --origins home.d"),
+            Err("config check has no option '--origins'".into())
+        );
+        assert_eq!(
+            command("config check"),
+            Err("config check needs a configuration: a file or a folder".into())
+        );
+        assert_eq!(
+            command("config check a b"),
+            Err("config check takes one configuration; 'b' is one more".into())
+        );
+        assert_eq!(
+            command("config"),
+            Err("config needs one of: check, show, diff".into())
+        );
+        assert_eq!(
+            command("config undo"),
+            Err("there is no command 'config undo'".into())
+        );
+        assert_eq!(
+            command("status"),
+            Ok(Command::Status {
+                node: "127.0.0.1:7878".into()
+            })
+        );
+        assert_eq!(
+            command("status --node 127.0.0.1:9000"),
+            Ok(Command::Status {
+                node: "127.0.0.1:9000".into()
+            })
+        );
+        assert_eq!(
+            command("status now"),
+            Err("status has no argument 'now'".into())
+        );
+        assert_eq!(command("serve"), Err("there is no command 'serve'".into()));
+    }
+}

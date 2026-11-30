@@ -1,0 +1,318 @@
+//! The built `jukelet` program on configurations on disk, and against something that answers like a node.
+
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpListener;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const HOUSEHOLD: &str = "\
+schema: 1
+sources:
+  files: { plugin: local-files, settings: { roots: [/media/stories] } }
+outputs:
+  browser: { plugin: simulated-output }
+stations:
+  demo:
+    output: browser/tab
+    default-profile: family
+    brightness: 70
+profiles:
+  family: { name: Family, home: stories }
+screens:
+  stories:
+    name: Stories
+    placements:
+      sam: { order: 10, label: Sam, item: { source: files, path: sam.mp3 } }
+  music:
+    name: Music
+";
+
+const MANAGED: &str = "\
+schema: 1
+stations:
+  demo:
+    brightness: { $remove: true }
+    output: browser/tab
+screens:
+  stories:
+    placements:
+      sam: { label: Fireman Sam }
+      clock: { order: 30, label: Clock }
+  gone: { $remove: true }
+";
+
+/// A folder of a test with the household in it and, outside what the layer of files reads, a managed file.
+fn folder(name: &str, household: &str, managed: Option<&str>) -> (PathBuf, PathBuf) {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("cli")
+        .join(name);
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(folder.join(".state")).unwrap();
+    std::fs::write(folder.join("home.yaml"), household).unwrap();
+    let file = folder.join(".state/managed.yaml");
+    if let Some(managed) = managed {
+        std::fs::write(&file, managed).unwrap();
+    }
+    (folder, file)
+}
+
+/// Runs the program in a folder; returns its exit code, standard output and standard error.
+fn jukelet(folder: &Path, arguments: &[&str]) -> (Option<i32>, String, String) {
+    let output = Command::new(env!("CARGO_BIN_EXE_jukelet"))
+        .args(arguments)
+        .current_dir(folder)
+        .output()
+        .expect("the program starts");
+    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+    (
+        output.status.code(),
+        text(&output.stdout),
+        text(&output.stderr),
+    )
+}
+
+#[test]
+fn check_says_whether_a_node_would_apply_the_configuration() {
+    let (valid, _) = folder("check", HOUSEHOLD, Some(MANAGED));
+    assert_eq!(
+        jukelet(
+            &valid,
+            &["config", "check", ".", "--managed", ".state/managed.yaml"]
+        ),
+        (
+            Some(0),
+            "The configuration is valid: 1 source, 1 output, 2 screens with 1 item.\n".into(),
+            String::new()
+        )
+    );
+    // One file is a configuration as well as a folder.
+    assert_eq!(
+        jukelet(&valid, &["config", "check", "home.yaml"]).0,
+        Some(0)
+    );
+
+    // S-25: the CLI shows the file, the line and the reason, for everything that is wrong at once.
+    let broken = HOUSEHOLD
+        .replace("home: stories", "home: lullabies")
+        .replace("output: browser/tab", "output: kitchen/tab");
+    let (broken, _) = folder("check-broken", &broken, None);
+    assert_eq!(
+        jukelet(&broken, &["config", "check", "home.yaml"]),
+        (
+            Some(1),
+            String::new(),
+            "home.yaml:12:33: profiles.family.home: there is no screen 'lullabies'\n\
+             home.yaml:8:13: stations.demo.output: there is no output 'kitchen'\n\
+             2 problems; a node would not apply this configuration\n"
+                .into()
+        )
+    );
+    let (code, _, said) = jukelet(&broken, &["config", "check", "absent.yaml"]);
+    assert_eq!(code, Some(1));
+    assert!(
+        said.contains("absent.yaml: the file cannot be read") && said.contains("1 problem;"),
+        "{said}"
+    );
+}
+
+#[test]
+fn show_prints_what_the_layers_merge_to_and_where_each_value_is_written() {
+    let (folder, _) = folder("show", HOUSEHOLD, Some(MANAGED));
+    let arguments = ["config", "show", ".", "--managed", ".state/managed.yaml"];
+    let (code, out, problems) = jukelet(&folder, &arguments);
+    assert_eq!((code, problems.as_str()), (Some(0), ""));
+    // JSON is YAML too: what is printed is a document of the configuration.
+    let effective: serde_json::Value = serde_json::from_str(&out).expect("the output is JSON");
+    assert_eq!(
+        effective["screens"]["stories"]["placements"]["sam"]["label"],
+        "Fireman Sam"
+    );
+    assert_eq!(
+        effective["screens"]["stories"]["placements"]["sam"]["order"],
+        10
+    );
+    assert!(effective["stations"]["demo"].get("brightness").is_none());
+
+    let (code, out, _) = jukelet(&folder, &[&arguments[..], &["--origins"]].concat());
+    assert_eq!(code, Some(0));
+    let lines: Vec<&str> = out.lines().collect();
+    assert!(
+        lines.contains(
+            &"screens.stories.placements.sam.label: \"Fireman Sam\"  # managed: .state/managed.yaml:9:21"
+        ),
+        "{out}"
+    );
+    assert!(
+        lines.contains(&"screens.stories.placements.sam.order: 10  # files: ./home.yaml:17:21"),
+        "{out}"
+    );
+    assert!(lines.contains(
+        &"sources.files.settings.roots: [\"/media/stories\"]  # files: ./home.yaml:3:45"
+    ));
+    assert!(lines.contains(&"schema: 1"), "{out}");
+
+    // A merge that is not valid is shown, with what is wrong with it.
+    std::fs::write(
+        folder.join(".state/managed.yaml"),
+        "schema: 1\nprofiles:\n  family: { home: gone }\n",
+    )
+    .unwrap();
+    let (code, out, problems) = jukelet(&folder, &arguments);
+    assert_eq!(code, Some(1));
+    assert!(out.contains("\"home\": \"gone\""), "{out}");
+    assert!(
+        problems.starts_with(
+            ".state/managed.yaml:3:19: profiles.family.home: there is no screen 'gone'\n"
+        ),
+        "{problems}"
+    );
+}
+
+/// S-25, third point, as far as reading goes: `jukelet config diff` lists the overrides of the managed layer.
+#[test]
+fn diff_lists_the_overrides_of_the_managed_layer() {
+    let (folder, _) = folder("diff", HOUSEHOLD, Some(MANAGED));
+    let arguments = ["config", "diff", ".", "--managed", ".state/managed.yaml"];
+    assert_eq!(
+        jukelet(&folder, &arguments),
+        (
+            Some(0),
+            ".state/managed.yaml:11:3: screens.gone: removes nothing; there is no such value\n\
+             .state/managed.yaml:10:34: screens.stories.placements.clock.label: adds \"Clock\"\n\
+             .state/managed.yaml:10:23: screens.stories.placements.clock.order: adds 30\n\
+             .state/managed.yaml:9:21: screens.stories.placements.sam.label: \"Sam\" (./home.yaml:17:32) -> \
+             \"Fireman Sam\"\n\
+             .state/managed.yaml:4:5: stations.demo.brightness: removes 70 (./home.yaml:10:17)\n\
+             .state/managed.yaml:5:13: stations.demo.output: \"browser/tab\" is what the configuration says \
+             already (./home.yaml:8:13)\n\
+             6 overrides in .state/managed.yaml; 2 of them change nothing.\n"
+                .into(),
+            String::new()
+        )
+    );
+
+    std::fs::write(folder.join(".state/managed.yaml"), "schema: 1\n").unwrap();
+    assert_eq!(
+        jukelet(&folder, &arguments).1,
+        "No overrides in .state/managed.yaml.\n"
+    );
+    std::fs::remove_file(folder.join(".state/managed.yaml")).unwrap();
+    assert_eq!(
+        jukelet(&folder, &arguments).1,
+        "No overrides: .state/managed.yaml is not there.\n"
+    );
+
+    // A managed file that is not YAML cannot be listed.
+    std::fs::write(folder.join(".state/managed.yaml"), "screens: [\n").unwrap();
+    let (code, out, problems) = jukelet(&folder, &arguments);
+    assert_eq!((code, out.as_str()), (Some(1), ""));
+    assert!(
+        problems.contains("the overrides cannot be listed"),
+        "{problems}"
+    );
+}
+
+#[test]
+fn a_wrong_command_line_shows_the_usage() {
+    let here = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let (code, out, said) = jukelet(here, &["config", "undo"]);
+    assert_eq!((code, out.as_str()), (Some(2), ""));
+    assert!(
+        said.starts_with(
+            "jukelet: there is no command 'config undo'\n\nUsage: jukelet config check"
+        )
+    );
+    let (code, out, _) = jukelet(here, &["--help"]);
+    assert!(code == Some(0) && out.starts_with("Usage: jukelet config check"));
+}
+
+/// Something that answers the three queries `status` makes as a node does, on a port of this machine. The
+/// node's own side of these queries is tested with the server; this is the program's reading of the answers.
+fn answering(answers: &'static [(&'static str, &'static str, &'static str)]) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut first = String::new();
+            BufReader::new(&stream).read_line(&mut first).unwrap();
+            let path = first.split(' ').nth(1).unwrap_or_default();
+            let (status, body) = (answers.iter())
+                .find(|(asked, _, _)| *asked == path)
+                .map_or(
+                    ("404 Not Found", "{\"message\":\"unknown\"}"),
+                    |(_, status, body)| (*status, *body),
+                );
+            let answer = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
+                 Connection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(answer.as_bytes()).unwrap();
+        }
+    });
+    address
+}
+
+#[test]
+fn status_says_what_a_running_node_has_and_does() {
+    let node = answering(&[
+        (
+            "/api/v1/queries/node.overview",
+            "200 OK",
+            r#"{"surfaces":["deck"],"outputs":["sonos/kitchen","sonos/salon"],"default-output":"local/speaker"}"#,
+        ),
+        (
+            "/api/v1/queries/surface.screen?surface=deck",
+            "200 OK",
+            r#"{"rows":4,"columns":8,"page":1,"pages":3,"keys":[]}"#,
+        ),
+        (
+            "/api/v1/queries/playback.now-playing?output=sonos/kitchen",
+            "200 OK",
+            r#"{"output":"sonos/kitchen","now":{"item":"itm_01hq3v8k2m9x7c4t6b5n0d1f2g","title":"Kind of Blue","state":"paused"}}"#,
+        ),
+        (
+            "/api/v1/queries/playback.now-playing?output=sonos/salon",
+            "503 Service Unavailable",
+            r#"{"kind":"unavailable","message":"there is no output 'sonos/salon'"}"#,
+        ),
+    ]);
+    let here = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let (code, out, problems) = jukelet(here, &["status", "--node", &node]);
+    assert_eq!((code, problems.as_str()), (Some(0), ""), "{out}");
+    assert_eq!(
+        out,
+        format!(
+            "A Jukelet node answers at {node}.\n\n\
+             Surfaces:\n  deck: 32 keys in 4 rows, page 2 of 3\n\n\
+             Outputs:\n  sonos/kitchen: paused, \"Kind of Blue\"\n  \
+             sonos/salon: the node refused playback.now-playing: there is no output 'sonos/salon'\n\n\
+             A press on a surface plays on local/speaker, which is not attached.\n"
+        )
+    );
+
+    // Nothing listens, or what listens is no node.
+    let closed = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .to_string();
+    let (code, out, problems) = jukelet(here, &["status", "--node", &closed]);
+    assert_eq!((code, out.as_str()), (Some(1), ""));
+    assert!(
+        problems.starts_with(&format!("jukelet: no node answers at {closed}: ")),
+        "{problems}"
+    );
+    let other = answering(&[(
+        "/api/v1/queries/node.overview",
+        "200 OK",
+        "<html>hello</html>",
+    )]);
+    let (code, _, problems) = jukelet(here, &["status", "--node", &other]);
+    assert_eq!(code, Some(1));
+    assert_eq!(
+        problems,
+        format!("jukelet: what answers at {other} is not a Jukelet node\n")
+    );
+}
