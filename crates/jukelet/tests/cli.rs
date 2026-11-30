@@ -85,6 +85,18 @@ fn check_says_whether_a_node_would_apply_the_configuration() {
             String::new()
         )
     );
+    // A managed file that was named and is not there is no problem, and is not passed over in silence: a
+    // mistyped path would check another configuration than the node runs.
+    let (code, out, said) = jukelet(
+        &valid,
+        &["config", "check", ".", "--managed", ".state/mangaed.yaml"],
+    );
+    assert_eq!(code, Some(0), "{said}");
+    assert!(out.starts_with("The configuration is valid"));
+    assert_eq!(
+        said,
+        "jukelet: .state/mangaed.yaml is not there; the configuration is read without a managed layer\n"
+    );
     // One file is a configuration as well as a folder.
     assert_eq!(
         jukelet(&valid, &["config", "check", "home.yaml"]).0,
@@ -121,6 +133,16 @@ fn show_prints_what_the_layers_merge_to_and_where_each_value_is_written() {
     let arguments = ["config", "show", ".", "--managed", ".state/managed.yaml"];
     let (code, out, problems) = jukelet(&folder, &arguments);
     assert_eq!((code, problems.as_str()), (Some(0), ""));
+    // ADR 0005 writes the command as `config show --effective`.
+    let as_written = [
+        "config",
+        "show",
+        "--effective",
+        ".",
+        "--managed",
+        ".state/managed.yaml",
+    ];
+    assert_eq!(jukelet(&folder, &as_written).1, out);
     // JSON is YAML too: what is printed is a document of the configuration.
     let effective: serde_json::Value = serde_json::from_str(&out).expect("the output is JSON");
     assert_eq!(
@@ -202,6 +224,57 @@ fn diff_lists_the_overrides_of_the_managed_layer() {
         "No overrides: .state/managed.yaml is not there.\n"
     );
 
+    // One override that changes nothing.
+    std::fs::write(
+        folder.join(".state/managed.yaml"),
+        "schema: 1\nscreens:\n  music: { name: Music }\n",
+    )
+    .unwrap();
+    assert!(
+        jukelet(&folder, &arguments)
+            .1
+            .ends_with("\n1 override in .state/managed.yaml; it changes nothing.\n")
+    );
+
+    // An override of a station that the files no longer have: the merge makes an empty station of it, which
+    // is listed, and what a node says to it is said too.
+    std::fs::write(
+        folder.join(".state/managed.yaml"),
+        "schema: 1\nstations:\n  kitchen:\n    brightness: { $remove: true }\n",
+    )
+    .unwrap();
+    let (code, out, problems) = jukelet(&folder, &arguments);
+    assert_eq!(code, Some(1));
+    assert_eq!(
+        out,
+        ".state/managed.yaml:3:3: stations.kitchen: adds {}\n\
+         .state/managed.yaml:4:5: stations.kitchen.brightness: removes nothing; there is no such value\n\
+         2 overrides in .state/managed.yaml; 1 of them changes nothing.\n"
+    );
+    assert!(
+        problems.contains("stations.kitchen: missing field `output`\n"),
+        "{problems}"
+    );
+
+    // A marker that is written wrongly is no override, and is not left out in silence.
+    std::fs::write(
+        folder.join(".state/managed.yaml"),
+        "schema: 1\nscreens:\n  music: { $remove: 1 }\n  stories: { name: Tales }\n",
+    )
+    .unwrap();
+    let (code, out, problems) = jukelet(&folder, &arguments);
+    assert_eq!(code, Some(1));
+    assert!(
+        out.contains("screens.stories.name: \"Stories\" (./home.yaml:15:11) -> \"Tales\""),
+        "{out}"
+    );
+    assert!(
+        problems.contains(
+            "screens.music.$remove: '$remove' is written with 'true' and nothing else; found 1"
+        ),
+        "{problems}"
+    );
+
     // A managed file that is not YAML cannot be listed.
     std::fs::write(folder.join(".state/managed.yaml"), "screens: [\n").unwrap();
     let (code, out, problems) = jukelet(&folder, &arguments);
@@ -224,6 +297,22 @@ fn a_wrong_command_line_shows_the_usage() {
     );
     let (code, out, _) = jukelet(here, &["--help"]);
     assert!(code == Some(0) && out.starts_with("Usage: jukelet config check"));
+}
+
+/// A file name on Unix need not be Unicode; such an argument is refused in words.
+#[cfg(unix)]
+#[test]
+fn an_argument_that_is_not_unicode_is_refused() {
+    use std::os::unix::ffi::OsStrExt;
+    let odd = std::ffi::OsStr::from_bytes(b"caf\xe9.d");
+    let output = Command::new(env!("CARGO_BIN_EXE_jukelet"))
+        .args(["config", "check"])
+        .arg(odd)
+        .output()
+        .expect("the program starts");
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "{said}");
+    assert!(said.contains("is not Unicode text"), "{said}");
 }
 
 /// Something that answers the three queries `status` makes as a node does, on a port of this machine. The
@@ -304,6 +393,24 @@ fn status_says_what_a_running_node_has_and_does() {
         problems.starts_with(&format!("jukelet: no node answers at {closed}: ")),
         "{problems}"
     );
+    // Something that takes the connection and never answers is waited for five seconds, not for ever.
+    let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = silent.local_addr().unwrap().to_string();
+    let asked = std::time::Instant::now();
+    let (code, _, problems) = jukelet(here, &["status", "--node", &at]);
+    assert_eq!(code, Some(1));
+    assert_eq!(
+        problems,
+        format!("jukelet: the node at {at} did not answer node.overview within 5s\n")
+    );
+    assert!(asked.elapsed() < std::time::Duration::from_secs(15));
+    drop(silent);
+    let (_, _, problems) = jukelet(here, &["status", "--node", "nowhere"]);
+    assert!(
+        problems.starts_with("jukelet: no node answers at nowhere: "),
+        "{problems}"
+    );
+
     let other = answering(&[(
         "/api/v1/queries/node.overview",
         "200 OK",

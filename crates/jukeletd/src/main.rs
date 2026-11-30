@@ -126,8 +126,17 @@ fn until_asked_to_end() {
 }
 
 fn main() -> ExitCode {
-    let arguments: Vec<String> = std::env::args().skip(1).collect();
-    match parse(&arguments) {
+    // An argument that is not Unicode, as a file name on Unix may be, is refused in words.
+    let arguments: Result<Vec<String>, _> = (std::env::args_os().skip(1))
+        .map(std::ffi::OsString::into_string)
+        .collect();
+    let parsed = match &arguments {
+        Ok(arguments) => parse(arguments),
+        Err(odd) => Err(format!(
+            "the argument {odd:?} is not Unicode text; a path that is not cannot be named here"
+        )),
+    };
+    match parsed {
         Ok(Command::Help) => print!("{USAGE}"),
         Ok(Command::Version) => println!("jukeletd {}", env!("CARGO_PKG_VERSION")),
         Ok(Command::Demo { port, folder }) => {

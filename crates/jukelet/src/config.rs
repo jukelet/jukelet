@@ -20,6 +20,18 @@ fn problems(diagnostics: &[Diagnostic], what: &str) -> String {
     text
 }
 
+/// A word about a managed file that was named and is not there. It is no problem, since nothing may have been
+/// changed through the program yet; but a mistyped path must not pass for that.
+fn absent(managed: Option<&Path>) -> String {
+    match managed {
+        Some(path) if !path.exists() => format!(
+            "jukelet: {} is not there; the configuration is read without a managed layer\n",
+            path.display()
+        ),
+        _ => String::new(),
+    }
+}
+
 /// `config check`: whether a node would apply the configuration.
 pub fn check(files: &Path, managed: Option<&Path>) -> Said {
     let read = Layers::read(files, managed).and_then(|layers| layers.config());
@@ -37,11 +49,13 @@ pub fn check(files: &Path, managed: Option<&Path>) -> Said {
                     count(config.screens.len(), "screen"),
                     count(config.items.len(), "item"),
                 ),
+                notes: absent(managed),
                 ..Said::default()
             }
         }
         Err(diagnostics) => Said {
             problems: problems(&diagnostics, "a node would not apply this configuration"),
+            notes: absent(managed),
             ..Said::default()
         },
     }
@@ -119,7 +133,11 @@ pub fn show(files: &Path, managed: Option<&Path>, origins: bool) -> Said {
         Ok(_) => String::new(),
         Err(diagnostics) => problems(&diagnostics, "a node would not apply this configuration"),
     };
-    Said { out, problems }
+    Said {
+        out,
+        problems,
+        notes: absent(managed),
+    }
 }
 
 /// One override, as a line.
@@ -142,17 +160,21 @@ fn line(found: &Overridden) -> String {
     }
 }
 
-/// `config diff`: what the managed layer overrides, value by value.
+/// `config diff`: what the managed layer overrides, value by value. The overrides are listed also when the
+/// configuration is not valid, and then what is wrong with it is said as well: a marker that is written wrongly
+/// is no override, and an override may be the reason that a node refuses the configuration.
 pub fn diff(files: &Path, managed: &Path) -> Said {
-    let read = Layers::read(files, Some(managed)).and_then(|layers| layers.overrides());
-    let overrides = match read {
+    let unlisted = |diagnostics: Vec<Diagnostic>| Said {
+        problems: problems(&diagnostics, "the overrides cannot be listed"),
+        ..Said::default()
+    };
+    let layers = match Layers::read(files, Some(managed)) {
+        Ok(layers) => layers,
+        Err(diagnostics) => return unlisted(diagnostics),
+    };
+    let overrides = match layers.overrides() {
         Ok(overrides) => overrides,
-        Err(diagnostics) => {
-            return Said {
-                problems: problems(&diagnostics, "the overrides cannot be listed"),
-                ..Said::default()
-            };
-        }
+        Err(diagnostics) => return unlisted(diagnostics),
     };
     let mut out = String::new();
     for found in &overrides {
@@ -167,18 +189,25 @@ pub fn diff(files: &Path, managed: &Path) -> Said {
         })
         .count();
     let name = managed.display();
+    let count = match overrides.len() {
+        1 => "1 override".to_string(),
+        count => format!("{count} overrides"),
+    };
     let _ = match (overrides.len(), idle) {
         (0, _) if !managed.exists() => writeln!(out, "No overrides: {name} is not there."),
         (0, _) => writeln!(out, "No overrides in {name}."),
-        (1, 0) => writeln!(out, "1 override in {name}."),
-        (count, 0) => writeln!(out, "{count} overrides in {name}."),
-        (count, idle) => writeln!(
-            out,
-            "{count} overrides in {name}; {idle} of them change nothing."
-        ),
+        (_, 0) => writeln!(out, "{count} in {name}."),
+        (1, _) => writeln!(out, "{count} in {name}; it changes nothing."),
+        (_, 1) => writeln!(out, "{count} in {name}; 1 of them changes nothing."),
+        (_, idle) => writeln!(out, "{count} in {name}; {idle} of them change nothing."),
+    };
+    let problems = match layers.config() {
+        Ok(_) => String::new(),
+        Err(diagnostics) => problems(&diagnostics, "a node would not apply this configuration"),
     };
     Said {
         out,
+        problems,
         ..Said::default()
     }
 }

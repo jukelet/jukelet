@@ -9,20 +9,22 @@ use jukelet_api::playback::{Playing, State};
 use jukelet_api::surface::Shown;
 use serde_json::Value;
 use std::fmt::Write as _;
-use std::io::{Read, Write};
-use std::net::TcpStream;
-use std::time::Duration;
+use std::io::{ErrorKind, Read, Write};
+use std::net::{TcpStream, ToSocketAddrs};
+use std::time::{Duration, Instant};
 
-/// How long the node is waited for, so that a node that hangs does not hang this program.
+/// How long the node is waited for in one query, so that a node that hangs does not hang this program.
 const PATIENCE: Duration = Duration::from_secs(5);
 
-/// One query of the application API; the answer as data, or why there is none.
+/// One query of the application API; the answer as data, or why there is none. The whole of it, from the
+/// connection to the last byte of the answer, takes no longer than [`PATIENCE`].
 fn query(node: &str, name: &str, argument: &str) -> Result<Value, String> {
+    let until = Instant::now() + PATIENCE;
     let unreachable = |error: std::io::Error| format!("no node answers at {node}: {error}");
-    let mut stream = TcpStream::connect(node).map_err(unreachable)?;
-    stream
-        .set_read_timeout(Some(PATIENCE))
-        .map_err(unreachable)?;
+    let slow = || format!("the node at {node} did not answer {name} within {PATIENCE:?}");
+    let address = (node.to_socket_addrs().map_err(unreachable)?.next())
+        .ok_or_else(|| format!("'{node}' is not an address: write it as host:port"))?;
+    let mut stream = TcpStream::connect_timeout(&address, PATIENCE).map_err(unreachable)?;
     stream
         .set_write_timeout(Some(PATIENCE))
         .map_err(unreachable)?;
@@ -30,7 +32,23 @@ fn query(node: &str, name: &str, argument: &str) -> Result<Value, String> {
     let request = format!("GET {path} HTTP/1.1\r\nHost: {node}\r\nConnection: close\r\n\r\n");
     stream.write_all(request.as_bytes()).map_err(unreachable)?;
     let mut answer = Vec::new();
-    stream.read_to_end(&mut answer).map_err(unreachable)?;
+    let mut piece = [0; 4096];
+    loop {
+        // A timeout holds for one read, so each read is given what is left of the whole.
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(slow());
+        }
+        stream.set_read_timeout(Some(left)).map_err(unreachable)?;
+        match stream.read(&mut piece) {
+            Ok(0) => break,
+            Ok(count) => answer.extend_from_slice(&piece[..count]),
+            Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                return Err(slow());
+            }
+            Err(error) => return Err(unreachable(error)),
+        }
+    }
     let answer = String::from_utf8_lossy(&answer);
     let not_ours = || format!("what answers at {node} is not a Jukelet node");
     let (head, body) = answer.split_once("\r\n\r\n").ok_or_else(not_ours)?;
