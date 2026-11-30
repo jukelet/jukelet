@@ -8,10 +8,11 @@
 pub mod managed;
 pub mod watch;
 
+pub use jukelet_core::config::Config;
 pub use jukelet_core::config::layers::{Effect, Layer, Override};
 
 use jukelet_core::config::layers::{Merged, Sheet, merge, overrides};
-use jukelet_core::config::{Config, Document, validate};
+use jukelet_core::config::{Document, validate};
 use serde_json::{Map, Value};
 use serde_path_to_error::Segment;
 use serde_saphyr::granit_parser::{Event, Marker, Parser};
@@ -196,8 +197,7 @@ impl Layers {
         // A managed file that the walk found would be a document of both layers, and the clash between its
         // two readings would be reported as if the person had written an entity twice.
         if let Some(managed) = managed
-            && let Ok(managed_at) = managed.canonicalize()
-            && (paths.iter()).any(|path| path.canonicalize().is_ok_and(|path| path == managed_at))
+            && among_documents(files, managed)
         {
             let message = format!(
                 "the managed file is among the documents of {}; keep it outside, or below a folder whose \
@@ -411,6 +411,48 @@ impl Effective<'_> {
             .or_insert_with(|| places(&document.text));
         Some(Written::at(document, place(places, path)))
     }
+}
+
+/// Whether a managed file at this path is, or would be once it is written, a document of the layer `files`.
+/// It is decided from the path and not from what is on disk, so that a managed file which does not exist yet
+/// is refused before the program writes it where the layer of files reads.
+fn among_documents(files: &Path, managed: &Path) -> bool {
+    /// The path with its nearest part that exists made canonical, and the rest as it is written.
+    fn resolved(path: &Path) -> PathBuf {
+        let mut rest = Vec::new();
+        let mut at = path;
+        loop {
+            if let Ok(mut canonical) = at.canonicalize() {
+                canonical.extend(rest.iter().rev());
+                return canonical;
+            }
+            match (at.parent(), at.file_name()) {
+                (Some(parent), Some(name)) => {
+                    rest.push(name.to_owned());
+                    at = match parent.as_os_str().is_empty() {
+                        true => Path::new("."),
+                        false => parent,
+                    };
+                }
+                _ => return path.to_path_buf(),
+            }
+        }
+    }
+    let Ok(files) = files.canonicalize() else {
+        return false;
+    };
+    let managed = resolved(managed);
+    if !files.is_dir() {
+        return files == managed;
+    }
+    let Ok(inside) = managed.strip_prefix(&files) else {
+        return false;
+    };
+    let document =
+        (managed.extension()).is_some_and(|extension| extension == "yaml" || extension == "yml");
+    let hidden =
+        (inside.components()).any(|part| part.as_os_str().to_string_lossy().starts_with('.'));
+    document && !hidden
 }
 
 /// Collects the documents in a folder and in the folders inside it: every file whose name ends in `.yaml` or

@@ -33,6 +33,15 @@ pub struct Managed {
     path: PathBuf,
 }
 
+/// Why the managed document cannot be edited.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refusal {
+    /// The documents on disk cannot be read as they are: that is the node's trouble, not the caller's.
+    Unreadable(Vec<Diagnostic>),
+    /// An edit cannot be made.
+    Invalid(Vec<Diagnostic>),
+}
+
 /// A problem with an edit, which is in no document.
 fn refused(message: String) -> Vec<Diagnostic> {
     vec![Diagnostic {
@@ -60,9 +69,9 @@ impl Managed {
 
     /// The managed document as it would be after these edits, and the layers with it. Nothing is written and
     /// nothing is validated beyond the edits themselves.
-    pub fn edited(&self, edits: &[Edit]) -> Result<(String, Layers), Vec<Diagnostic>> {
-        let documents = Layers::find(&self.files, Some(&self.path))?;
-        let layers = Layers::load(&documents, None)?;
+    pub fn edited(&self, edits: &[Edit]) -> Result<(String, Layers), Refusal> {
+        let documents = Layers::find(&self.files, Some(&self.path)).map_err(Refusal::Unreadable)?;
+        let layers = Layers::load(&documents, None).map_err(Refusal::Unreadable)?;
         let name = self.path.display().to_string();
         let mut document = match std::fs::read_to_string(&self.path) {
             Ok(text) => {
@@ -72,46 +81,58 @@ impl Managed {
                     name: name.clone(),
                     text,
                 };
-                written.content().map_err(|diagnostic| vec![diagnostic])?
+                (written.content()).map_err(|diagnostic| Refusal::Unreadable(vec![diagnostic]))?
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Map::new(),
             Err(error) => {
-                return Err(vec![Diagnostic {
+                return Err(Refusal::Unreadable(vec![Diagnostic {
                     file: Some(name),
                     ..refused(format!("the file cannot be read: {error}")).remove(0)
-                }]);
+                }]));
             }
         };
         for edit in edits {
-            edit_document(&mut document, edit).map_err(refused)?;
+            edit_document(&mut document, edit)
+                .map_err(|reason| Refusal::Invalid(refused(reason)))?;
         }
         document.insert("schema".into(), SCHEMA.into());
         let text = format!("{HEADER}{}", yaml(&document));
         Ok((text.clone(), layers.with(Layer::Managed, name, text)))
     }
 
-    /// Writes the document: beside itself first and then in its place, so that it is never half written.
-    pub fn write(&self, text: &str) -> std::io::Result<()> {
-        if let Some(folder) = self
-            .path
-            .parent()
-            .filter(|folder| !folder.as_os_str().is_empty())
-        {
-            std::fs::create_dir_all(folder)?;
-        }
+    /// Where the document is written before it takes its place.
+    fn beside(&self) -> PathBuf {
         let mut beside = self.path.clone().into_os_string();
         beside.push(".new");
-        let beside = PathBuf::from(beside);
-        let mut file = std::fs::File::create(&beside)?;
+        PathBuf::from(beside)
+    }
+
+    /// Writes the document beside its place and makes it durable. It is not the managed document yet.
+    fn stage(&self, text: &str) -> std::io::Result<()> {
+        let folder = self.path.parent();
+        if let Some(folder) = folder.filter(|folder| !folder.as_os_str().is_empty()) {
+            std::fs::create_dir_all(folder)?;
+        }
+        let mut file = std::fs::File::create(self.beside())?;
         file.write_all(text.as_bytes())?;
-        file.sync_all()?;
-        drop(file);
-        std::fs::rename(&beside, &self.path)
+        file.sync_all()
+    }
+
+    /// Writes the document: beside itself first and then in its place, so that it is never half written.
+    pub fn write(&self, text: &str) -> std::io::Result<()> {
+        self.stage(text)?;
+        std::fs::rename(self.beside(), &self.path)
     }
 
     /// Makes a change: edits the managed document, validates the configuration that results as a whole, has
-    /// the node apply it, and then writes the document. If any of that fails, nothing is changed: not the
-    /// node, not the document. Returns the layers as they are now, for whoever watches the files.
+    /// the node apply it, and puts the document in its place. Returns the layers as they are now, for whoever
+    /// watches the files.
+    ///
+    /// Everything that can fail without touching the node comes first: the document is written beside its
+    /// place, and made durable, before the node is asked. A state folder that cannot be written is therefore
+    /// found while nothing has changed. If the node refuses, the written file is removed. Only the last
+    /// step, giving the file its name, comes after the node applied the change; should that fail, the node is
+    /// given back what it ran, and the answer says so, because going back is itself a change of the node.
     pub fn change(
         &self,
         node: &mut Node,
@@ -123,31 +144,43 @@ impl Managed {
             message: lines(problems.iter().map(ToString::to_string)),
             reason: Some("invalid-configuration".into()),
         };
-        let (text, layers) = self.edited(edits).map_err(invalid)?;
-        let config = layers.config().map_err(invalid)?;
-        let before = node.config().clone();
-        node.apply(&config, plugins).map_err(|reasons| Error {
-            kind: ErrorKind::Unavailable,
-            message: lines(reasons.into_iter()),
-            reason: Some("not-applied".into()),
+        let (text, layers) = self.edited(edits).map_err(|refusal| match refusal {
+            Refusal::Invalid(problems) => invalid(problems),
+            Refusal::Unreadable(problems) => unreadable(&problems),
         })?;
-        if let Err(error) = self.write(&text) {
+        let config = layers.config().map_err(invalid)?;
+        let not_kept = |error: std::io::Error, then: &str| Error {
+            kind: ErrorKind::Unavailable,
+            message: format!(
+                "the change cannot be kept in {}: {error}; {then}",
+                self.path.display()
+            ),
+            reason: Some("not-kept".into()),
+        };
+        if let Err(error) = self.stage(&text) {
+            let _ = std::fs::remove_file(self.beside());
+            return Err(not_kept(error, "nothing was changed"));
+        }
+        let before = node.config().clone();
+        if let Err(reasons) = node.apply(&config, plugins) {
+            let _ = std::fs::remove_file(self.beside());
+            return Err(Error {
+                kind: ErrorKind::Unavailable,
+                message: lines(reasons.into_iter()),
+                reason: Some("not-applied".into()),
+            });
+        }
+        if let Err(error) = std::fs::rename(self.beside(), &self.path) {
+            let _ = std::fs::remove_file(self.beside());
             // What cannot be kept must not run: after a restart the node would be another one.
             let back = match node.apply(&before, plugins) {
-                Ok(_) => "nothing was changed".to_string(),
+                Ok(_) => "the node applied the change and went back to what it ran".to_string(),
                 Err(reasons) => format!(
-                    "and the node could not go back to what it ran: {}",
+                    "the node applied the change and could not go back to what it ran: {}",
                     lines(reasons.into_iter())
                 ),
             };
-            return Err(Error {
-                kind: ErrorKind::Unavailable,
-                message: format!(
-                    "the change cannot be kept in {}: {error}; {back}",
-                    self.path.display()
-                ),
-                reason: Some("not-kept".into()),
-            });
+            return Err(not_kept(error, &back));
         }
         Ok(layers)
     }
@@ -156,11 +189,7 @@ impl Managed {
     pub fn overrides(&self) -> Result<Overridden, Error> {
         let found = Layers::read(&self.files, Some(&self.path))
             .and_then(|layers| layers.overrides())
-            .map_err(|problems| Error {
-                kind: ErrorKind::Unavailable,
-                message: lines(problems.iter().map(ToString::to_string)),
-                reason: Some("unreadable-configuration".into()),
-            })?;
+            .map_err(|problems| unreadable(&problems))?;
         let overrides = found.into_iter().map(|found| ToldOverride {
             effect: match found.change.effect() {
                 Effect::Adds => Told::Adds,
@@ -182,6 +211,15 @@ impl Managed {
         Ok(Overridden {
             overrides: overrides.collect(),
         })
+    }
+}
+
+/// The node cannot read its own documents as they are on disk now.
+fn unreadable(problems: &[Diagnostic]) -> Error {
+    Error {
+        kind: ErrorKind::Unavailable,
+        message: lines(problems.iter().map(ToString::to_string)),
+        reason: Some("unreadable-configuration".into()),
     }
 }
 
@@ -215,24 +253,30 @@ fn edit_document(document: &mut Map<String, Value>, edit: &Edit) -> Result<(), S
             }
             map.insert(last.clone(), value.clone());
         }
-        None => drop_at(document, path),
+        None => {
+            drop_at(document, path);
+        }
     }
     Ok(())
 }
 
-/// Takes the value at a path out, and with it every map that is empty for it.
-fn drop_at(map: &mut Map<String, Value>, path: &[String]) {
+/// Takes the value at a path out, and with it every map that is empty for it. A map that was empty before is
+/// left: the document says it on purpose. Returns whether anything was taken out.
+fn drop_at(map: &mut Map<String, Value>, path: &[String]) -> bool {
     let Some((key, rest)) = path.split_first() else {
-        return;
+        return false;
     };
     if rest.is_empty() {
-        map.remove(key);
-    } else if let Some(Value::Object(below)) = map.get_mut(key) {
-        drop_at(below, rest);
-        if below.is_empty() {
-            map.remove(key);
-        }
+        return map.remove(key).is_some();
     }
+    let Some(Value::Object(below)) = map.get_mut(key) else {
+        return false;
+    };
+    let dropped = drop_at(below, rest);
+    if dropped && below.is_empty() {
+        map.remove(key);
+    }
+    dropped
 }
 
 /// A document as YAML: maps in block style, one key a line, and every other value as JSON, which is YAML
@@ -347,6 +391,13 @@ mod tests {
         )
         .unwrap();
         assert_eq!(less, json!({ "screens": { "music": { "$remove": true } } }));
+
+        // Dropping what is not there changes nothing, also not a map that is empty on purpose.
+        let empty = json!({ "screens": { "later": {} } });
+        assert_eq!(
+            edited(empty.clone(), &[drop(&["screens", "later", "name"])]).unwrap(),
+            empty
+        );
     }
 
     #[test]

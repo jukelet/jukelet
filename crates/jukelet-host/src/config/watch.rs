@@ -36,7 +36,10 @@ pub const WALK: u32 = 20;
 
 /// Watches the files of a configuration until it is dropped.
 pub struct Watcher {
-    outcomes: mpsc::Receiver<Outcome>,
+    /// What the thread hands on, each with the number of expectations the thread knew of when it looked.
+    outcomes: mpsc::Receiver<(u64, Outcome)>,
+    /// How many times the watcher was told what the files say ([`Watcher::expect`]).
+    told: std::cell::Cell<u64>,
     /// Dropping this end tells the thread to stop at its next look. The thread is not waited for: a look that
     /// hangs on a file system which no longer answers must not keep the program from ending.
     _stop: mpsc::Sender<()>,
@@ -68,10 +71,10 @@ impl Watcher {
     ) -> Self {
         let mut documents = None;
         let mut looks = 0;
-        Self::spawn(interval, running, move || {
+        Self::spawn(interval, running, move |walk| {
             looks += 1;
             let walked = match documents.take() {
-                Some(known) if looks % WALK != 0 => known,
+                Some(known) if looks % WALK != 0 && !walk => known,
                 _ => Layers::find(&files, managed.as_deref())?,
             };
             let found = Layers::load(&walked, managed.as_deref());
@@ -81,11 +84,12 @@ impl Watcher {
         })
     }
 
-    /// Watches what `look` finds.
+    /// Watches what `look` finds. A look is told when it has to find the documents anew instead of reading
+    /// those it knows: after the program changed the configuration itself, which it did on a fresh walk.
     fn spawn(
         interval: Duration,
         running: Layers,
-        mut look: impl FnMut() -> Found + Send + 'static,
+        mut look: impl FnMut(bool) -> Found + Send + 'static,
     ) -> Self {
         let (hand_on, outcomes) = mpsc::channel();
         let (stop, stopped) = mpsc::channel::<()>();
@@ -94,16 +98,21 @@ impl Watcher {
             // What was last handed on, or was running at the start, and what the look before this one found.
             let mut handled: Found = Ok(running);
             let mut before = handled.clone();
+            // How many expectations this thread has taken in.
+            let mut known = 0;
             // Nothing is ever sent on this channel: it ends the wait when the watcher is dropped.
             while let Err(RecvTimeoutError::Timeout) = stopped.recv_timeout(interval) {
                 // A fault of the program while it reads one state of the files must not end the watching:
                 // it is reported like a configuration that is not valid, and the next change is looked at.
                 let looked = catch_unwind(AssertUnwindSafe(|| {
                     // What the program wrote itself and applied already is no change to hand on.
+                    let mut walk = false;
                     while let Ok(layers) = expects.try_recv() {
                         handled = Ok(layers);
+                        known += 1;
+                        walk = true;
                     }
-                    let found = look();
+                    let found = look(walk);
                     let settled = found == before;
                     before = found;
                     if !settled || before == handled {
@@ -120,13 +129,14 @@ impl Watcher {
                          at again when a file changes",
                     )),
                 };
-                if hand_on.send(outcome).is_err() {
+                if hand_on.send((known, outcome)).is_err() {
                     return;
                 }
             }
         });
         Watcher {
             outcomes,
+            told: 0.into(),
             _stop: stop,
             gone: false.into(),
             expected,
@@ -134,8 +144,11 @@ impl Watcher {
     }
 
     /// Tells the watcher what the files say now, after the program changed one of them itself and applied
-    /// the result: the watcher then finds nothing new in it.
+    /// the result: the watcher then finds nothing new in it. What the watcher found before it knew of this,
+    /// also in a look that is under way, is older than the program's change and is not handed on any more;
+    /// if the files say something else again, a later look finds that.
     pub fn expect(&self, layers: Layers) {
+        self.told.set(self.told.get() + 1);
         // A watcher whose thread is gone says so in `next`.
         let _ = self.expected.send(layers);
     }
@@ -143,11 +156,18 @@ impl Watcher {
     /// The next changed configuration, if the files changed since the last one; it does not wait. If the
     /// watching has ended by itself, that is said once, as a problem.
     pub fn next(&self) -> Option<Outcome> {
-        match self.outcomes.try_recv() {
-            Ok(outcome) => Some(outcome),
-            Err(TryRecvError::Empty) => None,
-            Err(TryRecvError::Disconnected) if self.gone.replace(true) => None,
-            Err(TryRecvError::Disconnected) => Some(Err(trouble(
+        loop {
+            match self.outcomes.try_recv() {
+                // Found before the thread knew what the program wrote: applying it would undo that.
+                Ok((known, _)) if known < self.told.get() => continue,
+                Ok((_, outcome)) => return Some(outcome),
+                Err(TryRecvError::Empty) => return None,
+                Err(TryRecvError::Disconnected) => break,
+            }
+        }
+        match self.gone.replace(true) {
+            true => None,
+            false => Some(Err(trouble(
                 "the configuration files are no longer watched; changes apply after a restart",
             ))),
         }
@@ -180,7 +200,7 @@ mod tests {
     fn scripted(running: Found, looks: Vec<Option<Found>>) -> (Watcher, Arc<Mutex<usize>>) {
         let done = Arc::new(Mutex::new(0));
         let (count, mut looks) = (done.clone(), VecDeque::from(looks));
-        let watcher = Watcher::spawn(INTERVAL, running.unwrap(), move || {
+        let watcher = Watcher::spawn(INTERVAL, running.unwrap(), move |_walk| {
             *count.lock().unwrap() += 1;
             let found = if looks.len() > 1 {
                 looks.pop_front().unwrap()
@@ -251,6 +271,54 @@ mod tests {
         assert_eq!(handed_on(&watcher, &done, 8), [] as [&str; 0]);
     }
 
+    /// What the watcher found before it was told of the program's own change would undo that change.
+    #[test]
+    fn what_was_found_before_the_program_s_change_is_not_handed_on() {
+        // The maker's edit is found and waits to be taken; then the program changes the configuration itself.
+        let looks = vec![
+            Some(household("Maker")),
+            Some(household("Maker")),
+            Some(household("Both")),
+        ];
+        let (watcher, done) = scripted(household("Start"), looks);
+        let until = Instant::now() + Duration::from_secs(10);
+        while *done.lock().unwrap() < 3 {
+            assert!(Instant::now() < until);
+            std::thread::sleep(INTERVAL);
+        }
+        watcher.expect(household("Both").unwrap());
+        assert_eq!(handed_on(&watcher, &done, 12), [] as [&str; 0]);
+    }
+
+    /// After the program's own change the next look finds the documents anew.
+    #[test]
+    fn a_look_after_the_program_s_change_walks_again() {
+        let walks = Arc::new(Mutex::new(Vec::new()));
+        let seen = walks.clone();
+        let watcher = Watcher::spawn(INTERVAL, household("Start").unwrap(), move |walk| {
+            seen.lock().unwrap().push(walk);
+            household("Start")
+        });
+        let looked = |count: usize| {
+            let until = Instant::now() + Duration::from_secs(10);
+            while walks.lock().unwrap().len() < count {
+                assert!(Instant::now() < until);
+                std::thread::sleep(INTERVAL);
+            }
+        };
+        looked(2);
+        watcher.expect(household("Start").unwrap());
+        let before = walks.lock().unwrap().len();
+        looked(before + 3);
+        let walks = walks.lock().unwrap();
+        assert!(walks[..before.min(2)].iter().all(|walk| !walk));
+        assert_eq!(
+            walks[before..].iter().filter(|walk| **walk).count(),
+            1,
+            "{walks:?}"
+        );
+    }
+
     #[test]
     fn a_fault_while_reading_is_reported_and_the_watching_goes_on() {
         let looks = vec![None, None, Some(household("After"))];
@@ -265,7 +333,7 @@ mod tests {
     fn a_watcher_whose_thread_is_gone_says_so_once() {
         let (watcher, _) = scripted(household("Start"), vec![Some(household("Start"))]);
         // The thread ends when it finds nobody to hand on to; here its end is made by hand.
-        let (_, outcomes) = std::sync::mpsc::channel();
+        let (_, outcomes) = std::sync::mpsc::channel::<(u64, super::Outcome)>();
         let watcher = Watcher {
             outcomes,
             ..watcher

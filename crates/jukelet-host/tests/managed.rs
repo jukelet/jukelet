@@ -189,6 +189,14 @@ fn a_change_that_is_not_valid_or_cannot_be_applied_changes_nothing() {
     assert_eq!(refused.kind, ErrorKind::Validation);
 
     assert!(!home.managed.path().exists(), "nothing was written");
+    let left: Vec<_> = std::fs::read_dir(home.folder.join(".state"))
+        .map(|entries| entries.flatten().map(|entry| entry.file_name()).collect())
+        .unwrap_or_default();
+    assert_eq!(
+        left,
+        [] as [std::ffi::OsString; 0],
+        "nor left beside its place"
+    );
     assert_eq!(
         home.surface.borrow().received("deck"),
         sent,
@@ -197,10 +205,10 @@ fn a_change_that_is_not_valid_or_cannot_be_applied_changes_nothing() {
     assert_eq!(home.radio(), drawn(None, "Radio", Live::Idle));
 }
 
-/// The document cannot be written after the node applied the change: the node goes back to what it ran.
+/// A state folder that cannot be written is found before the node is asked: nothing changes, not for a moment.
 #[cfg(unix)]
 #[test]
-fn a_change_that_cannot_be_kept_is_taken_back() {
+fn a_change_that_cannot_be_kept_is_not_made() {
     use std::os::unix::fs::PermissionsExt;
 
     let mut home = running("unkept");
@@ -228,10 +236,12 @@ fn a_change_that_cannot_be_kept_is_taken_back() {
     );
     assert_eq!(home.node.config(), &before);
     assert_eq!(home.radio(), drawn(None, "Radio", Live::Idle));
-    assert!(
-        home.surface.borrow().received("deck") > sent,
-        "the change was applied and then taken back"
+    assert_eq!(
+        home.surface.borrow().received("deck"),
+        sent,
+        "the node was not asked to apply what cannot be kept"
     );
+    assert_eq!(home.node.take_events(), []);
     assert!(!home.managed.path().exists());
 }
 
@@ -241,6 +251,11 @@ fn a_managed_document_that_a_person_broke_is_not_written_over() {
     std::fs::create_dir_all(home.folder.join(".state")).unwrap();
     std::fs::write(home.managed.path(), "schema: 1\nscreens: [\n").unwrap();
     let refused = home.change(&[set(&RADIO, json!("Trójka"))]).unwrap_err();
+    // That is the node's trouble, not a mistake of whoever asked for the change.
+    assert_eq!(
+        (refused.kind, refused.reason.as_deref()),
+        (ErrorKind::Unavailable, Some("unreadable-configuration"))
+    );
     assert!(
         refused.message.contains("managed.yaml:2:10: "),
         "{}",
@@ -277,7 +292,7 @@ impl Configuration for Kept {
             .change(node, &self.plugins, &change.edits)
             .map(|_| ())
     }
-    fn overrides(&mut self) -> Result<jukelet_api::config::Overridden, Error> {
+    fn overrides(&mut self, _: &Node) -> Result<jukelet_api::config::Overridden, Error> {
         self.managed.overrides()
     }
 }
@@ -363,4 +378,43 @@ fn a_node_without_a_place_for_changes_refuses_them() {
         assert_eq!(refused.json()["kind"], "unavailable");
         assert_eq!(refused.json()["reason"], "no-managed-layer");
     }
+}
+
+/// ADR 0028: the state folder is not where the layer of files reads. A managed file that would become one of
+/// the documents is refused before it is written, also while it does not exist yet.
+#[test]
+fn a_managed_file_among_the_documents_is_refused_before_it_exists() {
+    let (folder, _) = folder("inside");
+    let inside = folder.join("state/managed.yaml");
+    let found = Layers::read(&folder, Some(&inside)).unwrap_err();
+    assert!(
+        found[0]
+            .message
+            .starts_with("the managed file is among the documents of"),
+        "{}",
+        found[0]
+    );
+    // A change is refused as well, and writes nothing.
+    let config = Layers::read(&folder, None).unwrap().config().unwrap();
+    let plugins = Simulators::default();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    let managed = Managed::new(&folder, &inside);
+    let refused = managed
+        .change(&mut node, &plugins, &[set(&RADIO, json!("Trójka"))])
+        .unwrap_err();
+    assert_eq!(refused.reason.as_deref(), Some("unreadable-configuration"));
+    assert!(!folder.join("state").exists());
+
+    // Below a folder whose name starts with a dot, or with a name that is no document's, it is in order.
+    for allowed in [
+        ".state/managed.yaml",
+        "state/.managed.yaml",
+        "state/managed.txt",
+    ] {
+        assert!(
+            Layers::read(&folder, Some(&folder.join(allowed))).is_ok(),
+            "{allowed}"
+        );
+    }
+    assert!(Layers::read(&folder, Some(&folder.join("../outside/managed.yaml"))).is_ok());
 }
