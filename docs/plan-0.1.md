@@ -834,3 +834,11 @@ in more detail.
   failed and asked for again at the next look, and those it had read keep what they show until then
   (`a_picture_asked_for_after_the_thread_stopped_is_read`). The tests stop the thread by hand; no decoder fault was
   provoked.
+- After the second round of the review of B4, `press_feedback` ran three times again (same machine, release build,
+  95th percentile, 32 keys): press feedback 0.023 to 0.028 ms warm and 0.24 to 0.25 ms cold, screen transition 0.025
+  to 0.028 ms warm and 2.8 ms cold, configuration apply 0.052 to 0.060 ms warm and 0.17 to 0.18 ms cold; the machine
+  was quicker in these runs than in the earlier ones for every metric without pictures. The transition to pictures
+  took 0.023 to 0.024 ms warm and 8.3 to 8.6 ms cold, against 5.0 to 6.7 before: a picture kept at 307 pixels costs
+  more to scale into an icon's square than one kept at 86, once per tile, on the node's thread. Reading 31 pictures
+  took 74 to 75 ms at the median. The budget of a screen transition is 300 ms on a Raspberry Pi 4, where nothing was
+  measured.
