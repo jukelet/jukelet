@@ -60,6 +60,13 @@ profiles:
     name: Everyone
     home: tunes
 
+# What plays, at the bottom right of every screen.
+household: { layout-template: demo }
+templates:
+  demo:
+    slots:
+      now: { anchor: bottom-right, widget: now-playing }
+
 screens:
   tunes:
     name: Tunes
