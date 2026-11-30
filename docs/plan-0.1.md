@@ -557,11 +557,10 @@ same as this part in more detail.
     paging keys and a placement, the template is left off that grid as a whole, so that the screen is laid out as it
     would be without it and nothing is lost. This is a property of the grid and the content together: on 2 × 2 keys
     with "back" and "home", two placements are shown as `back, home, p1, p2`, and a third gives `p1, p2, p3` and an
-    empty key (five give `p1, p2, ◀, ▶`), so a
-    surface loses its way back when a placement is added (pinned by the test
-    `a_template_gives_way_on_a_small_grid_only_when_the_content_overflows` in `layout.rs`, found by the review of
-    B3). Validation cannot see it, because the grids are the devices'; for the grid of a variant it can and does
-    refuse it. Weighed: dropping slots one at a time, the last in the template's order first, until content and
+    empty key (five give `p1, p2, ◀, ▶`), so a surface loses its way back when a placement is added (pinned by
+    the test `a_template_gives_way_on_a_small_grid_only_when_the_content_overflows` in `layout.rs`, found by the
+    review of B3). Validation cannot see it, because the grids are the devices'; for the grid of a variant it can
+    and does refuse it. Weighed: dropping slots one at a time, the last in the template's order first, until content and
     paging keys fit, which keeps "back" longest only because of how the slots happen to be named, since the documents
     give slots no order of importance; and keeping the slots with pages that nothing can turn. Recommendation: keep
     it for 0.1, where slots hold only navigation and no deck of the project is that small (a Mini with "back" and
@@ -596,7 +595,10 @@ same as this part in more detail.
   key already is on the grid of a fixed variant. Validation refuses the latter since the review of B3, which found
   that "home" at `row 1, column -3` silently never showed on a Mini with a variant where "back" was at the top left;
   every single value that resolves it (dropping either slot on the screen, moving one, opting out, `mode:
-  automatic`) still works alone. On grids without a variant validation cannot see such slots. Tested through
+  automatic`) still works alone. On grids without a variant validation cannot see such slots. A clash that a managed
+  change brings into a template, such as a slot at an anchor another slot of the template already has, is reported at
+  whichever of the two slots' keys sorts later, which may be the hand-written one; the message names both. It is left
+  so after the review of B3, because the variants of B2 report the same way. Tested through
   `Layers` and a running node in `crates/jukelet-host/tests/screens.rs`
   (`a_managed_layer_changes_a_template_of_a_file_with_one_value`); the documents and their lines in
   `crates/jukelet-host/tests/config.rs`.
@@ -625,6 +627,14 @@ same as this part in more detail.
   to 0.11 ms warm and 0.24 to 0.32 ms cold. Those households draw other tiles than the committed ones (a dark "home"
   key on the first screen), so they are not the same work. The budgets are 100, 300 and 500 ms on a Raspberry Pi 4,
   where nothing was measured.
+- A template's key made only of digits is written in quotes where it is referred to (`template: "2024"`), as every
+  key that is a value is (section 5, the owner's choice that a value is typed by how it is written); `template: 2024`
+  is refused as "invalid type: integer".
+- After the review of B3, `press_feedback` ran three times again (same machine, release build, 95th percentile, 32
+  keys): press feedback 0.030 to 0.041 ms warm and 0.40 to 0.50 ms cold, screen transition 0.029 to 0.044 ms warm
+  and 3.8 to 4.0 ms cold, configuration apply 0.08 to 0.09 ms warm and 0.22 to 0.27 ms cold; within the spread of
+  the runs before B3. The committed benchmark has no template, so this measures that the path without slots did not
+  get slower, not the slots.
 - Not built: a profile's template (0.2); changing a slot on one screen other than dropping it; a label or an icon of a
   slot's own; the other contents of slots in the draft (`say.now-playing`, `volume.step`, the active profile) and the
   now-playing widget (B5); slots on dials and touch strips (0.3); `nav.previous-page` and `nav.next-page` as actions of
