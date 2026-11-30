@@ -22,6 +22,8 @@ struct Fake {
     keys: usize,
     /// Whether another program holds the device.
     held: bool,
+    /// Whether the device refuses feature reports while it takes the others.
+    deaf_to_features: bool,
     unplugged: bool,
     /// The input reports the device has ready.
     ready: VecDeque<Vec<u8>>,
@@ -140,7 +142,7 @@ impl Link for Wire {
 
     fn send_feature(&mut self, report: &[u8]) -> Result<(), Lost> {
         let mut device = self.0.borrow_mut();
-        if device.unplugged {
+        if device.unplugged || device.deaf_to_features {
             return Err(Lost);
         }
         device.features.push(report.to_vec());
@@ -620,4 +622,20 @@ fn every_deck_that_is_opened_is_given_the_brightness() {
     let plugin = StreamDeck::new(bus, Box::new(Recorder::new()));
     assert_eq!(untouched.borrow().features, Vec::<Vec<u8>>::new());
     drop(plugin);
+}
+
+#[test]
+fn a_deck_that_does_not_take_its_brightness_is_used_and_the_log_says_so() {
+    let xl = fake("A00XX00000TEST", 32);
+    xl.borrow_mut().deaf_to_features = true;
+    let bus = Script::with(vec![(ELGATO, XL, xl.clone())]);
+    let mut plugin = StreamDeck::with_brightness(bus, Box::new(Recorder::new()), Some(40));
+    assert_eq!(plugin.devices().unwrap().len(), 1);
+    plugin
+        .set_key_image("a00xx00000test".into(), 0, 0, image(96))
+        .unwrap();
+    assert_eq!(
+        plugin.take_log(),
+        ["the Stream Deck 'a00xx00000test' did not take its brightness and keeps the one it had"]
+    );
 }

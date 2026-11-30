@@ -114,7 +114,9 @@ impl<B: Bus> StreamDeck<B> {
     }
 
     /// As [`new`](Self::new), and sets the brightness of every deck it opens, now and later, in per cent. A
-    /// deck keeps the brightness it was last given, also by another program, until it loses power.
+    /// deck keeps the brightness it was last given until it loses power or another program sets one: the
+    /// protocol does not let a host read it, so the plugin cannot put the earlier one back when it ends. At 0
+    /// a deck shows nothing, also not the logo it is handed back with.
     pub fn with_brightness(bus: B, host: Box<dyn HostEvents>, brightness: Option<u8>) -> Self {
         let mut plugin = Self {
             bus,
@@ -199,9 +201,15 @@ impl<B: Bus> StreamDeck<B> {
                 // to hear that it was gone, or it would take the new device for the old one and draw nothing.
                 Ok(deck) if gone.contains(&deck.id) => {}
                 Ok(mut deck) => {
-                    if let Some(percent) = self.brightness {
-                        // A deck that does not take this does not take images either, and that is noticed.
-                        let _ = deck.link.send_feature(&brightness(percent));
+                    let dimmed = self
+                        .brightness
+                        .map(|percent| deck.link.send_feature(&brightness(percent)));
+                    if dimmed == Some(Err(Lost)) {
+                        // It may still take images: the two kinds of report go different ways.
+                        self.log.push(format!(
+                            "the Stream Deck '{}' did not take its brightness and keeps the one it had",
+                            deck.id
+                        ));
                     }
                     if self.started {
                         self.log

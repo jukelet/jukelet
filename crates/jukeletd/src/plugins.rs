@@ -137,22 +137,7 @@ impl Plugins for Linked {
                     .into(),
             ),
             "streamdeck" => {
-                let brightness = match settings.get("brightness") {
-                    None => None,
-                    Some(value) => match value.as_u64() {
-                        Some(percent) if percent <= 100 => Some(percent as u8),
-                        _ => {
-                            return Err(format!(
-                                "'brightness' is a whole number from 0 to 100; found {value}"
-                            ));
-                        }
-                    },
-                };
-                if let Some(unknown) = settings.keys().find(|key| *key != "brightness") {
-                    return Err(format!(
-                        "'streamdeck' has no setting '{unknown}'; it has 'brightness'"
-                    ));
-                }
+                let brightness = deck_settings(settings)?;
                 let mut plugin = StreamDeck::with_brightness(System::new()?, host, brightness);
                 for line in plugin.take_log() {
                     eprintln!("jukeletd: {line}");
@@ -205,5 +190,76 @@ impl Surface for Decks {
 
     fn clear(&mut self, device: String) -> Result<(), Error> {
         self.0.borrow_mut().clear(device)
+    }
+}
+
+/// The settings of a `streamdeck` surface: `brightness`, a whole number of per cent, or nothing. A setting the
+/// plugin does not have is refused, as an unknown key is anywhere in a configuration: it never means less
+/// than it says.
+fn deck_settings(settings: &Settings) -> Result<Option<u8>, String> {
+    if let Some(unknown) = settings.keys().find(|key| *key != "brightness") {
+        return Err(format!(
+            "'streamdeck' has no setting '{unknown}'; it has 'brightness'"
+        ));
+    }
+    let Some(value) = settings.get("brightness") else {
+        return Ok(None);
+    };
+    // 60 and 60.0 are the same number to the person who wrote it.
+    let whole = value
+        .as_f64()
+        .filter(|number| number.fract() == 0.0 && (0.0..=100.0).contains(number));
+    match whole {
+        Some(percent) => Ok(Some(percent as u8)),
+        None => {
+            let found = match value {
+                serde_json::Value::Null => "nothing".to_owned(),
+                serde_json::Value::String(text) => format!("'{text}'"),
+                other => other.to_string(),
+            };
+            Err(format!(
+                "'brightness' is a whole number from 0 to 100; found {found}"
+            ))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn settings(value: serde_json::Value) -> Settings {
+        value.as_object().expect("a map").clone()
+    }
+
+    #[test]
+    fn the_settings_of_a_deck() {
+        assert_eq!(deck_settings(&settings(json!({}))), Ok(None));
+        assert_eq!(
+            deck_settings(&settings(json!({ "brightness": 60 }))),
+            Ok(Some(60))
+        );
+        assert_eq!(
+            deck_settings(&settings(json!({ "brightness": 60.0 }))),
+            Ok(Some(60))
+        );
+        assert_eq!(
+            deck_settings(&settings(json!({ "brightness": 0 }))),
+            Ok(Some(0))
+        );
+        let refused = |value| deck_settings(&settings(json!({ "brightness": value }))).unwrap_err();
+        assert_eq!(
+            refused(json!(140)),
+            "'brightness' is a whole number from 0 to 100; found 140"
+        );
+        assert!(refused(json!(-1)).ends_with("found -1"));
+        assert!(refused(json!(12.5)).ends_with("found 12.5"));
+        assert!(refused(json!("dim")).ends_with("found 'dim'"));
+        assert!(refused(json!(null)).ends_with("found nothing"));
+        assert_eq!(
+            deck_settings(&settings(json!({ "brightness": 60, "glow": 3 }))).unwrap_err(),
+            "'streamdeck' has no setting 'glow'; it has 'brightness'"
+        );
     }
 }
