@@ -71,7 +71,7 @@ device; such runs need the owner's permission (`CLAUDE.md`).
 | D-2 | The protocol of the Mini, which is a different, older one | to verify | not in 0.1: the owner took the Mini out of the milestone on 2026-11-30, because the project has no device to try it on |
 | D-3 | The surface plugin on hidapi: keys and images | yes | yes: `plugins/streamdeck` and `jukeletd run`, tried on an XL (2022) on macOS |
 | D-4 | Hot-plug and reconnection (F-CS-4); S-26 on the simulator and on the device | yes | yes: on the simulator, and on an XL on macOS within the 3 s of S-26 (section 4) |
-| D-5 | Brightness and night dimming (F-CS-6, basic) | yes | in part: a brightness setting, not yet confirmed by eye. Dimming waits for the owner's word on its scope |
+| D-5 | Brightness and night dimming (F-CS-6, basic) | yes | yes: a station's `brightness` and `dim`; dimming at set hours is 0.3 (the owner's choice, 2026-11-30) |
 
 ### E. Boundaries
 
@@ -147,13 +147,13 @@ to a Mac; nothing was tried on a 15-key device or on a Mini.
 - A surface that comes back starts on the first page of its screen: the core keeps nothing about a surface that
   left. S-26 says "its current screen"; with one screen there is no difference yet, and row B1 (navigation with
   history) has to decide what a returning surface shows.
-- Brightness (D-5): `settings: { brightness: <per cent> }` on the surface is given to every deck when it is
-  opened. The XL took 10 and 70 without complaint; nobody was asked to look at it. Dimming is not built. F-CS-6
-  asks for dimming on a schedule, a screen saver after inactivity and waking without triggering the action. A
-  schedule needs the time of day, whose ADR (0018) is proposed; the author's suggestion for 0.1 is dimming after
-  inactivity and a first press that only wakes, which need the passing of time and no clock, and the schedule in
-  0.3 with the rules. The core has no notion of time passing yet (ADR 0003: it holds no clock), so either form
-  starts with a time input to the core.
+- Brightness and dimming (D-5). The owner chose on 2026-11-30: for 0.1 a surface dims after a time without a
+  press and the first press only wakes it; dimming at set hours waits for the rules and the time of day in 0.3.
+  A station says `brightness` and `dim: { after-inactivity, to }`; the core decides and tells the surface through
+  `set-brightness` of the plugin contract, so every kind of surface behaves alike. The core has no clock: the
+  program tells it how much time went by (`Input::TimePassed`), and a surface counts from its last press. The
+  Stream Deck plugin's own `brightness` setting, which existed for a day, is gone.
+- Not built of F-CS-6: a screen saver (the keys keep their tiles, only darker), and dimming at set hours.
 - On Linux the plugin uses hidapi's backend written in Rust (`linux-native-basic-udev`), so that building needs
   no system library. It was built there by CI only and has not been run on Linux. Decision D3 (the right to open
   `hidraw`) is still open and is needed before it can be.
