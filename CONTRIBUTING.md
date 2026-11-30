@@ -114,7 +114,7 @@ is not listed and for a link between pages that leads nowhere.
 - A claim about performance comes with a measurement
   ([performance budgets](docs/architecture/performance-budgets.md)).
   `cargo bench -p jukelet-host --bench press_feedback` measures press feedback, command accept, the screen
-  transition and configuration apply on the node.
+  transition, the now-playing widget with the tick that hands the node time, and configuration apply on the node.
 - Code, comments and documents are in English. Lines in Markdown wrap at 120 characters.
 
 ## Commits
