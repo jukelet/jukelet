@@ -503,9 +503,11 @@ What the first meeting with a YAML reader (`serde-saphyr` 2.2.0, 2026-11-29) set
     configuration invalid and does not keep a node from starting, as a missing item does not: its tiles show what
     stands in for the picture, and the node's log says why, once. `jukelet config check` says the same on standard
     error and ends with 0.
-  - While a node runs it reads the pictures the configuration names again every five seconds, so that a file that is
-    replaced, appears or disappears under its name is shown within about five seconds; the watcher of the
-    configuration reads documents only.
+  - While a node runs it looks at the pictures the configuration names again every five seconds, so that a file that
+    is replaced, appears or disappears under its name is shown within about five seconds; the watcher of the
+    configuration reads documents only. A look goes by a file's size and time of writing, and reads every file once a
+    minute, so a file rewritten with the same size and time is shown within a minute. `./tiles/a.png` and
+    `tiles/a.png` name one picture.
 - A fixed layout (milestone 0.1, row B2) has a variant for at least one grid. An automatic layout may keep variants:
   they are checked as a fixed layout's are and not used, so that one value in a higher layer, `mode: automatic` as
   `config.change` writes it, turns a screen arranged by hand in a file back to the automatic layout, and dropping that

@@ -528,8 +528,9 @@ fn layout(
 /// Checks the path of a picture file as written; whether the file is there, and is a picture, is the host's to
 /// find. A path is relative to the folder of the configuration, with `/` between folders, and stays inside it:
 /// it is not absolute and has no `..`, so that a document, also one a change through the API writes, cannot
-/// name a file elsewhere on the machine. Links inside the folder are the host's to check.
-fn picture_file(path: &str) -> Result<(), String> {
+/// name a file elsewhere on the machine. Links inside the folder are the host's to check. The path is returned
+/// without `.` folders, so that `a.png` and `./a.png` name one picture, which is read once.
+fn picture_file(path: &str) -> Result<String, String> {
     const RELATIVE: &str = "a picture file is named by its path relative to the folder of the configuration, \
                             with `/` between folders";
     if path.contains("://") {
@@ -551,7 +552,10 @@ fn picture_file(path: &str) -> Result<(), String> {
         .rsplit_once('.')
         .map(|(_, extension)| extension.to_ascii_lowercase());
     match extension.as_deref() {
-        Some("png" | "jpg" | "jpeg") => Ok(()),
+        Some("png" | "jpg" | "jpeg") => {
+            let parts: Vec<&str> = path.split('/').filter(|part| *part != ".").collect();
+            Ok(parts.join("/"))
+        }
         Some("svg") => Err("SVG pictures are not read yet; save the picture as PNG".into()),
         _ => Err("a picture file is a PNG or JPEG picture, named `.png`, `.jpg` or `.jpeg`".into()),
     }
@@ -737,11 +741,15 @@ pub fn validate(document: &Document) -> Result<Config, Vec<Problem>> {
                     emoji,
                     file: Some(file),
                 }) => {
-                    if let Err(message) = picture_file(file) {
-                        problem(format!("{at}.icon.file"), message);
-                    }
+                    let file = match picture_file(file) {
+                        Ok(file) => file,
+                        Err(message) => {
+                            problem(format!("{at}.icon.file"), message);
+                            file.clone()
+                        }
+                    };
                     Some(Icon::Picture {
-                        image: ImageRef::File(file.clone()),
+                        image: ImageRef::File(file),
                         instead: emoji.clone(),
                     })
                 }

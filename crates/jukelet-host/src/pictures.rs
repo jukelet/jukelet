@@ -9,8 +9,9 @@
 //! A picture is a file below the folder of the configuration, which the path names relative to it; a path that
 //! leads out of the folder, also through a link, is refused. A file is read whole, up to [`MOST_BYTES`]; it must
 //! be PNG or JPEG of at most [`LONGEST_SIDE`] pixels a side and [`MOST_PIXELS`] in all, and is kept scaled down to
-//! [`kept_side`]. The pictures in use are read again every [`LOOK`], so that a file replaced on disk under the
-//! same name is shown, and one that could not be read is tried again.
+//! [`kept_side`]. The pictures in use are looked at again every [`LOOK`], so that a file replaced on disk under the
+//! same name is shown, and one that could not be read is tried again; a file whose size and time are as they were
+//! is read again only every [`FULL_LOOK`]th look.
 
 use jukelet_core::config::Config;
 use jukelet_domain::tile::{Icon, ImageRef};
@@ -23,7 +24,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 /// The largest file that is read as a picture.
 pub const MOST_BYTES: u64 = 8 * 1024 * 1024;
@@ -63,10 +64,12 @@ pub fn in_config(config: &Config) -> BTreeSet<ImageRef> {
 /// says why it cannot be shown. `jukelet config check` uses it to say so before a node runs.
 pub fn read(folder: &Path, image: &ImageRef) -> Result<Picture, String> {
     let ImageRef::File(path) = image;
-    match read_file(folder, path, None) {
+    match read_file(folder, path, Seen::default(), true) {
         Outcome::Read { picture, .. } => Ok(picture),
         Outcome::Failed { reason, .. } => Err(reason),
-        Outcome::Same => unreachable!("a picture read without a digest is never the same"),
+        Outcome::Same { .. } => {
+            unreachable!("a picture read in full and never seen is never the same")
+        }
     }
 }
 
@@ -77,38 +80,68 @@ pub fn name(image: &ImageRef) -> String {
     }
 }
 
+/// Every how many looks the pictures in use are read in full, whatever their size and time say: once a minute.
+pub const FULL_LOOK: u32 = 12;
+
+/// What a file looked like when it was last read: its size and the time it was last written, as the file system
+/// says them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Stamp {
+    len: u64,
+    modified: Option<SystemTime>,
+}
+
+/// What was seen of a file when it was last read: its stamp, and a digest of its bytes if they were read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct Seen {
+    stamp: Option<Stamp>,
+    digest: Option<u64>,
+}
+
 /// What the service knows of a picture.
 enum Known {
     /// Asked for and not read yet.
     Reading,
-    /// Read: the picture, a number that changes whenever the picture does, and a digest of the file.
+    /// Read: the picture, a number that changes whenever the picture does, and what was seen of the file.
     Read {
         picture: Rc<Picture>,
         number: u64,
-        digest: u64,
+        seen: Seen,
     },
-    /// It cannot be had, and why; with the digest of the file if the file could be read.
-    Failed { reason: String, digest: Option<u64> },
+    /// It cannot be had, and why; with what was seen of the file.
+    Failed { reason: String, seen: Seen },
 }
 
-/// A picture to read: where it is, and the digest of what was read last, to know whether it changed.
+impl Known {
+    fn seen(&self) -> Seen {
+        match self {
+            Known::Reading => Seen::default(),
+            Known::Read { seen, .. } | Known::Failed { seen, .. } => *seen,
+        }
+    }
+}
+
+/// A picture to read: where it is, what was seen of it last, and whether to read it whatever its stamp says.
 struct Job {
     image: ImageRef,
     folder: PathBuf,
-    digest: Option<u64>,
+    seen: Seen,
+    full: bool,
 }
 
 /// What became of a job.
 enum Outcome {
-    /// The file is as it was.
-    Same,
+    /// The picture is as it was; what was seen of the file now.
+    Same {
+        seen: Seen,
+    },
     Read {
         picture: Picture,
-        digest: u64,
+        seen: Seen,
     },
     Failed {
         reason: String,
-        digest: Option<u64>,
+        seen: Seen,
     },
 }
 
@@ -133,13 +166,18 @@ pub(crate) struct Pictures {
     /// The pictures the configuration names, which are kept and read again; others are forgotten.
     in_use: BTreeSet<ImageRef>,
     worker: Option<Worker>,
-    /// Jobs handed to the worker and not answered yet.
-    pending: usize,
+    /// The pictures handed to the worker and not answered yet. A picture is not asked for again while it is here,
+    /// so that a file system that stopped answering does not pile up jobs (found by the review of B4).
+    outstanding: BTreeSet<ImageRef>,
     /// Answers taken from the worker while waiting, and not handed on yet.
     answered: Vec<(ImageRef, Outcome)>,
-    /// Time since the pictures were last read again.
+    /// Time since the pictures were last read again, and how many looks there were.
     since_look: Duration,
+    looks: u32,
     next_number: u64,
+    /// How many jobs were handed to the worker, for the tests.
+    #[cfg(test)]
+    jobs: usize,
 }
 
 impl Pictures {
@@ -149,10 +187,13 @@ impl Pictures {
             known: BTreeMap::new(),
             in_use: BTreeSet::new(),
             worker: None,
-            pending: 0,
+            outstanding: BTreeSet::new(),
             answered: Vec::new(),
             since_look: Duration::ZERO,
+            looks: 0,
             next_number: 0,
+            #[cfg(test)]
+            jobs: 0,
         }
     }
 
@@ -164,7 +205,7 @@ impl Pictures {
             }) => Some((picture.clone(), *number)),
             Some(_) => None,
             None => {
-                self.ask(image, None);
+                self.ask(image, Seen::default(), true);
                 None
             }
         }
@@ -176,28 +217,33 @@ impl Pictures {
         self.known.retain(|image, _| images.contains(image));
         for image in &images {
             if !self.known.contains_key(image) {
-                self.ask(image, None);
+                self.ask(image, Seen::default(), true);
             }
         }
         self.in_use = images;
     }
 
-    /// Lets time pass; every [`LOOK`] the pictures in use are read again.
+    /// Lets time pass. Every [`LOOK`] the pictures in use are looked at again: a file whose size and time are as
+    /// they were is not read, one that changed is read and decoded again if its bytes changed, and every
+    /// [`FULL_LOOK`]th look reads every file whatever its stamp says.
     pub(crate) fn advance(&mut self, elapsed: Duration) {
         self.since_look += elapsed;
         if self.since_look < LOOK {
             return;
         }
         self.since_look = Duration::ZERO;
-        let again: Vec<(ImageRef, Option<u64>)> = (self.in_use.iter())
+        self.looks += 1;
+        let full = self.looks.is_multiple_of(FULL_LOOK);
+        let again: Vec<(ImageRef, Seen)> = (self.in_use.iter())
             .filter_map(|image| match self.known.get(image) {
-                Some(Known::Read { digest, .. }) => Some((image.clone(), Some(*digest))),
-                Some(Known::Failed { digest, .. }) => Some((image.clone(), *digest)),
+                Some(known @ (Known::Read { .. } | Known::Failed { .. })) => {
+                    Some((image.clone(), known.seen()))
+                }
                 Some(Known::Reading) | None => None,
             })
             .collect();
-        for (image, digest) in again {
-            self.ask(&image, digest);
+        for (image, seen) in again {
+            self.ask(&image, seen, full);
         }
     }
 
@@ -205,12 +251,12 @@ impl Pictures {
     /// were. The answers are kept for [`Pictures::take`].
     pub(crate) fn wait(&mut self, timeout: Duration) -> bool {
         let until = Instant::now() + timeout;
-        while self.pending > 0 {
+        while !self.outstanding.is_empty() {
             let Some(worker) = &self.worker else { break };
             let left = until.saturating_duration_since(Instant::now());
             match worker.done.recv_timeout(left) {
                 Ok(answer) => {
-                    self.pending -= 1;
+                    self.outstanding.remove(&answer.0);
                     self.answered.push(answer);
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => return false,
@@ -220,15 +266,21 @@ impl Pictures {
         true
     }
 
+    /// How many pictures are being read.
+    #[cfg(test)]
+    pub(crate) fn outstanding(&self) -> usize {
+        self.outstanding.len()
+    }
+
     /// Takes what the worker has answered, without waiting, and returns the pictures whose look changed, with
-    /// lines for the log: a picture that cannot be shown, and one that can again.
+    /// lines for the log: a picture that cannot be shown, and one that can now.
     pub(crate) fn take(&mut self) -> (Vec<Changed>, Vec<String>) {
         let mut answers = std::mem::take(&mut self.answered);
         if let Some(worker) = &self.worker {
             loop {
                 match worker.done.try_recv() {
                     Ok(answer) => {
-                        self.pending -= 1;
+                        self.outstanding.remove(&answer.0);
                         answers.push(answer);
                     }
                     Err(mpsc::TryRecvError::Empty) => break,
@@ -237,19 +289,14 @@ impl Pictures {
                         // not answered is answered here, and the next job starts a new thread.
                         self.worker = None;
                         let reason = "the thread that reads pictures stopped".to_owned();
-                        let lost = (self.known.iter())
-                            .filter(|(_, known)| matches!(known, Known::Reading))
-                            .map(|(image, _)| {
-                                (
-                                    image.clone(),
-                                    Outcome::Failed {
-                                        reason: reason.clone(),
-                                        digest: None,
-                                    },
-                                )
+                        let lost = std::mem::take(&mut self.outstanding)
+                            .into_iter()
+                            .map(|image| {
+                                let seen = Seen::default();
+                                let reason = reason.clone();
+                                (image, Outcome::Failed { reason, seen })
                             });
-                        answers.extend(lost.collect::<Vec<_>>());
-                        self.pending = 0;
+                        answers.extend(lost);
                         break;
                     }
                 }
@@ -271,28 +318,31 @@ impl Pictures {
                 _ => None,
             };
             match outcome {
-                // Read again and found as it was.
-                Outcome::Same => {}
-                Outcome::Read { picture, digest } => {
+                // Looked at again and found as it was; what was seen of it is kept for the next look.
+                Outcome::Same { seen: now } => match known {
+                    Known::Read { seen, .. } | Known::Failed { seen, .. } => *seen = now,
+                    Known::Reading => {}
+                },
+                Outcome::Read { picture, seen } => {
                     self.next_number += 1;
                     *known = Known::Read {
                         picture: Rc::new(picture),
                         number: self.next_number,
-                        digest,
+                        seen,
                     };
                     if failed_before.is_some() {
                         log.push(format!("{}: the picture can be shown now", name(&image)));
                     }
                     changed.push(Changed { image, before });
                 }
-                Outcome::Failed { reason, digest } => {
+                Outcome::Failed { reason, seen } => {
                     if failed_before.as_ref() != Some(&reason) {
                         log.push(format!(
                             "{}: the picture cannot be shown, and its tiles show what stands in for it: {reason}",
                             name(&image)
                         ));
                     }
-                    *known = Known::Failed { reason, digest };
+                    *known = Known::Failed { reason, seen };
                     if before.is_some() {
                         changed.push(Changed { image, before });
                     }
@@ -302,21 +352,20 @@ impl Pictures {
         (changed, log)
     }
 
-    /// Hands a job to the worker, which is started when the first job comes.
-    fn ask(&mut self, image: &ImageRef, digest: Option<u64>) {
+    /// Hands a job to the worker, which is started when the first job comes, unless the picture is being read.
+    fn ask(&mut self, image: &ImageRef, seen: Seen, full: bool) {
+        self.known.entry(image.clone()).or_insert(Known::Reading);
+        if self.outstanding.contains(image) {
+            return;
+        }
+        let failed = |reason: String| Outcome::Failed {
+            reason,
+            seen: Seen::default(),
+        };
         let Some(folder) = self.folder.clone() else {
-            let reason =
-                "this node reads no picture files: it was started without the folder of its \
-                          configuration"
-                    .to_owned();
-            self.known.entry(image.clone()).or_insert(Known::Reading);
-            self.answered.push((
-                image.clone(),
-                Outcome::Failed {
-                    reason,
-                    digest: None,
-                },
-            ));
+            let reason = "this node reads no picture files: it was started without the folder of its \
+                          configuration";
+            self.answered.push((image.clone(), failed(reason.into())));
             return;
         };
         if self.worker.is_none() {
@@ -324,14 +373,7 @@ impl Pictures {
                 Ok(worker) => self.worker = Some(worker),
                 Err(error) => {
                     let reason = format!("no thread to read pictures could be started: {error}");
-                    self.answered.push((
-                        image.clone(),
-                        Outcome::Failed {
-                            reason,
-                            digest: None,
-                        },
-                    ));
-                    self.known.entry(image.clone()).or_insert(Known::Reading);
+                    self.answered.push((image.clone(), failed(reason)));
                     return;
                 }
             }
@@ -340,12 +382,16 @@ impl Pictures {
         let job = Job {
             image: image.clone(),
             folder,
-            digest,
+            seen,
+            full,
         };
         if worker.jobs.send(job).is_ok() {
-            self.pending += 1;
+            self.outstanding.insert(image.clone());
+            #[cfg(test)]
+            {
+                self.jobs += 1;
+            }
         }
-        self.known.entry(image.clone()).or_insert(Known::Reading);
     }
 }
 
@@ -359,7 +405,7 @@ fn start() -> std::io::Result<Worker> {
         .spawn(move || {
             while let Ok(job) = inbox.recv() {
                 let outcome = match &job.image {
-                    ImageRef::File(path) => read_file(&job.folder, path, job.digest),
+                    ImageRef::File(path) => read_file(&job.folder, path, job.seen, job.full),
                 };
                 if outbox.send((job.image, outcome)).is_err() {
                     return;
@@ -369,32 +415,59 @@ fn start() -> std::io::Result<Worker> {
     Ok(Worker { jobs, done })
 }
 
-/// Reads and decodes the picture file at `path` below `folder`, unless its bytes have the digest `known`.
-fn read_file(folder: &Path, path: &str, known: Option<u64>) -> Outcome {
-    let failed = |reason: String, digest| Outcome::Failed { reason, digest };
-    let bytes = match contents(folder, path) {
+/// Reads and decodes the picture file at `path` below `folder`. Unless `full`, a file whose stamp is the one
+/// `seen` is not read, and one whose bytes have the digest `seen` is not decoded.
+fn read_file(folder: &Path, path: &str, seen: Seen, full: bool) -> Outcome {
+    let (opened, metadata) = match open(folder, path) {
+        Ok(opened) => opened,
+        Err(reason) => {
+            let seen = Seen::default();
+            return Outcome::Failed { reason, seen };
+        }
+    };
+    let stamp = Some(Stamp {
+        len: metadata.len(),
+        modified: metadata.modified().ok(),
+    });
+    if !full && seen.stamp.is_some() && seen.stamp == stamp {
+        return Outcome::Same { seen };
+    }
+    let bytes = match contents(opened, &metadata) {
         Ok(bytes) => bytes,
-        Err(reason) => return failed(reason, None),
+        Err(reason) => {
+            let seen = Seen {
+                stamp,
+                digest: None,
+            };
+            return Outcome::Failed { reason, seen };
+        }
     };
     let mut hasher = DefaultHasher::new();
     bytes.hash(&mut hasher);
-    let digest = hasher.finish();
-    if known == Some(digest) {
-        return Outcome::Same;
+    let digest = Some(hasher.finish());
+    let now = Seen { stamp, digest };
+    if seen.digest.is_some() && seen.digest == digest {
+        return Outcome::Same { seen: now };
     }
     // A decoder that panics on a broken file must not take the thread, and with it every picture, along.
     match catch_unwind(AssertUnwindSafe(|| decode(&bytes, &LIMITS))) {
         Ok(Ok(picture)) => Outcome::Read {
             picture: picture.fit_within(kept_side()),
-            digest,
+            seen: now,
         },
-        Ok(Err(reason)) => failed(reason.to_string(), Some(digest)),
-        Err(_) => failed("the decoder failed on this file".into(), Some(digest)),
+        Ok(Err(reason)) => Outcome::Failed {
+            reason: reason.to_string(),
+            seen: now,
+        },
+        Err(_) => Outcome::Failed {
+            reason: "the decoder failed on this file".into(),
+            seen: now,
+        },
     }
 }
 
-/// The bytes of the file at `path` below `folder`, if it is a file there and not too large.
-fn contents(folder: &Path, path: &str) -> Result<Vec<u8>, String> {
+/// Opens the file at `path` below `folder`, if it is a plain file there, and says what the file system says of it.
+fn open(folder: &Path, path: &str) -> Result<(std::fs::File, std::fs::Metadata), String> {
     let folder = folder
         .canonicalize()
         .map_err(|error| format!("the folder of the configuration cannot be read: {error}"))?;
@@ -427,6 +500,11 @@ fn contents(folder: &Path, path: &str) -> Result<Vec<u8>, String> {
     if !metadata.is_file() {
         return Err("it is not a file".into());
     }
+    Ok((opened, metadata))
+}
+
+/// The bytes of an opened file, if it is not too large.
+fn contents(opened: std::fs::File, metadata: &std::fs::Metadata) -> Result<Vec<u8>, String> {
     if metadata.len() > MOST_BYTES {
         return Err(too_large(metadata.len()));
     }
@@ -448,4 +526,39 @@ fn too_large(bytes: u64) -> String {
         bytes.div_ceil(1024),
         MOST_BYTES / 1024 / 1024
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A picture is not asked for again while it is being read: looks that come faster than a slow file system
+    /// answers leave one job per picture, not one per look (found by the review of B4: a thousand looks left a
+    /// thousand jobs).
+    #[test]
+    fn a_picture_being_read_is_not_asked_for_again() {
+        let folder = std::env::temp_dir().join(format!("jukelet-pictures-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let image = ImageRef::File("a.png".into());
+        let mut pictures = Pictures::new(Some(folder));
+        // Known as read, so that every look asks for it again, and with nobody taking the answers.
+        pictures.known.insert(
+            image.clone(),
+            Known::Failed {
+                reason: String::new(),
+                seen: Seen::default(),
+            },
+        );
+        pictures.in_use = BTreeSet::from([image]);
+        for _ in 0..1000 {
+            pictures.advance(LOOK);
+        }
+        assert_eq!(pictures.jobs, 1);
+        assert!(pictures.wait(Duration::from_secs(20)));
+        assert_eq!(pictures.outstanding(), 0);
+        // Answered, it is asked for again at the next look.
+        pictures.take();
+        pictures.advance(LOOK);
+        assert_eq!(pictures.jobs, 2);
+    }
 }
