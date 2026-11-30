@@ -179,6 +179,8 @@ Built in A2 on 2026-11-30; `config-schema.md`, section 10, says what a document 
 - `Layers` cannot yet replace or drop one document; A3 and A4 need that (a changed file, a deleted file).
 - The effective document is not kept after `Layers::config`: `config show --effective` and `config diff` (A5)
   need it, with the layer of each value, which `Merged::origin` already answers.
+- The review of A2 left one question for the owner: whether a folder below the configuration folder that cannot be
+  read should stop the start, as built, or be passed over.
 - Nothing writes the managed layer (A6), and where it lives without `--managed` is open
   (`config-schema.md`, open point 7). Change sets, their inverse and the audit trail of ADR 0005 are not begun.
 - The owner decided on 2026-11-30: a removal marker with other keys beside it replaces the map; a value is typed

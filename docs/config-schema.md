@@ -504,21 +504,34 @@ Since milestone 0.1 (2026-11-30) a configuration is read as the layers `defaults
   is no error, because the lower layer may have changed. Refused: a value other than `true`, a marker at the top of a
   document, and a marker anywhere inside a list, where it could remove nothing.
 - Within one layer documents add up, and an entity (`screens.stories`) that is in two of them is an error that names
-  both. A layer's documents are never merged into each other entity by entity.
+  both. A layer's documents are never merged into each other entity by entity, and their order changes nothing: a marker
+  on a section (`screens: { $remove: true, … }`) removes the section of the lower layers and nothing that another
+  document of its own layer says. A section that is not a map (`screens:` with nothing after it is null) is in one
+  document of a layer.
 - Only the merged configuration is read into the model and validated. Each problem names the document that says the
-  value, with the line and column there, and the diagnostic carries the layer. For a value that several documents add to
-  (a screen with an overridden label), that is the lowest document, the one that defines it. What no document says (a
-  configuration without a station) is put to the only document outside the defaults, and to none if there are several.
+  value, with the line and column there, and the diagnostic carries the layer. For a map that several documents add to
+  (a screen with an overridden label), that is the highest of them: the map was right, or another document's problem,
+  until that one changed it. What no document says (a configuration without a station) is put to the only document
+  outside the defaults, and to none if there are several.
 - A value is now typed by how it is written and not by what the model expects (accepted by the owner on 2026-11-30),
   because documents are merged as data before the model reads them. `label: 123` was the text "123" in M0 and is refused
   now ("invalid type: integer `123`, expected a string"); it is written `label: "123"`. This is the JSON data model that
   ADR 0005 restricts documents to, and what an editor with the JSON Schema shows. Of YAML's words for true and false
   only `true` and `false` are booleans (YAML 1.2); `yes`, `no`, `on` and `off` are text.
+- A key of a map is always text, so a screen may be called `1`; a reference to it is a value and is written `home: "1"`.
+  The message for `home: 1` is the general one about a wrong type and does not say to quote.
+- A managed file that lies among the documents of the `files` layer is refused, because it would be read as both layers.
+  A folder below the configuration folder that cannot be read stops the start, also one that holds no document
+  (`lost+found` at the root of a volume): it may hold one, and a configuration must not mean less than it says. Such a
+  folder is kept out by keeping the documents one folder deeper.
+- `jukeletd run` names the managed file when it starts and says when it is not there, so that a mistyped path does not
+  pass for a household that changed nothing.
 - A mistake of shape (an unknown key, a wrong type, a missing field) is found in the merged document, so its text now
   comes from `serde` and carries the keys that lead to it: `home.yaml:21:5: profiles.family.colour: unknown field …`.
   The path is found with `serde_path_to_error` 0.1.20 (MIT OR Apache-2.0, checked on 2026-11-30), which the build
   already had through `axum`. Such a mistake is still reported one at a time and hides the contradictions; mistakes of
-  single documents (schema, a marker, an entity twice) are reported together with the contradictions.
+  single documents (schema, a marker, an entity twice) are reported together with the contradictions. A marker refused
+  inside a list is taken out of the list, so that it is not reported a second time as an unknown key.
 
 ## 11. Open points
 
