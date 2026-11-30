@@ -138,5 +138,14 @@ fn describe(node: &str) -> Result<String, String> {
         ", which is not attached"
     };
     let _ = writeln!(out, "\nA press on a surface plays on {default}{attached}.");
+    let _ = writeln!(
+        out,
+        "{}",
+        if has.keeps_changes {
+            "Changes of the configuration made through the node are kept."
+        } else {
+            "The node keeps no changes of its configuration: it was started without a place for them."
+        }
+    );
     Ok(out)
 }

@@ -42,6 +42,8 @@ pub struct Watcher {
     _stop: mpsc::Sender<()>,
     /// Whether it was said that the thread is gone.
     gone: std::cell::Cell<bool>,
+    /// What the files are known to say now, for [`Watcher::expect`].
+    expected: mpsc::Sender<Layers>,
 }
 
 /// A diagnostic about the watching itself, which is in no document.
@@ -87,6 +89,7 @@ impl Watcher {
     ) -> Self {
         let (hand_on, outcomes) = mpsc::channel();
         let (stop, stopped) = mpsc::channel::<()>();
+        let (expected, expects) = mpsc::channel::<Layers>();
         std::thread::spawn(move || {
             // What was last handed on, or was running at the start, and what the look before this one found.
             let mut handled: Found = Ok(running);
@@ -96,6 +99,10 @@ impl Watcher {
                 // A fault of the program while it reads one state of the files must not end the watching:
                 // it is reported like a configuration that is not valid, and the next change is looked at.
                 let looked = catch_unwind(AssertUnwindSafe(|| {
+                    // What the program wrote itself and applied already is no change to hand on.
+                    while let Ok(layers) = expects.try_recv() {
+                        handled = Ok(layers);
+                    }
                     let found = look();
                     let settled = found == before;
                     before = found;
@@ -122,7 +129,15 @@ impl Watcher {
             outcomes,
             _stop: stop,
             gone: false.into(),
+            expected,
         }
+    }
+
+    /// Tells the watcher what the files say now, after the program changed one of them itself and applied
+    /// the result: the watcher then finds nothing new in it.
+    pub fn expect(&self, layers: Layers) {
+        // A watcher whose thread is gone says so in `next`.
+        let _ = self.expected.send(layers);
     }
 
     /// The next changed configuration, if the files changed since the last one; it does not wait. If the
@@ -226,6 +241,14 @@ mod tests {
         ];
         let (watcher, done) = scripted(household("Start"), looks);
         assert_eq!(handed_on(&watcher, &done, 10), ["New", "Start"]);
+    }
+
+    #[test]
+    fn what_the_program_wrote_itself_is_not_handed_on() {
+        // The program wrote the file and says so before the watcher looks again.
+        let (watcher, done) = scripted(household("Start"), vec![Some(household("Written"))]);
+        watcher.expect(household("Written").unwrap());
+        assert_eq!(handed_on(&watcher, &done, 8), [] as [&str; 0]);
     }
 
     #[test]

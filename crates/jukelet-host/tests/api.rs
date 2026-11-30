@@ -310,6 +310,7 @@ fn a_client_learns_what_the_node_has() {
             surfaces: vec![key("deck")],
             outputs: vec![key("browser/tab")],
             default_output: key("browser/tab"),
+            keeps_changes: false,
         }
     );
 

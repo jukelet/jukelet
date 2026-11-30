@@ -652,7 +652,10 @@ fn a_client_learns_what_the_node_has_and_where_a_stream_is() {
     assert_eq!(overview.status, 200);
     assert_eq!(
         overview.json(),
-        json!({ "surfaces": ["deck"], "outputs": ["browser/tab"], "default-output": "browser/tab" })
+        json!({
+            "surfaces": ["deck"], "outputs": ["browser/tab"], "default-output": "browser/tab",
+            "keeps-changes": false,
+        })
     );
     assert_eq!(
         get(at, "/api/v1/queries/node.overview?verbose=1").status,
@@ -715,8 +718,10 @@ fn the_server_serves_every_operation_of_the_api() {
             Some("no-such-operation"),
             "{name} is in the API and not served"
         );
+        // This node was given no place for its managed layer, which is what the operations on it answer.
+        let no_place = served.status == 503 && reason.as_deref() == Some("no-managed-layer");
         assert!(
-            matches!(served.status, 200 | 400),
+            matches!(served.status, 200 | 400) || no_place,
             "{name}: {}",
             served.status
         );

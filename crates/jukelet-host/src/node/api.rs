@@ -4,6 +4,7 @@
 //! and is tested here.
 
 use super::Node;
+use jukelet_api::config::{Change, Overridden};
 use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::node::Described;
 use jukelet_api::playback::{Now, NowPlaying, Playing, State, Stop};
@@ -85,6 +86,26 @@ impl Node {
         Ok(())
     }
 
+    /// `config.change`: edits the managed layer and applies what results, as a whole or not at all.
+    pub fn change_configuration(&mut self, change: &Change) -> Result<(), Error> {
+        // The node is lent to what changes it, so that for the time of the change it is not the node's.
+        let Some(mut configuration) = self.configuration.take() else {
+            return Err(no_managed_layer());
+        };
+        let changed = configuration.change(self, change);
+        self.configuration = Some(configuration);
+        self.pump();
+        changed
+    }
+
+    /// `config.overrides`: what the managed layer overrides in the layers below it.
+    pub fn overrides(&mut self) -> Result<Overridden, Error> {
+        match &mut self.configuration {
+            Some(configuration) => configuration.overrides(),
+            None => Err(no_managed_layer()),
+        }
+    }
+
     /// `node.overview`: the surfaces and outputs of the node.
     pub fn overview(&self) -> Described {
         let surfaces = self
@@ -98,6 +119,7 @@ impl Node {
             surfaces,
             outputs: self.playing.keys().cloned().collect(),
             default_output: self.default_output.clone(),
+            keeps_changes: self.configuration.is_some(),
         }
     }
 
@@ -218,6 +240,16 @@ impl Node {
         if let Some(Some(now)) = self.playing.get_mut(output) {
             now.stream = Some(stream);
         }
+    }
+}
+
+/// A node that was started without a place for the managed layer keeps no change.
+fn no_managed_layer() -> Error {
+    Error {
+        kind: ErrorKind::Unavailable,
+        message: "this node has no place to keep changes of its configuration; it was started without one"
+            .into(),
+        reason: Some("no-managed-layer".into()),
     }
 }
 
