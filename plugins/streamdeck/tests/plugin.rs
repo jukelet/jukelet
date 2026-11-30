@@ -234,12 +234,22 @@ fn what_is_not_a_known_deck_or_does_not_open_is_left_alone() {
     assert_eq!(
         plugin.take_log(),
         [
+            "the Elgato device with the product number 0x0063 is not a Stream Deck this plugin knows; the \
+             15-key and the 32-key models are",
             "a Stream Deck XL is not used: it cannot be opened",
             "two devices answer with the serial number 'a00xx00000test'; the second is not used",
             "a Stream Deck XL is not used: its serial number cannot be read",
         ]
     );
     assert_eq!(plugin.take_log(), Vec::<String>::new(), "said once");
+}
+
+#[test]
+fn a_plugin_without_a_deck_says_so() {
+    let bus = Script(vec![(0x05ac, XL, fake("KEYBOARD", 0))]);
+    let mut plugin = StreamDeck::new(bus, Box::new(Recorder::new()));
+    assert_eq!(plugin.devices().unwrap(), []);
+    assert_eq!(plugin.take_log(), ["no Stream Deck is in use"]);
 }
 
 #[test]
