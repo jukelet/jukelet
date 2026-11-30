@@ -89,7 +89,13 @@ impl<B: Bus> StreamDeck<B> {
                 continue;
             }
             let Some(model) = Model::from_product(found.product) else {
-                // The Mini and the first Stream Deck speak older protocols; other products are not decks.
+                // The Mini and the first Stream Deck speak older protocols; Elgato also makes devices that
+                // are not decks. Said, because a deck that stays on its logo needs a reason.
+                plugin.log.push(format!(
+                    "the Elgato device with the product number {:#06x} is not a Stream Deck this plugin knows; \
+                     the 15-key and the 32-key models are",
+                    found.product
+                ));
                 continue;
             };
             match open(&mut bus, &found, model) {
@@ -104,6 +110,9 @@ impl<B: Bus> StreamDeck<B> {
                     .log
                     .push(format!("a {} is not used: {problem}", model.name())),
             }
+        }
+        if plugin.decks.is_empty() {
+            plugin.log.push("no Stream Deck is in use".into());
         }
         plugin
     }
