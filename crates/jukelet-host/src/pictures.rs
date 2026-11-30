@@ -467,7 +467,25 @@ fn read_file(folder: &Path, path: &str, seen: Seen, full: bool) -> Outcome {
 }
 
 /// Opens the file at `path` below `folder`, if it is a plain file there, and says what the file system says of it.
+///
+/// The path is resolved and checked to stay inside the folder; then what was checked is opened without following a
+/// link at its end and without waiting (a named pipe would wait for a writer, and the thread with it), and the open
+/// file itself is asked whether it is a plain file and how large it is, so that what is read is what was decided
+/// on. On Unix the open file is also compared with what the checked path names after opening, which finds a folder
+/// swapped for a link while the file was opened and not swapped back. What remains (found by the review of B4): a
+/// folder on the way that is swapped for a link to elsewhere and back between the check and the opening is not
+/// found; closing that needs the file opened folder by folder from the folder of the configuration (`openat`),
+/// which the standard library does not offer and the workspace's ban of `unsafe` keeps from being called directly.
+/// It needs the right to write in the folder of the configuration, which can change the configuration anyway.
 fn open(folder: &Path, path: &str) -> Result<(std::fs::File, std::fs::Metadata), String> {
+    // Validation refuses such paths; a caller of [`read`] may not have validated.
+    let leaves = Path::new(path).is_absolute()
+        || path.starts_with('/')
+        || path.contains('\\')
+        || path.split('/').any(|part| part == "..");
+    if leaves {
+        return Err("the path leads out of the folder of the configuration".into());
+    }
     let folder = folder
         .canonicalize()
         .map_err(|error| format!("the folder of the configuration cannot be read: {error}"))?;
@@ -478,29 +496,48 @@ fn open(folder: &Path, path: &str) -> Result<(std::fs::File, std::fs::Metadata),
         }
         Err(error) => return Err(format!("the file cannot be read: {error}")),
     };
-    // The path itself cannot leave the folder (validation refuses `..`); a link can.
     if !file.starts_with(&folder) {
         return Err(format!(
             "the file is outside the folder of the configuration ({}), through a link",
             folder.display()
         ));
     }
-    // Only a plain file is opened: opening a named pipe would wait for a writer, and the thread with it.
-    let plain = std::fs::metadata(&file)
-        .map_err(|error| format!("the file cannot be read: {error}"))?
-        .is_file();
-    if !plain {
-        return Err("it is not a file".into());
-    }
-    let opened =
-        std::fs::File::open(&file).map_err(|error| format!("the file cannot be read: {error}"))?;
+    let opened = open_plain(&file).map_err(|error| format!("the file cannot be read: {error}"))?;
     let metadata = opened
         .metadata()
         .map_err(|error| format!("the file cannot be read: {error}"))?;
     if !metadata.is_file() {
         return Err("it is not a file".into());
     }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let named = std::fs::symlink_metadata(&file)
+            .map_err(|error| format!("the file cannot be read: {error}"))?;
+        if (named.dev(), named.ino()) != (metadata.dev(), metadata.ino()) {
+            return Err("the file changed while it was opened".into());
+        }
+    }
     Ok((opened, metadata))
+}
+
+/// Opens a file for reading without following a link at the end of its path and without waiting for a writer.
+#[cfg(unix)]
+fn open_plain(file: &Path) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::File::options()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(file)
+}
+
+/// Opens a file for reading. Without the flags of Unix a named pipe is refused before it is opened.
+#[cfg(not(unix))]
+fn open_plain(file: &Path) -> std::io::Result<std::fs::File> {
+    if !std::fs::symlink_metadata(file)?.is_file() {
+        return Err(std::io::Error::other("it is not a file"));
+    }
+    std::fs::File::open(file)
 }
 
 /// The bytes of an opened file, if it is not too large.
@@ -535,6 +572,33 @@ mod tests {
     /// A picture is not asked for again while it is being read: looks that come faster than a slow file system
     /// answers leave one job per picture, not one per look (found by the review of B4: a thousand looks left a
     /// thousand jobs).
+    /// A link at the end of a path is not followed when the file is opened, so that a file swapped for a link after
+    /// the path was checked is not read (found by the review of B4).
+    #[cfg(unix)]
+    #[test]
+    fn a_link_is_not_followed_when_a_file_is_opened() {
+        let folder = std::env::temp_dir().join(format!("jukelet-open-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("a.png"), b"x").unwrap();
+        std::os::unix::fs::symlink(folder.join("a.png"), folder.join("link.png")).unwrap();
+        assert!(open_plain(&folder.join("a.png")).is_ok());
+        assert!(open_plain(&folder.join("link.png")).is_err());
+    }
+
+    /// A path that leads out of the folder is said to, whoever calls without validating it.
+    #[test]
+    fn a_path_out_of_the_folder_is_named_as_such() {
+        let folder = std::env::temp_dir();
+        for path in ["../a.png", "/etc/a.png", "tiles/../../a.png"] {
+            let reason = read(&folder, &ImageRef::File(path.into())).unwrap_err();
+            assert_eq!(
+                reason, "the path leads out of the folder of the configuration",
+                "{path}"
+            );
+        }
+    }
+
     #[test]
     fn a_picture_being_read_is_not_asked_for_again() {
         let folder = std::env::temp_dir().join(format!("jukelet-pictures-{}", std::process::id()));
