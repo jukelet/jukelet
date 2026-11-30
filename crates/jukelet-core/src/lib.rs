@@ -84,8 +84,9 @@ pub enum Input {
     /// The configuration changed, and this is what the node is set up with from now on (ADR 0005). It takes
     /// the place of the old setup as a whole, in this one step. Surfaces and outputs stay attached, and what
     /// plays goes on playing, also an item that no screen shows any more. A surface stays on its page if the
-    /// screen still has it, loses the mark of a refused press, and is sent tiles only if they changed. If the
-    /// brightness changed, every surface is awake again and is told the new one.
+    /// screen still has it and is otherwise turned to the last page there is; it loses the mark of a refused
+    /// press, and is sent tiles only if they, their page or the number of pages changed. If the brightness
+    /// changed, every surface is awake again and is told the new one.
     SetupChanged { setup: Box<Setup> },
     /// This much time went by since the last such input, or since the core was created. The core has no
     /// clock of its own; whatever it does after a while, it does when it is told that the while is over.
@@ -267,10 +268,11 @@ impl Core {
             Input::TimePassed { millis } => self.lights.pass(millis),
             Input::SetupChanged { setup } => {
                 let setup = *setup;
-                self.navigation.set_home(setup.home);
+                let mut outputs = self.navigation.set_home(setup.home);
                 self.playback
                     .set(setup.items, setup.default_output, setup.transformers);
-                self.lights.set(setup.light)
+                outputs.extend(self.lights.set(setup.light));
+                outputs
             }
             Input::OutputAttached { output, accepts } => self.playback.attach(output, accepts),
             Input::OutputDetached { output } => self.playback.detach(&output),

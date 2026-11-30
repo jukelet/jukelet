@@ -194,8 +194,15 @@ fn a_surface_stays_on_its_page_while_the_screen_has_it() {
     core.step(attach(DECK));
     next_page(&mut core, DECK);
 
-    // The screen shrinks to one page: the surface shows that page.
+    // The screen shrinks to one page: the surface shows that page, and the node says that it turned.
     let outputs = core.step(changed(setup(&[1, 2, 3], &[], "living-room", None)));
+    assert_eq!(
+        events(&outputs),
+        [Event::PageTurned {
+            surface: DECK,
+            page: 0
+        }]
+    );
     assert_eq!(
         shown(&outputs),
         [(
@@ -207,6 +214,40 @@ fn a_surface_stays_on_its_page_while_the_screen_has_it() {
     // It grows again: the surface stays where it is.
     let outputs = core.step(changed(setup(&nine(), &[], "living-room", None)));
     assert_eq!(shown(&outputs)[0].1, 0);
+    assert_eq!(events(&outputs), []);
+}
+
+/// A client shows "page 1 of 2" from what the surface was sent, so a screen that gains or loses a page is
+/// sent again, also to a surface whose own page looks the same.
+#[test]
+fn a_surface_learns_that_its_screen_has_more_or_fewer_pages() {
+    let pages = |outputs: &[Output]| {
+        outputs.iter().find_map(|output| match output {
+            Output::Effect(Effect::ShowTiles { page, pages, .. }) => Some((*page, *pages)),
+            _ => None,
+        })
+    };
+    let stories = |count: usize| (1..=count).collect::<Vec<_>>();
+    let mut core = Core::new(setup(&stories(8), &[], "living-room", None));
+    let first = core.step(attach(DECK));
+    let (_, count) = pages(&first).unwrap();
+    assert!(count > 1);
+
+    // More stories until the screen has another page; the first page shows the same stories all along.
+    let mut more = 8;
+    let grown = loop {
+        more += 1;
+        let outputs = core.step(changed(setup(&stories(more), &[], "living-room", None)));
+        if let Some(told) = pages(&outputs) {
+            break told;
+        }
+        assert!(more < 30, "the screen never gained a page");
+    };
+    assert_eq!(grown, (0, count + 1));
+    assert_eq!(
+        pages(&core.step(changed(setup(&stories(8), &[], "living-room", None)))),
+        Some((0, count))
+    );
 }
 
 #[test]
