@@ -79,6 +79,12 @@ Notes:
   being handed to the surface, with the label drawn before (warm) and never (cold). Reading the documents from
   disk, merging and validating them is not in the measurement. On an Apple M3 Pro on 2026-11-30 the 95th
   percentiles were 0.02 to 0.05 ms warm and 0.10 to 0.17 ms cold; nothing was measured on a Raspberry Pi.
+- Since milestone 0.1 (row B1) it also measures the **screen transition**: a press on a placement that opens
+  another screen of a full grid, or on "back", to the last tile of that screen being handed to the surface,
+  between two screens drawn before (warm) and on the first opening of a screen (cold). On an Apple M3 Pro on
+  2026-11-30 the 95th percentiles were 0.009 to 0.028 ms warm and 0.51 to 3.5 ms cold; nothing was measured on a
+  Raspberry Pi. Cold here means tiles never drawn; there is no artwork to load yet, so "labels first" of the cold
+  budget is not separate from the whole screen.
 - It takes its own timestamps where the image and the play request are handed to the simulated devices. Spans
   per effect (NF-OBS-1) do not exist yet.
 - It runs on every pull request on a hosted x86_64 runner and fails if a 95th percentile exceeds the Full budget.

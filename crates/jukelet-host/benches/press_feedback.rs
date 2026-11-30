@@ -11,6 +11,10 @@
 //! The pressed key is the last one of a full screen, the worst place: the node still sends a whole page when
 //! one tile changes, in key order.
 //!
+//! It measures the **screen transition**: from the key event of a placement that opens another screen, or of
+//! "back", to the last tile of the new screen being handed to the surface driver, on two screens that each fill
+//! the grid. Warm is a screen the node has drawn before, cold one it has not.
+//!
 //! It also measures **configuration apply** for one placement: from the node being handed a configuration in
 //! which the last placement of the screen has another label to the screen's tiles being handed to the surface
 //! driver, which is all of [`Node::apply`]. Reading and validating the documents is not in it. Warm is a label
@@ -41,6 +45,7 @@ use std::time::{Duration, Instant};
 
 /// Budgets of the Full variant, 95th percentile.
 const PRESS_FEEDBACK: Duration = Duration::from_millis(100);
+const SCREEN_TRANSITION: Duration = Duration::from_millis(300);
 const COMMAND_ACCEPT: Duration = Duration::from_millis(50);
 const CONFIGURATION_APPLY: Duration = Duration::from_millis(500);
 
@@ -222,6 +227,29 @@ screens:
     document
 }
 
+/// A household of two screens that each fill the grid: on `stories` the last key opens `more`, and on `more`
+/// it goes back. The placements of `more` have labels of their own, so that none of its tiles is one of
+/// `stories`.
+fn two_screens(keys: usize) -> String {
+    let mut document = household(keys - 1, None);
+    let _ = writeln!(
+        document,
+        "      to-more: {{ order: {keys}, screen: more, icon: {{ emoji: \"📂\" }} }}\n  more:\n    name: More\n    \
+         placements:"
+    );
+    for index in 0..keys - 1 {
+        let _ = writeln!(
+            document,
+            "      more-{index}: {{ order: {index}, item: {{ source: library, path: track-{index} }}, label: \"More {index}\" }}"
+        );
+    }
+    let _ = writeln!(
+        document,
+        "      back: {{ order: {keys}, action: nav.back }}"
+    );
+    document
+}
+
 /// A started node on a grid, with the hands the benchmark needs.
 struct Running {
     node: Node,
@@ -234,8 +262,12 @@ struct Running {
 
 fn start(grid: (u8, u8, u16)) -> Running {
     let keys = usize::from(grid.0) * usize::from(grid.1);
-    let config =
-        parse(&household(keys, None), "the benchmark's household").expect("the household is valid");
+    start_with(grid, &household(keys, None))
+}
+
+fn start_with(grid: (u8, u8, u16), document: &str) -> Running {
+    let keys = usize::from(grid.0) * usize::from(grid.1);
+    let config = parse(document, "the benchmark's household").expect("the household is valid");
     let plugins = Bench {
         keys,
         grid,
@@ -294,6 +326,31 @@ impl Running {
         (feedback - pressed, accepted - pressed)
     }
 
+    /// Presses a key that leads to another screen and returns how long it took until the last key, which is
+    /// handed its image after all the others, was handed the image of the new screen.
+    fn navigate(&mut self, row: u8, column: u8) -> Duration {
+        let last = self.surface.borrow().received("deck");
+        self.clock.watched.set((row, column));
+        self.clock.feedback.set(None);
+        let pressed = Instant::now();
+        self.surface
+            .borrow_mut()
+            .press("deck", row, column)
+            .expect("the key exists");
+        self.node.pump();
+        let shown = self
+            .clock
+            .feedback
+            .get()
+            .expect("the last key was handed an image");
+        assert_eq!(
+            self.surface.borrow().received("deck") - last,
+            self.keys,
+            "the whole new screen was handed to the surface"
+        );
+        shown - pressed
+    }
+
     /// Applies the household with its last placement called `label`, and returns how long the node took from
     /// being handed the configuration to having handed the screen to the surface.
     fn rename(&mut self, label: &str) -> Duration {
@@ -343,7 +400,24 @@ fn milliseconds(duration: Duration) -> String {
 fn main() -> ExitCode {
     let mut samples = Vec::new();
     let mut applies = Vec::new();
+    let mut transitions = Vec::new();
     for grid in GRIDS {
+        // Screen transition. Warm: back and forth between two screens drawn before. Cold: the first opening of
+        // a screen on a node that has drawn only the first one.
+        let keys = usize::from(grid.0) * usize::from(grid.1);
+        let last = (grid.0 - 1, grid.1 - 1);
+        let mut running = start_with(grid, &two_screens(keys));
+        running.navigate(last.0, last.1);
+        running.navigate(last.0, last.1);
+        let warm = (0..WARM_SAMPLES)
+            .map(|_| running.navigate(last.0, last.1))
+            .collect::<Vec<_>>();
+        let cold = (0..COLD_SAMPLES)
+            .map(|_| start_with(grid, &two_screens(keys)).navigate(last.0, last.1))
+            .collect::<Vec<_>>();
+        transitions.push((grid, "warm", warm));
+        transitions.push((grid, "cold", cold));
+
         // Configuration apply. Warm: two labels in turn, both drawn before. Cold: a label never drawn.
         let mut running = start(grid);
         running.rename("One name");
@@ -356,8 +430,6 @@ fn main() -> ExitCode {
             .collect::<Vec<_>>();
         applies.push((grid, "warm", warm));
         applies.push((grid, "cold", cold));
-
-        let last = (grid.0 - 1, grid.1 - 1);
 
         // Warm: the same two keys in turn, so every tile state has been drawn before.
         let mut running = start(grid);
@@ -425,6 +497,28 @@ fn main() -> ExitCode {
             milliseconds(accept_95),
         );
     }
+    println!("\n### Screen transition\n");
+    println!(
+        "A press that opens another screen of a full grid, or goes back, to the last tile of that screen being \
+         handed to the surface; times in milliseconds.\n"
+    );
+    println!(
+        "| Keys | Tile | Cache | Samples | Transition p50 | Transition p95 | Transition max |"
+    );
+    println!("|---|---|---|---|---|---|---|");
+    for (grid, cache, times) in &mut transitions {
+        let (rows, columns, size) = *grid;
+        let transition_95 = percentile(times, 95);
+        within &= transition_95 <= SCREEN_TRANSITION;
+        println!(
+            "| {} | {size} px | {cache} | {} | {} | {} | {} |",
+            u32::from(rows) * u32::from(columns),
+            times.len(),
+            milliseconds(percentile(times, 50)),
+            milliseconds(transition_95),
+            milliseconds(*times.last().expect("there are samples")),
+        );
+    }
     println!("\n### Configuration apply (one placement)\n");
     println!(
         "A configuration with one changed label, from the node being handed it to the screen being handed to \
@@ -447,9 +541,10 @@ fn main() -> ExitCode {
     }
     println!(
         "\nBudgets of the Full variant on a Raspberry Pi 4, 95th percentile: press feedback {} ms, command accept \
-         {} ms, configuration apply {} ms.",
+         {} ms, screen transition {} ms, configuration apply {} ms.",
         PRESS_FEEDBACK.as_millis(),
         COMMAND_ACCEPT.as_millis(),
+        SCREEN_TRANSITION.as_millis(),
         CONFIGURATION_APPLY.as_millis()
     );
     if within {
