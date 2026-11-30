@@ -15,6 +15,12 @@
 //! "back", to the last tile of the new screen being handed to the surface driver, on two screens that each fill
 //! the grid. Warm is a screen the node has drawn before, cold one it has not.
 //!
+//! It measures the screen transition once more to a screen whose tiles show **pictures** from files (F-TILE-1):
+//! cold is a screen never drawn whose pictures the image service has read, which is the most work a transition
+//! does on the node's thread with pictures; until a picture is read its tile shows what stands in for it, which
+//! costs what an emoji does. Apart from the budgets it reports how long the service takes from a node's start until
+//! the pictures of every screen are read and drawn, on its own thread.
+//!
 //! It also measures **configuration apply** for one placement: from the node being handed a configuration in
 //! which the last placement of the screen has another label to the screen's tiles being handed to the surface
 //! driver, which is all of [`Node::apply`]. Reading and validating the documents is not in it. Warm is a label
@@ -39,6 +45,7 @@ use jukelet_plugin_api::types::{Error, HttpStream, PlayableForm};
 use jukelet_plugin_simulators::{Node as Entry, SimulatedOutput, SimulatedSource, VirtualSurface};
 use std::cell::{Cell, RefCell};
 use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -250,6 +257,51 @@ fn two_screens(keys: usize) -> String {
     document
 }
 
+/// A household of two screens as [`two_screens`], whose second screen shows a picture file on every placement, and
+/// the folder with the pictures: photographs of 640 × 480 pixels as a household might put there, one a key.
+fn with_pictures(keys: usize) -> (String, PathBuf) {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("press-feedback-pictures");
+    std::fs::create_dir_all(folder.join("tiles")).expect("the folder can be made");
+    for index in 0..keys {
+        let file = folder.join(format!("tiles/{index}.png"));
+        if !file.exists() {
+            std::fs::write(&file, photograph(index)).expect("the picture can be written");
+        }
+    }
+    let mut document = two_screens(keys);
+    for index in 0..keys - 1 {
+        document = document.replacen(
+            &format!("label: \"More {index}\" }}"),
+            &format!("label: \"More {index}\", icon: {{ file: tiles/{index}.png }} }}"),
+            1,
+        );
+    }
+    (document, folder)
+}
+
+/// A PNG of 640 × 480 pixels with colours that differ from picture to picture.
+fn photograph(seed: usize) -> Vec<u8> {
+    let (width, height) = (640u32, 480u32);
+    let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+    for y in 0..height {
+        for x in 0..width {
+            let value = (x * 7 + y * 13 + seed as u32 * 31) as u8;
+            rgba.extend_from_slice(&[value, (x / 3) as u8, (y / 2) as u8, 255]);
+        }
+    }
+    let mut file = Vec::new();
+    let mut encoder = png::Encoder::new(&mut file, width, height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().expect("PNG");
+    writer.write_image_data(&rgba).expect("PNG");
+    writer.finish().expect("PNG");
+    file
+}
+
+/// How long a node may wait for its pictures.
+const PATIENCE: Duration = Duration::from_secs(60);
+
 /// A started node on a grid, with the hands the benchmark needs.
 struct Running {
     node: Node,
@@ -266,6 +318,10 @@ fn start(grid: (u8, u8, u16)) -> Running {
 }
 
 fn start_with(grid: (u8, u8, u16), document: &str) -> Running {
+    start_in(grid, document, None)
+}
+
+fn start_in(grid: (u8, u8, u16), document: &str, folder: Option<&Path>) -> Running {
     let keys = usize::from(grid.0) * usize::from(grid.1);
     let config = parse(document, "the benchmark's household").expect("the household is valid");
     let plugins = Bench {
@@ -275,7 +331,11 @@ fn start_with(grid: (u8, u8, u16), document: &str) -> Running {
         surface: RefCell::default(),
         output: RefCell::default(),
     };
-    let mut node = Node::start(&config, &plugins, None).expect("the node starts");
+    let mut node = match folder {
+        Some(folder) => Node::start_in(folder, &config, &plugins, None),
+        None => Node::start(&config, &plugins, None),
+    }
+    .expect("the node starts");
     assert_eq!(
         node.take_log(),
         Vec::<String>::new(),
@@ -401,6 +461,8 @@ fn main() -> ExitCode {
     let mut samples = Vec::new();
     let mut applies = Vec::new();
     let mut transitions = Vec::new();
+    let mut pictured = Vec::new();
+    let mut read = Vec::new();
     for grid in GRIDS {
         // Screen transition. Warm: back and forth between two screens drawn before. Cold: the first opening of
         // a screen on a node that has drawn only the first one.
@@ -417,6 +479,43 @@ fn main() -> ExitCode {
             .collect::<Vec<_>>();
         transitions.push((grid, "warm", warm));
         transitions.push((grid, "cold", cold));
+
+        // The same with pictures on the second screen. Cold: the pictures were read, the tiles never drawn.
+        let (document, folder) = with_pictures(keys);
+        let started = |document: &str| {
+            let mut running = start_in(grid, document, Some(&folder));
+            assert!(
+                running.node.wait_for_pictures(PATIENCE),
+                "the pictures are read"
+            );
+            assert_eq!(
+                running.node.take_log(),
+                Vec::<String>::new(),
+                "every picture can be shown"
+            );
+            running
+        };
+        let mut running = started(&document);
+        running.navigate(last.0, last.1);
+        running.navigate(last.0, last.1);
+        let warm = (0..WARM_SAMPLES)
+            .map(|_| running.navigate(last.0, last.1))
+            .collect::<Vec<_>>();
+        let cold = (0..COLD_SAMPLES)
+            .map(|_| started(&document).navigate(last.0, last.1))
+            .collect::<Vec<_>>();
+        pictured.push((grid, "warm", warm));
+        pictured.push((grid, "cold", cold));
+        // Reading: from the start of a node to the pictures of every screen read, on the service's thread.
+        let times = (0..COLD_SAMPLES / 4)
+            .map(|_| {
+                let begun = Instant::now();
+                let mut running = start_in(grid, &document, Some(&folder));
+                assert!(running.node.wait_for_pictures(PATIENCE));
+                begun.elapsed()
+            })
+            .collect::<Vec<_>>();
+        read.push((grid, times));
 
         // Configuration apply. Warm: two labels in turn, both drawn before. Cold: a label never drawn.
         let mut running = start(grid);
@@ -516,6 +615,43 @@ fn main() -> ExitCode {
             times.len(),
             milliseconds(percentile(times, 50)),
             milliseconds(transition_95),
+            milliseconds(*times.last().expect("there are samples")),
+        );
+    }
+    println!("\n### Screen transition to pictures\n");
+    println!(
+        "As above, to a screen whose tiles show pictures from PNG files of 640 × 480 pixels; cold is a screen never \
+         drawn whose pictures were read. Reading: from a node's start until the pictures of every screen are read \
+         on the image service's thread, which no budget covers; times in milliseconds.\n"
+    );
+    println!(
+        "| Keys | Tile | Cache | Samples | Transition p50 | Transition p95 | Transition max |"
+    );
+    println!("|---|---|---|---|---|---|---|");
+    for (grid, cache, times) in &mut pictured {
+        let (rows, columns, size) = *grid;
+        let transition_95 = percentile(times, 95);
+        within &= transition_95 <= SCREEN_TRANSITION;
+        println!(
+            "| {} | {size} px | {cache} | {} | {} | {} | {} |",
+            u32::from(rows) * u32::from(columns),
+            times.len(),
+            milliseconds(percentile(times, 50)),
+            milliseconds(transition_95),
+            milliseconds(*times.last().expect("there are samples")),
+        );
+    }
+    println!();
+    println!("| Keys | Pictures | Samples | Reading p50 | Reading max |");
+    println!("|---|---|---|---|---|");
+    for (grid, times) in &mut read {
+        let (rows, columns, _) = *grid;
+        let keys = u32::from(rows) * u32::from(columns);
+        println!(
+            "| {keys} | {} | {} | {} | {} |",
+            keys - 1,
+            times.len(),
+            milliseconds(percentile(times, 50)),
             milliseconds(*times.last().expect("there are samples")),
         );
     }

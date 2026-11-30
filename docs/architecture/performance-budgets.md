@@ -85,6 +85,17 @@ Notes:
   2026-11-30 the 95th percentiles were 0.009 to 0.028 ms warm and 0.51 to 3.5 ms cold; nothing was measured on a
   Raspberry Pi. Cold here means tiles never drawn; there is no artwork to load yet, so "labels first" of the cold
   budget is not separate from the whole screen.
+- Since milestone 0.1 (row B4) it also measures the screen transition to a screen whose tiles show pictures from PNG
+  files of 640 × 480 pixels, warm and cold, where cold is a screen never drawn whose pictures the image service has
+  read: the most a transition does on the node's thread with pictures. A picture is read and decoded on a thread of
+  its own and its tile shows what stands in for it until then, so "labels and placeholders first" of the cold budget
+  is that path, and costs what an emoji does. Beside the budgets it reports how long the service takes from a
+  node's start until the pictures of every screen are read and drawn. On an Apple M3 Pro on 2026-11-30, three runs,
+  95th percentiles: the transition to pictures 0.006 to 0.044 ms warm and 0.67 to 1.0, 1.6 to 2.4 and 5.1 to 5.8 ms
+  cold on 6, 15 and 32 keys (one run 14.7 ms on 32), against 0.42 to 0.68, 1.1 to 1.6 and 3.9 to 5.0 ms for the
+  screen with emoji in the same runs; reading 5, 14 and 31 pictures took 15 to 16, 42 to 44 and 92 to 103 ms at the
+  median, about 3 ms a picture. Nothing was measured on a Raspberry Pi, where decoding is expected to be several
+  times slower; no budget covers the time until pictures arrive.
 - It takes its own timestamps where the image and the play request are handed to the simulated devices. Spans
   per effect (NF-OBS-1) do not exist yet.
 - It runs on every pull request on a hosted x86_64 runner and fails if a 95th percentile exceeds the Full budget.

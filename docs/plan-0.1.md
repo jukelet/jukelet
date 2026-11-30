@@ -736,3 +736,17 @@ in more detail.
   the badge with the rest; a dark key (nothing there, or "back" that leads nowhere) has no item and no badge.
 - The reference images (`crates/jukelet-render/tests/reference`) gained 8 cases of pictures and 6 of badges at each
   of the three sizes, which were looked at; the earlier images did not change.
+- Measured with `press_feedback` on an Apple M3 Pro (release build, 2026-11-30, three runs each, 95th percentile),
+  before B4 (`origin/main`) and after it, on 32 keys: press feedback 0.030 to 0.031 and 0.033 to 0.036 ms warm, 0.41
+  to 0.48 and 0.45 to 0.50 ms cold; screen transition 0.034 to 0.082 and 0.035 to 0.048 ms warm, 3.8 to 3.9 and 3.9
+  to 5.0 ms cold; configuration apply 0.084 to 0.115 and 0.074 to 0.087 ms warm, 0.23 to 0.28 and 0.24 to 0.25 ms
+  cold. On 6 and 15 keys the runs overlap. Warm press feedback on 32 keys was a few microseconds slower in every run
+  after B4; the node now keeps each surface's tiles for pictures that arrive later (moved, not copied) and the API's
+  words of a key are joined from a list. The runs after B4 were noisier than those before. The benchmark gained a
+  transition to a screen of pictures from PNG files of 640 × 480 pixels (B4's cold path: pictures read, tiles never
+  drawn): 0.67 to 1.0, 1.6 to 2.4 and 5.1 to 5.8 ms cold on 6, 15 and 32 keys (one run 14.7 ms on 32), against 0.42
+  to 0.68, 1.1 to 1.6 and 3.9 to 5.0 ms for the screen with emoji in the same runs, and at most 0.044 ms warm; and
+  the time from a node's start until the image service has read and drawn every picture: 15 to 16, 42 to 44 and 92
+  to 103 ms at the median for 5, 14 and 31 pictures, about 3 ms a picture on the service's thread. The budgets are
+  100, 300 and 500 ms on a Raspberry Pi 4, where nothing was measured; decoding there is expected to take several
+  times as long, which delays the pictures and not the press.
