@@ -8,8 +8,8 @@
 //! - **command accept**: from the same key event to the play request being handed to the output.
 //!
 //! Each is measured *warm*, when the tile has been drawn before, and *cold*, on a node that has never drawn it.
-//! The pressed key is the last one of a full screen, the worst place: the node still sends a whole page when
-//! one tile changes, in key order.
+//! The pressed key is the last one of a full screen. The node sends a surface only the keys whose image changed,
+//! in key order, but it composes and compares every tile of the page first.
 //!
 //! It measures the **screen transition**: from the key event of a placement that opens another screen, or of
 //! "back", to the last tile of the new screen being handed to the surface driver, on two screens that each fill
@@ -20,6 +20,12 @@
 //! does on the node's thread with pictures; until a picture is read its tile shows what stands in for it, which
 //! costs what an emoji does. Apart from the budgets it reports how long the service takes from a node's start until
 //! the pictures of every screen are read and drawn, on its own thread.
+//!
+//! It measures **the now-playing widget** (F-ACT-6) on a screen whose template holds it on the last key: press
+//! feedback to the widget's image, which a press changes with the pressed key and sends after it, so that the busy
+//! indicator is on both; and **a tick**, `Node::advance` by a tenth of a second while a start is under way, which is
+//! when the core is handed time and composes every tile again, and which sends nothing because nothing changed. A
+//! tick costs that much every tenth of a second only while something starts, or while a surface may dim.
 //!
 //! It also measures **configuration apply** for one placement: from the node being handed a configuration in
 //! which the last placement of the screen has another label to the screen's tiles being handed to the surface
@@ -58,6 +64,9 @@ const CONFIGURATION_APPLY: Duration = Duration::from_millis(500);
 
 const WARM_SAMPLES: usize = 400;
 const COLD_SAMPLES: usize = 40;
+/// Ticks of a tenth of a second while a start is under way: fewer than make it time out.
+const TICKS: usize = 140;
+const _: () = assert!((TICKS as u128) * 100 < jukelet_core::STARTING_TIMEOUT.as_millis());
 
 /// The key grids of the devices in the budgets: rows, columns, pixels of a key.
 const GRIDS: [(u8, u8, u16); 3] = [(2, 3, 72), (3, 5, 72), (4, 8, 96)];
@@ -232,6 +241,18 @@ screens:
         );
     }
     document
+}
+
+/// A household as [`household`] with one placement fewer, and a template whose slot at the bottom right holds the
+/// now-playing widget, so that the screen fills the grid.
+fn with_widget(keys: usize) -> String {
+    household(keys - 1, None)
+        + "household: { layout-template: player }
+templates:
+  player:
+    slots:
+      now: { anchor: bottom-right, widget: now-playing }
+"
 }
 
 /// A household of two screens that each fill the grid: on `stories` the last key opens `more`, and on `more`
@@ -431,6 +452,32 @@ impl Running {
         took
     }
 
+    /// Presses a key and returns how long it took until the watched key, `watch`, was handed an image.
+    fn press_watching(&mut self, row: u8, column: u8, watch: (u8, u8)) -> Duration {
+        self.clock.watched.set(watch);
+        self.clock.feedback.set(None);
+        let pressed = Instant::now();
+        self.surface
+            .borrow_mut()
+            .press("deck", row, column)
+            .expect("the key exists");
+        self.node.pump();
+        let shown = self
+            .clock
+            .feedback
+            .get()
+            .expect("the watched key was handed an image");
+        shown - pressed
+    }
+
+    /// Hands the node a tenth of a second, as the program's loop does, and returns how long that took.
+    fn tick(&mut self) -> Duration {
+        let begun = Instant::now();
+        self.node.advance(Duration::from_millis(100));
+        self.node.pump();
+        begun.elapsed()
+    }
+
     /// Lets the simulated output start what it was asked for; not part of what is measured.
     fn settle(&mut self) {
         while self.output.borrow_mut().tick() {
@@ -463,6 +510,8 @@ fn main() -> ExitCode {
     let mut transitions = Vec::new();
     let mut pictured = Vec::new();
     let mut read = Vec::new();
+    let mut widgets = Vec::new();
+    let mut ticks = Vec::new();
     for grid in GRIDS {
         // Screen transition. Warm: back and forth between two screens drawn before. Cold: the first opening of
         // a screen on a node that has drawn only the first one.
@@ -516,6 +565,34 @@ fn main() -> ExitCode {
             })
             .collect::<Vec<_>>();
         read.push((grid, times));
+
+        // The widget. Feedback: the first two keys in turn, each started and played, until the widget's image of
+        // each start has been drawn; then the time from a press to the widget's image. Tick: a press that is left
+        // starting, and a tenth of a second at a time, for less than the timeout.
+        let mut running = start_with(grid, &with_widget(keys));
+        let widget = last;
+        for key in [(0, 0), (0, 1), (0, 0), (0, 1)] {
+            running.press_watching(key.0, key.1, widget);
+            running.settle();
+        }
+        let feedback = (0..WARM_SAMPLES)
+            .map(|index| {
+                let key = if index % 2 == 0 { (0, 0) } else { (0, 1) };
+                let took = running.press_watching(key.0, key.1, widget);
+                running.settle();
+                took
+            })
+            .collect::<Vec<_>>();
+        widgets.push((grid, feedback));
+        running.press_watching(0, 0, widget);
+        let sent = running.surface.borrow().received("deck");
+        let tick = (0..TICKS).map(|_| running.tick()).collect::<Vec<_>>();
+        assert_eq!(
+            running.surface.borrow().received("deck"),
+            sent,
+            "a tick in which nothing changes sends nothing"
+        );
+        ticks.push((grid, tick));
 
         // Configuration apply. Warm: two labels in turn, both drawn before. Cold: a label never drawn.
         let mut running = start(grid);
@@ -653,6 +730,33 @@ fn main() -> ExitCode {
             times.len(),
             milliseconds(percentile(times, 50)),
             milliseconds(*times.last().expect("there are samples")),
+        );
+    }
+    println!("\n### The now-playing widget\n");
+    println!(
+        "A screen whose template holds the widget on its last key. Feedback: from a press on a key that plays to \
+         the widget's image, with the busy indicator, being handed to the surface, warm. Tick: `Node::advance` by \
+         0.1 s while a start is under way, which sends nothing; times in milliseconds.\n"
+    );
+    println!(
+        "| Keys | Tile | Samples | Feedback p50 | Feedback p95 | Feedback max | Tick samples | Tick p50 | Tick p95 | Tick max |"
+    );
+    println!("|---|---|---|---|---|---|---|---|---|---|");
+    for ((grid, feedback), (_, tick)) in widgets.iter_mut().zip(&mut ticks) {
+        let (rows, columns, size) = *grid;
+        let feedback_95 = percentile(feedback, 95);
+        within &= feedback_95 <= PRESS_FEEDBACK;
+        println!(
+            "| {} | {size} px | {} | {} | {} | {} | {} | {} | {} | {} |",
+            u32::from(rows) * u32::from(columns),
+            feedback.len(),
+            milliseconds(percentile(feedback, 50)),
+            milliseconds(feedback_95),
+            milliseconds(*feedback.last().expect("there are samples")),
+            tick.len(),
+            milliseconds(percentile(tick, 50)),
+            milliseconds(percentile(tick, 95)),
+            milliseconds(*tick.last().expect("there are samples")),
         );
     }
     println!("\n### Configuration apply (one placement)\n");
