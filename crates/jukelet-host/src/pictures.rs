@@ -78,6 +78,9 @@ pub fn name(image: &ImageRef) -> String {
     }
 }
 
+/// Why a picture was not read when the thread that reads pictures stopped.
+const STOPPED: &str = "the thread that reads pictures stopped";
+
 /// Every how many looks the pictures in use are read in full, whatever their size and time say: once a minute.
 pub const FULL_LOOK: u32 = 12;
 
@@ -275,6 +278,7 @@ impl Pictures {
     /// lines for the log: a picture that cannot be shown, and one that can now.
     pub(crate) fn take(&mut self) -> (Vec<Changed>, Vec<String>) {
         let mut answers = std::mem::take(&mut self.answered);
+        let mut gone = false;
         if let Some(worker) = &self.worker {
             loop {
                 match worker.done.try_recv() {
@@ -284,22 +288,15 @@ impl Pictures {
                     }
                     Err(mpsc::TryRecvError::Empty) => break,
                     Err(mpsc::TryRecvError::Disconnected) => {
-                        // The thread is gone, which only a fault outside the decoders can cause: what it had
-                        // not answered is answered here, and the next job starts a new thread.
-                        self.worker = None;
-                        let reason = "the thread that reads pictures stopped".to_owned();
-                        let lost = std::mem::take(&mut self.outstanding)
-                            .into_iter()
-                            .map(|image| {
-                                let seen = Seen::default();
-                                let reason = reason.clone();
-                                (image, Outcome::Failed { reason, seen })
-                            });
-                        answers.extend(lost);
+                        gone = true;
                         break;
                     }
                 }
             }
+        }
+        if gone {
+            self.lost();
+            answers.append(&mut self.answered);
         }
         let mut changed = Vec::new();
         let mut log = Vec::new();
@@ -367,28 +364,57 @@ impl Pictures {
             self.answered.push((image.clone(), failed(reason.into())));
             return;
         };
-        if self.worker.is_none() {
-            match start() {
-                Ok(worker) => self.worker = Some(worker),
-                Err(error) => {
-                    let reason = format!("no thread to read pictures could be started: {error}");
-                    self.answered.push((image.clone(), failed(reason)));
-                    return;
-                }
-            }
-        }
-        let Some(worker) = &self.worker else { return };
-        let job = Job {
+        let mut job = Job {
             image: image.clone(),
             folder,
             seen,
             full,
         };
-        if worker.jobs.send(job).is_ok() {
-            self.outstanding.insert(image.clone());
-            #[cfg(test)]
-            {
-                self.jobs += 1;
+        // A thread that stopped is found when a job cannot be handed to it; a new one is started and handed the
+        // job, once.
+        for _ in 0..2 {
+            if self.worker.is_none() {
+                match start() {
+                    Ok(worker) => self.worker = Some(worker),
+                    Err(error) => {
+                        let reason =
+                            format!("no thread to read pictures could be started: {error}");
+                        self.answered.push((image.clone(), failed(reason)));
+                        return;
+                    }
+                }
+            }
+            let Some(worker) = &self.worker else { return };
+            match worker.jobs.send(job) {
+                Ok(()) => {
+                    self.outstanding.insert(image.clone());
+                    #[cfg(test)]
+                    {
+                        self.jobs += 1;
+                    }
+                    return;
+                }
+                Err(mpsc::SendError(back)) => {
+                    job = back;
+                    self.lost();
+                }
+            }
+        }
+        self.answered.push((image.clone(), failed(STOPPED.into())));
+    }
+
+    /// The thread that reads pictures is gone, which only a fault outside the decoders can cause. A picture it had
+    /// not read yet is answered as failed, and every picture it was asked for is asked for again at the next look,
+    /// by a new thread; a picture that was read keeps what it shows until then (found by the review of B4: a picture
+    /// asked for while the thread was gone stayed unread for good).
+    fn lost(&mut self) {
+        self.worker = None;
+        for image in std::mem::take(&mut self.outstanding) {
+            if matches!(self.known.get(&image), Some(Known::Reading)) {
+                let seen = Seen::default();
+                let reason = STOPPED.into();
+                self.answered
+                    .push((image, Outcome::Failed { reason, seen }));
             }
         }
     }
@@ -648,6 +674,67 @@ mod tests {
                 "{path}"
             );
         }
+    }
+
+    /// A thread that stopped, which only a fault outside the decoders can cause.
+    fn stopped() -> Worker {
+        let (jobs, inbox) = mpsc::channel::<Job>();
+        let (outbox, done) = mpsc::channel::<(ImageRef, Outcome)>();
+        drop((inbox, outbox));
+        Worker { jobs, done }
+    }
+
+    fn png(shade: u8) -> Vec<u8> {
+        let mut file = Vec::new();
+        let mut encoder = png::Encoder::new(&mut file, 8, 8);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().unwrap();
+        writer
+            .write_image_data(&[shade, 1, 2, 255].repeat(64))
+            .unwrap();
+        writer.finish().unwrap();
+        file
+    }
+
+    /// A picture asked for while the thread that reads pictures has stopped, and before anything noticed, is read by
+    /// a new thread; so is one whose job the stopped thread had (found by the review of B4: such a picture stayed
+    /// unread for good).
+    #[test]
+    fn a_picture_asked_for_after_the_thread_stopped_is_read() {
+        let scratch = Scratch::new("stopped");
+        std::fs::write(scratch.0.join("a.png"), png(0)).unwrap();
+        std::fs::write(scratch.0.join("b.png"), png(9)).unwrap();
+        let (a, b) = (
+            ImageRef::File("a.png".into()),
+            ImageRef::File("b.png".into()),
+        );
+        let read = |pictures: &Pictures, image: &ImageRef| {
+            matches!(pictures.known.get(image), Some(Known::Read { .. }))
+        };
+        let mut pictures = Pictures::new(Some(scratch.0.clone()));
+        pictures.use_only(BTreeSet::from([a.clone()]));
+        assert!(pictures.wait(Duration::from_secs(20)));
+        pictures.take();
+        assert!(read(&pictures, &a));
+
+        // The thread stops; a configuration names a new picture before anything noticed.
+        pictures.worker = Some(stopped());
+        pictures.use_only(BTreeSet::from([a.clone(), b.clone()]));
+        assert!(pictures.wait(Duration::from_secs(20)));
+        pictures.take();
+        assert!(read(&pictures, &b) && read(&pictures, &a));
+
+        // The thread stops with a job outstanding: the picture is asked for again at the next look.
+        pictures.worker = Some(stopped());
+        pictures.outstanding.insert(b.clone());
+        pictures.known.insert(b.clone(), Known::Reading);
+        pictures.take();
+        assert!(matches!(pictures.known.get(&b), Some(Known::Failed { .. })));
+        pictures.advance(LOOK);
+        assert!(pictures.wait(Duration::from_secs(20)));
+        pictures.take();
+        assert!(read(&pictures, &b));
     }
 
     /// A picture is not asked for again while it is being read: looks that come faster than a slow file system

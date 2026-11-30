@@ -823,3 +823,9 @@ in more detail.
   size. Reading 31 pictures of 640 × 480 took 76 ms at the median in one run of the benchmark, against 94 ms when
   they were kept at 86 pixels. Keeping each picture at the largest key of the surfaces attached would cost less and
   would have to read pictures again when a larger surface attaches; it waits with the question of D11.
+- A thread of the image service that stopped (found by the second round of the review of B4: a picture asked for
+  after the thread had stopped, and before anything noticed, stayed unread for good): a job that cannot be handed to
+  the thread starts a new one and is handed to it; the pictures the stopped thread had not read are answered as
+  failed and asked for again at the next look, and those it had read keep what they show until then
+  (`a_picture_asked_for_after_the_thread_stopped_is_read`). The tests stop the thread by hand; no decoder fault was
+  provoked.
