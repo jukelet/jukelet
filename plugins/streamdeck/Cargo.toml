@@ -1,0 +1,20 @@
+[package]
+name = "jukelet-plugin-streamdeck"
+description = "Jukelet surface plugin: Elgato Stream Deck devices over the system's HID layer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+jukelet-plugin-api = { workspace = true }
+jukelet-plugin-streamdeck-protocol = { workspace = true }
+hidapi = { workspace = true }
+
+[dev-dependencies]
+jukelet-sdk = { workspace = true }
