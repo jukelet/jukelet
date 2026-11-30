@@ -15,6 +15,7 @@
 extern crate alloc;
 
 pub mod config;
+pub mod light;
 mod navigation;
 mod playback;
 pub mod storage;
@@ -26,6 +27,7 @@ use jukelet_domain::layout::Grid;
 use jukelet_domain::playback::{Accepts, NotPlayable, Plan, Transformer};
 use jukelet_domain::screen::Screen;
 use jukelet_domain::tile::Tile;
+use light::{Light, Lights};
 use navigation::{Navigation, Pressed};
 use playback::Playback;
 
@@ -41,6 +43,8 @@ pub struct Setup {
     pub default_output: ConfigKey,
     /// The transformers this node runs, in its order of preference (ADR 0015).
     pub transformers: Vec<Transformer>,
+    /// How bright the surfaces are and whether they dim (F-CS-6). Nothing leaves them as they are.
+    pub light: Option<Light>,
 }
 
 /// A control surface attached to the node. The host gives each attached surface a handle and uses it in every
@@ -70,6 +74,9 @@ pub enum Input {
         play: PlayId,
         state: Transport,
     },
+    /// This much time went by since the last such input, or since the core was created. The core has no
+    /// clock of its own; whatever it does after a while, it does when it is told that the while is over.
+    TimePassed { millis: u32 },
 }
 
 /// One request to an output to play something. The core numbers its requests, and the output names the request
@@ -104,6 +111,14 @@ pub enum Event {
         surface: SurfaceId,
     },
     SurfaceDetached {
+        surface: SurfaceId,
+    },
+    /// Nobody pressed the surface for as long as the node allows, and it was dimmed.
+    SurfaceDimmed {
+        surface: SurfaceId,
+    },
+    /// A press woke a dimmed surface. The press did nothing else.
+    SurfaceWoke {
         surface: SurfaceId,
     },
     /// The surface now shows this page of its screen, counting from 0.
@@ -170,6 +185,8 @@ pub enum Effect {
     },
     /// Tell the output to stop what it plays. The output reports `Stopped` for the request it was playing.
     Stop { output: ConfigKey },
+    /// Make the surface this bright, in per cent. A surface that has no brightness to set ignores it.
+    SetBrightness { surface: SurfaceId, percent: u8 },
 }
 
 /// The application core of one node.
@@ -177,6 +194,7 @@ pub enum Effect {
 pub struct Core {
     navigation: Navigation,
     playback: Playback,
+    lights: Lights,
 }
 
 impl Core {
@@ -184,6 +202,7 @@ impl Core {
         Self {
             navigation: Navigation::new(setup.home),
             playback: Playback::new(setup.items, setup.default_output, setup.transformers),
+            lights: Lights::new(setup.light),
         }
     }
 
@@ -191,18 +210,30 @@ impl Core {
     /// the other effects. Tiles come before the rest because they are the feedback for a press.
     pub fn step(&mut self, input: Input) -> Vec<Output> {
         let outputs = match input {
-            Input::SurfaceAttached { surface, grid } => self.navigation.attach(surface, grid),
-            Input::SurfaceDetached { surface } => self.navigation.detach(surface),
-            Input::KeyPressed { surface, key } => match self.navigation.press(surface, key) {
-                Pressed::Handled(outputs) => outputs,
-                Pressed::Item(item) => {
-                    let outputs = self.playback.play(surface, item);
-                    if matches!(outputs[..], [Output::Event(Event::PlayRefused { .. })]) {
-                        self.navigation.refuse(surface, key);
+            Input::SurfaceAttached { surface, grid } => {
+                let mut outputs = self.navigation.attach(surface, grid);
+                outputs.extend(self.lights.attach(surface));
+                outputs
+            }
+            Input::SurfaceDetached { surface } => {
+                self.lights.detach(surface);
+                self.navigation.detach(surface)
+            }
+            Input::KeyPressed { surface, key } => match self.lights.press(surface) {
+                // The press woke the surface; whoever pressed could not see what the key was.
+                Some(woke) => woke,
+                None => match self.navigation.press(surface, key) {
+                    Pressed::Handled(outputs) => outputs,
+                    Pressed::Item(item) => {
+                        let outputs = self.playback.play(surface, item);
+                        if matches!(outputs[..], [Output::Event(Event::PlayRefused { .. })]) {
+                            self.navigation.refuse(surface, key);
+                        }
+                        outputs
                     }
-                    outputs
-                }
+                },
             },
+            Input::TimePassed { millis } => self.lights.pass(millis),
             Input::OutputAttached { output, accepts } => self.playback.attach(output, accepts),
             Input::OutputDetached { output } => self.playback.detach(&output),
             Input::StopRequested { output } => self.playback.stop(output),

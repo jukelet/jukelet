@@ -10,6 +10,7 @@
 //! know yet is refused with an error instead of being ignored, so a document never means less than it says.
 //! Layers, merging between them and change sets are milestone 0.1.
 
+use crate::light::{Dim, Light};
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -59,6 +60,22 @@ pub struct StationDocument {
     /// `<output instance>/<device>`.
     pub output: String,
     pub default_profile: ConfigKey,
+    /// How bright the station's surfaces are, in per cent. Without it, and without `dim`, they are left as
+    /// they are.
+    #[serde(default)]
+    pub brightness: Option<u8>,
+    /// Dimming the station's surfaces when nobody presses them (F-CS-6).
+    #[serde(default)]
+    pub dim: Option<DimDocument>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct DimDocument {
+    /// How long without a press: a whole number and `s`, `m` or `h`, as in `90s` or `2m`.
+    pub after_inactivity: String,
+    /// The brightness of a dimmed surface, in per cent.
+    pub to: u8,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -139,6 +156,8 @@ pub struct Station {
     pub profile: ConfigKey,
     /// The home screen of the station's default profile.
     pub home: ConfigKey,
+    /// How bright the station's surfaces are and whether they dim; nothing leaves them as they are.
+    pub light: Option<Light>,
 }
 
 /// An item as a source knows it.
@@ -148,6 +167,20 @@ pub struct ItemAtSource {
     pub id: ItemId,
     pub source: ConfigKey,
     pub external: String,
+}
+
+/// A time span as configuration writes it, in seconds: a whole number and `s`, `m` or `h`. Whether spans and
+/// times of day stay text is an open point of the schema; this reads the form its draft uses.
+fn seconds(written: &str) -> Option<u32> {
+    let unit = written.chars().last()?;
+    let number: u32 = written.strip_suffix(unit)?.parse().ok()?;
+    let factor = match unit {
+        's' => 1,
+        'm' => 60,
+        'h' => 3600,
+        _ => return None,
+    };
+    number.checked_mul(factor)
 }
 
 /// Something wrong with a document.
@@ -268,6 +301,39 @@ pub fn validate(document: &Document) -> Result<Config, Vec<Problem>> {
                     None
                 }
             };
+            let awake = station.brightness.unwrap_or(100);
+            if awake > 100 {
+                problem(
+                    format!("{at}.brightness"),
+                    format!("a brightness is from 0 to 100 per cent; found {awake}"),
+                );
+            }
+            let dim = station.dim.as_ref().and_then(|dim| {
+                let after = seconds(&dim.after_inactivity).filter(|after| *after > 0);
+                if after.is_none() {
+                    let written = &dim.after_inactivity;
+                    problem(
+                        format!("{at}.dim.after-inactivity"),
+                        format!(
+                            "a time is a whole number above 0 and 's', 'm' or 'h', as in '90s' or '2m'; \
+                             found '{written}'"
+                        ),
+                    );
+                }
+                if dim.to > awake.min(100) {
+                    let to = dim.to;
+                    problem(
+                        format!("{at}.dim.to"),
+                        format!(
+                            "a dimmed surface is no brighter than one in use, which is {awake} per cent; \
+                             found {to}"
+                        ),
+                    );
+                }
+                after.map(|after| Dim { after, to: dim.to })
+            });
+            let light = (station.brightness.is_some() || station.dim.is_some())
+                .then_some(Light { awake, dim });
             let profile = document.profiles.get(&station.default_profile);
             if profile.is_none() {
                 let name = &station.default_profile;
@@ -285,6 +351,7 @@ pub fn validate(document: &Document) -> Result<Config, Vec<Problem>> {
                     device: device.to_string(),
                     profile: station.default_profile.clone(),
                     home: profile.home.clone(),
+                    light,
                 })
         }
         (None, _) => {
