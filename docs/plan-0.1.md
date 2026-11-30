@@ -21,6 +21,7 @@ Only the owner decides these. A stage that depends on an open decision stops at 
 | D5 | The node's own audio output: a library in the process, or a separate player program | A pure-Rust library in the process; the crates are proposed, with their licences, in a new ADR | C | open |
 | D6 | Where the self-hosted runner runs and which Raspberry Pi 4 measures the budgets | The owner offered a Linux machine for the runner on 2026-11-30; the Raspberry Pi 4 is not named yet | F | partly open |
 | D7 | What a surface shows when it comes back (S-26: "its current screen") | The core remembers where a surface that left was, by the name its plugin reports, and shows it there again; at most eight such surfaces are remembered (section 6) | B1 | built on the recommendation in B1; waits for the owner's confirmation |
+| D8 | Navigation shared by a station's surfaces (ADR 0011's default, F-CS-3) is not built in B1; every surface navigates on its own | Build the shared mode, with the station's `navigation: shared \| per-surface`, together with stations and profiles once ADR 0013 is decided; the roadmap puts stations and profiles in milestone 0.2. Until then every surface keeps per-surface navigation, which ADR 0011 permits and M0 already had for paging (section 6) | 0.2 | waits for the owner |
 
 ADR 0014 (playback sessions) is still proposed and Sonos touches it (foreign sessions, groups). Stage C builds only
 what does not need it and names the places where it will.
@@ -319,12 +320,12 @@ documentation of `Input`, `Event` and `navigation` says the same as this section
   that opens a screen that is not there and one that names two of the three, with file and line; another action
   is refused as an unknown value. In the model a placement has a `Target` (`jukelet_domain::screen`): an item, a
   screen, or an `Action`. B3 can put the same `Action` into the slots of a template.
-- The core is set up with all screens and the key of the home screen (`Setup::screens`, `Setup::home`), the home
-  of the station's default profile. Every surface has its own navigation (`crates/jukelet-core/src/navigation.rs`):
-  the screen and page it shows and a history of screens with their pages. Opening a screen adds the screen and
-  page that were shown to the history; turning a page adds nothing; "back" returns to the newest entry, at its
-  page or the last page the screen now has; "home" goes to the first page of the home screen and forgets the
-  history. The history holds 32 screens (`jukelet_core::HISTORY`); one more forgets the oldest.
+- The core is set up with all screens and the key of the home screen (`Setup::screens`, `Setup::home`), the home of the
+  station's default profile. Every surface has its own navigation, the per-surface mode of ADR 0011 (D8)
+  (`crates/jukelet-core/src/navigation.rs`): the screen and page it shows and a history of screens with their pages.
+  Opening a screen adds the screen and page that were shown to the history; turning a page adds nothing; "back" returns
+  to the newest entry, at its page or the last page the screen now has; "home" goes to the first page of the home screen
+  and forgets the history. The history holds 32 screens (`jukelet_core::HISTORY`); one more forgets the oldest.
 - A key that would lead nowhere is dark, as a paging key without a page is: "back" without a history, "home" on
   the first page of the home screen without a history. A press on it does nothing. "Back" and "home" show ↩ and
   🏠 unless the placement gives an icon; a placement without a label is named after the screen it opens, as one
@@ -347,16 +348,17 @@ documentation of `Input`, `Event` and `navigation` says the same as this section
   forgotten first. A surface that attaches again without having left, with another grid, keeps its place too. The page
   is kept as a number and is the nearest page the grid has, so a deck that comes back with another grid may show other
   entries of the same screen.
-- Alternatives that were weighed for D7: (1) start every returning surface at home, as before B1, which is
-  simpler and contradicts S-26's "its current screen" as soon as there are several screens; (2) navigation of
-  the station, which ADR 0011 names as the default ("navigation belongs to the station"): a surface that comes
-  back to a station would show the station's screen without the core remembering anything about the device.
-  Sharing navigation between a station's surfaces is F-CS-3 and configurable (`navigation: shared | per-surface`
-  in the schema draft), and stations with profiles are ADR 0013, which is proposed; so B1 keeps every surface's
-  navigation its own, as M0 had it, and the memory by name is what a surface of `per-surface` navigation needs in
-  any case. (3) The host keeping a surface's handle the same across unplugging: the core would need no name,
-  but the host would hold a second list that has to be bounded too. When stations share navigation, a returning
-  surface of a shared station shows the station's screen and D7 only matters for `per-surface`.
+- Alternatives that were weighed for D7: (1) start every returning surface at home, as before B1, which is simpler
+  and contradicts S-26's "its current screen" as soon as there are several screens; (2) the host keeping a surface's
+  handle the same across unplugging: the core would need no name, but the host would hold a second list that has to
+  be bounded too. Navigation shared by a station would make a returning surface of that station show the station's
+  screen without anything remembered about the device, but that is a question of its own, D8.
+- D8: ADR 0011 gives navigation to the station, or to a single surface when the station is configured for
+  independent navigation (F-CS-3, `navigation: shared | per-surface` in the schema draft). B1 builds only the
+  per-surface mode, for every surface: a mode the ADR permits and what M0 already did for paging, but not the ADR's
+  default. Stations with profiles are ADR 0013, which is proposed, and the roadmap puts them in 0.2; the shared mode
+  is recommended to be built with them. With it, D7 matters only for surfaces of `per-surface` stations. This waits
+  for the owner (section 1, D8); the review of B1 asked for it to be stated apart from D7.
 - The name is the place of the surface's plugin instance in the station and the device identifier:
   `streamdeck/0/<serial>`, `virtual-surface/1/deck`. The place is the plugin and how many instances of it come before it
   in the station's `surfaces`. B1 first used the device identifier alone; the review found that every virtual surface
