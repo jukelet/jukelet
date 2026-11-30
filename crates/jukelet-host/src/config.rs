@@ -12,7 +12,7 @@ use serde_path_to_error::Segment;
 use serde_saphyr::granit_parser::{Event, Marker, Parser};
 use std::collections::BTreeMap;
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// One thing wrong with a configuration.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -141,9 +141,10 @@ impl Layers {
         self
     }
 
-    /// Reads the layers from disk. The layer `files` is one file, or every file in a folder whose name ends
-    /// in `.yaml` or `.yml` and does not start with a dot; folders inside it are not looked into. The layer
-    /// `managed` is one file, which need not exist: nothing was changed through the program yet.
+    /// Reads the layers from disk. The layer `files` is one file, or every file in a folder and in the folders
+    /// inside it whose name ends in `.yaml` or `.yml`; names that start with a dot are passed over. The layer
+    /// `managed` is one file, which need not exist: nothing was changed through the program yet. It must not
+    /// lie where the layer `files` finds it, or it is read as a document of both.
     ///
     /// Nothing is checked here beyond that the files can be read; [`Layers::config`] does the rest.
     pub fn read(files: &Path, managed: Option<&Path>) -> Result<Self, Vec<Diagnostic>> {
@@ -159,31 +160,21 @@ impl Layers {
 
         let mut paths = Vec::new();
         if files.is_dir() {
-            match std::fs::read_dir(files).and_then(Iterator::collect::<Result<Vec<_>, _>>) {
-                Ok(entries) => {
-                    paths.extend(entries.iter().map(std::fs::DirEntry::path).filter(|path| {
-                        let hidden = path
-                            .file_name()
-                            .is_some_and(|name| name.to_string_lossy().starts_with('.'));
-                        let yaml = path
-                            .extension()
-                            .is_some_and(|extension| extension == "yaml" || extension == "yml");
-                        yaml && !hidden && path.is_file()
-                    }));
-                    // File names carry no meaning; the order only keeps diagnostics the same from run to run.
-                    paths.sort();
-                    if paths.is_empty() {
-                        problems.push(Diagnostic {
-                            layer: Some(Layer::Files),
-                            file: Some(files.display().to_string()),
-                            position: None,
-                            path: None,
-                            message: "the folder has no configuration document (*.yaml, *.yml)"
-                                .into(),
-                        });
-                    }
+            match documents_below(files, &mut paths) {
+                // File names carry no meaning; the order only keeps diagnostics the same from run to run.
+                Ok(()) => paths.sort(),
+                Err((path, error)) => {
+                    problems.push(unreadable(Layer::Files, &path, "folder", error));
                 }
-                Err(error) => problems.push(unreadable(Layer::Files, files, "folder", error)),
+            }
+            if paths.is_empty() && problems.is_empty() {
+                problems.push(Diagnostic {
+                    layer: Some(Layer::Files),
+                    file: Some(files.display().to_string()),
+                    position: None,
+                    path: None,
+                    message: "the folder has no configuration document (*.yaml, *.yml)".into(),
+                });
             }
         } else {
             paths.push(files.to_path_buf());
@@ -270,6 +261,33 @@ impl Layers {
         }
         Err(diagnostics)
     }
+}
+
+/// Collects the documents in a folder and in the folders inside it: every file whose name ends in `.yaml` or
+/// `.yml`. A name that starts with a dot is passed over, file or folder, and so is a link to a folder, which
+/// could lead back to where the walk came from. On failure, the folder that could not be read.
+fn documents_below(
+    folder: &Path,
+    found: &mut Vec<PathBuf>,
+) -> Result<(), (PathBuf, std::io::Error)> {
+    let failed = |error| (folder.to_path_buf(), error);
+    for entry in std::fs::read_dir(folder).map_err(failed)? {
+        let entry = entry.map_err(failed)?;
+        let path = entry.path();
+        if entry.file_name().to_string_lossy().starts_with('.') {
+            continue;
+        }
+        if entry.file_type().map_err(failed)?.is_dir() {
+            documents_below(&path, found)?;
+        } else if path.is_file()
+            && path
+                .extension()
+                .is_some_and(|extension| extension == "yaml" || extension == "yml")
+        {
+            found.push(path);
+        }
+    }
+    Ok(())
 }
 
 /// Finds where a problem of the merged configuration is written.

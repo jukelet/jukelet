@@ -234,13 +234,16 @@ fn folder(name: &str) -> PathBuf {
 fn layers_are_read_from_a_folder_and_a_managed_file() {
     let folder = folder("household");
     std::fs::write(folder.join("devices.yaml"), DEVICES).unwrap();
-    std::fs::write(folder.join("library.yml"), LIBRARY).unwrap();
-    // What is not a document of the layer: other files, hidden files, and folders.
+    // Folders inside the folder are looked into, as deep as they go.
+    std::fs::create_dir_all(folder.join("screens/children")).unwrap();
+    std::fs::write(folder.join("screens/children/library.yml"), LIBRARY).unwrap();
+    // What is not a document of the layer: other files, and files and folders whose name starts with a dot.
     std::fs::write(folder.join("notes.txt"), "not yaml: [").unwrap();
     std::fs::write(folder.join(".draft.yaml"), "not yaml: [").unwrap();
     std::fs::create_dir(folder.join("old.yaml")).unwrap();
-    std::fs::create_dir(folder.join("state")).unwrap();
-    let managed = folder.join("state/managed.yaml");
+    std::fs::create_dir(folder.join(".state")).unwrap();
+    std::fs::write(folder.join(".state/copy.yaml"), LIBRARY).unwrap();
+    let managed = folder.join(".state/managed.yaml");
 
     // The folder alone, and with a managed file that does not exist yet.
     assert_eq!(read(&folder).unwrap().screens.len(), 2);
@@ -278,6 +281,7 @@ fn layers_are_read_from_a_folder_and_a_managed_file() {
 #[test]
 fn what_cannot_be_read_from_disk_is_reported() {
     let empty = folder("empty");
+    std::fs::create_dir(empty.join("inside")).unwrap();
     let found = Layers::read(&empty, None).unwrap_err();
     assert_eq!(found.len(), 1);
     assert!(
