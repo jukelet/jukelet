@@ -29,3 +29,7 @@ decode = ["dep:png", "dep:zune-jpeg"]
 [dev-dependencies]
 jpeg-encoder = { workspace = true }
 png = { workspace = true }
+
+[[test]]
+name = "decode"
+required-features = ["decode"]

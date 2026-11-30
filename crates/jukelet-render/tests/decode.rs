@@ -1,6 +1,5 @@
-//! The decoder of picture files (feature `decode`): bytes in, a picture or the reason out.
-
-#![cfg(feature = "decode")]
+//! The decoder of picture files (feature `decode`): bytes in, a picture or the reason out. Cargo runs these only
+//! with the feature, as `cargo test -p jukelet-render --features decode` or `--all-features`, which CI uses.
 
 use jukelet_render::{DecodeError, Limits, decode};
 
@@ -91,8 +90,27 @@ fn a_truncated_jpeg_is_refused_in_plain_words() {
     );
     let said = error.to_string();
     assert!(!said.contains('\n') && !said.contains('"'), "{said:?}");
-    // A header that claims a large picture over a small body.
+    // A large picture whose body ends early.
     let mut claimed = jpeg(4000, 8);
     claimed.truncate(claimed.len() * 2 / 3);
     assert!(decode(&claimed, &limits).is_err());
+}
+
+/// What strict mode does not refuse: a complete body under a header patched to claim a larger picture is decoded and
+/// filled in, within the limits (found by the second round of the review of B4). Pinned so that a change of the
+/// decoder shows here.
+#[test]
+fn a_complete_jpeg_under_a_larger_header_is_still_filled_in() {
+    let limits = Limits {
+        longest_side: 4096,
+        most_pixels: 16 * 1024 * 1024,
+    };
+    let mut patched = jpeg(300, 200);
+    let frame = (patched.windows(2))
+        .position(|marker| marker == [0xff, 0xc0])
+        .expect("a baseline frame header");
+    // Height and width, two bytes each, after the length and the precision.
+    patched[frame + 5..frame + 9].copy_from_slice(&[0x10, 0x00, 0x10, 0x00]);
+    let picture = decode(&patched, &limits).unwrap();
+    assert_eq!((picture.width(), picture.height()), (4096, 4096));
 }

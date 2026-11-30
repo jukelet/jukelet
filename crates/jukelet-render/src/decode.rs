@@ -147,8 +147,9 @@ fn jpeg(bytes: &[u8], limits: &Limits) -> Result<Picture, DecodeError> {
     };
     // The decoder's own limit of a side is higher than the limits here; the size is checked below, from the
     // header, so that a picture too large for an icon is refused with the same words whatever its format.
-    // Strict: a picture that ends early, or whose header claims more than its body holds, is refused rather than
-    // filled in (found by the review of B4).
+    // Strict: a picture whose body ends early is refused rather than filled in (found by the review of B4). A
+    // complete body under a header that claims a larger picture is still accepted, and the rest filled in; the
+    // limits bound what that costs.
     let options = DecoderOptions::default()
         .jpeg_set_out_colorspace(ColorSpace::RGBA)
         .set_strict_mode(true);

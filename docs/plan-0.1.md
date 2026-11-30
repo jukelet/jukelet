@@ -799,10 +799,12 @@ in more detail.
   the project neither builds nor tests) the resolved path is checked and then opened by its name, following links
   and reparse points: there a folder swapped between the check and the opening still leads out of the folder, which
   needs the right to write in the folder of the configuration.
-- Smaller findings of the review of B4: a JPEG that ends early, or whose header claims more than its body holds, is
-  refused (the decoder's strict mode) instead of being shown with pixels filled in; the decoder's reasons are said on
-  one line without its quotes; `pictures::read` names a path that leads out of the folder as such when it is called
-  without validation.
+- Smaller findings of the review of B4: a JPEG whose body ends early is refused (the decoder's strict mode) instead
+  of being shown with pixels filled in; a complete body under a header patched to claim a larger picture is still
+  accepted and filled in, within the limits (269 ms for 4096 × 4096 in the reviewer's probe), which the second round
+  of the review found and which `a_complete_jpeg_under_a_larger_header_is_still_filled_in` pins; the decoder's
+  reasons are said on one line without its quotes; `pictures::read` names a path that leads out of the folder as
+  such when it is called without validation.
 - `Node::wait_for_pictures`, which blocks the node's thread, exists only for tests and benchmarks (after the review of
   B4), with the feature `test-support` of `jukelet-host`, which its own tests and benchmark enable through a
   dev-dependency on the crate.
