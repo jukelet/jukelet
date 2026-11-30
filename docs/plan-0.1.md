@@ -1003,8 +1003,10 @@ this part in more detail.
   configuration does not name, so B4's memory bound and D11's question are as they were.
 - Left by B4's review and fixed in B5: a surface whose keys are not square or larger than `LARGEST_TILE` was logged
   at every change of what it would show; it is said once, and again after the surface left and came back.
-- The API and the WebUI: a key's words name the widget, "now playing, Fireman Sam, playing", "now playing, nothing",
-  or its placement's label while nothing plays; a busy key says "starting". The API's types did not change, so
+- The API and the WebUI: a key's words name the widget, "now playing, Fireman Sam, playing", and while nothing plays
+  say so after the label and icon a placement shows then, "now playing, nothing" in a slot and "Cisza, now playing,
+  nothing" for a placement labelled "Cisza" (`an_idle_widget_says_that_nothing_plays`; until the review of B5 that
+  read "now playing, Cisza", which is not true); a busy key says "starting". The API's types did not change, so
   `schemas/*.json` and `api-types.ts` were not regenerated. The WebUI marks a starting key with `aria-busy`, and the
   demo's configuration has the widget in a template slot at the bottom right, which the end-to-end tests read.
 - Where the widget will need ADR 0014, which is proposed and on which nothing of B5 is built: which session a
