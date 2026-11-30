@@ -301,3 +301,65 @@ fn a_renamed_screen_is_named_anew_without_drawing_the_deck_again() {
     );
     assert_eq!(home.node.take_changes(), []);
 }
+
+/// Two virtual decks in one station: both report the device `deck`, as every virtual surface does.
+fn two_decks() -> String {
+    screens_with(
+        "      - { plugin: virtual-surface, settings: { rows: 2, columns: 3, size: 72 } }\n",
+        "      - { plugin: virtual-surface, settings: { rows: 2, columns: 3, size: 72 } }\n      \
+         - { plugin: virtual-surface, settings: { rows: 3, columns: 3, size: 72 } }\n",
+    )
+}
+
+fn press_on(
+    node: &mut Node,
+    deck: &std::rc::Rc<std::cell::RefCell<jukelet_plugin_simulators::VirtualSurface>>,
+) {
+    deck.borrow_mut().press("deck", 0, 1).unwrap();
+    node.pump();
+}
+
+#[test]
+fn decks_of_two_instances_with_one_device_name_keep_their_own_places() {
+    let plugins = Simulators::default();
+    let mut node = Node::start(&config(&two_decks()), &plugins, None).unwrap();
+    let decks = plugins.surfaces.borrow().clone();
+    assert_eq!(decks.len(), 2);
+    // Which screen a deck shows, told by its first key.
+    let shows =
+        |deck: &std::rc::Rc<std::cell::RefCell<jukelet_plugin_simulators::VirtualSurface>>| {
+            let first = deck.borrow().image("deck", 0, 0).cloned();
+            if first == drawn(Some("↩"), "", Live::Idle) {
+                "music"
+            } else if first == drawn(Some("🚒"), "Wielki pożar", Live::Idle) {
+                "stories"
+            } else {
+                "something else"
+            }
+        };
+    press_on(&mut node, &decks[0]);
+    assert_eq!(shows(&decks[0]), "music");
+
+    // Both are unplugged, the first first, and plugged in again.
+    for deck in &decks {
+        deck.borrow_mut().unplug("deck");
+        node.pump();
+    }
+    for deck in &decks {
+        deck.borrow_mut().plug("deck");
+        node.pump();
+    }
+    assert_eq!(shows(&decks[0]), "music");
+    assert_eq!(shows(&decks[1]), "stories");
+
+    // A change that replaces both instances at once keeps each deck's place too.
+    let changed = two_decks()
+        .replace("rows: 2, columns: 3", "rows: 2, columns: 4")
+        .replace("rows: 3, columns: 3", "rows: 3, columns: 4");
+    let replaced = Simulators::default();
+    assert_eq!(node.apply(&config(&changed), &replaced), Ok(true));
+    let decks = replaced.surfaces.borrow().clone();
+    assert_eq!(decks.len(), 2);
+    assert_eq!(shows(&decks[0]), "music");
+    assert_eq!(shows(&decks[1]), "stories");
+}

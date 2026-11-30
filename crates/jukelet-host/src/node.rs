@@ -157,6 +157,11 @@ struct OutputInstance {
 
 struct SurfaceInstance {
     instance: PluginInstance,
+    /// Where the instance is among the station's surfaces: its plugin and how many instances of that plugin come
+    /// before it, as `virtual-surface/1`. With the device it is the name the core knows a surface by, so that
+    /// two instances whose devices have the same identifier, as virtual surfaces do, keep their own places,
+    /// and an instance that a change replaces in its place gives its devices the same names.
+    place: String,
     plugin: Box<dyn Surface>,
     devices: BTreeMap<String, (SurfaceId, KeyGrid)>,
 }
@@ -250,9 +255,17 @@ impl Node {
             }
         }
         let mut surfaces = BTreeMap::new();
-        for instance in &config.station.surfaces {
+        for (index, instance) in config.station.surfaces.iter().enumerate() {
             let station = &config.station.key;
-            match new_surface(plugins, &queue, &mut next_instance, station, instance) {
+            let place = place(&config.station.surfaces, index);
+            match new_surface(
+                plugins,
+                &queue,
+                &mut next_instance,
+                station,
+                instance,
+                place,
+            ) {
                 Ok((number, surface)) => drop(surfaces.insert(number, surface)),
                 Err(problem) => problems.push(problem),
             }
@@ -388,7 +401,7 @@ impl Node {
         // Surfaces have no keys: one that the configuration says the same of as before is the same one.
         let mut gone_surfaces: Vec<usize> = self.surfaces.keys().copied().collect();
         let mut new_surfaces = Vec::new();
-        for instance in &config.station.surfaces {
+        for (index, instance) in config.station.surfaces.iter().enumerate() {
             let kept = (gone_surfaces.iter())
                 .position(|number| self.surfaces[number].instance == *instance);
             if let Some(kept) = kept {
@@ -396,7 +409,8 @@ impl Node {
                 continue;
             }
             let station = &config.station.key;
-            match new_surface(plugins, &self.queue, &mut next, station, instance) {
+            let place = place(&config.station.surfaces, index);
+            match new_surface(plugins, &self.queue, &mut next, station, instance, place) {
                 Ok(surface) => new_surfaces.push(surface),
                 Err(problem) => problems.push(problem),
             }
@@ -724,7 +738,7 @@ impl Node {
                     inputs.push(Input::SurfaceAttached {
                         surface: id,
                         grid,
-                        name: device.id.clone(),
+                        name: format!("{}/{}", instance.place, device.id),
                     });
                     id
                 }
@@ -904,6 +918,15 @@ impl Node {
     }
 }
 
+/// The place of the station's surface instance with this index; see [`SurfaceInstance::place`].
+fn place(surfaces: &[PluginInstance], index: usize) -> String {
+    let plugin = &surfaces[index].plugin;
+    let before = surfaces[..index]
+        .iter()
+        .filter(|other| other.plugin == *plugin);
+    format!("{plugin}/{}", before.count())
+}
+
 /// Creates an instance of an output plugin, under the next number.
 fn new_output(
     plugins: &dyn Plugins,
@@ -939,6 +962,7 @@ fn new_surface(
     next: &mut usize,
     station: &ConfigKey,
     instance: &PluginInstance,
+    place: String,
 ) -> Result<(usize, SurfaceInstance), String> {
     let number = *next;
     *next += 1;
@@ -951,6 +975,7 @@ fn new_surface(
             number,
             SurfaceInstance {
                 instance: instance.clone(),
+                place,
                 plugin,
                 devices: BTreeMap::new(),
             },

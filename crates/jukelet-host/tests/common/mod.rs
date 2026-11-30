@@ -208,6 +208,8 @@ pub struct Simulators {
     pub fickle: RefCell<Option<Rc<RefCell<FickleState>>>>,
     pub output: RefCell<Option<Rc<RefCell<SimulatedOutput>>>>,
     pub surface: RefCell<Option<Rc<RefCell<VirtualSurface>>>>,
+    /// Every surface instance created, in order.
+    pub surfaces: RefCell<Vec<Rc<RefCell<VirtualSurface>>>>,
 }
 
 impl Plugins for Simulators {
@@ -282,6 +284,7 @@ impl Plugins for Simulators {
         };
         let surface = Rc::new(RefCell::new(VirtualSurface::new(vec![device], host)));
         *self.surface.borrow_mut() = Some(surface.clone());
+        self.surfaces.borrow_mut().push(surface.clone());
         Ok(Box::new(Shared(surface)))
     }
 }
