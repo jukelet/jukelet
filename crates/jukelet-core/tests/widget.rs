@@ -406,3 +406,99 @@ fn a_surface_that_comes_back_while_something_plays_shows_it() {
         }
     );
 }
+
+/// The widget slot is on every page of a screen that pages, at the same key.
+#[test]
+fn the_widget_slot_is_on_every_page() {
+    let now = Slot {
+        key: "now".parse().unwrap(),
+        anchor: "bottom-right".parse().unwrap(),
+        content: SlotContent::Widget(Widget::NowPlaying),
+    };
+    // Eight stations on a deck of six keys: two pages, the widget at the bottom right of both.
+    let items: Vec<Item> = (0..8)
+        .map(|index| radio(&format!("station-{index}"), &format!("Station {index}")))
+        .collect();
+    let placements = (items.iter().enumerate()).map(|(index, item)| {
+        placement(
+            &format!("p{index}"),
+            index as i32,
+            None,
+            "",
+            Target::Item(item.id),
+        )
+    });
+    let stations = Screen::new(key("stories"), "Radio", placements)
+        .unwrap()
+        .with_slots([now]);
+    let mut setup = setup([(key("stories"), stations)].into(), None);
+    setup.items = items;
+    let mut core = Core::new(setup);
+    attach(&mut core, DECK, 2, 3, "deck");
+    core.step(Input::OutputAttached {
+        output: speaker(),
+        accepts: Accepts {
+            schemes: vec![Scheme::Http],
+            ..Accepts::default()
+        },
+    });
+
+    let deck = tiles(&core.step(press(DECK, 1)), DECK).unwrap();
+    let starting = Tile {
+        label: "Station 1".into(),
+        live: Live::Starting,
+        widget: Some(Widget::NowPlaying),
+        ..Tile::default()
+    };
+    assert_eq!(deck[5], starting);
+    let next = deck
+        .iter()
+        .position(|tile| tile.icon == emoji("▶"))
+        .unwrap();
+    let deck = tiles(&core.step(press(DECK, next)), DECK).unwrap();
+    assert_eq!(deck[5], starting, "the next page has it at the same key");
+    let deck = tiles(&core.step(report(1, Transport::Playing)), DECK).unwrap();
+    assert_eq!(deck[5].live, Live::Playing);
+}
+
+/// A widget placement that a fixed variant positions is where the variant puts it on that grid, and where the
+/// automatic layout puts it on another.
+#[test]
+fn a_widget_placement_is_where_a_fixed_variant_puts_it() {
+    use jukelet_domain::layout::Position;
+    use jukelet_domain::screen::{Layout, Variant};
+    let mut screens = screens(emoji("🚒"));
+    let music = screens.remove(&key("music")).unwrap();
+    let variant = Variant {
+        grid: "3x2".parse().unwrap(),
+        positions: [("playing".parse().unwrap(), Position { row: 0, column: 2 })].into(),
+    };
+    screens.insert(
+        key("music"),
+        music.with_layout(Layout::Fixed(vec![variant])),
+    );
+    let mut core = Core::new(setup(screens, None));
+    core.step(Input::OutputAttached {
+        output: speaker(),
+        accepts: Accepts {
+            schemes: vec![Scheme::Http],
+            ..Accepts::default()
+        },
+    });
+    // A deck of 3 × 2 and an XL on the music screen, and a third deck on the stories.
+    attach(&mut core, DECK, 2, 3, "deck");
+    attach(&mut core, XL, 4, 8, "xl");
+    core.step(press(DECK, 2));
+    core.step(press(XL, 2));
+    let third = SurfaceId(3);
+    attach(&mut core, third, 2, 3, "third");
+
+    let outputs = core.step(press(third, 0));
+    let starting = showing_sam(Live::Starting);
+    assert_eq!(
+        tiles(&outputs, DECK).unwrap()[2],
+        starting,
+        "the variant's key"
+    );
+    assert_eq!(tiles(&outputs, XL).unwrap()[1], starting, "after 'back'");
+}
