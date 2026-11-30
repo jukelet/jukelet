@@ -220,6 +220,8 @@ pub struct Node {
     /// The hash of the image each key of a surface took, so that a key is sent an image only when it changes
     /// (ADR 0022); nothing for a key that refused its last image, which is sent again.
     taken: BTreeMap<SurfaceId, Vec<Option<String>>>,
+    /// Surfaces whose keys no tile is drawn for, because they are not square or are too large; said once each.
+    undrawable: BTreeSet<SurfaceId>,
     /// Every image a surface was sent, by the hash of its pixels, for clients that show surfaces themselves.
     images: HashMap<String, Image>,
     /// The items of the configuration, as their sources described them when they were asked.
@@ -369,6 +371,7 @@ impl Node {
             pictures: Pictures::new(folder),
             sent: BTreeMap::new(),
             taken: BTreeMap::new(),
+            undrawable: BTreeSet::new(),
             images: HashMap::new(),
             items: described,
             titles,
@@ -937,6 +940,7 @@ impl Node {
         self.screens.remove(&surface);
         self.sent.remove(&surface);
         self.taken.remove(&surface);
+        self.undrawable.remove(&surface);
     }
 
     /// Renders tiles and sends them to a surface, one per key. Every key is in what the API says the surface
@@ -959,16 +963,22 @@ impl Node {
         let Some((device, keys)) = found else {
             return;
         };
-        if keys.image_width != keys.image_height {
-            return self.log.push(format!(
-                "the surface '{device}' has keys that are not square; tiles are square"
-            ));
-        }
-        if keys.image_width > LARGEST_KEY {
-            return self.log.push(format!(
-                "the surface '{device}' has keys of {} pixels; no tile is drawn larger than {LARGEST_KEY}",
-                keys.image_width
-            ));
+        // Said once, and not at every change of what the surface would show (left by the review of B4).
+        let refused = match (keys.image_width, keys.image_height) {
+            (width, height) if width != height => {
+                Some("has keys that are not square; tiles are square".to_owned())
+            }
+            (width, _) if width > LARGEST_KEY => Some(format!(
+                "has keys of {width} pixels; no tile is drawn larger than {LARGEST_KEY}"
+            )),
+            _ => None,
+        };
+        if let Some(reason) = refused {
+            if self.undrawable.insert(surface) {
+                self.log
+                    .push(format!("the surface '{device}' {reason}; it is not drawn"));
+            }
+            return;
         }
         let drawn: Vec<(Image, String)> = (tiles.iter())
             .map(|tile| self.draw(tile, keys.image_width))
