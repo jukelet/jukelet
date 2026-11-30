@@ -6,27 +6,39 @@ use jukelet_host::node::{Plugins, Settings};
 use jukelet_plugin_api::host_events::HostEvents;
 use jukelet_plugin_api::output::{AcceptedForms, Device as OutputDevice, Output, PlayRequest};
 use jukelet_plugin_api::source::Source;
-use jukelet_plugin_api::surface::{Device as SurfaceDevice, KeyGrid, Surface};
+use jukelet_plugin_api::surface::{Device as SurfaceDevice, Image, KeyGrid, Surface};
 use jukelet_plugin_api::types::Error;
 use jukelet_plugin_local_files::LocalFiles;
 use jukelet_plugin_simulators::{SimulatedOutput, VirtualSurface};
+use jukelet_plugin_streamdeck::StreamDeck;
+use jukelet_plugin_streamdeck::hid::System;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-/// The linked plugins: `local-files`, `simulated-output` and `virtual-surface`.
+/// The linked plugins: `local-files`, `simulated-output`, `virtual-surface` and `streamdeck`.
 #[derive(Default)]
 pub struct Linked {
     /// The simulated outputs that were created, so that the program can let their time pass.
     simulated: RefCell<Vec<Rc<RefCell<SimulatedOutput>>>>,
+    /// The Stream Deck plugins that were created, so that the program can have their keys read.
+    decks: RefCell<Vec<Rc<RefCell<StreamDeck<System>>>>>,
 }
 
 impl Linked {
-    /// Lets every simulated output take one step of its transport.
+    /// Lets every simulated output take one step of its transport, and reads the keys of every Stream Deck.
     pub fn ticker(&self) -> impl FnMut() + use<> {
         let outputs = self.simulated.borrow().clone();
+        let decks = self.decks.borrow().clone();
         move || {
             for output in &outputs {
                 output.borrow_mut().tick();
+            }
+            for deck in &decks {
+                let mut deck = deck.borrow_mut();
+                deck.poll();
+                for line in deck.take_log() {
+                    eprintln!("jukeletd: {line}");
+                }
             }
         }
     }
@@ -80,7 +92,8 @@ impl Plugins for Linked {
     }
 
     /// `virtual-surface` with `settings: { rows, columns, size }`: one device, `deck`, with that key grid and
-    /// square keys of `size` pixels.
+    /// square keys of `size` pixels. `streamdeck`, without settings: every Stream Deck attached to this
+    /// machine, each named by its serial number in lower case.
     fn surface(
         &self,
         plugin: &Slug,
@@ -111,6 +124,15 @@ impl Plugins for Linked {
                 };
                 Ok(Box::new(VirtualSurface::new(vec![device], host)))
             }
+            "streamdeck" => {
+                let mut plugin = StreamDeck::new(System::new()?, host);
+                for line in plugin.take_log() {
+                    eprintln!("jukeletd: {line}");
+                }
+                let plugin = Rc::new(RefCell::new(plugin));
+                self.decks.borrow_mut().push(plugin.clone());
+                Ok(Box::new(Decks(plugin)))
+            }
             _ => Err("this program has no such surface plugin".into()),
         }
     }
@@ -130,5 +152,30 @@ impl Output for Shared {
 
     fn stop(&mut self, device: String) -> Result<(), Error> {
         self.0.borrow_mut().stop(device)
+    }
+}
+
+/// The Stream Decks, which the node draws on and the program has read.
+struct Decks(Rc<RefCell<StreamDeck<System>>>);
+
+impl Surface for Decks {
+    fn devices(&mut self) -> Result<Vec<SurfaceDevice>, Error> {
+        self.0.borrow_mut().devices()
+    }
+
+    fn set_key_image(
+        &mut self,
+        device: String,
+        row: u8,
+        column: u8,
+        image: Image,
+    ) -> Result<(), Error> {
+        self.0
+            .borrow_mut()
+            .set_key_image(device, row, column, image)
+    }
+
+    fn clear(&mut self, device: String) -> Result<(), Error> {
+        self.0.borrow_mut().clear(device)
     }
 }
