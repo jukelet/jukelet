@@ -758,3 +758,10 @@ in more detail.
   to 103 ms at the median for 5, 14 and 31 pictures, about 3 ms a picture on the service's thread. The budgets are
   100, 300 and 500 ms on a Raspberry Pi 4, where nothing was measured; decoding there is expected to take several
   times as long, which delays the pictures and not the press.
+- After the review of B4, memory is bounded by what is in use: the images served to clients are those of tiles the
+  node keeps drawn or a surface shows now; tiles drawn with a picture are forgotten when the picture changes or the
+  configuration no longer names it; and a surface that is unplugged leaves nothing behind (its `surface.screen` and
+  its tiles kept for pictures), since it comes back as a new surface. The review had found every changed picture,
+  every configuration with another picture and every replug leave entries for as long as the node runs
+  (`the_kept_images_and_tiles_are_bounded_by_what_is_in_use`, `an_unplugged_surface_leaves_nothing_behind`). Tiles
+  drawn with labels a configuration no longer has are still kept, as before B4.

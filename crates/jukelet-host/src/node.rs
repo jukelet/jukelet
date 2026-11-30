@@ -534,7 +534,12 @@ impl Node {
         self.titles.extend(titles);
         self.default_output = default_output.clone();
         self.config = config.clone();
-        self.pictures.use_only(named::in_config(config));
+        // Pictures the configuration no longer names are forgotten, and so is what was drawn with them.
+        let in_use = named::in_config(config);
+        self.rendered
+            .retain(|(tile, _, _), _| picture_of(tile).is_none_or(|image| in_use.contains(image)));
+        self.pictures.use_only(in_use);
+        self.keep_shown_images();
         self.step(Input::SetupChanged {
             setup: Box::new(Setup {
                 screens: config.screens.clone(),
@@ -696,6 +701,22 @@ impl Node {
         for surface in surfaces {
             self.redraw(surface, &images);
         }
+        self.keep_shown_images();
+    }
+
+    /// Keeps of the images served to clients only those of tiles that are drawn and kept, or shown now: an image
+    /// of a picture that changed, or of a configuration that is gone, would otherwise stay for as long as the node
+    /// runs (found by the review of B4). A client that asks for an image no surface shows any more is told there
+    /// is none.
+    fn keep_shown_images(&mut self) {
+        let kept: BTreeSet<&String> = (self.rendered.values().map(|(_, hash)| hash))
+            .chain(
+                self.screens
+                    .values()
+                    .flat_map(|shown| shown.keys.iter().map(|key| &key.tile)),
+            )
+            .collect();
+        self.images.retain(|hash, _| kept.contains(hash));
     }
 
     /// Draws again the keys of a surface whose tiles show one of `images`, and tells the clients of the API.
@@ -882,6 +903,10 @@ impl Node {
         for (id, (surface, _)) in &instance.devices {
             if !present.contains_key(id) {
                 inputs.push(Input::SurfaceDetached { surface: *surface });
+                // A device that comes back is a new surface; what this one showed is of no further use (found
+                // by the review of B4).
+                self.screens.remove(surface);
+                self.sent.remove(surface);
             }
         }
         instance.devices = present;
