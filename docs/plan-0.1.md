@@ -278,6 +278,20 @@ Built in A2 on 2026-11-30; `config-schema.md`, section 10, says what a document 
   change without applying it; the audit trail; undo. They need the state database (ADR 0006, ADR 0028). The API
   has no sign-in yet (ADR 0023), so whoever reaches the node's own machine can change its configuration, as they
   can press its keys.
+- The order of a change, after the review of A6: the document is written beside its place and made durable
+  before the node is asked, so a state folder that cannot be written is found while nothing has changed; the node
+  applies; the file is renamed into place. Only a failed rename, which no test provokes, makes the node go back.
+- The watcher and a change through the API: the watcher is told what the program wrote, drops what it found
+  before it knew, and walks the folder again at its next look. Each outcome carries the number of such tellings
+  the watcher's thread knew of, and `Watcher::next` passes over the older ones.
+- A managed file that would be a document of the layer `files` is refused from its path, also before it exists:
+  `--state home.d/state` does not start.
+- `jukeletd` answers `config.overrides` from what it listed last while the node's configuration is the same, so
+  that the node's thread reads no file for every redraw of a page. An override that a person writes into the
+  managed file by hand and that changes nothing is therefore listed only after the next change.
+- Left by the review of A6: the page reads the list of overrides again when its surface is redrawn, so a change
+  that redraws nothing (a brightness, another screen) shows in a second tab only later. It needs an event of the
+  stream that says the configuration changed, which goes with the panel.
 - A change through the API reads the files from disk at that moment. If the maker is in the middle of an edit
   that does not validate, the change is refused with the file's problem.
 - The owner decided on 2026-11-30: a removal marker with other keys beside it replaces the map; a value is typed
