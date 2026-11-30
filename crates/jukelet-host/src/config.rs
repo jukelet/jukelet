@@ -1,107 +1,358 @@
-//! Reading configuration documents from YAML files (ADR 0005).
+//! Reading configuration documents from YAML files and merging their layers (ADR 0005).
 //!
-//! The model and its validation are the core's ([`jukelet_core::config`]); this module is the YAML in front of
-//! them. A document that cannot be read or does not validate is reported with the file, the place and the
-//! reason (S-25), and nothing of it is applied.
+//! The model, its validation and the merge of layers are the core's ([`jukelet_core::config`]); this module is
+//! the YAML and the files in front of them. A configuration is the documents of its [`Layers`]; what runs is
+//! their merge. A configuration that cannot be read or does not validate is reported with the document, the
+//! place and the reason (S-25), and nothing of it is applied.
 
+use jukelet_core::config::layers::{Layer, Merged, Sheet, merge};
 use jukelet_core::config::{Config, Document, validate};
+use serde_json::{Map, Value};
+use serde_path_to_error::Segment;
 use serde_saphyr::granit_parser::{Event, Marker, Parser};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::Path;
 
-/// One thing wrong with a configuration file.
+/// One thing wrong with a configuration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Diagnostic {
-    pub file: String,
+    /// The layer of the document the problem is in.
+    pub layer: Option<Layer>,
+    /// The document the problem is in: a file's path. Nothing for what no document says, where several could:
+    /// a configuration without a station.
+    pub file: Option<String>,
     /// The line and column, counted from 1, where the reader knows them. A column counts characters (Unicode
     /// scalar values), as the YAML reader does; an editor that counts otherwise shows another number after an
     /// emoji on the same line.
     pub position: Option<(u64, u64)>,
-    /// The keys that lead to the value, where the problem is in what the document says and not in how it is
-    /// written: `stations.demo.output`.
+    /// The keys that lead to the value, where the problem is in what the configuration says and not in how a
+    /// document is written: `stations.demo.output`.
     pub path: Option<String>,
     pub message: String,
 }
 
 impl fmt::Display for Diagnostic {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.file)?;
-        if let Some((line, column)) = self.position {
-            write!(f, ":{line}:{column}")?;
+        if let Some(file) = &self.file {
+            write!(f, "{file}")?;
+            if let Some((line, column)) = self.position {
+                write!(f, ":{line}:{column}")?;
+            }
+            write!(f, ": ")?;
         }
         if let Some(path) = &self.path {
-            write!(f, ": {path}")?;
+            write!(f, "{path}: ")?;
         }
-        write!(f, ": {}", self.message)
+        write!(f, "{}", self.message)
     }
 }
 
-/// Reads and validates the configuration document in a file.
-pub fn read(path: impl AsRef<Path>) -> Result<Config, Vec<Diagnostic>> {
-    let path = path.as_ref();
-    let file = path.display().to_string();
-    match std::fs::read_to_string(path) {
-        Ok(text) => parse(&text, &file),
-        Err(error) => Err(vec![Diagnostic {
-            file,
-            position: None,
-            path: None,
-            message: format!("the file cannot be read: {error}"),
-        }]),
-    }
+/// The layer `defaults`: what the release brings.
+const DEFAULTS: &str = include_str!("config/defaults.yaml");
+
+/// A document of a layer, as it is written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Written {
+    layer: Layer,
+    /// What the document is called in diagnostics: a file's path.
+    name: String,
+    text: String,
 }
 
-/// Reads and validates a configuration document. `file` names it in diagnostics.
-///
-/// A document that is not valid YAML or does not have the shape of the schema gives one diagnostic, at the
-/// first such place. A document that reads but contradicts itself gives one for every contradiction.
-pub fn parse(text: &str, file: &str) -> Result<Config, Vec<Diagnostic>> {
-    let document: Document = serde_saphyr::from_str(text).map_err(|error| {
-        let position = error
-            .location()
-            .map(|location| (location.line(), location.column()));
-        // The reader's own text ends with the position; the diagnostic carries it itself.
-        let message = error.without_snippet().to_string();
-        let message = match position {
-            Some((line, column)) => message
-                .strip_suffix(&format!(" at line {line}, column {column}"))
-                .unwrap_or(&message),
-            None => &message,
-        };
-        vec![Diagnostic {
-            file: file.into(),
+impl Written {
+    fn diagnostic(&self, position: Option<(u64, u64)>, message: String) -> Diagnostic {
+        Diagnostic {
+            layer: Some(self.layer),
+            file: Some(self.name.clone()),
             position,
             path: None,
-            message: message.trim().into(),
-        }]
-    })?;
-    validate(&document).map_err(|problems| {
-        let places = places(text);
-        problems
-            .into_iter()
-            .map(|problem| Diagnostic {
-                file: file.into(),
-                position: place(&places, &problem.path),
-                path: Some(problem.path),
-                message: problem.message,
+            message,
+        }
+    }
+
+    /// The document as data. A document that is not valid YAML gives one diagnostic, at the first such place.
+    ///
+    /// The layers are merged as data before the model reads them, so a value is what its writing makes it
+    /// and not what the model expects: `label: 123` is a number, and a text that reads as one is quoted. That
+    /// is the JSON data model which ADR 0005 restricts documents to, and what an editor with the JSON Schema
+    /// shows. Of YAML's words for true and false only `true` and `false` are taken as such, as in YAML 1.2.
+    fn content(&self) -> Result<Map<String, Value>, Diagnostic> {
+        let options = serde_saphyr::options! { strict_booleans: true };
+        let read = serde_saphyr::from_str_with_options::<Value>(&self.text, options);
+        let content = read.map_err(|error| {
+            let position = error
+                .location()
+                .map(|location| (location.line(), location.column()));
+            // The reader's own text ends with the position; the diagnostic carries it itself.
+            let message = error.without_snippet().to_string();
+            let message = match position {
+                Some((line, column)) => message
+                    .strip_suffix(&format!(" at line {line}, column {column}"))
+                    .unwrap_or(&message),
+                None => &message,
+            };
+            self.diagnostic(position, message.trim().into())
+        })?;
+        match content {
+            Value::Object(content) => Ok(content),
+            _ => Err(self.diagnostic(
+                None,
+                "a document is a map of sections that says its schema, as in 'schema: 1'".into(),
+            )),
+        }
+    }
+}
+
+/// The documents a configuration is written in, layer by layer (ADR 0005). The layer `defaults` is always
+/// there; the others are given or read from files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Layers {
+    documents: Vec<Written>,
+}
+
+impl Default for Layers {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Layers {
+    /// What the release brings, and nothing else.
+    #[must_use]
+    pub fn new() -> Self {
+        Layers {
+            documents: vec![Written {
+                layer: Layer::Defaults,
+                name: "the defaults of this release".into(),
+                text: DEFAULTS.into(),
+            }],
+        }
+    }
+
+    /// Adds a document to a layer. `name` names it in diagnostics.
+    #[must_use]
+    pub fn with(mut self, layer: Layer, name: impl Into<String>, text: impl Into<String>) -> Self {
+        self.documents.push(Written {
+            layer,
+            name: name.into(),
+            text: text.into(),
+        });
+        self
+    }
+
+    /// Reads the layers from disk. The layer `files` is one file, or every file in a folder whose name ends
+    /// in `.yaml` or `.yml` and does not start with a dot; folders inside it are not looked into. The layer
+    /// `managed` is one file, which need not exist: nothing was changed through the program yet.
+    ///
+    /// Nothing is checked here beyond that the files can be read; [`Layers::config`] does the rest.
+    pub fn read(files: &Path, managed: Option<&Path>) -> Result<Self, Vec<Diagnostic>> {
+        let unreadable = |layer, path: &Path, what: &str, error: std::io::Error| Diagnostic {
+            layer: Some(layer),
+            file: Some(path.display().to_string()),
+            position: None,
+            path: None,
+            message: format!("the {what} cannot be read: {error}"),
+        };
+        let mut layers = Layers::new();
+        let mut problems = Vec::new();
+
+        let mut paths = Vec::new();
+        if files.is_dir() {
+            match std::fs::read_dir(files).and_then(Iterator::collect::<Result<Vec<_>, _>>) {
+                Ok(entries) => {
+                    paths.extend(entries.iter().map(std::fs::DirEntry::path).filter(|path| {
+                        let hidden = path
+                            .file_name()
+                            .is_some_and(|name| name.to_string_lossy().starts_with('.'));
+                        let yaml = path
+                            .extension()
+                            .is_some_and(|extension| extension == "yaml" || extension == "yml");
+                        yaml && !hidden && path.is_file()
+                    }));
+                    // File names carry no meaning; the order only keeps diagnostics the same from run to run.
+                    paths.sort();
+                    if paths.is_empty() {
+                        problems.push(Diagnostic {
+                            layer: Some(Layer::Files),
+                            file: Some(files.display().to_string()),
+                            position: None,
+                            path: None,
+                            message: "the folder has no configuration document (*.yaml, *.yml)"
+                                .into(),
+                        });
+                    }
+                }
+                Err(error) => problems.push(unreadable(Layer::Files, files, "folder", error)),
+            }
+        } else {
+            paths.push(files.to_path_buf());
+        }
+        for path in paths {
+            match std::fs::read_to_string(&path) {
+                Ok(text) => layers = layers.with(Layer::Files, path.display().to_string(), text),
+                Err(error) => problems.push(unreadable(Layer::Files, &path, "file", error)),
+            }
+        }
+
+        if let Some(path) = managed {
+            match std::fs::read_to_string(path) {
+                Ok(text) => layers = layers.with(Layer::Managed, path.display().to_string(), text),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => problems.push(unreadable(Layer::Managed, path, "file", error)),
+            }
+        }
+        if problems.is_empty() {
+            Ok(layers)
+        } else {
+            Err(problems)
+        }
+    }
+
+    /// Merges the layers, and reads and validates the result as a whole.
+    ///
+    /// Documents that are not valid YAML give one diagnostic each, and nothing further is looked at. After
+    /// that everything wrong is reported at once, except that a value which does not have the shape of the
+    /// schema (an unknown key, a wrong type) is reported alone of its kind, and hides the contradictions in
+    /// what the configuration says.
+    pub fn config(&self) -> Result<Config, Vec<Diagnostic>> {
+        let mut diagnostics = Vec::new();
+        let mut contents = Vec::new();
+        for document in &self.documents {
+            match document.content() {
+                Ok(content) => contents.push(content),
+                Err(diagnostic) => diagnostics.push(diagnostic),
+            }
+        }
+        if !diagnostics.is_empty() {
+            return Err(diagnostics);
+        }
+        let sheets: Vec<Sheet<'_>> = (self.documents.iter().zip(&contents))
+            .map(|(document, content)| Sheet {
+                layer: document.layer,
+                name: &document.name,
+                content,
             })
-            .collect()
-    })
+            .collect();
+        let merged = merge(&sheets);
+        let mut found = Finder {
+            documents: &self.documents,
+            merged: &merged,
+            places: BTreeMap::new(),
+        };
+
+        for problem in &merged.problems {
+            let (path, message) = (problem.path.clone(), problem.message.clone());
+            diagnostics.push(found.diagnostic(Some(problem.document), path, message));
+        }
+        let effective = Value::Object(merged.document.clone());
+        match serde_path_to_error::deserialize::<_, Document>(effective) {
+            Ok(document) => match validate(&document) {
+                Ok(config) if diagnostics.is_empty() => return Ok(config),
+                Ok(_) => {}
+                Err(problems) => diagnostics.extend(
+                    problems
+                        .into_iter()
+                        .map(|problem| found.diagnostic(None, problem.path, problem.message)),
+                ),
+            },
+            Err(error) => {
+                let path: Vec<String> = (error.path().iter())
+                    .filter_map(|segment| match segment {
+                        Segment::Seq { index } => Some(index.to_string()),
+                        Segment::Map { key } => Some(key.clone()),
+                        Segment::Enum { variant } => Some(variant.clone()),
+                        Segment::Unknown => None,
+                    })
+                    .collect();
+                diagnostics.push(found.diagnostic(None, path.join("."), error.inner().to_string()));
+            }
+        }
+        Err(diagnostics)
+    }
+}
+
+/// Finds where a problem of the merged configuration is written.
+struct Finder<'a> {
+    documents: &'a [Written],
+    merged: &'a Merged,
+    /// The places of the documents that had a problem so far, by their number.
+    places: BTreeMap<usize, BTreeMap<String, Place>>,
+}
+
+impl Finder<'_> {
+    /// A diagnostic for a problem at a path. It names the document given, or else the one that says the value
+    /// at the path or the nearest value around it. A problem with what no document says is put to the one
+    /// document outside the defaults, if there is one only.
+    fn diagnostic(&mut self, document: Option<usize>, path: String, message: String) -> Diagnostic {
+        let document = document.or_else(|| self.merged.origin(&path)).or_else(|| {
+            let mut written = (self.documents.iter().enumerate())
+                .filter(|(_, document)| document.layer != Layer::Defaults);
+            match (written.next(), written.next()) {
+                (Some((number, _)), None) => Some(number),
+                _ => None,
+            }
+        });
+        let Some(number) = document else {
+            return Diagnostic {
+                layer: None,
+                file: None,
+                position: None,
+                path: Some(path),
+                message,
+            };
+        };
+        let document = &self.documents[number];
+        let places = self
+            .places
+            .entry(number)
+            .or_insert_with(|| places(&document.text));
+        // A key the model does not know is shown at the key; everything else at the value.
+        let unknown = message.starts_with("unknown field");
+        let position = match places.get(&path) {
+            Some(place) if unknown => Some(place.key.unwrap_or(place.shown)),
+            _ => place(places, &path),
+        };
+        Diagnostic {
+            position,
+            path: (!path.is_empty()).then_some(path),
+            ..document.diagnostic(None, message)
+        }
+    }
+}
+
+/// Reads and validates the configuration in a file, or in the files of a folder (see [`Layers::read`]).
+pub fn read(path: impl AsRef<Path>) -> Result<Config, Vec<Diagnostic>> {
+    Layers::read(path.as_ref(), None)?.config()
+}
+
+/// Reads and validates a configuration that is one document. `file` names it in diagnostics.
+pub fn parse(text: &str, file: &str) -> Result<Config, Vec<Diagnostic>> {
+    Layers::new().with(Layer::Files, file, text).config()
+}
+
+/// Where a value of a document is written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Place {
+    /// Where its key is, for a value of a map.
+    key: Option<(u64, u64)>,
+    /// Where a problem with the value is shown: at the value, or at its key for a value that starts on a later
+    /// line (a map or a list in block style, a text in block style) and for every map and list.
+    shown: (u64, u64),
 }
 
 /// Where the value at a path is written, or the nearest value around it that is: a problem with something
 /// that is missing is shown at what it is missing from. Nothing for a path that names nothing in the file.
-fn place(places: &BTreeMap<String, (u64, u64)>, path: &str) -> Option<(u64, u64)> {
+fn place(places: &BTreeMap<String, Place>, path: &str) -> Option<(u64, u64)> {
     let mut path = path;
     loop {
         if let Some(place) = places.get(path) {
-            return Some(*place);
+            return Some(place.shown);
         }
         let (around, name) = path.rsplit_once('.')?;
         // A value that a map takes over from another one, written in place: `<<: { home: stories }`.
         if let Some(place) = places.get(&format!("{around}.<<.{name}")) {
-            return Some(*place);
+            return Some(place.shown);
         }
         path = around;
     }
@@ -117,7 +368,7 @@ fn place(places: &BTreeMap<String, (u64, u64)>, path: &str) -> Option<(u64, u64)
 /// around it.
 ///
 /// [`Problem::path`]: jukelet_core::config::Problem::path
-fn places(text: &str) -> BTreeMap<String, (u64, u64)> {
+fn places(text: &str) -> BTreeMap<String, Place> {
     /// What the walk is inside of.
     enum Inside {
         /// A map; `true` while its next node is a key.
@@ -130,8 +381,7 @@ fn places(text: &str) -> BTreeMap<String, (u64, u64)> {
     let mut places = BTreeMap::new();
     let mut inside: Vec<Inside> = Vec::new();
     let mut path: Vec<String> = Vec::new();
-    // Where the key of the value at hand is: a value that starts on a later line than its key (a map or a
-    // list in block style, a text in block style) is shown at its key, and so is every map and list.
+    // Where the key of the value at hand is.
     let mut key_at = None;
 
     for parsed in Parser::new_from_str(text) {
@@ -180,10 +430,12 @@ fn places(text: &str) -> BTreeMap<String, (u64, u64)> {
                 Some(Inside::Map(_)) | None => {}
             }
             if !path.is_empty() {
+                let at = |marker: Marker| (marker.line() as u64, marker.col() as u64 + 1);
                 let below = |key: &Marker| opens.is_some() || span.start.line() > key.line();
-                let start = key_at.take().filter(below).unwrap_or(span.start);
-                let place = (start.line() as u64, start.col() as u64 + 1);
-                places.entry(path.join(".")).or_insert(place);
+                let key = key_at.take();
+                let shown = at(key.filter(below).unwrap_or(span.start));
+                let key = key.map(at);
+                places.entry(path.join(".")).or_insert(Place { key, shown });
             }
             if let Some(opened) = opens {
                 inside.push(opened);
@@ -227,7 +479,7 @@ inline:
 after: last
 ";
         let found = places(text);
-        let at = |path: &str| found.get(path).copied();
+        let at = |path: &str| found.get(path).map(|place| place.shown);
         // Elements of a list are counted from 0.
         assert_eq!(at("a"), Some((1, 1)));
         assert_eq!(at("a.0"), Some((2, 5)));
