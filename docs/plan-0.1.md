@@ -37,7 +37,7 @@ device; such runs need the owner's permission (`CLAUDE.md`).
 | A2 | The layers `defaults`, `files`, `managed` and their merge rules (ADR 0005) | no | yes: read and merged at the start; section 5 |
 | A3 | A change is applied as a whole without a restart, or rejected as a whole | no | yes: `Node::apply`; nothing calls it in the program until A4; section 5 |
 | A4 | Watching the configuration files | no | yes: `jukeletd run` applies an edited file within about a second; S-25's first two points pass with the built program; section 5 |
-| A5 | The CLI: `jukelet config check`, `config diff`, diagnostics | no | |
+| A5 | The CLI: `jukelet config check`, `config diff`, diagnostics | no | yes: the program `jukelet` with `config check`, `config show`, `config diff` and `status`; section 5 |
 | A6 | Overrides written to the managed layer through the API; S-25 as a whole | no | |
 
 ### B. Screens and tiles (ADR 0011)
@@ -220,6 +220,23 @@ Built in A2 on 2026-11-30; `config-schema.md`, section 10, says what a document 
 - Found by the review of A3 and left: when a tile cannot be rendered, `Node::show` leaves its key out of what
   the API says the surface shows, so a client that presses by position presses the wrong key. It is older than
   A3 and no label is known that the renderer refuses; rows B4 and B5 work on what a tile shows.
+- A5 (2026-11-30): the program `jukelet` (`crates/jukelet`, the CLI of ADR 0003) reads a configuration from disk
+  with the host's `Layers`, as `jukeletd run` does, and needs no running node for it. `config check` says whether
+  a node would apply it, with every problem's file and line; `config show` prints the effective configuration as
+  JSON, which is YAML too, or with `--origins` one line per value with the layer, document and line that says
+  it; `config diff` lists what the managed file overrides, value by value, with where the override and the
+  overridden value are written, and marks overrides that change or remove nothing. `status` asks a running node
+  over its API for its surfaces and outputs and what they do; that is all of "diagnostics" so far.
+- The host gives the CLI `Layers::effective` (the merge and `origin` of a path) and `Layers::overrides`; the
+  listing itself is the core's (`layers::overrides`). A6 can use both to tell the panel where an entity is
+  defined and that it is overridden.
+- What `config diff` does not do, of what ADR 0005 says of it: print the overrides as a patch for the author to
+  fold into their files, and drop them. Dropping is a change to the managed layer, which nothing writes before
+  A6. `check` does not ask the plugins: a plugin the program does not have, or settings a plugin refuses, show
+  only when a node applies the configuration.
+- `status` speaks plain HTTP to an address of this machine with a client of its own, a dozen lines; the generated
+  client of ADR 0007 does not exist. Its test answers like a node from canned text; with a real node it was
+  tried by hand against `jukeletd demo`.
 - Not built of flow 7: the change is not recorded (the audit trail of ADR 0005, with the origin "file"), and no
   event tells the clients of the API that the configuration changed; they see the redrawn surfaces. A changed
   instance is created while the old one exists, so a plugin that holds a device exclusively refuses a change of

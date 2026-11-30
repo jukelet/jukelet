@@ -534,6 +534,11 @@ Since milestone 0.1 (2026-11-30) a configuration is read as the layers `defaults
   seconds: the folder is walked at every twentieth look, because it may hold much besides documents.
 - `jukeletd run` names the managed file when it starts and says when it is not there, so that a mistyped path does not
   pass for a household that changed nothing.
+- The program `jukelet` reads the same documents without a node: `jukelet config check` validates them, `jukelet config
+  show` prints the effective configuration (as JSON, which is a document of this schema; `--origins` gives the layer,
+  document and line of each value), and `jukelet config diff` lists the overrides of the managed file. An override is
+  one value: where maps merge, each value inside them is listed by itself, a list is one value, and a removal marker is
+  listed as what it removes.
 - A mistake of shape (an unknown key, a wrong type, a missing field) is found in the merged document, so its text now
   comes from `serde` and carries the keys that lead to it: `home.yaml:21:5: profiles.family.colour: unknown field …`.
   The path is found with `serde_path_to_error` 0.1.20 (MIT OR Apache-2.0, checked on 2026-11-30), which the build

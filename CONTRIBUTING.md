@@ -77,6 +77,11 @@ given after the program ends.
 Close the vendor's Stream Deck program first: it holds the device. On Linux the program needs the right to open
 the device's `hidraw` node.
 
+`cargo run -p jukelet -- config check <file or folder> [--managed <file>]` reads a configuration as a node would
+and says whether it is valid, with the file and line of every problem; `config show` prints what the layers merge
+to (`--origins` adds where each value is written), `config diff` lists what the managed file overrides, and
+`status` asks a running node what it has. `cargo run -p jukelet` alone prints the usage.
+
 `cargo deny` needs [cargo-deny](https://github.com/EmbarkStudios/cargo-deny). CI also builds the portable crates
 for `xtensa-esp32s3-none-elf`, which needs Espressif's compiler (installed with
 [espup](https://github.com/esp-rs/espup)); running that check locally is optional.
