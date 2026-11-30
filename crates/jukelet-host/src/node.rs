@@ -839,7 +839,7 @@ impl Node {
                                 true => "it was told to stop again".to_owned(),
                                 false => format!(
                                     "it was told to stop {} times and is not told again; a stop through the API \
-                                     still reaches it",
+                                     reaches it while the output stays attached",
                                     jukelet_core::STOPS_AFTER_END
                                 ),
                             };

@@ -626,7 +626,8 @@ fn a_start_that_the_output_stops_before_it_is_audible_did_not_play() {
 }
 
 /// A real output may ignore the stop at the timeout and start late. The node tells it to stop again and says so,
-/// the API keeps saying that nothing plays, and a stop through the API still reaches it (found by the review of B5).
+/// the API keeps saying that nothing plays, and a stop through the API reaches it while it stays attached (found by
+/// the review of B5).
 #[test]
 fn a_late_start_after_the_timeout_is_stopped_again_and_logged() {
     use jukelet_api::playback::{NowPlaying, Stop};
