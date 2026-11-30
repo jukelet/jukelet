@@ -199,8 +199,14 @@ fn the_widget_follows_what_plays_from_the_press_to_the_end() {
             ..Tile::default()
         }
     );
+    core.step(report(2, Transport::Playing));
     let deck = tiles(&core.step(report(2, Transport::Stopped)), DECK).unwrap();
-    assert_eq!(deck[5], nothing());
+    assert_eq!(deck[5], nothing(), "it played and ended");
+
+    // A start that the output stops before it was audible did not play, and the widget says so.
+    core.step(press(DECK, 0));
+    let deck = tiles(&core.step(report(3, Transport::Stopped)), DECK).unwrap();
+    assert_eq!(deck[5], showing_sam(Live::Failed));
 }
 
 #[test]

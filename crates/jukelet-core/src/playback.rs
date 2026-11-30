@@ -8,7 +8,8 @@
 //! indicator of its tiles. A start that is not audible within [`STARTING_TIMEOUT`] is given up: the output is told
 //! to stop, so that nothing begins to sound later unseen, and the item's tiles say that it did not play
 //! (requirements, section 2: "a starting indicator until sound is actually audible, with a timeout";
-//! `docs/architecture/flows.md`, flow 1). A second press on the item while it starts is dropped.
+//! `docs/architecture/flows.md`, flow 1). A start that the output reports stopped before it was ever audible did not
+//! play either, and its tiles say so too. A second press on the item while it starts is dropped.
 //!
 //! Once the output has made a request audible, it is never starting again: a later report that it transitions (a
 //! stream that buffers, a speaker between the tracks of its queue) keeps the tiles as they were, playing or paused,
@@ -257,14 +258,24 @@ impl Playback {
         if matches!(state, Transport::Playing | Transport::Paused) {
             current.audible = Some(state);
         }
-        if state == Transport::Stopped {
-            attached.playing = None;
-        }
-        vec![Output::Event(Event::PlaybackChanged {
-            output,
+        let mut outputs = vec![Output::Event(Event::PlaybackChanged {
+            output: output.clone(),
             item,
             state,
-        })]
+        })];
+        if state == Transport::Stopped {
+            // A start that ends before it was ever audible, and that nobody asked to stop (that ends it at once), did
+            // not play: its tiles say so, as after the timeout (found by the review of B5).
+            if let Some(current) = attached
+                .playing
+                .take()
+                .filter(|current| current.audible.is_none())
+            {
+                attached.failed = Some(current.asked);
+                outputs.push(Output::Event(Event::StartFailed { output, item }));
+            }
+        }
+        outputs
     }
 
     /// The title of an item the node knows.

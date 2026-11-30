@@ -300,3 +300,40 @@ fn a_stop_asked_for_while_starting_ends_the_start_without_a_mark() {
     let outputs = core.step(report(2, Transport::Stopped));
     assert_eq!(lives(&outputs), Some([Live::Idle, Live::Idle]));
 }
+
+/// A start that the output reports stopped before it was ever audible did not play: the tile is marked as after the
+/// timeout, and an event says that the start failed, apart from the timeout (found by the review of B5, where the
+/// tile went back to idle without a word). One that played and ended, or that another item replaced, did not fail.
+#[test]
+fn a_start_that_stops_before_it_is_audible_failed() {
+    let mut core = node();
+    core.step(press(0));
+    core.step(report(1, Transport::Transitioning));
+    let outputs = core.step(report(1, Transport::Stopped));
+    assert_eq!(
+        events(&outputs),
+        [
+            Event::PlaybackChanged {
+                output: speaker(),
+                item: radio("trojka").id,
+                state: Transport::Stopped
+            },
+            Event::StartFailed {
+                output: speaker(),
+                item: radio("trojka").id
+            }
+        ]
+    );
+    assert_eq!(lives(&outputs), Some([Live::Failed, Live::Idle]));
+    assert!(!core.waits());
+
+    // Replaced: the end of the first request is not even recorded.
+    core.step(press(0));
+    core.step(press(1));
+    assert_eq!(core.step(report(2, Transport::Stopped)), Vec::new());
+    // Played and ended.
+    core.step(report(3, Transport::Playing));
+    let outputs = core.step(report(3, Transport::Stopped));
+    assert_eq!(lives(&outputs), Some([Live::Idle, Live::Idle]));
+    assert_eq!(events(&outputs).len(), 1);
+}

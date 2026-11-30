@@ -283,7 +283,13 @@ fn what_plays_goes_on_and_the_next_press_follows_the_new_setup() {
             .any(|output| matches!(output, Output::Effect(Effect::Stop { .. }))),
         "{outputs:?}"
     );
-    // Its transport is still followed to the end.
+    // Its transport is still followed to the end. It played first: a start that stops before it is audible did
+    // not play, which is another story (`busy.rs`).
+    core.step(Input::TransportChanged {
+        output: key("living-room"),
+        play: PlayId(1),
+        state: Transport::Playing,
+    });
     let outputs = core.step(Input::TransportChanged {
         output: key("living-room"),
         play: PlayId(1),
