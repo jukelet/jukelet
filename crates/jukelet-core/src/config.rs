@@ -341,7 +341,8 @@ fn seconds(written: &str) -> Option<u32> {
 /// first page, as [`layout::Pinned`] lays them out; otherwise it would not be used.
 ///
 /// The variants of a fixed layout are checked against the slots of the screen's `template` too: a position at a
-/// key a slot takes on the variant's grid is refused, and the slots count among the keys that are not free. The
+/// key a slot takes on the variant's grid is refused, so are two slots that hold their keys at one key of that
+/// grid, and the slots count among the keys that are not free. The
 /// unused variants of an automatic layout are not, so that a higher layer can add a template to the household
 /// and turn a screen to the automatic layout in one change.
 fn layout(
@@ -386,6 +387,31 @@ fn layout(
                 slots.iter().map(|slot| (slot.anchor, slot.content.turns())),
             )
         });
+        // Two slots that hold their keys at one key of this grid: the later would never be shown here. Paging slots
+        // are not counted, as one that loses its key only sends its paging key to the last free key.
+        if let Some((template, slots)) = template {
+            let mut holding: BTreeMap<usize, &Slug> = BTreeMap::new();
+            for slot in slots.iter().filter(|slot| slot.content.turns().is_none()) {
+                let Some(key) = slot.anchor.key(grid) else {
+                    continue;
+                };
+                if let Some(first) = holding.get(&key) {
+                    let later = &slot.key;
+                    let position = grid.position(key).expect("the key is on the grid");
+                    let (row, column) = (position.row + 1, position.column + 1);
+                    problem(
+                        at.clone(),
+                        format!(
+                            "on this grid the slots '{first}' and '{later}' of the template '{template}' are both \
+                             at row {row}, column {column}, and '{later}' would not be shown; move one of them, or \
+                             drop one on this screen with `slots: {{ {later}: false }}`"
+                        ),
+                    );
+                    continue;
+                }
+                holding.insert(key, &slot.key);
+            }
+        }
         let mut taken: BTreeMap<Position, &Slug> = BTreeMap::new();
         let mut placed = BTreeMap::new();
         for (placement, &[row, column]) in positions {
