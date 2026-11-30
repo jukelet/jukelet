@@ -75,7 +75,7 @@ and a state view).
 ## 0.1 Reference hardware
 
 **Scope**
-- Stream Deck plugin (Mini, MK.2, XL first; hot-plug and reconnect, F-CS-4); brightness and night dimming
+- Stream Deck plugin (MK.2 and XL first; hot-plug and reconnect, F-CS-4); brightness and night dimming
   (F-CS-6, basic).
 - Sonos plugin (discovery, transport, volume, events, groups read-only); the node's own audio output (F-OUT-4)
   with a local player for files and radio streams.
@@ -94,7 +94,8 @@ and a state view).
 - Press feedback and warm screen transition meet the Full budget on a Raspberry Pi 4, measured in CI nightly.
 - Two output types exist (Sonos and local), and no core code names either (checked by the boundary test).
 
-**Postponed**: Stream Deck Plus dials and touch strip (0.3); profiles; Spotify.
+**Postponed**: Stream Deck Plus dials and touch strip (0.3); the Stream Deck Mini, which speaks an older protocol,
+until the project has a device to try it on; profiles; Spotify.
 
 ## 0.2 Listeners
 
