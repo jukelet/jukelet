@@ -473,7 +473,8 @@ What the first meeting with a YAML reader (`serde-saphyr` 2.2.0, 2026-11-29) set
   output or profile) is reported with the keys that lead to the value, all at once, and since milestone 0.1 with
   the line and column too, as S-25 asks. The model is validated after reading and carries no positions, so the
   host goes through the text a second time to find where the value at those keys is written. A map or a list is
-  shown at its key; a value under an alias, or under a key that is not plain text, at what is around it.
+  shown at its key, and so is a text in block style; a value under an alias (also one merged in with `<<`), or
+  under a key that is not plain text, at what is around it. Columns count characters, as the reader's do.
 - Anchors and aliases are accepted by the reader, although ADR 0005 restricts documents to the JSON data model.
 - The device in `<output>/<device>` is the identifier the output plugin reports, and it must have the form of a
   configuration key. The draft's `outputs.<key>.devices` with `match`, which gives a device a key of the

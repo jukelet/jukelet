@@ -5,7 +5,7 @@
 //! reason (S-25), and nothing of it is applied.
 
 use jukelet_core::config::{Config, Document, validate};
-use serde_saphyr::granit_parser::{Event, Parser};
+use serde_saphyr::granit_parser::{Event, Marker, Parser};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::Path;
@@ -14,7 +14,9 @@ use std::path::Path;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Diagnostic {
     pub file: String,
-    /// The line and column, counted from 1, where the reader knows them.
+    /// The line and column, counted from 1, where the reader knows them. A column counts characters (Unicode
+    /// scalar values), as the YAML reader does; an editor that counts otherwise shows another number after an
+    /// emoji on the same line.
     pub position: Option<(u64, u64)>,
     /// The keys that lead to the value, where the problem is in what the document says and not in how it is
     /// written: `stations.demo.output`.
@@ -96,7 +98,12 @@ fn place(places: &BTreeMap<String, (u64, u64)>, path: &str) -> Option<(u64, u64)
         if let Some(place) = places.get(path) {
             return Some(*place);
         }
-        path = path.rsplit_once('.')?.0;
+        let (around, name) = path.rsplit_once('.')?;
+        // A value that a map takes over from another one, written in place: `<<: { home: stories }`.
+        if let Some(place) = places.get(&format!("{around}.<<.{name}")) {
+            return Some(*place);
+        }
+        path = around;
     }
 }
 
@@ -106,7 +113,8 @@ fn place(places: &BTreeMap<String, (u64, u64)>, path: &str) -> Option<(u64, u64)
 ///
 /// The reader that fills the model does not say where a value was, so the text is gone through once more for
 /// that, and only when a document has problems. What this does not follow (a key that is not plain text, an
-/// alias) is left out, and a problem there is shown at what is around it.
+/// alias, also one that a map takes its entries from) is left out, and a problem there is shown at what is
+/// around it.
 ///
 /// [`Problem::path`]: jukelet_core::config::Problem::path
 fn places(text: &str) -> BTreeMap<String, (u64, u64)> {
@@ -122,8 +130,8 @@ fn places(text: &str) -> BTreeMap<String, (u64, u64)> {
     let mut places = BTreeMap::new();
     let mut inside: Vec<Inside> = Vec::new();
     let mut path: Vec<String> = Vec::new();
-    // Where the key of the value at hand is: a map or a list under a key is shown at its key, because in
-    // block style it starts on the next line, at its first entry.
+    // Where the key of the value at hand is: a value that starts on a later line than its key (a map or a
+    // list in block style, a text in block style) is shown at its key, and so is every map and list.
     let mut key_at = None;
 
     for parsed in Parser::new_from_str(text) {
@@ -172,10 +180,8 @@ fn places(text: &str) -> BTreeMap<String, (u64, u64)> {
                 Some(Inside::Map(_)) | None => {}
             }
             if !path.is_empty() {
-                let start = key_at
-                    .take()
-                    .filter(|_| opens.is_some())
-                    .unwrap_or(span.start);
+                let below = |key: &Marker| opens.is_some() || span.start.line() > key.line();
+                let start = key_at.take().filter(below).unwrap_or(span.start);
                 let place = (start.line() as u64, start.col() as u64 + 1);
                 places.entry(path.join(".")).or_insert(place);
             }
@@ -191,4 +197,52 @@ fn places(text: &str) -> BTreeMap<String, (u64, u64)> {
         }
     }
     places
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{place, places};
+
+    #[test]
+    fn places_follow_lists_block_texts_and_merged_maps() {
+        let text = "\
+a:
+  - one
+  - { b: two }
+  -
+    - three
+text: |
+  first line
+folded:
+  >-
+  words
+base: &base { home: gone }
+copy:
+  <<: *base
+  name: C
+inline:
+  <<: { home: gone }
+? [odd, key]
+: value
+after: last
+";
+        let found = places(text);
+        let at = |path: &str| found.get(path).copied();
+        // Elements of a list are counted from 0.
+        assert_eq!(at("a"), Some((1, 1)));
+        assert_eq!(at("a.0"), Some((2, 5)));
+        assert_eq!(at("a.1.b"), Some((3, 10)));
+        assert_eq!(at("a.2.0"), Some((5, 7)));
+        // A text in block style is shown at its key, as a map is.
+        assert_eq!(at("text"), Some((6, 1)));
+        assert_eq!(at("folded"), Some((8, 1)));
+        // What a map takes over in place is found; what it takes over through an alias is not, and the
+        // problem is shown at the map.
+        assert_eq!(place(&found, "inline.home"), Some((16, 15)));
+        assert_eq!(place(&found, "copy.home"), Some((12, 1)));
+        assert_eq!(place(&found, "copy.name"), Some((14, 9)));
+        // A key that is not plain text does not stop the walk.
+        assert_eq!(at("after"), Some((19, 8)));
+        assert_eq!(place(&found, "nothing.like.it"), None);
+    }
 }
