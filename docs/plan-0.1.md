@@ -53,7 +53,7 @@ device; such runs need the owner's permission (`CLAUDE.md`).
 | B1 | Several screens and navigation with history | no | yes: placements that open screens, `nav.back`, `nav.home`; a returning surface as D7 recommends; section 6 |
 | B2 | Fixed layouts with a variant per geometry | no | yes: `layout: fixed` with a variant per grid, the automatic layout on other grids; S-18 as far as section 6 says; D9 |
 | B3 | Layout templates with fixed slots on anchors | no | yes: templates for the household and each screen with slots for "back", "home" and paging on anchors, household → screen; S-18 as far as section 6 says; D10 |
-| B4 | Icons from the remaining sources (F-TILE-1) and badges | no | yes: icons from PNG and JPEG files in the folder of the configuration, read off the node's thread and read again when they change; the badge of an unavailable item; every key in `surface.screen` also when its tile cannot be rendered; the other sources wait (D11, D12); section 6 |
+| B4 | Icons from the remaining sources (F-TILE-1) and badges | no | yes: icons from PNG and JPEG files in the folder of the configuration, read off the node's thread and read again when they change; the badge of an unavailable item; every key in `surface.screen` also when its tile cannot be rendered; the other sources wait (D11, D12); the findings of its review fixed, and its questions of reading put to the owner in D11; section 6 |
 | B5 | The live now-playing widget and the busy indicator with its timeout | no | |
 
 ### C. Sound
@@ -803,3 +803,9 @@ in more detail.
 - `Node::wait_for_pictures`, which blocks the node's thread, exists only for tests and benchmarks (after the review of
   B4), with the feature `test-support` of `jukelet-host`, which its own tests and benchmark enable through a
   dev-dependency on the crate.
+- After the review of B4, `press_feedback` ran three times again (same machine, release build, 95th percentile, 32
+  keys): press feedback 0.033 to 0.061 ms warm and 0.35 to 1.4 ms cold (one run of each high), screen transition
+  0.032 to 0.035 ms warm and 3.9 to 4.0 ms cold, configuration apply 0.073 to 0.33 ms warm and 0.24 to 0.62 ms cold
+  (one run high), the transition to pictures 0.033 to 0.036 ms warm and 5.0 to 6.7 ms cold, and the image service read
+  31 pictures in 94 to 96 ms at the median. Within the spread of the runs before the review; the budgets are 100,
+  300 and 500 ms on a Raspberry Pi 4, where nothing was measured.
