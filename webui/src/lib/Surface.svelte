@@ -18,6 +18,7 @@
       type="button"
       class="key {key.live}"
       aria-label={key.text || "Empty key"}
+      aria-busy={key.live === "starting" ? "true" : undefined}
       onclick={() => onpress(index)}
     >
       <img src={tileUrl(key.tile)} alt="" draggable="false" />

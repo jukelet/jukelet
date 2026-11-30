@@ -18,6 +18,15 @@ const shown: Shown = {
   ],
 };
 
+const starting: Shown = {
+  ...shown,
+  keys: [
+    { tile: "eeee", label: "Scale", live: "starting", text: "Scale, starting" },
+    { tile: "ffff", label: "Scale", live: "starting", text: "now playing, Scale, starting" },
+    ...shown.keys.slice(1, 3),
+  ],
+};
+
 describe("a control surface in the browser", () => {
   it("shows every key as a button named by the tile's text", () => {
     render(Surface, { shown, onpress: () => {} });
@@ -50,6 +59,12 @@ describe("a control surface in the browser", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Scale" }));
     await fireEvent.click(screen.getByRole("button", { name: "Empty key" }));
     expect(onpress.mock.calls).toEqual([[1], [3]]);
+  });
+
+  it("marks a key whose item is starting as busy, and no other", () => {
+    render(Surface, { shown: starting, onpress: () => {} });
+    const busy = screen.getAllByRole("button").map((button) => button.getAttribute("aria-busy"));
+    expect(busy).toEqual(["true", "true", null, null]);
   });
 
   it("says which page it is when there are several", () => {
