@@ -533,8 +533,13 @@ What the first meeting with a YAML reader (`serde-saphyr` 2.2.0, 2026-11-29) set
   may go and then takes the last free key; between two slots of one kind the one whose key sorts first has it. No
   validation can see this on grids without a variant, because the grids are the devices'. Until the review of B3
   the key order alone decided, so that a paging slot could take "back" off a grid.
-  Where the slots of a template would leave a grid no key for content beside the paging keys, the screen is laid out
-  on that grid without them, so that nothing is lost.
+  When a screen's content does not fit on one page of a grid and the slots that hold keys leave that grid two keys or
+  fewer, too few for the paging keys and a placement beside them, the screen is laid out on that grid without its
+  slots, so that nothing is lost. That depends on the content as well as the grid: on 2 × 2 keys with "back" and
+  "home", two placements are shown beside both, and a third makes both go, so a surface can lose its way back when a
+  placement is added. None of the project's decks is that small for a template of "back" and "home" (a Mini keeps
+  four keys); a template that holds four keys, as the `child` template of section 4 does, would do it on a Mini.
+  Whether slots should give way one at a time instead waits for the owner (`plan-0.1.md`, section 1, D10).
 - A variant of a fixed layout leaves the keys of the screen's slots to them: a position at a key that a slot takes on
   the variant's grid, a paging slot's too, is refused, and the keys the slots hold count against the room for paging
   keys. The unused variants of an automatic layout are checked as before, without the template.
