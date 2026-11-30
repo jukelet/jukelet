@@ -1,0 +1,343 @@
+//! A configuration in layers of documents (ADR 0005): what runs is their merge, and a problem names the
+//! document it is written in.
+
+use jukelet_core::config::layers::Layer;
+use jukelet_core::light::Light;
+use jukelet_domain::id::ConfigKey;
+use jukelet_host::config::{Diagnostic, Layers, read};
+use std::path::{Path, PathBuf};
+
+/// The household's devices, as a maker wrote them.
+const DEVICES: &str = "\
+schema: 1
+sources:
+  files: { plugin: local-files, settings: { roots: [/media/stories] } }
+outputs:
+  browser: { plugin: simulated-output }
+stations:
+  demo:
+    output: browser/tab
+    default-profile: family
+    brightness: 70
+";
+
+/// The household's profiles and screens, in a second file.
+const LIBRARY: &str = "\
+schema: 1
+profiles:
+  family:
+    name: Family
+    home: stories
+screens:
+  stories:
+    name: Stories
+    placements:
+      bookworm: { order: 20, item: { source: files, path: stories/bookworm.mp3 }, label: Bookworm }
+      sam: { order: 10, label: Sam }
+  music:
+    name: Music
+";
+
+fn key(text: &str) -> ConfigKey {
+    text.parse().unwrap()
+}
+
+/// The two files of the household, and what was changed through the program on top.
+fn household(managed: &str) -> Layers {
+    let layers = Layers::new()
+        .with(Layer::Files, "devices.yaml", DEVICES)
+        .with(Layer::Files, "library.yaml", LIBRARY);
+    if managed.is_empty() {
+        layers
+    } else {
+        layers.with(Layer::Managed, "managed.yaml", managed)
+    }
+}
+
+fn problems(layers: &Layers) -> Vec<String> {
+    layers
+        .config()
+        .expect_err("the configuration is not valid")
+        .iter()
+        .map(Diagnostic::to_string)
+        .collect()
+}
+
+/// The keys of a screen's placements, in screen order.
+fn placements(layers: &Layers, screen: &str) -> Vec<String> {
+    let config = layers.config().expect("the configuration is valid");
+    config.screens[&key(screen)]
+        .placements()
+        .iter()
+        .map(|placement| format!("{}={}", placement.key, placement.label))
+        .collect()
+}
+
+#[test]
+fn the_documents_of_a_layer_are_one_configuration() {
+    let config = household("").config().expect("the household is valid");
+    assert_eq!(config.station.home, key("stories"));
+    assert_eq!(config.station.light.map(|light| light.awake), Some(70));
+    assert_eq!(config.screens.len(), 2);
+    assert_eq!(config.items.len(), 1);
+}
+
+#[test]
+fn the_managed_layer_overrides_the_files_value_by_value() {
+    // One label and the order of one placement change, a placement is added, one is removed, a field is
+    // removed, and a screen is removed; everything else is the files'.
+    let managed = "\
+schema: 1
+stations:
+  demo:
+    brightness: { $remove: true }
+screens:
+  stories:
+    placements:
+      bookworm: { label: The Bookworm, order: 5 }
+      sam: { $remove: true }
+      clock: { order: 30, label: Clock }
+  music: { $remove: true }
+";
+    let layers = household(managed);
+    assert_eq!(
+        placements(&layers, "stories"),
+        ["bookworm=The Bookworm", "clock=Clock"]
+    );
+    let config = layers.config().unwrap();
+    assert!(!config.screens.contains_key(&key("music")));
+    assert_eq!(config.station.light, None::<Light>);
+    assert_eq!(
+        config.items.len(),
+        1,
+        "the overridden placement kept its item"
+    );
+
+    // The files are as they were: without the managed layer the household is what its maker wrote.
+    assert_eq!(
+        placements(&household(""), "stories"),
+        ["sam=Sam", "bookworm=Bookworm"]
+    );
+}
+
+#[test]
+fn a_problem_names_the_document_and_the_line_it_is_written_in() {
+    // A contradiction that an override brings is shown in the managed document.
+    let layers = household("schema: 1\nprofiles:\n  family:\n    home: lullabies\n");
+    let found = layers.config().unwrap_err();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].layer, Some(Layer::Managed));
+    assert_eq!(
+        found[0].to_string(),
+        "managed.yaml:4:11: profiles.family.home: there is no screen 'lullabies'"
+    );
+
+    // One that removing brings is shown where the value that now points at nothing is written.
+    let layers = household("schema: 1\nscreens:\n  stories: { $remove: true }\n");
+    let found = layers.config().unwrap_err();
+    assert_eq!(found[0].layer, Some(Layer::Files));
+    assert_eq!(
+        found[0].to_string(),
+        "library.yaml:5:11: profiles.family.home: there is no screen 'stories'"
+    );
+
+    // A value of the wrong shape, and what an entity lacks, are found through the merge as well.
+    assert_eq!(
+        problems(&household(
+            "schema: 1\nscreens:\n  stories:\n    placements:\n      sam: { order: first }\n"
+        )),
+        [
+            "managed.yaml:5:21: screens.stories.placements.sam.order: invalid type: string \"first\", expected i32"
+        ]
+    );
+    assert_eq!(
+        problems(&household(
+            "schema: 1\nscreens:\n  lullabies:\n    placements:\n      moon: { order: 1 }\n"
+        )),
+        ["managed.yaml:3:3: screens.lullabies: missing field `name`"]
+    );
+
+    // What is wrong with single documents and what is wrong with the whole are reported together.
+    let layers = Layers::new()
+        .with(
+            Layer::Files,
+            "devices.yaml",
+            DEVICES.replace("browser/tab", "kitchen/tab"),
+        )
+        .with(
+            Layer::Files,
+            "library.yaml",
+            LIBRARY.replace("schema: 1", "schema: 7"),
+        )
+        .with(
+            Layer::Files,
+            "more.yaml",
+            "schema: 1\nscreens:\n  music:\n    name: More music\n",
+        )
+        .with(
+            Layer::Managed,
+            "managed.yaml",
+            "schema: 1\nscreens: { stories: { $remove: yes } }\n",
+        );
+    assert_eq!(
+        problems(&layers),
+        [
+            "library.yaml:1:9: schema: this program reads schema 1, the document says 7",
+            "more.yaml:3:3: screens.music: this is also in library.yaml; in the layer 'files' an entity is in \
+             one document",
+            "managed.yaml:2:32: screens.stories.$remove: '$remove' is written with 'true' and nothing else; \
+             found \"yes\"",
+            "devices.yaml:8:13: stations.demo.output: there is no output 'kitchen'",
+        ]
+    );
+}
+
+#[test]
+fn what_no_document_says_is_put_to_no_document_when_several_could_say_it() {
+    let layers = Layers::new()
+        .with(Layer::Files, "a.yaml", "schema: 1\n")
+        .with(Layer::Files, "b.yaml", "schema: 1\n");
+    let found = layers.config().unwrap_err();
+    assert_eq!((found[0].layer, found[0].file.as_deref()), (None, None));
+    assert_eq!(found[0].to_string(), "stations: a node needs a station");
+
+    // The defaults alone are no household.
+    assert_eq!(
+        problems(&Layers::new()),
+        ["stations: a node needs a station"]
+    );
+}
+
+#[test]
+fn a_document_that_cannot_be_read_stops_everything() {
+    let layers = household("schema: 1\nscreens: [\n").with(Layer::Files, "more.yaml", "a: b: c\n");
+    assert_eq!(
+        problems(&layers),
+        [
+            "managed.yaml:2:10: unclosed bracket '['",
+            "more.yaml:1:5: mapping values are not allowed in this context",
+        ]
+    );
+}
+
+/// An empty folder for a test, in the build's temporary directory.
+fn folder(name: &str) -> PathBuf {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("layers")
+        .join(name);
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    folder
+}
+
+#[test]
+fn layers_are_read_from_a_folder_and_a_managed_file() {
+    let folder = folder("household");
+    std::fs::write(folder.join("devices.yaml"), DEVICES).unwrap();
+    std::fs::write(folder.join("library.yml"), LIBRARY).unwrap();
+    // What is not a document of the layer: other files, hidden files, and folders.
+    std::fs::write(folder.join("notes.txt"), "not yaml: [").unwrap();
+    std::fs::write(folder.join(".draft.yaml"), "not yaml: [").unwrap();
+    std::fs::create_dir(folder.join("old.yaml")).unwrap();
+    std::fs::create_dir(folder.join("state")).unwrap();
+    let managed = folder.join("state/managed.yaml");
+
+    // The folder alone, and with a managed file that does not exist yet.
+    assert_eq!(read(&folder).unwrap().screens.len(), 2);
+    let layers = Layers::read(&folder, Some(&managed)).unwrap();
+    assert_eq!(
+        placements(&layers, "stories"),
+        ["sam=Sam", "bookworm=Bookworm"]
+    );
+
+    std::fs::write(
+        &managed,
+        "schema: 1\nscreens:\n  stories:\n    placements:\n      sam: { label: Fireman Sam }\n",
+    )
+    .unwrap();
+    let layers = Layers::read(&folder, Some(&managed)).unwrap();
+    assert_eq!(
+        placements(&layers, "stories"),
+        ["sam=Fireman Sam", "bookworm=Bookworm"]
+    );
+
+    // A problem names the file as it was found.
+    std::fs::write(&managed, "schema: 1\nprofiles:\n  family: { home: gone }\n").unwrap();
+    let found = Layers::read(&folder, Some(&managed))
+        .unwrap()
+        .config()
+        .unwrap_err();
+    let file = found[0].file.as_deref().unwrap();
+    assert!(
+        file.ends_with("managed.yaml") && Path::new(file).is_file(),
+        "{file}"
+    );
+    assert_eq!(found[0].position, Some((3, 19)));
+}
+
+#[test]
+fn what_cannot_be_read_from_disk_is_reported() {
+    let empty = folder("empty");
+    let found = Layers::read(&empty, None).unwrap_err();
+    assert_eq!(found.len(), 1);
+    assert!(
+        found[0]
+            .to_string()
+            .ends_with("empty: the folder has no configuration document (*.yaml, *.yml)"),
+        "{}",
+        found[0]
+    );
+
+    let found = Layers::read(&empty.join("missing.yaml"), None).unwrap_err();
+    assert!(
+        found[0].message.starts_with("the file cannot be read"),
+        "{}",
+        found[0]
+    );
+
+    // A managed layer that is there and cannot be read is not taken for an empty one.
+    let folder = folder("unreadable");
+    std::fs::write(folder.join("home.yaml"), DEVICES).unwrap();
+    let found = Layers::read(&folder.join("home.yaml"), Some(&folder)).unwrap_err();
+    assert_eq!(found[0].layer, Some(Layer::Managed));
+    assert!(
+        found[0].message.starts_with("the file cannot be read"),
+        "{}",
+        found[0]
+    );
+}
+
+/// Documents are merged as data, so a value is what its writing makes it (the JSON data model of ADR 0005).
+#[test]
+fn a_value_is_typed_by_how_it_is_written() {
+    let label = |written: &str| {
+        let managed = format!(
+            "schema: 1\nscreens:\n  stories:\n    placements:\n      sam: {{ label: {written} }}\n"
+        );
+        let config = household(&managed)
+            .config()
+            .map_err(|found| found[0].to_string())?;
+        Ok::<_, String>(
+            config.screens[&key("stories")].placements()[0]
+                .label
+                .clone(),
+        )
+    };
+    // Only `true` and `false` are booleans, as in YAML 1.2; the other words of YAML 1.1 are text.
+    for text in ["yes", "No", "On", "2024-01-01", "\"123\"", "'true'"] {
+        let unquoted = text.trim_matches(['"', '\'']);
+        assert_eq!(label(text).as_deref(), Ok(unquoted));
+    }
+    for (other, found) in [
+        ("123", "integer `123`"),
+        ("true", "boolean `true`"),
+        ("1.5", "floating point `1.5`"),
+    ] {
+        assert_eq!(
+            label(other),
+            Err(format!(
+                "managed.yaml:5:21: screens.stories.placements.sam.label: invalid type: {found}, expected a string"
+            ))
+        );
+    }
+}

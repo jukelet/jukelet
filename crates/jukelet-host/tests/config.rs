@@ -167,7 +167,7 @@ fn a_mistake_in_writing_is_reported_with_its_line() {
     // S-25: the error names the file, the line and the reason.
     assert_eq!(
         problems("schema: 1\nscreens:\n  stories:\n    name: Stories\n    placements: [oops\n"),
-        ["home.yaml:5:17: expected mapping start"]
+        ["home.yaml:5:17: unclosed bracket '['"]
     );
 
     let unknown = problems(&household_with(
@@ -176,13 +176,15 @@ fn a_mistake_in_writing_is_reported_with_its_line() {
     ));
     assert_eq!(unknown.len(), 1);
     assert!(
-        unknown[0].starts_with("home.yaml:21:5: unknown field `colour`"),
+        unknown[0].starts_with("home.yaml:21:5: profiles.family.colour: unknown field `colour`"),
         "{unknown:?}"
     );
 
     let wrong_type = problems(&household_with("order: 20", "order: soon"));
     assert!(
-        wrong_type[0].starts_with("home.yaml:28:16: invalid i32"),
+        wrong_type[0].starts_with(
+            "home.yaml:28:16: screens.stories.placements.bookworm.order: invalid type: string \"soon\""
+        ),
         "{wrong_type:?}"
     );
 
@@ -205,8 +207,34 @@ fn a_mistake_in_writing_is_reported_with_its_line() {
         "{twice:?}"
     );
 
-    let missing = problems("screens: {}\n");
-    assert_eq!(missing, ["home.yaml:1:1: missing field `schema`"]);
+    let missing = problems(&household_with("schema: 1\n", ""));
+    assert_eq!(
+        missing,
+        ["home.yaml: schema: a document says its schema, as in 'schema: 1'"]
+    );
+    for not_a_map in ["", "# nothing yet\n", "- schema: 1\n", "schema\n"] {
+        assert_eq!(
+            problems(not_a_map),
+            ["home.yaml: a document is a map of sections that says its schema, as in 'schema: 1'"],
+            "{not_a_map:?}"
+        );
+    }
+
+    // What a value lacks is shown at the value, and a value of the wrong shape inside a list is found.
+    let nameless = problems(&household_with("    name: Rodzina\n", ""));
+    assert_eq!(
+        nameless,
+        ["home.yaml:19:3: profiles.family: missing field `name`"]
+    );
+    let in_a_list = problems(&household_with(
+        "    default-profile: family\n",
+        "    default-profile: family\n    surfaces:\n      - { plugin: a }\n      - { plugin: b, extra: 1 }\n",
+    ));
+    assert!(
+        in_a_list[0]
+            .starts_with("home.yaml:19:22: stations.demo.surfaces.1.extra: unknown field `extra`"),
+        "{in_a_list:?}"
+    );
 }
 
 #[test]
@@ -289,7 +317,13 @@ fn a_file_is_read_from_disk() {
 
     let missing = read(folder.join("missing.yaml")).unwrap_err();
     assert_eq!(missing.len(), 1);
-    assert!(missing[0].file.ends_with("missing.yaml"));
+    assert!(
+        missing[0]
+            .file
+            .as_deref()
+            .unwrap()
+            .ends_with("missing.yaml")
+    );
     assert!(
         missing[0].message.starts_with("the file cannot be read"),
         "{}",

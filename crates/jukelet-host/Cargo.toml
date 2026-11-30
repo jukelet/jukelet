@@ -26,6 +26,7 @@ tokio = { workspace = true }
 tokio-util = { workspace = true }
 serde = { workspace = true }
 serde-saphyr = { workspace = true }
+serde_path_to_error = { workspace = true }
 
 [dev-dependencies]
 tungstenite = { workspace = true }
