@@ -6,7 +6,7 @@ use crate::picture::{self, Picture};
 use crate::text::{Face, wrap};
 use core::fmt;
 use harfrust::ShapeError;
-use jukelet_domain::tile::{Badge, BadgeKind, Corner, Icon, Live, Tile};
+use jukelet_domain::tile::{BadgeKind, Corner, Icon, Live, Tile};
 
 /// The properties of the surface a tile is rendered for (ADR 0022). Rotation and colour formats other than
 /// 24-bit RGB are added with the first surface that needs them.
@@ -106,10 +106,11 @@ pub fn render(
     let inner = side - 2.0 * margin;
     let has_label = !tile.label.trim().is_empty();
 
-    // The label: under the icon it stands on the bottom margin, alone it is centred. A tile with a badge has its
-    // label where it would be under an icon, so that the badges in the top corners never cover it (found by the
-    // review of B4: a label of three lines lost the end of its first line under the badge).
-    let low = tile.icon.is_some() || !tile.badges.is_empty();
+    // The label: under the icon it stands on the bottom margin, alone it is centred. A tile with a badge, or with the
+    // busy indicator, has its label where it would be under an icon, so that what is drawn in the top corners never
+    // covers it (found by the review of B4: a label of three lines lost the end of its first line under the badge).
+    let busy = tile.live == Live::Starting;
+    let low = tile.icon.is_some() || !tile.badges.is_empty() || busy;
     let mut icon_bottom = side - margin;
     if has_label {
         let (size, max_lines) = match low {
@@ -178,8 +179,32 @@ pub fn render(
         let index = badge.corner as usize;
         if !corners[index] {
             corners[index] = true;
-            draw_badge(&mut image, badge, margin, side, theme, fonts)?;
+            let (sign, colour) = match badge.kind {
+                BadgeKind::Unavailable => ("⚠", theme.warning),
+            };
+            let mark = Mark { sign, colour };
+            draw_mark(&mut image, mark, badge.corner, margin, side, theme, fonts)?;
         }
+    }
+
+    // The busy indicator (ADR 0022: an overlay of the description): an hourglass in the top left corner, drawn as a
+    // badge is, while the item is asked for and not audible yet. It is not animated: the tile changes when the start
+    // does, and not with time, so that a starting tile costs the surface no images until it plays or gives up. It
+    // covers a badge of the same corner, of which there is none yet.
+    if busy {
+        let mark = Mark {
+            sign: "⏳",
+            colour: theme.foreground,
+        };
+        draw_mark(
+            &mut image,
+            mark,
+            Corner::TopLeft,
+            margin,
+            side,
+            theme,
+            fonts,
+        )?;
     }
 
     // The live state is a frame around the tile, in the margin that text and icons leave free.
@@ -205,21 +230,27 @@ pub fn render(
     Ok(image)
 }
 
-/// Draws a badge: a disc in the background colour, which keeps it apart from what is under it, and the badge's
+/// What is drawn in a corner: a badge's sign, or the busy indicator's, in its colour.
+#[derive(Clone, Copy)]
+struct Mark {
+    sign: &'static str,
+    colour: Rgb,
+}
+
+/// Draws a mark in a corner: a disc in the background colour, which keeps it apart from what is under it, and the
 /// sign on it. The disc stands `inset` pixels from the edges of its corner.
-fn draw_badge(
+fn draw_mark(
     image: &mut Image,
-    badge: &Badge,
+    mark: Mark,
+    corner: Corner,
     inset: f32,
     side: f32,
     theme: &Theme,
     fonts: &FontSet,
 ) -> Result<(), RenderError> {
-    let (sign, colour) = match badge.kind {
-        BadgeKind::Unavailable => ("⚠", theme.warning),
-    };
+    let Mark { sign, colour } = mark;
     let diameter = round(side * BADGE);
-    let left = match badge.corner {
+    let left = match corner {
         Corner::TopLeft => inset,
         Corner::TopRight => side - inset - diameter,
     };
