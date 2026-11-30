@@ -9,6 +9,9 @@ a household, with profiles, limits and plugins. It is written from scratch in Ru
   a walking skeleton with simulators and no real devices. `cargo demo` starts it; `README.md` and
   `CONTRIBUTING.md` say how to build, test and run every part. What M0 still lacks is in the open work of
   `docs/README.md`. The next milestone is **0.1**, the first with real devices.
+- `docs/plan-0.1.md` orders the work of 0.1 into stages. A session works on one stage: it starts from that plan,
+  marks what it finished, and writes into the repository whatever the next session must know. Nothing carries
+  over in a conversation.
 - `docs/README.md` is the entry point: reading order, new requirement identifiers and open work.
 - `spikes/` holds throwaway checks made for ADR 0002. They are evidence, not a base to build on, and each has its
   own workspace. Do not add them to the production workspace.
@@ -43,6 +46,20 @@ rewrites hand-written files (ADR 0005). The API, the WebUI and MCP serve the loc
 - Code is licensed `MIT OR Apache-2.0`, documentation CC BY 4.0 (ADR 0026). Linked dependencies must be compatible
   with both licences; MPL-2.0 is allowed and listed; GPL and AGPL components run only as separate programs.
 - Documents and code are in English. Lines in Markdown wrap at 120 characters.
+
+## Review
+
+Every pull request that changes code is reviewed before the owner is asked to merge it.
+
+- The review is independent: it is made by an agent that did not write the change and that is given the pull
+  request, not the author's account of it. In Claude Code this is the `code-review` skill with the number of the
+  pull request, at its usual effort unless the owner asks for more.
+- It looks for defects first: behaviour that differs from the requirement, the ADR or the contract the change
+  names; errors that are swallowed; missing tests for what the change claims; a rule of this file that is broken.
+- A confirmed finding is fixed in a further commit on the same branch, or the pull request says why it stays. The
+  pull request lists what the review found and what became of each finding, and says so when it found nothing.
+- A pull request that changes only documents is read through once more by its author instead.
+- A review is not a merge: only the owner merges.
 
 ## How to work
 
