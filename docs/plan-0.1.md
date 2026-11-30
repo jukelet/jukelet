@@ -28,6 +28,7 @@ Only the owner decides these. A stage that depends on an open decision stops at 
 | D12 | The icon sources of F-TILE-1 that B4 does not build | Remote images after C3, through the outbound HTTP client the stream proxy brings, with the size and type limits and the refusal of loopback of threat model 4.11; provider artwork with C1, C4 and C5; SVG either with `resvg` 0.50.0 on the host as ADR 0022 says (about twenty more linked crates, among them an XML reader) or as PNG made beforehand as the roadmap's lightening of 1.0 proposes, which the owner chooses; the built-in set is the bundled Noto Emoji for 0.1, and a set of named icons waits for themes or packs (section 6) | C3, C4, C5 | waits for the owner |
 | D13 | How the now-playing widget is written, what it shows and what a press on it does: F-ACT-6 names the widget, ADR 0011 gives it a slot, B3 left `SlotContent` an enum for it, and the schema draft has no way of writing a widget | `widget: now-playing` in a slot in the place of its action, or on a placement in the place of its item, screen or action; a slot has exactly one of `action` and `widget`, so turning a slot of a file into the widget takes two values in one change, as turning a placement's item into a screen does; it shows what the station's output plays of Jukelet's as the placement whose press started it shows it now (icon, and label or else the item's title) with its live state, the busy indicator and the mark of a timeout included, and nothing (a dark key, or a placement's own label and icon) while nothing plays; a press on it does nothing; the other widgets of F-ACT-6 are refused (section 6) | B5 | built on the recommendation in B5; waits for the owner's confirmation |
 | D14 | How a surface says how much of its keys' edge it does not show: on the owner's XL the frame of the playing tile was hard to see at the left edge of a key (section 4), and ADR 0022 puts what differs between surfaces in the render profile without saying where a value comes from | A setting of the station, `hidden-edge`, in per cent of a key's side (0 to 20, 0 without it), which the renderer draws every tile inside; no plugin reports one, because nobody has measured a device. To settle it the owner sets `hidden-edge: 2`, `3` and `4` on the XL's station while `jukeletd run` runs (applied within a second, without a restart), presses an item, and looks at the frame on all four sides of the playing key and of the busy key (section 4). If one value makes all four sides equal, the window covers the edge and that value is the XL's, which the Stream Deck plugin should then report per model; if the left side becomes visible only when the right side shows a gap, the device is off-centre, a symmetric edge is the wrong model, and a second device should be compared (section 6) | B5 | built on the recommendation in B5; waits for the owner's trial and decision |
+| D15 | What the busy indicator covers and how long it waits: the requirements carry over "a starting indicator (hourglass) until sound is actually audible, with a timeout", flow 1 drops a second press on a starting tile and ends a start without "audible" before the timeout with a feedback tile, the budgets want "a timeout per output", and none says how long, what "ends" means for the output, or what the tile shows afterwards | A press on a placement that plays is busy from the press (its first frame is the press feedback) until the output reports that it plays or pauses the item, and again while it reports transitioning after that; a second press on the item meanwhile is dropped, a press on another item replaces it; after 15 s (`STARTING_TIMEOUT`, one value for every output) the core gives the request up: the event `StartTimedOut`, `Stop` to the output so that nothing sounds later unseen, the node's log, nothing playing in the API, and the item's tiles and the widget marked as "did not play" until the next press or request; the hourglass is drawn in the top left corner as a badge is, not animated (section 6) | B5 | built on the recommendation in B5; waits for the owner's confirmation |
 
 ADR 0014 (playback sessions) is still proposed and Sonos touches it (foreign sessions, groups). Stage C builds only
 what does not need it and names the places where it will.
@@ -56,7 +57,7 @@ device; such runs need the owner's permission (`CLAUDE.md`).
 | B2 | Fixed layouts with a variant per geometry | no | yes: `layout: fixed` with a variant per grid, the automatic layout on other grids; S-18 as far as section 6 says; D9 |
 | B3 | Layout templates with fixed slots on anchors | no | yes: templates for the household and each screen with slots for "back", "home" and paging on anchors, household → screen; S-18 as far as section 6 says; D10 |
 | B4 | Icons from the remaining sources (F-TILE-1) and badges | no | yes: icons from PNG and JPEG files in the folder of the configuration, read off the node's thread and read again when they change; the badge of an unavailable item; every key in `surface.screen` also when its tile cannot be rendered; the other sources wait (D11, D12); the findings of its review fixed, and its questions of reading put to the owner in D11; section 6 |
-| B5 | The live now-playing widget and the busy indicator with its timeout | no | |
+| B5 | The live now-playing widget and the busy indicator with its timeout | no | yes: the now-playing widget in template slots and as a placement (D13); the busy indicator from a press until the output plays, given up after 15 s with feedback, and a second press dropped (D15); a station's hidden edge for the frame on the XL, which the owner has to try (D14); a surface is sent only keys whose image changed; section 6 |
 
 ### C. Sound
 
@@ -901,3 +902,100 @@ this part in more detail.
   surface entry of the station, which ADR 0005 could not override with one value, because a list is replaced
   whole; pixels instead of per cent, which mean another share of a key on a 72- and a 96-pixel deck behind one
   setting; and an edge per side, which an off-centre device would need and nothing yet shows to be so.
+- The busy indicator (requirements, section 2: "a starting indicator (hourglass) until sound is actually audible, with
+  a timeout"; flow 1; ADR 0022's busy overlay of the tile description). Which presses: a press on a placement whose
+  item the station's output is asked to play, from a deck or from a client of the API (`surface.press`); navigation,
+  paging and widgets act at once and are never busy, and a press that only wakes a dimmed surface does nothing else.
+  From when to when: from the press, in the same step, so that its first frame is the press feedback of
+  NF-PERF-1, until the output reports that it plays or pauses the item; a report that it transitions again after
+  that (a stream that buffers) makes it busy again with a time of its own. What ends it besides: another item
+  replacing it, a stop, the output leaving, and the timeout. A second press on the item while it starts is dropped
+  (flow 1); a press on another item replaces it, as before B5.
+- The timeout (`jukelet_core::STARTING_TIMEOUT`, 15 s): Sonos made a radio stream audible after 2.4 s and a Spotify
+  track after 3.6 s (ADR 0002, check 1), so 15 s leaves several times that before a household is told. At the
+  timeout the request is over: the event `StartTimedOut`, `Stop` to the output so that the item does not start
+  sounding later while the tile says it did not, the node's log (`the output '…' did not make '…' audible within
+  15 s; it was told to stop`), nothing playing in `playback.now-playing` and on the stream, and the item's tiles and
+  the widget marked as refused, in words "did not play" (the words of a refused press changed from "cannot be
+  played" to fit both), until the next press anywhere or the next request. A report of the output about the given-up
+  request is not recorded. The core has no clock: it counts the `TimePassed` it is given, and says that it waits
+  (`Core::waits`) while a start is under way, so that `jukeletd` hands it time then. Tested to the millisecond in
+  `crates/jukelet-core/tests/busy.rs` and through the node, with an output that never reports and time in the
+  program's steps of 20 ms, in `a_start_that_never_becomes_audible_is_given_up_and_reported`
+  (`crates/jukelet-host/tests/node.rs`).
+- How it is drawn: an hourglass on a disc in the top left corner, placed and sized as a badge is, beside the
+  half-strength frame a starting tile had before; the label stands low as on a tile with a badge, so the hourglass
+  never covers it (`the_busy_indicator_does_not_cover_the_label`, reference images `busy-*` and `live-starting`,
+  looked at in all three sizes). It is not animated: a starting tile changes when the start does and not with time,
+  so a start costs a deck one image for the pressed key and one for each widget, and nothing while it waits. A
+  spinner would cost an image a frame on every surface that shows the key; on the XL a key's image is about 2 ms of
+  the node's thread (section 4: 32 keys in 64 to 76 ms). F-TILE-3's "loading" badge, which B4 left to this row, is
+  taken to be this indicator, which ADR 0022 lists among the overlays and the core sets from the live state rather
+  than as a badge; a badge in the top left corner would be covered by it, and the core sets none there.
+- Choices of D15 that the documents leave open, with the alternatives weighed: one timeout for every output, until
+  outputs say how long they take (a field of the plugin contract with C1, or of the output's settings), against a
+  setting per output now that no output needs; a stop at the timeout, against leaving the request to start late,
+  which would leave a tile saying "did not play" over sound; the mark until the next press, as a refused press has,
+  against letting it fade by itself, which the core could now do and which would make it wait for time whenever a
+  mark is shown; and a second press dropped only for the item that starts (flow 1, and the requirements' "a press of
+  a button whose action is still running is dropped"), where ADR 0014, which is proposed, drops every play press for
+  the output while it starts.
+- The tick: the program's loop calls `Node::advance` every 20 ms, and the node hands the core `TimePassed` every
+  tenth of a second, only while the core waits: while a surface may dim (D-5) or a start is under way. A tick
+  composes every tile of every surface and compares them with what each was sent; it sends nothing when nothing
+  changed. Nothing in B5 changes with time alone (no elapsed time, no progress), so a widget on screen costs no
+  image between changes of what plays.
+- Only keys that differ are sent (ADR 0022: "surfaces receive only tiles whose hash changed"): the node keeps the
+  hash of the image each key took and sends a key an image only when it differs, and again after a key refused one.
+  Until B5 one changed tile sent the whole page, 32 images on the XL. The core still sends the host every tile of a
+  surface whose tiles differ, and the API still says every key. What is tested to send only what changes: a press and
+  each report of the output, on two decks of 72 and 96 pixels on different screens
+  (`two_decks_of_different_sizes_are_sent_only_the_keys_that_change`), a tick while busy and while playing, a
+  configuration that adds the widget, takes it off a screen or changes the placement that started what plays
+  (`crates/jukelet-core/tests/widget.rs`, `crates/jukelet-host/tests/widget.rs`), the slot on every page of a screen
+  that pages and the placement where a fixed variant puts it, a dimmed surface, which is sent the change without
+  waking (`a_dimmed_surface_shows_the_widget_change_without_waking`), and a deck unplugged and plugged in again while
+  something plays, which comes back to its screen (D7) with the widget showing it
+  (`a_deck_that_comes_back_while_something_plays_shows_it`). The widget with a picture of the placement that was
+  pressed is drawn through the image service and drawn again when the file changes
+  (`the_now_playing_widget_shows_the_picture_of_what_was_pressed`); it never makes the service read a picture the
+  configuration does not name, so B4's memory bound and D11's question are as they were.
+- Left by B4's review and fixed in B5: a surface whose keys are not square or larger than `LARGEST_TILE` was logged
+  at every change of what it would show; it is said once, and again after the surface left and came back.
+- The API and the WebUI: a key's words name the widget, "now playing, Fireman Sam, playing", "now playing, nothing",
+  or its placement's label while nothing plays; a busy key says "starting". The API's types did not change, so
+  `schemas/*.json` and `api-types.ts` were not regenerated. The WebUI marks a starting key with `aria-busy`, and the
+  demo's configuration has the widget in a template slot at the bottom right, which the end-to-end tests read.
+- Where the widget will need ADR 0014, which is proposed and on which nothing of B5 is built: which session a
+  station's widget shows when a station has outputs with sessions of their own; an output group (Sonos groups,
+  F-SES-7), whose session the widget of every member's station would show; a foreign session (S-22, F-SES-8), which
+  the widget should show with the track the output reports and no owner badge, where the core now knows only what
+  Jukelet started (invariant 10); the owner's badge and "another profile" for a private one (F-SES-6, S-14);
+  a suspended session and "back to mine" (F-SES-5); the idle timeout of a paused session; and the drop of every play
+  press for an output while it starts, which ADR 0014 proposes in place of B5's drop of a second press on one item.
+- What stage C brings to the widget: position and duration from the outputs (C1), for the progress overlay of
+  ADR 0022 and an elapsed time, at which point a redraw rate has to be chosen (a progress bar on a 96-pixel key
+  changes a column every 1/80 of the item; once a second at most is the obvious bound, and it costs an image a
+  second on every surface that shows it); metadata from outputs and sources (C1), with the station's name and the
+  title from ICY for radio (C4) and the tags of files (C5), so that the widget can show the track rather than the
+  placement; artwork from tags (C5) and from providers (D12) through the image service, whose memory D11 asks about;
+  and per-output start times from Sonos's `TRANSITIONING` (C7, C8), for a timeout per output.
+- Not built: a press action for the widget, the other widgets of F-ACT-6 and widgets of plugins (1.0), a mark of a
+  refused press or a timed-out start that fades by itself, a timeout per output, an animated indicator, progress and
+  elapsed time, and words for assistive technology in the household's language (ADR 0024).
+- Measured with `press_feedback` on an Apple M3 Pro (release build, 2026-11-30, 95th percentile, 32 keys), three runs
+  of `origin/main` and of the branch interleaved, after earlier sets of three runs each: press feedback 0.023 to
+  0.028 and 0.023 to 0.028 ms warm, 0.24 to 0.28 and 0.25 to 0.33 ms cold (the cold starting tile now draws the
+  hourglass); screen transition 0.023 and 0.025 to 0.027 ms warm, 2.8 and 2.8 ms cold; transition to pictures 0.024
+  to 0.029 and 0.024 to 0.026 ms warm, 8.3 to 11.5 and 8.3 to 8.9 ms cold; configuration apply 0.051 to 0.061 and
+  0.052 to 0.062 ms warm, 0.19 to 0.20 and 0.17 to 0.19 ms cold. In the first sets a cold transition to pictures had
+  a 95th percentile of 14.9 and, run again, 11.4 ms after B5, against 8.1 to 9.9 before; in the interleaved runs one
+  run before B5 had 11.5 ms, so it is the noise of that row and not the change. New rows, in the seven runs after
+  B5: from a press to the widget's image with the busy indicator, 0.005 to 0.006, 0.010 to 0.012 and 0.023 to 0.034
+  ms on 6, 15 and 32 keys (0.062 ms on 32 in one run that was slower in every row); a tick of 0.1 s while a start is
+  under way, which sends nothing, 0.001, 0.001 to 0.002 and 0.003 ms at the median on 6, 15 and 32 keys, about
+  0.003 % of a core while something starts or a surface may dim, and nothing otherwise. The budgets are
+  100, 300 and 500 ms and 2 % of a core idle on a Raspberry Pi 4, where nothing was measured.
+- Not verified: nothing was run on a Stream Deck or a speaker in B5. How the hourglass and the hidden edge look on
+  the XL is untried (D14 says what to try); the timeout was tested with simulated outputs only, and no real output
+  was made to stall; nothing was measured on a Raspberry Pi.
