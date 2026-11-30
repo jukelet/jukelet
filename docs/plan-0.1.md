@@ -50,7 +50,7 @@ device; such runs need the owner's permission (`CLAUDE.md`).
 |---|---|---|---|
 | B1 | Several screens and navigation with history | no | yes: placements that open screens, `nav.back`, `nav.home`; a returning surface as D7 recommends; section 6 |
 | B2 | Fixed layouts with a variant per geometry | no | yes: `layout: fixed` with a variant per grid, the automatic layout on other grids; S-18 as far as section 6 says; D9 |
-| B3 | Layout templates with fixed slots on anchors | no | |
+| B3 | Layout templates with fixed slots on anchors | no | yes: templates for the household and each screen with slots for "back", "home" and paging on anchors, household → screen; S-18 as far as section 6 says; D10 |
 | B4 | Icons from the remaining sources (F-TILE-1) and badges | no | |
 | B5 | The live now-playing widget and the busy indicator with its timeout | no | |
 
@@ -574,7 +574,10 @@ same as this part in more detail.
 - Layers (ADR 0005): each change of the managed layer over a hand-written file is one value: dropping a slot on a
   screen, bringing back one the file drops, opting a screen out over the slots the file drops, moving a slot. One
   needs two values: taking a slot out of the template while the file drops it on a screen is refused at the file's
-  line, because no template would have the slot it names; the managed layer removes both in one change. Tested through
+  line, because no template would have the slot it names; the managed layer removes both in one change. So is adding
+  a template, or a slot, whose slot falls on a key that a hand-written fixed variant positions: it is refused at the
+  variant's line, and the managed layer also drops the slot on that screen, opts the screen out, or turns its layout
+  to automatic, in the same change. Tested through
   `Layers` and a running node in `crates/jukelet-host/tests/screens.rs`
   (`a_managed_layer_changes_a_template_of_a_file_with_one_value`); the documents and their lines in
   `crates/jukelet-host/tests/config.rs`.
@@ -585,6 +588,24 @@ same as this part in more detail.
 - The defect of section 5 (`Node::show` leaves a tile that cannot be rendered out of what the API says) is untouched: a
   slot's tile goes through the same composer and renderer as a placement's, and the tests above read every key of a
   templated screen through the API. It stays with rows B4 and B5.
+- S-18 as far as B3 goes, in `s_18_one_screen_two_devices_with_fixed_slots_for_back_and_paging` (core): the screen of
+  34 stories, with a template of "back", "home" and the two paging keys, is paged on the XL with the slots at their
+  anchors on every page and the XL's variant around them, and on the Mini with the same slots at the same anchors;
+  both show every story exactly once; "back" and "home" from a later page lead where they say; a story added by a
+  change is shown on both without a restart. This is the scenario's "fixed slots for back and paging", left open by
+  B2. Not of B3: screens attached to profiles and the panel that lists them (0.2). It was not run with the built
+  program or on a device.
+- Measured with `press_feedback` on an Apple M3 Pro (release build, 2026-11-30, three runs each, 95th percentile),
+  before and after B3, on 32 keys: press feedback 0.030 to 0.032 and 0.030 to 0.033 ms warm, 0.38 to 0.44 and 0.38
+  to 0.39 ms cold; screen transition 0.029 to 0.031 and 0.030 to 0.036 ms warm, 3.8 to 4.7 and 3.8 to 4.0 ms cold;
+  configuration apply 0.06 to 0.21 and 0.06 to 0.08 ms warm, 0.23 to 0.32 and 0.23 to 0.25 ms cold. On 6 and 15 keys
+  the runs overlap too. The committed benchmark has no template. A scratch change, not kept, gave every household of
+  the benchmark a template (a "home" slot at `row 1, column 2` and both paging slots) and one placement fewer, so
+  that every page was resolved around slots; three runs on 32 keys gave press feedback 0.031 to 0.036 ms warm and
+  0.41 to 0.61 ms cold, screen transition 0.031 to 0.034 ms warm and 3.8 to 4.3 ms cold, configuration apply 0.09
+  to 0.11 ms warm and 0.24 to 0.32 ms cold. Those households draw other tiles than the committed ones (a dark "home"
+  key on the first screen), so they are not the same work. The budgets are 100, 300 and 500 ms on a Raspberry Pi 4,
+  where nothing was measured.
 - Not built: a profile's template (0.2); changing a slot on one screen other than dropping it; a label or an icon of a
   slot's own; the other contents of slots in the draft (`say.now-playing`, `volume.step`, the active profile) and the
   now-playing widget (B5); slots on dials and touch strips (0.3); `nav.previous-page` and `nav.next-page` as actions of
