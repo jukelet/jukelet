@@ -1,5 +1,6 @@
 //! Several screens on a node, from the configuration document to the simulated deck: placements that open
-//! screens, "back" and "home" (F-ACT-1, ADR 0011), and a configuration that changes under it (ADR 0005).
+//! screens, "back" and "home" (F-ACT-1, ADR 0011), a deck that is unplugged in the middle of it (S-26), and a
+//! configuration that changes under it (ADR 0005).
 
 mod common;
 
@@ -142,6 +143,33 @@ fn home_leads_home_from_anywhere_and_an_item_still_plays() {
     assert_eq!(screen_of(&home), ("stories".into(), "Bajki".into(), 0));
 }
 
+/// S-26 with the simulators and several screens: the deck is unplugged on another screen than home, and shows
+/// that screen again when it is plugged in, with its way back.
+#[test]
+fn an_unplugged_deck_comes_back_to_its_current_screen() {
+    let mut home = in_music();
+    home.surface.borrow_mut().unplug("deck");
+    home.node.pump();
+    assert_eq!(
+        home.node.take_events(),
+        [Event::SurfaceDetached {
+            surface: SurfaceId(1)
+        }]
+    );
+
+    home.surface.borrow_mut().plug("deck");
+    home.node.pump();
+    // The node knows the deck by a new handle, and by its name, which is the same.
+    assert_eq!(
+        home.node.take_events(),
+        [Event::SurfaceAttached {
+            surface: SurfaceId(2)
+        }]
+    );
+    assert_shows_music(&home);
+    assert_eq!(home.press(0, 0), shown_event(2, "stories"));
+}
+
 #[test]
 fn a_screen_removed_while_the_deck_shows_it_sends_the_deck_back() {
     let mut home = in_music();
@@ -157,6 +185,25 @@ fn a_screen_removed_while_the_deck_shows_it_sends_the_deck_back() {
 }
 
 #[test]
+fn a_screen_removed_while_the_deck_is_unplugged_is_not_where_it_comes_back() {
+    let mut home = in_music();
+    home.surface.borrow_mut().unplug("deck");
+    home.node.pump();
+    home.node.take_events();
+    let removed = screens_with("      to-music: { order: 20, screen: music }\n", "");
+    let removed = removed[..removed.find("  music:").unwrap()].to_owned();
+    assert_eq!(
+        home.node.apply(&config(&removed), &Simulators::default()),
+        Ok(true)
+    );
+    assert_eq!(home.node.take_events(), [], "no surface is attached");
+
+    home.surface.borrow_mut().plug("deck");
+    home.node.pump();
+    assert_eq!(screen_of(&home), ("stories".into(), "Bajki".into(), 0));
+}
+
+#[test]
 fn a_changed_screen_keeps_the_deck_on_it() {
     let mut home = in_music();
     let renamed = screens_with("label: Radio", "label: Trójka");
@@ -168,6 +215,38 @@ fn a_changed_screen_keeps_the_deck_on_it() {
     assert_eq!(screen_of(&home), ("music".into(), "Muzyka".into(), 0));
     assert_eq!(home.key(0, 2), drawn(None, "Trójka", Live::Idle));
     assert_eq!(home.press(0, 0), shown_event(1, "stories"));
+}
+
+#[test]
+fn a_surface_that_the_change_replaces_keeps_its_screen() {
+    let mut home = in_music();
+    let plugins = Simulators::default();
+    let taller = screens_with("rows: 2, columns: 3", "rows: 3, columns: 3");
+    assert_eq!(home.node.apply(&config(&taller), &plugins), Ok(true));
+    assert_eq!(
+        home.node.take_events(),
+        [
+            Event::SurfaceDetached {
+                surface: SurfaceId(1)
+            },
+            Event::SurfaceAttached {
+                surface: SurfaceId(2)
+            },
+        ]
+    );
+    // The new instance is a new deck to the program, with the same name.
+    let deck = plugins.surface.borrow().clone().unwrap();
+    assert_eq!(
+        deck.borrow().image("deck", 0, 0).cloned(),
+        drawn(Some("↩"), "", Live::Idle)
+    );
+    let shown = home
+        .node
+        .screen(&Screen {
+            surface: key("deck"),
+        })
+        .unwrap();
+    assert_eq!((shown.screen.to_string(), shown.rows), ("music".into(), 3));
 }
 
 #[test]

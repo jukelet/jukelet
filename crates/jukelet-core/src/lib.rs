@@ -20,10 +20,11 @@ mod navigation;
 mod playback;
 pub mod storage;
 
-pub use navigation::HISTORY;
+pub use navigation::{HISTORY, REMEMBERED};
 
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
+use alloc::string::String;
 use alloc::vec::Vec;
 use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::item::Item;
@@ -63,9 +64,17 @@ pub struct SurfaceId(pub u32);
 /// What the core is told: a command to carry out or an event that happened outside it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Input {
-    /// A surface with this key grid is ready to show tiles. It starts on the first page of the home screen.
-    SurfaceAttached { surface: SurfaceId, grid: Grid },
-    /// The surface is gone, for example unplugged.
+    /// A surface with this key grid is ready to show tiles. `name` is what the surface is called by whatever
+    /// reports it, such as a serial number, and stays the same when it is unplugged and plugged in again,
+    /// whereas the handle need not. A surface that attaches under the name of one that left comes back to the
+    /// screen, page and history that one left with (S-26); the last [`REMEMBERED`] surfaces that left are
+    /// remembered. Another starts on the first page of the home screen.
+    SurfaceAttached {
+        surface: SurfaceId,
+        grid: Grid,
+        name: String,
+    },
+    /// The surface is gone, for example unplugged. Where it was is remembered under its name.
     SurfaceDetached { surface: SurfaceId },
     /// A key was pressed and released on the device. Keys are counted along the rows from the top left, as in
     /// [`Grid::position`]. On a dimmed surface the press only wakes it.
@@ -91,7 +100,7 @@ pub enum Input {
     /// The configuration changed, and this is what the node is set up with from now on (ADR 0005). It takes
     /// the place of the old setup as a whole, in this one step. Surfaces and outputs stay attached, and what
     /// plays goes on playing, also an item that no screen shows any more. A screen that is gone leaves the
-    /// history of every surface. A surface whose screen is gone goes to the newest
+    /// history of every surface, also of surfaces that left. A surface whose screen is gone goes to the newest
     /// screen of its history that is left, or else to the first page of the home screen. A surface stays on its
     /// page if the screen still has it and is otherwise turned to the last page there is; it loses the mark of a
     /// refused press, and is sent tiles only if they, their screen, their page or the number of pages changed.
@@ -262,8 +271,12 @@ impl Core {
     /// the other effects. Tiles come before the rest because they are the feedback for a press.
     pub fn step(&mut self, input: Input) -> Vec<Output> {
         let outputs = match input {
-            Input::SurfaceAttached { surface, grid } => {
-                let mut outputs = self.navigation.attach(surface, grid);
+            Input::SurfaceAttached {
+                surface,
+                grid,
+                name,
+            } => {
+                let mut outputs = self.navigation.attach(surface, grid, name);
                 outputs.extend(self.lights.attach(surface));
                 outputs
             }

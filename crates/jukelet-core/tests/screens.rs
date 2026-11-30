@@ -1,8 +1,8 @@
-//! Core scenarios for several screens: placements that open screens, "back" with its history, "home", and
-//! screens that change under a running node (ADR 0005, ADR 0011,
+//! Core scenarios for several screens: placements that open screens, "back" with its history, "home", a surface
+//! that comes back where it was (S-26), and screens that change under a running node (ADR 0005, ADR 0011,
 //! F-ACT-1).
 
-use jukelet_core::{Core, Effect, Event, HISTORY, Input, Output, Setup, SurfaceId};
+use jukelet_core::{Core, Effect, Event, HISTORY, Input, Output, REMEMBERED, Setup, SurfaceId};
 use jukelet_domain::id::ConfigKey;
 use jukelet_domain::layout::Grid;
 use jukelet_domain::screen::{Action, Placement, Screen, Target};
@@ -101,10 +101,11 @@ fn mini() -> Grid {
     Grid::new(2, 3).unwrap()
 }
 
-fn attach(surface: SurfaceId) -> Input {
+fn attach(surface: SurfaceId, name: &str) -> Input {
     Input::SurfaceAttached {
         surface,
         grid: mini(),
+        name: name.into(),
     }
 }
 
@@ -166,7 +167,7 @@ fn screen(outputs: &[Output], on: SurfaceId) -> (String, usize) {
 /// A deck on `start` that went to `stories`, turned to its second page and opened `music` from there.
 fn deep() -> Core {
     let mut core = core();
-    core.step(attach(DECK));
+    core.step(attach(DECK, "deck"));
     core.step(press(DECK, 0));
     core.step(press(DECK, 5));
     let music = core.step(press(DECK, 3));
@@ -177,7 +178,7 @@ fn deep() -> Core {
 #[test]
 fn a_placement_opens_its_screen_and_back_returns() {
     let mut core = core();
-    let start = core.step(attach(DECK));
+    let start = core.step(attach(DECK, "deck"));
     // "back" leads nowhere on the first screen: the key is there and dark.
     assert_eq!(
         shown(&start, DECK),
@@ -211,7 +212,7 @@ fn a_placement_opens_its_screen_and_back_returns() {
 #[test]
 fn back_and_home_have_icons_of_their_own() {
     let mut core = core();
-    core.step(attach(DECK));
+    core.step(attach(DECK, "deck"));
     let music = core.step(press(DECK, 1));
     let (_, _, keys) = shown(&music, DECK);
     assert_eq!(keys[..3], ["↩", "🏠", "Song"]);
@@ -250,7 +251,7 @@ fn home_goes_to_the_start_and_forgets_the_way() {
 #[test]
 fn home_on_another_page_of_the_home_screen_goes_to_its_first_page() {
     let mut core = Core::new(setup(library(), "stories"));
-    core.step(attach(DECK));
+    core.step(attach(DECK, "deck"));
     let page = core.step(press(DECK, 5));
     assert_eq!(screen(&page, DECK), ("stories".into(), 1));
     let music = core.step(press(DECK, 3));
@@ -259,7 +260,7 @@ fn home_on_another_page_of_the_home_screen_goes_to_its_first_page() {
     assert_eq!(events(&home), shown_event(DECK, "stories", 0));
     // On the first page of the home screen with no history, "home" would change nothing.
     let mut core = Core::new(setup(library(), "music"));
-    let music = core.step(attach(DECK));
+    let music = core.step(attach(DECK, "deck"));
     assert_eq!(shown(&music, DECK).2[..3], ["", "", "Song"]);
     assert_eq!(core.step(press(DECK, 1)), []);
 }
@@ -278,7 +279,7 @@ fn the_history_is_bounded() {
         })
         .collect();
     let mut core = Core::new(setup(screens, "a"));
-    core.step(attach(DECK));
+    core.step(attach(DECK, "deck"));
     // Far more often than the history holds.
     for _ in 0..HISTORY * 2 {
         assert!(!core.step(press(DECK, 1)).is_empty());
@@ -297,8 +298,8 @@ fn the_history_is_bounded() {
 #[test]
 fn each_surface_has_its_own_screen_and_history() {
     let mut core = core();
-    core.step(attach(DECK));
-    core.step(attach(REMOTE));
+    core.step(attach(DECK, "deck"));
+    core.step(attach(REMOTE, "remote"));
     let stories = core.step(press(DECK, 0));
     assert!(
         stories.iter().all(|output| !matches!(
@@ -321,25 +322,60 @@ fn each_surface_has_its_own_screen_and_history() {
     );
 }
 
+/// S-26 in the core: the cable is pulled and plugged in again, and the surface shows its current screen.
 #[test]
-fn a_surface_that_attaches_again_with_another_grid_keeps_its_screen() {
+fn an_unplugged_surface_comes_back_to_its_screen_page_and_history() {
     let mut core = deep();
+    core.step(Input::SurfaceDetached { surface: DECK });
+    // The host knows the deck by another handle now; its name is the same.
+    const AGAIN: SurfaceId = SurfaceId(9);
+    let again = core.step(attach(AGAIN, "deck"));
+    assert_eq!(events(&again), [Event::SurfaceAttached { surface: AGAIN }]);
+    assert_eq!(screen(&again, AGAIN), ("music".into(), 0));
+    let stories = core.step(press(AGAIN, 0));
+    assert_eq!(screen(&stories, AGAIN), ("stories".into(), 1));
+
+    // What was remembered is used once: a second deck under the same name later starts at home.
+    core.step(Input::SurfaceDetached { surface: AGAIN });
+    core.step(attach(SurfaceId(10), "deck"));
+    let twin = core.step(attach(SurfaceId(11), "deck"));
+    assert_eq!(screen(&twin, SurfaceId(11)), ("start".into(), 0));
+}
+
+#[test]
+fn a_surface_that_comes_back_with_another_grid_keeps_its_screen() {
+    let mut core = deep();
+    core.step(Input::SurfaceDetached { surface: DECK });
     let xl = core.step(Input::SurfaceAttached {
         surface: DECK,
         grid: Grid::new(4, 8).unwrap(),
+        name: "deck".into(),
     });
     assert_eq!(screen(&xl, DECK), ("music".into(), 0));
     // Stories fit on one page of 32 keys; the page it left on is the last there is.
     let stories = core.step(press(DECK, 0));
     assert_eq!(screen(&stories, DECK), ("stories".into(), 0));
+    // A surface that attaches again without leaving, with another grid, keeps where it is too.
+    let mini = core.step(attach(DECK, "deck"));
+    assert_eq!(screen(&mini, DECK), ("stories".into(), 0));
 }
 
 #[test]
-fn a_surface_that_was_unplugged_starts_at_home() {
-    let mut core = deep();
-    core.step(Input::SurfaceDetached { surface: DECK });
-    let again = core.step(attach(DECK));
-    assert_eq!(screen(&again, DECK), ("start".into(), 0));
+fn only_the_surfaces_that_left_last_are_remembered() {
+    let mut core = core();
+    let surfaces: Vec<SurfaceId> = (1..=REMEMBERED as u32 + 1).map(SurfaceId).collect();
+    for &surface in &surfaces {
+        core.step(attach(surface, &format!("deck-{}", surface.0)));
+        core.step(press(surface, 1));
+    }
+    for &surface in &surfaces {
+        core.step(Input::SurfaceDetached { surface });
+    }
+    // The first one to leave was forgotten when one more left than are remembered.
+    let first = core.step(attach(SurfaceId(1), "deck-1"));
+    assert_eq!(screen(&first, SurfaceId(1)), ("start".into(), 0));
+    let second = core.step(attach(SurfaceId(2), "deck-2"));
+    assert_eq!(screen(&second, SurfaceId(2)), ("music".into(), 0));
 }
 
 #[test]
@@ -379,7 +415,7 @@ fn a_surface_whose_way_is_all_gone_goes_home() {
 
     // A surface whose history has nothing left goes to the home screen, here a new one.
     let mut core = self::core();
-    core.step(attach(DECK));
+    core.step(attach(DECK, "deck"));
     core.step(press(DECK, 1));
     let home = core.step(changed(without(&["start", "music"]), "stories"));
     assert_eq!(events(&home), shown_event(DECK, "stories", 0));
@@ -389,14 +425,14 @@ fn a_surface_whose_way_is_all_gone_goes_home() {
 #[test]
 fn a_new_home_screen_takes_effect_at_the_next_home() {
     let mut core = core();
-    core.step(attach(DECK));
+    core.step(attach(DECK, "deck"));
     core.step(press(DECK, 1));
     let changed_ = core.step(changed(library(), "stories"));
     assert_eq!(events(&changed_), [], "the surface stays where it is");
     let home = core.step(press(DECK, 1));
     assert_eq!(events(&home), shown_event(DECK, "stories", 0));
     // A surface that attaches now starts on the new home screen.
-    let remote = core.step(attach(REMOTE));
+    let remote = core.step(attach(REMOTE, "remote"));
     assert_eq!(screen(&remote, REMOTE), ("stories".into(), 0));
 }
 
@@ -427,6 +463,20 @@ fn a_screen_with_fewer_pages_turns_the_surface_to_its_last_page() {
 }
 
 #[test]
+fn a_surface_that_left_is_brought_up_to_date_by_a_change() {
+    let mut core = deep();
+    core.step(Input::SurfaceDetached { surface: DECK });
+    let changed_ = core.step(changed(without(&["music"]), "start"));
+    assert_eq!(
+        events(&changed_),
+        [],
+        "a surface that is not here is told nothing"
+    );
+    let again = core.step(attach(DECK, "deck"));
+    assert_eq!(screen(&again, DECK), ("stories".into(), 1));
+}
+
+#[test]
 fn a_change_to_another_screen_with_the_same_tiles_is_shown() {
     // Two screens that look alike: the surface is still sent the tiles, because the screen differs.
     let alike = |key_: &str| {
@@ -447,7 +497,7 @@ fn a_change_to_another_screen_with_the_same_tiles_is_shown() {
         .map(|s| (s.key().clone(), s))
         .collect();
     let mut core = Core::new(setup(screens, "one"));
-    core.step(attach(DECK));
+    core.step(attach(DECK, "deck"));
     let one = core.step(Input::KeyChosen {
         surface: DECK,
         key: 1,
@@ -462,7 +512,7 @@ fn a_change_to_another_screen_with_the_same_tiles_is_shown() {
 #[test]
 fn a_home_screen_that_is_not_there_shows_empty_keys() {
     let mut core = Core::new(setup(library(), "nowhere"));
-    let empty = core.step(attach(DECK));
+    let empty = core.step(attach(DECK, "deck"));
     assert_eq!(
         shown(&empty, DECK),
         ("nowhere".into(), 0, vec![String::new(); 6])
@@ -474,14 +524,14 @@ fn a_home_screen_that_is_not_there_shows_empty_keys() {
 fn the_same_inputs_give_the_same_outputs() {
     let script = || {
         vec![
-            attach(DECK),
-            attach(REMOTE),
+            attach(DECK, "deck"),
+            attach(REMOTE, "remote"),
             press(DECK, 0),
             press(DECK, 5),
             press(REMOTE, 1),
             Input::SurfaceDetached { surface: DECK },
             changed(without(&["music"]), "start"),
-            attach(DECK),
+            attach(DECK, "deck"),
             press(DECK, 0),
             press(REMOTE, 1),
         ]

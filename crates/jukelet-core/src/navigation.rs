@@ -5,8 +5,9 @@
 //! from, which [`Action::Back`] walks and [`Action::Home`] forgets. Opening a screen adds to the history; turning
 //! a page does not. Stations, which share navigation between their surfaces (F-CS-3), come with profiles.
 //!
-//! A configuration change that removes a screen takes it out of every history, and a surface that shows it goes
-//! back to the newest screen of its history that is left, or home.
+//! A surface that leaves is remembered by its name, so that it comes back where it was (S-26): with the same
+//! screen, page and history. A configuration change that removes a screen takes it out of every history, and a
+//! surface that shows it goes back to the newest screen of its history that is left, or home.
 
 use crate::playback::Playback;
 use crate::{Effect, Event, Output, SurfaceId};
@@ -23,11 +24,17 @@ use jukelet_domain::tile::{Icon, Live, Tile};
 /// each other cannot grow it without end; going back that far is not something a household does.
 pub const HISTORY: usize = 32;
 
+/// How many surfaces that left are remembered. A surface that leaves after that many others, and has not come
+/// back, starts again at home; one more device than a household has is plenty.
+pub const REMEMBERED: usize = 8;
+
 #[derive(Debug, Clone)]
 pub(crate) struct Navigation {
     screens: BTreeMap<ConfigKey, Screen>,
     home: ConfigKey,
     surfaces: BTreeMap<SurfaceId, Shown>,
+    /// Where the surfaces that left were, by their names; the one that left longest ago first.
+    departed: Vec<(String, Trail)>,
 }
 
 /// A screen at a page.
@@ -76,6 +83,8 @@ impl Trail {
 /// What an attached surface shows.
 #[derive(Debug, Clone)]
 struct Shown {
+    /// The name the surface attached under, by which it is remembered when it leaves.
+    name: String,
     grid: Grid,
     trail: Trail,
     /// The key whose last press was refused. The mark stays until the next press on the surface; it will fade
@@ -113,13 +122,14 @@ impl Navigation {
             screens,
             home,
             surfaces: BTreeMap::new(),
+            departed: Vec::new(),
         }
     }
 
     /// The screens changed. Screens that are gone leave every history, and a surface whose screen is gone goes
     /// to the newest one of its history that is left, or home; that is an event, as a page that a smaller
-    /// screen no longer has is. What a key meant when a press on it was refused may be something else now, so
-    /// the mark goes.
+    /// screen no longer has is. Surfaces that left are treated alike, without events. What a key meant when a
+    /// press on it was refused may be something else now, so the mark goes.
     pub(crate) fn set(
         &mut self,
         screens: BTreeMap<ConfigKey, Screen>,
@@ -127,6 +137,9 @@ impl Navigation {
     ) -> Vec<Output> {
         self.screens = screens;
         self.home = home;
+        for (_, trail) in &mut self.departed {
+            trail.settle(&self.screens, &self.home);
+        }
         let mut events = Vec::new();
         for (&surface, shown) in &mut self.surfaces {
             shown.refused = None;
@@ -155,12 +168,17 @@ impl Navigation {
         events
     }
 
-    /// A surface attaches and starts on the first page of the home screen. One that attaches again without
-    /// having left, with another grid, keeps where it is, on the nearest page the grid has.
-    pub(crate) fn attach(&mut self, surface: SurfaceId, grid: Grid) -> Vec<Output> {
+    /// A surface attaches. One that was here under the same name comes back to the screen, page and history it
+    /// left with, as far as they are still there; another starts on the first page of the home screen. One
+    /// that attaches again without having left, with another grid, keeps where it is. The page is the nearest
+    /// one the grid has.
+    pub(crate) fn attach(&mut self, surface: SurfaceId, grid: Grid, name: String) -> Vec<Output> {
         let mut trail = match self.surfaces.remove(&surface) {
             Some(shown) => shown.trail,
-            None => Trail::home(&self.home),
+            None => match self.departed.iter().position(|(left, _)| *left == name) {
+                Some(index) => self.departed.remove(index).1,
+                None => Trail::home(&self.home),
+            },
         };
         if let Some((_, page)) = resolve(&self.screens, &trail.at, grid) {
             trail.at.page = page.number;
@@ -168,6 +186,7 @@ impl Navigation {
         self.surfaces.insert(
             surface,
             Shown {
+                name,
                 grid,
                 trail,
                 refused: None,
@@ -177,11 +196,18 @@ impl Navigation {
         vec![Output::Event(Event::SurfaceAttached { surface })]
     }
 
+    /// A surface leaves; where it was is remembered under its name, in place of anything remembered under that
+    /// name before, and at most [`REMEMBERED`] surfaces are.
     pub(crate) fn detach(&mut self, surface: SurfaceId) -> Vec<Output> {
-        match self.surfaces.remove(&surface) {
-            Some(_) => vec![Output::Event(Event::SurfaceDetached { surface })],
-            None => Vec::new(),
+        let Some(shown) = self.surfaces.remove(&surface) else {
+            return Vec::new();
+        };
+        self.departed.retain(|(name, _)| *name != shown.name);
+        self.departed.push((shown.name, shown.trail));
+        if self.departed.len() > REMEMBERED {
+            self.departed.remove(0);
         }
+        vec![Output::Event(Event::SurfaceDetached { surface })]
     }
 
     /// What a press means. A paging key that leads somewhere turns the page; a placement with an item asks for

@@ -41,7 +41,11 @@ fn dimming() -> Option<Light> {
 
 fn attach(surface: SurfaceId) -> Input {
     let grid = Grid::new(2, 3).unwrap();
-    Input::SurfaceAttached { surface, grid }
+    Input::SurfaceAttached {
+        surface,
+        grid,
+        name: format!("{surface:?}"),
+    }
 }
 
 fn press(surface: SurfaceId, key: usize) -> Input {

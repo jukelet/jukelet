@@ -324,7 +324,7 @@ fn an_unplugged_surface_comes_back_with_what_the_node_shows_now() {
     assert_eq!(home.key(0, 0), None, "an unplugged deck shows nothing");
 
     // Plugged in: the surface is back under its name, and every key is drawn anew, with what plays marked.
-    // The core knows it by a new handle; it kept nothing about the old one.
+    // The core knows it by a new handle and by its name, under which it kept where the surface was.
     home.surface.borrow_mut().plug("deck");
     home.node.pump();
     assert!(

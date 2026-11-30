@@ -100,6 +100,7 @@ fn with_deck_and_speaker() -> Core {
     core.step(Input::SurfaceAttached {
         surface: DECK,
         grid: Grid::new(2, 3).unwrap(),
+        name: format!("{:?}", DECK),
     });
     core.step(Input::OutputAttached {
         output: living_room(),
@@ -295,6 +296,7 @@ fn nothing_plays_without_the_output() {
     core.step(Input::SurfaceAttached {
         surface: DECK,
         grid: Grid::new(2, 3).unwrap(),
+        name: format!("{:?}", DECK),
     });
     let unavailable = Refusal::OutputUnavailable {
         output: living_room(),
@@ -409,6 +411,7 @@ fn every_surface_shows_what_is_playing() {
     core.step(Input::SurfaceAttached {
         surface: REMOTE,
         grid: Grid::new(1, 4).unwrap(),
+        name: format!("{:?}", REMOTE),
     });
     core.step(press(1));
     let playing = core.step(report(1, Transport::Playing));
@@ -428,6 +431,7 @@ fn every_surface_shows_what_is_playing() {
     let late = core.step(Input::SurfaceAttached {
         surface: SurfaceId(3),
         grid: Grid::new(2, 3).unwrap(),
+        name: format!("{:?}", SurfaceId(3)),
     });
     let Some(Output::Effect(Effect::ShowTiles { tiles, .. })) = late.last() else {
         panic!("the new surface is shown tiles")

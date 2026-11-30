@@ -719,7 +719,12 @@ impl Node {
                     };
                     let id = known.map_or(SurfaceId(self.next_surface), |(id, _)| id);
                     self.next_surface += u32::from(known.is_none());
-                    inputs.push(Input::SurfaceAttached { surface: id, grid });
+                    // The core knows a surface that comes back by its name and shows it where it was.
+                    inputs.push(Input::SurfaceAttached {
+                        surface: id,
+                        grid,
+                        name: device.id.clone(),
+                    });
                     id
                 }
             };
