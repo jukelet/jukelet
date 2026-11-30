@@ -30,7 +30,7 @@ fn catalogue() -> Vec<Node> {
         .map(|n| {
             Node::track(
                 &format!("sam/{n}"),
-                &format!("Odcinek {n}"),
+                &format!("Episode {n}"),
                 file(&format!("sam/{n}.mp3")),
             )
         })
@@ -38,7 +38,7 @@ fn catalogue() -> Vec<Node> {
     vec![
         Node::folder(
             "stories",
-            "Bajki",
+            "Stories",
             vec![
                 Node::folder("sam", "Strażak Sam", episodes),
                 Node::track("bookworm", "Mól książkowy", file("bookworm.mp3")),

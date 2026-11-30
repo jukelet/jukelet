@@ -28,7 +28,7 @@ profiles:
 
 screens:
   stories:
-    name: Bajki
+    name: Stories
     placements:
       bookworm:
         order: 20
@@ -45,7 +45,7 @@ screens:
         order: 40
         label: "Która godzina?"
   music:
-    name: Muzyka
+    name: Music
 "#;
 
 fn key(text: &str) -> ConfigKey {
@@ -91,7 +91,7 @@ fn a_document_becomes_a_configuration() {
 
     // Placements are in screen order, with their items resolved to identifiers.
     let stories = &config.screens[&key("stories")];
-    assert_eq!(stories.name(), "Bajki");
+    assert_eq!(stories.name(), "Stories");
     let keys: Vec<&str> = stories
         .placements()
         .iter()
@@ -166,7 +166,7 @@ fn an_item_may_be_named_by_its_identifier_or_by_a_service_uri() {
 fn a_mistake_in_writing_is_reported_with_its_line() {
     // S-25: the error names the file, the line and the reason.
     assert_eq!(
-        problems("schema: 1\nscreens:\n  stories:\n    name: Bajki\n    placements: [oops\n"),
+        problems("schema: 1\nscreens:\n  stories:\n    name: Stories\n    placements: [oops\n"),
         ["home.yaml:5:17: expected mapping start"]
     );
 
@@ -187,17 +187,17 @@ fn a_mistake_in_writing_is_reported_with_its_line() {
     );
 
     let bad_key = problems(&household_with(
-        "  stories:\n    name: Bajki",
-        "  Bajki dla dzieci:\n    name: Bajki",
+        "  stories:\n    name: Stories",
+        "  Stories for children:\n    name: Stories",
     ));
     assert!(bad_key[0].starts_with("home.yaml:24:3: "), "{bad_key:?}");
     assert!(
-        bad_key[0].contains("'Bajki dla dzieci'") && bad_key[0].contains("a-z"),
+        bad_key[0].contains("'Stories for children'") && bad_key[0].contains("a-z"),
         "{bad_key:?}"
     );
 
     let twice = problems(&household_with(
-        "  music:\n    name: Muzyka",
+        "  music:\n    name: Music",
         "  stories:\n    name: Znowu",
     ));
     assert!(

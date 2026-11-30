@@ -68,11 +68,11 @@ mod tests {
 
     #[test]
     fn an_invalid_identifier_is_refused_with_the_reason() {
-        let error = serde_json::from_str::<ConfigKey>(r#""Bajki dla dzieci""#)
+        let error = serde_json::from_str::<ConfigKey>(r#""Stories for children""#)
             .unwrap_err()
             .to_string();
         assert!(
-            error.contains("'Bajki dla dzieci'") && error.contains("a-z"),
+            error.contains("'Stories for children'") && error.contains("a-z"),
             "{error}"
         );
         let error = serde_json::from_str::<ItemId>(r#""itm_123""#)

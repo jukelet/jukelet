@@ -166,7 +166,7 @@ mod tests {
             ("-stories", ParseKeyError::LeadingHyphen),
             ("pack/-stories", ParseKeyError::LeadingHyphen),
             ("Stories", ParseKeyError::InvalidCharacter('S')),
-            ("bajki dla dzieci", ParseKeyError::InvalidCharacter(' ')),
+            ("stories for children", ParseKeyError::InvalidCharacter(' ')),
             ("baśnie", ParseKeyError::InvalidCharacter('ś')),
             ("a/b/c", ParseKeyError::InvalidCharacter('/')),
             ("a_b", ParseKeyError::InvalidCharacter('_')),

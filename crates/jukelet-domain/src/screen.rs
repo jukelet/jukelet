@@ -119,7 +119,7 @@ mod tests {
     }
 
     fn screen(placements: Vec<Placement>) -> Result<Screen, DuplicatePlacement> {
-        Screen::new("stories".parse().unwrap(), "Bajki", placements)
+        Screen::new("stories".parse().unwrap(), "Stories", placements)
     }
 
     fn keys(screen: &Screen) -> Vec<&str> {
@@ -139,7 +139,7 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(keys(&screen), ["fireman-sam", "bookworm", "lullabies"]);
-        assert_eq!(screen.name(), "Bajki");
+        assert_eq!(screen.name(), "Stories");
         assert_eq!(screen.key().to_string(), "stories");
     }
 

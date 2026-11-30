@@ -30,19 +30,19 @@ fn library(test: &str) -> PathBuf {
     touch(
         &root,
         &[
-            "Bajki/Strażak Sam/01 Wielki pożar.mp3",
-            "Bajki/Strażak Sam/02 Kot na drzewie.mp3",
-            "Bajki/Strażak Sam/10 Finał.mp3",
-            "Bajki/Strażak Sam/cover.jpg",
-            "Bajki/Mól książkowy.m4a",
-            "Bajki/.DS_Store",
-            "Muzyka/Kind of Blue/1 So What.FLAC",
-            "Muzyka/notes.txt",
+            "Stories/Strażak Sam/01 Wielki pożar.mp3",
+            "Stories/Strażak Sam/02 Cat in a tree.mp3",
+            "Stories/Strażak Sam/10 Finał.mp3",
+            "Stories/Strażak Sam/cover.jpg",
+            "Stories/Mól książkowy.m4a",
+            "Stories/.DS_Store",
+            "Music/Kind of Blue/1 So What.FLAC",
+            "Music/notes.txt",
             "kołysanka.ogg",
             ".hidden/secret.mp3",
         ],
     );
-    fs::create_dir_all(root.join("Pusty")).unwrap();
+    fs::create_dir_all(root.join("Empty")).unwrap();
     root
 }
 
@@ -66,7 +66,7 @@ fn all(source: &mut LocalFiles, id: &str) -> Vec<Item> {
 #[test]
 fn it_passes_the_source_suite() {
     let root = library("suite");
-    jukelet_sdk::source::check(&mut LocalFiles::new(&root), "Bajki/no such file.mp3");
+    jukelet_sdk::source::check(&mut LocalFiles::new(&root), "Stories/no such file.mp3");
     jukelet_sdk::source::check(&mut LocalFiles::new(folder("suite-empty")), "anything.mp3");
 }
 
@@ -76,12 +76,12 @@ fn folders_open_and_audio_files_play() {
     let mut source = LocalFiles::new(&root);
 
     let roots = source.roots().unwrap();
-    assert_eq!(titles(&roots), ["Bajki", "kołysanka", "Muzyka", "Pusty"]);
+    assert_eq!(titles(&roots), ["Empty", "kołysanka", "Music", "Stories"]);
     assert_eq!(
-        roots[0],
+        roots[3],
         Item {
-            external: "Bajki".into(),
-            title: "Bajki".into(),
+            external: "Stories".into(),
+            title: "Stories".into(),
             playable: false,
             has_children: true
         }
@@ -96,27 +96,27 @@ fn folders_open_and_audio_files_play() {
         }
     );
     assert!(
-        !roots[3].has_children,
+        !roots[0].has_children,
         "an empty folder has nothing to open"
     );
 
     // Numbers in names count as numbers, and what is not audio is not offered.
-    let episodes = all(&mut source, "Bajki/Strażak Sam");
+    let episodes = all(&mut source, "Stories/Strażak Sam");
     assert_eq!(
         titles(&episodes),
-        ["01 Wielki pożar", "02 Kot na drzewie", "10 Finał"]
+        ["01 Wielki pożar", "02 Cat in a tree", "10 Finał"]
     );
     assert_eq!(
         episodes[0].external,
-        "Bajki/Strażak Sam/01 Wielki pożar.mp3"
+        "Stories/Strażak Sam/01 Wielki pożar.mp3"
     );
     assert_eq!(
-        titles(&all(&mut source, "Bajki")),
+        titles(&all(&mut source, "Stories")),
         ["Mól książkowy", "Strażak Sam"]
     );
-    assert_eq!(titles(&all(&mut source, "Muzyka")), ["Kind of Blue"]);
+    assert_eq!(titles(&all(&mut source, "Music")), ["Kind of Blue"]);
     assert_eq!(
-        titles(&all(&mut source, "Muzyka/Kind of Blue")),
+        titles(&all(&mut source, "Music/Kind of Blue")),
         ["1 So What"],
         "the extension may be upper case"
     );
@@ -126,17 +126,17 @@ fn folders_open_and_audio_files_play() {
 fn a_file_is_offered_as_a_local_file_with_its_full_path() {
     let root = library("forms");
     let mut source = LocalFiles::new(&root);
-    let forms = source.forms("Bajki/Mól książkowy.m4a".into()).unwrap();
+    let forms = source.forms("Stories/Mól książkowy.m4a".into()).unwrap();
     let [PlayableForm::LocalFile(LocalFile { path })] = forms.as_slice() else {
         panic!("one local file: {forms:?}")
     };
     assert!(Path::new(path).is_absolute());
     assert_eq!(
         fs::canonicalize(path).unwrap(),
-        fs::canonicalize(root.join("Bajki/Mól książkowy.m4a")).unwrap()
+        fs::canonicalize(root.join("Stories/Mól książkowy.m4a")).unwrap()
     );
     assert_eq!(
-        source.forms("Bajki".into()),
+        source.forms("Stories".into()),
         Ok(vec![]),
         "a folder is opened, not played"
     );
@@ -147,9 +147,9 @@ fn what_is_added_later_appears() {
     let root = library("changes");
     let mut source = LocalFiles::new(&root);
     assert_eq!(source.get("nowa.mp3".into()), Err(Error::NotFound));
-    touch(&root, &["nowa.mp3", "Pusty/pierwsza.mp3"]);
+    touch(&root, &["nowa.mp3", "Empty/pierwsza.mp3"]);
     assert_eq!(source.get("nowa.mp3".into()).unwrap().title, "nowa");
-    assert!(source.get("Pusty".into()).unwrap().has_children);
+    assert!(source.get("Empty".into()).unwrap().has_children);
 }
 
 #[test]
@@ -166,19 +166,19 @@ fn nothing_outside_the_folder_has_an_identifier() {
         .unwrap();
     let attempts = [
         "../escape-outside/private.mp3",
-        "Bajki/../../escape-outside/private.mp3",
-        "Bajki/..",
+        "Stories/../../escape-outside/private.mp3",
+        "Stories/..",
         "",
         ".",
         "/",
         ".hidden/secret.mp3",
-        "Bajki/.DS_Store",
-        "Bajki/Strażak Sam/cover.jpg",
-        "Muzyka\\Kind of Blue",
+        "Stories/.DS_Store",
+        "Stories/Strażak Sam/cover.jpg",
+        "Music\\Kind of Blue",
         // On a file system that ignores case these open the same files; they are still not their identifiers.
-        "bajki",
-        "BAJKI/Mól książkowy.m4a",
-        "Bajki/mól książkowy.M4A",
+        "stories",
+        "STORIES/Mól książkowy.m4a",
+        "Stories/mól książkowy.M4A",
         absolute.as_str(),
     ];
     for id in attempts {
@@ -209,8 +209,11 @@ fn a_link_that_leaves_the_folder_is_not_followed() {
     std::os::unix::fs::symlink(outside.join("private.mp3"), root.join("link.mp3")).unwrap();
     std::os::unix::fs::symlink(outside.join("albums"), root.join("Albums")).unwrap();
     // A link that stays inside is an ordinary way to show one file in two places.
-    std::os::unix::fs::symlink(root.join("kołysanka.ogg"), root.join("Bajki/kołysanka.ogg"))
-        .unwrap();
+    std::os::unix::fs::symlink(
+        root.join("kołysanka.ogg"),
+        root.join("Stories/kołysanka.ogg"),
+    )
+    .unwrap();
 
     let mut source = LocalFiles::new(&root);
     assert_eq!(source.forms("link.mp3".into()), Err(Error::NotFound));
@@ -219,7 +222,7 @@ fn a_link_that_leaves_the_folder_is_not_followed() {
         source.forms("Albums/track.mp3".into()),
         Err(Error::NotFound)
     );
-    assert!(source.forms("Bajki/kołysanka.ogg".into()).is_ok());
+    assert!(source.forms("Stories/kołysanka.ogg".into()).is_ok());
 }
 
 #[test]

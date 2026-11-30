@@ -124,7 +124,7 @@ impl Plugins for Bench {
             });
             Entry::track(
                 &format!("track-{index}"),
-                &format!("Bajka numer {index}"),
+                &format!("Story number {index}"),
                 stream,
             )
         });

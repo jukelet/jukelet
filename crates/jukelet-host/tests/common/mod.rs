@@ -34,12 +34,12 @@ profiles:
   family: { name: Rodzina, home: stories }
 screens:
   stories:
-    name: Bajki
+    name: Stories
     placements:
       sam: { order: 10, item: { source: catalogue, path: sam/1 }, icon: { emoji: "🚒" } }
       radio: { order: 20, item: { source: catalogue, path: trojka }, label: "Radio" }
       album: { order: 30, item: { source: catalogue, path: album } }
-      gone: { order: 40, item: { source: catalogue, path: deleted }, label: "Zaginiona" }
+      gone: { order: 40, item: { source: catalogue, path: deleted }, label: "Missing" }
 "#;
 
 pub fn stream(url: &str) -> PlayableForm {
