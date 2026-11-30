@@ -102,7 +102,8 @@ pub enum Input {
     /// plays goes on playing, also an item that no screen shows any more. A screen that is gone leaves the
     /// history of every surface, also of surfaces that left. A surface whose screen is gone goes to the newest
     /// screen of its history that is left, or else to the first page of the home screen. A surface stays on its
-    /// page if the screen still has it and is otherwise turned to the last page there is; it loses the mark of a
+    /// page if the screen still has it and is otherwise turned to the last page there is, and is laid out by the
+    /// screen's layout as it is now: by the variant for its grid, or automatically. It loses the mark of a
     /// refused press, and is sent tiles only if they, their screen, their page or the number of pages changed.
     /// If the brightness changed, every surface is awake again and is told the new one.
     SetupChanged { setup: Box<Setup> },

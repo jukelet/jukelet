@@ -1,6 +1,6 @@
 //! Several screens on a node, from the configuration document to the simulated deck: placements that open
-//! screens, "back" and "home" (F-ACT-1, ADR 0011), a deck that is unplugged in the middle of it (S-26), and a
-//! configuration that changes under it (ADR 0005).
+//! screens, "back" and "home" (F-ACT-1, ADR 0011), fixed layouts with a variant per grid (F-SCR-2), a deck that
+//! is unplugged in the middle of it (S-26), and a configuration that changes under it (ADR 0005).
 
 mod common;
 
@@ -362,4 +362,85 @@ fn decks_of_two_instances_with_one_device_name_keep_their_own_places() {
     assert_eq!(decks.len(), 2);
     assert_eq!(shows(&decks[0]), "music");
     assert_eq!(shows(&decks[1]), "stories");
+}
+
+/// A fixed layout written into the stories of [`two_decks`], whose decks have 3 × 2 and 3 × 3 keys.
+fn two_decks_laid_out(layout: &str) -> String {
+    two_decks().replacen(
+        "    name: Bajki\n",
+        &format!("    name: Bajki\n    layout:\n{layout}"),
+        1,
+    )
+}
+
+#[test]
+fn a_variant_changed_under_a_running_node_redraws_only_the_decks_of_its_grid() {
+    let plugins = Simulators::default();
+    let mut node = Node::start(&config(&two_decks()), &plugins, None).unwrap();
+    let decks = plugins.surfaces.borrow().clone();
+    let (small, large) = (&decks[0], &decks[1]);
+    let sam = drawn(Some("🚒"), "Wielki pożar", Live::Idle);
+    let music = drawn(None, "Muzyka", Live::Idle);
+    assert_eq!(small.borrow().image("deck", 0, 0).cloned(), sam);
+    let received = |deck: &std::rc::Rc<
+        std::cell::RefCell<jukelet_plugin_simulators::VirtualSurface>,
+    >| { deck.borrow().received("deck") };
+    let large_before = received(large);
+
+    // A variant for 3 × 2 puts the fire engine in the middle of the bottom row; the 3 × 3 deck has none.
+    let fixed = |position: &str| {
+        two_decks_laid_out(&format!(
+            "      mode: fixed\n      variants:\n        3x2: {{ sam: {position} }}\n"
+        ))
+    };
+    let small_before = received(small);
+    node.take_events();
+    assert_eq!(node.apply(&config(&fixed("[2, 2]")), &plugins), Ok(true));
+    assert_eq!(
+        node.take_events(),
+        [],
+        "the decks stay on their screens and pages"
+    );
+    assert_eq!(small.borrow().image("deck", 0, 0).cloned(), music);
+    assert_eq!(small.borrow().image("deck", 1, 1).cloned(), sam);
+    assert!(received(small) > small_before);
+    assert_eq!(
+        received(large),
+        large_before,
+        "the 3 × 3 deck is not drawn again"
+    );
+    // The API says which key shows what, by position, as a client presses.
+    let keys = shown_on_the_small_deck(&node);
+    assert_eq!(
+        (keys[0].as_str(), keys[4].as_str()),
+        ("Muzyka", "Wielki pożar")
+    );
+    small.borrow_mut().press("deck", 1, 1).unwrap();
+    node.pump();
+    assert!(
+        matches!(node.take_events()[..], [Event::PlayRequested { .. }]),
+        "the key where the variant puts the fire engine plays it"
+    );
+
+    // Moved, and then gone: the small deck follows, the large one is left alone. The press drew both decks
+    // with the fire engine starting, so they are counted from here.
+    let large_before = received(large);
+    let small_before = received(small);
+    assert_eq!(node.apply(&config(&fixed("[1, 3]")), &plugins), Ok(true));
+    assert_eq!(shown_on_the_small_deck(&node)[2], "Wielki pożar");
+    assert!(received(small) > small_before);
+    assert_eq!(node.apply(&config(&two_decks()), &plugins), Ok(true));
+    assert_eq!(shown_on_the_small_deck(&node)[0], "Wielki pożar");
+    assert_eq!(received(large), large_before);
+}
+
+/// The labels of the keys of the first deck, which the API reaches by the device name both decks share.
+fn shown_on_the_small_deck(node: &Node) -> Vec<String> {
+    let shown = node
+        .screen(&Screen {
+            surface: key("deck"),
+        })
+        .unwrap();
+    assert_eq!((shown.rows, shown.columns), (2, 3));
+    shown.keys.into_iter().map(|key| key.label).collect()
 }
