@@ -52,11 +52,11 @@ pub enum Live {
     #[default]
     Idle,
     /// The item was asked for and the output has not made it audible yet. The renderer draws the busy indicator of
-    /// ADR 0022 for it.
+    /// ADR 0022 for it. It ends when the output plays or pauses the item, or when the core gives the start up.
     Starting,
     Playing,
     Paused,
-    /// The last press on this tile was refused.
+    /// The last press on this tile was refused, or the start of its item was given up.
     Refused,
 }
 

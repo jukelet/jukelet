@@ -167,6 +167,8 @@ impl Node {
     pub(super) fn follow(&mut self, event: &Event) {
         let (output, now) = match event {
             Event::OutputAttached { output } => (output, Some(None)),
+            // The request is over; what the output reports of it later is not recorded.
+            Event::StartTimedOut { output, .. } => (output, Some(None)),
             Event::OutputDetached { output } => (output, None),
             Event::PlayRequested { output, item, .. } => {
                 // The output is about to be handed something new; the address of the last stream is over.
@@ -302,7 +304,8 @@ pub(super) fn key(tile: &Tile, hash: String) -> Key {
         TileLive::Starting => "starting",
         TileLive::Playing => "playing",
         TileLive::Paused => "paused",
-        TileLive::Refused => "cannot be played",
+        // A press that was refused, or a start that timed out.
+        TileLive::Refused => "did not play",
     };
     let badges = tile.badges.iter().map(|badge| match badge.kind {
         BadgeKind::Unavailable => "unavailable",

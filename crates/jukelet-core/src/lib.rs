@@ -21,6 +21,7 @@ mod playback;
 pub mod storage;
 
 pub use navigation::{HISTORY, REMEMBERED};
+pub use playback::STARTING_TIMEOUT;
 
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
@@ -109,7 +110,8 @@ pub enum Input {
     /// If the brightness changed, every surface is awake again and is told the new one.
     SetupChanged { setup: Box<Setup> },
     /// This much time went by since the last such input, or since the core was created. The core has no
-    /// clock of its own; whatever it does after a while, it does when it is told that the while is over.
+    /// clock of its own; whatever it does after a while, it does when it is told that the while is over: a surface
+    /// dims, and a start that is not audible within [`STARTING_TIMEOUT`] is given up.
     TimePassed { millis: u32 },
 }
 
@@ -191,6 +193,14 @@ pub enum Event {
         item: ItemId,
         state: Transport,
     },
+    /// The output did not make the item audible within [`STARTING_TIMEOUT`] of the request, or of reporting that it
+    /// was transitioning again after it had played. The request is over: the output is told to stop, a report
+    /// about the request is not recorded any more, and the item's tiles say that it did not play until the next
+    /// request or press.
+    StartTimedOut {
+        output: ConfigKey,
+        item: ItemId,
+    },
 }
 
 /// Why a press did not play.
@@ -249,14 +259,16 @@ impl Core {
         }
     }
 
-    /// Whether anything the core does depends on time going by. A host need not tell a core that waits for
-    /// nothing how much time went by.
+    /// Whether anything the core does depends on time going by: a surface that may dim, or a start that may time
+    /// out. A host need not tell a core that waits for nothing how much time went by.
     pub fn waits(&self) -> bool {
-        self.lights.wait()
+        self.lights.wait() || self.playback.waits()
     }
 
-    /// What a press on a key of an awake surface leads to.
+    /// What a press on a key of an awake surface leads to. Every such press takes away the mark of a start that
+    /// timed out.
     fn press(&mut self, surface: SurfaceId, key: usize) -> Vec<Output> {
+        self.playback.forget_failure();
         match self.navigation.press(surface, key) {
             Pressed::Handled(outputs) => outputs,
             Pressed::Item(item) => {
@@ -298,7 +310,11 @@ impl Core {
                 outputs
             }
             Input::BrightnessNotSet { surface } => self.lights.cannot_dim(surface),
-            Input::TimePassed { millis } => self.lights.pass(millis),
+            Input::TimePassed { millis } => {
+                let mut outputs = self.lights.pass(millis);
+                outputs.extend(self.playback.pass(millis));
+                outputs
+            }
             Input::SetupChanged { setup } => {
                 let setup = *setup;
                 let mut outputs = self.navigation.set(setup.screens, setup.home);

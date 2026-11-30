@@ -103,8 +103,8 @@ struct Shown {
     name: String,
     grid: Grid,
     trail: Trail,
-    /// The key whose last press was refused. The mark stays until the next press on the surface; it will fade
-    /// by itself once the core has timers.
+    /// The key whose last press was refused. The mark stays until the next press on the surface; the core counts
+    /// time now (for starts that time out), but letting the mark fade by itself is not built.
     refused: Option<usize>,
     /// What the surface was last sent, so that it is sent tiles only when something changes: the screen, the
     /// page, the number of pages, and the tiles. The screen and the number of pages can change while the tiles
