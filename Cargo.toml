@@ -29,6 +29,7 @@ jukelet-sdk = { path = "sdk/contract", version = "0.0.0" }
 ab_glyph_rasterizer = { version = "0.1.10", default-features = false, features = ["libm"] }
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "query", "tokio", "ws"] }
 harfrust = { version = "0.16.2", default-features = false, features = ["libm"] }
+jpeg-encoder = { version = "0.7.1", default-features = false }
 png = "0.18.1"
 rusqlite = { version = "0.43.0", default-features = false, features = ["bundled", "cache"] }
 schemars = { version = "1.2.3", default-features = false, features = ["derive"] }

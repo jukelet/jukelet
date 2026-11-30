@@ -15,6 +15,9 @@ allow = [
     # Permissive; MIT with a clause against using the authors' names to promote. Needed by `encoding_rs`, which
     # the YAML reader brings in for files that are not UTF-8.
     "BSD-3-Clause",
+    # Permissive; the licence of the Independent JPEG Group, whose code `jpeg-encoder` derives from. It asks
+    # that the documentation of a product say it is based in part on the work of the Independent JPEG Group.
+    "IJG",
     "MIT",
     # Permissive; asks only that the notice travels with the Unicode data tables, as MIT does for code. Needed
     # by `yoke` and `unicode-ident`, which the font libraries of jukelet-render bring in.

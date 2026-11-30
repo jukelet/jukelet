@@ -39,6 +39,9 @@ pub fn layer(name: &str) -> Option<Layer> {
         "jukelet-domain" => (true, &[]),
         "jukelet-core" | "jukelet-render" | "jukelet-api" => (true, &["jukelet-domain"]),
         "jukelet-plugin-api" => (true, &["jukelet-api"]),
+        // The protocol of a device, without a transport (ADR 0002): it knows nothing of the project, so that
+        // a plugin on a host and the firmware can both use it. ADR 0003's table does not list such crates.
+        "jukelet-streamdeck" => (true, &[]),
         "jukelet-host" => (false, PORTABLE),
         // A program puts the parts together: it starts the host and hands it the plugins it was built with,
         // for which it needs the contract's traits and the domain's identifiers.
