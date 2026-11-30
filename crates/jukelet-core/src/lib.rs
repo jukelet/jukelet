@@ -59,9 +59,15 @@ pub enum Input {
     SurfaceAttached { surface: SurfaceId, grid: Grid },
     /// The surface is gone, for example unplugged.
     SurfaceDetached { surface: SurfaceId },
-    /// A key was pressed and released. Keys are counted along the rows from the top left, as in
-    /// [`Grid::position`].
+    /// A key was pressed and released on the device. Keys are counted along the rows from the top left, as in
+    /// [`Grid::position`]. On a dimmed surface the press only wakes it.
     KeyPressed { surface: SurfaceId, key: usize },
+    /// A key was chosen by someone who sees the surface's screen somewhere else, as a client of the API does.
+    /// It does what the key says, also on a dimmed surface, which it wakes.
+    KeyChosen { surface: SurfaceId, key: usize },
+    /// The surface did not take the brightness it was told, or has none to set. It is not dimmed again, so
+    /// that no press is spent on waking a surface that never went dark.
+    BrightnessNotSet { surface: SurfaceId },
     /// The output with this configuration key is ready and accepts these forms.
     OutputAttached { output: ConfigKey, accepts: Accepts },
     /// The output is gone.
@@ -206,6 +212,26 @@ impl Core {
         }
     }
 
+    /// Whether anything the core does depends on time going by. A host need not tell a core that waits for
+    /// nothing how much time went by.
+    pub fn waits(&self) -> bool {
+        self.lights.wait()
+    }
+
+    /// What a press on a key of an awake surface leads to.
+    fn press(&mut self, surface: SurfaceId, key: usize) -> Vec<Output> {
+        match self.navigation.press(surface, key) {
+            Pressed::Handled(outputs) => outputs,
+            Pressed::Item(item) => {
+                let outputs = self.playback.play(surface, item);
+                if matches!(outputs[..], [Output::Event(Event::PlayRefused { .. })]) {
+                    self.navigation.refuse(surface, key);
+                }
+                outputs
+            }
+        }
+    }
+
     /// Takes one input and returns what follows from it: first the events, then the tiles that changed, then
     /// the other effects. Tiles come before the rest because they are the feedback for a press.
     pub fn step(&mut self, input: Input) -> Vec<Output> {
@@ -222,17 +248,15 @@ impl Core {
             Input::KeyPressed { surface, key } => match self.lights.press(surface) {
                 // The press woke the surface; whoever pressed could not see what the key was.
                 Some(woke) => woke,
-                None => match self.navigation.press(surface, key) {
-                    Pressed::Handled(outputs) => outputs,
-                    Pressed::Item(item) => {
-                        let outputs = self.playback.play(surface, item);
-                        if matches!(outputs[..], [Output::Event(Event::PlayRefused { .. })]) {
-                            self.navigation.refuse(surface, key);
-                        }
-                        outputs
-                    }
-                },
+                None => self.press(surface, key),
             },
+            Input::KeyChosen { surface, key } => {
+                // Whoever chose saw the screen: the surface wakes and the key does what it says.
+                let mut outputs = self.lights.press(surface).unwrap_or_default();
+                outputs.extend(self.press(surface, key));
+                outputs
+            }
+            Input::BrightnessNotSet { surface } => self.lights.cannot_dim(surface),
             Input::TimePassed { millis } => self.lights.pass(millis),
             Input::OutputAttached { output, accepts } => self.playback.attach(output, accepts),
             Input::OutputDetached { output } => self.playback.detach(&output),

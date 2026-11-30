@@ -18,8 +18,8 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 impl Node {
-    /// `surface.press`: a key of a surface was pressed, as if on the device. What it leads to shows on the
-    /// surface and in [`take_changes`](Self::take_changes).
+    /// `surface.press`: a key of a surface was pressed by a client that sees its screen. What it leads to shows
+    /// on the surface and in [`take_changes`](Self::take_changes). A dimmed surface wakes and the key acts.
     pub fn press(&mut self, press: &Press) -> Result<(), Error> {
         let (surface, keys) = self.surface(&press.surface)?;
         let count = u32::from(keys.rows) * u32::from(keys.columns);
@@ -33,7 +33,9 @@ impl Node {
                 reason: Some("no-such-key".into()),
             });
         }
-        self.step(Input::KeyPressed {
+        // A client of the API sees the surface's screen, also while the device is dimmed: what it asks for
+        // happens, and the device wakes.
+        self.step(Input::KeyChosen {
             surface,
             key: press.key as usize,
         });

@@ -39,6 +39,8 @@ struct Lit {
     /// Milliseconds since the surface attached or was last pressed.
     idle: u64,
     dimmed: bool,
+    /// The surface did not take a brightness: it stays as bright as it is and is not dimmed.
+    fixed: bool,
 }
 
 impl Lights {
@@ -84,13 +86,35 @@ impl Lights {
         let mut outputs = Vec::new();
         for (&surface, lit) in &mut self.surfaces {
             lit.idle = lit.idle.saturating_add(u64::from(millis));
-            if !lit.dimmed && lit.idle >= u64::from(dim.after) * 1000 {
+            if !lit.dimmed && !lit.fixed && lit.idle >= u64::from(dim.after) * 1000 {
                 lit.dimmed = true;
                 outputs.push(Output::Event(Event::SurfaceDimmed { surface }));
                 outputs.push(brightness(surface, dim.to));
             }
         }
         outputs
+    }
+}
+
+impl Lights {
+    /// The surface did not take a brightness. If it counted as dimmed it is awake again, without a word to
+    /// it, and it is left alone from now on.
+    pub(crate) fn cannot_dim(&mut self, surface: SurfaceId) -> Vec<Output> {
+        let Some(lit) = self.surfaces.get_mut(&surface) else {
+            return Vec::new();
+        };
+        lit.fixed = true;
+        if core::mem::take(&mut lit.dimmed) {
+            vec![Output::Event(Event::SurfaceWoke { surface })]
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Whether a surface may dim when time goes by.
+    pub(crate) fn wait(&self) -> bool {
+        matches!(self.light, Some(Light { dim: Some(_), .. }))
+            && self.surfaces.values().any(|lit| !lit.dimmed && !lit.fixed)
     }
 }
 

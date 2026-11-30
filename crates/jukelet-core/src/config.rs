@@ -173,7 +173,12 @@ pub struct ItemAtSource {
 /// times of day stay text is an open point of the schema; this reads the form its draft uses.
 fn seconds(written: &str) -> Option<u32> {
     let unit = written.chars().last()?;
-    let number: u32 = written.strip_suffix(unit)?.parse().ok()?;
+    let digits = written.strip_suffix(unit)?;
+    // Digits only: the number parser would also take a sign.
+    if !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let number: u32 = digits.parse().ok()?;
     let factor = match unit {
         's' => 1,
         'm' => 60,
@@ -320,13 +325,12 @@ pub fn validate(document: &Document) -> Result<Config, Vec<Problem>> {
                         ),
                     );
                 }
-                if dim.to > awake.min(100) {
+                if dim.to >= awake.min(100) {
                     let to = dim.to;
                     problem(
                         format!("{at}.dim.to"),
                         format!(
-                            "a dimmed surface is no brighter than one in use, which is {awake} per cent; \
-                             found {to}"
+                            "a dimmed surface is darker than one in use, which is {awake} per cent; found {to}"
                         ),
                     );
                 }
