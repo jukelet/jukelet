@@ -12,10 +12,11 @@
 
 use crate::{Effect, Event, Output, PlayId, Refusal, SurfaceId, Transport};
 use alloc::collections::BTreeMap;
+use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::time::Duration;
-use jukelet_domain::id::{ConfigKey, ItemId};
+use jukelet_domain::id::{ConfigKey, ItemId, Slug};
 use jukelet_domain::item::Item;
 use jukelet_domain::playback::{Accepts, Transformer, resolve};
 use jukelet_domain::tile::Live;
@@ -51,6 +52,19 @@ struct Attached {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Asked {
     pub(crate) item: ItemId,
+    /// The item's title when it was asked for, kept while it plays also if a change of the configuration takes the
+    /// item away.
+    pub(crate) title: String,
+    /// The placement whose press asked for it, if a placement did.
+    pub(crate) origin: Option<Origin>,
+}
+
+/// A placement, by its screen and its key. A widget that shows what plays finds the placement's icon by it, as the
+/// configuration has it now, so that it shows no icon the configuration no longer names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Origin {
+    pub(crate) screen: ConfigKey,
+    pub(crate) placement: Slug,
 }
 
 #[derive(Debug, Clone)]
@@ -127,10 +141,16 @@ impl Playback {
         }
     }
 
-    /// A press on `surface` asked for `item`. Either the output is told to play it, or the press is refused with
-    /// the reason, or, when the output is still starting that item, the press is dropped and nothing is returned
-    /// (flow 1: "a second press on a tile whose play command is still starting is dropped").
-    pub(crate) fn play(&mut self, surface: SurfaceId, item: ItemId) -> Vec<Output> {
+    /// A press on `surface` asked for `item`, from the placement `origin` if a placement showed it. Either the
+    /// output is told to play it, or the press is refused with the reason, or, when the output is still starting
+    /// that item, the press is dropped and nothing is returned (flow 1: "a second press on a tile whose play
+    /// command is still starting is dropped").
+    pub(crate) fn play(
+        &mut self,
+        surface: SurfaceId,
+        item: ItemId,
+        origin: Option<Origin>,
+    ) -> Vec<Output> {
         let refuse = |reason| {
             vec![Output::Event(Event::PlayRefused {
                 surface,
@@ -159,7 +179,11 @@ impl Playback {
         attached.failed = None;
         attached.playing = Some(Current {
             play,
-            asked: Asked { item },
+            asked: Asked {
+                item,
+                title: known.title.clone(),
+                origin,
+            },
             transport: None,
             waited: 0,
         });

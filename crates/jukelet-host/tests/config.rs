@@ -530,7 +530,7 @@ fn a_placement_opens_a_screen_that_is_there_and_stands_for_one_thing() {
     assert_eq!(
         problems(&document),
         [
-            "home.yaml:35:7: screens.stories.placements.again: a placement has an item, a screen or an action, \
+            "home.yaml:35:7: screens.stories.placements.again: a placement has an item, a screen, an action or a widget, \
              not several",
             "home.yaml:42:17: screens.stories.placements.clock.screen: there is no screen 'nowhere'",
         ]
@@ -1112,5 +1112,79 @@ fn a_picture_file_that_cannot_be_one_is_refused_with_its_line() {
         [
             "home.yaml:31:9: screens.stories.placements.bookworm.icon: an icon has an emoji, a file, or both"
         ]
+    );
+}
+
+/// The now-playing widget (F-ACT-6) is written as the widget of a slot, or of a placement, whose label and icon it
+/// shows while nothing plays. A slot has an action or a widget, a placement at most one thing; each mistake is
+/// reported with its line.
+#[test]
+fn a_widget_is_written_in_a_slot_or_as_a_placement() {
+    use jukelet_domain::screen::{SlotContent, Target};
+    use jukelet_domain::tile::Widget;
+
+    let document = with_templates(
+        "\
+templates:
+  player:
+    slots:
+      now: { anchor: bottom-right, widget: now-playing }
+",
+    )
+    .replacen(
+        "    name: Music\n",
+        "    name: Music\n    template: player\n    placements:\n      \
+         playing: { widget: now-playing, label: Cisza, icon: { emoji: \"🎵\" } }\n",
+        1,
+    );
+    let config = parse(&document, "home.yaml").unwrap();
+    let music = &config.screens[&key("music")];
+    assert_eq!(
+        music.slots()[0].content,
+        SlotContent::Widget(Widget::NowPlaying)
+    );
+    let playing = &music.placements()[0];
+    assert_eq!(playing.target, Some(Target::Widget(Widget::NowPlaying)));
+    assert_eq!(
+        (playing.label.as_str(), &playing.icon),
+        ("Cisza", &Some(Icon::Emoji("🎵".into())))
+    );
+
+    let wrong = with_templates(
+        "\
+templates:
+  wrong:
+    slots:
+      both: { anchor: top-left, action: nav.back, widget: now-playing }
+      neither: { anchor: top-right }
+",
+    )
+    .replacen(
+        "      again:\n        order: 30\n",
+        "      again:\n        order: 30\n        widget: now-playing\n",
+        1,
+    );
+    assert_eq!(
+        problems(&wrong),
+        [
+            "home.yaml:47:7: templates.wrong.slots.both: a slot has an action or a widget, not both",
+            "home.yaml:48:7: templates.wrong.slots.neither: a slot has an action or a widget",
+            "home.yaml:35:7: screens.stories.placements.again: a placement has an item, a screen, an action or a \
+             widget, not several",
+        ]
+    );
+
+    // The other widgets of F-ACT-6 are not built, and are refused.
+    let clock = household_with(
+        "        label: \"Która godzina?\"\n",
+        "        label: \"Która godzina?\"\n        widget: clock\n",
+    );
+    let found = problems(&clock);
+    assert!(
+        found[0].starts_with(
+            "home.yaml:41:17: screens.stories.placements.clock.widget: unknown variant `clock`, expected \
+             `now-playing`"
+        ),
+        "{found:?}"
     );
 }

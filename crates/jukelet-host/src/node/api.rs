@@ -12,7 +12,7 @@ use jukelet_api::stream;
 use jukelet_api::surface::{Key, Live, Press, Screen, Shown};
 use jukelet_core::{Event, Input, SurfaceId, Transport};
 use jukelet_domain::id::ConfigKey;
-use jukelet_domain::tile::{BadgeKind, Icon, Live as TileLive, Tile};
+use jukelet_domain::tile::{BadgeKind, Icon, Live as TileLive, Tile, Widget};
 use jukelet_plugin_api::surface::{Image, KeyGrid};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
@@ -310,8 +310,18 @@ pub(super) fn key(tile: &Tile, hash: String) -> Key {
     let badges = tile.badges.iter().map(|badge| match badge.kind {
         BadgeKind::Unavailable => "unavailable",
     });
-    let words: Vec<&str> = (std::iter::once(name.as_str()))
-        .chain(std::iter::once(state))
+    // A widget says what it is first, and that it shows nothing when it does: "now playing, Fireman Sam, playing",
+    // "now playing, nothing". A widget that shows the label and icon of its placement says those.
+    let (widget, nothing) = match tile.widget {
+        Some(Widget::NowPlaying) => ("now playing", "nothing"),
+        None => ("", ""),
+    };
+    let nothing = match name.is_empty() && tile.live == TileLive::Idle {
+        true => nothing,
+        false => "",
+    };
+    let words: Vec<&str> = [widget, name.as_str(), nothing, state]
+        .into_iter()
         .chain(badges)
         .filter(|word| !word.is_empty())
         .collect();

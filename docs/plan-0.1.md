@@ -26,6 +26,7 @@ Only the owner decides these. A stage that depends on an open decision stops at 
 | D10 | How a layout template is written and how its slots meet fixed layouts and small grids: ADR 0011 names anchors by example and says that templates are inherited and that a screen may drop a slot or opt out, and leaves the grammar, the way of writing, the place of the paging keys and the precedence open | Anchors are corners or `row <n>, column <n>` counted from 1, negative from the end, with `row 1, last` as ADR 0011 writes it, and `dial <n>` refused until a surface has dials; the household's template is `household.layout-template`, a screen's is `template`, `template: false` opts out and `slots: { <slot>: false }` drops a slot; slots may hold `nav.back`, `nav.home`, and `nav.previous-page` and `nav.next-page`, which place the paging keys when the content overflows; a variant's position at a slot's key is refused, and so are two slots that hold one key of a variant's grid (added after the review of B3); of two slots on one key of a small grid, one that holds something has it before a paging slot (changed after the review of B3); a template whose slots leave a grid no room for paging keys and a placement, when the content overflows that grid, is left off it as a whole, so that adding a placement can take "back" and "home" off a very small grid (kept after the review of B3; recommended for 0.1, to be decided again when slots beyond navigation come, section 6); a slot a screen drops must be one that some template has (section 6) | B3 | built on the recommendation in B3; waits for the owner's confirmation |
 | D11 | How an icon from a picture file is written, read and shown: F-TILE-1 names local images, the schema draft writes `icon: { file: tiles/bookworm.png }`, and ADR 0022 says one image service resolves every image reference; nothing says what a path is relative to, what a picture that cannot be had shows, or when a changed file is seen | The path is relative to the folder of the configuration (also when the managed layer writes it) and cannot leave it, also not through a link; `emoji` and `file` are fields of one icon, the emoji standing in while the picture cannot be had and a muted framed-picture glyph without one; PNG and JPEG by their first bytes, at most 8 MiB, 4096 pixels a side and 16 megapixels; a picture that cannot be had is no error, and the node's log and `jukelet config check` say why, once; the host's image service reads the files on a thread of its own, decodes them there with the renderer's decoder (ADR 0022), and looks at those in use again every five seconds, reading a file again when its size or time changed and every file once a minute; on Unix a picture is opened folder by folder without following links, so a folder swapped for a link cannot lead out of the folder; on Windows, never built or tested by the project, a folder swapped between the check and the opening still can (section 6). Questions of reading for the owner: ADR 0022 says images are "cached at tile size"; rendered tiles are cached at tile size, and decoded pictures are kept at the largest icon square of the largest tile a host draws (307 pixels for keys of 512), not per tile size; the plugin contract does not bound the size of a key, so that bound is the renderer's `LARGEST_TILE`, and a surface with larger keys is not drawn (section 6). "Unavailable" also marks an item whose source could not be reached when it was asked, which F-TILE-3 could call "offline"; recommended to keep one badge until the connectivity service of 0.3 can tell the two apart. A tile that shows only a picture has no name for assistive technology, which ADR 0022 asks for; recommended: the placement's label, which a household can write, until tiles carry a name. A badge goes only in a top corner: `Corner` has `TopLeft` and `TopRight`, because a tile with a badge has its label at the bottom, where a badge would cover it; this narrows "badges (kind and corner)" of ADR 0022 for the plugins that will set badges; the alternative is four corners with the label made narrower beside a bottom badge (section 6) | B4 | built on the recommendation in B4; waits for the owner's confirmation |
 | D12 | The icon sources of F-TILE-1 that B4 does not build | Remote images after C3, through the outbound HTTP client the stream proxy brings, with the size and type limits and the refusal of loopback of threat model 4.11; provider artwork with C1, C4 and C5; SVG either with `resvg` 0.50.0 on the host as ADR 0022 says (about twenty more linked crates, among them an XML reader) or as PNG made beforehand as the roadmap's lightening of 1.0 proposes, which the owner chooses; the built-in set is the bundled Noto Emoji for 0.1, and a set of named icons waits for themes or packs (section 6) | C3, C4, C5 | waits for the owner |
+| D13 | How the now-playing widget is written, what it shows and what a press on it does: F-ACT-6 names the widget, ADR 0011 gives it a slot, B3 left `SlotContent` an enum for it, and the schema draft has no way of writing a widget | `widget: now-playing` in a slot in the place of its action, or on a placement in the place of its item, screen or action; a slot has exactly one of `action` and `widget`, so turning a slot of a file into the widget takes two values in one change, as turning a placement's item into a screen does; it shows what the station's output plays of Jukelet's as the placement whose press started it shows it now (icon, and label or else the item's title) with its live state, the busy indicator and the mark of a timeout included, and nothing (a dark key, or a placement's own label and icon) while nothing plays; a press on it does nothing; the other widgets of F-ACT-6 are refused (section 6) | B5 | built on the recommendation in B5; waits for the owner's confirmation |
 
 ADR 0014 (playback sessions) is still proposed and Sonos touches it (foreign sessions, groups). Stage C builds only
 what does not need it and names the places where it will.
@@ -842,3 +843,44 @@ in more detail.
   more to scale into an icon's square than one kept at 86, once per tile, on the node's thread. Reading 31 pictures
   took 74 to 75 ms at the median. The budget of a screen transition is 300 ms on a Raspberry Pi 4, where nothing was
   measured.
+
+### Now playing and busy (B5)
+
+Built in B5 on 2026-11-30. `config-schema.md`, section 10, says what a document writes; the documentation of
+`jukelet_domain::tile::Widget`, `jukelet_core::navigation` (`shows`) and `jukelet_core::playback` says the same as
+this part in more detail.
+
+- The now-playing widget (F-ACT-6, roadmap 0.1) is `Widget::NowPlaying`: a `SlotContent` of a template's slot, and a
+  `Target` of a placement. Its tile is composed by the core like any other (`navigation::shows`), from what the
+  default output plays of Jukelet's (`Playback::now`), so it is redrawn exactly when what it shows changes, and the
+  core's comparison of tiles sends a surface tiles only when one of them differs. The tile description carries
+  `widget`, so that the API's words say what the key is.
+- What it shows with what the core knows today: the item that Jukelet started on the station's output and its live
+  state (starting with the busy indicator, playing, paused, or the mark of a start that timed out, until the next
+  press), with the icon and the label of the placement whose press started it, as the configuration has that
+  placement now; without a label, the item's title as the source described it when it was asked for, which it
+  keeps while the item plays, also when a change takes the item off every screen. A start that does not come from a
+  placement (none does yet) shows the title alone. While nothing plays a slot's key is dark, as a key that leads
+  nowhere is, and a placement shows its own label and icon. A press on it does nothing.
+- Choices the documents leave open, made on the best grounds found and **waiting for the owner's confirmation**
+  (section 1, D13), with the alternatives that were weighed:
+  - Written in both places: a slot, so that it has a fixed place on every screen (ADR 0011's purpose of templates,
+    and what B3 left `SlotContent` an enum for), and a placement, so that a screen such as a player's has it among
+    its tiles. Weighed: the slot alone, which leaves no way of putting it on one screen without a template.
+  - `widget: now-playing` beside `action`, not `action: now-playing`: a press on it does not do it, and the draft's
+    `say.now-playing` is an action that speaks (F-ACT-8). A slot with both is refused, so turning a hand-written
+    slot into the widget is two values in one change (`action: { $remove: true }` and `widget`), the same as turning
+    a placement's item into a screen; adding a widget slot, moving it, or dropping it on a screen is one value
+    (`a_managed_layer_adds_the_widget_to_a_template_of_a_file_with_one_value`, through `Layers` on a running node).
+    Weighed: a slot with both meaning the widget wins, which would let a document mean less than it says.
+  - A widget placement keeps its `label` and `icon`, and shows them while nothing plays: refusing them would make a
+    higher layer that turns an item's placement into the widget remove them too.
+  - The icon and label of the placement that started what plays, looked up by its screen and key at every
+    composition, and not copied at the press: a change of the configuration shows at once, and the widget never
+    names a picture the configuration no longer names, so the image service keeps no picture for it that B4's bound
+    does not already count. Weighed: an icon of the item (items have none until provider artwork, D12), a glyph per
+    state (says less to a child who cannot read), and the first placement of the item on any screen (arbitrary).
+  - A press does nothing. The documents give the widget no action; stop or pause would surprise a child who
+    presses what plays, the output contract has no pause before C1, and "what's this song" (F-ACT-8) is an action
+    of its own. Weighed: stop, pause and resume (with C1/C2), and opening a screen of what plays (none exists).
+

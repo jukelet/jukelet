@@ -271,8 +271,8 @@ impl Core {
         self.playback.forget_failure();
         match self.navigation.press(surface, key) {
             Pressed::Handled(outputs) => outputs,
-            Pressed::Item(item) => {
-                let outputs = self.playback.play(surface, item);
+            Pressed::Item { item, origin } => {
+                let outputs = self.playback.play(surface, item, origin);
                 if matches!(outputs[..], [Output::Event(Event::PlayRefused { .. })]) {
                     self.navigation.refuse(surface, key);
                 }
