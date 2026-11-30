@@ -1,0 +1,117 @@
+# Jukelet – Plan of milestone 0.1
+
+> Working plan, written 2026-11-30. The scope and the exit criteria are those of [`roadmap.md`](roadmap.md),
+> section 0.1; this document only orders the work. It is kept current: a pull request that finishes a row marks
+> it, and a pull request that changes the order says why.
+
+Milestone 0.1 is done in **stages**. A stage is worked on in one session of a coding agent, which starts from this
+document and from `CLAUDE.md` and knows nothing else of earlier sessions. Whatever a later stage needs to know is
+therefore written here or in the documents this one points to, not left in a conversation.
+
+## 1. Decisions the plan waits for
+
+Only the owner decides these. A stage that depends on an open decision stops at it and asks.
+
+| No. | Decision | Recommendation | Needed by | State |
+|---|---|---|---|---|
+| D1 | Media addresses on the local network before sign-in exists. The API listens on the node's own machine only, and a network speaker cannot fetch `/media/{name}`. | A second listener on the local network that serves `/media/{name}` only; names stay unguessable; the rest of the API stays on the node's own machine until ADR 0023 is built | C | open |
+| D2 | Stream Deck: an own protocol crate, or the crate `elgato-streamdeck` | An own crate that is independent of the USB transport, as ADR 0002 plans | D | open |
+| D3 | HID access on Linux: the hidraw backend with a udev rule, or the libusb backend | A udev rule in the repository and hidraw; libusb as a build option | D, F | open |
+| D4 | Sonos: the crate `sonos-api`, or an own UPnP client | An own thin client (discovery, control, eventing); to be recorded as a new ADR | C | open |
+| D5 | The node's own audio output: a library in the process, or a separate player program | A pure-Rust library in the process; the crates are proposed, with their licences, in a new ADR | C | open |
+| D6 | Where the self-hosted runner runs and which Raspberry Pi 4 measures the budgets | The owner offered a Linux machine for the runner on 2026-11-30; the Raspberry Pi 4 is not named yet | F | partly open |
+
+ADR 0014 (playback sessions) is still proposed and Sonos touches it (foreign sessions, groups). Stage C builds only
+what does not need it and names the places where it will.
+
+## 2. Stages
+
+A row is one pull request unless the work shows it must be split. "Hardware" says whether the work needs a real
+device; such runs need the owner's permission (`CLAUDE.md`).
+
+### A. Configuration (S-25)
+
+| No. | Pull request | Hardware | Done |
+|---|---|---|---|
+| A1 | Errors in what a configuration says carry the file and the line (S-25, F-CFG-2) | no | |
+| A2 | The layers `defaults`, `files`, `managed` and their merge rules (ADR 0005) | no | |
+| A3 | A change is applied as a whole without a restart, or rejected as a whole | no | |
+| A4 | Watching the configuration files | no | |
+| A5 | The CLI: `jukelet config check`, `config diff`, diagnostics | no | |
+| A6 | Overrides written to the managed layer through the API; S-25 as a whole | no | |
+
+### B. Screens and tiles (ADR 0011)
+
+| No. | Pull request | Hardware | Done |
+|---|---|---|---|
+| B1 | Several screens and navigation with history | no | |
+| B2 | Fixed layouts with a variant per geometry | no | |
+| B3 | Layout templates with fixed slots on anchors | no | |
+| B4 | Icons from the remaining sources (F-TILE-1) and badges | no | |
+| B5 | The live now-playing widget and the busy indicator with its timeout | no | |
+
+### C. Sound
+
+| No. | Pull request | Hardware | Done |
+|---|---|---|---|
+| C1 | Plugin contract 0.2: volume, position, metadata, containers and codecs | no | |
+| C2 | Volume as in the PoC: presses summed, one call, a ceiling | no | |
+| C3 | The stream proxy (ADR 0015) and the listener for media on the local network (D1) | no | |
+| C4 | The radio source: a directory of stations and ICY metadata (F-SRC-3) | no | |
+| C5 | Local files: tags, embedded artwork, change watching (F-SRC-2) | no | |
+| C6 | The node's own audio output (F-OUT-4, D5) | yes | |
+| C7 | Sonos: discovery and transport (D4) | yes | |
+| C8 | Sonos: events, volume, groups read-only | yes | |
+
+### D. Stream Deck (S-26)
+
+| No. | Pull request | Hardware | Done |
+|---|---|---|---|
+| D-1 | The protocol crate for the 15-key and 32-key models, tested on recorded reports (D2) | to verify | |
+| D-2 | The protocol of the Mini, which is a different, older one | to verify | |
+| D-3 | The surface plugin on hidapi: keys and images | yes | |
+| D-4 | Hot-plug and reconnection (F-CS-4); S-26 on the simulator and on the device | yes | |
+| D-5 | Brightness and night dimming (F-CS-6, basic) | yes | |
+
+### E. Boundaries
+
+| No. | Pull request | Hardware | Done |
+|---|---|---|---|
+| E1 | The boundary test: no core code names Sonos or the local output (exit criterion) | no | |
+| E2 | The contract suites run against every new plugin | no | |
+
+### F. Hardware pipeline
+
+| No. | Pull request | Hardware | Done |
+|---|---|---|---|
+| F1 | The self-hosted runner and the nightly workflow: a file and a radio station on the speaker from a key press, and the deck unplugged (D6) | yes | |
+| F2 | Press feedback and the warm screen transition measured on a Raspberry Pi 4 every night | yes | |
+
+Stages A and B depend on no open decision. C6 to C8 and D depend on the decisions named in their rows.
+
+## 3. The self-hosted runner
+
+The repository is to become public, and a self-hosted runner executes what a workflow says. The runner therefore:
+
+- runs as a user of its own, without administrator rights and outside the `docker` group;
+- is used by one workflow, started by a schedule or by hand from `main`, never by a pull request;
+- relies on the repository setting that requires approval for workflows of outside contributors.
+
+## 4. What is known about the Stream Deck protocol
+
+Read from Elgato's HID documentation (<https://docs.elgato.com/streamdeck/hid/>) on 2026-11-30. Nothing here has
+been tried on a device yet; the rows D-1 to D-3 do that and correct this section.
+
+- Vendor 0x0FD9. The 15-key family: products 0x006D, 0x0080, 0x00A5 and the module 0x00B9; keys of 72 × 72
+  pixels. The 32-key family: 0x006C, 0x008F and the module 0x00BA; keys of 96 × 96 pixels. Both take JPEG rotated
+  by 180°.
+- Both families share one protocol. A key's image goes in output reports of 1024 bytes: 0x02, 0x07, the key, 1 on
+  the last chunk, the length of the chunk and the number of the chunk (16 bits each, little-endian), then the data
+  from byte 8. Keys arrive in an input report of at most 512 bytes: 0x01, 0x00, the number of keys (16 bits), then
+  one byte per key from byte 4. Feature reports have 32 bytes: brightness 0x03 0x08 and a value from 0 to 100, the
+  logo 0x03 0x02, a key filled with a colour 0x03 0x06, the serial number in report 0x06 from byte 2.
+- The documentation does not say whether keys count from 0, in which order they are numbered, or whether an image
+  is also mirrored. It recommends reading every 50 ms and names no keep-alive.
+- The Mini (0x0063, 0x0090 and others) uses an older protocol: BMP of 80 × 80 pixels rotated by 90°, a header of
+  16 bytes without a length, an input report of 65 bytes, and feature reports of its own. Its documentation
+  leaves more open than that of the other two.
