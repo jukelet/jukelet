@@ -2,6 +2,7 @@
 //! name a configuration calls them.
 
 use jukelet_domain::id::Slug;
+use jukelet_host::config::watch::Watcher;
 use jukelet_host::node::{Node, Plugins, Settings};
 use jukelet_host::server::Tick;
 use jukelet_plugin_api::host_events::HostEvents;
@@ -14,31 +15,48 @@ use jukelet_plugin_simulators::{SimulatedOutput, VirtualSurface};
 use jukelet_plugin_streamdeck::StreamDeck;
 use jukelet_plugin_streamdeck::hid::System;
 use std::cell::RefCell;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 /// The linked plugins: `local-files`, `simulated-output`, `virtual-surface` and `streamdeck`.
+///
+/// The node owns the instances. This list only knows them, so that an instance which a changed configuration
+/// drops is gone, and its device with it.
 #[derive(Default)]
 pub struct Linked {
-    /// The simulated outputs that were created, so that the program can let their time pass.
-    simulated: RefCell<Vec<Rc<RefCell<SimulatedOutput>>>>,
-    /// The Stream Deck plugins that were created, so that the program can have their keys read.
-    decks: RefCell<Vec<Rc<RefCell<StreamDeck<System>>>>>,
+    /// The simulated outputs that exist, so that the program can let their time pass.
+    simulated: RefCell<Vec<Weak<RefCell<SimulatedOutput>>>>,
+    /// The Stream Deck plugins that exist, so that the program can have their keys read.
+    decks: RefCell<Vec<Weak<RefCell<StreamDeck<System>>>>>,
+}
+
+/// The instances of a list that still exist; those that are gone leave the list.
+fn alive<T>(list: &RefCell<Vec<Weak<RefCell<T>>>>) -> Vec<Rc<RefCell<T>>> {
+    let mut list = list.borrow_mut();
+    list.retain(|known| known.strong_count() > 0);
+    list.iter().filter_map(Weak::upgrade).collect()
 }
 
 impl Linked {
     /// What the program does each time the node wakes up: every simulated output takes one step of its
-    /// transport, the keys of every Stream Deck are read, and what the plugins and the node logged is printed.
-    pub fn ticker(&self) -> Tick {
-        let outputs = self.simulated.borrow().clone();
-        let decks = self.decks.borrow().clone();
+    /// transport, the keys of every Stream Deck are read, a configuration that changed on disk is applied,
+    /// and what the plugins and the node logged is printed.
+    ///
+    /// The plugins go with it: a changed configuration may need new instances of them, and they are created
+    /// on the node's thread, where this runs.
+    pub fn ticker(self, watcher: Option<Watcher>) -> Tick {
         Box::new(move |node: &mut Node| {
-            for output in &outputs {
+            for output in alive(&self.simulated) {
                 output.borrow_mut().tick();
             }
-            for deck in &decks {
+            for deck in alive(&self.decks) {
                 let mut deck = deck.borrow_mut();
                 deck.poll();
                 for line in deck.take_log() {
+                    eprintln!("jukeletd: {line}");
+                }
+            }
+            while let Some(outcome) = watcher.as_ref().and_then(Watcher::next) {
+                for line in changed(node, &self, outcome) {
                     eprintln!("jukeletd: {line}");
                 }
             }
@@ -46,6 +64,29 @@ impl Linked {
                 eprintln!("jukeletd: {line}");
             }
         })
+    }
+}
+
+/// Applies a configuration that changed on disk, as a whole or not at all (S-25), and says in lines for the
+/// log what became of it. A configuration that is not valid, or that the node cannot apply, changes nothing.
+fn changed(
+    node: &mut Node,
+    plugins: &Linked,
+    outcome: jukelet_host::config::watch::Outcome,
+) -> Vec<String> {
+    const KEPT: &str = "the configuration changed and was not applied; the node runs as before";
+    match outcome {
+        Err(problems) => std::iter::once(KEPT.to_string())
+            .chain(problems.iter().map(|problem| format!("  {problem}")))
+            .collect(),
+        Ok(config) => match node.apply(&config, plugins) {
+            Ok(true) => vec!["the configuration changed and was applied".into()],
+            // The files say again what runs: after a change that was not applied and was taken back.
+            Ok(false) => vec!["the configuration is the one that runs".into()],
+            Err(problems) => std::iter::once(KEPT.to_string())
+                .chain(problems.iter().map(|problem| format!("  {problem}")))
+                .collect(),
+        },
     }
 }
 
@@ -89,7 +130,7 @@ impl Plugins for Linked {
                     accepts,
                 };
                 let output = Rc::new(RefCell::new(SimulatedOutput::new(vec![device], host)));
-                self.simulated.borrow_mut().push(output.clone());
+                self.simulated.borrow_mut().push(Rc::downgrade(&output));
                 Ok(Box::new(Shared(output)))
             }
             _ => Err("this program has no such output plugin".into()),
@@ -131,7 +172,7 @@ impl Plugins for Linked {
             }
             // One instance has every deck of the machine. A second would open the same devices again, and
             // where the system allows that, every key would be pressed twice.
-            "streamdeck" if !self.decks.borrow().is_empty() => Err(
+            "streamdeck" if !alive(&self.decks).is_empty() => Err(
                 "'streamdeck' is every Stream Deck of this machine and can be a surface only once"
                     .into(),
             ),
@@ -146,7 +187,7 @@ impl Plugins for Linked {
                     eprintln!("jukeletd: {line}");
                 }
                 let plugin = Rc::new(RefCell::new(plugin));
-                self.decks.borrow_mut().push(plugin.clone());
+                self.decks.borrow_mut().push(Rc::downgrade(&plugin));
                 Ok(Box::new(Decks(plugin)))
             }
             _ => Err("this program has no such surface plugin".into()),

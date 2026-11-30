@@ -161,6 +161,7 @@ pub fn start(port: u16, folder: &Path, pages: Pages) -> Result<Server, Vec<Strin
         for line in node.take_log() {
             eprintln!("jukeletd: {line}");
         }
-        Ok((node, plugins.ticker()))
+        // The demo's configuration is inside the program: there is no file to watch.
+        Ok((node, plugins.ticker(None)))
     })
 }

@@ -3,11 +3,17 @@
 use crate::demo::pages;
 use crate::plugins::Linked;
 use jukelet_host::config::Layers;
+use jukelet_host::config::watch::Watcher;
 use jukelet_host::node::Node;
 use jukelet_host::server::Server;
 use std::io::Write;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::Path;
+use std::time::Duration;
+
+/// How often the files of the configuration are looked at. A change is applied after two looks that read the
+/// same, so within about a second of the last write.
+const LOOK: Duration = Duration::from_millis(500);
 
 /// Reads the configuration, starts the node and serves it until the program is stopped.
 pub fn run(files: &Path, managed: Option<&Path>, port: u16) -> Result<(), Vec<String>> {
@@ -44,9 +50,11 @@ fn banner(address: &str, files: &Path, managed: Option<&Path>) -> String {
 /// Reads the configuration and starts a server with the node on this machine. The configuration is the
 /// layers of ADR 0005: `files` is a file or the documents of a folder, `managed` a file that need not exist.
 pub fn start(files: &Path, managed: Option<&Path>, port: u16) -> Result<Server, Vec<String>> {
-    let config = Layers::read(files, managed)
-        .and_then(|layers| layers.config())
-        .map_err(|problems| problems.iter().map(ToString::to_string).collect::<Vec<_>>())?;
+    let said = |problems: Vec<_>| problems.iter().map(ToString::to_string).collect::<Vec<_>>();
+    let layers = Layers::read(files, managed).map_err(said)?;
+    let config = layers.config().map_err(said)?;
+    // From now on the files are watched: a change is applied without a restart, or not at all (S-25).
+    let watcher = Watcher::start(files.into(), managed.map(Into::into), LOOK, layers);
 
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     Server::start_with_pages(address, pages(), move |media| {
@@ -56,7 +64,7 @@ pub fn start(files: &Path, managed: Option<&Path>, port: u16) -> Result<Server, 
         for line in node.take_log() {
             eprintln!("jukeletd: {line}");
         }
-        Ok((node, plugins.ticker()))
+        Ok((node, plugins.ticker(Some(watcher))))
     })
 }
 
