@@ -429,11 +429,17 @@ fn a_station_says_how_bright_its_surfaces_are_and_when_they_dim() {
     assert_eq!(
         refused("    brightness: 20\n    dim: { after-inactivity: 2m, to: 50 }\n"),
         [
-            "home.yaml:18:38: stations.demo.dim.to: a dimmed surface is no brighter than one in use, which is \
-             20 per cent; found 50"
+            "home.yaml:18:38: stations.demo.dim.to: a dimmed surface is darker than one in use, which is 20 \
+             per cent; found 50"
         ]
     );
-    for written in ["soon", "2", "0s", "-5m", "2 m", "1d"] {
+    // As bright as in use is not dimmed, and would only cost a press.
+    assert!(
+        refused("    brightness: 20\n    dim: { after-inactivity: 2m, to: 20 }\n")[0]
+            .ends_with("found 20")
+    );
+    assert!(refused("    dim: { after-inactivity: 2m, to: 100 }\n")[0].ends_with("found 100"));
+    for written in ["soon", "2", "0s", "-5m", "+5m", "2 m", "1d"] {
         let found = refused(&format!(
             "    dim: {{ after-inactivity: \"{written}\", to: 5 }}\n"
         ));

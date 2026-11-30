@@ -332,6 +332,11 @@ impl Node {
     /// second, which is finer than anything a household notices.
     pub fn advance(&mut self, elapsed: Duration) {
         const STEP: Duration = Duration::from_millis(100);
+        if !self.core.waits() {
+            // Nothing is waiting: time that went by before something waits does not count for it.
+            self.unspent = Duration::ZERO;
+            return;
+        }
         self.unspent += elapsed;
         if self.unspent >= STEP {
             let millis = u32::try_from(self.unspent.as_millis()).unwrap_or(u32::MAX);
@@ -349,11 +354,17 @@ impl Node {
         let Some((device, plugin)) = found else {
             return;
         };
-        match plugin.set_brightness(device.clone(), percent) {
+        let answer = plugin.set_brightness(device.clone(), percent);
+        match &answer {
+            // Nothing to say: the surface is as bright as asked, or has no brightness to set.
             Ok(()) | Err(PluginError::NotSupported) => {}
             Err(error) => self.log.push(format!(
                 "the surface '{device}' did not take the brightness {percent}: {error:?}"
             )),
+        }
+        if answer.is_err() {
+            // The core must know, or it would take the surface for dimmed and spend a press on waking it.
+            self.step(Input::BrightnessNotSet { surface });
         }
     }
 

@@ -626,10 +626,7 @@ fn the_host_sets_the_brightness_of_a_deck() {
     ));
     assert_eq!(host.take(), [], "the devices did not change");
     plugin.set_key_image(id.clone(), 0, 0, image(96)).unwrap();
-    assert_eq!(
-        plugin.take_log(),
-        ["the Stream Deck 'a00xx00000test' did not take its brightness and keeps the one it had"]
-    );
+    assert_eq!(plugin.take_log(), Vec::<String>::new(), "the host says it");
     assert_eq!(
         plugin.set_brightness("nobody".into(), 80),
         Err(Error::DeviceGone)

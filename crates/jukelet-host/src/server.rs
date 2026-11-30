@@ -260,6 +260,9 @@ fn run(
         before = now;
         tick(&mut node);
         node.pump();
+        // The core's events are for the tests and, later, the journal; nothing reads them here, and a list
+        // that only grows would be a leak in a program that runs for months.
+        node.take_events();
         for event in node.take_changes() {
             position += 1;
             // Nobody listening is not an error.

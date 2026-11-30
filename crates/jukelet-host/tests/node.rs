@@ -389,6 +389,24 @@ fn a_surface_left_alone_dims_and_a_press_wakes_it_without_playing() {
         [Event::PlayRequested { .. }]
     ));
 
+    // A press through the API, by someone who sees the screen in a browser, wakes the deck and acts.
+    for _ in 0..121 {
+        home.node.advance(Duration::from_secs(1));
+    }
+    assert_eq!(brightness(&home), Some(5));
+    home.node.take_events();
+    let press = jukelet_api::surface::Press {
+        surface: "deck".parse().unwrap(),
+        key: 1,
+        gesture: Default::default(),
+    };
+    home.node.press(&press).unwrap();
+    assert_eq!(brightness(&home), Some(60));
+    assert!(matches!(
+        home.node.take_events()[..],
+        [Event::SurfaceWoke { .. }, Event::PlayRequested { .. }]
+    ));
+
     // A household that says nothing about brightness has its surfaces left alone.
     let mut plain = household(HOUSEHOLD);
     plain.node.advance(Duration::from_secs(100_000));

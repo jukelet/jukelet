@@ -71,7 +71,7 @@ device; such runs need the owner's permission (`CLAUDE.md`).
 | D-2 | The protocol of the Mini, which is a different, older one | to verify | not in 0.1: the owner took the Mini out of the milestone on 2026-11-30, because the project has no device to try it on |
 | D-3 | The surface plugin on hidapi: keys and images | yes | yes: `plugins/streamdeck` and `jukeletd run`, tried on an XL (2022) on macOS |
 | D-4 | Hot-plug and reconnection (F-CS-4); S-26 on the simulator and on the device | yes | yes: on the simulator, and on an XL on macOS within the 3 s of S-26 (section 4) |
-| D-5 | Brightness and night dimming (F-CS-6, basic) | yes | yes: a station's `brightness` and `dim`; dimming at set hours is 0.3 (the owner's choice, 2026-11-30) |
+| D-5 | Brightness and night dimming (F-CS-6, basic) | yes | yes: a station's `brightness` and `dim`, seen by the owner on an XL (2022) on macOS; dimming at set hours is 0.3 (the owner's choice, 2026-11-30) |
 
 ### E. Boundaries
 
@@ -153,6 +153,11 @@ to a Mac; nothing was tried on a 15-key device or on a Mini.
   `set-brightness` of the plugin contract, so every kind of surface behaves alike. The core has no clock: the
   program tells it how much time went by (`Input::TimePassed`), and a surface counts from its last press. The
   Stream Deck plugin's own `brightness` setting, which existed for a day, is gone.
+- On the owner's XL (macOS, 2026-11-30) with 70 per cent and dimming to 5 after ten seconds: the deck dimmed with
+  its tiles showing, the first press only brightened it, the second started the item, and it dimmed again while
+  the item played. That was before the review's changes; after them only the tests ran.
+- A press through the API wakes a dimmed surface and acts, because its client sees the screen; a surface that
+  refuses a brightness, or has none, is not dimmed and never spends a press on waking.
 - Not built of F-CS-6: a screen saver (the keys keep their tiles, only darker), and dimming at set hours.
 - On Linux the plugin uses hidapi's backend written in Rust (`linux-native-basic-udev`), so that building needs
   no system library. It was built there by CI only and has not been run on Linux. Decision D3 (the right to open
