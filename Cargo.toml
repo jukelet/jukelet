@@ -37,9 +37,9 @@ hidapi = { version = "2.6.7", default-features = false, features = ["linux-nativ
 ctrlc = { version = "3.5.3", features = ["termination"] }
 harfrust = { version = "0.16.2", default-features = false, features = ["libm"] }
 jpeg-encoder = { version = "0.7.1", default-features = false }
-# The constants of the C library on Unix, with which the host opens picture files without following a link or
-# waiting on a pipe. Already in the build through other crates.
-libc = "0.2.191"
+# Opens picture files on Unix folder by folder without following links (`openat`), safely. Already in the build
+# through `ctrlc`; the feature `fs` is added.
+nix = { version = "0.30.1", default-features = false, features = ["fs"] }
 png = "0.18.1"
 # Decodes the JPEG pictures of icons on the host (F-TILE-1).
 zune-jpeg = "0.5.15"

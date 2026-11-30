@@ -469,15 +469,16 @@ fn read_file(folder: &Path, path: &str, seen: Seen, full: bool) -> Outcome {
 
 /// Opens the file at `path` below `folder`, if it is a plain file there, and says what the file system says of it.
 ///
-/// The path is resolved and checked to stay inside the folder; then what was checked is opened without following a
-/// link at its end and without waiting (a named pipe would wait for a writer, and the thread with it), and the open
-/// file itself is asked whether it is a plain file and how large it is, so that what is read is what was decided
-/// on. On Unix the open file is also compared with what the checked path names after opening, which finds a folder
-/// swapped for a link while the file was opened and not swapped back. What remains (found by the review of B4): a
-/// folder on the way that is swapped for a link to elsewhere and back between the check and the opening is not
-/// found; closing that needs the file opened folder by folder from the folder of the configuration (`openat`),
-/// which the standard library does not offer and the workspace's ban of `unsafe` keeps from being called directly.
-/// It needs the right to write in the folder of the configuration, which can change the configuration anyway.
+/// The path is resolved, following links, and checked to stay inside the folder; links that stay inside it are
+/// allowed. On Unix the resolved path is then opened from a handle of the folder one name at a time, following no
+/// link and waiting for no writer (`openat` with `O_NOFOLLOW`, and `O_NONBLOCK` for the file): a folder on the way,
+/// or the file, swapped for a link after the check makes the opening fail instead of leading out of the folder, and
+/// a named pipe swapped in is not waited on (found by the review of B4). The open file itself then says whether it
+/// is a plain file and how large it is, so what is read is what was decided on.
+///
+/// On other systems (Windows, which the project neither builds nor tests) the resolved path is checked and then
+/// opened by its name, following links and reparse points: a folder swapped for one between the check and the
+/// opening leads out of the folder, which needs the right to write in the folder of the configuration.
 fn open(folder: &Path, path: &str) -> Result<(std::fs::File, std::fs::Metadata), String> {
     // Validation refuses such paths; a caller of [`read`] may not have validated.
     let leaves = Path::new(path).is_absolute()
@@ -497,48 +498,72 @@ fn open(folder: &Path, path: &str) -> Result<(std::fs::File, std::fs::Metadata),
         }
         Err(error) => return Err(format!("the file cannot be read: {error}")),
     };
-    if !file.starts_with(&folder) {
+    let Ok(inside) = file.strip_prefix(&folder) else {
         return Err(format!(
             "the file is outside the folder of the configuration ({}), through a link",
             folder.display()
         ));
-    }
-    let opened = open_plain(&file).map_err(|error| format!("the file cannot be read: {error}"))?;
+    };
+    let opened = open_below(&folder, inside)?;
     let metadata = opened
         .metadata()
         .map_err(|error| format!("the file cannot be read: {error}"))?;
     if !metadata.is_file() {
         return Err("it is not a file".into());
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        let named = std::fs::symlink_metadata(&file)
-            .map_err(|error| format!("the file cannot be read: {error}"))?;
-        if (named.dev(), named.ino()) != (metadata.dev(), metadata.ino()) {
-            return Err("the file changed while it was opened".into());
-        }
-    }
     Ok((opened, metadata))
 }
 
-/// Opens a file for reading without following a link at the end of its path and without waiting for a writer.
+/// Opens `inside`, a path without links, below `folder`, one name at a time from a handle of the folder, following
+/// no link and waiting for no writer.
 #[cfg(unix)]
-fn open_plain(file: &Path) -> std::io::Result<std::fs::File> {
-    use std::os::unix::fs::OpenOptionsExt;
-    std::fs::File::options()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(file)
+fn open_below(folder: &Path, inside: &Path) -> Result<std::fs::File, String> {
+    use nix::fcntl::{OFlag, open, openat};
+    use nix::sys::stat::Mode;
+    use std::path::Component;
+
+    let unreadable = |error: nix::Error| format!("the file cannot be read: {error}");
+    let moved = "the file or a folder on its way changed while it was opened";
+    let names: Vec<&std::ffi::OsStr> = (inside.components())
+        .map(|component| match component {
+            Component::Normal(name) => Ok(name),
+            _ => Err(String::from(moved)),
+        })
+        .collect::<Result<_, _>>()?;
+    let Some((last, folders)) = names.split_last() else {
+        return Err("it is not a file".into());
+    };
+    let directory = OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_CLOEXEC;
+    let mut at = open(folder, directory, Mode::empty()).map_err(unreadable)?;
+    for name in folders {
+        at = openat(&at, *name, directory | OFlag::O_NOFOLLOW, Mode::empty()).map_err(|error| {
+            match error {
+                nix::Error::ELOOP | nix::Error::ENOTDIR | nix::Error::ENOENT => moved.to_owned(),
+                error => unreadable(error),
+            }
+        })?;
+    }
+    let flags = OFlag::O_RDONLY | OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK | OFlag::O_CLOEXEC;
+    let file = openat(&at, *last, flags, Mode::empty()).map_err(|error| match error {
+        nix::Error::ELOOP | nix::Error::ENOENT => moved.to_owned(),
+        error => unreadable(error),
+    })?;
+    Ok(std::fs::File::from(file))
 }
 
-/// Opens a file for reading. Without the flags of Unix a named pipe is refused before it is opened.
+/// Opens `inside` below `folder` by its name. Without the flags of Unix a file that is not plain is refused before
+/// it is opened, and links and reparse points are followed (see [`open`]).
 #[cfg(not(unix))]
-fn open_plain(file: &Path) -> std::io::Result<std::fs::File> {
-    if !std::fs::symlink_metadata(file)?.is_file() {
-        return Err(std::io::Error::other("it is not a file"));
+fn open_below(folder: &Path, inside: &Path) -> Result<std::fs::File, String> {
+    let file = folder.join(inside);
+    let unreadable = |error: std::io::Error| format!("the file cannot be read: {error}");
+    if !std::fs::symlink_metadata(&file)
+        .map_err(unreadable)?
+        .is_file()
+    {
+        return Err("it is not a file".into());
     }
-    std::fs::File::open(file)
+    std::fs::File::open(&file).map_err(unreadable)
 }
 
 /// The bytes of an opened file, if it is not too large.
@@ -570,21 +595,48 @@ fn too_large(bytes: u64) -> String {
 mod tests {
     use super::*;
 
-    /// A picture is not asked for again while it is being read: looks that come faster than a slow file system
-    /// answers leave one job per picture, not one per look (found by the review of B4: a thousand looks left a
-    /// thousand jobs).
-    /// A link at the end of a path is not followed when the file is opened, so that a file swapped for a link after
-    /// the path was checked is not read (found by the review of B4).
+    /// A folder of a test, removed when the test ends.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(name: &str) -> Self {
+            let folder = std::env::temp_dir()
+                .join(format!("jukelet-pictures-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&folder);
+            std::fs::create_dir_all(&folder).unwrap();
+            Self(folder)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// No link on the way is followed when a file is opened, so that a file or a folder swapped for a link after the
+    /// path was checked is not read (found by the review of B4: a folder swapped for a link to elsewhere let a
+    /// picture outside the folder be read).
     #[cfg(unix)]
     #[test]
-    fn a_link_is_not_followed_when_a_file_is_opened() {
-        let folder = std::env::temp_dir().join(format!("jukelet-open-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&folder);
-        std::fs::create_dir_all(&folder).unwrap();
-        std::fs::write(folder.join("a.png"), b"x").unwrap();
-        std::os::unix::fs::symlink(folder.join("a.png"), folder.join("link.png")).unwrap();
-        assert!(open_plain(&folder.join("a.png")).is_ok());
-        assert!(open_plain(&folder.join("link.png")).is_err());
+    fn no_link_is_followed_when_a_file_is_opened() {
+        use std::os::unix::fs::symlink;
+        let scratch = Scratch::new("open");
+        let folder = &scratch.0;
+        std::fs::create_dir_all(folder.join("real")).unwrap();
+        std::fs::write(folder.join("real/a.png"), b"x").unwrap();
+        symlink(folder.join("real/a.png"), folder.join("real/link.png")).unwrap();
+        symlink(folder.join("real"), folder.join("linked")).unwrap();
+        assert!(open_below(folder, Path::new("real/a.png")).is_ok());
+        for path in ["real/link.png", "linked/a.png"] {
+            let refused = open_below(folder, Path::new(path)).unwrap_err();
+            assert!(
+                refused.contains("changed while it was opened"),
+                "{path}: {refused}"
+            );
+        }
+        // A link that stays inside the folder is resolved before the file is opened, and is allowed.
+        assert!(open(folder, "linked/a.png").is_ok());
     }
 
     /// A path that leads out of the folder is said to, whoever calls without validating it.
@@ -600,12 +652,14 @@ mod tests {
         }
     }
 
+    /// A picture is not asked for again while it is being read: looks that come faster than a slow file system
+    /// answers leave one job per picture, not one per look (found by the review of B4: a thousand looks left a
+    /// thousand jobs).
     #[test]
     fn a_picture_being_read_is_not_asked_for_again() {
-        let folder = std::env::temp_dir().join(format!("jukelet-pictures-{}", std::process::id()));
-        std::fs::create_dir_all(&folder).unwrap();
+        let scratch = Scratch::new("jobs");
         let image = ImageRef::File("a.png".into());
-        let mut pictures = Pictures::new(Some(folder));
+        let mut pictures = Pictures::new(Some(scratch.0.clone()));
         // Known as read, so that every look asks for it again, and with nobody taking the answers.
         pictures.known.insert(
             image.clone(),
