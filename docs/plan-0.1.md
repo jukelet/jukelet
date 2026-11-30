@@ -68,7 +68,7 @@ device; such runs need the owner's permission (`CLAUDE.md`).
 | No. | Pull request | Hardware | Done |
 |---|---|---|---|
 | D-1 | The protocol crate for the 15-key and 32-key models, tested on recorded reports (D2) | to verify | yes: `plugins/streamdeck-protocol`, tried on an XL (2022) |
-| D-2 | The protocol of the Mini, which is a different, older one | to verify | not started: the owner has no Mini (2026-11-30), and its documentation leaves too much open to write it unseen. Whether the Mini leaves the scope of 0.1 in `roadmap.md` is the owner's to say |
+| D-2 | The protocol of the Mini, which is a different, older one | to verify | not in 0.1: the owner took the Mini out of the milestone on 2026-11-30, because the project has no device to try it on |
 | D-3 | The surface plugin on hidapi: keys and images | yes | yes: `plugins/streamdeck` and `jukeletd run`, tried on an XL (2022) on macOS |
 | D-4 | Hot-plug and reconnection (F-CS-4); S-26 on the simulator and on the device | yes | yes: on the simulator, and on an XL on macOS within the 3 s of S-26 (section 4) |
 | D-5 | Brightness and night dimming (F-CS-6, basic) | yes | in part: a brightness setting, not yet confirmed by eye. Dimming waits for the owner's word on its scope |
