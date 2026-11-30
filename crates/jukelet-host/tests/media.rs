@@ -57,7 +57,7 @@ fn fixture(test: &str) -> (PathBuf, Vec<u8>) {
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join("media")
         .join(test)
-        .join("Bajki dla dzieci");
+        .join("Stories for children");
     std::fs::create_dir_all(&folder).unwrap();
     let file = folder.join("Wielki pożar.MP3");
     let bytes: Vec<u8> = (0..1000u32).map(|index| (index % 251) as u8).collect();
@@ -136,7 +136,7 @@ fn a_local_file_is_handed_to_an_http_output_as_an_address_of_this_server() {
         .expect("local files are under /media");
     assert!(name.ends_with(".mp3"), "{name}");
     assert_eq!(name.len(), 32 + 4);
-    assert!(!name.contains("Bajki") && !name.contains('/'), "{name}");
+    assert!(!name.contains("Stories") && !name.contains('/'), "{name}");
 
     let whole = get(server.address(), &path);
     assert_eq!(whole.status, 200);

@@ -30,7 +30,7 @@ impl LocalFiles {
 
     /// The place on disk that an identifier names. Nothing outside the root has an identifier: not a path with
     /// `..`, not an absolute path, and not a link that leads out of the root. And a file has one identifier
-    /// only: on a file system that ignores case, `bajki` opens `Bajki`, but it is not its identifier.
+    /// only: on a file system that ignores case, `stories` opens `Stories`, but it is not its identifier.
     fn locate(&self, id: &str) -> Result<PathBuf, Error> {
         let relative = Path::new(id);
         let plain = !id.is_empty()

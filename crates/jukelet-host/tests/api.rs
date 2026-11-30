@@ -77,7 +77,7 @@ fn a_client_reads_the_screen_of_a_surface() {
     let labels: Vec<&str> = shown.keys.iter().map(|key| key.label.as_str()).collect();
     assert_eq!(
         labels,
-        ["Wielki pożar", "Radio", "Kind of Blue", "Zaginiona", "", ""]
+        ["Wielki pożar", "Radio", "Kind of Blue", "Missing", "", ""]
     );
     assert!(shown.keys.iter().all(|key| key.live == Live::Idle));
     assert_eq!(shown.keys[0].text, "Wielki pożar");

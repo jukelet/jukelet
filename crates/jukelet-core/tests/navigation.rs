@@ -8,16 +8,16 @@ use jukelet_domain::tile::{Icon, Tile};
 const DECK: SurfaceId = SurfaceId(1);
 const REMOTE: SurfaceId = SurfaceId(2);
 
-/// A home screen with `count` stories named "Bajka 1", "Bajka 2", …
+/// A home screen with `count` stories named "Story 1", "Story 2", …
 fn home(count: usize) -> Screen {
     let placements = (1..=count).map(|number| Placement {
         key: format!("story-{number}").parse().unwrap(),
         order: number as i32,
-        label: format!("Bajka {number}"),
+        label: format!("Story {number}"),
         icon: Some(Icon::Emoji("📖".into())),
         item: None,
     });
-    Screen::new("stories".parse().unwrap(), "Bajki", placements).unwrap()
+    Screen::new("stories".parse().unwrap(), "Stories", placements).unwrap()
 }
 
 fn core(stories: usize) -> Core {
@@ -83,7 +83,7 @@ fn an_attached_surface_shows_the_home_screen() {
     );
     assert_eq!(
         shown(&outputs, DECK),
-        ["Bajka 1", "Bajka 2", "Bajka 3", "Bajka 4", "", ""]
+        ["Story 1", "Story 2", "Story 3", "Story 4", "", ""]
     );
     // The tile carries the placement's icon and label for the renderer.
     let Output::Effect(Effect::ShowTiles { tiles, .. }) = &outputs[1] else {
@@ -93,7 +93,7 @@ fn an_attached_surface_shows_the_home_screen() {
         tiles[0],
         Tile {
             icon: Some(Icon::Emoji("📖".into())),
-            label: "Bajka 1".into(),
+            label: "Story 1".into(),
             ..Tile::default()
         }
     );
@@ -106,7 +106,7 @@ fn paging_keys_turn_the_page_and_back() {
     // No previous page yet: the key is there and dark.
     assert_eq!(
         shown(&first, DECK),
-        ["Bajka 1", "Bajka 2", "Bajka 3", "Bajka 4", "", "▶"]
+        ["Story 1", "Story 2", "Story 3", "Story 4", "", "▶"]
     );
 
     let second = core.step(press(DECK, 5));
@@ -130,7 +130,7 @@ fn paging_keys_turn_the_page_and_back() {
     );
     assert_eq!(
         shown(&second, DECK),
-        ["Bajka 5", "Bajka 6", "Bajka 7", "", "◀", ""]
+        ["Story 5", "Story 6", "Story 7", "", "◀", ""]
     );
 
     let back = core.step(press(DECK, 4));
@@ -176,12 +176,12 @@ fn each_surface_has_its_own_page_and_its_own_grid() {
     assert_eq!(
         shown(&remote, REMOTE)[..8],
         [
-            "Bajka 1", "Bajka 2", "Bajka 3", "Bajka 4", "Bajka 5", "Bajka 6", "Bajka 7", ""
+            "Story 1", "Story 2", "Story 3", "Story 4", "Story 5", "Story 6", "Story 7", ""
         ]
     );
 
     let turned = core.step(press(DECK, 5));
-    assert_eq!(shown(&turned, DECK)[0], "Bajka 5");
+    assert_eq!(shown(&turned, DECK)[0], "Story 5");
     assert!(turned.iter().all(|output| !matches!(
         output,
         Output::Effect(Effect::ShowTiles {
@@ -212,7 +212,7 @@ fn a_detached_surface_is_forgotten() {
 
     // Plugged in again, it starts on the first page.
     let again = core.step(attach(DECK, mini()));
-    assert_eq!(shown(&again, DECK)[0], "Bajka 1");
+    assert_eq!(shown(&again, DECK)[0], "Story 1");
 }
 
 #[test]
