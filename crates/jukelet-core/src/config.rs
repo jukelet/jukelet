@@ -426,10 +426,11 @@ fn layout(
                     column: column - 1,
                 },
             };
-            let slot = (template.zip(grid.index(position))).and_then(|((_, slots), key)| {
-                // Of two slots on one key of a small grid, the earlier takes it, as `Slots` has it.
-                slots.iter().find(|slot| slot.anchor.key(grid) == Some(key))
-            });
+            // The slot that has the key on this grid, as the layout gives it, so that validation and the core agree.
+            let slot = (slots.as_ref().zip(grid.index(position)))
+                .and_then(|(on, key)| on.slot_at(key))
+                .zip(template)
+                .map(|(index, (_, slots))| &slots[index]);
             if let (Some(slot), Some((template, _))) = (slot, template) {
                 let name = &slot.key;
                 problem(

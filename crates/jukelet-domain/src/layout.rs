@@ -275,43 +275,52 @@ impl core::error::Error for ParseAnchorError {}
 /// key holds content otherwise, as ADR 0011 says the automatic layout adds paging slots only when the content
 /// overflows.
 ///
-/// A slot whose anchor is outside the grid is not on it, and of two slots whose anchors fall on one key of a
-/// small grid the earlier takes it. Only the slots that are on the grid are kept, so this costs memory for the
-/// template's slots and not for the grid.
+/// A slot whose anchor is outside the grid is not on it. Of two slots whose anchors fall on one key of a small
+/// grid, a slot that holds its key has it before a paging slot, which only says where a paging key may go; between
+/// two slots of one kind the earlier has it. Only the slots that are on the grid are kept, so this costs memory
+/// for the template's slots and not for the grid.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Slots {
     grid: Grid,
     /// The keys that slots hold on every page, each with the index of its slot, in the order of the keys.
     held: Vec<(usize, usize)>,
-    /// Where the paging keys go, if a paging slot says so.
-    previous: Option<usize>,
-    next: Option<usize>,
+    /// Where the paging keys go, if a paging slot says so: the key and the index of the slot.
+    previous: Option<(usize, usize)>,
+    next: Option<(usize, usize)>,
 }
 
 impl Slots {
     /// The slots of a template on a grid. Each slot is its anchor and, for a paging slot, the direction it turns;
-    /// a slot is referred to by its index in this sequence ([`Cell::Slot`]). A second paging slot for one
-    /// direction is passed over, as a configuration's validation refuses it.
+    /// a slot is referred to by its index in this sequence ([`Cell::Slot`]). The slots that hold their keys are
+    /// placed first, so that a paging slot never takes a key from one of them, whatever their order. A second
+    /// paging slot for one direction is passed over, as a configuration's validation refuses it.
     pub fn on(grid: Grid, slots: impl IntoIterator<Item = (Anchor, Option<Direction>)>) -> Self {
-        let mut held = Vec::new();
-        let (mut previous, mut next) = (None, None);
-        for (index, (anchor, turns)) in slots.into_iter().enumerate() {
-            let Some(key) = anchor.key(grid) else {
+        // The key each slot is at on this grid, if it is on it, and the direction a paging slot turns.
+        let slots: Vec<(Option<usize>, Option<Direction>)> = (slots.into_iter())
+            .map(|(anchor, turns)| (anchor.key(grid), turns))
+            .collect();
+        let mut held: Vec<(usize, usize)> = Vec::new();
+        for (index, &(key, turns)) in slots.iter().enumerate() {
+            if let (Some(key), None) = (key, turns)
+                && held.iter().all(|&(held, _)| held != key)
+            {
+                held.push((key, index));
+            }
+        }
+        let mut previous: Option<(usize, usize)> = None;
+        let mut next: Option<(usize, usize)> = None;
+        for (index, &(key, turns)) in slots.iter().enumerate() {
+            let (Some(key), Some(direction)) = (key, turns) else {
                 continue;
             };
-            let taken = |key| {
-                held.iter().any(|&(held, _)| held == key)
-                    || previous == Some(key)
-                    || next == Some(key)
-            };
-            if taken(key) {
+            let at = |paging: Option<(usize, usize)>| paging.is_some_and(|(at, _)| at == key);
+            if held.iter().any(|&(held, _)| held == key) || at(previous) || at(next) {
                 continue;
             }
-            match turns {
-                None => held.push((key, index)),
-                Some(Direction::Previous) if previous.is_none() => previous = Some(key),
-                Some(Direction::Next) if next.is_none() => next = Some(key),
-                Some(_) => {}
+            match direction {
+                Direction::Previous if previous.is_none() => previous = Some((key, index)),
+                Direction::Next if next.is_none() => next = Some((key, index)),
+                _ => {}
             }
         }
         held.sort_unstable();
@@ -345,7 +354,26 @@ impl Slots {
 
     /// Whether a slot holds the key or turns the pages there, so that a fixed variant cannot give it to an entry.
     pub fn takes(&self, key: usize) -> bool {
-        self.holds(key).is_some() || self.previous == Some(key) || self.next == Some(key)
+        self.slot_at(key).is_some()
+    }
+
+    /// The index of the slot that holds the key or turns the pages there, if one does.
+    pub fn slot_at(&self, key: usize) -> Option<usize> {
+        let paging = [self.previous, self.next].into_iter().flatten();
+        (self.holds(key)).or_else(|| {
+            paging
+                .into_iter()
+                .find(|&(at, _)| at == key)
+                .map(|(_, slot)| slot)
+        })
+    }
+
+    /// Where the paging key in a direction goes, if a paging slot says so.
+    fn turn(&self, direction: Direction) -> Option<usize> {
+        match direction {
+            Direction::Previous => self.previous.map(|(key, _)| key),
+            Direction::Next => self.next.map(|(key, _)| key),
+        }
     }
 
     /// Whether the slots leave room for `entries` entries laid out automatically; see [`fits`].
@@ -574,8 +602,11 @@ fn lay_out(
         let mut spare = (0..keys)
             .rev()
             .filter(|&key| !slots.takes(key) && first(key).is_none());
-        let next = slots.next.or_else(|| spare.next());
-        (slots.previous.or_else(|| spare.next()), next)
+        let next = slots.turn(Direction::Next).or_else(|| spare.next());
+        (
+            slots.turn(Direction::Previous).or_else(|| spare.next()),
+            next,
+        )
     } else {
         (None, None)
     };
@@ -1137,8 +1168,33 @@ mod tests {
             ],
         );
         assert_eq!(row.holds(0), Some(0));
-        assert_eq!((row.held.len(), row.previous, row.next), (1, None, Some(3)));
+        assert_eq!(
+            (row.held.len(), row.previous, row.next),
+            (1, None, Some((3, 3)))
+        );
         assert!(row.takes(3) && !row.takes(1));
+    }
+
+    #[test]
+    fn a_slot_that_holds_its_key_has_it_before_a_paging_slot_whatever_their_order() {
+        // "back" at the top left and the key to the previous page at the bottom left are one key on a row.
+        for paging_first in [true, false] {
+            let back = back_at("top-left");
+            let previous = turn_at("bottom-left", Direction::Previous);
+            let (template, back_index) = match paging_first {
+                true => ([previous, back], 1),
+                false => ([back, previous], 0),
+            };
+            let slots = Slots::on(grid(1, 3), template);
+            assert_eq!(slots.holds(0), Some(back_index), "{paging_first}");
+            assert_eq!(slots.previous, None);
+            assert_eq!(slots.slot_at(0), Some(back_index));
+            assert_eq!(
+                slots.automatic(1, 0).cells,
+                [Cell::Slot(back_index), Entry(0), Empty],
+                "{paging_first}"
+            );
+        }
     }
 
     #[test]
@@ -1277,6 +1333,16 @@ mod tests {
                             })
                             .collect();
                         let slots = Slots::on(grid, template.iter().copied());
+                        // Every key that a slot holding something is anchored at is held, whatever paging slots
+                        // come before it.
+                        for (anchor, turns) in &template {
+                            if let (None, Some(key)) = (turns, anchor.key(grid)) {
+                                assert!(
+                                    slots.holds(key).is_some(),
+                                    "{rows}x{columns} {template:?}"
+                                );
+                            }
+                        }
                         let positions: Vec<(usize, Position)> = (0..random(grid.keys() + 1))
                             .map(|_| {
                                 (
@@ -1323,10 +1389,7 @@ mod tests {
                                         );
                                     }
                                     for (key, direction) in &here {
-                                        let wanted = match direction {
-                                            Direction::Previous => slots.previous,
-                                            Direction::Next => slots.next,
-                                        };
+                                        let wanted = slots.turn(*direction);
                                         assert!(
                                             wanted.is_none_or(|wanted| wanted == *key),
                                             "{context:?}"

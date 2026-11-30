@@ -528,8 +528,11 @@ What the first meeting with a YAML reader (`serde-saphyr` 2.2.0, 2026-11-29) set
   action of a placement. The other actions of section 4 (`say.now-playing`, `volume.step`) are refused until
   they are built.
 - A slot holds its key on every page of every screen that has its template, on every grid, and the placements flow
-  around it. An anchor that counts past the edge of a small grid is not on that grid; of two slots on one key of a
-  small grid the one whose key sorts first has it, which no validation can see because the grids are the devices'.
+  around it. An anchor that counts past the edge of a small grid is not on that grid. Of two slots on one key of a
+  small grid, a slot with `nav.back` or `nav.home` has it before a paging slot, which only says where a paging key
+  may go and then takes the last free key; between two slots of one kind the one whose key sorts first has it. No
+  validation can see this on grids without a variant, because the grids are the devices'. Until the review of B3
+  the key order alone decided, so that a paging slot could take "back" off a grid.
   Where the slots of a template would leave a grid no key for content beside the paging keys, the screen is laid out
   on that grid without them, so that nothing is lost.
 - A variant of a fixed layout leaves the keys of the screen's slots to them: a position at a key that a slot takes on
