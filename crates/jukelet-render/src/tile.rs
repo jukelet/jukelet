@@ -74,6 +74,12 @@ const FRAME: f32 = 0.04;
 /// The side of a badge's disc.
 const BADGE: f32 = 0.3;
 
+/// The side of the largest square an icon takes on a tile of `tile_side` pixels: a picture kept at this size is
+/// drawn at that size without being enlarged.
+pub fn icon_side(tile_side: u16) -> u16 {
+    round(f32::from(tile_side) * ICON_SIZE_ALONE) as u16
+}
+
 /// What stands in for a picture that cannot be had and has no emoji to stand in for it: a framed picture, drawn
 /// in a colour between the foreground and the background, so that the key does not look empty.
 const PLACEHOLDER: &str = "🖼";

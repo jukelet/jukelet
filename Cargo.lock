@@ -717,7 +717,6 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tungstenite",
- "zune-jpeg",
 ]
 
 [[package]]
@@ -770,6 +769,7 @@ dependencies = [
  "harfrust",
  "jukelet-domain",
  "png",
+ "zune-jpeg",
 ]
 
 [[package]]

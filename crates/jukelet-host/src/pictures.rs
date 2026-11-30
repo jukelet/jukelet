@@ -9,12 +9,12 @@
 //! A picture is a file below the folder of the configuration, which the path names relative to it; a path that
 //! leads out of the folder, also through a link, is refused. A file is read whole, up to [`MOST_BYTES`]; it must
 //! be PNG or JPEG of at most [`LONGEST_SIDE`] pixels a side and [`MOST_PIXELS`] in all, and is kept scaled down to
-//! [`KEPT_SIDE`]. The pictures in use are read again every [`LOOK`], so that a file replaced on disk under the
+//! [`kept_side`]. The pictures in use are read again every [`LOOK`], so that a file replaced on disk under the
 //! same name is shown, and one that could not be read is tried again.
 
 use jukelet_core::config::Config;
 use jukelet_domain::tile::{Icon, ImageRef};
-use jukelet_render::Picture;
+use jukelet_render::{Limits, Picture, decode, icon_side};
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
@@ -31,9 +31,20 @@ pub const MOST_BYTES: u64 = 8 * 1024 * 1024;
 pub const LONGEST_SIDE: u32 = 4096;
 /// The most pixels of a picture that is decoded: 16 megapixels, more than a phone's camera takes today.
 pub const MOST_PIXELS: u64 = 16 * 1024 * 1024;
-/// The longest side of a picture as it is kept. An icon takes at most 60 % of a tile; the largest tile drawn,
-/// 144 pixels in the WebUI, needs 86.
-pub const KEPT_SIDE: u16 = 96;
+/// The side of the largest tile the node draws: 144 pixels, a tile enlarged in the WebUI. Stream Decks have 72 and
+/// 96.
+pub const LARGEST_TILE: u16 = 144;
+/// The limits of what is decoded, as the renderer's decoder takes them.
+const LIMITS: Limits = Limits {
+    longest_side: LONGEST_SIDE,
+    most_pixels: MOST_PIXELS,
+};
+
+/// The longest side of a picture as it is kept: the largest square an icon takes on the largest tile the node
+/// draws ([`LARGEST_TILE`]), as the renderer says (86 pixels), so that no tile needs it larger.
+pub fn kept_side() -> u16 {
+    icon_side(LARGEST_TILE)
+}
 /// How often the pictures in use are read again.
 pub const LOOK: Duration = Duration::from_secs(5);
 
@@ -48,7 +59,7 @@ pub fn in_config(config: &Config) -> BTreeSet<ImageRef> {
         .collect()
 }
 
-/// Reads and decodes a picture as the node does, on the thread that calls it, and keeps it at [`KEPT_SIDE`]; or
+/// Reads and decodes a picture as the node does, on the thread that calls it, and keeps it at [`kept_side`]; or
 /// says why it cannot be shown. `jukelet config check` uses it to say so before a node runs.
 pub fn read(folder: &Path, image: &ImageRef) -> Result<Picture, String> {
     let ImageRef::File(path) = image;
@@ -372,12 +383,12 @@ fn read_file(folder: &Path, path: &str, known: Option<u64>) -> Outcome {
         return Outcome::Same;
     }
     // A decoder that panics on a broken file must not take the thread, and with it every picture, along.
-    match catch_unwind(AssertUnwindSafe(|| decode(&bytes))) {
+    match catch_unwind(AssertUnwindSafe(|| decode(&bytes, &LIMITS))) {
         Ok(Ok(picture)) => Outcome::Read {
-            picture: picture.fit_within(KEPT_SIDE),
+            picture: picture.fit_within(kept_side()),
             digest,
         },
-        Ok(Err(reason)) => failed(reason, Some(digest)),
+        Ok(Err(reason)) => failed(reason.to_string(), Some(digest)),
         Err(_) => failed("the decoder failed on this file".into(), Some(digest)),
     }
 }
@@ -437,99 +448,4 @@ fn too_large(bytes: u64) -> String {
         bytes.div_ceil(1024),
         MOST_BYTES / 1024 / 1024
     )
-}
-
-/// Decodes PNG or JPEG, which the file's first bytes tell apart, whatever its name says.
-fn decode(bytes: &[u8]) -> Result<Picture, String> {
-    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        png(bytes)
-    } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
-        jpeg(bytes)
-    } else {
-        Err("it is neither a PNG nor a JPEG picture".into())
-    }
-}
-
-/// Checks the size of a picture before its pixels are decoded.
-fn check_size(width: u32, height: u32) -> Result<(), String> {
-    if width == 0 || height == 0 {
-        return Err("the picture has no pixels".into());
-    }
-    if width > LONGEST_SIDE
-        || height > LONGEST_SIDE
-        || u64::from(width) * u64::from(height) > MOST_PIXELS
-    {
-        return Err(format!(
-            "the picture has {width} × {height} pixels, and a picture has at most {LONGEST_SIDE} a side and {} \
-             megapixels",
-            MOST_PIXELS / 1024 / 1024
-        ));
-    }
-    Ok(())
-}
-
-fn png(bytes: &[u8]) -> Result<Picture, String> {
-    let broken = |error: png::DecodingError| format!("the PNG picture is broken: {error}");
-    let limits = png::Limits {
-        // The decoded picture, eight bits a channel, and room for what the decoder keeps besides.
-        bytes: (MOST_PIXELS * 4 + 1024 * 1024) as usize,
-    };
-    let mut decoder = png::Decoder::new_with_limits(std::io::Cursor::new(bytes), limits);
-    decoder.set_transformations(png::Transformations::normalize_to_color8());
-    let mut reader = decoder.read_info().map_err(broken)?;
-    let (width, height) = (reader.info().width, reader.info().height);
-    check_size(width, height)?;
-    let size = reader
-        .output_buffer_size()
-        .ok_or_else(|| "the PNG picture is too large to decode".to_owned())?;
-    let mut buffer = vec![0; size];
-    // Of an animated picture, the first frame.
-    let frame = reader.next_frame(&mut buffer).map_err(broken)?;
-    buffer.truncate(frame.buffer_size());
-    let rgba: Vec<u8> = match frame.color_type {
-        png::ColorType::Rgba => buffer,
-        png::ColorType::Rgb => (buffer.as_chunks::<3>().0.iter())
-            .flat_map(|[red, green, blue]| [*red, *green, *blue, 255])
-            .collect(),
-        png::ColorType::GrayscaleAlpha => (buffer.as_chunks::<2>().0.iter())
-            .flat_map(|[grey, alpha]| [*grey, *grey, *grey, *alpha])
-            .collect(),
-        png::ColorType::Grayscale => buffer
-            .iter()
-            .flat_map(|grey| [*grey, *grey, *grey, 255])
-            .collect(),
-        png::ColorType::Indexed => {
-            return Err("the PNG picture has a palette that was not expanded".into());
-        }
-    };
-    picture(width, height, rgba)
-}
-
-fn jpeg(bytes: &[u8]) -> Result<Picture, String> {
-    use zune_jpeg::JpegDecoder;
-    use zune_jpeg::zune_core::bytestream::ZCursor;
-    use zune_jpeg::zune_core::colorspace::ColorSpace;
-    use zune_jpeg::zune_core::options::DecoderOptions;
-
-    // The decoder's own limit of a side is higher than [`LONGEST_SIDE`]; the size is checked below, from the header,
-    // so that a picture too large for an icon is refused with the same words whatever its format.
-    let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGBA);
-    let mut decoder = JpegDecoder::new_with_options(ZCursor::new(bytes), options);
-    let broken = |error| format!("the JPEG picture is broken: {error:?}");
-    decoder.decode_headers().map_err(broken)?;
-    let info = decoder
-        .info()
-        .ok_or_else(|| "the JPEG picture has no size".to_owned())?;
-    let (width, height) = (u32::from(info.width), u32::from(info.height));
-    check_size(width, height)?;
-    let rgba = decoder.decode().map_err(broken)?;
-    picture(width, height, rgba)
-}
-
-fn picture(width: u32, height: u32, rgba: Vec<u8>) -> Result<Picture, String> {
-    let (Ok(width), Ok(height)) = (u16::try_from(width), u16::try_from(height)) else {
-        return Err("the picture is too large".into());
-    };
-    Picture::new(width, height, rgba)
-        .ok_or_else(|| "the decoder gave fewer pixels than the picture has".into())
 }

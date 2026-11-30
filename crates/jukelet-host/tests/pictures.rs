@@ -108,7 +108,7 @@ fn picture_tile(file: &str, instead: Option<&str>, label: &str) -> Tile {
 
 /// The image of a tile at the deck's size, with the picture the node keeps of what was on disk.
 fn drawn_with(tile: &Tile, picture: Option<Picture>) -> Option<Image> {
-    let picture = picture.map(|picture| picture.fit_within(96));
+    let picture = picture.map(|picture| picture.fit_within(jukelet_host::pictures::kept_side()));
     let image = render(
         tile,
         picture.as_ref(),
