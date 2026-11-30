@@ -217,6 +217,9 @@ pub struct Node {
     pictures: Pictures,
     /// The tiles each surface was last sent, so that a picture that arrives later is drawn on them.
     sent: BTreeMap<SurfaceId, Vec<Tile>>,
+    /// The hash of the image each key of a surface took, so that a key is sent an image only when it changes
+    /// (ADR 0022); nothing for a key that refused its last image, which is sent again.
+    taken: BTreeMap<SurfaceId, Vec<Option<String>>>,
     /// Every image a surface was sent, by the hash of its pixels, for clients that show surfaces themselves.
     images: HashMap<String, Image>,
     /// The items of the configuration, as their sources described them when they were asked.
@@ -365,6 +368,7 @@ impl Node {
             rendered: HashMap::new(),
             pictures: Pictures::new(folder),
             sent: BTreeMap::new(),
+            taken: BTreeMap::new(),
             images: HashMap::new(),
             items: described,
             titles,
@@ -528,8 +532,7 @@ impl Node {
                     self.log
                         .push(format!("the surface '{device}' was not cleared: {error:?}"));
                 }
-                self.screens.remove(&id);
-                self.sent.remove(&id);
+                self.forget(id);
                 self.step(Input::SurfaceDetached { surface: id });
             }
         }
@@ -753,14 +756,20 @@ impl Node {
         });
         let Some(plugin) = plugin else { return };
         let mut log = Vec::new();
+        let taken = self.taken.entry(surface).or_default();
+        taken.resize(tiles.len(), None);
         for (index, image, hash) in drawn {
             let row = (index / usize::from(grid.columns)) as u8;
             let column = (index % usize::from(grid.columns)) as u8;
-            if let Err(error) = plugin.set_key_image(device.clone(), row, column, image) {
-                log.push(format!(
-                    "the surface '{device}' refused the image of key {row}, {column}: {error:?}"
-                ));
-            }
+            taken[index] = match plugin.set_key_image(device.clone(), row, column, image) {
+                Ok(()) => Some(hash.clone()),
+                Err(error) => {
+                    log.push(format!(
+                        "the surface '{device}' refused the image of key {row}, {column}: {error:?}"
+                    ));
+                    None
+                }
+            };
             if let Some(key) = self
                 .screens
                 .get_mut(&surface)
@@ -878,6 +887,7 @@ impl Node {
             }
         };
         let mut inputs = Vec::new();
+        let mut forget = Vec::new();
         let mut present = BTreeMap::new();
         for device in devices {
             let known = instance.devices.get(&device.id).copied();
@@ -894,6 +904,10 @@ impl Node {
                     };
                     let id = known.map_or(SurfaceId(self.next_surface), |(id, _)| id);
                     self.next_surface += u32::from(known.is_none());
+                    // What its keys took was at the places of the old grid (found while building B5).
+                    if known.is_some() {
+                        forget.push(id);
+                    }
                     // The core knows a surface that comes back by its name and shows it where it was.
                     inputs.push(Input::SurfaceAttached {
                         surface: id,
@@ -910,17 +924,26 @@ impl Node {
                 inputs.push(Input::SurfaceDetached { surface: *surface });
                 // A device that comes back is a new surface; what this one showed is of no further use (found
                 // by the review of B4).
-                self.screens.remove(surface);
-                self.sent.remove(surface);
+                forget.push(*surface);
             }
         }
         instance.devices = present;
+        forget.into_iter().for_each(|surface| self.forget(surface));
         inputs.into_iter().for_each(|input| self.step(input));
+    }
+
+    /// Forgets what the node kept of a surface that is gone: what it showed and what its keys took.
+    fn forget(&mut self, surface: SurfaceId) {
+        self.screens.remove(&surface);
+        self.sent.remove(&surface);
+        self.taken.remove(&surface);
     }
 
     /// Renders tiles and sends them to a surface, one per key. Every key is in what the API says the surface
     /// shows, at its place, also one whose tile cannot be rendered: a client that presses by position must press
-    /// the key it sees (found by the review of A3).
+    /// the key it sees (found by the review of A3). The device is sent only the images of keys that changed: a key
+    /// whose image is the one it took last is left as it is (ADR 0022: surfaces receive only tiles whose hash
+    /// changed), so that a change of one tile costs one image on a deck, where every image is a transfer of its own.
     fn show(
         &mut self,
         surface: SurfaceId,
@@ -956,16 +979,26 @@ impl Node {
         });
         let Some(plugin) = plugin else { return };
         let mut shown = Vec::with_capacity(tiles.len());
+        let mut taken = self.taken.remove(&surface).unwrap_or_default();
+        taken.resize(tiles.len(), None);
         for (index, (tile, (image, hash))) in tiles.iter().zip(drawn).enumerate() {
-            shown.push(api::key(tile, hash));
+            shown.push(api::key(tile, hash.clone()));
+            if taken[index].as_ref() == Some(&hash) {
+                continue;
+            }
             let row = (index / usize::from(keys.columns)) as u8;
             let column = (index % usize::from(keys.columns)) as u8;
-            if let Err(error) = plugin.set_key_image(device.clone(), row, column, image) {
-                self.log.push(format!(
-                    "the surface '{device}' refused the image of key {row}, {column}: {error:?}"
-                ));
-            }
+            taken[index] = match plugin.set_key_image(device.clone(), row, column, image) {
+                Ok(()) => Some(hash),
+                Err(error) => {
+                    self.log.push(format!(
+                        "the surface '{device}' refused the image of key {row}, {column}: {error:?}"
+                    ));
+                    None
+                }
+            };
         }
+        self.taken.insert(surface, taken);
         let name = self.config.screens.get(screen).map(|screen| screen.name());
         let screen = Shown {
             screen: screen.clone(),

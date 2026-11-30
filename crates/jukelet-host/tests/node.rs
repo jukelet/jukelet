@@ -163,14 +163,20 @@ fn a_tile_is_rendered_once_and_sent_only_when_it_changes() {
     home.press(0, 0);
     assert_eq!(
         home.surface.borrow().received("deck"),
-        12,
-        "one changed tile sends the page again, for now"
+        7,
+        "one changed tile sends one image (ADR 0022)"
     );
     home.tick();
     assert_eq!(
         home.surface.borrow().received("deck"),
-        12,
+        7,
         "transitioning looks like starting: nothing is sent"
+    );
+    home.tick();
+    assert_eq!(
+        home.surface.borrow().received("deck"),
+        8,
+        "playing changes the one tile again"
     );
 }
 
