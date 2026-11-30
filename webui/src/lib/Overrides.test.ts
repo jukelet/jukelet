@@ -69,6 +69,26 @@ describe("what was changed through the node", () => {
     expect((await screen.findByRole("alert")).textContent).toBe("home.yaml: the file cannot be read");
   });
 
+  it("forgets a problem once the list can be read again", async () => {
+    node([
+      [503, { kind: "unavailable", message: "home.yaml:3:1: unclosed bracket", reason: "unreadable-configuration" }],
+      [200, { overrides: [brightness] }],
+    ]);
+    const { rerender } = render(Overrides, { version: 0 });
+    await screen.findByRole("alert");
+    await rerender({ version: 1 });
+    await screen.findByText("added: 40");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("lists two overrides of one path, as a map that is removed and added again has", async () => {
+    const path = ["screens", "music"];
+    node([[200, { overrides: [{ path, effect: "removes", before: { name: "Music" } }, { path, effect: "adds", after: {} }] }]]);
+    render(Overrides);
+    await screen.findByRole("heading", { name: "Changed here" });
+    expect(screen.getAllByRole("listitem")).toHaveLength(2);
+  });
+
   it("reads the list again when the node may have changed", async () => {
     const fetch = node([
       [200, { overrides: [] }],

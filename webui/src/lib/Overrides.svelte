@@ -19,6 +19,7 @@
     api.overrides().then(
       (found) => {
         overrides = found;
+        problem = undefined;
       },
       (error: unknown) => {
         overrides = [];
@@ -74,7 +75,7 @@
   <section class="overrides" aria-labelledby="overrides-title">
     <h2 id="overrides-title">Changed here</h2>
     <ul>
-      {#each overrides as override (override.path.join("\u0000"))}
+      {#each overrides as override, index (index)}
         <li>
           <p>
             <span class="path">{override.path.join(" › ")}</span>
