@@ -53,7 +53,7 @@ device; such runs need the owner's permission (`CLAUDE.md`).
 | B1 | Several screens and navigation with history | no | yes: placements that open screens, `nav.back`, `nav.home`; a returning surface as D7 recommends; section 6 |
 | B2 | Fixed layouts with a variant per geometry | no | yes: `layout: fixed` with a variant per grid, the automatic layout on other grids; S-18 as far as section 6 says; D9 |
 | B3 | Layout templates with fixed slots on anchors | no | yes: templates for the household and each screen with slots for "back", "home" and paging on anchors, household → screen; S-18 as far as section 6 says; D10 |
-| B4 | Icons from the remaining sources (F-TILE-1) and badges | no | |
+| B4 | Icons from the remaining sources (F-TILE-1) and badges | no | yes: icons from PNG and JPEG files in the folder of the configuration, read off the node's thread and read again when they change; the badge of an unavailable item; every key in `surface.screen` also when its tile cannot be rendered; the other sources wait (D11, D12); section 6 |
 | B5 | The live now-playing widget and the busy indicator with its timeout | no | |
 
 ### C. Sound
@@ -407,7 +407,7 @@ documentation of `Input`, `Event` and `navigation` says the same as this section
   hundredths of a millisecond. Nothing was measured on a Raspberry Pi.
 - Not built of ADR 0011 and left to later rows: templates with fixed slots on anchors, so that "back" and "home"
   sit at the same place on every screen (B3; until then they are placements and on a paged screen are on one page
-  only); icons from other sources and badges (B4); the
+  only); icons from other sources and badges (B4, which built icons from files and the first badge); the
   now-playing widget (B5); navigation shared by a station and the key `navigation` (F-CS-3, with stations and
   profiles in 0.2); screens attached to profiles and a profile's own home (F-SCR-1, 0.2); dynamic screens and the
   cache that makes "back" instant for them (F-EXP-9, 0.4); placement rules (F-SCR-4); `with:` on actions; opening
