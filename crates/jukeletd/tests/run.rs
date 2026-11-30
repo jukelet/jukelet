@@ -123,7 +123,9 @@ fn a_node_runs_from_a_folder_of_documents_and_a_managed_file() {
         format!("schema: 1\nscreens:{screens}"),
     )
     .unwrap();
-    let managed = folder.join("media/managed.yaml");
+    // Outside what the layer of files reads: a folder whose name starts with a dot.
+    std::fs::create_dir(folder.join(".state")).unwrap();
+    let managed = folder.join(".state/managed.yaml");
     std::fs::write(
         &managed,
         "schema: 1\nscreens:\n  tunes:\n    placements:\n      first: { label: Renamed }\n",
