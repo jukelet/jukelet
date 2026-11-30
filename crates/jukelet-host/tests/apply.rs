@@ -120,8 +120,8 @@ fn a_change_that_cannot_be_applied_leaves_the_node_as_it_was() {
     let before = parse(HOUSEHOLD, "home.yaml").unwrap();
     let sent = surface.borrow().received("deck");
 
-    // One document changes a label, adds an output the program has no plugin for, and a surface that lacks
-    // its settings. Nothing of it happens, the label included.
+    // One document changes a label, adds an output the program has no plugin for, a surface that lacks its
+    // settings, and a surface that is in order. Nothing of it happens, the label included.
     let change = HOUSEHOLD
         .replacen("label: \"Radio\"", "label: \"Trójka\"", 1)
         .replacen(
@@ -131,7 +131,9 @@ fn a_change_that_cannot_be_applied_leaves_the_node_as_it_was() {
         )
         .replacen(
             "    output: browser/tab",
-            "      - { plugin: virtual-surface, settings: { rows: 1 } }\n    output: browser/tab",
+            "      - { plugin: virtual-surface, settings: { rows: 1 } }\n      \
+             - { plugin: virtual-surface, settings: { rows: 1, columns: 2, size: 72 } }\n    \
+             output: browser/tab",
             1,
         );
     let refused = home
@@ -156,6 +158,16 @@ fn a_change_that_cannot_be_applied_leaves_the_node_as_it_was() {
     );
     assert_eq!(home.node.take_events(), []);
     assert_eq!(home.node.overview().outputs, [key("browser/tab")]);
+
+    // The surface that was in order was created for the change and dropped with it: it was sent nothing, and
+    // a press on it reaches nothing.
+    let dropped = home.surface();
+    assert!(!Rc::ptr_eq(&dropped, &surface));
+    assert_eq!(dropped.borrow().received("deck"), 0);
+    dropped.borrow_mut().press("deck", 0, 0).unwrap();
+    home.node.pump();
+    assert_eq!(home.node.take_events(), []);
+    *home.plugins.surface.borrow_mut() = Some(surface.clone());
 
     // The node works as before, and a change that can be applied still is.
     assert!(matches!(
@@ -326,5 +338,127 @@ fn a_broken_configuration_is_not_applied_and_the_fixed_one_is() {
     assert_eq!(
         surface.borrow().image("deck", 0, 1).cloned(),
         drawn(None, "Wireless", Live::Idle)
+    );
+}
+
+#[test]
+fn a_changed_instance_under_the_same_key_is_another_instance() {
+    let mut home = Running::start();
+    let (old, surface) = (home.output(), home.surface());
+    home.press(0, 0);
+
+    // The output's settings change: it is the same key and another output.
+    let tuned = household_with(
+        "browser: { plugin: simulated-output }",
+        "browser: { plugin: simulated-output, settings: { latency: 2 } }",
+    );
+    assert_eq!(home.apply(&tuned), Ok(true));
+    assert!(!Rc::ptr_eq(&old, &home.output()));
+    assert_eq!(
+        home.node.take_events(),
+        [
+            Event::OutputDetached {
+                output: key("browser/tab")
+            },
+            Event::OutputAttached {
+                output: key("browser/tab")
+            },
+        ]
+    );
+    assert!(
+        !old.borrow_mut().tick(),
+        "the old instance was told to stop"
+    );
+    assert_eq!(
+        home.state("browser/tab"),
+        None,
+        "the new one plays nothing yet"
+    );
+    assert_eq!(
+        surface.borrow().image("deck", 0, 0).cloned(),
+        drawn(Some("🚒"), "Wielki pożar", Live::Idle),
+        "the tile no longer says that its item is starting"
+    );
+
+    // A source whose settings change is created anew and asked for its items again.
+    assert_eq!(home.plugins.sources.get(), 1);
+    let asked = home.plugins.asked.get();
+    let moved = household_with(
+        "catalogue: { plugin: simulated-source }",
+        "catalogue: { plugin: simulated-source, settings: { region: pl } }",
+    );
+    assert_eq!(home.apply(&moved), Ok(true));
+    assert_eq!(home.plugins.sources.get(), 2);
+    assert_eq!(
+        home.plugins.asked.get(),
+        asked + 4,
+        "one question per item of the screen"
+    );
+}
+
+/// A change costs what it changes: the items of a source that stays are not asked for again, so a source that
+/// does not answer just now takes no working tile away.
+#[test]
+fn a_source_that_is_out_of_reach_keeps_the_items_it_described() {
+    let mut home = Running::start();
+    let surface = home.surface();
+    let asked = home.plugins.asked.get();
+
+    home.plugins.offline.set(true);
+    assert_eq!(
+        home.apply(&household_with("label: \"Radio\"", "label: \"Trójka\"")),
+        Ok(true)
+    );
+    // Only the item the source never had is asked for again, and it is still missing.
+    assert_eq!(home.plugins.asked.get(), asked + 1);
+    assert_eq!(
+        surface.borrow().image("deck", 0, 0).cloned(),
+        drawn(Some("🚒"), "Wielki pożar", Live::Idle),
+        "still named after its item"
+    );
+    assert!(matches!(
+        home.press(0, 0)[..],
+        [Event::PlayRequested { .. }]
+    ));
+
+    // An item that joins while the source is away is missing until a later change asks again.
+    let without = household_with(
+        "      album: { order: 30, item: { source: catalogue, path: album } }\n",
+        "",
+    );
+    home.plugins.offline.set(false);
+    assert_eq!(home.apply(&without), Ok(true));
+    home.plugins.offline.set(true);
+    assert_eq!(
+        home.apply(&parse(HOUSEHOLD, "home.yaml").unwrap()),
+        Ok(true)
+    );
+    assert_eq!(
+        surface.borrow().image("deck", 0, 2).cloned(),
+        drawn(None, "", Live::Idle)
+    );
+    home.plugins.offline.set(false);
+    assert_eq!(
+        home.apply(&household_with("label: \"Radio\"", "label: \"Trójka\"")),
+        Ok(true)
+    );
+    assert_eq!(
+        surface.borrow().image("deck", 0, 2).cloned(),
+        drawn(None, "Kind of Blue", Live::Idle)
+    );
+}
+
+/// A press that a surface reported before the change is a press on what its key showed then.
+#[test]
+fn a_press_from_before_the_change_plays_what_the_key_showed() {
+    let mut home = Running::start();
+    home.surface().borrow_mut().press("deck", 0, 0).unwrap();
+    // The radio moves to the first key before the node has looked at the press.
+    let reordered = household_with("radio: { order: 20,", "radio: { order: 1,");
+    assert_eq!(home.apply(&reordered), Ok(true));
+    let events = home.node.take_events();
+    assert!(
+        matches!(&events[..], [Event::PlayRequested { item: played, .. }] if *played == item("sam/1")),
+        "{events:?}"
     );
 }

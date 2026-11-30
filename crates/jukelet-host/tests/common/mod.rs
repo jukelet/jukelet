@@ -154,9 +154,57 @@ impl Output for Fickle {
     }
 }
 
+/// The catalogue as a service that can be out of reach, and that counts what it is asked.
+struct Remote {
+    catalogue: SimulatedSource,
+    offline: Rc<std::cell::Cell<bool>>,
+    asked: Rc<std::cell::Cell<usize>>,
+}
+
+impl Remote {
+    fn reach(&mut self) -> Result<&mut SimulatedSource, Error> {
+        if self.offline.get() {
+            Err(Error::Unreachable("the catalogue does not answer".into()))
+        } else {
+            Ok(&mut self.catalogue)
+        }
+    }
+}
+
+impl Source for Remote {
+    fn roots(&mut self) -> Result<Vec<jukelet_plugin_api::types::Item>, Error> {
+        self.reach()?.roots()
+    }
+    fn get(
+        &mut self,
+        id: jukelet_plugin_api::types::ExternalId,
+    ) -> Result<jukelet_plugin_api::types::Item, Error> {
+        self.asked.set(self.asked.get() + 1);
+        self.reach()?.get(id)
+    }
+    fn children(
+        &mut self,
+        id: jukelet_plugin_api::types::ExternalId,
+        page: jukelet_plugin_api::types::Page,
+    ) -> Result<jukelet_plugin_api::types::ItemPage, Error> {
+        self.reach()?.children(id, page)
+    }
+    fn forms(
+        &mut self,
+        id: jukelet_plugin_api::types::ExternalId,
+    ) -> Result<Vec<PlayableForm>, Error> {
+        self.reach()?.forms(id)
+    }
+}
+
 /// The plugins this "program" was built with: the three simulators. It remembers the instances it made.
 #[derive(Default)]
 pub struct Simulators {
+    /// While set, every source of this program answers that it cannot be reached.
+    pub offline: Rc<std::cell::Cell<bool>>,
+    /// How many sources were created, and how often any of them was asked for an item.
+    pub sources: std::cell::Cell<usize>,
+    pub asked: Rc<std::cell::Cell<usize>>,
     pub fickle: RefCell<Option<Rc<RefCell<FickleState>>>>,
     pub output: RefCell<Option<Rc<RefCell<SimulatedOutput>>>>,
     pub surface: RefCell<Option<Rc<RefCell<VirtualSurface>>>>,
@@ -165,7 +213,14 @@ pub struct Simulators {
 impl Plugins for Simulators {
     fn source(&self, plugin: &Slug, _: &Settings) -> Result<Box<dyn Source>, String> {
         match plugin.as_str() {
-            "simulated-source" => Ok(Box::new(catalogue())),
+            "simulated-source" => {
+                self.sources.set(self.sources.get() + 1);
+                Ok(Box::new(Remote {
+                    catalogue: catalogue(),
+                    offline: self.offline.clone(),
+                    asked: self.asked.clone(),
+                }))
+            }
             _ => Err("this program has no such source plugin".into()),
         }
     }
