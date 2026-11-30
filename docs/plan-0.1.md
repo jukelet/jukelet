@@ -796,3 +796,7 @@ in more detail.
   refused before it is opened and no link is checked at opening. The reviewer's probe of the swap, run again on the
   Apple M3 Pro with a folder swapped for a link as fast as the system allows, read the outside picture 162 times in
   200,000 reads (2,228 before), refused 122,925 and read the inside one 76,905 times: narrower, not closed.
+- Smaller findings of the review of B4: a JPEG that ends early, or whose header claims more than its body holds, is
+  refused (the decoder's strict mode) instead of being shown with pixels filled in; the decoder's reasons are said on
+  one line without its quotes; `pictures::read` names a path that leads out of the folder as such when it is called
+  without validation.

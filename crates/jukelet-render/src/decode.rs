@@ -147,11 +147,15 @@ fn jpeg(bytes: &[u8], limits: &Limits) -> Result<Picture, DecodeError> {
     };
     // The decoder's own limit of a side is higher than the limits here; the size is checked below, from the
     // header, so that a picture too large for an icon is refused with the same words whatever its format.
-    let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGBA);
+    // Strict: a picture that ends early, or whose header claims more than its body holds, is refused rather than
+    // filled in (found by the review of B4).
+    let options = DecoderOptions::default()
+        .jpeg_set_out_colorspace(ColorSpace::RGBA)
+        .set_strict_mode(true);
     let mut decoder = JpegDecoder::new_with_options(ZCursor::new(bytes), options);
     decoder
         .decode_headers()
-        .map_err(|error| broken(format!("{error:?}")))?;
+        .map_err(|error| broken(reason_of(&error)))?;
     let info = decoder
         .info()
         .ok_or_else(|| broken("it has no size".into()))?;
@@ -159,8 +163,16 @@ fn jpeg(bytes: &[u8], limits: &Limits) -> Result<Picture, DecodeError> {
     check_size(width, height, limits)?;
     let rgba = decoder
         .decode()
-        .map_err(|error| broken(format!("{error:?}")))?;
+        .map_err(|error| broken(reason_of(&error)))?;
     picture(width, height, rgba, "JPEG")
+}
+
+/// The decoder's reason in plain words: it says its reasons with the quotes and escapes of Rust's debugging form,
+/// some with a line break at the end, which would split and quote a line of the log.
+fn reason_of(error: &impl fmt::Display) -> String {
+    let said = format!("{error}");
+    let said = said.trim().trim_matches('"').replace("\\n", " ");
+    String::from(said.trim())
 }
 
 fn picture(

@@ -102,7 +102,9 @@ fn fitted(width: u16, height: u16, side: u16) -> (u16, u16) {
 /// picture it covers, the colours weighted by their alpha. The result has four values per pixel, from 0 to 255:
 /// the colours multiplied by alpha, and alpha.
 ///
-/// Weights are exact fractions of whole numbers, so the result is the same on every machine. Rows are narrowed
+/// Weights are `f32` quotients of whole numbers, which are rounded, not exact; the result is the same on every
+/// machine all the same, because every step is a basic operation of IEEE 754 in a fixed order, which Rust neither
+/// reorders nor fuses, so every host rounds alike (the reference images check it). Rows are narrowed
 /// first, straight from the picture's bytes, so that a large picture needs memory for its narrowed rows only.
 fn resample(picture: &Picture, width: u16, height: u16) -> Vec<f32> {
     let (from_width, from_height) = (usize::from(picture.width), usize::from(picture.height));
