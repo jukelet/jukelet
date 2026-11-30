@@ -7,6 +7,7 @@
 //! keys that are taken on the first page are where layout templates (row B3) will also reserve their slots. The
 //! other zones of a geometry (dials, touch strip) are added as they are built.
 
+use alloc::collections::BTreeMap;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt;
@@ -177,12 +178,12 @@ pub struct Pinned {
     grid: Grid,
     /// How many entries the screen has.
     entries: usize,
-    /// For every key, the entry the variant puts there on the first page.
-    keys: Vec<Option<usize>>,
+    /// The keys of the first page the variant gives to entries, each with its entry, in the order of the keys.
+    /// Only these are kept, so that a variant costs memory for what it positions and not for the size of its
+    /// grid, which may be up to 255 × 255 keys.
+    pins: Vec<(usize, usize)>,
     /// The entries the variant does not position, in their order.
     flowing: Vec<usize>,
-    /// How many keys of the first page the variant leaves free.
-    free: usize,
 }
 
 impl Pinned {
@@ -194,26 +195,35 @@ impl Pinned {
         entries: usize,
         positions: impl IntoIterator<Item = (usize, Position)>,
     ) -> Self {
-        let mut keys = vec![None; grid.keys()];
+        let mut pins = BTreeMap::new();
         let mut positioned = vec![false; entries];
         for (entry, position) in positions {
             let Some(key) = grid.index(position) else {
                 continue;
             };
-            if entry < entries && !positioned[entry] && keys[key].is_none() {
-                keys[key] = Some(entry);
+            if entry < entries && !positioned[entry] && !pins.contains_key(&key) {
+                pins.insert(key, entry);
                 positioned[entry] = true;
             }
         }
         let flowing = (0..entries).filter(|&entry| !positioned[entry]).collect();
-        let free = keys.iter().filter(|key| key.is_none()).count();
         Self {
             grid,
             entries,
-            keys,
+            pins: pins.into_iter().collect(),
             flowing,
-            free,
         }
+    }
+
+    /// How many keys of the first page the variant leaves free.
+    fn free(&self) -> usize {
+        self.grid.keys() - self.pins.len()
+    }
+
+    /// The entry the variant puts at a key of the first page.
+    fn pinned(&self, key: usize) -> Option<usize> {
+        let index = self.pins.binary_search_by_key(&key, |&(key, _)| key);
+        index.ok().map(|index| self.pins[index].1)
     }
 
     /// The grid the variant is for.
@@ -223,7 +233,7 @@ impl Pinned {
 
     /// Whether the variant leaves room for the paging keys its content needs; see [`Pinned`].
     pub fn fits(&self) -> bool {
-        fits(self.grid.keys(), self.free, self.flowing.len())
+        fits(self.grid.keys(), self.free(), self.flowing.len())
     }
 
     /// Resolves one page.
@@ -234,8 +244,8 @@ impl Pinned {
         lay_out(
             self.grid,
             page,
-            |key| self.keys[key],
-            self.free,
+            |key| self.pinned(key),
+            self.free(),
             self.flowing.len(),
             |index| self.flowing[index],
         )
@@ -604,6 +614,16 @@ mod tests {
     }
 
     #[test]
+    fn a_variant_keeps_only_what_it_positions_whatever_the_size_of_its_grid() {
+        let largest = grid(255, 255);
+        let pinned = Pinned::new(largest, 3, [(2, at(254, 254)), (0, at(0, 0))]);
+        assert_eq!(pinned.pins, [(0, 0), (largest.keys() - 1, 2)]);
+        let page = pinned.page(0);
+        assert_eq!(page.cells[..3], [Entry(0), Entry(1), Empty]);
+        assert_eq!(page.cells[largest.keys() - 1], Entry(2));
+    }
+
+    #[test]
     fn a_small_grid_with_a_variant_pages_content_only() {
         let two = Pinned::new(grid(1, 2), 4, [(3, at(0, 1))]);
         assert!(two.fits());
@@ -705,10 +725,8 @@ mod tests {
                         assert_eq!(shown, (0..entries).collect::<Vec<_>>(), "{context:?}");
                         if pinned.fits() {
                             let first = pinned.page(0);
-                            for (key, entry) in pinned.keys.iter().enumerate() {
-                                if let Some(entry) = entry {
-                                    assert_eq!(first.cells[key], Entry(*entry), "{context:?}");
-                                }
+                            for &(key, entry) in &pinned.pins {
+                                assert_eq!(first.cells[key], Entry(entry), "{context:?}");
                             }
                         }
                     }
