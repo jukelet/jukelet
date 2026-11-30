@@ -18,7 +18,7 @@ use jukelet_plugin_api::host_events::HostEvents;
 use jukelet_plugin_api::surface::{Device, Image, KeyGrid, Surface};
 use jukelet_plugin_api::types::Error;
 use jukelet_plugin_streamdeck_protocol::{
-    FEATURE_LENGTH, INPUT_LENGTH, Keys, Model, SERIAL_REPORT, VENDOR, serial, show_logo,
+    FEATURE_LENGTH, INPUT_LENGTH, Keys, Model, SERIAL_REPORT, VENDOR, brightness, serial, show_logo,
 };
 use std::time::{Duration, Instant};
 
@@ -70,6 +70,8 @@ pub trait Link {
 /// The Stream Deck devices of a node, as one control surface plugin.
 pub struct StreamDeck<B: Bus> {
     bus: B,
+    /// The brightness every deck is given when it is opened, in per cent; none leaves it as it is.
+    brightness: Option<u8>,
     decks: Vec<Deck<B::Link>>,
     host: Box<dyn HostEvents>,
     /// What could not be done with a device that was found, for the program's log.
@@ -106,10 +108,17 @@ struct Deck<L: Link> {
 }
 
 impl<B: Bus> StreamDeck<B> {
-    /// Opens every Stream Deck the bus sees and this plugin knows.
+    /// Opens every Stream Deck the bus sees and this plugin knows, and leaves their brightness as it is.
     pub fn new(bus: B, host: Box<dyn HostEvents>) -> Self {
+        Self::with_brightness(bus, host, None)
+    }
+
+    /// As [`new`](Self::new), and sets the brightness of every deck it opens, now and later, in per cent. A
+    /// deck keeps the brightness it was last given, also by another program, until it loses power.
+    pub fn with_brightness(bus: B, host: Box<dyn HostEvents>, brightness: Option<u8>) -> Self {
         let mut plugin = Self {
             bus,
+            brightness,
             decks: Vec::new(),
             host,
             log: Vec::new(),
@@ -189,7 +198,11 @@ impl<B: Bus> StreamDeck<B> {
                 // A deck that left and came back between two looks is opened at the next one: the host has
                 // to hear that it was gone, or it would take the new device for the old one and draw nothing.
                 Ok(deck) if gone.contains(&deck.id) => {}
-                Ok(deck) => {
+                Ok(mut deck) => {
+                    if let Some(percent) = self.brightness {
+                        // A deck that does not take this does not take images either, and that is noticed.
+                        let _ = deck.link.send_feature(&brightness(percent));
+                    }
                     if self.started {
                         self.log
                             .push(format!("the Stream Deck '{}' is in use", deck.id));

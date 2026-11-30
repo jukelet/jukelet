@@ -97,8 +97,9 @@ impl Plugins for Linked {
     }
 
     /// `virtual-surface` with `settings: { rows, columns, size }`: one device, `deck`, with that key grid and
-    /// square keys of `size` pixels. `streamdeck`, without settings: every Stream Deck attached to this
-    /// machine, each named by its serial number in lower case.
+    /// square keys of `size` pixels. `streamdeck`: every Stream Deck attached to this machine, each
+    /// named by its serial number in lower case; `settings: { brightness }` sets their brightness in per
+    /// cent.
     fn surface(
         &self,
         plugin: &Slug,
@@ -136,7 +137,23 @@ impl Plugins for Linked {
                     .into(),
             ),
             "streamdeck" => {
-                let mut plugin = StreamDeck::new(System::new()?, host);
+                let brightness = match settings.get("brightness") {
+                    None => None,
+                    Some(value) => match value.as_u64() {
+                        Some(percent) if percent <= 100 => Some(percent as u8),
+                        _ => {
+                            return Err(format!(
+                                "'brightness' is a whole number from 0 to 100; found {value}"
+                            ));
+                        }
+                    },
+                };
+                if let Some(unknown) = settings.keys().find(|key| *key != "brightness") {
+                    return Err(format!(
+                        "'streamdeck' has no setting '{unknown}'; it has 'brightness'"
+                    ));
+                }
+                let mut plugin = StreamDeck::with_brightness(System::new()?, host, brightness);
                 for line in plugin.take_log() {
                     eprintln!("jukeletd: {line}");
                 }
