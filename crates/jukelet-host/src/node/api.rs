@@ -89,7 +89,7 @@ impl Node {
     pub fn overview(&self) -> Described {
         let surfaces = self
             .surfaces
-            .iter()
+            .values()
             .flat_map(|instance| instance.devices.keys());
         let mut surfaces: Vec<ConfigKey> =
             surfaces.filter_map(|device| device.parse().ok()).collect();
@@ -129,7 +129,7 @@ impl Node {
     fn surface(&self, name: &ConfigKey) -> Result<(SurfaceId, KeyGrid), Error> {
         let name = name.to_string();
         self.surfaces
-            .iter()
+            .values()
             .find_map(|instance| instance.devices.get(&name).copied())
             .ok_or_else(|| Error {
                 kind: ErrorKind::Unavailable,

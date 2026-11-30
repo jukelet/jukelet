@@ -123,14 +123,22 @@ impl HostEvents for Sink {
     }
 }
 
+struct SourceInstance {
+    /// What the configuration says of the instance, to tell whether a new configuration changes it.
+    instance: PluginInstance,
+    plugin: Box<dyn Source>,
+}
+
 struct OutputInstance {
     key: ConfigKey,
+    instance: PluginInstance,
     plugin: Box<dyn Output>,
     /// The attached devices: the plugin's identifier and the key the core knows the device by.
     devices: BTreeMap<String, ConfigKey>,
 }
 
 struct SurfaceInstance {
+    instance: PluginInstance,
     plugin: Box<dyn Surface>,
     devices: BTreeMap<String, (SurfaceId, KeyGrid)>,
 }
@@ -141,9 +149,17 @@ pub struct Node {
     /// Time that went by and has not been handed to the core yet.
     unspent: Duration,
     queue: Queue,
-    outputs: Vec<OutputInstance>,
-    surfaces: Vec<SurfaceInstance>,
+    /// The configuration the node runs.
+    config: Config,
+    sources: BTreeMap<ConfigKey, SourceInstance>,
+    /// The output and surface instances, by a number that is never used twice: a plugin reports under its
+    /// number, and what an instance that is gone still had to say is dropped.
+    outputs: BTreeMap<usize, OutputInstance>,
+    surfaces: BTreeMap<usize, SurfaceInstance>,
+    next_instance: usize,
     next_surface: u32,
+    /// The transformers this node runs (ADR 0015).
+    transformers: Vec<Transformer>,
     fonts: FontSet,
     theme: Theme,
     /// Where the server serves local files, if the node has a server.
@@ -193,45 +209,30 @@ impl Node {
         let mut problems = Vec::new();
         let mut log = Vec::new();
 
-        let mut sources: BTreeMap<&ConfigKey, Box<dyn Source>> = BTreeMap::new();
+        let mut sources = BTreeMap::new();
         for (key, instance) in &config.sources {
             match plugins.source(&instance.plugin, &instance.settings) {
-                Ok(source) => drop(sources.insert(key, source)),
+                Ok(plugin) => {
+                    let instance = instance.clone();
+                    sources.insert(key.clone(), SourceInstance { instance, plugin });
+                }
                 Err(reason) => problems.push(unavailable("source", key, instance, &reason)),
             }
         }
-        let mut outputs = Vec::new();
+        let mut next_instance = 0;
+        let mut outputs = BTreeMap::new();
         for (key, instance) in &config.outputs {
-            let sink = Box::new(Sink {
-                queue: queue.clone(),
-                origin: Origin::Output(outputs.len()),
-            });
-            match plugins.output(&instance.plugin, &instance.settings, sink) {
-                Ok(plugin) => outputs.push(OutputInstance {
-                    key: key.clone(),
-                    plugin,
-                    devices: BTreeMap::new(),
-                }),
-                Err(reason) => problems.push(unavailable("output", key, instance, &reason)),
+            match new_output(plugins, &queue, &mut next_instance, key, instance) {
+                Ok((number, output)) => drop(outputs.insert(number, output)),
+                Err(problem) => problems.push(problem),
             }
         }
-        let mut surfaces = Vec::new();
+        let mut surfaces = BTreeMap::new();
         for instance in &config.station.surfaces {
-            let sink = Box::new(Sink {
-                queue: queue.clone(),
-                origin: Origin::Surface(surfaces.len()),
-            });
-            match plugins.surface(&instance.plugin, &instance.settings, sink) {
-                Ok(plugin) => surfaces.push(SurfaceInstance {
-                    plugin,
-                    devices: BTreeMap::new(),
-                }),
-                Err(reason) => problems.push(unavailable(
-                    "surface",
-                    &config.station.key,
-                    instance,
-                    &reason,
-                )),
+            let station = &config.station.key;
+            match new_surface(plugins, &queue, &mut next_instance, station, instance) {
+                Ok((number, surface)) => drop(surfaces.insert(number, surface)),
+                Err(problem) => problems.push(problem),
             }
         }
         let station = &config.station;
@@ -247,60 +248,30 @@ impl Node {
             return Err(problems);
         };
 
-        // The items the screens show, as their sources describe them now.
-        let mut items = Vec::new();
-        let mut titles = BTreeMap::new();
-        for item in &config.items {
-            let source = sources
-                .get_mut(&item.source)
-                .expect("validation checked that the source exists");
-            let described = source.get(item.external.clone()).and_then(|described| {
-                let forms = source.forms(item.external.clone())?;
-                Ok((described, forms))
-            });
-            match described {
-                Ok((described, forms)) => {
-                    let forms = forms.iter().filter_map(|form| match domain_form(form) {
-                        Ok(form) => Some(form),
-                        Err(reason) => {
-                            log.push(format!(
-                                "source '{}', item '{}': {reason}",
-                                item.source, item.external
-                            ));
-                            None
-                        }
-                    });
-                    titles.insert(item.id, described.title.clone());
-                    items.push(Item {
-                        id: item.id,
-                        title: described.title,
-                        forms: forms.collect(),
-                    });
-                }
-                Err(error) => log.push(format!(
-                    "source '{}' does not offer '{}' ({error:?}); its tiles will not play",
-                    item.source, item.external
-                )),
-            }
-        }
+        let (items, titles) = describe(&mut sources, config, &mut log);
 
         let home = config.screens[&station.home].clone();
         // The stream proxy, the other transformer of ADR 0015, is not built yet.
-        let transformers = media.iter().map(|_| Transformer::FileServer).collect();
+        let transformers: Vec<Transformer> =
+            media.iter().map(|_| Transformer::FileServer).collect();
         let core = Core::new(Setup {
             home,
             items,
             default_output: default_output.clone(),
-            transformers,
+            transformers: transformers.clone(),
             light: station.light,
         });
         let mut node = Self {
             core,
             unspent: Duration::ZERO,
             queue,
+            config: config.clone(),
+            sources,
             outputs,
             surfaces,
+            next_instance,
             next_surface: 1,
+            transformers,
             fonts: FontSet::bundled(),
             theme: Theme::default(),
             media_base: media.map(|base| base.trim_end_matches('/').to_owned()),
@@ -317,14 +288,162 @@ impl Node {
             events: Vec::new(),
             log,
         };
-        for output in 0..node.outputs.len() {
+        for output in node.outputs.keys().copied().collect::<Vec<_>>() {
             node.refresh_output(output);
         }
-        for surface in 0..node.surfaces.len() {
+        for surface in node.surfaces.keys().copied().collect::<Vec<_>>() {
             node.refresh_surface(surface);
         }
         node.pump();
         Ok(node)
+    }
+
+    /// The configuration the node runs.
+    pub fn config(&self) -> &Config {
+        &self.config
+    }
+
+    /// Applies a changed configuration without a restart, as a whole or not at all (ADR 0005, S-25). `Ok`
+    /// says whether anything changed.
+    ///
+    /// Plugin instances that the new configuration says the same of are kept, with their devices and with
+    /// what plays on them. Everything a new or changed instance needs is created first; if a plugin is not
+    /// available or refuses its settings, the reasons are returned and the node runs on as it was. After
+    /// that nothing can fail: instances that are gone are taken away, an output of theirs that plays is
+    /// told to stop and a surface of theirs is cleared, the core is given the new setup, and the new
+    /// instances attach their devices. As at the start, an item that a source does not have is no reason to
+    /// refuse: its tile refuses to play and the log says why.
+    ///
+    /// A changed instance is created while the one it replaces still exists, so a plugin that holds a device
+    /// only one instance can hold refuses the change. An instance that was created for a change which is
+    /// then refused is dropped again.
+    pub fn apply(&mut self, config: &Config, plugins: &dyn Plugins) -> Result<bool, Vec<String>> {
+        if *config == self.config {
+            return Ok(false);
+        }
+        let mut problems = Vec::new();
+        let mut next = self.next_instance;
+
+        let mut new_sources = BTreeMap::new();
+        for (key, instance) in &config.sources {
+            if (self.sources.get(key)).is_some_and(|source| source.instance == *instance) {
+                continue;
+            }
+            match plugins.source(&instance.plugin, &instance.settings) {
+                Ok(plugin) => {
+                    let instance = instance.clone();
+                    new_sources.insert(key.clone(), SourceInstance { instance, plugin });
+                }
+                Err(reason) => problems.push(unavailable("source", key, instance, &reason)),
+            }
+        }
+        let mut new_outputs = Vec::new();
+        for (key, instance) in &config.outputs {
+            let same = |output: &OutputInstance| output.key == *key && output.instance == *instance;
+            if self.outputs.values().any(same) {
+                continue;
+            }
+            match new_output(plugins, &self.queue, &mut next, key, instance) {
+                Ok(output) => new_outputs.push(output),
+                Err(problem) => problems.push(problem),
+            }
+        }
+        // Surfaces have no keys: one that the configuration says the same of as before is the same one.
+        let mut gone_surfaces: Vec<usize> = self.surfaces.keys().copied().collect();
+        let mut new_surfaces = Vec::new();
+        for instance in &config.station.surfaces {
+            let kept = (gone_surfaces.iter())
+                .position(|number| self.surfaces[number].instance == *instance);
+            if let Some(kept) = kept {
+                gone_surfaces.remove(kept);
+                continue;
+            }
+            let station = &config.station.key;
+            match new_surface(plugins, &self.queue, &mut next, station, instance) {
+                Ok(surface) => new_surfaces.push(surface),
+                Err(problem) => problems.push(problem),
+            }
+        }
+        let station = &config.station;
+        let default_output = output_key(&station.output, &station.device);
+        if default_output.is_none() {
+            problems.push(format!(
+                "station '{}': the device '{}' of output '{}' cannot be named; a device identifier is a lower-case \
+                 key for now",
+                station.key, station.device, station.output
+            ));
+        }
+        // Numbers are not used again, also not those of instances that are dropped here.
+        self.next_instance = next;
+        let (Some(default_output), true) = (default_output, problems.is_empty()) else {
+            return Err(problems);
+        };
+
+        // From here on the change happens.
+        self.sources.retain(|key, source| {
+            (config.sources.get(key)).is_some_and(|instance| source.instance == *instance)
+        });
+        self.sources.append(&mut new_sources);
+        let (items, titles) = describe(&mut self.sources, config, &mut self.log);
+
+        let gone_outputs: Vec<usize> = (self.outputs.iter())
+            .filter(|(_, output)| config.outputs.get(&output.key) != Some(&output.instance))
+            .map(|(number, _)| *number)
+            .collect();
+        for number in gone_outputs {
+            let Some(mut output) = self.outputs.remove(&number) else {
+                continue;
+            };
+            for (device, key) in std::mem::take(&mut output.devices) {
+                // Only what Jukelet started is stopped; what the device plays of its own is not ours.
+                if matches!(self.playing.get(&key), Some(Some(_)))
+                    && let Err(error) = output.plugin.stop(device)
+                {
+                    self.log
+                        .push(format!("the output '{key}' refused to stop: {error:?}"));
+                }
+                self.step(Input::OutputDetached { output: key });
+            }
+        }
+        for number in gone_surfaces {
+            let Some(mut surface) = self.surfaces.remove(&number) else {
+                continue;
+            };
+            for (device, (id, _)) in std::mem::take(&mut surface.devices) {
+                // A surface that is no longer the node's does not keep showing the node's tiles.
+                if let Err(error) = surface.plugin.clear(device.clone()) {
+                    self.log
+                        .push(format!("the surface '{device}' was not cleared: {error:?}"));
+                }
+                self.screens.remove(&id);
+                self.step(Input::SurfaceDetached { surface: id });
+            }
+        }
+
+        // An item that still plays keeps its title, also when no screen shows it any more.
+        self.titles.extend(titles);
+        self.default_output = default_output.clone();
+        self.config = config.clone();
+        self.step(Input::SetupChanged {
+            setup: Box::new(Setup {
+                home: config.screens[&station.home].clone(),
+                items,
+                default_output,
+                transformers: self.transformers.clone(),
+                light: station.light,
+            }),
+        });
+
+        for (number, output) in new_outputs {
+            self.outputs.insert(number, output);
+            self.refresh_output(number);
+        }
+        for (number, surface) in new_surfaces {
+            self.surfaces.insert(number, surface);
+            self.refresh_surface(number);
+        }
+        self.pump();
+        Ok(true)
     }
 
     /// Tells the node that time went by. The core has no clock: surfaces dim, and whatever else waits for a
@@ -347,7 +466,7 @@ impl Node {
 
     /// Sets the brightness of a surface. A surface that has none to set is left alone.
     fn set_brightness(&mut self, surface: SurfaceId, percent: u8) {
-        let found = self.surfaces.iter_mut().find_map(|instance| {
+        let found = self.surfaces.values_mut().find_map(|instance| {
             let device = instance.devices.iter().find(|(_, (id, _))| *id == surface);
             device.map(|(device, _)| (device.clone(), &mut instance.plugin))
         });
@@ -386,7 +505,9 @@ impl Node {
                     row,
                     column,
                 } => {
-                    let Some(&(id, keys)) = self.surfaces[surface].devices.get(&device) else {
+                    let known = self.surfaces.get(&surface);
+                    let Some(&(id, keys)) = known.and_then(|known| known.devices.get(&device))
+                    else {
                         continue;
                     };
                     if row < keys.rows && column < keys.columns {
@@ -401,7 +522,9 @@ impl Node {
                     play,
                     state,
                 } => {
-                    let Some(key) = self.outputs[output].devices.get(&device).cloned() else {
+                    let known = self.outputs.get(&output);
+                    let Some(key) = known.and_then(|known| known.devices.get(&device)).cloned()
+                    else {
                         continue;
                     };
                     let state = match state {
@@ -458,7 +581,10 @@ impl Node {
 
     /// Asks an output plugin for its devices and tells the core which came and which went.
     fn refresh_output(&mut self, index: usize) {
-        let instance = &mut self.outputs[index];
+        // An instance that the configuration no longer has may still have had something to report.
+        let Some(instance) = self.outputs.get_mut(&index) else {
+            return;
+        };
         let devices = match instance.plugin.devices() {
             Ok(devices) => devices,
             Err(error) => {
@@ -515,7 +641,10 @@ impl Node {
 
     /// Asks a surface plugin for its devices and tells the core which came and which went.
     fn refresh_surface(&mut self, index: usize) {
-        let devices = match self.surfaces[index].plugin.devices() {
+        let Some(instance) = self.surfaces.get_mut(&index) else {
+            return;
+        };
+        let devices = match instance.plugin.devices() {
             Ok(devices) => devices,
             Err(error) => {
                 return self
@@ -526,7 +655,7 @@ impl Node {
         let mut inputs = Vec::new();
         let mut present = BTreeMap::new();
         for device in devices {
-            let known = self.surfaces[index].devices.get(&device.id).copied();
+            let known = instance.devices.get(&device.id).copied();
             let id = match known {
                 Some((id, keys)) if keys == device.keys => id,
                 // New, or back with another grid: the core lays the screen out again.
@@ -546,18 +675,18 @@ impl Node {
             };
             present.insert(device.id, (id, device.keys));
         }
-        for (id, (surface, _)) in &self.surfaces[index].devices {
+        for (id, (surface, _)) in &instance.devices {
             if !present.contains_key(id) {
                 inputs.push(Input::SurfaceDetached { surface: *surface });
             }
         }
-        self.surfaces[index].devices = present;
+        instance.devices = present;
         inputs.into_iter().for_each(|input| self.step(input));
     }
 
     /// Renders tiles and sends them to a surface, one per key.
     fn show(&mut self, surface: SurfaceId, page: usize, pages: usize, tiles: &[Tile]) {
-        let found = self.surfaces.iter_mut().find_map(|instance| {
+        let found = self.surfaces.values_mut().find_map(|instance| {
             let device = instance.devices.iter().find(|(_, (id, _))| *id == surface);
             device.map(|(device, (_, keys))| (device.clone(), *keys, &mut instance.plugin))
         });
@@ -623,7 +752,7 @@ impl Node {
     /// Hands a play request to the output. If the output refuses it, the core is told that it stopped, so that
     /// the tile does not stay "starting" for ever.
     fn play(&mut self, output: &ConfigKey, play: PlayId, plan: &Plan) {
-        let found = self.outputs.iter_mut().find_map(|instance| {
+        let found = self.outputs.values_mut().find_map(|instance| {
             let device = instance.devices.iter().find(|(_, key)| *key == output);
             device.map(|(device, _)| (device.clone(), &mut instance.plugin))
         });
@@ -666,7 +795,7 @@ impl Node {
 
     /// Tells the output to stop. The output reports that it stopped; nothing is assumed here.
     fn stop_output(&mut self, output: &ConfigKey) {
-        let found = self.outputs.iter_mut().find_map(|instance| {
+        let found = self.outputs.values_mut().find_map(|instance| {
             let device = instance.devices.iter().find(|(_, key)| *key == output);
             device.map(|(device, _)| (device.clone(), &mut instance.plugin))
         });
@@ -677,6 +806,107 @@ impl Node {
                 .push(format!("the output '{output}' refused to stop: {error:?}"));
         }
     }
+}
+
+/// Creates an instance of an output plugin, under the next number.
+fn new_output(
+    plugins: &dyn Plugins,
+    queue: &Queue,
+    next: &mut usize,
+    key: &ConfigKey,
+    instance: &PluginInstance,
+) -> Result<(usize, OutputInstance), String> {
+    let number = *next;
+    *next += 1;
+    let sink = Box::new(Sink {
+        queue: queue.clone(),
+        origin: Origin::Output(number),
+    });
+    match plugins.output(&instance.plugin, &instance.settings, sink) {
+        Ok(plugin) => Ok((
+            number,
+            OutputInstance {
+                key: key.clone(),
+                instance: instance.clone(),
+                plugin,
+                devices: BTreeMap::new(),
+            },
+        )),
+        Err(reason) => Err(unavailable("output", key, instance, &reason)),
+    }
+}
+
+/// Creates an instance of a surface plugin, under the next number.
+fn new_surface(
+    plugins: &dyn Plugins,
+    queue: &Queue,
+    next: &mut usize,
+    station: &ConfigKey,
+    instance: &PluginInstance,
+) -> Result<(usize, SurfaceInstance), String> {
+    let number = *next;
+    *next += 1;
+    let sink = Box::new(Sink {
+        queue: queue.clone(),
+        origin: Origin::Surface(number),
+    });
+    match plugins.surface(&instance.plugin, &instance.settings, sink) {
+        Ok(plugin) => Ok((
+            number,
+            SurfaceInstance {
+                instance: instance.clone(),
+                plugin,
+                devices: BTreeMap::new(),
+            },
+        )),
+        Err(reason) => Err(unavailable("surface", station, instance, &reason)),
+    }
+}
+
+/// Asks the sources for the items the screens of a configuration show, as the sources describe them now: the
+/// items, and their titles. An item that a source does not have is left out and the log says why.
+fn describe(
+    sources: &mut BTreeMap<ConfigKey, SourceInstance>,
+    config: &Config,
+    log: &mut Vec<String>,
+) -> (Vec<Item>, BTreeMap<ItemId, String>) {
+    let mut items = Vec::new();
+    let mut titles = BTreeMap::new();
+    for item in &config.items {
+        let source = &mut sources
+            .get_mut(&item.source)
+            .expect("validation checked that the source exists")
+            .plugin;
+        let described = source.get(item.external.clone()).and_then(|described| {
+            let forms = source.forms(item.external.clone())?;
+            Ok((described, forms))
+        });
+        match described {
+            Ok((described, forms)) => {
+                let forms = forms.iter().filter_map(|form| match domain_form(form) {
+                    Ok(form) => Some(form),
+                    Err(reason) => {
+                        log.push(format!(
+                            "source '{}', item '{}': {reason}",
+                            item.source, item.external
+                        ));
+                        None
+                    }
+                });
+                titles.insert(item.id, described.title.clone());
+                items.push(Item {
+                    id: item.id,
+                    title: described.title,
+                    forms: forms.collect(),
+                });
+            }
+            Err(error) => log.push(format!(
+                "source '{}' does not offer '{}' ({error:?}); its tiles will not play",
+                item.source, item.external
+            )),
+        }
+    }
+    (items, titles)
 }
 
 fn unavailable(kind: &str, key: &ConfigKey, instance: &PluginInstance, reason: &str) -> String {
