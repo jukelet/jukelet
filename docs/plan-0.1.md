@@ -23,6 +23,7 @@ Only the owner decides these. A stage that depends on an open decision stops at 
 | D7 | What a surface shows when it comes back (S-26: "its current screen") | The core remembers where a surface that left was, by the name its plugin reports, and shows it there again; at most eight such surfaces are remembered (section 6) | B1 | built on the recommendation in B1; waits for the owner's confirmation |
 | D8 | Navigation shared by a station's surfaces (ADR 0011's default, F-CS-3) is not built in B1; every surface navigates on its own | Build the shared mode, with the station's `navigation: shared \| per-surface`, together with stations and profiles once ADR 0013 is decided; the roadmap puts stations and profiles in milestone 0.2. Until then every surface keeps per-surface navigation, which ADR 0011 permits and M0 already had for paging (section 6) | 0.2 | waits for the owner |
 | D9 | What a fixed layout's variant does with what it does not position, how it pages, and how a position is written: the schema draft says only that "other placements flow", and ADR 0011 that nothing is lost | Placements a variant does not position flow around it in the screen's order and on to further pages; the paging keys take the last two keys the variant leaves free, on every page; a variant that leaves no room for them is refused; a position is `[row, column]` counted from 1, and a variant is named `<columns>x<rows>`; after the review of B2, an automatic layout keeps its variants checked and unused, so that `mode: automatic` alone in a higher layer switches a screen back. Also open: a change that removes a placement a variant in another layer positions is refused (built, recommended) or the variant's entry is passed over (section 6) | B2 | built on the recommendation in B2; waits for the owner's confirmation |
+| D10 | How a layout template is written and how its slots meet fixed layouts and small grids: ADR 0011 names anchors by example and says that templates are inherited and that a screen may drop a slot or opt out, and leaves the grammar, the way of writing, the place of the paging keys and the precedence open | Anchors are corners or `row <n>, column <n>` counted from 1, negative from the end, with `row 1, last` as ADR 0011 writes it, and `dial <n>` refused until a surface has dials; the household's template is `household.layout-template`, a screen's is `template`, `template: false` opts out and `slots: { <slot>: false }` drops a slot; slots may hold `nav.back`, `nav.home`, and `nav.previous-page` and `nav.next-page`, which place the paging keys when the content overflows; a variant's position at a slot's key is refused; a template that leaves a grid no room for content and paging keys is left off that grid; a slot a screen drops must be one that some template has (section 6) | B3 | built on the recommendation in B3; waits for the owner's confirmation |
 
 ADR 0014 (playback sessions) is still proposed and Sonos touches it (foreign sessions, groups). Stage C builds only
 what does not need it and names the places where it will.
@@ -501,3 +502,91 @@ Built in B2 on 2026-11-30. `config-schema.md`, section 10, says what a document 
   (F-SCR-2's "sorted list" and F-SCR-4); a variant for the other zones of a geometry (dials, touch strip, 0.3);
   variants for grids that only nearly match. The WebUI shows what the API says and needed no change; the demo has
   no fixed layout, so the end-to-end tests in the browser do not show one.
+
+### Layout templates (B3)
+
+Built in B3 on 2026-11-30. `config-schema.md`, section 10, says what a document writes; the documentation of
+`jukelet_domain::layout` (`Anchor`, `Slots`, `Pinned`) and `jukelet_domain::screen` (`Slot`, `SlotContent`) says the
+same as this part in more detail.
+
+- A template is a set of slots, each an anchor and what it holds (`SlotContent`): an `Action` (`nav.back`,
+  `nav.home`), or a paging key (`nav.previous-page`, `nav.next-page`). A slot holds its key on every page of every
+  screen that has the template, on every grid; a paging slot only says where the paging key goes when the content
+  overflows, and its key holds content otherwise, as ADR 0011 says. The core shows and presses a slot as a placement
+  with its action and without a label or an icon of its own: "back" and "home" show ↩ and 🏠 and are dark where they
+  lead nowhere. The now-playing widget of B5 is another `SlotContent`; nothing of it is built.
+- Resolution is still one function (`layout::lay_out`): the keys the slots hold are reserved on every page, the keys
+  a fixed variant positions on the first page only, the paging keys go where the paging slots say or else to the last
+  keys that are free, and the placements flow around all of them. `Screen::page(grid, page)` is the pure function of
+  ADR 0011: the screen carries its content, its layout and the slots its template leaves it; the geometry and the page
+  are the arguments. A screen keeps its slots, and a variant keeps only the slots that are on its grid, so memory
+  grows with what is configured (screens × slots) and not with the grid; resolving a page on a grid without a variant
+  makes a list of the keys the slots hold there, a few entries.
+- Inheritance: household → screen is built; the core is handed each screen with the slots of the template it ends up
+  with, and knows no templates. The profile level waits for profiles (ADR 0013 is proposed; the roadmap has "layout
+  template inheritance per profile" in 0.2), and a profile's `layout-template` is refused as an unknown field until
+  then. When one screen can be shown under profiles with different templates, the slots can no longer be a property
+  of the screen: `Screen::page` will take them as an argument, or the core will keep a resolved screen per profile.
+- Choices the documents leave open, made on the best grounds found and **waiting for the owner's confirmation**
+  (section 1, D10), with the alternatives that were weighed:
+  - The grammar of anchors (`config-schema.md` open point 3): corners, `row <n>, column <n>` with negative numbers
+    from the end, `first` and `last`, and `row 1, last` in short, which is every form ADR 0011 and the draft use.
+    Counting from 1 follows the positions of B2. Weighed: indexes counted from 0, which ADR 0011 rules out by name.
+  - Dials: `dial <n>` is read and refused with a message that no surface has dials yet, as every unbuilt part of the
+    schema is refused. Weighed: passing such slots over on grids without dials, which would let a template mean less
+    than it says on every surface the project has; ADR 0011 puts dials in the geometry, which the Stream Deck Plus of
+    milestone 0.3 brings. Touch strips have no anchor in the documents; any other text is not an anchor.
+  - The way of writing: `household.layout-template` (the draft names no place for the household's template; the
+    profile's is `layout-template`), a screen's `template` as in the draft, `template: false` to opt out, and
+    `slots: { <slot>: false }` to drop a slot. A map, so that a higher layer drops or brings back one slot without
+    restating the others (ADR 0005 replaces lists whole). Weighed: `drop-slots: [...]`, which a higher layer would
+    have to restate, and `template: none`, which a template could be called.
+  - Paging slots: S-18 asks for "fixed slots for back and paging", and ADR 0011 says the automatic layout adds paging
+    slots only when the content overflows. Built as two slot actions that place the paging keys when they are needed;
+    without them the paging keys take the last two free keys, as before; with one of them, the other takes the last
+    free key. They are not placement actions. Weighed: paging keys always on the last free keys, which a template
+    could not move.
+  - A variant's position at a key a slot takes on its grid is refused at the position's line, naming the slot and the
+    way out (`slots: { back: false }`). ADR 0011 wants both a hand-made grid honoured and the slots at the same place
+    on every screen; a refusal tells the parent instead of breaking one of them silently. The core, which validation
+    keeps such a setup from, lets the slot have the key and the placement flow (`Pinned::around`). Weighed: passing
+    the position over without a word, and letting the variant win on its first page, which would take "back" away
+    from that page. The unused variants of an automatic layout are not checked against the template, so that a higher
+    layer can add a household template and turn a screen to automatic in one change.
+  - A template that leaves a grid no key for content beside the paging keys is left off that grid as a whole, so that
+    the screen is laid out as it would be without it and nothing is lost: on a row of three keys "back" and two paging
+    keys would leave none. Validation cannot see it, because the grids are the devices'; for the grid of a variant it
+    can and does refuse it. Weighed: dropping slots one by one, which needs an order of importance the documents do not
+    give, and keeping the slots with pages that nothing can turn. Of two slots that fall on one key of a small grid
+    (`top-left` and `bottom-left` on one row) the one whose key sorts first has it; a slot outside a grid is not on it.
+  - A slot that a screen drops must be a slot of some template of the configuration; one that only another template
+    has is passed over. That catches a misspelt name and still lets a higher layer switch a screen's template or opt it
+    out with one value over a file that drops slots. Weighed: refusing any name the screen's own template lacks, which
+    would make that one value impossible (the trap the review of B2 found with `mode: automatic`), and passing every
+    name over, which leaves a misspelt drop unseen.
+- Slots, unlike variants, change how many pages a screen has (a variant still does not, given the slots). A change
+  that adds, moves or removes a slot leaves a surface on its page if the screen still has it and turns it to the last
+  page there is otherwise (`PageTurned`); a surface that left comes back to the nearest page. Tested in
+  `crates/jukelet-core/tests/templates.rs` and, with the domain's property test, in `layout.rs`
+  (`slots_are_on_their_anchors_on_every_page_and_every_entry_is_shown_exactly_once`: grids up to 4 × 5, up to 30
+  entries, random templates and variants; nothing lost, nothing shown twice, slots at their anchors on every page,
+  paging keys in place on every page).
+- Layers (ADR 0005): each change of the managed layer over a hand-written file is one value: dropping a slot on a
+  screen, bringing back one the file drops, opting a screen out over the slots the file drops, moving a slot. One
+  needs two values: taking a slot out of the template while the file drops it on a screen is refused at the file's
+  line, because no template would have the slot it names; the managed layer removes both in one change. Tested through
+  `Layers` and a running node in `crates/jukelet-host/tests/screens.rs`
+  (`a_managed_layer_changes_a_template_of_a_file_with_one_value`); the documents and their lines in
+  `crates/jukelet-host/tests/config.rs`.
+- A change under a running node (`Node::apply`) lays every surface out with the slots as they are now and draws only
+  the surfaces whose tiles differ: a template for one screen does not draw a deck on another, and slots that are dark
+  where a deck is (home with no history) do not draw it either; a deck unplugged meanwhile comes back with the new
+  slots (`a_template_changed_under_a_running_node_redraws_only_the_decks_of_its_screens`).
+- The defect of section 5 (`Node::show` leaves a tile that cannot be rendered out of what the API says) is untouched: a
+  slot's tile goes through the same composer and renderer as a placement's, and the tests above read every key of a
+  templated screen through the API. It stays with rows B4 and B5.
+- Not built: a profile's template (0.2); changing a slot on one screen other than dropping it; a label or an icon of a
+  slot's own; the other contents of slots in the draft (`say.now-playing`, `volume.step`, the active profile) and the
+  now-playing widget (B5); slots on dials and touch strips (0.3); `nav.previous-page` and `nav.next-page` as actions of
+  placements. The demo has no template, so the end-to-end tests in the browser do not show one; the WebUI shows what
+  the API says and needed no change.

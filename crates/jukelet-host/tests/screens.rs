@@ -482,3 +482,173 @@ fn an_override_of_the_mode_alone_turns_a_fixed_layout_back_to_automatic() {
     assert_eq!(home.key(1, 1), sam);
     assert_eq!(home.key(0, 0), drawn(None, "Muzyka", Live::Idle));
 }
+
+/// A household template written into the household of [`SCREENS`]: "back" at the bottom left and "home" at the
+/// bottom right of every screen. The music screen drops "home", so that its own "back" placement is all the way
+/// back it needs.
+const TEMPLATE: &str = "\
+household: { layout-template: navigation }
+templates:
+  navigation:
+    slots:
+      back: { anchor: bottom-left, action: nav.back }
+      home: { anchor: bottom-right, action: nav.home }
+";
+
+fn with_template() -> String {
+    format!("{SCREENS}{TEMPLATE}").replacen(
+        "    name: Muzyka\n",
+        "    name: Muzyka\n    slots: { home: false }\n",
+        1,
+    )
+}
+
+/// What the deck's keys show, in words, as the API says it.
+fn labels(home: &Household) -> Vec<String> {
+    shown(home).keys.into_iter().map(|key| key.text).collect()
+}
+
+/// Each change a managed layer makes to the template over a hand-written file is one value, as a change through
+/// the API writes it: dropping a slot on a screen, bringing back a slot the file drops, opting a screen out of the
+/// template over the slots the file drops, and moving a slot. The one change that needs two values is taking a
+/// slot out of the template while the file drops it on a screen, because no template would have the slot the
+/// file names (ADR 0005).
+#[test]
+fn a_managed_layer_changes_a_template_of_a_file_with_one_value() {
+    use jukelet_host::config::{Layer, Layers};
+
+    let file = with_template();
+    let layers = |managed: Option<&str>| {
+        let layers = Layers::new().with(Layer::Files, "home.yaml", file.as_str());
+        match managed {
+            Some(managed) => layers.with(Layer::Managed, "managed.yaml", managed),
+            None => layers,
+        }
+    };
+    let mut home = household(&file);
+    home.node.take_events();
+    assert_eq!(home.press(0, 1), shown_event(1, "music"));
+    // The music screen as the file has it: its placements, and "back" from the template at the bottom left.
+    assert_eq!(labels(&home), ["↩", "Kind of Blue", "Radio", "↩", "", ""]);
+
+    let apply = |home: &mut Household, managed: Option<&str>| {
+        let config = layers(managed).config().expect("the layers are valid");
+        assert_eq!(home.node.apply(&config, &Simulators::default()), Ok(true));
+        labels(home)
+    };
+    for (managed, expected) in [
+        // "home" again on the music screen, which the file drops it from.
+        (
+            "schema: 1\nscreens:\n  music:\n    slots: { home: true }\n",
+            ["↩", "Kind of Blue", "Radio", "↩", "", "🏠"],
+        ),
+        // No template on the music screen, although the file drops a slot of it there.
+        (
+            "schema: 1\nscreens:\n  music:\n    template: false\n",
+            ["↩", "Kind of Blue", "Radio", "", "", ""],
+        ),
+        // "back" moved to the top right, for every screen.
+        (
+            "schema: 1\ntemplates:\n  navigation:\n    slots:\n      back: { anchor: top-right }\n",
+            ["↩", "Kind of Blue", "↩", "Radio", "", ""],
+        ),
+        // "back" dropped on the music screen.
+        (
+            "schema: 1\nscreens:\n  music:\n    slots: { back: false }\n",
+            ["↩", "Kind of Blue", "Radio", "", "", ""],
+        ),
+    ] {
+        assert_eq!(apply(&mut home, Some(managed)), expected, "{managed}");
+    }
+    assert_eq!(
+        apply(&mut home, None),
+        ["↩", "Kind of Blue", "Radio", "↩", "", ""]
+    );
+
+    // Taking "home" out of the template alone is refused at the file's line that drops it on the music screen;
+    // with that line's value removed in the same change it is not.
+    let alone = "schema: 1\ntemplates:\n  navigation:\n    slots:\n      home: { $remove: true }\n";
+    let refused = layers(Some(alone)).config().unwrap_err();
+    assert_eq!(
+        refused.iter().map(ToString::to_string).collect::<Vec<_>>(),
+        ["home.yaml:24:20: screens.music.slots.home: no template has a slot 'home'"]
+    );
+    let both = format!("{alone}screens:\n  music:\n    slots: {{ home: {{ $remove: true }} }}\n");
+    assert_eq!(
+        apply(&mut home, Some(&both)),
+        ["↩", "Kind of Blue", "Radio", "↩", "", ""]
+    );
+}
+
+/// A template that changes under a running node redraws the decks that show a screen it changes, also one that
+/// was unplugged meanwhile, and leaves the others alone.
+#[test]
+fn a_template_changed_under_a_running_node_redraws_only_the_decks_of_its_screens() {
+    let plugins = Simulators::default();
+    let mut node = Node::start(&config(&two_decks()), &plugins, None).unwrap();
+    let decks = plugins.surfaces.borrow().clone();
+    let (small, large) = (&decks[0], &decks[1]);
+    let received = |deck: &std::rc::Rc<
+        std::cell::RefCell<jukelet_plugin_simulators::VirtualSurface>,
+    >| { deck.borrow().received("deck") };
+    // The small deck opens the music screen, the large one stays on the stories; then the small one is unplugged.
+    press_on(&mut node, small);
+    small.borrow_mut().unplug("deck");
+    node.pump();
+
+    // A template for the music screen only.
+    let music_only = format!("{}{TEMPLATE}", two_decks()).replacen(
+        "household: { layout-template: navigation }\n",
+        "",
+        1,
+    );
+    let music_only = music_only.replacen(
+        "    name: Muzyka\n",
+        "    name: Muzyka\n    template: navigation\n",
+        1,
+    );
+    let large_before = received(large);
+    assert_eq!(node.apply(&config(&music_only), &plugins), Ok(true));
+    assert_eq!(
+        received(large),
+        large_before,
+        "the deck on the stories is not drawn again"
+    );
+    small.borrow_mut().plug("deck");
+    node.pump();
+    assert_eq!(
+        small.borrow().image("deck", 1, 0).cloned(),
+        drawn(Some("↩"), "", Live::Idle),
+        "the deck that comes back shows the slot of its screen"
+    );
+    assert_eq!(
+        small.borrow().image("deck", 1, 2).cloned(),
+        drawn(Some("🏠"), "", Live::Idle)
+    );
+
+    // The template for every screen. The large deck shows the stories at home, where "back" and "home" lead
+    // nowhere and are dark, as the empty keys they take were: it is not drawn again. On the music screen it shows
+    // them, at the same anchors of its larger grid.
+    let small_before = received(small);
+    let everywhere = music_only.replacen(
+        "templates:\n",
+        "household: { layout-template: navigation }\ntemplates:\n",
+        1,
+    );
+    assert_eq!(node.apply(&config(&everywhere), &plugins), Ok(true));
+    assert_eq!(
+        received(small),
+        small_before,
+        "the music screen is as it was"
+    );
+    assert_eq!(received(large), large_before);
+    press_on(&mut node, large);
+    assert_eq!(
+        large.borrow().image("deck", 2, 0).cloned(),
+        drawn(Some("↩"), "", Live::Idle)
+    );
+    assert_eq!(
+        large.borrow().image("deck", 2, 2).cloned(),
+        drawn(Some("🏠"), "", Live::Idle)
+    );
+}
