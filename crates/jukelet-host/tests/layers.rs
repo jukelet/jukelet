@@ -385,3 +385,68 @@ fn a_value_is_typed_by_how_it_is_written() {
         );
     }
 }
+
+/// What the CLI shows of a configuration (ADR 0005): the merged view with where each value comes from, and
+/// the overrides of the managed layer.
+#[test]
+fn the_effective_configuration_says_where_its_values_are_written() {
+    use jukelet_core::config::layers::Effect;
+
+    let layers = household(
+        "schema: 1\nstations:\n  demo:\n    brightness: { $remove: true }\nscreens:\n  stories:\n    \
+         placements:\n      sam: { label: Fireman Sam }\n      clock: { order: 30 }\n  gone: { $remove: true }\n",
+    );
+    let effective = layers.effective().unwrap();
+    assert_eq!(
+        effective.document()["screens"]["stories"]["placements"]["sam"]["label"],
+        "Fireman Sam"
+    );
+    let origin = |path: &str| {
+        effective
+            .origin(path)
+            .map(|origin| (origin.layer, origin.to_string()))
+    };
+    assert_eq!(
+        origin("screens.stories.placements.sam.label"),
+        Some((Layer::Managed, "managed.yaml:8:21".into()))
+    );
+    assert_eq!(
+        origin("screens.stories.placements.sam.order"),
+        Some((Layer::Files, "library.yaml:11:21".into()))
+    );
+    assert_eq!(
+        origin("stations.demo.output"),
+        Some((Layer::Files, "devices.yaml:8:13".into()))
+    );
+    assert_eq!(origin("rules.bedtime"), None);
+
+    let overrides = layers.overrides().unwrap();
+    let listed: Vec<String> = overrides
+        .iter()
+        .map(|found| {
+            let below = found
+                .below
+                .as_ref()
+                .map(ToString::to_string)
+                .unwrap_or_default();
+            format!(
+                "{} {:?} at {} below {below}",
+                found.change.path,
+                found.change.effect(),
+                found.at
+            )
+        })
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            "screens.gone RemovesNothing at managed.yaml:10:3 below ",
+            "screens.stories.placements.clock.order Adds at managed.yaml:9:23 below ",
+            "screens.stories.placements.sam.label Changes at managed.yaml:8:21 below library.yaml:11:32",
+            "stations.demo.brightness Removes at managed.yaml:4:5 below devices.yaml:10:17",
+        ]
+    );
+    assert_eq!(overrides[1].change.effect(), Effect::Adds);
+    // Without a managed layer there is nothing to list.
+    assert_eq!(household("").overrides().unwrap(), []);
+}

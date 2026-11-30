@@ -7,7 +7,9 @@
 
 pub mod watch;
 
-use jukelet_core::config::layers::{Layer, Merged, Sheet, merge};
+pub use jukelet_core::config::layers::{Effect, Layer, Override};
+
+use jukelet_core::config::layers::{Merged, Sheet, merge, overrides};
 use jukelet_core::config::{Config, Document, validate};
 use serde_json::{Map, Value};
 use serde_path_to_error::Segment;
@@ -63,6 +65,14 @@ struct Written {
 }
 
 impl Written {
+    fn at(&self, position: Option<(u64, u64)>) -> Origin {
+        Origin {
+            layer: self.layer,
+            file: self.name.clone(),
+            position,
+        }
+    }
+
     fn diagnostic(&self, position: Option<(u64, u64)>, message: String) -> Diagnostic {
         Diagnostic {
             layer: Some(self.layer),
@@ -236,31 +246,9 @@ impl Layers {
     /// schema (an unknown key, a wrong type) is reported alone of its kind, and hides the contradictions in
     /// what the configuration says.
     pub fn config(&self) -> Result<Config, Vec<Diagnostic>> {
+        let merged = self.merged()?;
+        let mut found = Finder::new(&self.documents, &merged);
         let mut diagnostics = Vec::new();
-        let mut contents = Vec::new();
-        for document in &self.documents {
-            match document.content() {
-                Ok(content) => contents.push(content),
-                Err(diagnostic) => diagnostics.push(diagnostic),
-            }
-        }
-        if !diagnostics.is_empty() {
-            return Err(diagnostics);
-        }
-        let sheets: Vec<Sheet<'_>> = (self.documents.iter().zip(&contents))
-            .map(|(document, content)| Sheet {
-                layer: document.layer,
-                name: &document.name,
-                content,
-            })
-            .collect();
-        let merged = merge(&sheets);
-        let mut found = Finder {
-            documents: &self.documents,
-            merged: &merged,
-            places: BTreeMap::new(),
-        };
-
         for problem in &merged.problems {
             let (path, message) = (problem.path.clone(), problem.message.clone());
             diagnostics.push(found.diagnostic(Some(problem.document), path, message));
@@ -289,6 +277,138 @@ impl Layers {
             }
         }
         Err(diagnostics)
+    }
+
+    /// The documents as data, in their order. Documents that are not valid YAML give one diagnostic each.
+    fn contents(&self) -> Result<Vec<Map<String, Value>>, Vec<Diagnostic>> {
+        let mut diagnostics = Vec::new();
+        let mut contents = Vec::new();
+        for document in &self.documents {
+            match document.content() {
+                Ok(content) => contents.push(content),
+                Err(diagnostic) => diagnostics.push(diagnostic),
+            }
+        }
+        if diagnostics.is_empty() {
+            Ok(contents)
+        } else {
+            Err(diagnostics)
+        }
+    }
+
+    /// The merge of the documents, with what is wrong with single documents in it.
+    fn merged(&self) -> Result<Merged, Vec<Diagnostic>> {
+        let contents = self.contents()?;
+        let sheets: Vec<Sheet<'_>> = (self.documents.iter().zip(&contents))
+            .map(|(document, content)| Sheet {
+                layer: document.layer,
+                name: &document.name,
+                content,
+            })
+            .collect();
+        Ok(merge(&sheets))
+    }
+
+    /// The effective configuration as data: the merge of the layers, before the model reads it. It need not
+    /// be valid; [`Layers::config`] says whether it is. Documents that cannot be read as YAML are an error.
+    pub fn effective(&self) -> Result<Effective<'_>, Vec<Diagnostic>> {
+        let merged = self.merged()?;
+        Ok(Effective {
+            documents: &self.documents,
+            places: Default::default(),
+            merged,
+        })
+    }
+
+    /// What the documents of the layer `managed` say against the layers below it, value by value: the
+    /// overrides that ADR 0005 has the CLI list. Each comes with where it is written and, if it changes or
+    /// removes a value, with where that value is written.
+    pub fn overrides(&self) -> Result<Vec<Overridden>, Vec<Diagnostic>> {
+        let contents = self.contents()?;
+        let below = Layers {
+            documents: (self.documents.iter())
+                .filter(|document| document.layer < Layer::Managed)
+                .cloned()
+                .collect(),
+        };
+        let below = below.effective()?;
+        let mut found = Vec::new();
+        for (document, content) in self.documents.iter().zip(&contents) {
+            if document.layer != Layer::Managed {
+                continue;
+            }
+            let places = places(&document.text);
+            for change in overrides(&below.merged.document, content) {
+                let at = Written::at(document, place(&places, &change.path));
+                let under = change
+                    .before
+                    .as_ref()
+                    .and_then(|_| below.origin(&change.path));
+                found.push(Overridden {
+                    change,
+                    at,
+                    below: under,
+                });
+            }
+        }
+        Ok(found)
+    }
+}
+
+/// Where a value is written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Origin {
+    pub layer: Layer,
+    /// The document: a file's path.
+    pub file: String,
+    /// The line and column, where the reader knows them.
+    pub position: Option<(u64, u64)>,
+}
+
+impl fmt::Display for Origin {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.file)?;
+        if let Some((line, column)) = self.position {
+            write!(f, ":{line}:{column}")?;
+        }
+        Ok(())
+    }
+}
+
+/// One override of the layer `managed`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Overridden {
+    pub change: Override,
+    /// Where the override is written.
+    pub at: Origin,
+    /// Where the value it changes or removes is written; nothing if there is no such value below.
+    pub below: Option<Origin>,
+}
+
+/// The merge of the layers as data, and where each value of it is written.
+pub struct Effective<'a> {
+    documents: &'a [Written],
+    merged: Merged,
+    /// The places of the documents that were asked about so far, by their number.
+    places: std::cell::RefCell<BTreeMap<usize, BTreeMap<String, Place>>>,
+}
+
+impl Effective<'_> {
+    /// The effective document.
+    pub fn document(&self) -> &Map<String, Value> {
+        &self.merged.document
+    }
+
+    /// Where the value at a path (`screens.stories.name`) is written: the document that says it, and for a map
+    /// the highest document that adds to it. Nothing for a path that no document says anything on the way to.
+    pub fn origin(&self, path: &str) -> Option<Origin> {
+        let number = self.merged.origin(path)?;
+        let document = &self.documents[number];
+        let mut places_of = self.places.borrow_mut();
+        let places = places_of
+            .entry(number)
+            .or_insert_with(|| places(&document.text));
+        Some(Written::at(document, place(places, path)))
     }
 }
 
@@ -327,7 +447,15 @@ struct Finder<'a> {
     places: BTreeMap<usize, BTreeMap<String, Place>>,
 }
 
-impl Finder<'_> {
+impl<'a> Finder<'a> {
+    fn new(documents: &'a [Written], merged: &'a Merged) -> Self {
+        Finder {
+            documents,
+            merged,
+            places: BTreeMap::new(),
+        }
+    }
+
     /// A diagnostic for a problem at a path. It names the document given, or else the one that says the value
     /// at the path or the nearest value around it, which for a map is the highest document that adds to it. A
     /// problem with what no document says is put to the one
