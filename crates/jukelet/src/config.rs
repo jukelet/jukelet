@@ -1,7 +1,8 @@
 //! `jukelet config`: a configuration on disk, read as a node reads it (ADR 0005).
 
 use crate::Said;
-use jukelet_host::config::{Diagnostic, Effect, Layers, Overridden};
+use jukelet_host::config::{Diagnostic, Effect, Layers, Overridden, folder_of};
+use jukelet_host::pictures;
 use serde_json::Value;
 use std::fmt::Write as _;
 use std::path::Path;
@@ -59,6 +60,19 @@ pub fn check(files: &Path, managed: Option<&Path>) -> Said {
                 1 => format!("1 {one}"),
                 count => format!("{count} {one}s"),
             };
+            // A picture that cannot be shown does not keep a node from applying the configuration: its tiles show
+            // what stands in for it. It is said here, as the node would say it, so that it is found before.
+            let folder = folder_of(files);
+            let unshown: String = (pictures::in_config(&config).iter())
+                .filter_map(|image| {
+                    let reason = pictures::read(&folder, image).err()?;
+                    let name = pictures::name(image);
+                    Some(format!(
+                        "jukelet: {name}: the picture cannot be shown, and its tiles show what stands in for it: \
+                         {reason}\n"
+                    ))
+                })
+                .collect();
             Said {
                 out: format!(
                     "The configuration is valid: {}, {}, {} with {}.\n",
@@ -67,7 +81,7 @@ pub fn check(files: &Path, managed: Option<&Path>) -> Said {
                     count(config.screens.len(), "screen"),
                     count(config.items.len(), "item"),
                 ),
-                notes: notes(Some(&layers), managed),
+                notes: notes(Some(&layers), managed) + &unshown,
                 ..Said::default()
             }
         }

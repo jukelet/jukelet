@@ -24,6 +24,8 @@ Only the owner decides these. A stage that depends on an open decision stops at 
 | D8 | Navigation shared by a station's surfaces (ADR 0011's default, F-CS-3) is not built in B1; every surface navigates on its own | Build the shared mode, with the station's `navigation: shared \| per-surface`, together with stations and profiles once ADR 0013 is decided; the roadmap puts stations and profiles in milestone 0.2. Until then every surface keeps per-surface navigation, which ADR 0011 permits and M0 already had for paging (section 6) | 0.2 | waits for the owner |
 | D9 | What a fixed layout's variant does with what it does not position, how it pages, and how a position is written: the schema draft says only that "other placements flow", and ADR 0011 that nothing is lost | Placements a variant does not position flow around it in the screen's order and on to further pages; the paging keys take the last two keys the variant leaves free, on every page; a variant that leaves no room for them is refused; a position is `[row, column]` counted from 1, and a variant is named `<columns>x<rows>`; after the review of B2, an automatic layout keeps its variants checked and unused, so that `mode: automatic` alone in a higher layer switches a screen back. Also open: a change that removes a placement a variant in another layer positions is refused (built, recommended) or the variant's entry is passed over (section 6) | B2 | built on the recommendation in B2; waits for the owner's confirmation |
 | D10 | How a layout template is written and how its slots meet fixed layouts and small grids: ADR 0011 names anchors by example and says that templates are inherited and that a screen may drop a slot or opt out, and leaves the grammar, the way of writing, the place of the paging keys and the precedence open | Anchors are corners or `row <n>, column <n>` counted from 1, negative from the end, with `row 1, last` as ADR 0011 writes it, and `dial <n>` refused until a surface has dials; the household's template is `household.layout-template`, a screen's is `template`, `template: false` opts out and `slots: { <slot>: false }` drops a slot; slots may hold `nav.back`, `nav.home`, and `nav.previous-page` and `nav.next-page`, which place the paging keys when the content overflows; a variant's position at a slot's key is refused, and so are two slots that hold one key of a variant's grid (added after the review of B3); of two slots on one key of a small grid, one that holds something has it before a paging slot (changed after the review of B3); a template whose slots leave a grid no room for paging keys and a placement, when the content overflows that grid, is left off it as a whole, so that adding a placement can take "back" and "home" off a very small grid (kept after the review of B3; recommended for 0.1, to be decided again when slots beyond navigation come, section 6); a slot a screen drops must be one that some template has (section 6) | B3 | built on the recommendation in B3; waits for the owner's confirmation |
+| D11 | How an icon from a picture file is written, read and shown: F-TILE-1 names local images, the schema draft writes `icon: { file: tiles/bookworm.png }`, and ADR 0022 says one image service resolves every image reference; nothing says what a path is relative to, what a picture that cannot be had shows, or when a changed file is seen | The path is relative to the folder of the configuration (also when the managed layer writes it) and cannot leave it, also not through a link; `emoji` and `file` are fields of one icon, the emoji standing in while the picture cannot be had and a muted framed-picture glyph without one; PNG and JPEG by their first bytes, at most 8 MiB, 4096 pixels a side and 16 megapixels; a picture that cannot be had is no error, and the node's log and `jukelet config check` say why, once; the host reads and decodes pictures on a thread of its own and reads those in use again every five seconds; the renderer scales and lays them over the tile (section 6) | B4 | built on the recommendation in B4; waits for the owner's confirmation |
+| D12 | The icon sources of F-TILE-1 that B4 does not build | Remote images after C3, through the outbound HTTP client the stream proxy brings, with the size and type limits and the refusal of loopback of threat model 4.11; provider artwork with C1, C4 and C5; SVG either with `resvg` 0.50.0 on the host as ADR 0022 says (about twenty more linked crates, among them an XML reader) or as PNG made beforehand as the roadmap's lightening of 1.0 proposes, which the owner chooses; the built-in set is the bundled Noto Emoji for 0.1, and a set of named icons waits for themes or packs (section 6) | C3, C4, C5 | waits for the owner |
 
 ADR 0014 (playback sessions) is still proposed and Sonos touches it (foreign sessions, groups). Stage C builds only
 what does not need it and names the places where it will.
@@ -645,3 +647,72 @@ same as this part in more detail.
   now-playing widget (B5); slots on dials and touch strips (0.3); `nav.previous-page` and `nav.next-page` as actions of
   placements. The demo has no template, so the end-to-end tests in the browser do not show one; the WebUI shows what
   the API says and needed no change.
+
+### Icons and badges (B4)
+
+Built in B4 on 2026-11-30. `config-schema.md`, section 10, says what a document writes; the documentation of
+`jukelet_domain::tile`, `jukelet_render` (`Picture`, `render`) and `jukelet_host::pictures` says the same as this part
+in more detail.
+
+- The scope, from F-TILE-1, ADR 0022 and the roadmap's "icons from all sources (F-TILE-1)" in 0.1: emoji existed
+  (M0); B4 builds local image files (PNG, JPEG). Not built, with the reasons in D12 (section 1): remote images (they
+  need the outbound HTTP client and its policies of threat model 4.11, which the stream proxy of C3 brings; NF-SEC-8
+  is about what the node serves, not what it fetches), provider artwork (the plugin contract 0.1 has no artwork; C1,
+  C4 and C5 bring it), SVG and other generated icons (ADR 0022 has the host rasterise SVG; with `resvg` that is
+  about twenty more linked crates, and the roadmap proposes PNG made beforehand for 1.0, so the owner chooses), and a
+  built-in set of named icons (the documents name no set; the glyphs of the bundled Noto Emoji are what the program
+  has, and ↩, 🏠, ◀ and ▶ come from it).
+- The tile description has `Icon::Picture { image, instead }`: an `ImageRef` (so far `File`, a path relative to the
+  folder of the configuration) and the emoji to show while the picture cannot be had. The core copies it from the
+  configuration and does nothing else with it.
+- Where decoding lives (the choice of D11): the host's image service (`jukelet_host::pictures`) reads and decodes on a
+  thread of its own (`jukelet-pictures`), started with the first picture; the node's thread asks for a picture when
+  it draws a tile and when a configuration names it, and never waits. The renderer is handed a decoded `Picture`,
+  scales it by area into the icon's square with its proportions and lays it over the tile with its alpha; it decodes
+  no file format, so the portable crates gained no decoder and the embedded targets build as before. ADR 0022's
+  pipeline lists decoding among what `jukelet-render` does and its icons section gives every image reference to one
+  image service, which the architecture lists among the host's services; B4 reads the two together this way, and
+  the owner may read it otherwise (D11).
+- Until a picture is read, and for good when it cannot be, its tile shows the `emoji` given with it or a muted
+  framed-picture glyph (🖼), and the label stands where it will stand when the picture comes, so the cold path is
+  labels and placeholders first, as ADR 0022 and the budget of a cold screen transition have it. When the picture
+  comes, the node draws again only the keys that show it, on every surface, and tells the clients of the API
+  (`take_pictures`, called at the start of every `pump`). A picture is kept at 96 pixels a side at most (the largest
+  icon drawn, on a 144-pixel tile in the WebUI, is 86), about 36 KiB; the pictures of every screen of the
+  configuration are read and kept, so that a screen opened later finds them, and those the configuration no longer
+  names are forgotten at the next change.
+- What is refused and where (`crates/jukelet-host/tests/config.rs`, `crates/jukelet-host/tests/pictures.rs`): the path
+  is checked when the configuration is validated (absolute, `..`, empty folder names, `\`, `:`, a remote address, a
+  name that is not `.png`, `.jpg` or `.jpeg`), at the line that writes it; everything else when the file is read,
+  where a failure is no error of the configuration: a file that is not there or not a file, a link that leads out of
+  the folder, more than 8 MiB, neither PNG nor JPEG by its first bytes (a JPEG named `.png` is shown), more than 4096
+  pixels a side or 16 megapixels (checked from the header before any pixel is decoded; the PNG decoder is also given
+  a limit of memory), or broken. A decoder that panics is caught on the service's thread. The reason is written to
+  the node's log once (standard error of `jukeletd`), and again only when it changes; `jukelet config check` says it
+  on standard error for every picture it cannot show and still ends with 0. Neither the API nor `jukelet status` says
+  it: the API has no diagnostics yet.
+- An image file that changes on disk under the same path (the question B4 had to answer): the watcher of A4 reads
+  documents only, so the image service reads the pictures in use again every five seconds (`pictures::LOOK`), counted
+  by `Node::advance`, which `jukeletd` calls every 20 ms. A file whose bytes are the same is not decoded again; one
+  that changed, appeared or disappeared is drawn again on the keys that show it, and nothing else is. Reading by
+  content follows A4, which trusts no file times. Weighed: noticing only at the next change of a document (a
+  household that replaces a picture would see nothing), and the watcher of A4 looking at pictures too (it would have
+  to hand on something that is not a configuration). Not measured: what reading every picture in use every five
+  seconds costs on a Raspberry Pi with many pictures; the bytes are hashed with the standard library's SipHash.
+- Layers (ADR 0005): `emoji` and `file` are two fields of one icon, so the managed layer turns a file's emoji into a
+  picture with one value, the file's emoji then standing in for it, and dropping the value brings the emoji back
+  (`a_managed_layer_turns_an_emoji_into_a_picture_with_one_value`, through `Layers` on a running node). Every check of
+  a path is of the value alone, so an error is shown at the line of the document that wrote it. Weighed: `emoji` and
+  `file` as alternatives, which would have made that override a removal marker and a value.
+- A change under a running node (`Node::apply`): an icon that becomes a picture, another picture or an emoji again
+  draws the surfaces that show it, through the core's comparison of tiles; a picture on a screen no surface shows is
+  read and draws nothing.
+- `Node::start_in(folder, …)` gives a node the folder of its configuration; `jukeletd run` passes the folder it reads,
+  or the folder of the one file (`config::folder_of`). A node started with `Node::start`, as the demo and most tests
+  are, reads no picture file and says so once for each. `Node::wait_for_pictures` waits for the service, for tests and
+  the benchmark; a program does not need it.
+- Not built of icons: icons of template slots (the draft's slots have an anchor and an action and nothing else, and
+  ADR 0011 gives slots no icon; they look like their action), icons of screens and profiles (not read yet), the
+  orientation a camera writes into a JPEG, words for assistive technology of a tile that has only a picture (the API's
+  `text` is its label, or the emoji that stands in, or nothing), and a per-surface size of the kept picture for tiles
+  larger than 144 pixels.

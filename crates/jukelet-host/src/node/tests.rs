@@ -157,7 +157,7 @@ fn a_tile_that_cannot_be_rendered_keeps_its_key_in_what_the_api_says() {
         .collect();
     let music: ConfigKey = "music".parse().unwrap();
     let surface = SurfaceId(1);
-    node.show(surface, &music, 0, 1, &tiles);
+    node.show(surface, &music, 0, 1, tiles.clone());
 
     let deck_key = "deck".parse().unwrap();
     let shown = node.screen(&Screen { surface: deck_key }).unwrap();
@@ -186,7 +186,7 @@ fn a_tile_that_cannot_be_rendered_keeps_its_key_in_what_the_api_says() {
     );
 
     // What cannot be rendered is kept like what can: it is not tried, and said, again.
-    node.show(surface, &music, 0, 1, &tiles);
+    node.show(surface, &music, 0, 1, tiles.clone());
     assert_eq!(node.take_log(), Vec::<String>::new());
     assert_eq!(node.screens[&surface], shown);
 }

@@ -127,6 +127,30 @@ fn check_says_whether_a_node_would_apply_the_configuration() {
     );
 }
 
+/// An icon file that a node could not show does not make a configuration invalid, since its tiles show what stands
+/// in for it; `check` says so, as a node would, so that it is found before a node runs.
+#[test]
+fn check_says_which_icon_files_cannot_be_shown() {
+    let household = HOUSEHOLD.replace(
+        "item: { source: files, path: sam.mp3 } }",
+        "item: { source: files, path: sam.mp3 }, icon: { file: tiles/sam.png } }\n      \
+         radio: { order: 20, label: Radio, icon: { file: tiles/radio.jpg, emoji: \"📻\" } }",
+    );
+    let (folder, _) = folder("check-pictures", &household, None);
+    std::fs::create_dir_all(folder.join("tiles")).unwrap();
+    std::fs::write(folder.join("tiles/radio.jpg"), "not a picture").unwrap();
+    let (code, out, said) = jukelet(&folder, &["config", "check", "home.yaml"]);
+    assert_eq!(code, Some(0), "{said}");
+    assert!(out.starts_with("The configuration is valid"), "{out}");
+    assert_eq!(
+        said,
+        "jukelet: the icon file 'tiles/radio.jpg': the picture cannot be shown, and its tiles show what stands in \
+         for it: it is neither a PNG nor a JPEG picture\n\
+         jukelet: the icon file 'tiles/sam.png': the picture cannot be shown, and its tiles show what stands in for \
+         it: there is no such file\n"
+    );
+}
+
 #[test]
 fn show_prints_what_the_layers_merge_to_and_where_each_value_is_written() {
     let (folder, _) = folder("show", HOUSEHOLD, Some(MANAGED));

@@ -1021,3 +1021,85 @@ fn a_refused_template_says_what_it_found() {
         ]
     );
 }
+
+/// An icon is an emoji, a picture file relative to the folder of the configuration, or both, the emoji standing in
+/// for the picture while it cannot be had (F-TILE-1).
+#[test]
+fn an_icon_is_an_emoji_a_picture_file_or_both() {
+    use jukelet_domain::tile::ImageRef;
+
+    let icon_of = |icon: &str| {
+        let document = household_with("icon: { emoji: \"📖\" }", icon);
+        let config = parse(&document, "home.yaml").unwrap();
+        config.screens[&key("stories")].placements()[1].icon.clone()
+    };
+    assert_eq!(
+        icon_of("icon: { file: tiles/Bookworm.JPEG }"),
+        Some(Icon::Picture {
+            image: ImageRef::File("tiles/Bookworm.JPEG".into()),
+            instead: None
+        })
+    );
+    assert_eq!(
+        icon_of("icon: { file: bookworm.png, emoji: \"📖\" }"),
+        Some(Icon::Picture {
+            image: ImageRef::File("bookworm.png".into()),
+            instead: Some("📖".into())
+        })
+    );
+    assert_eq!(
+        icon_of("icon: { emoji: \"📖\" }"),
+        Some(Icon::Emoji("📖".into()))
+    );
+}
+
+/// A path that would lead out of the folder of the configuration, a remote address, and a file of a kind that is not
+/// read are refused at the line that writes them, all at once.
+#[test]
+fn a_picture_file_that_cannot_be_one_is_refused_with_its_line() {
+    let cases = [
+        ("../secret.png", "stays inside it"),
+        ("tiles/../../secret.png", "stays inside it"),
+        (
+            "/etc/picture.png",
+            "relative to the folder of the configuration",
+        ),
+        (
+            "C:/pictures/a.png",
+            "relative to the folder of the configuration",
+        ),
+        (
+            "tiles\\\\a.png",
+            "relative to the folder of the configuration",
+        ),
+        ("tiles//a.png", "no empty folder names"),
+        (
+            "https://example.org/a.png",
+            "remote addresses are not read yet",
+        ),
+        ("tiles/a.svg", "SVG pictures are not read yet"),
+        ("tiles/a.gif", "a PNG or JPEG picture"),
+        ("tiles/a", "a PNG or JPEG picture"),
+    ];
+    for (path, reason) in cases {
+        let document = household_with(
+            "icon: { emoji: \"📖\" }",
+            &format!("icon: {{ file: \"{path}\" }}"),
+        );
+        let found = problems(&document);
+        assert_eq!(found.len(), 1, "{path}: {found:?}");
+        assert!(
+            found[0]
+                .starts_with("home.yaml:31:23: screens.stories.placements.bookworm.icon.file: ")
+                && found[0].contains(reason),
+            "{path}: {found:?}"
+        );
+    }
+    let empty = problems(&household_with("icon: { emoji: \"📖\" }", "icon: {}"));
+    assert_eq!(
+        empty,
+        [
+            "home.yaml:31:9: screens.stories.placements.bookworm.icon: an icon has an emoji, a file, or both"
+        ]
+    );
+}

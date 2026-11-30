@@ -2,9 +2,9 @@
 
 use crate::demo::pages;
 use crate::plugins::{Changes, Linked};
-use jukelet_host::config::Layers;
 use jukelet_host::config::managed::Managed;
 use jukelet_host::config::watch::Watcher;
+use jukelet_host::config::{Layers, folder_of};
 use jukelet_host::node::Node;
 use jukelet_host::server::Server;
 use std::io::Write;
@@ -64,10 +64,13 @@ pub fn start(files: &Path, managed: Option<&Path>, port: u16) -> Result<Server, 
     // With a place for the managed layer, the API can change the configuration; without one it refuses.
     let managed = managed.map(|path| Managed::new(files, path));
 
+    // Picture files are named relative to the folder of the configuration.
+    let folder = folder_of(files);
+
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     Server::start_with_pages(address, pages(), move |media| {
         let plugins = Rc::new(Linked::default());
-        let mut node = Node::start(&config, &*plugins, Some(media))?;
+        let mut node = Node::start_in(&folder, &config, &*plugins, Some(media))?;
         // What went wrong at the start is worth a line: a device that is not there, a file that is missing.
         for line in node.take_log() {
             crate::say(&line);

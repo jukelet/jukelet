@@ -592,6 +592,21 @@ impl<'a> Finder<'a> {
     }
 }
 
+/// The folder that the paths of picture files in a configuration are relative to: the folder of the layer
+/// `files`, or the folder of its one file. It is made absolute, so that it means the same if the program's
+/// working folder changes.
+pub fn folder_of(files: &Path) -> PathBuf {
+    let folder = if files.is_dir() {
+        files
+    } else {
+        match files.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => parent,
+            _ => Path::new("."),
+        }
+    };
+    std::path::absolute(folder).unwrap_or_else(|_| folder.to_path_buf())
+}
+
 /// Reads and validates the configuration in a file, or in the files of a folder (see [`Layers::read`]).
 pub fn read(path: impl AsRef<Path>) -> Result<Config, Vec<Diagnostic>> {
     Layers::read(path.as_ref(), None)?.config()

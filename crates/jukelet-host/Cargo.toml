@@ -27,10 +27,13 @@ tokio-util = { workspace = true }
 serde = { workspace = true }
 serde-saphyr = { workspace = true }
 serde_path_to_error = { workspace = true }
+zune-jpeg = { workspace = true }
 
 [dev-dependencies]
 # The error the renderer returns for a text it cannot shape, for the test of what the node does with it.
 harfrust = { workspace = true }
+# Writes JPEG pictures for the tests of icons.
+jpeg-encoder = { workspace = true }
 tungstenite = { workspace = true }
 jukelet-core = { workspace = true, features = ["storage-suite"] }
 jukelet-plugin-simulators = { workspace = true }

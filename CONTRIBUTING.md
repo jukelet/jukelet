@@ -68,7 +68,10 @@ names where the node keeps what it writes itself: `managed.yaml`, the changes ma
 files value by value and never rewrite them (the layers of ADR 0005; `docs/config-schema.md`, section 10). Without it
 the node refuses such changes. While the node runs, an edit to these files is applied within about a second, without a
 restart; an edit that is not valid is reported on standard error with its file and line, one that the node cannot apply
-with its reason, and neither changes anything. A new document is noticed within about ten seconds. A surface with
+with its reason, and neither changes anything. A new document is noticed within about ten seconds. A placement's icon
+may be a PNG or JPEG file, named relative to the folder of the configuration (`icon: { file: tiles/sam.png }`); a
+picture that cannot be shown is reported on standard error, and one that changes on disk is shown within about five
+seconds. A surface with
 `plugin: streamdeck` is every Stream Deck with 15 or 32 keys that is attached, also one that is plugged in later; each
 is named by its serial number in lower case. `brightness: 60` on the station sets how bright its surfaces are, in per
 cent, and `dim: { after-inactivity: 2m, to: 5 }` dims them when nobody presses them; the first press on a dimmed surface

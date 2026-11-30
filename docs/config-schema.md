@@ -460,7 +460,7 @@ part, in `jukelet-core::config` (the model, its validation, and the merge of lay
 | `household` | `layout-template`: the template of every screen that does not choose its own |
 | `profiles` | `name` and `home`. Not read: `layout-template`, which comes with profiles (milestone 0.2) |
 | `templates` | `slots`, each with an `anchor` and an `action`: `nav.back`, `nav.home`, `nav.previous-page` or `nav.next-page`, without `with` |
-| `screens` | `name`, `placements` with `order`, `label`, `icon: { emoji: … }` and at most one of `item`, `screen` (the key of a screen a press opens) and `action` (`nav.back` or `nav.home`, without `with`), `layout` with `mode` (`automatic`, the default, or `fixed`) and the `variants` of a fixed layout, `template` (a template's key, or `false` for none) and `slots` (the slots of the template the screen drops, each with `false`). Not read: the layout's `sort` and `new-placement` |
+| `screens` | `name`, `placements` with `order`, `label`, `icon` (`emoji`, `file`, or both) and at most one of `item`, `screen` (the key of a screen a press opens) and `action` (`nav.back` or `nav.home`, without `with`), `layout` with `mode` (`automatic`, the default, or `fixed`) and the `variants` of a fixed layout, `template` (a template's key, or `false` for none) and `slots` (the slots of the template the screen drops, each with `false`). Not read: the layout's `sort` and `new-placement` |
 
 Everything else in this document, and every unknown key, is refused with an error. A document never means less
 than it says: one that sets a limit must not load without the limit.
@@ -485,6 +485,27 @@ What the first meeting with a YAML reader (`serde-saphyr` 2.2.0, 2026-11-29) set
   a label is named after its item or the screen it opens; `nav.back` and `nav.home` show ↩ and 🏠 unless the
   placement gives an icon, and are dark where they lead nowhere. What a surface does with them is in
   `plan-0.1.md`, section 6.
+- A placement's icon (milestone 0.1, row B4; F-TILE-1) is `{ emoji: … }`, `{ file: … }` or both, as section 4 writes
+  `icon: { file: tiles/bookworm.png }`. With both, the file is the icon and the emoji stands in for it while the
+  picture cannot be had; without the emoji a muted framed-picture glyph stands in. Both are fields of one map, so a
+  higher layer turns an emoji of a file into a picture with one value, `file`, and dropping it brings the emoji back
+  (ADR 0005); `icon: {}` is refused. The draft did not say what a file is relative to or what happens when it cannot
+  be read. As built, and waiting for the owner's confirmation (`plan-0.1.md`, section 1, D11):
+  - A file is named by its path relative to the folder of the configuration: the folder `jukeletd run` reads, or the
+    folder of the one file it reads; also when the managed layer writes it. Folders are separated by `/`. Refused at
+    the line that writes it: an absolute path, `..`, an empty folder name (`tiles//a.png`), `\` and `:`, an address
+    such as `https://…` (remote pictures are not read yet), and a name that does not end in `.png`, `.jpg` or `.jpeg`
+    (SVG is not read yet). A link inside the folder that leads out of it is not followed; that is found when the
+    file is read.
+  - A file is PNG or JPEG, which its first bytes tell, whatever its name says; of at most 8 MiB, 4096 pixels a side
+    and 16 megapixels; of an animated PNG the first frame is shown, and the orientation a camera writes into a JPEG is
+    not applied. A file that is not there, cannot be read, is of another kind, too large or broken does not make the
+    configuration invalid and does not keep a node from starting, as a missing item does not: its tiles show what
+    stands in for the picture, and the node's log says why, once. `jukelet config check` says the same on standard
+    error and ends with 0.
+  - While a node runs it reads the pictures the configuration names again every five seconds, so that a file that is
+    replaced, appears or disappears under its name is shown within about five seconds; the watcher of the
+    configuration reads documents only.
 - A fixed layout (milestone 0.1, row B2) has a variant for at least one grid. An automatic layout may keep variants:
   they are checked as a fixed layout's are and not used, so that one value in a higher layer, `mode: automatic` as
   `config.change` writes it, turns a screen arranged by hand in a file back to the automatic layout, and dropping that

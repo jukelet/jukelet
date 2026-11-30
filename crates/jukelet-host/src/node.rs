@@ -13,6 +13,7 @@ mod api;
 #[cfg(test)]
 mod tests;
 
+use crate::pictures::{self as named, Pictures};
 use jukelet_api::playback::Now;
 use jukelet_api::stream;
 use jukelet_api::surface::Shown;
@@ -24,7 +25,7 @@ use jukelet_domain::id::{ConfigKey, ItemId, Slug};
 use jukelet_domain::item::Item;
 use jukelet_domain::layout::Grid;
 use jukelet_domain::playback::{Accepts, Form, Plan, Scheme, Transformer};
-use jukelet_domain::tile::Tile;
+use jukelet_domain::tile::{Icon, ImageRef, Tile};
 use jukelet_plugin_api::host_events::HostEvents;
 use jukelet_plugin_api::output::{Output, PlayRequest, Transport as Reported};
 use jukelet_plugin_api::source::Source;
@@ -34,8 +35,8 @@ use jukelet_plugin_api::types::{
 };
 use jukelet_render::{FontSet, Picture, Profile, Theme, render};
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap, VecDeque};
-use std::path::PathBuf;
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -205,8 +206,13 @@ pub struct Node {
     /// The local files that were handed to an output as a stream, by the name they are served under. Only
     /// these are served: a file is reachable over HTTP once the household has played it, not before.
     media: HashMap<String, PathBuf>,
-    /// Rendered tiles by description and size, so that a tile is drawn once, with the hash of their pixels.
-    rendered: HashMap<(Tile, u16), (Image, String)>,
+    /// Rendered tiles by description, size and the number of the picture they show, if any, so that a tile is
+    /// drawn once, with the hash of their pixels.
+    rendered: HashMap<(Tile, u16, Option<u64>), (Image, String)>,
+    /// The pictures that tiles show, read off the node's thread.
+    pictures: Pictures,
+    /// The tiles each surface was last sent, so that a picture that arrives later is drawn on them.
+    sent: BTreeMap<SurfaceId, Vec<Tile>>,
     /// Every image a surface was sent, by the hash of its pixels, for clients that show surfaces themselves.
     images: HashMap<String, Image>,
     /// The items of the configuration, as their sources described them when they were asked.
@@ -240,7 +246,31 @@ impl Node {
     /// `media` is the address under which the node's server serves local files, such as
     /// `http://127.0.0.1:7878/media`. With it the node has a file server (ADR 0015) and a local file can play
     /// on an output that only fetches HTTP; without it, as in a node that has no server, it cannot.
+    ///
+    /// A node started this way reads no picture files: a tile whose icon is one shows what stands in for it. See
+    /// [`Node::start_in`].
     pub fn start(
+        config: &Config,
+        plugins: &dyn Plugins,
+        media: Option<&str>,
+    ) -> Result<Self, Vec<String>> {
+        Self::start_with(None, config, plugins, media)
+    }
+
+    /// Starts a node as [`Node::start`] does, for a configuration whose picture files are below `folder`: the
+    /// folder that `jukeletd run` reads, or the folder of the one file it reads (ADR 0022, F-TILE-1). The pictures
+    /// are read on a thread of their own, and a tile shows what stands in for its picture until it is read.
+    pub fn start_in(
+        folder: &Path,
+        config: &Config,
+        plugins: &dyn Plugins,
+        media: Option<&str>,
+    ) -> Result<Self, Vec<String>> {
+        Self::start_with(Some(folder.to_path_buf()), config, plugins, media)
+    }
+
+    fn start_with(
+        folder: Option<PathBuf>,
         config: &Config,
         plugins: &dyn Plugins,
         media: Option<&str>,
@@ -329,6 +359,8 @@ impl Node {
             media_base: media.map(|base| base.trim_end_matches('/').to_owned()),
             media: HashMap::new(),
             rendered: HashMap::new(),
+            pictures: Pictures::new(folder),
+            sent: BTreeMap::new(),
             images: HashMap::new(),
             items: described,
             titles,
@@ -341,6 +373,7 @@ impl Node {
             events: Vec::new(),
             log,
         };
+        node.pictures.use_only(named::in_config(config));
         for output in node.outputs.keys().copied().collect::<Vec<_>>() {
             node.refresh_output(output);
         }
@@ -492,6 +525,7 @@ impl Node {
                         .push(format!("the surface '{device}' was not cleared: {error:?}"));
                 }
                 self.screens.remove(&id);
+                self.sent.remove(&id);
                 self.step(Input::SurfaceDetached { surface: id });
             }
         }
@@ -500,6 +534,7 @@ impl Node {
         self.titles.extend(titles);
         self.default_output = default_output.clone();
         self.config = config.clone();
+        self.pictures.use_only(named::in_config(config));
         self.step(Input::SetupChanged {
             setup: Box::new(Setup {
                 screens: config.screens.clone(),
@@ -529,6 +564,8 @@ impl Node {
     /// second, which is finer than anything a household notices.
     pub fn advance(&mut self, elapsed: Duration) {
         const STEP: Duration = Duration::from_millis(100);
+        // The pictures in use are read again now and then, whatever the core waits for.
+        self.pictures.advance(elapsed);
         if !self.core.waits() {
             // Nothing is waiting: time that went by before something waits does not count for it.
             self.unspent = Duration::ZERO;
@@ -568,6 +605,7 @@ impl Node {
     /// Handles everything the plugins have reported, and what follows from it, until nothing is left. Returns
     /// how many reports were handled.
     pub fn pump(&mut self) -> usize {
+        self.take_pictures();
         let mut handled = 0;
         loop {
             // Taken out in its own statement, so that the queue is free while the report is handled.
@@ -632,6 +670,88 @@ impl Node {
         std::mem::take(&mut self.log)
     }
 
+    /// Waits until the pictures asked for so far have been read, at most `timeout`, and draws them; says
+    /// whether all were read in time. A program need not call it, because [`Node::pump`] draws what has been
+    /// read; a test and a benchmark use it to know that the pictures are there.
+    pub fn wait_for_pictures(&mut self, timeout: Duration) -> bool {
+        let all = self.pictures.wait(timeout);
+        self.pump();
+        all
+    }
+
+    /// Draws again the keys whose pictures were read, changed or became unreadable since the last look, and
+    /// logs what cannot be shown.
+    fn take_pictures(&mut self) {
+        let (changed, log) = self.pictures.take();
+        self.log.extend(log);
+        if changed.is_empty() {
+            return;
+        }
+        // Tiles drawn with a picture that is gone would only take memory.
+        let before: BTreeSet<u64> = changed.iter().filter_map(|change| change.before).collect();
+        self.rendered
+            .retain(|(_, _, number), _| number.is_none_or(|number| !before.contains(&number)));
+        let images: BTreeSet<ImageRef> = changed.into_iter().map(|change| change.image).collect();
+        let surfaces: Vec<SurfaceId> = self.sent.keys().copied().collect();
+        for surface in surfaces {
+            self.redraw(surface, &images);
+        }
+    }
+
+    /// Draws again the keys of a surface whose tiles show one of `images`, and tells the clients of the API.
+    fn redraw(&mut self, surface: SurfaceId, images: &BTreeSet<ImageRef>) {
+        let Some(tiles) = self.sent.get(&surface).cloned() else {
+            return;
+        };
+        let keys: Vec<usize> = (tiles.iter().enumerate())
+            .filter(|(_, tile)| picture_of(tile).is_some_and(|image| images.contains(image)))
+            .map(|(index, _)| index)
+            .collect();
+        if keys.is_empty() {
+            return;
+        }
+        let found = self.surfaces.values().find_map(|instance| {
+            let device = instance.devices.iter().find(|(_, (id, _))| *id == surface);
+            device.map(|(device, (_, keys))| (device.clone(), *keys))
+        });
+        let Some((device, grid)) = found else { return };
+        let drawn: Vec<(usize, Image, String)> = (keys.iter())
+            .map(|&index| {
+                let (image, hash) = self.draw(&tiles[index], grid.image_width);
+                (index, image, hash)
+            })
+            .collect();
+        let plugin = self.surfaces.values_mut().find_map(|instance| {
+            let ours = instance.devices.values().any(|(id, _)| *id == surface);
+            ours.then_some(&mut instance.plugin)
+        });
+        let Some(plugin) = plugin else { return };
+        let mut log = Vec::new();
+        for (index, image, hash) in drawn {
+            let row = (index / usize::from(grid.columns)) as u8;
+            let column = (index % usize::from(grid.columns)) as u8;
+            if let Err(error) = plugin.set_key_image(device.clone(), row, column, image) {
+                log.push(format!(
+                    "the surface '{device}' refused the image of key {row}, {column}: {error:?}"
+                ));
+            }
+            if let Some(key) = self
+                .screens
+                .get_mut(&surface)
+                .and_then(|shown| shown.keys.get_mut(index))
+            {
+                *key = api::key(&tiles[index], hash);
+            }
+        }
+        self.log.extend(log);
+        if let (Some(shown), Ok(named)) = (self.screens.get(&surface), device.parse()) {
+            self.changes.push(stream::Event::SurfaceChanged {
+                surface: named,
+                screen: shown.clone(),
+            });
+        }
+    }
+
     fn step(&mut self, input: Input) {
         for output in self.core.step(input) {
             match output {
@@ -645,7 +765,7 @@ impl Node {
                     page,
                     pages,
                     tiles,
-                }) => self.show(surface, &screen, page, pages, &tiles),
+                }) => self.show(surface, &screen, page, pages, tiles),
                 CoreOutput::Effect(Effect::Play {
                     output, play, plan, ..
                 }) => self.play(&output, play, &plan),
@@ -777,7 +897,7 @@ impl Node {
         screen: &ConfigKey,
         page: usize,
         pages: usize,
-        tiles: &[Tile],
+        tiles: Vec<Tile>,
     ) {
         let found = self.surfaces.values().find_map(|instance| {
             let device = instance.devices.iter().find(|(_, (id, _))| *id == surface);
@@ -828,6 +948,8 @@ impl Node {
             });
         }
         self.screens.insert(surface, screen);
+        // Kept, so that a picture that arrives later is drawn on the keys that show it.
+        self.sent.insert(surface, tiles);
     }
 
     /// The image of a tile at a size and the hash of its pixels, drawn once and then kept.
@@ -836,11 +958,16 @@ impl Node {
     /// key keeps its place on the surface and still shows what plays there; the log says why, once, because
     /// what cannot be rendered is kept like what can. The API still gives the key its label and its words.
     fn draw(&mut self, tile: &Tile, size: u16) -> (Image, String) {
-        if let Some(rendered) = self.rendered.get(&(tile.clone(), size)) {
+        // A picture that has not been read is asked for, and the tile is drawn with what stands in for it.
+        let picture = picture_of(tile).and_then(|image| self.pictures.get(image));
+        let number = picture.as_ref().map(|(_, number)| *number);
+        let key = (tile.clone(), size, number);
+        if let Some(rendered) = self.rendered.get(&key) {
             return rendered.clone();
         }
         let profile = Profile { size };
-        let image = match (self.renderer)(tile, None, &profile, &self.theme, &self.fonts) {
+        let picture = picture.as_ref().map(|(picture, _)| &**picture);
+        let image = match (self.renderer)(tile, picture, &profile, &self.theme, &self.fonts) {
             Ok(drawn) => image_of(&drawn),
             Err(error) => {
                 self.log.push(format!(
@@ -869,7 +996,7 @@ impl Node {
         let hash = api::hash(&image);
         self.images.insert(hash.clone(), image.clone());
         let rendered = (image, hash);
-        self.rendered.insert((tile.clone(), size), rendered.clone());
+        self.rendered.insert(key, rendered.clone());
         rendered
     }
 
@@ -959,6 +1086,14 @@ impl Node {
             self.log
                 .push(format!("the output '{output}' refused to stop: {error:?}"));
         }
+    }
+}
+
+/// The picture a tile shows as its icon, if it shows one.
+fn picture_of(tile: &Tile) -> Option<&ImageRef> {
+    match &tile.icon {
+        Some(Icon::Picture { image, .. }) => Some(image),
+        _ => None,
     }
 }
 
