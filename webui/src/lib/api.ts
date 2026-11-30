@@ -17,6 +17,8 @@ export type Described = Schemas["Described"];
 export type StreamEvent = Schemas["Event"];
 export type Message = Schemas["Message"];
 export type Topic = Schemas["Topic"];
+export type Override = Schemas["Override"];
+export type Edit = Schemas["Edit"];
 
 /** An error the node answered with: its kind decides what to do, the message is for a person. */
 export class ApiError extends Error {
@@ -63,6 +65,12 @@ export const screen = (surface: string): Promise<Shown> => query("surface.screen
 export const nowPlaying = (output: string): Promise<Playing> => query("playback.now-playing", { output });
 export const press = (surface: string, key: number): Promise<void> => command("surface.press", { surface, key });
 export const stop = (output: string): Promise<void> => command("playback.stop", { output });
+
+/** What was changed through the node and overrides the household's own documents (ADR 0005). */
+export const overrides = (): Promise<Override[]> =>
+  query<Schemas["Overridden"]>("config.overrides").then((answer) => answer.overrides);
+/** Changes the managed layer: all edits together, applied as a whole or not at all. */
+export const change = (edits: Edit[]): Promise<void> => command("config.change", { edits });
 
 /** Where the image of a tile is. The hash names the pixels, so the address never changes. */
 export const tileUrl = (hash: string): string => `${BASE}/tiles/${hash}`;

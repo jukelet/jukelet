@@ -3,6 +3,7 @@
   import { onMount } from "svelte";
   import * as api from "./lib/api";
   import type { Playing, Shown } from "./lib/api";
+  import Overrides from "./lib/Overrides.svelte";
   import Player from "./lib/Player.svelte";
   import { follow, type Status } from "./lib/stream";
   import Surface from "./lib/Surface.svelte";
@@ -13,6 +14,10 @@
   let playing: Playing | undefined = $state();
   let status: Status = $state("connecting");
   let problem: string | undefined = $state();
+  // Counts what the surface was sent, which is also when a changed configuration shows.
+  let redrawn = $state(0);
+  // Whether the node keeps changes of its configuration; one that does not has no overrides to show.
+  let keeps = $state(false);
 
   const say = (error: unknown): void => {
     problem = error instanceof Error ? error.message : String(error);
@@ -27,6 +32,7 @@
       }
       surface = node.surfaces[0];
       output = node["default-output"];
+      keeps = node["keeps-changes"] ?? false;
       if (!surface) {
         problem = "This node has no control surface to show.";
       }
@@ -38,6 +44,7 @@
         onEvent(event) {
           if (event.event === "surface-changed" && event.surface === surface) {
             shown = event.screen;
+            redrawn += 1;
           } else if (event.event === "playback-changed" && event.playing.output === output) {
             playing = event.playing;
           }
@@ -82,6 +89,10 @@
     {/if}
     <Player now={playing?.now ?? null} onended={ended} />
   </section>
+
+  {#if keeps}
+    <Overrides version={redrawn} />
+  {/if}
 
   <p class="muted small" role="status">
     {#if problem}
