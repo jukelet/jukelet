@@ -35,7 +35,7 @@ device; such runs need the owner's permission (`CLAUDE.md`).
 |---|---|---|---|
 | A1 | Errors in what a configuration says carry the file and the line (S-25, F-CFG-2) | no | yes |
 | A2 | The layers `defaults`, `files`, `managed` and their merge rules (ADR 0005) | no | yes: read and merged at the start; section 5 |
-| A3 | A change is applied as a whole without a restart, or rejected as a whole | no | |
+| A3 | A change is applied as a whole without a restart, or rejected as a whole | no | yes: `Node::apply`; nothing calls it in the program until A4; section 5 |
 | A4 | Watching the configuration files | no | |
 | A5 | The CLI: `jukelet config check`, `config diff`, diagnostics | no | |
 | A6 | Overrides written to the managed layer through the API; S-25 as a whole | no | |
@@ -173,10 +173,27 @@ Built in A2 on 2026-11-30; `config-schema.md`, section 10, says what a document 
 - The merge is the core's (`jukelet_core::config::layers::merge`): documents as data in, the effective document
   and the origin of every value out. It knows no YAML and no files, so the Embedded variant can use it.
 - The host's `jukelet_host::config::Layers` holds the documents as text and makes a `Config` of them, or
-  diagnostics. It is built once, at the start, by `jukeletd run <file or folder> [--managed <file>]`. A3 has to
-  keep a `Layers` and the running `Config`, build a candidate from changed documents and swap or reject; nothing
-  of that exists, and `Node::start` is still the only way a configuration reaches a node.
-- `Layers` cannot yet replace or drop one document; A3 and A4 need that (a changed file, a deleted file).
+  diagnostics. It is built once, at the start, by `jukeletd run <file or folder> [--managed <file>]`.
+- `Layers` cannot replace or drop one document. A4 does not need that: it reads the layers from disk again
+  (`Layers::read`) when a file changes, which costs one read of a few small files.
+- A3 (2026-11-30): `Node::apply(&config, &plugins)` applies a changed `Config` to a running node, or returns the
+  reasons and leaves the node as it was; `Node::config` is what runs. A configuration that does not validate
+  never becomes a `Config`, so it never reaches the node. The steps and what they keep are in the documentation
+  of `apply`; in short: plugin instances that the configuration says the same of are kept with their devices and
+  what plays on them, new and changed ones are created before anything is touched, and then the core is given
+  the new setup as `Input::SetupChanged` and redraws only the surfaces whose tiles differ.
+- What A3 leaves to A4: the program does not call `apply` yet. `jukeletd`'s `Linked` remembers the simulated
+  outputs and the Stream Decks it made in lists that only grow, and its ticker is a copy of those lists from the
+  start. Before `apply` is used there, the ticker has to follow the lists, an instance that the node dropped has
+  to leave them, and "a Stream Deck can be a surface only once" has to count the decks that still exist. The
+  place to call `apply` is the ticker, which runs on the node's thread and owns the plugins.
+- A request through the API (A6) reaches the node through the server's `Ask`, and the server has no plugins: the
+  function that starts the node returns `(Node, Tick)`. A6 has to hand the server the plugins, or route its
+  changes through the ticker as A4 does.
+- Not built of flow 7: the change is not recorded (the audit trail of ADR 0005, with the origin "file"), and no
+  event tells the clients of the API that the configuration changed; they see the redrawn surfaces. A changed
+  instance is created while the old one exists, so a plugin that holds a device exclusively refuses a change of
+  its own settings; no plugin has such settings yet.
 - The effective document is not kept after `Layers::config`: `config show --effective` and `config diff` (A5)
   need it, with the layer of each value, which `Merged::origin` already answers.
 - The review of A2 left one question for the owner: whether a folder below the configuration folder that cannot be
