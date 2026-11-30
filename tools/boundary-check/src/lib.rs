@@ -51,6 +51,9 @@ pub fn layer(name: &str) -> Option<Layer> {
                 "jukelet-plugin-api",
             ],
         ),
+        // The command line reads a configuration as the host does and speaks the API to a running node. It
+        // starts no node and links no plugin.
+        "jukelet" => (false, &["jukelet-host", "jukelet-api"]),
         FIRMWARE => (true, PORTABLE),
         // The SDK is what a plugin author builds against: the contract and nothing behind it.
         "jukelet-sdk" => (false, &["jukelet-plugin-api"]),
