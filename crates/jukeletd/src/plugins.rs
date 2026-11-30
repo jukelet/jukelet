@@ -7,7 +7,7 @@ use jukelet_domain::id::Slug;
 use jukelet_host::config::Config;
 use jukelet_host::config::managed::Managed;
 use jukelet_host::config::watch::Watcher;
-use jukelet_host::node::{Configuration, Node, Plugins, Settings};
+use jukelet_host::node::{Configuration, LARGEST_KEY, Node, Plugins, Settings};
 use jukelet_host::server::Tick;
 use jukelet_plugin_api::host_events::HostEvents;
 use jukelet_plugin_api::output::{AcceptedForms, Device as OutputDevice, Output, PlayRequest};
@@ -197,7 +197,7 @@ impl Plugins for Linked {
                     Some(value) => Err(format!("'{name}' is between 1 and {most}; found {value}")),
                     None => Err(format!("the setting '{name}' is missing: a whole number")),
                 };
-                let size = number("size", 512)? as u16;
+                let size = number("size", u64::from(LARGEST_KEY))? as u16;
                 let keys = KeyGrid {
                     rows: number("rows", 16)? as u8,
                     columns: number("columns", 16)? as u8,

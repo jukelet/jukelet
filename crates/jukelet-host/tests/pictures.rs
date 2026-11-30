@@ -582,3 +582,50 @@ fn a_file_with_the_same_size_and_time_is_read_again_at_the_full_look() {
     assert!(node.wait_for_pictures(PATIENCE));
     assert_eq!(key(&plugins, 0, 0), drawn_with(&sun, Some(other)));
 }
+
+/// A picture is kept as large as an icon is on the largest tile a host draws, so that it is never enlarged, also on
+/// a virtual surface with the largest keys it takes (found by the review of B4: pictures were kept for 144-pixel
+/// tiles, and enlarged 2.5 times on keys of 512).
+#[test]
+fn a_picture_is_not_enlarged_on_the_largest_tile() {
+    use jukelet_render::{LARGEST_TILE, icon_side};
+    let folder = folder("largest");
+    std::fs::write(
+        folder.join("tiles/big.png"),
+        png_of(&plain(1000, 1000, [10, 120, 200])),
+    )
+    .unwrap();
+    let kept =
+        jukelet_host::pictures::read(&folder, &ImageRef::File("tiles/big.png".into())).unwrap();
+    assert_eq!(jukelet_host::pictures::kept_side(), icon_side(LARGEST_TILE));
+    assert_eq!(
+        (kept.width(), kept.height()),
+        (icon_side(LARGEST_TILE), icon_side(LARGEST_TILE))
+    );
+    // On the largest tile the picture's square is exactly the kept picture: drawn at its own size.
+    let tile = picture_tile("tiles/big.png", None, "");
+    let image = render(
+        &tile,
+        Some(&kept),
+        &Profile { size: LARGEST_TILE },
+        &Theme::default(),
+        &FontSet::bundled(),
+    )
+    .unwrap();
+    let background = Theme::default().background;
+    let coloured = (0..LARGEST_TILE)
+        .filter(|&x| image.pixel(x, LARGEST_TILE / 2) != Some(background))
+        .count();
+    assert_eq!(coloured, usize::from(kept.width()));
+    // A surface whose keys are larger than any tile drawn is not drawn, and the log says why.
+    let document = household_with(&[("Big", "{ file: tiles/big.png }")])
+        .replace("size: 72", &format!("size: {}", LARGEST_TILE + 1));
+    let (mut node, plugins) = started(&folder, &document);
+    assert_eq!(key(&plugins, 0, 0), None);
+    let log = node.take_log();
+    assert!(
+        log.iter()
+            .any(|line| line.contains("no tile is drawn larger than 512")),
+        "{log:#?}"
+    );
+}

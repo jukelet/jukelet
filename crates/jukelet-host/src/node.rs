@@ -40,6 +40,10 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
+/// The side of the largest key a surface may have, in pixels; a surface with larger keys is not drawn. The plugin
+/// contract does not bound it; this is the renderer's bound, from which the size of kept pictures follows too.
+pub const LARGEST_KEY: u16 = jukelet_render::LARGEST_TILE;
+
 /// The function that turns a tile into pixels.
 type Renderer = fn(
     &Tile,
@@ -935,6 +939,12 @@ impl Node {
         if keys.image_width != keys.image_height {
             return self.log.push(format!(
                 "the surface '{device}' has keys that are not square; tiles are square"
+            ));
+        }
+        if keys.image_width > LARGEST_KEY {
+            return self.log.push(format!(
+                "the surface '{device}' has keys of {} pixels; no tile is drawn larger than {LARGEST_KEY}",
+                keys.image_width
             ));
         }
         let drawn: Vec<(Image, String)> = (tiles.iter())
