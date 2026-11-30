@@ -15,11 +15,16 @@ workspace = true
 jukelet-domain = { workspace = true }
 ab_glyph_rasterizer = { workspace = true }
 harfrust = { workspace = true }
+png = { workspace = true, optional = true }
+zune-jpeg = { workspace = true, optional = true }
 
 [features]
 # Compiles the fonts of `fonts/` into the crate, for hosts that bundle the full set (ADR 0022). Off by default:
 # they add 2.4 MB, and the Embedded variant bundles subsets of its own.
 bundled-fonts = []
+# Decodes PNG and JPEG picture files (ADR 0022, F-TILE-1), for the hosts of the Full and Lite variants. The decoders
+# need the standard library; without the feature the crate stays `no_std` for the Embedded targets.
+decode = ["dep:png", "dep:zune-jpeg"]
 
 [dev-dependencies]
 png = { workspace = true }

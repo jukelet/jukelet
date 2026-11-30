@@ -17,7 +17,7 @@ jukelet-api = { workspace = true }
 jukelet-core = { workspace = true }
 jukelet-domain = { workspace = true }
 jukelet-plugin-api = { workspace = true }
-jukelet-render = { workspace = true, features = ["bundled-fonts"] }
+jukelet-render = { workspace = true, features = ["bundled-fonts", "decode"] }
 png = { workspace = true }
 rusqlite = { workspace = true }
 serde_json = { workspace = true }
@@ -27,7 +27,6 @@ tokio-util = { workspace = true }
 serde = { workspace = true }
 serde-saphyr = { workspace = true }
 serde_path_to_error = { workspace = true }
-zune-jpeg = { workspace = true }
 
 [dev-dependencies]
 # The error the renderer returns for a text it cannot shape, for the test of what the node does with it.
