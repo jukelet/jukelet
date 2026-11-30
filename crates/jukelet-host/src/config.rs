@@ -158,8 +158,8 @@ impl Layers {
     /// Reads the layers from disk. The layer `files` is one file, or every file in a folder and in the folders
     /// inside it whose name ends in `.yaml` or `.yml`; names that start with a dot are passed over. The layer
     /// `managed` is one file, which need not exist: nothing was changed through the program yet. A managed
-    /// file that lies where the layer `files` finds it is refused. A folder below that cannot be read is an
-    /// error: it may hold a document, and a configuration must not mean less than it says.
+    /// file that lies where the layer `files` finds it is refused. A folder below that cannot be read is
+    /// passed over; [`Layers::passed_over`] names such folders.
     ///
     /// Nothing is checked here beyond that the files can be read; [`Layers::config`] does the rest.
     pub fn read(files: &Path, managed: Option<&Path>) -> Result<Self, Vec<Diagnostic>> {
@@ -181,7 +181,7 @@ impl Layers {
         };
         let mut paths = Vec::new();
         if files.is_dir() {
-            documents_below(files, &mut paths).map_err(|(path, error)| {
+            documents_below(files, &mut paths, &mut Vec::new()).map_err(|(path, error)| {
                 let message = format!("the folder cannot be read: {error}");
                 problem(Layer::Files, &path, message)
             })?;
@@ -207,6 +207,21 @@ impl Layers {
             return Err(problem(Layer::Managed, managed, message));
         }
         Ok(paths)
+    }
+
+    /// The folders below a configuration folder that [`Layers::find`] passes over because they cannot be
+    /// read, each as a line for a person. Documents in them, if there are any, are not part of the
+    /// configuration, which is worth saying once when a node starts or a configuration is checked.
+    pub fn passed_over(files: &Path) -> Vec<String> {
+        let mut unreadable = Vec::new();
+        if files.is_dir() {
+            let _ = documents_below(files, &mut Vec::new(), &mut unreadable);
+        }
+        let line = |(folder, error): &(PathBuf, std::io::Error)| {
+            let folder = folder.display();
+            format!("{folder}: the folder cannot be read and is passed over: {error}")
+        };
+        unreadable.iter().map(line).collect()
     }
 
     /// Reads the documents at these paths as the layer `files`, and the managed file if it is there.
@@ -457,10 +472,15 @@ fn among_documents(files: &Path, managed: &Path) -> bool {
 
 /// Collects the documents in a folder and in the folders inside it: every file whose name ends in `.yaml` or
 /// `.yml`. A name that starts with a dot is passed over, file or folder, and so is a link to a folder, which
-/// could lead back to where the walk came from. On failure, the folder that could not be read.
+/// could lead back to where the walk came from.
+///
+/// A folder below that cannot be read is passed over as well and noted in `unreadable`: a volume has such
+/// folders of its own (`lost+found`), and a household's jukebox should start beside them (the owner's choice,
+/// 2026-11-30). The folder the walk starts in must be readable; if it is not, that is the error.
 fn documents_below(
     folder: &Path,
     found: &mut Vec<PathBuf>,
+    unreadable: &mut Vec<(PathBuf, std::io::Error)>,
 ) -> Result<(), (PathBuf, std::io::Error)> {
     let failed = |error| (folder.to_path_buf(), error);
     for entry in std::fs::read_dir(folder).map_err(failed)? {
@@ -474,7 +494,9 @@ fn documents_below(
         let document =
             (path.extension()).is_some_and(|extension| extension == "yaml" || extension == "yml");
         if entry.file_type().map_err(failed)?.is_dir() {
-            documents_below(&path, found)?;
+            if let Err(below) = documents_below(&path, found, unreadable) {
+                unreadable.push(below);
+            }
         } else if document && path.is_file() {
             found.push(path);
         }
