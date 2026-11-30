@@ -9,6 +9,12 @@
 //! to stop, so that nothing begins to sound later unseen, and the item's tiles say that it did not play
 //! (requirements, section 2: "a starting indicator until sound is actually audible, with a timeout";
 //! `docs/architecture/flows.md`, flow 1). A second press on the item while it starts is dropped.
+//!
+//! Once the output has made a request audible, it is never starting again: a later report that it transitions (a
+//! stream that buffers, a speaker between the tracks of its queue) keeps the tiles as they were, playing or paused,
+//! starts no timer, and never leads the core to stop the output on its own. ADR 0014, which is proposed, has no way
+//! back from playing to starting; what to do with a buffering that never ends is for stage C, with what the
+//! outputs report.
 
 use crate::{Effect, Event, Output, PlayId, Refusal, SurfaceId, Transport};
 use alloc::collections::BTreeMap;
@@ -21,8 +27,7 @@ use jukelet_domain::item::Item;
 use jukelet_domain::playback::{Accepts, Transformer, resolve};
 use jukelet_domain::tile::Live;
 
-/// How long an output may take to make a request audible before the core gives up on it: from the press, or from
-/// the output's report that it is transitioning again after it played. Sonos made a radio stream audible after
+/// How long an output may take to make a request audible before the core gives up on it, from the press. Sonos made a radio stream audible after
 /// 2.4 s and a Spotify track after 3.6 s (ADR 0002, check 1); the timeout leaves several times that. One value
 /// for every output until outputs say how long they take (`performance-budgets.md`: "a timeout per output").
 pub const STARTING_TIMEOUT: Duration = Duration::from_secs(15);
@@ -73,15 +78,17 @@ struct Current {
     asked: Asked,
     /// The last transport the output reported for the request; nothing before its first report.
     transport: Option<Transport>,
-    /// Milliseconds the request has been starting: since it was made, or since the output reported that it was
-    /// transitioning again after it had played or paused.
+    /// The last of playing and paused that the output reported for the request: nothing while it has never been
+    /// audible.
+    audible: Option<Transport>,
+    /// Milliseconds the request has been starting, since it was made.
     waited: u64,
 }
 
 impl Current {
-    /// Whether the output has not made the request audible: before its first report, and while it transitions.
+    /// Whether the output has never made the request audible: before its first report, and while it transitions.
     fn starting(&self) -> bool {
-        matches!(self.transport, None | Some(Transport::Transitioning))
+        self.audible.is_none() && matches!(self.transport, None | Some(Transport::Transitioning))
     }
 }
 
@@ -185,6 +192,7 @@ impl Playback {
                 origin,
             },
             transport: None,
+            audible: None,
             waited: 0,
         });
         vec![
@@ -232,11 +240,9 @@ impl Playback {
             return Vec::new();
         }
         let item = current.asked.item;
-        let before = current.transport.replace(state);
-        // A start counts from the request, and again from a report that the output transitions after it played.
-        let audible = matches!(before, Some(Transport::Playing | Transport::Paused));
-        if !current.starting() || audible {
-            current.waited = 0;
+        current.transport = Some(state);
+        if matches!(state, Transport::Playing | Transport::Paused) {
+            current.audible = Some(state);
         }
         if state == Transport::Stopped {
             attached.playing = None;
@@ -265,11 +271,14 @@ impl Playback {
     pub(crate) fn now(&self) -> Option<Now<'_>> {
         let attached = self.outputs.get(&self.default_output)?;
         if let Some(current) = &attached.playing {
-            let live = match current.transport {
-                None | Some(Transport::Transitioning) => Live::Starting,
-                Some(Transport::Playing) => Live::Playing,
-                Some(Transport::Paused) => Live::Paused,
-                Some(Transport::Stopped) => Live::Idle,
+            let live = match (current.transport, current.audible) {
+                // Transitioning after it was audible: as it was (found by the review of B5).
+                (None | Some(Transport::Transitioning), Some(Transport::Paused)) => Live::Paused,
+                (None | Some(Transport::Transitioning), Some(_)) => Live::Playing,
+                (None | Some(Transport::Transitioning), None) => Live::Starting,
+                (Some(Transport::Playing), _) => Live::Playing,
+                (Some(Transport::Paused), _) => Live::Paused,
+                (Some(Transport::Stopped), _) => Live::Idle,
             };
             return Some(Now {
                 asked: &current.asked,

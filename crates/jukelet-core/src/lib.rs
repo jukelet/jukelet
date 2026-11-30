@@ -193,8 +193,7 @@ pub enum Event {
         item: ItemId,
         state: Transport,
     },
-    /// The output did not make the item audible within [`STARTING_TIMEOUT`] of the request, or of reporting that it
-    /// was transitioning again after it had played. The request is over: the output is told to stop, a report
+    /// The output did not make the item audible within [`STARTING_TIMEOUT`] of the request. The request is over: the output is told to stop, a report
     /// about the request is not recorded any more, and the item's tiles say that it did not play until the next
     /// request or press.
     StartTimedOut {

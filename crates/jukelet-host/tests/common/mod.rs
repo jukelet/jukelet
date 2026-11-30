@@ -108,10 +108,10 @@ impl Surface for Shared<VirtualSurface> {
     }
 }
 
-/// An output whose device can refuse to play and can go away, as a speaker that is unplugged does.
+/// An output whose device can refuse to play and can go away, as a speaker that is unplugged does, and that says
+/// of its requests only what the test makes it say ([`FickleState::report`]).
 pub struct Fickle {
     state: Rc<RefCell<FickleState>>,
-    host: Box<dyn HostEvents>,
 }
 
 #[derive(Default)]
@@ -120,6 +120,18 @@ pub struct FickleState {
     pub unplugged: bool,
     /// Set by the test to make the plugin tell the host that its devices changed.
     pub announce: bool,
+    /// The requests it took, by number, and how often it was told to stop.
+    pub played: Vec<u64>,
+    pub stops: usize,
+    host: Option<Box<dyn HostEvents>>,
+}
+
+impl FickleState {
+    /// Makes the device report the transport of a request, as a speaker's events would.
+    pub fn report(&mut self, play: u64, state: jukelet_plugin_api::output::Transport) {
+        let host = self.host.as_mut().expect("the plugin was created");
+        host.transport_changed("tab".into(), play, state);
+    }
 }
 
 impl Output for Fickle {
@@ -139,17 +151,20 @@ impl Output for Fickle {
             vec![device]
         })
     }
-    fn play(&mut self, _: String, _: PlayRequest) -> Result<(), Error> {
-        if std::mem::take(&mut self.state.borrow_mut().announce) {
-            self.host.devices_changed();
+    fn play(&mut self, _: String, request: PlayRequest) -> Result<(), Error> {
+        let mut state = self.state.borrow_mut();
+        if std::mem::take(&mut state.announce) {
+            state.host.as_mut().unwrap().devices_changed();
         }
-        if self.state.borrow().refuses {
+        if state.refuses {
             Err(Error::Unreachable("no route to the speaker".into()))
         } else {
+            state.played.push(request.play);
             Ok(())
         }
     }
     fn stop(&mut self, _: String) -> Result<(), Error> {
+        self.state.borrow_mut().stops += 1;
         Ok(())
     }
 }
@@ -234,9 +249,12 @@ impl Plugins for Simulators {
         host: Box<dyn HostEvents>,
     ) -> Result<Box<dyn Output>, String> {
         if plugin.as_str() == "fickle-output" {
-            let state = Rc::<RefCell<FickleState>>::default();
+            let state = Rc::new(RefCell::new(FickleState {
+                host: Some(host),
+                ..FickleState::default()
+            }));
             *self.fickle.borrow_mut() = Some(state.clone());
-            return Ok(Box::new(Fickle { state, host }));
+            return Ok(Box::new(Fickle { state }));
         }
         if plugin.as_str() != "simulated-output" {
             return Err("this program has no such output plugin".into());
