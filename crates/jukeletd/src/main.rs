@@ -22,7 +22,7 @@ Usage: jukeletd demo [--port <port>] [--dir <folder>]
                  a file, or a folder with every *.yaml and *.yml file in and below it.
   --managed <file>
                  The file with what was changed through the program; it overrides the configuration
-                 value by value and need not exist.
+                 value by value and need not exist. Keep it outside the configuration folder.
   --port <port>  The port of the API on this machine (default 7878; 0 picks a free one).
   --dir <folder> Where the demo keeps its sound files (default: a folder in the system's temporary directory).
 ";

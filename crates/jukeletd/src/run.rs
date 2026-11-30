@@ -12,11 +12,7 @@ use std::path::Path;
 /// Reads the configuration, starts the node and serves it until the program is stopped.
 pub fn run(files: &Path, managed: Option<&Path>, port: u16) -> Result<(), Vec<String>> {
     let server = start(files, managed, port)?;
-    let banner = format!(
-        "Jukelet is running at http://{}\n\n  Its configuration is {}\n  Stop it with Ctrl-C.\n",
-        server.address(),
-        files.display()
-    );
+    let banner = banner(&server.address().to_string(), files, managed);
     // Whoever started the program may have stopped reading; the node is what matters.
     let _ = std::io::stdout().write_all(banner.as_bytes());
     let _ = std::io::stdout().flush();
@@ -24,6 +20,25 @@ pub fn run(files: &Path, managed: Option<&Path>, port: u16) -> Result<(), Vec<St
     crate::until_asked_to_end();
     server.stop();
     Ok(())
+}
+
+/// What the program says when it runs. It names the managed file and says when it is not there: a mistyped
+/// path must not pass for a household that changed nothing yet.
+fn banner(address: &str, files: &Path, managed: Option<&Path>) -> String {
+    let changes = match managed {
+        Some(path) if path.exists() => {
+            format!("  Changes made through it are in {}\n", path.display())
+        }
+        Some(path) => format!(
+            "  Changes made through it are in {}, which is not there yet\n",
+            path.display()
+        ),
+        None => String::new(),
+    };
+    format!(
+        "Jukelet is running at http://{address}\n\n  Its configuration is {}\n{changes}  Stop it with Ctrl-C.\n",
+        files.display()
+    )
 }
 
 /// Reads the configuration and starts a server with the node on this machine. The configuration is the
@@ -43,4 +58,26 @@ pub fn start(files: &Path, managed: Option<&Path>, port: u16) -> Result<Server, 
         }
         Ok((node, plugins.ticker()))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::banner;
+    use std::path::Path;
+
+    #[test]
+    fn the_banner_says_whether_the_managed_file_is_there() {
+        let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let said = banner("127.0.0.1:7878", Path::new("home.d"), None);
+        assert!(said.starts_with("Jukelet is running at http://127.0.0.1:7878\n"));
+        assert!(said.contains("Its configuration is home.d\n") && !said.contains("Changes"));
+
+        let said = banner("a", Path::new("home.d"), Some(&here.join("Cargo.toml")));
+        assert!(said.contains("Cargo.toml\n"), "{said}");
+        let said = banner("a", Path::new("home.d"), Some(&here.join("mangaed.yaml")));
+        assert!(
+            said.contains("mangaed.yaml, which is not there yet\n"),
+            "{said}"
+        );
+    }
 }
