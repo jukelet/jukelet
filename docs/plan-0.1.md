@@ -411,11 +411,13 @@ Built in B2 on 2026-11-30. `config-schema.md`, section 10, says what a document 
 `jukelet_domain::layout` and `jukelet_domain::screen` says the same as this part in more detail.
 
 - A screen has a `Layout` (`jukelet_domain::screen`): `Automatic`, or `Fixed` with `Variant`s, each a `Grid` and the
-  positions it gives placements by their keys. `Screen::with_layout` resolves every variant against the placements
-  once, into a `layout::Pinned` (the key of the first page each positioned placement has, and the others in their
-  order), so that resolving a page costs one pass over the keys. `Screen::page(grid, page)` uses the variant for
-  exactly that grid (rows and columns; `3x2` and `2x3` differ) and the automatic layout otherwise. Navigation did not
-  change: it already resolved every page through `Screen::page`.
+  positions it gives placements by their keys. `Screen::with_layout` resolves every variant against the placements once,
+  into a `layout::Pinned` (the key of the first page each positioned placement has, and the others in their order), so
+  that resolving a page costs one pass over the keys. It keeps only the keys a variant positions, so a variant costs
+  memory for what it positions and not for its grid, which may be up to `255x255` (changed after the review of B2, which
+  found a table the size of the grid for every variant of every screen at every apply). `Screen::page(grid, page)` uses
+  the variant for exactly that grid (rows and columns; `3x2` and `2x3` differ) and the automatic layout otherwise.
+  Navigation did not change: it already resolved every page through `Screen::page`.
 - The automatic layout and a variant are one function (`layout::lay_out`): keys that the first page gives away
   before anything flows, then the flowing entries, with paging keys on the last two keys that are free. B3 can
   reserve the slots of a template in the same place, as keys taken on every page rather than on the first. A
