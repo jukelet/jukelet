@@ -82,6 +82,22 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
     }
 }
 
+/// Waits until the program is asked to end: Ctrl-C, or the signal a service manager sends. A node that is
+/// stopped after this hands its devices back; one that is killed cannot.
+fn until_asked_to_end() {
+    let (asked, waiting) = std::sync::mpsc::channel();
+    let listening = ctrlc::set_handler(move || {
+        let _ = asked.send(());
+    });
+    if listening.is_err() {
+        // Nothing tells this program to end; it runs until it is killed.
+        loop {
+            std::thread::park();
+        }
+    }
+    let _ = waiting.recv();
+}
+
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     match parse(&arguments) {

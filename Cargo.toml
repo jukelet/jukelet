@@ -33,6 +33,8 @@ axum = { version = "0.8.9", default-features = false, features = ["http1", "json
 # On Linux the backend written in Rust, which needs no system library to build; elsewhere the C library that
 # the crate carries.
 hidapi = { version = "2.6.7", default-features = false, features = ["linux-native-basic-udev"] }
+# Ctrl-C and the request to end, so that the program can hand its devices back before it goes.
+ctrlc = { version = "3.5.3", features = ["termination"] }
 harfrust = { version = "0.16.2", default-features = false, features = ["libm"] }
 jpeg-encoder = { version = "0.7.1", default-features = false }
 png = "0.18.1"

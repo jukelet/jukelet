@@ -5,7 +5,7 @@ mod common;
 use common::*;
 use jukelet_domain::id::Slug;
 use jukelet_host::node::{Node, Plugins, Settings};
-use jukelet_host::server::Server;
+use jukelet_host::server::{Server, Tick};
 use jukelet_plugin_api::host_events::HostEvents;
 use jukelet_plugin_api::output::Output;
 use jukelet_plugin_api::source::Source;
@@ -93,7 +93,7 @@ fn serve(file: PathBuf) -> (Server, Arc<Mutex<Option<String>>>) {
                 *seen.lock().unwrap() = Some(stream.url.clone());
             }
         };
-        Ok((node, Box::new(tick) as Box<dyn FnMut()>))
+        Ok((node, Box::new(move |_: &mut Node| tick()) as Tick))
     })
     .expect("the server starts");
     (server, handed)

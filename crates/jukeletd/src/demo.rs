@@ -126,10 +126,10 @@ pub fn run(port: u16, folder: Option<PathBuf>) -> Result<(), Vec<String>> {
     // matters; it keeps running whether or not the banner could be written.
     let _ = std::io::stdout().write_all(banner.as_bytes());
     let _ = std::io::stdout().flush();
-    // The server and the node run on their own threads; this one has nothing left to do.
-    loop {
-        std::thread::park();
-    }
+    // The server and the node run on their own threads; this one waits for the end.
+    crate::until_asked_to_end();
+    server.stop();
+    Ok(())
 }
 
 /// Writes the tunes, reads the configuration and starts a server with the node on this machine.
@@ -161,6 +161,6 @@ pub fn start(port: u16, folder: &Path, pages: Pages) -> Result<Server, Vec<Strin
         for line in node.take_log() {
             eprintln!("jukeletd: {line}");
         }
-        Ok((node, Box::new(plugins.ticker()) as Box<dyn FnMut()>))
+        Ok((node, plugins.ticker()))
     })
 }

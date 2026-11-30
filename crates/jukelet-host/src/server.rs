@@ -56,8 +56,8 @@ const TICK: Duration = Duration::from_millis(20);
 const PATIENCE: Duration = Duration::from_secs(5);
 
 /// Something to do each time the node wakes up, before it handles what its plugins reported: demo mode lets
-/// its simulated devices take a step here.
-pub type Tick = Box<dyn FnMut()>;
+/// its simulated devices take a step here, and a program reads its devices and takes what the node logged.
+pub type Tick = Box<dyn FnMut(&mut Node)>;
 
 /// Where the pages of the WebUI come from.
 #[derive(Debug, Clone)]
@@ -253,7 +253,7 @@ fn run(
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => return,
         }
-        tick();
+        tick(&mut node);
         node.pump();
         for event in node.take_changes() {
             position += 1;
