@@ -267,6 +267,10 @@
             },
             "type": "array"
           },
+          "name": {
+            "description": "The screen's name, as people read it.",
+            "type": "string"
+          },
           "page": {
             "description": "The page shown, counting from 0, and how many pages the screen has on this surface.",
             "format": "uint32",
@@ -283,9 +287,15 @@
             "maximum": 255,
             "minimum": 0,
             "type": "integer"
+          },
+          "screen": {
+            "description": "The key of the screen the surface shows.",
+            "type": "string"
           }
         },
         "required": [
+          "screen",
+          "name",
           "rows",
           "columns",
           "page",

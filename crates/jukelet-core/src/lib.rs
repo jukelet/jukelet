@@ -20,7 +20,10 @@ mod navigation;
 mod playback;
 pub mod storage;
 
+pub use navigation::HISTORY;
+
 use alloc::boxed::Box;
+use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::item::Item;
@@ -36,8 +39,12 @@ use playback::Playback;
 /// and is given another when the configuration changes ([`Input::SetupChanged`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Setup {
-    /// The screen every surface shows.
-    pub home: Screen,
+    /// The library screens, by key. Every screen that a placement opens is among them, and so is `home`; the
+    /// configuration's validation sees to it. A reference to a screen that is not there leads nowhere.
+    pub screens: BTreeMap<ConfigKey, Screen>,
+    /// The screen every surface starts on, and goes to with "home". Profiles, which name a home each, come with
+    /// ADR 0013.
+    pub home: ConfigKey,
     /// The items that placements may refer to.
     pub items: Vec<Item>,
     /// The output that presses play on. Stations, which choose an output each, come with profiles (ADR 0013).
@@ -56,7 +63,7 @@ pub struct SurfaceId(pub u32);
 /// What the core is told: a command to carry out or an event that happened outside it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Input {
-    /// A surface with this key grid is ready to show tiles.
+    /// A surface with this key grid is ready to show tiles. It starts on the first page of the home screen.
     SurfaceAttached { surface: SurfaceId, grid: Grid },
     /// The surface is gone, for example unplugged.
     SurfaceDetached { surface: SurfaceId },
@@ -83,10 +90,12 @@ pub enum Input {
     },
     /// The configuration changed, and this is what the node is set up with from now on (ADR 0005). It takes
     /// the place of the old setup as a whole, in this one step. Surfaces and outputs stay attached, and what
-    /// plays goes on playing, also an item that no screen shows any more. A surface stays on its page if the
-    /// screen still has it and is otherwise turned to the last page there is; it loses the mark of a refused
-    /// press, and is sent tiles only if they, their page or the number of pages changed. If the brightness
-    /// changed, every surface is awake again and is told the new one.
+    /// plays goes on playing, also an item that no screen shows any more. A screen that is gone leaves the
+    /// history of every surface. A surface whose screen is gone goes to the newest
+    /// screen of its history that is left, or else to the first page of the home screen. A surface stays on its
+    /// page if the screen still has it and is otherwise turned to the last page there is; it loses the mark of a
+    /// refused press, and is sent tiles only if they, their screen, their page or the number of pages changed.
+    /// If the brightness changed, every surface is awake again and is told the new one.
     SetupChanged { setup: Box<Setup> },
     /// This much time went by since the last such input, or since the core was created. The core has no
     /// clock of its own; whatever it does after a while, it does when it is told that the while is over.
@@ -140,6 +149,13 @@ pub enum Event {
         surface: SurfaceId,
         page: usize,
     },
+    /// The surface now shows another screen, or the home screen from its first page, at this page: a
+    /// placement opened it, "back" or "home" was pressed, or the screen the surface showed is gone.
+    ScreenShown {
+        surface: SurfaceId,
+        screen: ConfigKey,
+        page: usize,
+    },
     OutputAttached {
         output: ConfigKey,
     },
@@ -184,6 +200,8 @@ pub enum Effect {
     /// when a surface attaches and whenever what it shows changes.
     ShowTiles {
         surface: SurfaceId,
+        /// The screen the tiles are of.
+        screen: ConfigKey,
         /// The page of the screen the tiles are, counting from 0, and how many pages it has on this surface.
         page: usize,
         pages: usize,
@@ -214,7 +232,7 @@ pub struct Core {
 impl Core {
     pub fn new(setup: Setup) -> Self {
         Self {
-            navigation: Navigation::new(setup.home),
+            navigation: Navigation::new(setup.screens, setup.home),
             playback: Playback::new(setup.items, setup.default_output, setup.transformers),
             lights: Lights::new(setup.light),
         }
@@ -268,7 +286,7 @@ impl Core {
             Input::TimePassed { millis } => self.lights.pass(millis),
             Input::SetupChanged { setup } => {
                 let setup = *setup;
-                let mut outputs = self.navigation.set_home(setup.home);
+                let mut outputs = self.navigation.set(setup.screens, setup.home);
                 self.playback
                     .set(setup.items, setup.default_output, setup.transformers);
                 outputs.extend(self.lights.set(setup.light));

@@ -7,8 +7,9 @@ use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::item::Item;
 use jukelet_domain::layout::Grid;
 use jukelet_domain::playback::{Accepts, Form, Scheme};
-use jukelet_domain::screen::{Placement, Screen};
+use jukelet_domain::screen::{Placement, Screen, Target};
 use jukelet_domain::tile::Live;
+use std::collections::BTreeMap;
 
 const DECK: SurfaceId = SurfaceId(1);
 const REMOTE: SurfaceId = SurfaceId(2);
@@ -45,10 +46,14 @@ fn setup(
             .find(|(story, _)| *story == number)
             .map_or_else(|| format!("Story {number}"), |(_, name)| (*name).into()),
         icon: None,
-        item: Some(story(number).id),
+        target: Some(Target::Item(story(number).id)),
     });
     Setup {
-        home: Screen::new(key("stories"), "Stories", placements).unwrap(),
+        screens: BTreeMap::from([(
+            key("stories"),
+            Screen::new(key("stories"), "Stories", placements).unwrap(),
+        )]),
+        home: key("stories"),
         items: stories.iter().map(|&number| story(number)).collect(),
         default_output: key(output),
         transformers: Vec::new(),

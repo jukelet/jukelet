@@ -4,6 +4,7 @@ use jukelet_core::{Core, Effect, Event, Input, Output, Setup, SurfaceId};
 use jukelet_domain::layout::Grid;
 use jukelet_domain::screen::{Placement, Screen};
 use jukelet_domain::tile::{Icon, Tile};
+use std::collections::BTreeMap;
 
 const DECK: SurfaceId = SurfaceId(1);
 const REMOTE: SurfaceId = SurfaceId(2);
@@ -15,14 +16,15 @@ fn home(count: usize) -> Screen {
         order: number as i32,
         label: format!("Story {number}"),
         icon: Some(Icon::Emoji("📖".into())),
-        item: None,
+        target: None,
     });
     Screen::new("stories".parse().unwrap(), "Stories", placements).unwrap()
 }
 
 fn core(stories: usize) -> Core {
     Core::new(Setup {
-        home: home(stories),
+        screens: BTreeMap::from([("stories".parse().unwrap(), home(stories))]),
+        home: "stories".parse().unwrap(),
         items: Vec::new(),
         default_output: "living-room".parse().unwrap(),
         transformers: Vec::new(),

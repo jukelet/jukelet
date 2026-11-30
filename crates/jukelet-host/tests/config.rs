@@ -103,17 +103,17 @@ fn a_document_becomes_a_configuration() {
     assert_eq!(bookworm.icon, Some(Icon::Emoji("📖".into())));
     let expected = ItemId::derive(&"local-files".parse().unwrap(), "stories/bookworm.mp3");
     assert_eq!(
-        bookworm.item,
+        bookworm.item(),
         Some(expected),
         "the identifier comes from the source's kind and the path"
     );
     assert_eq!(
-        stories.placements()[2].item,
+        stories.placements()[2].item(),
         Some(expected),
         "two placements may show one item"
     );
     assert_eq!(
-        stories.placements()[3].item,
+        stories.placements()[3].item(),
         None,
         "a placement without an item"
     );
@@ -140,7 +140,7 @@ fn an_item_may_be_named_by_its_identifier_or_by_a_service_uri() {
     );
     let config = parse(&by_id, "home.yaml").unwrap();
     let item = config.screens[&key("stories")].placements()[0]
-        .item
+        .item()
         .unwrap();
     assert_eq!(item.to_string(), "itm_01hq3v8k2m9x7c4t6b5n0d1f2g");
     assert_eq!(
@@ -486,4 +486,67 @@ fn a_station_says_how_bright_its_surfaces_are_and_when_they_dim() {
     }
     // A key the reader does not know is refused, as everywhere.
     assert!(refused("    dim: { after: 2m, to: 5 }\n")[0].contains("unknown field `after`"));
+}
+
+#[test]
+fn a_placement_may_open_a_screen_or_go_back_or_home() {
+    use jukelet_domain::screen::{Action, Target};
+
+    let document = HOUSEHOLD.replacen(
+        "  music:\n    name: Music\n",
+        "  music:\n    name: Music\n    placements:\n      \
+         back: { action: nav.back }\n      home: { action: nav.home }\n      stories: { screen: stories }\n",
+        1,
+    );
+    let config = parse(&document, "home.yaml").unwrap();
+    let targets: Vec<Option<Target>> = config.screens[&key("music")]
+        .placements()
+        .iter()
+        .map(|placement| placement.target.clone())
+        .collect();
+    assert_eq!(
+        targets,
+        [
+            Some(Target::Action(Action::Back)),
+            Some(Target::Action(Action::Home)),
+            Some(Target::Screen(key("stories"))),
+        ]
+    );
+}
+
+#[test]
+fn a_placement_opens_a_screen_that_is_there_and_stands_for_one_thing() {
+    let document = HOUSEHOLD
+        .replacen(
+            "        label: \"Która godzina?\"\n",
+            "        label: \"Która godzina?\"\n        screen: nowhere\n",
+            1,
+        )
+        .replacen(
+            "      again:\n        order: 30\n",
+            "      again:\n        order: 30\n        action: nav.home\n",
+            1,
+        );
+    assert_eq!(
+        problems(&document),
+        [
+            "home.yaml:35:7: screens.stories.placements.again: a placement has an item, a screen or an action, \
+             not several",
+            "home.yaml:42:17: screens.stories.placements.clock.screen: there is no screen 'nowhere'",
+        ]
+    );
+
+    let sideways = HOUSEHOLD.replacen(
+        "        label: \"Która godzina?\"\n",
+        "        label: \"Która godzina?\"\n        action: nav.sideways\n",
+        1,
+    );
+    let found = problems(&sideways);
+    assert!(
+        found[0].starts_with(
+            "home.yaml:41:17: screens.stories.placements.clock.action: unknown variant `nav.sideways`, \
+             expected `nav.back` or `nav.home`"
+        ),
+        "{found:?}"
+    );
 }

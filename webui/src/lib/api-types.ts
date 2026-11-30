@@ -318,6 +318,8 @@ export interface components {
             columns: number;
             /** @description One entry per key, along the rows from the top left. */
             keys: components["schemas"]["Key"][];
+            /** @description The screen's name, as people read it. */
+            name: string;
             /**
              * Format: uint32
              * @description The page shown, counting from 0, and how many pages the screen has on this surface.
@@ -327,6 +329,8 @@ export interface components {
             pages: number;
             /** Format: uint8 */
             rows: number;
+            /** @description The key of the screen the surface shows. */
+            screen: string;
         };
         /** @description The state of what is playing. */
         State: ("playing" | "paused") | "starting";

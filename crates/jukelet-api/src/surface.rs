@@ -55,6 +55,11 @@ impl Operation for Screen {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct Shown {
+    /// The key of the screen the surface shows.
+    #[schemars(with = "String")]
+    pub screen: ConfigKey,
+    /// The screen's name, as people read it.
+    pub name: String,
     pub rows: u8,
     pub columns: u8,
     /// The page shown, counting from 0, and how many pages the screen has on this surface.

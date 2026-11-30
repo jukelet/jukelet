@@ -4,6 +4,8 @@ import type { Shown } from "./api";
 import Surface from "./Surface.svelte";
 
 const shown: Shown = {
+  screen: "tunes",
+  name: "Tunes",
   rows: 2,
   columns: 2,
   page: 0,

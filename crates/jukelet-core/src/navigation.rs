@@ -1,7 +1,12 @@
-//! Navigation and screens: which page of which screen each surface shows (ADR 0011), and the tiles for it.
+//! Navigation and screens: which page of which screen each surface shows (ADR 0011), how it got there, and the
+//! tiles for it.
 //!
-//! For now every surface shows the home screen and has its own page. Stations, which share navigation between
-//! their surfaces, and the navigation stack arrive with profiles and with screens that lead to other screens.
+//! Every surface has its own navigation: the screen and page it shows, and the history of the screens it came
+//! from, which [`Action::Back`] walks and [`Action::Home`] forgets. Opening a screen adds to the history; turning
+//! a page does not. Stations, which share navigation between their surfaces (F-CS-3), come with profiles.
+//!
+//! A configuration change that removes a screen takes it out of every history, and a surface that shows it goes
+//! back to the newest screen of its history that is left, or home.
 
 use crate::playback::Playback;
 use crate::{Effect, Event, Output, SurfaceId};
@@ -9,28 +14,77 @@ use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
-use jukelet_domain::id::ItemId;
-use jukelet_domain::layout::{Cell, Direction, Grid, Turn};
-use jukelet_domain::screen::Screen;
+use jukelet_domain::id::{ConfigKey, ItemId};
+use jukelet_domain::layout::{Cell, Direction, Grid, Page, Turn};
+use jukelet_domain::screen::{Action, Screen, Target};
 use jukelet_domain::tile::{Icon, Live, Tile};
+
+/// How many screens a history holds. Opening one more forgets the oldest, so a loop of screens that lead to
+/// each other cannot grow it without end; going back that far is not something a household does.
+pub const HISTORY: usize = 32;
 
 #[derive(Debug, Clone)]
 pub(crate) struct Navigation {
-    home: Screen,
+    screens: BTreeMap<ConfigKey, Screen>,
+    home: ConfigKey,
     surfaces: BTreeMap<SurfaceId, Shown>,
+}
+
+/// A screen at a page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Visit {
+    screen: ConfigKey,
+    page: usize,
+}
+
+/// Where a surface is and how it got there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Trail {
+    at: Visit,
+    /// The screens the surface came from, the newest last; at most [`HISTORY`].
+    history: Vec<Visit>,
+}
+
+impl Trail {
+    fn home(home: &ConfigKey) -> Self {
+        Self {
+            at: Visit {
+                screen: home.clone(),
+                page: 0,
+            },
+            history: Vec::new(),
+        }
+    }
+
+    /// Takes the screens that are no longer there out of the history. If the screen shown is gone, the surface
+    /// goes to the newest screen of the history that is left, as a press on "back" would, or else home. Says
+    /// whether the screen shown changed.
+    fn settle(&mut self, screens: &BTreeMap<ConfigKey, Screen>, home: &ConfigKey) -> bool {
+        self.history
+            .retain(|visit| screens.contains_key(&visit.screen));
+        if screens.contains_key(&self.at.screen) {
+            return false;
+        }
+        self.at = self.history.pop().unwrap_or(Visit {
+            screen: home.clone(),
+            page: 0,
+        });
+        true
+    }
 }
 
 /// What an attached surface shows.
 #[derive(Debug, Clone)]
 struct Shown {
     grid: Grid,
-    page: usize,
+    trail: Trail,
     /// The key whose last press was refused. The mark stays until the next press on the surface; it will fade
     /// by itself once the core has timers.
     refused: Option<usize>,
-    /// What the surface was last sent, so that it is sent tiles only when something changes: the page, the
-    /// number of pages, and the tiles. The number of pages can change while the tiles stay.
-    sent: Option<(usize, usize, Vec<Tile>)>,
+    /// What the surface was last sent, so that it is sent tiles only when something changes: the screen, the
+    /// page, the number of pages, and the tiles. The screen and the number of pages can change while the tiles
+    /// stay.
+    sent: Option<(ConfigKey, usize, usize, Vec<Tile>)>,
 }
 
 /// What a press on a surface turned out to be.
@@ -41,38 +95,81 @@ pub(crate) enum Pressed {
     Item(ItemId),
 }
 
+/// The page of a visit on a grid, if its screen is there.
+fn resolve<'a>(
+    screens: &'a BTreeMap<ConfigKey, Screen>,
+    visit: &Visit,
+    grid: Grid,
+) -> Option<(&'a Screen, Page)> {
+    let screen = screens.get(&visit.screen)?;
+    Some((screen, screen.page(grid, visit.page)))
+}
+
 impl Navigation {
-    pub(crate) fn new(home: Screen) -> Self {
+    /// Navigation over these screens, which every surface starts on `home` of. A reference to a screen that is
+    /// not among them leads nowhere: the configuration's validation sees to it that there is none.
+    pub(crate) fn new(screens: BTreeMap<ConfigKey, Screen>, home: ConfigKey) -> Self {
         Self {
+            screens,
             home,
             surfaces: BTreeMap::new(),
         }
     }
 
-    /// The home screen changed. A surface stays on the page it shows, or goes to the last one the screen now
-    /// has, which is an event as a turned page is. What a key meant when a press on it was refused may be
-    /// something else now, so the mark goes.
-    pub(crate) fn set_home(&mut self, home: Screen) -> Vec<Output> {
+    /// The screens changed. Screens that are gone leave every history, and a surface whose screen is gone goes
+    /// to the newest one of its history that is left, or home; that is an event, as a page that a smaller
+    /// screen no longer has is. What a key meant when a press on it was refused may be something else now, so
+    /// the mark goes.
+    pub(crate) fn set(
+        &mut self,
+        screens: BTreeMap<ConfigKey, Screen>,
+        home: ConfigKey,
+    ) -> Vec<Output> {
+        self.screens = screens;
         self.home = home;
         let mut events = Vec::new();
         for (&surface, shown) in &mut self.surfaces {
-            let page = self.home.page(shown.grid, shown.page).number;
-            if page != shown.page {
-                shown.page = page;
-                events.push(Output::Event(Event::PageTurned { surface, page }));
-            }
             shown.refused = None;
+            let moved = shown.trail.settle(&self.screens, &self.home);
+            let at = &mut shown.trail.at;
+            let turned = match resolve(&self.screens, at, shown.grid) {
+                Some((_, page)) => core::mem::replace(&mut at.page, page.number) != page.number,
+                None => false,
+            };
+            if !moved && !turned {
+                continue;
+            }
+            events.push(Output::Event(if moved {
+                Event::ScreenShown {
+                    surface,
+                    screen: at.screen.clone(),
+                    page: at.page,
+                }
+            } else {
+                Event::PageTurned {
+                    surface,
+                    page: at.page,
+                }
+            }));
         }
         events
     }
 
-    /// A surface that attaches, also one that attaches again with another grid, starts on the first page.
+    /// A surface attaches and starts on the first page of the home screen. One that attaches again without
+    /// having left, with another grid, keeps where it is, on the nearest page the grid has.
     pub(crate) fn attach(&mut self, surface: SurfaceId, grid: Grid) -> Vec<Output> {
+        let mut trail = match self.surfaces.remove(&surface) {
+            Some(shown) => shown.trail,
+            None => Trail::home(&self.home),
+        };
+        if let Some((_, page)) = resolve(&self.screens, &trail.at, grid) {
+            trail.at.page = page.number;
+        }
         self.surfaces.insert(
             surface,
             Shown {
                 grid,
-                page: 0,
+                trail,
                 refused: None,
                 sent: None,
             },
@@ -88,28 +185,65 @@ impl Navigation {
     }
 
     /// What a press means. A paging key that leads somewhere turns the page; a placement with an item asks for
-    /// that item. A press on an empty key, on a key the grid does not have, on a placement without an item or
-    /// on an unknown surface does nothing. Every press clears the mark of an earlier refusal.
+    /// that item; one with a screen opens it; "back" and "home" go where they say. A press on an empty key, on
+    /// a key the grid does not have, on a placement without a target, on a key that leads nowhere or on an
+    /// unknown surface does nothing. Every press clears the mark of an earlier refusal.
     pub(crate) fn press(&mut self, surface: SurfaceId, key: usize) -> Pressed {
         let Some(shown) = self.surfaces.get_mut(&surface) else {
             return Pressed::Handled(Vec::new());
         };
         shown.refused = None;
-        let current = self.home.page(shown.grid, shown.page);
-        match current.cells.get(key) {
+        let Some((screen, current)) = resolve(&self.screens, &shown.trail.at, shown.grid) else {
+            return Pressed::Handled(Vec::new());
+        };
+        let target = match current.cells.get(key) {
             Some(Cell::Turn(Turn { to: Some(to), .. })) => {
-                shown.page = self.home.page(shown.grid, *to).number;
-                Pressed::Handled(vec![Output::Event(Event::PageTurned {
+                shown.trail.at.page = screen.page(shown.grid, *to).number;
+                return Pressed::Handled(vec![Output::Event(Event::PageTurned {
                     surface,
-                    page: shown.page,
-                })])
+                    page: shown.trail.at.page,
+                })]);
             }
-            Some(Cell::Entry(index)) => match self.home.placements()[*index].item {
-                Some(item) => Pressed::Item(item),
-                None => Pressed::Handled(Vec::new()),
+            Some(Cell::Entry(index)) => screen.placements()[*index].target.clone(),
+            _ => None,
+        };
+        let trail = &mut shown.trail;
+        let to = match target {
+            Some(Target::Item(item)) => return Pressed::Item(item),
+            Some(Target::Screen(to)) if self.screens.contains_key(&to) => {
+                let to = Visit {
+                    screen: to,
+                    page: 0,
+                };
+                let from = core::mem::replace(&mut trail.at, to);
+                if trail.history.len() == HISTORY {
+                    trail.history.remove(0);
+                }
+                trail.history.push(from);
+                trail.at.clone()
+            }
+            Some(Target::Action(Action::Back)) => match trail.history.pop() {
+                Some(mut back) => {
+                    // The screen may have fewer pages than when the surface left it.
+                    if let Some((_, page)) = resolve(&self.screens, &back, shown.grid) {
+                        back.page = page.number;
+                    }
+                    trail.at = back;
+                    trail.at.clone()
+                }
+                None => return Pressed::Handled(Vec::new()),
             },
-            _ => Pressed::Handled(Vec::new()),
-        }
+            Some(Target::Action(Action::Home)) if !at_home(trail, &self.home) => {
+                *trail = Trail::home(&self.home);
+                trail.at.clone()
+            }
+            _ => return Pressed::Handled(Vec::new()),
+        };
+        Pressed::Handled(vec![Output::Event(Event::ScreenShown {
+            surface,
+            screen: to.screen,
+            page: to.page,
+        })])
     }
 
     /// Marks the key as refused, as feedback on the surface that asked (invariant 5).
@@ -120,25 +254,37 @@ impl Navigation {
     }
 
     /// Composes the tiles of every surface from the screens and from what is playing, and returns an effect
-    /// for each surface whose tiles differ from what it was last sent.
+    /// for each surface whose tiles differ from what it was last sent. A surface whose screen is not there,
+    /// which only a setup that did not pass validation can cause, is shown empty keys.
     pub(crate) fn refresh(&mut self, playback: &Playback) -> Vec<Output> {
         let mut effects = Vec::new();
         for (&surface, shown) in &mut self.surfaces {
-            let page = self.home.page(shown.grid, shown.page);
-            let tiles: Vec<Tile> = page
-                .cells
-                .iter()
-                .enumerate()
-                .map(|(key, cell)| compose(&self.home, cell, shown.refused == Some(key), playback))
-                .collect();
-            let now = (page.number, page.count, tiles);
+            let trail = &shown.trail;
+            let (page, pages, tiles) = match resolve(&self.screens, &trail.at, shown.grid) {
+                Some((screen, page)) => {
+                    let lead = Lead {
+                        screens: &self.screens,
+                        back: !trail.history.is_empty(),
+                        home: !at_home(trail, &self.home),
+                    };
+                    let tiles = (page.cells.iter().enumerate())
+                        .map(|(key, cell)| {
+                            compose(screen, cell, shown.refused == Some(key), &lead, playback)
+                        })
+                        .collect();
+                    (page.number, page.count, tiles)
+                }
+                None => (0, 1, vec![Tile::default(); shown.grid.keys()]),
+            };
+            let now = (trail.at.screen.clone(), page, pages, tiles);
             if shown.sent.as_ref() != Some(&now) {
-                let tiles = now.2.clone();
+                let (screen, _, _, tiles) = now.clone();
                 shown.sent = Some(now);
                 effects.push(Output::Effect(Effect::ShowTiles {
                     surface,
-                    page: page.number,
-                    pages: page.count,
+                    screen,
+                    page,
+                    pages,
                     tiles,
                 }));
             }
@@ -147,27 +293,50 @@ impl Navigation {
     }
 }
 
+/// Whether "home" would change nothing: the surface shows the first page of the home screen and has no history.
+fn at_home(trail: &Trail, home: &ConfigKey) -> bool {
+    trail.history.is_empty() && trail.at.screen == *home && trail.at.page == 0
+}
+
+/// Where the navigation keys of a surface lead now.
+struct Lead<'a> {
+    screens: &'a BTreeMap<ConfigKey, Screen>,
+    /// Whether "back" leads anywhere.
+    back: bool,
+    /// Whether "home" leads anywhere.
+    home: bool,
+}
+
 /// The tile composer: what a cell of a resolved page looks like now.
-fn compose(screen: &Screen, cell: &Cell, refused: bool, playback: &Playback) -> Tile {
+fn compose(screen: &Screen, cell: &Cell, refused: bool, lead: &Lead, playback: &Playback) -> Tile {
     match cell {
         Cell::Empty => Tile::default(),
         Cell::Entry(index) => {
             let placement = &screen.placements()[*index];
-            let live = match placement.item {
+            let (named, icon) = match &placement.target {
+                // A key that leads nowhere keeps its place and stays dark, as a paging key does.
+                Some(Target::Action(Action::Back)) if !lead.back => return Tile::default(),
+                Some(Target::Action(Action::Home)) if !lead.home => return Tile::default(),
+                // A placement without a label of its own is named after its item or its screen.
+                Some(Target::Item(item)) => (playback.title(*item), None),
+                Some(Target::Screen(to)) => (lead.screens.get(to).map(Screen::name), None),
+                Some(Target::Action(Action::Back)) => (None, Some("↩")),
+                Some(Target::Action(Action::Home)) => (None, Some("🏠")),
+                None => (None, None),
+            };
+            let live = match placement.target {
                 _ if refused => Live::Refused,
-                Some(item) => playback.live(item),
-                None => Live::Idle,
+                Some(Target::Item(item)) => playback.live(item),
+                _ => Live::Idle,
             };
-            // A placement without a label of its own is named after its item.
-            let label = match (placement.label.is_empty(), placement.item) {
-                (true, Some(item)) => playback.title(item).unwrap_or_default().into(),
-                _ => placement.label.clone(),
+            let label = match placement.label.is_empty() {
+                true => named.unwrap_or_default().into(),
+                false => placement.label.clone(),
             };
-            Tile {
-                icon: placement.icon.clone(),
-                label,
-                live,
-            }
+            // "Back" and "home" have an icon of their own unless the placement gives one.
+            let icon =
+                (placement.icon.clone()).or_else(|| icon.map(|icon| Icon::Emoji(icon.into())));
+            Tile { icon, label, live }
         }
         // A paging key that leads nowhere keeps its place and stays dark.
         Cell::Turn(Turn { to: None, .. }) => Tile::default(),

@@ -274,12 +274,12 @@ impl Node {
         let titles = titles_of(&items);
         let described = by_id(&items);
 
-        let home = config.screens[&station.home].clone();
         // The stream proxy, the other transformer of ADR 0015, is not built yet.
         let transformers: Vec<Transformer> =
             media.iter().map(|_| Transformer::FileServer).collect();
         let core = Core::new(Setup {
-            home,
+            screens: config.screens.clone(),
+            home: station.home.clone(),
             items,
             default_output: default_output.clone(),
             transformers: transformers.clone(),
@@ -474,7 +474,8 @@ impl Node {
         self.config = config.clone();
         self.step(Input::SetupChanged {
             setup: Box::new(Setup {
-                home: config.screens[&station.home].clone(),
+                screens: config.screens.clone(),
+                home: station.home.clone(),
                 items,
                 default_output,
                 transformers: self.transformers.clone(),
@@ -611,10 +612,11 @@ impl Node {
                 }
                 CoreOutput::Effect(Effect::ShowTiles {
                     surface,
+                    screen,
                     page,
                     pages,
                     tiles,
-                }) => self.show(surface, page, pages, &tiles),
+                }) => self.show(surface, &screen, page, pages, &tiles),
                 CoreOutput::Effect(Effect::Play {
                     output, play, plan, ..
                 }) => self.play(&output, play, &plan),
@@ -733,7 +735,14 @@ impl Node {
     }
 
     /// Renders tiles and sends them to a surface, one per key.
-    fn show(&mut self, surface: SurfaceId, page: usize, pages: usize, tiles: &[Tile]) {
+    fn show(
+        &mut self,
+        surface: SurfaceId,
+        screen: &ConfigKey,
+        page: usize,
+        pages: usize,
+        tiles: &[Tile],
+    ) {
         let found = self.surfaces.values_mut().find_map(|instance| {
             let device = instance.devices.iter().find(|(_, (id, _))| *id == surface);
             device.map(|(device, (_, keys))| (device.clone(), *keys, &mut instance.plugin))
@@ -780,7 +789,10 @@ impl Node {
                 ));
             }
         }
+        let name = self.config.screens.get(screen).map(|screen| screen.name());
         let screen = Shown {
+            screen: screen.clone(),
+            name: name.unwrap_or_default().to_owned(),
             rows: keys.rows,
             columns: keys.columns,
             page: page as u32,

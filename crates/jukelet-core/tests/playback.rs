@@ -7,8 +7,9 @@ use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::item::Item;
 use jukelet_domain::layout::Grid;
 use jukelet_domain::playback::{Accepts, Form, NotPlayable, Plan, Scheme, Transformer};
-use jukelet_domain::screen::{Placement, Screen};
+use jukelet_domain::screen::{Placement, Screen, Target};
 use jukelet_domain::tile::Live;
+use std::collections::BTreeMap;
 
 const DECK: SurfaceId = SurfaceId(1);
 
@@ -71,10 +72,14 @@ fn node() -> Core {
             order: index as i32,
             label: String::new(),
             icon: None,
-            item: Some(id),
+            target: Some(Target::Item(id)),
         });
     Core::new(Setup {
-        home: Screen::new("home".parse().unwrap(), "Start", placements).unwrap(),
+        screens: BTreeMap::from([(
+            "home".parse().unwrap(),
+            Screen::new("home".parse().unwrap(), "Start", placements).unwrap(),
+        )]),
+        home: "home".parse().unwrap(),
         items: vec![bookworm(), radio(), album()],
         default_output: living_room(),
         transformers: vec![Transformer::FileServer, Transformer::StreamProxy],

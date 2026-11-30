@@ -2,7 +2,8 @@
 //!
 //! A screen has content and a layout. This module has the library screen, whose content is a list of
 //! placements, with the automatic layout; dynamic screens, fixed layout variants and templates are added to it
-//! as they are built.
+//! as they are built. A placement may lead to another screen of the library, which is how screens form a
+//! tree that a surface navigates (F-ACT-1).
 
 use crate::id::{ConfigKey, ItemId, Slug};
 use crate::layout::{self, Grid, Page};
@@ -23,8 +24,40 @@ pub struct Placement {
     pub order: i32,
     pub label: String,
     pub icon: Option<Icon>,
-    /// The item the placement shows, if it shows one and is not a bare action.
-    pub item: Option<ItemId>,
+    /// What a press on the placement does; nothing for a placement that only shows a label or an icon.
+    pub target: Option<Target>,
+}
+
+impl Placement {
+    /// The item the placement plays, if it plays one.
+    pub fn item(&self) -> Option<ItemId> {
+        match self.target {
+            Some(Target::Item(item)) => Some(item),
+            _ => None,
+        }
+    }
+}
+
+/// What a placement stands for (`docs/config-schema.md`, section 4): an item, another screen, or a bare action.
+/// Collections and series come with their features.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Target {
+    /// An item, which a press plays.
+    Item(ItemId),
+    /// A screen of the library, which a press opens: the surface goes to its first page and remembers where it
+    /// was, so that [`Action::Back`] returns there.
+    Screen(ConfigKey),
+    /// An action of its own, without an item.
+    Action(Action),
+}
+
+/// A bare action. Layout templates (ADR 0011) put the same actions into fixed slots.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Action {
+    /// `nav.back`: back to the screen and page the surface showed before it opened the one it shows.
+    Back,
+    /// `nav.home`: to the first page of the home screen, forgetting the way there.
+    Home,
 }
 
 /// A library screen: placements in their order.
@@ -114,7 +147,7 @@ mod tests {
             order,
             label: key.to_string(),
             icon: None,
-            item: None,
+            target: None,
         }
     }
 
@@ -173,10 +206,26 @@ mod tests {
     fn two_placements_may_show_the_same_item() {
         let item = ItemId::derive(&"radio".parse().unwrap(), "trojka");
         let twice = ["morning", "evening"].map(|key| Placement {
-            item: Some(item),
+            target: Some(Target::Item(item)),
             ..placement(key, 0)
         });
-        assert!(screen(twice.to_vec()).is_ok());
+        let screen = screen(twice.to_vec()).unwrap();
+        assert_eq!(screen.placements()[1].item(), Some(item));
+    }
+
+    #[test]
+    fn only_a_placement_with_an_item_has_an_item() {
+        let to_music = Placement {
+            target: Some(Target::Screen("music".parse().unwrap())),
+            ..placement("music", 0)
+        };
+        let back = Placement {
+            target: Some(Target::Action(Action::Back)),
+            ..placement("back", 0)
+        };
+        assert_eq!(to_music.item(), None);
+        assert_eq!(back.item(), None);
+        assert_eq!(placement("label", 0).item(), None);
     }
 
     #[test]
