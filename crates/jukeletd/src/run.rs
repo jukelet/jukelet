@@ -75,6 +75,7 @@ pub fn start(files: &Path, managed: Option<&Path>, port: u16) -> Result<Server, 
                 managed,
                 plugins: plugins.clone(),
                 watcher: watcher.clone(),
+                listed: None,
             }));
         }
         Ok((node, plugins.ticker(Some(watcher))))

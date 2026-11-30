@@ -4,6 +4,7 @@
 use jukelet_api::config::{Change, Overridden};
 use jukelet_api::error::Error as Refused;
 use jukelet_domain::id::Slug;
+use jukelet_host::config::Config;
 use jukelet_host::config::managed::Managed;
 use jukelet_host::config::watch::Watcher;
 use jukelet_host::node::{Configuration, Node, Plugins, Settings};
@@ -76,18 +77,30 @@ pub struct Changes {
     pub managed: Managed,
     pub plugins: Rc<Linked>,
     pub watcher: Rc<Watcher>,
+    /// What was last listed as overridden, and the configuration the node ran then. A page asks for the list
+    /// whenever its surface is redrawn; the files are read for it only when the configuration has changed.
+    pub listed: Option<(Config, Overridden)>,
 }
 
 impl Configuration for Changes {
     fn change(&mut self, node: &mut Node, change: &Change) -> Result<(), Refused> {
         let layers = self.managed.change(node, &*self.plugins, &change.edits)?;
         self.watcher.expect(layers);
+        // An override that changes nothing changes the list and not the configuration.
+        self.listed = None;
         crate::say("the configuration was changed through the API and applied");
         Ok(())
     }
 
-    fn overrides(&mut self) -> Result<Overridden, Refused> {
-        self.managed.overrides()
+    fn overrides(&mut self, node: &Node) -> Result<Overridden, Refused> {
+        if let Some((config, listed)) = &self.listed
+            && config == node.config()
+        {
+            return Ok(listed.clone());
+        }
+        let listed = self.managed.overrides()?;
+        self.listed = Some((node.config().clone(), listed.clone()));
+        Ok(listed)
     }
 }
 
