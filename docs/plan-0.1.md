@@ -22,6 +22,7 @@ Only the owner decides these. A stage that depends on an open decision stops at 
 | D6 | Where the self-hosted runner runs and which Raspberry Pi 4 measures the budgets | The owner offered a Linux machine for the runner on 2026-11-30; the Raspberry Pi 4 is not named yet | F | partly open |
 | D7 | What a surface shows when it comes back (S-26: "its current screen") | The core remembers where a surface that left was, by the name its plugin reports, and shows it there again; at most eight such surfaces are remembered (section 6) | B1 | built on the recommendation in B1; waits for the owner's confirmation |
 | D8 | Navigation shared by a station's surfaces (ADR 0011's default, F-CS-3) is not built in B1; every surface navigates on its own | Build the shared mode, with the station's `navigation: shared \| per-surface`, together with stations and profiles once ADR 0013 is decided; the roadmap puts stations and profiles in milestone 0.2. Until then every surface keeps per-surface navigation, which ADR 0011 permits and M0 already had for paging (section 6) | 0.2 | waits for the owner |
+| D9 | What a fixed layout's variant does with what it does not position, how it pages, and how a position is written: the schema draft says only that "other placements flow", and ADR 0011 that nothing is lost | Placements a variant does not position flow around it in the screen's order and on to further pages; the paging keys take the last two keys the variant leaves free, on every page; a variant that leaves no room for them is refused; a position is `[row, column]` counted from 1, and a variant is named `<columns>x<rows>` (section 6) | B2 | built on the recommendation in B2; waits for the owner's confirmation |
 
 ADR 0014 (playback sessions) is still proposed and Sonos touches it (foreign sessions, groups). Stage C builds only
 what does not need it and names the places where it will.
@@ -47,7 +48,7 @@ device; such runs need the owner's permission (`CLAUDE.md`).
 | No. | Pull request | Hardware | Done |
 |---|---|---|---|
 | B1 | Several screens and navigation with history | no | yes: placements that open screens, `nav.back`, `nav.home`; a returning surface as D7 recommends; section 6 |
-| B2 | Fixed layouts with a variant per geometry | no | |
+| B2 | Fixed layouts with a variant per geometry | no | yes: `layout: fixed` with a variant per grid, the automatic layout on other grids; S-18 as far as section 6 says; D9 |
 | B3 | Layout templates with fixed slots on anchors | no | |
 | B4 | Icons from the remaining sources (F-TILE-1) and badges | no | |
 | B5 | The live now-playing widget and the busy indicator with its timeout | no | |
@@ -395,11 +396,87 @@ documentation of `Input`, `Event` and `navigation` says the same as this section
   0.028 ms warm and 0.51, 0.74 and 3.5 ms cold on 6, 15 and 32 keys; the budget is 300 ms on a Raspberry Pi 4.
   Press feedback, command accept and configuration apply were no slower than before B1 by more than a few
   hundredths of a millisecond. Nothing was measured on a Raspberry Pi.
-- Not built of ADR 0011 and left to later rows: fixed layouts and their variants (B2); templates with fixed slots
-  on anchors, so that "back" and "home" sit at the same place on every screen (B3; until then they are
-  placements and on a paged screen are on one page only); icons from other sources and badges (B4); the
+- Not built of ADR 0011 and left to later rows: templates with fixed slots on anchors, so that "back" and "home"
+  sit at the same place on every screen (B3; until then they are placements and on a paged screen are on one page
+  only); icons from other sources and badges (B4); the
   now-playing widget (B5); navigation shared by a station and the key `navigation` (F-CS-3, with stations and
   profiles in 0.2); screens attached to profiles and a profile's own home (F-SCR-1, 0.2); dynamic screens and the
   cache that makes "back" instant for them (F-EXP-9, 0.4); placement rules (F-SCR-4); `with:` on actions; opening
   a screen from a card (F-CS-5). The demo still has one screen, so the end-to-end tests in the browser do not
   navigate.
+
+### Fixed layouts (B2)
+
+Built in B2 on 2026-11-30. `config-schema.md`, section 10, says what a document writes; the documentation of
+`jukelet_domain::layout` and `jukelet_domain::screen` says the same as this part in more detail.
+
+- A screen has a `Layout` (`jukelet_domain::screen`): `Automatic`, or `Fixed` with `Variant`s, each a `Grid` and the
+  positions it gives placements by their keys. `Screen::with_layout` resolves every variant against the placements
+  once, into a `layout::Pinned` (the key of the first page each positioned placement has, and the others in their
+  order), so that resolving a page costs one pass over the keys. `Screen::page(grid, page)` uses the variant for
+  exactly that grid (rows and columns; `3x2` and `2x3` differ) and the automatic layout otherwise. Navigation did not
+  change: it already resolved every page through `Screen::page`.
+- The automatic layout and a variant are one function (`layout::lay_out`): keys that the first page gives away
+  before anything flows, then the flowing entries, with paging keys on the last two keys that are free. B3 can
+  reserve the slots of a template in the same place, as keys taken on every page rather than on the first. A
+  `Grid` is written and read as `<columns>x<rows>` (`Display`, `FromStr`), one way only.
+- Choices the documents leave open, made on the best grounds found and **waiting for the owner's confirmation**
+  (section 1, D9):
+  - Placements a variant does not position flow around it in the screen's order, into the keys it leaves and on
+    to further pages. The draft's comment says so ("other placements flow"), and ADR 0011 says nothing is dropped.
+    Weighed and rejected: showing only what the variant positions (drops entries), and taking the automatic layout
+    whenever a variant does not position everything (a parent could not fix two keys and leave the rest).
+  - Paging: when the placements do not fit on the first page, the paging keys take the last two keys the variant
+    leaves free, previous before next, and keep them on every page. Later pages hold flowing placements on every
+    other key; the ones the variant positions are on the first page only. Weighed and rejected: the last two keys
+    of the grid as in the automatic layout (it would move positioned placements away from where the parent put
+    them), positioned placements repeated on every page (that is what template slots are for, B3), and pages
+    written in the variant (more schema than a household needs now).
+  - A variant that leaves fewer than two keys free while its screen needs paging keys, on a grid of more than two
+    keys, is refused by validation at the variant's line. Weighed: laying such a screen out automatically, which
+    would change a hand-made grid without a word when one more placement is added; and giving the paging keys the
+    last keys of the grid, which moves positioned placements. The refusal means that adding a placement to a full
+    variant is refused until the variant leaves room. The core, which validation keeps such a setup from, lays the
+    screen out automatically (`Pinned::fits`), so it never loses an entry.
+  - A position is `[row, column]` counted from 1, because the anchors of templates in ADR 0011 count rows from 1
+    (`row 1, last`) and a parent counts that way; the model counts from 0. A variant is named `<columns>x<rows>`,
+    as ADR 0011's `3x2`, `5x3` and `8x4` are the Mini, the 15-key deck and the XL.
+- Answered by what was built rather than chosen: a key that nothing fills is empty and dark, as in the automatic
+  layout; "back" and "home" are placements like any other in a variant, keep their key and are dark where they lead
+  nowhere, and are on the first page only. A variant never changes how many pages a screen has on its grid (the
+  keys it takes on the first page are keys the entries it positions would have taken), so adding, changing or
+  removing a variant leaves every surface on its page; only a change of the placements turns a surface to the last
+  page there is.
+- Validation (`jukelet_core::config`) refuses, each with the file and line of the variant or the position: a variant
+  under an automatic layout, a fixed layout without variants, a name that is not a grid, a placement the screen does
+  not have, a row or a column that is 0 or outside the grid, a key given twice, a variant without room for paging,
+  and, from the reader, a position that is not two numbers and the draft's `sort`, `new-placement` and `template`,
+  which are not built. All problems of a document are reported at once, as the other contradictions are.
+- A change under a running node (`Input::SetupChanged`, `Node::apply`) lays every surface out by the layout as it
+  is now; a surface whose tiles are the same is not drawn again, so a variant for one grid redraws only the surfaces
+  of that grid. A surface that left is laid out for the grid it comes back with, on the nearest page there is.
+  Tested in `crates/jukelet-core/tests/layouts.rs` and, through the node, the renderer and the simulated decks, in
+  `crates/jukelet-host/tests/screens.rs`; the documents and their lines in `crates/jukelet-host/tests/config.rs`.
+- S-18 as far as B2 goes, in `s_18_one_screen_two_devices` (core): the screen of 34 stories and "back" uses its
+  variant for 32 keys on an XL and the automatic layout on a Mini; both show every story exactly once over their
+  pages; a story added by a change is shown on both without a restart. Not of B2: the fixed slots for "back" and
+  paging on the XL (B3; here "back" is a placement the variant positions), screens attached to profiles and the
+  panel that lists them (0.2). It was not run with the built program or on a device.
+- The defect of section 5 (a tile that cannot be rendered leaves its key out of what `surface.screen` says) is
+  untouched and matters more now that a key's place is chosen by hand. B2 does not make it easier to fix: the fix
+  is in `Node::show`, which has to give the API an entry for every key, for example the empty tile's, whatever the
+  layout.
+- Measured with `press_feedback` on an Apple M3 Pro (release build, 2026-11-30, three runs each, 95th percentile):
+  before and after B2 the numbers overlap run for run on 6, 15 and 32 keys. On 32 keys after B2: press feedback
+  0.022 to 0.027 ms warm and 0.24 to 0.33 ms cold, screen transition 0.021 to 0.023 ms warm and 2.8 ms cold,
+  configuration apply 0.05 to 0.06 ms warm and 0.17 to 0.34 ms cold; before it 0.023 to 0.028, 0.24 to 0.34, 0.025
+  to 0.026, 2.8 to 2.9, 0.05 to 0.08 and 0.18 to 0.86 ms. A scratch change, not kept, gave every household of the
+  benchmark a variant for its grid, so that every page went through a variant; in six runs on 32 keys, press
+  feedback warm was 0.021 to 0.029 ms in four and 0.079 and 0.113 ms in two, screen transition cold 2.6 to 2.8 ms in
+  four and 4.5 and 5.5 ms in two, configuration apply warm 0.04 to 0.12 ms in five and 0.20 ms in one; the high
+  values came in the first three runs and did not repeat in the next three. The budgets are 100, 300 and 500 ms on
+  a Raspberry Pi 4, where nothing was measured.
+- Not built: the draft's `sort` (manual, alphabetical, recent) and `new-placement` of the automatic layout
+  (F-SCR-2's "sorted list" and F-SCR-4); a variant for the other zones of a geometry (dials, touch strip, 0.3);
+  variants for grids that only nearly match. The WebUI shows what the API says and needed no change; the demo has
+  no fixed layout, so the end-to-end tests in the browser do not show one.
