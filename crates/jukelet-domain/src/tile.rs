@@ -51,7 +51,8 @@ pub enum Live {
     /// Nothing to show.
     #[default]
     Idle,
-    /// The item was asked for and the output has not started it yet.
+    /// The item was asked for and the output has not made it audible yet. The renderer draws the busy indicator of
+    /// ADR 0022 for it.
     Starting,
     Playing,
     Paused,

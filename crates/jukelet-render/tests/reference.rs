@@ -162,6 +162,32 @@ fn cases() -> Vec<(&'static str, Tile, Option<Picture>)> {
             badged(picture(None, "Mól książkowy"), &[Corner::TopRight]),
             Some(painting()),
         ),
+        // The busy indicator: an hourglass in the top left corner while an item starts, with a label alone (which it
+        // must not cover), a short label, and a picture.
+        (
+            "busy-label-three-lines",
+            Tile {
+                live: Live::Starting,
+                ..tile(None, "Wielki pożar w kuchni strażaka")
+            },
+            None,
+        ),
+        (
+            "busy-label",
+            Tile {
+                live: Live::Starting,
+                ..tile(None, "Radio")
+            },
+            None,
+        ),
+        (
+            "busy-picture",
+            Tile {
+                live: Live::Starting,
+                ..picture(None, "Mól książkowy")
+            },
+            Some(painting()),
+        ),
         (
             "badge-corners",
             badged(

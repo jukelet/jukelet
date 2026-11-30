@@ -2,7 +2,7 @@
 //!
 //! These tests check properties of the image; `reference.rs` compares whole images with stored ones.
 
-use jukelet_domain::tile::{Badge, BadgeKind, Corner, Icon, ImageRef, Tile};
+use jukelet_domain::tile::{Badge, BadgeKind, Corner, Icon, ImageRef, Live, Tile};
 use jukelet_render::{FontSet, Image, Picture, Profile, Rgb, Theme, render};
 
 fn fonts() -> FontSet {
@@ -380,5 +380,65 @@ fn a_badge_does_not_cover_the_label() {
             rows(&below)[usize::from(lowest - badge_bottom)..],
             "{size}: the label stands where it stands under an icon"
         );
+    }
+}
+
+/// The busy indicator of a starting tile never covers the label either: the label stands as it does under an icon,
+/// and the hourglass is drawn inside the margin, where the frame of the live state does not cover it.
+#[test]
+fn the_busy_indicator_does_not_cover_the_label() {
+    let starting = |tile: Tile| Tile {
+        live: Live::Starting,
+        ..tile
+    };
+    for size in SIZES {
+        let indicator = draw(&starting(Tile::default()), size);
+        // Inside the margin only the hourglass differs from an empty key; the frame is at the edge.
+        let margin = (f32::from(size) * 0.06).round() as u16;
+        let empty = draw(&Tile::default(), size);
+        let mut bottom = None;
+        for y in margin..size - margin {
+            for x in margin..size - margin {
+                if indicator.pixel(x, y) != empty.pixel(x, y) {
+                    bottom = Some(y);
+                    assert!(
+                        x < size / 2,
+                        "{size}: the hourglass is in the top left corner"
+                    );
+                }
+            }
+        }
+        let bottom = bottom.expect("the hourglass is drawn");
+        assert!(
+            bottom < size / 2,
+            "{size}: the hourglass is in the top left corner"
+        );
+
+        let drawn = draw(
+            &starting(tile(None, "Wielki pożar w kuchni strażaka")),
+            size,
+        );
+        for y in 0..=bottom {
+            for x in 0..size {
+                assert_eq!(
+                    drawn.pixel(x, y),
+                    indicator.pixel(x, y),
+                    "{size}: the label reaches ({x}, {y}) beside the hourglass"
+                );
+            }
+        }
+        let under_icon = draw(
+            &starting(tile(Some("📖"), "Wielki pożar w kuchni strażaka")),
+            size,
+        );
+        for y in size * 3 / 5..size {
+            for x in 0..size {
+                assert_eq!(
+                    drawn.pixel(x, y),
+                    under_icon.pixel(x, y),
+                    "{size}: the label stands where it stands under an icon, at ({x}, {y})"
+                );
+            }
+        }
     }
 }
