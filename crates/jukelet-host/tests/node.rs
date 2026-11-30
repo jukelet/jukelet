@@ -624,3 +624,54 @@ fn a_start_that_the_output_stops_before_it_is_audible_did_not_play() {
     assert_eq!(words(&node), "Wielki pożar");
     assert_eq!(node.take_log(), Vec::<String>::new());
 }
+
+/// A real output may ignore the stop at the timeout and start late. The node tells it to stop again and says so,
+/// the API keeps saying that nothing plays, and a stop through the API still reaches it (found by the review of B5).
+#[test]
+fn a_late_start_after_the_timeout_is_stopped_again_and_logged() {
+    use jukelet_api::playback::{NowPlaying, Stop};
+    use jukelet_plugin_api::output::Transport as Reported;
+    let config = parse(
+        &HOUSEHOLD.replacen("plugin: simulated-output", "plugin: fickle-output", 1),
+        "home.yaml",
+    )
+    .unwrap();
+    let plugins = Simulators::default();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    let state = plugins.fickle.borrow().clone().unwrap();
+    let surface = plugins.surface.borrow().clone().unwrap();
+    let output: jukelet_domain::id::ConfigKey = "browser/tab".parse().unwrap();
+
+    surface.borrow_mut().press("deck", 0, 0).unwrap();
+    node.pump();
+    let play = state.borrow().played[0];
+    let step = std::time::Duration::from_millis(20);
+    for _ in 0..(jukelet_core::STARTING_TIMEOUT.as_millis() / step.as_millis()) {
+        node.advance(step);
+    }
+    node.pump();
+    assert_eq!(state.borrow().stops, 1, "told to stop at the timeout");
+    node.take_log();
+
+    state.borrow_mut().report(play, Reported::Playing);
+    node.pump();
+    assert_eq!(state.borrow().stops, 2, "told again");
+    assert_eq!(
+        node.take_log(),
+        [
+            "the output 'browser/tab' plays 'Wielki pożar', which Jukelet had ended; it was told to stop again"
+        ]
+    );
+    let playing = node
+        .now_playing(&NowPlaying {
+            output: output.clone(),
+        })
+        .unwrap();
+    assert_eq!(playing.now, None);
+    assert_eq!(
+        surface.borrow().image("deck", 0, 0).cloned(),
+        drawn(Some("🚒"), "Wielki pożar", Live::Failed)
+    );
+    node.stop(&Stop { output }).unwrap();
+    assert_eq!(state.borrow().stops, 3, "a stop through the API reaches it");
+}
