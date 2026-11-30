@@ -50,9 +50,14 @@ impl Drop for Running {
 
 /// Starts `jukeletd run` on a free port and returns it with the address its first line names.
 fn start(file: &Path) -> (Running, String) {
+    start_with(&[file.as_os_str()])
+}
+
+/// Starts `jukeletd run` with these arguments on a free port.
+fn start_with(arguments: &[&std::ffi::OsStr]) -> (Running, String) {
     let mut program = Command::new(env!("CARGO_BIN_EXE_jukeletd"))
         .args(["run", "--port", "0"])
-        .arg(file)
+        .args(arguments)
         .stdout(Stdio::piped())
         .spawn()
         .expect("the program starts");
@@ -103,6 +108,49 @@ fn a_node_runs_from_a_configuration_file() {
     assert_eq!(answer.matches(r#""tile":"#).count(), 15, "{answer}");
 }
 
+/// The layers of ADR 0005 from disk: the documents of a folder, and over them what the program changed.
+#[test]
+fn a_node_runs_from_a_folder_of_documents_and_a_managed_file() {
+    let (folder, file) = folder("run-layers", CONFIGURATION);
+    // The one file becomes two documents: the devices, and the screens.
+    let written = std::fs::read_to_string(&file).unwrap();
+    let (devices, screens) = written
+        .split_once("screens:")
+        .expect("the configuration has screens");
+    std::fs::write(&file, devices).unwrap();
+    std::fs::write(
+        folder.join("screens.yml"),
+        format!("schema: 1\nscreens:{screens}"),
+    )
+    .unwrap();
+    let managed = folder.join("media/managed.yaml");
+    std::fs::write(
+        &managed,
+        "schema: 1\nscreens:\n  tunes:\n    placements:\n      first: { label: Renamed }\n",
+    )
+    .unwrap();
+
+    let (_program, address) = start_with(&[
+        folder.as_os_str(),
+        "--managed".as_ref(),
+        managed.as_os_str(),
+    ]);
+    let mut stream = TcpStream::connect(&address).expect("the node accepts connections");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let request = format!(
+        "GET /api/v1/queries/surface.screen?surface=deck HTTP/1.1\r\nHost: {address}\r\n\
+         Connection: close\r\n\r\n"
+    );
+    stream.write_all(request.as_bytes()).unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).unwrap();
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    assert!(answer.contains(r#""label":"Renamed""#), "{answer}");
+    assert!(!answer.contains(r#""label":"First""#), "{answer}");
+}
+
 #[test]
 fn a_configuration_that_is_missing_or_wrong_is_reported_and_nothing_runs() {
     let run = |file: &Path| {
@@ -127,7 +175,7 @@ fn a_configuration_that_is_missing_or_wrong_is_reported_and_nothing_runs() {
 
     let (code, said) = run(&folder.join("absent.yaml"));
     assert_eq!(code, Some(1), "{said}");
-    assert!(said.contains("cannot read"), "{said}");
+    assert!(said.contains("cannot be read"), "{said}");
     assert!(said.contains("absent.yaml"), "{said}");
 
     // A surface plugin the program does not have.
