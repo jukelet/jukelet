@@ -404,3 +404,64 @@ fn a_key_with_dots_is_found_by_its_document() {
         "the section, by its highest document"
     );
 }
+
+#[test]
+fn the_overrides_of_a_document_are_listed_value_by_value() {
+    use jukelet_core::config::layers::{Effect, overrides};
+
+    let below = json!({
+        "schema": 1,
+        "stations": { "demo": { "output": "a/b", "brightness": 70, "surfaces": [{ "plugin": "deck" }] } },
+        "screens": {
+            "stories": { "name": "Stories", "placements": { "sam": { "order": 10, "label": "Sam" } } },
+            "music": { "name": "Music" },
+            "old": { "name": "Old" },
+        },
+    });
+    let managed = json!({
+        "schema": 1,
+        "stations": { "demo": { "brightness": { "$remove": true }, "surfaces": [], "output": "a/b" } },
+        "screens": {
+            "stories": { "placements": { "sam": { "label": "Fireman Sam" }, "new": { "order": 20 } } },
+            "music": { "$remove": true },
+            "old": { "$remove": true, "name": "New" },
+            "gone": { "$remove": true },
+            "empty": {},
+        },
+    });
+    let found = overrides(below.as_object().unwrap(), managed.as_object().unwrap());
+    let listed: Vec<(&str, Effect)> = found
+        .iter()
+        .map(|found| (found.path.as_str(), found.effect()))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("screens.empty", Effect::Adds),
+            ("screens.gone", Effect::RemovesNothing),
+            ("screens.music", Effect::Removes),
+            // A marker with other keys: what was there goes, and what the map says is added.
+            ("screens.old", Effect::Removes),
+            ("screens.old.name", Effect::Adds),
+            ("screens.stories.placements.new.order", Effect::Adds),
+            ("screens.stories.placements.sam.label", Effect::Changes),
+            ("stations.demo.brightness", Effect::Removes),
+            ("stations.demo.output", Effect::ChangesNothing),
+            // A list is one value.
+            ("stations.demo.surfaces", Effect::Changes),
+        ]
+    );
+    let label = &found[6];
+    assert_eq!(
+        (label.before.clone(), label.after.clone()),
+        (Some(json!("Sam")), Some(json!("Fireman Sam")))
+    );
+    assert_eq!(found[2].before, Some(json!({ "name": "Music" })));
+    assert_eq!(
+        overrides(
+            below.as_object().unwrap(),
+            json!({ "schema": 1 }).as_object().unwrap()
+        ),
+        []
+    );
+}
