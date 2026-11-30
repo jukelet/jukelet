@@ -373,6 +373,11 @@ fn a_late_start_of_an_ended_request_is_stopped_again_a_few_times() {
     let outputs = core.step(report(1, Transport::Playing));
     assert_eq!(events(&outputs), [late(false)]);
     assert_eq!(stops(&outputs), 0, "not a loop");
+    // Said once that it is no longer answered, then not again, however often it reports (found by the second round
+    // of the review of B5).
+    for state in [Transport::Playing, Transport::Paused, Transport::Playing] {
+        assert_eq!(core.step(report(1, state)), Vec::new());
+    }
     // A person's stop reaches it, however often it was told.
     let outputs = core.step(Input::StopRequested { output: speaker() });
     assert_eq!(stops(&outputs), 1);

@@ -675,4 +675,15 @@ fn a_late_start_after_the_timeout_is_stopped_again_and_logged() {
     );
     node.stop(&Stop { output }).unwrap();
     assert_eq!(state.borrow().stops, 3, "a stop through the API reaches it");
+
+    // An output that keeps reporting is told to stop three times in all, said once that it is no longer told, and
+    // then not logged again (found by the second round of the review of B5).
+    for _ in 0..10 {
+        state.borrow_mut().report(play, Reported::Playing);
+        node.pump();
+    }
+    assert_eq!(state.borrow().stops, 3 + 2);
+    let log = node.take_log();
+    assert_eq!(log.len(), 3, "{log:#?}");
+    assert!(log[2].contains("is no longer told to stop"), "{log:#?}");
 }

@@ -838,8 +838,8 @@ impl Node {
                             let then = match stopped {
                                 true => "it was told to stop again".to_owned(),
                                 false => format!(
-                                    "it was told to stop {} times and is not told again; a stop through the API \
-                                     reaches it while the output stays attached",
+                                    "it was told to stop {} times and is no longer told to stop, nor is this said \
+                                     again; a stop through the API reaches it while the output stays attached",
                                     jukelet_core::STOPS_AFTER_END
                                 ),
                             };

@@ -68,7 +68,8 @@ pub const STOPS_AFTER_END: u8 = 3;
 struct Ended {
     play: PlayId,
     item: ItemId,
-    /// How often it was told to stop again since it ended.
+    /// How often it was told to stop again since it ended; one more than [`STOPS_AFTER_END`] once the core has said
+    /// that it stops answering, after which a report of it is passed over without a word.
     stops: u8,
 }
 
@@ -290,9 +291,14 @@ impl Playback {
                 }
                 Transport::Transitioning => Vec::new(),
                 // It started after all: told to stop again, a few times at most, and said.
+                // Said once more when the core stops answering, and then not again, so that an output that keeps
+                // reporting does not fill the log (found by the second round of the review of B5).
+                Transport::Playing | Transport::Paused if ended.stops > STOPS_AFTER_END => {
+                    Vec::new()
+                }
                 Transport::Playing | Transport::Paused => {
                     let again = ended.stops < STOPS_AFTER_END;
-                    ended.stops += u8::from(again);
+                    ended.stops += 1;
                     let event = Output::Event(Event::PlaysAfterEnd {
                         output: output.clone(),
                         item: ended.item,
