@@ -2,8 +2,8 @@
 //!
 //! These tests check properties of the image; `reference.rs` compares whole images with stored ones.
 
-use jukelet_domain::tile::{Icon, Tile};
-use jukelet_render::{FontSet, Image, Profile, Rgb, Theme, render};
+use jukelet_domain::tile::{Icon, ImageRef, Tile};
+use jukelet_render::{FontSet, Image, Picture, Profile, Rgb, Theme, render};
 
 fn fonts() -> FontSet {
     FontSet::new(
@@ -22,7 +22,7 @@ fn tile(icon: Option<&str>, label: &str) -> Tile {
 }
 
 fn draw(tile: &Tile, size: u16) -> Image {
-    render(tile, &Profile { size }, &Theme::default(), &fonts()).expect("the tile renders")
+    render(tile, None, &Profile { size }, &Theme::default(), &fonts()).expect("the tile renders")
 }
 
 /// The smallest box around the pixels that are not background: left, top, right, bottom, inclusive.
@@ -214,6 +214,109 @@ fn a_word_wider_than_the_tile_is_broken_not_lost() {
 fn tiny_and_empty_profiles_do_not_panic() {
     for size in [0, 1, 2, 7, 16] {
         let image = draw(&tile(Some("📖"), "Baśnie braci Grimm"), size);
+        assert_eq!((image.width(), image.height()), (size, size));
+    }
+}
+
+fn picture_tile(instead: Option<&str>, label: &str) -> Tile {
+    Tile {
+        icon: Some(Icon::Picture {
+            image: ImageRef::File("tiles/a.png".into()),
+            instead: instead.map(Into::into),
+        }),
+        label: label.into(),
+        ..Tile::default()
+    }
+}
+
+/// An opaque grey picture of `width` × `height` pixels.
+fn grey(width: u16, height: u16) -> Picture {
+    let pixels = usize::from(width) * usize::from(height);
+    Picture::new(width, height, [128, 128, 128, 255].repeat(pixels)).unwrap()
+}
+
+fn with_picture(tile: &Tile, picture: &Picture, size: u16) -> Image {
+    render(
+        tile,
+        Some(picture),
+        &Profile { size },
+        &Theme::default(),
+        &fonts(),
+    )
+    .expect("the tile renders")
+}
+
+#[test]
+fn a_picture_alone_is_centred_and_keeps_its_proportions() {
+    for size in SIZES {
+        let (left, top, right, bottom) = ink(&with_picture(
+            &picture_tile(None, ""),
+            &grey(300, 100),
+            size,
+        ))
+        .unwrap();
+        let (width, height) = (right - left + 1, bottom - top + 1);
+        assert!(
+            width.abs_diff(height * 3) <= 3,
+            "{size}: {width} × {height}"
+        );
+        assert!(
+            left.abs_diff(size - 1 - right) <= 1,
+            "{size}: {left}..{right}"
+        );
+        assert!(
+            top.abs_diff(size - 1 - bottom) <= 1,
+            "{size}: {top}..{bottom}"
+        );
+        let margin = (f32::from(size) * 0.06).round() as u16;
+        assert!(
+            left >= margin && right < size - margin,
+            "{size}: {left}..{right}"
+        );
+    }
+}
+
+#[test]
+fn a_small_picture_is_enlarged_to_the_size_of_an_icon() {
+    let small = with_picture(&picture_tile(None, ""), &grey(4, 4), 96);
+    let large = with_picture(&picture_tile(None, ""), &grey(400, 400), 96);
+    assert_eq!(small, large);
+}
+
+#[test]
+fn a_picture_that_is_not_there_is_not_an_empty_key() {
+    for size in SIZES {
+        let missing = draw(&picture_tile(None, ""), size);
+        assert!(ink(&missing).is_some(), "{size}: a placeholder stands in");
+        // The emoji a placement gives to stand in for its picture is drawn as an emoji icon would be.
+        assert_eq!(
+            draw(&picture_tile(Some("📖"), "Bajki"), size),
+            draw(&tile(Some("📖"), "Bajki"), size)
+        );
+        // The label stays where it is when the picture arrives.
+        let label_only = |image: &Image| {
+            let lower = (size * 2 / 3..size).flat_map(|y| (0..size).map(move |x| (x, y)));
+            lower.map(|(x, y)| image.pixel(x, y)).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            label_only(&draw(&picture_tile(None, "Bajki"), size)),
+            label_only(&with_picture(
+                &picture_tile(None, "Bajki"),
+                &grey(10, 10),
+                size
+            ))
+        );
+    }
+}
+
+#[test]
+fn tiny_and_empty_profiles_do_not_panic_with_a_picture() {
+    for size in [0, 1, 2, 7, 16] {
+        let image = with_picture(
+            &picture_tile(None, "Baśnie braci Grimm"),
+            &grey(30, 7),
+            size,
+        );
         assert_eq!((image.width(), image.height()), (size, size));
     }
 }

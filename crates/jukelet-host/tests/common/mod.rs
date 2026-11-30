@@ -349,6 +349,7 @@ pub fn drawn(icon: Option<&str>, label: &str, live: Live) -> Option<Image> {
     };
     let image = render(
         &tile,
+        None,
         &Profile { size: 72 },
         &Theme::default(),
         &FontSet::bundled(),

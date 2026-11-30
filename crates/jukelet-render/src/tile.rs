@@ -2,6 +2,7 @@
 
 use crate::font::FontSet;
 use crate::image::{Image, Rgb};
+use crate::picture::{self, Picture};
 use crate::text::{Face, wrap};
 use core::fmt;
 use harfrust::ShapeError;
@@ -71,9 +72,16 @@ const ICON_SIZE_WITH_LABEL: f32 = 0.42;
 const ICON_SIZE_ALONE: f32 = 0.6;
 const FRAME: f32 = 0.04;
 
-/// Renders a tile. The same arguments give the same image on every machine.
+/// What stands in for a picture that cannot be had and has no emoji to stand in for it: a framed picture, drawn
+/// in a colour between the foreground and the background, so that the key does not look empty.
+const PLACEHOLDER: &str = "🖼";
+
+/// Renders a tile. `picture` is the picture of its icon, if the icon is one and the host has it; without it a
+/// picture icon is drawn as the emoji the tile gives instead, or as a placeholder. The same arguments give the
+/// same image on every machine.
 pub fn render(
     tile: &Tile,
+    picture: Option<&Picture>,
     profile: &Profile,
     theme: &Theme,
     fonts: &FontSet,
@@ -108,21 +116,41 @@ pub fn render(
         icon_bottom = top;
     }
 
-    // The icon: centred in what the label leaves free, by its ink and not by its advance.
-    if let Some(Icon::Emoji(emoji)) = &tile.icon {
-        let size = if has_label {
-            ICON_SIZE_WITH_LABEL
-        } else {
-            ICON_SIZE_ALONE
-        };
+    // The icon: centred in what the label leaves free, an emoji by its ink and not by its advance.
+    let size = if has_label {
+        ICON_SIZE_WITH_LABEL
+    } else {
+        ICON_SIZE_ALONE
+    };
+    let centre_y = (margin + icon_bottom) / 2.0;
+    let glyph = match (&tile.icon, picture) {
+        (None, _) => None,
+        (Some(Icon::Emoji(emoji)), _) => Some((emoji.as_str(), theme.foreground)),
+        (Some(Icon::Picture { .. }), Some(picture)) => {
+            let box_side = round(side * size);
+            let left = round((side - box_side) / 2.0);
+            let top = round(centre_y - box_side / 2.0).max(0.0);
+            picture::draw(
+                &mut image,
+                picture,
+                left as u16,
+                top as u16,
+                box_side as u16,
+            );
+            None
+        }
+        (Some(Icon::Picture { instead, .. }), None) => Some(match instead {
+            Some(emoji) => (emoji.as_str(), theme.foreground),
+            None => (PLACEHOLDER, between(theme.foreground, theme.background)),
+        }),
+    };
+    if let Some((emoji, colour)) = glyph {
         let face = Face::new(&fonts.emoji, round(side * size));
         let line = face.shape(emoji)?;
         if let Some(ink) = face.ink(&line) {
-            let centre_x = side / 2.0;
-            let centre_y = (margin + icon_bottom) / 2.0;
-            let x = round(centre_x - (ink.left + ink.right) / 2.0);
+            let x = round(side / 2.0 - (ink.left + ink.right) / 2.0);
             let baseline = round(centre_y + (ink.bottom + ink.top) / 2.0);
-            face.draw(&line, x, baseline, theme.foreground, &mut image);
+            face.draw(&line, x, baseline, colour, &mut image);
         }
     }
 
@@ -147,6 +175,16 @@ pub fn render(
     }
 
     Ok(image)
+}
+
+/// The colour halfway between two.
+fn between(one: Rgb, other: Rgb) -> Rgb {
+    let mean = |a: u8, b: u8| ((u16::from(a) + u16::from(b)) / 2) as u8;
+    Rgb(
+        mean(one.0, other.0),
+        mean(one.1, other.1),
+        mean(one.2, other.2),
+    )
 }
 
 const FULL: u8 = 255;
