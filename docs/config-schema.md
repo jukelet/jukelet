@@ -455,7 +455,7 @@ part, in `jukelet-core::config` (the model and its validation) and `jukelet-host
 |---|---|
 | `schema` | Must be 1 |
 | `sources`, `outputs` | `plugin` and free-form `settings` per instance |
-| `stations` | Exactly one station, with `surfaces` (`plugin` and `settings` each; every device the plugin reports is used), `output` (`<output>/<device>`) and `default-profile`. The surface plugin `streamdeck` has one setting, `brightness` (0 to 100), refuses any other, and can be a surface once; `match:` of the draft is not built |
+| `stations` | Exactly one station, with `surfaces` (`plugin` and `settings` each; every device the plugin reports is used), `output` (`<output>/<device>`), `default-profile`, `brightness` (0 to 100 per cent) and `dim: { after-inactivity, to }` (a time as `90s`, `2m` or `1h`, and a brightness no higher than the station's). Without the last two a surface is left as bright as it is. The surface plugin `streamdeck` takes no settings and can be a surface once; `match:` of the draft is not built |
 | `profiles` | `name` and `home` |
 | `screens` | `name` and `placements` with `order`, `item`, `label` and `icon: { emoji: … }` |
 
