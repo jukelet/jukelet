@@ -190,6 +190,16 @@ Built in A2 on 2026-11-30; `config-schema.md`, section 10, says what a document 
 - A request through the API (A6) reaches the node through the server's `Ask`, and the server has no plugins: the
   function that starts the node returns `(Node, Tick)`. A6 has to hand the server the plugins, or route its
   changes through the ticker as A4 does.
+- The budget "configuration apply (one placement)" is measured by the benchmark for `Node::apply` alone
+  (`performance-budgets.md`, section 3). What comes before it, reading the files again, merging and validating,
+  is not measured; A4 runs that on the node's thread or beside it and has to say which and what it costs.
+- `apply` does not ask a source again for an item it already described, so that a source which does not answer
+  just now takes no working tile away. The other side of that: a title or a form that changed at the source is
+  not noticed until the item leaves and joins the configuration, or the source's settings change, or the node
+  restarts. Change watching for sources is row C5.
+- Found by the review of A3 and left: when a tile cannot be rendered, `Node::show` leaves its key out of what
+  the API says the surface shows, so a client that presses by position presses the wrong key. It is older than
+  A3 and no label is known that the renderer refuses; rows B4 and B5 work on what a tile shows.
 - Not built of flow 7: the change is not recorded (the audit trail of ADR 0005, with the origin "file"), and no
   event tells the clients of the API that the configuration changed; they see the redrawn surfaces. A changed
   instance is created while the old one exists, so a plugin that holds a device exclusively refuses a change of

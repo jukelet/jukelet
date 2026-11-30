@@ -74,6 +74,11 @@ Notes:
   node (configuration, core, renderer) with simulated devices, on 6-, 15- and 32-key grids, with the tile cache
   warm and cold. The pressed key is the last of a full screen, because the node still sends a whole page when one
   tile changes.
+- Since milestone 0.1 it also measures **configuration apply** for one placement: a configuration in which the
+  last placement of a full screen has another label, from the node being handed it (`Node::apply`) to the screen
+  being handed to the surface, with the label drawn before (warm) and never (cold). Reading the documents from
+  disk, merging and validating them is not in the measurement. On an Apple M3 Pro on 2026-11-30 the 95th
+  percentiles were 0.02 to 0.05 ms warm and 0.10 to 0.17 ms cold; nothing was measured on a Raspberry Pi.
 - It takes its own timestamps where the image and the play request are handed to the simulated devices. Spans
   per effect (NF-OBS-1) do not exist yet.
 - It runs on every pull request on a hosted x86_64 runner and fails if a 95th percentile exceeds the Full budget.
