@@ -482,6 +482,7 @@ impl Node {
                 light: station.light,
             }),
         });
+        self.rename_screens();
 
         for (number, output) in new_outputs {
             self.outputs.insert(number, output);
@@ -812,6 +813,36 @@ impl Node {
             });
         }
         self.screens.insert(surface, screen);
+    }
+
+    /// Gives the screens that surfaces show the names the configuration gives them now. The core sends a surface
+    /// tiles when they, their screen or their page change; a screen that is only renamed changes none of them, so
+    /// the surface keeps its images and the clients of the API are told the new name here.
+    fn rename_screens(&mut self) {
+        for (surface, shown) in &mut self.screens {
+            let name = self
+                .config
+                .screens
+                .get(&shown.screen)
+                .map(|screen| screen.name());
+            let name = name.unwrap_or_default();
+            if shown.name == name {
+                continue;
+            }
+            shown.name = name.to_owned();
+            let device = self.surfaces.values().find_map(|instance| {
+                let mut devices = instance.devices.iter();
+                devices
+                    .find(|(_, (id, _))| id == surface)
+                    .map(|(device, _)| device)
+            });
+            if let Some(named) = device.and_then(|device| device.parse().ok()) {
+                self.changes.push(stream::Event::SurfaceChanged {
+                    surface: named,
+                    screen: shown.clone(),
+                });
+            }
+        }
     }
 
     /// Hands a play request to the output. If the output refuses it, the core is told that it stopped, so that
