@@ -143,8 +143,9 @@ impl Layers {
 
     /// Reads the layers from disk. The layer `files` is one file, or every file in a folder and in the folders
     /// inside it whose name ends in `.yaml` or `.yml`; names that start with a dot are passed over. The layer
-    /// `managed` is one file, which need not exist: nothing was changed through the program yet. It must not
-    /// lie where the layer `files` finds it, or it is read as a document of both.
+    /// `managed` is one file, which need not exist: nothing was changed through the program yet. A managed
+    /// file that lies where the layer `files` finds it is refused. A folder below that cannot be read is an
+    /// error: it may hold a document, and a configuration must not mean less than it says.
     ///
     /// Nothing is checked here beyond that the files can be read; [`Layers::config`] does the rest.
     pub fn read(files: &Path, managed: Option<&Path>) -> Result<Self, Vec<Diagnostic>> {
@@ -179,6 +180,7 @@ impl Layers {
         } else {
             paths.push(files.to_path_buf());
         }
+        let layers_paths = paths.clone();
         for path in paths {
             match std::fs::read_to_string(&path) {
                 Ok(text) => layers = layers.with(Layer::Files, path.display().to_string(), text),
@@ -187,6 +189,25 @@ impl Layers {
         }
 
         if let Some(path) = managed {
+            // A managed file that the walk above found would be a document of both layers, and the clash
+            // between its two readings would be reported as if the person had written an entity twice.
+            let same = |other: &PathBuf| match (path.canonicalize(), other.canonicalize()) {
+                (Ok(one), Ok(other)) => one == other,
+                _ => false,
+            };
+            if layers_paths.iter().any(same) {
+                problems.push(Diagnostic {
+                    layer: Some(Layer::Managed),
+                    file: Some(path.display().to_string()),
+                    position: None,
+                    path: None,
+                    message: format!(
+                        "the managed file is among the documents of {}; keep it outside, or below a folder \
+                         whose name starts with a dot",
+                        files.display()
+                    ),
+                });
+            }
             match std::fs::read_to_string(path) {
                 Ok(text) => layers = layers.with(Layer::Managed, path.display().to_string(), text),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -300,7 +321,8 @@ struct Finder<'a> {
 
 impl Finder<'_> {
     /// A diagnostic for a problem at a path. It names the document given, or else the one that says the value
-    /// at the path or the nearest value around it. A problem with what no document says is put to the one
+    /// at the path or the nearest value around it, which for a map is the highest document that adds to it. A
+    /// problem with what no document says is put to the one
     /// document outside the defaults, if there is one only.
     fn diagnostic(&mut self, document: Option<usize>, path: String, message: String) -> Diagnostic {
         let document = document.or_else(|| self.merged.origin(&path)).or_else(|| {
