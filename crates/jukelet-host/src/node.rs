@@ -574,9 +574,10 @@ impl Node {
         Ok(true)
     }
 
-    /// Tells the node that time went by. The core has no clock: surfaces dim, and whatever else waits for a
-    /// while, when the program that runs the node says how long it has been. Time is handed on in tenths of a
-    /// second, which is finer than anything a household notices.
+    /// Tells the node that time went by. The core has no clock: surfaces dim, a start that is not audible in time
+    /// is given up, and whatever else waits for a while, when the program that runs the node says how long it has
+    /// been. Time is handed on in tenths of a second, which is finer than anything a household notices, and only
+    /// while the core waits for something; a tenth of a second in which nothing changes sends no image.
     pub fn advance(&mut self, elapsed: Duration) {
         const STEP: Duration = Duration::from_millis(100);
         // The pictures in use are read again now and then, whatever the core waits for.
@@ -794,6 +795,15 @@ impl Node {
         for output in self.core.step(input) {
             match output {
                 CoreOutput::Event(event) => {
+                    if let Event::StartTimedOut { output, item } = &event {
+                        // Not swallowed: the tiles say that it did not play, and the log says why.
+                        let title = self.titles.get(item).map_or("an item", String::as_str);
+                        let seconds = jukelet_core::STARTING_TIMEOUT.as_secs();
+                        self.log.push(format!(
+                            "the output '{output}' did not make '{title}' audible within {seconds} s; it was told \
+                             to stop"
+                        ));
+                    }
                     self.follow(&event);
                     self.events.push(event);
                 }

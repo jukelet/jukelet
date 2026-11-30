@@ -190,7 +190,7 @@ fn a_refusal_shows_on_the_screen_and_changes_no_playback() {
     let shown = screen(&home);
     assert_eq!(
         (shown.keys[2].live, shown.keys[2].text.as_str()),
-        (Live::Refused, "Kind of Blue, cannot be played")
+        (Live::Refused, "Kind of Blue, did not play")
     );
     assert_eq!(playing(&home).now, None);
     let changes = home.node.take_changes();

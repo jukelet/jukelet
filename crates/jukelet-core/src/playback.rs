@@ -3,15 +3,28 @@
 //! The core records only what it started itself (invariant 10). Sessions with an owner, queues, progress and
 //! takeover arrive with profiles and ADR 0014; for now an output plays at most one item and a new request
 //! replaces it.
+//!
+//! A request is **starting** from the press until the output reports that it plays (or pauses) it: the busy
+//! indicator of its tiles. A start that is not audible within [`STARTING_TIMEOUT`] is given up: the output is told
+//! to stop, so that nothing begins to sound later unseen, and the item's tiles say that it did not play
+//! (requirements, section 2: "a starting indicator until sound is actually audible, with a timeout";
+//! `docs/architecture/flows.md`, flow 1). A second press on the item while it starts is dropped.
 
 use crate::{Effect, Event, Output, PlayId, Refusal, SurfaceId, Transport};
 use alloc::collections::BTreeMap;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::time::Duration;
 use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::item::Item;
 use jukelet_domain::playback::{Accepts, Transformer, resolve};
 use jukelet_domain::tile::Live;
+
+/// How long an output may take to make a request audible before the core gives up on it: from the press, or from
+/// the output's report that it is transitioning again after it played. Sonos made a radio stream audible after
+/// 2.4 s and a Spotify track after 3.6 s (ADR 0002, check 1); the timeout leaves several times that. One value
+/// for every output until outputs say how long they take (`performance-budgets.md`: "a timeout per output").
+pub const STARTING_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Debug, Clone)]
 pub(crate) struct Playback {
@@ -27,16 +40,41 @@ pub(crate) struct Playback {
 #[derive(Debug, Clone)]
 struct Attached {
     accepts: Accepts,
-    /// The request Jukelet last gave this output, until the output reports that it stopped.
+    /// The request Jukelet last gave this output, until the output reports that it stopped or the start times out.
     playing: Option<Current>,
+    /// The request whose start timed out, until the next request or the next press: its tiles say that it did not
+    /// play.
+    failed: Option<Asked>,
 }
 
-#[derive(Debug, Clone, Copy)]
+/// What a press asked for, as tiles show it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Asked {
+    pub(crate) item: ItemId,
+}
+
+#[derive(Debug, Clone)]
 struct Current {
     play: PlayId,
-    item: ItemId,
+    asked: Asked,
     /// The last transport the output reported for the request; nothing before its first report.
     transport: Option<Transport>,
+    /// Milliseconds the request has been starting: since it was made, or since the output reported that it was
+    /// transitioning again after it had played or paused.
+    waited: u64,
+}
+
+impl Current {
+    /// Whether the output has not made the request audible: before its first report, and while it transitions.
+    fn starting(&self) -> bool {
+        matches!(self.transport, None | Some(Transport::Transitioning))
+    }
+}
+
+/// What an output plays of Jukelet's, or the start that timed out on it, as tiles show it.
+pub(crate) struct Now<'a> {
+    pub(crate) asked: &'a Asked,
+    pub(crate) live: Live,
 }
 
 impl Playback {
@@ -74,6 +112,7 @@ impl Playback {
             Attached {
                 accepts,
                 playing: None,
+                failed: None,
             },
         );
         vec![Output::Event(Event::OutputAttached { output })]
@@ -88,8 +127,9 @@ impl Playback {
         }
     }
 
-    /// A press on `surface` asked for `item`. Either the output is told to play it, or the press is refused
-    /// with the reason.
+    /// A press on `surface` asked for `item`. Either the output is told to play it, or the press is refused with
+    /// the reason, or, when the output is still starting that item, the press is dropped and nothing is returned
+    /// (flow 1: "a second press on a tile whose play command is still starting is dropped").
     pub(crate) fn play(&mut self, surface: SurfaceId, item: ItemId) -> Vec<Output> {
         let refuse = |reason| {
             vec![Output::Event(Event::PlayRefused {
@@ -105,16 +145,23 @@ impl Playback {
         let Some(attached) = self.outputs.get_mut(&output) else {
             return refuse(Refusal::OutputUnavailable { output });
         };
+        if (attached.playing.as_ref())
+            .is_some_and(|current| current.asked.item == item && current.starting())
+        {
+            return Vec::new();
+        }
         let plan = match resolve(&known.forms, &attached.accepts, &self.transformers) {
             Ok(plan) => plan,
             Err(reason) => return refuse(Refusal::NotPlayable(reason)),
         };
         let play = PlayId(self.next_play);
         self.next_play += 1;
+        attached.failed = None;
         attached.playing = Some(Current {
             play,
-            item,
+            asked: Asked { item },
             transport: None,
+            waited: 0,
         });
         vec![
             Output::Event(Event::PlayRequested {
@@ -160,8 +207,13 @@ impl Playback {
         if play != current.play {
             return Vec::new();
         }
-        let item = current.item;
-        current.transport = Some(state);
+        let item = current.asked.item;
+        let before = current.transport.replace(state);
+        // A start counts from the request, and again from a report that the output transitions after it played.
+        let audible = matches!(before, Some(Transport::Playing | Transport::Paused));
+        if !current.starting() || audible {
+            current.waited = 0;
+        }
         if state == Transport::Stopped {
             attached.playing = None;
         }
@@ -179,18 +231,76 @@ impl Playback {
 
     /// How a tile that shows `item` should look, given what the default output plays.
     pub(crate) fn live(&self, item: ItemId) -> Live {
-        let current = self
-            .outputs
-            .get(&self.default_output)
-            .and_then(|attached| attached.playing);
-        match current {
-            Some(current) if current.item == item => match current.transport {
+        match self.now() {
+            Some(now) if now.asked.item == item => now.live,
+            _ => Live::Idle,
+        }
+    }
+
+    /// What the default output plays of Jukelet's and how, or the start that timed out on it; nothing if neither.
+    pub(crate) fn now(&self) -> Option<Now<'_>> {
+        let attached = self.outputs.get(&self.default_output)?;
+        if let Some(current) = &attached.playing {
+            let live = match current.transport {
                 None | Some(Transport::Transitioning) => Live::Starting,
                 Some(Transport::Playing) => Live::Playing,
                 Some(Transport::Paused) => Live::Paused,
                 Some(Transport::Stopped) => Live::Idle,
-            },
-            _ => Live::Idle,
+            };
+            return Some(Now {
+                asked: &current.asked,
+                live,
+            });
+        }
+        (attached.failed.as_ref()).map(|asked| Now {
+            asked,
+            live: Live::Refused,
+        })
+    }
+
+    /// Whether a request is starting on some output, so that time going by matters.
+    pub(crate) fn waits(&self) -> bool {
+        (self.outputs.values())
+            .any(|attached| attached.playing.as_ref().is_some_and(Current::starting))
+    }
+
+    /// Time went by. A request that has been starting for [`STARTING_TIMEOUT`] is given up: the output is told to
+    /// stop, which it reports as for any other request, and the item's tiles say that it did not play until the
+    /// next request or press.
+    pub(crate) fn pass(&mut self, millis: u32) -> Vec<Output> {
+        let timeout = STARTING_TIMEOUT.as_millis() as u64;
+        let mut outputs = Vec::new();
+        for (output, attached) in &mut self.outputs {
+            let Some(current) = attached
+                .playing
+                .as_mut()
+                .filter(|current| current.starting())
+            else {
+                continue;
+            };
+            current.waited = current.waited.saturating_add(u64::from(millis));
+            if current.waited < timeout {
+                continue;
+            }
+            let Some(current) = attached.playing.take() else {
+                continue;
+            };
+            outputs.push(Output::Event(Event::StartTimedOut {
+                output: output.clone(),
+                item: current.asked.item,
+            }));
+            outputs.push(Output::Effect(Effect::Stop {
+                output: output.clone(),
+            }));
+            attached.failed = Some(current.asked);
+        }
+        outputs
+    }
+
+    /// A press: the mark of a start that timed out has said what it had to.
+    pub(crate) fn forget_failure(&mut self) {
+        for attached in self.outputs.values_mut() {
+            attached.failed = None;
         }
     }
 }

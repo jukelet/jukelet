@@ -1,0 +1,260 @@
+//! Core scenarios for the busy indicator and its timeout: flow 1 from the press to sound, and what happens when the
+//! sound does not come (requirements, section 2: "a starting indicator until sound is actually audible, with a
+//! timeout"; `docs/architecture/flows.md`, flow 1).
+//!
+//! The core has no clock: time passes when a test says so, which makes the timeout exact to the millisecond.
+
+use jukelet_core::{
+    Core, Effect, Event, Input, Output, PlayId, STARTING_TIMEOUT, Setup, SurfaceId, Transport,
+};
+use jukelet_domain::id::{ConfigKey, ItemId};
+use jukelet_domain::item::Item;
+use jukelet_domain::layout::Grid;
+use jukelet_domain::playback::{Accepts, Form, Scheme};
+use jukelet_domain::screen::{Placement, Screen, Target};
+use jukelet_domain::tile::Live;
+use std::collections::BTreeMap;
+
+const DECK: SurfaceId = SurfaceId(1);
+
+fn speaker() -> ConfigKey {
+    "living-room".parse().unwrap()
+}
+
+fn radio(name: &str) -> Item {
+    Item {
+        id: ItemId::derive(&"radio".parse().unwrap(), name),
+        title: name.into(),
+        forms: vec![Form::HttpStream {
+            scheme: Scheme::Http,
+            url: format!("http://stream.example/{name}.aac"),
+        }],
+    }
+}
+
+/// A deck of 2 × 3 keys with two radio stations on the first two, and a speaker that fetches plain HTTP.
+fn node() -> Core {
+    let placements = ["trojka", "jazz"]
+        .into_iter()
+        .enumerate()
+        .map(|(index, name)| Placement {
+            key: name.parse().unwrap(),
+            order: index as i32,
+            label: String::new(),
+            icon: None,
+            target: Some(Target::Item(radio(name).id)),
+        });
+    let mut core = Core::new(Setup {
+        screens: BTreeMap::from([(
+            "home".parse().unwrap(),
+            Screen::new("home".parse().unwrap(), "Start", placements).unwrap(),
+        )]),
+        home: "home".parse().unwrap(),
+        items: vec![radio("trojka"), radio("jazz")],
+        default_output: speaker(),
+        transformers: Vec::new(),
+        light: None,
+    });
+    core.step(Input::SurfaceAttached {
+        surface: DECK,
+        grid: Grid::new(2, 3).unwrap(),
+        name: "deck".into(),
+    });
+    core.step(Input::OutputAttached {
+        output: speaker(),
+        accepts: Accepts {
+            schemes: vec![Scheme::Http],
+            ..Accepts::default()
+        },
+    });
+    core
+}
+
+fn press(key: usize) -> Input {
+    Input::KeyPressed { surface: DECK, key }
+}
+
+fn report(play: u64, state: Transport) -> Input {
+    Input::TransportChanged {
+        output: speaker(),
+        play: PlayId(play),
+        state,
+    }
+}
+
+fn pass(millis: u64) -> Input {
+    Input::TimePassed {
+        millis: u32::try_from(millis).unwrap(),
+    }
+}
+
+const TIMEOUT: u64 = STARTING_TIMEOUT.as_millis() as u64;
+
+/// The live states of the two stations' tiles, if these outputs send the deck tiles.
+fn lives(outputs: &[Output]) -> Option<[Live; 2]> {
+    outputs.iter().find_map(|output| match output {
+        Output::Effect(Effect::ShowTiles {
+            surface: DECK,
+            tiles,
+            ..
+        }) => Some([tiles[0].live, tiles[1].live]),
+        _ => None,
+    })
+}
+
+fn events(outputs: &[Output]) -> Vec<Event> {
+    (outputs.iter())
+        .filter_map(|output| match output {
+            Output::Event(event) => Some(event.clone()),
+            Output::Effect(_) => None,
+        })
+        .collect()
+}
+
+fn plays(outputs: &[Output]) -> usize {
+    (outputs.iter())
+        .filter(|output| matches!(output, Output::Effect(Effect::Play { .. })))
+        .count()
+}
+
+#[test]
+fn the_busy_indicator_shows_at_once_and_ends_when_the_sound_comes() {
+    let mut core = node();
+    assert!(!core.waits(), "nothing starts, so time does not matter");
+
+    // Feedback is in the step of the press, before the request to the output.
+    let outputs = core.step(press(0));
+    assert_eq!(lives(&outputs), Some([Live::Starting, Live::Idle]));
+    assert!(core.waits(), "a start may time out");
+
+    // Transitioning is still starting; time that passes changes no tile.
+    assert_eq!(lives(&core.step(report(1, Transport::Transitioning))), None);
+    let outputs = core.step(pass(TIMEOUT - 1));
+    assert_eq!(outputs, Vec::new(), "no tile, no event, no effect");
+
+    // Sound: the indicator goes, and the core waits for nothing.
+    let outputs = core.step(report(1, Transport::Playing));
+    assert_eq!(lives(&outputs), Some([Live::Playing, Live::Idle]));
+    assert!(!core.waits());
+    assert_eq!(core.step(pass(10 * TIMEOUT)), Vec::new());
+}
+
+/// The failure B5 exists to prevent: a busy indicator that never ends.
+#[test]
+fn a_start_that_is_not_audible_in_time_is_given_up_and_says_so() {
+    let mut core = node();
+    core.step(press(0));
+    core.step(report(1, Transport::Transitioning));
+    assert_eq!(core.step(pass(TIMEOUT - 100)), Vec::new());
+
+    let outputs = core.step(pass(100));
+    assert_eq!(
+        events(&outputs),
+        [Event::StartTimedOut {
+            output: speaker(),
+            item: radio("trojka").id
+        }]
+    );
+    // The tile says that it did not play, and the output is told to stop, so that nothing sounds later unseen.
+    assert_eq!(lives(&outputs), Some([Live::Refused, Live::Idle]));
+    assert!(outputs.contains(&Output::Effect(Effect::Stop { output: speaker() })));
+    assert!(!core.waits(), "nothing is starting any more");
+
+    // What the output says of the request afterwards is not recorded: it was given up.
+    assert_eq!(core.step(report(1, Transport::Playing)), Vec::new());
+    assert_eq!(core.step(report(1, Transport::Stopped)), Vec::new());
+
+    // The mark stays until the next press, which may start the item again.
+    assert_eq!(core.step(pass(60_000)), Vec::new());
+    let outputs = core.step(press(0));
+    assert_eq!(plays(&outputs), 1);
+    assert_eq!(lives(&outputs), Some([Live::Starting, Live::Idle]));
+}
+
+#[test]
+fn an_output_that_never_reports_times_out_too() {
+    let mut core = node();
+    core.step(press(1));
+    let outputs = core.step(pass(TIMEOUT));
+    assert_eq!(lives(&outputs), Some([Live::Idle, Live::Refused]));
+    assert_eq!(
+        events(&outputs),
+        [Event::StartTimedOut {
+            output: speaker(),
+            item: radio("jazz").id
+        }]
+    );
+}
+
+#[test]
+fn a_second_press_on_a_starting_tile_is_dropped() {
+    let mut core = node();
+    core.step(press(0));
+    core.step(pass(TIMEOUT / 2));
+    let outputs = core.step(press(0));
+    assert_eq!(outputs, Vec::new(), "no request, no event, no tile");
+    // The timeout still counts from the first press.
+    let outputs = core.step(pass(TIMEOUT / 2));
+    assert_eq!(lives(&outputs), Some([Live::Refused, Live::Idle]));
+
+    // Once the item plays, a press asks for it again, as before.
+    core.step(press(0));
+    core.step(report(2, Transport::Playing));
+    assert_eq!(plays(&core.step(press(0))), 1);
+}
+
+#[test]
+fn another_item_replaces_a_start_and_has_its_own_time() {
+    let mut core = node();
+    core.step(press(0));
+    core.step(pass(TIMEOUT - 1000));
+    let outputs = core.step(press(1));
+    assert_eq!(plays(&outputs), 1);
+    assert_eq!(lives(&outputs), Some([Live::Idle, Live::Starting]));
+    assert_eq!(core.step(pass(TIMEOUT - 1)), Vec::new());
+    let outputs = core.step(pass(1));
+    assert_eq!(lives(&outputs), Some([Live::Idle, Live::Refused]));
+}
+
+#[test]
+fn transitioning_after_playing_is_a_new_start_with_its_own_time() {
+    let mut core = node();
+    core.step(press(0));
+    core.step(pass(TIMEOUT - 1000));
+    core.step(report(1, Transport::Playing));
+    // Buffering in the middle of a stream: busy again, counted from the report.
+    let outputs = core.step(report(1, Transport::Transitioning));
+    assert_eq!(lives(&outputs), Some([Live::Starting, Live::Idle]));
+    assert_eq!(core.step(pass(TIMEOUT - 1)), Vec::new());
+    let outputs = core.step(report(1, Transport::Playing));
+    assert_eq!(lives(&outputs), Some([Live::Playing, Live::Idle]));
+    assert_eq!(core.step(pass(TIMEOUT)), Vec::new());
+}
+
+#[test]
+fn a_paused_item_does_not_time_out() {
+    let mut core = node();
+    core.step(press(0));
+    core.step(report(1, Transport::Paused));
+    assert!(!core.waits());
+    assert_eq!(core.step(pass(10 * TIMEOUT)), Vec::new());
+}
+
+#[test]
+fn an_output_that_leaves_while_starting_takes_the_indicator_with_it() {
+    let mut core = node();
+    core.step(press(0));
+    let outputs = core.step(Input::OutputDetached { output: speaker() });
+    assert_eq!(lives(&outputs), Some([Live::Idle, Live::Idle]));
+    assert!(!core.waits());
+}
+
+#[test]
+fn a_press_elsewhere_takes_the_mark_of_a_timeout_away() {
+    let mut core = node();
+    core.step(press(0));
+    core.step(pass(TIMEOUT));
+    // An empty key: nothing to do, but the press is a new moment.
+    let outputs = core.step(press(5));
+    assert_eq!(lives(&outputs), Some([Live::Idle, Live::Idle]));
+}

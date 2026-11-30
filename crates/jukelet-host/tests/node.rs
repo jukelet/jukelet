@@ -419,3 +419,67 @@ fn a_surface_left_alone_dims_and_a_press_wakes_it_without_playing() {
     assert_eq!(plain.surface.borrow().brightness("deck"), Some(100));
     assert_eq!(plain.node.take_log().len(), 1, "only the missing item");
 }
+
+/// The busy indicator through the node: an output that never makes the item audible does not leave the tile busy
+/// for ever. The tile says that it did not play, the output is told to stop, the API says that nothing plays, and
+/// the log says why.
+#[test]
+fn a_start_that_never_becomes_audible_is_given_up_and_reported() {
+    use jukelet_api::playback::NowPlaying;
+    use std::time::Duration;
+    let mut home = household(HOUSEHOLD);
+    home.node.take_log();
+    let output: jukelet_domain::id::ConfigKey = "browser/tab".parse().unwrap();
+    let busy = drawn(Some("🚒"), "Wielki pożar", Live::Starting);
+
+    home.press(0, 0);
+    assert_eq!(home.key(0, 0), busy);
+    let received = home.surface.borrow().received("deck");
+    // The output never reports: time goes by in the steps of the program's loop.
+    let step = Duration::from_millis(20);
+    let steps = jukelet_core::STARTING_TIMEOUT.as_millis() / step.as_millis();
+    for _ in 1..steps {
+        home.node.advance(step);
+    }
+    assert_eq!(home.key(0, 0), busy, "busy until the timeout");
+    assert_eq!(
+        home.surface.borrow().received("deck"),
+        received,
+        "waiting sends no image"
+    );
+    assert!(home.node.take_log().is_empty());
+
+    home.node.advance(step);
+    home.node.pump();
+    assert_eq!(
+        home.node.take_events(),
+        [Event::StartTimedOut {
+            output: output.clone(),
+            item: item("sam/1")
+        }]
+    );
+    assert_eq!(
+        home.key(0, 0),
+        drawn(Some("🚒"), "Wielki pożar", Live::Refused)
+    );
+    assert_eq!(home.surface.borrow().received("deck"), received + 1);
+    let log = home.node.take_log();
+    assert_eq!(
+        log,
+        [
+            "the output 'browser/tab' did not make 'Wielki pożar' audible within 15 s; it was told to stop"
+        ]
+    );
+    let now = home.node.now_playing(&NowPlaying { output }).unwrap();
+    assert_eq!(now.now, None);
+    let screen = home
+        .node
+        .screen(&jukelet_api::surface::Screen {
+            surface: "deck".parse().unwrap(),
+        })
+        .unwrap();
+    assert_eq!(screen.keys[0].text, "Wielki pożar, did not play");
+    // The simulated output was told to stop; nothing it has left to say changes the tile.
+    assert!(!home.output.borrow_mut().tick());
+    assert_eq!(home.tick(), Vec::new());
+}
