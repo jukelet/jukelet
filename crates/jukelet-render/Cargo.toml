@@ -27,4 +27,5 @@ bundled-fonts = []
 decode = ["dep:png", "dep:zune-jpeg"]
 
 [dev-dependencies]
+jpeg-encoder = { workspace = true }
 png = { workspace = true }

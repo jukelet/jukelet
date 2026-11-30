@@ -768,6 +768,7 @@ version = "0.0.0"
 dependencies = [
  "ab_glyph_rasterizer",
  "harfrust",
+ "jpeg-encoder",
  "jukelet-domain",
  "png",
  "zune-jpeg",

@@ -62,3 +62,37 @@ fn what_is_neither_png_nor_jpeg_or_is_broken_is_refused() {
         Err(DecodeError::Broken { format: "JPEG", .. })
     ));
 }
+
+fn jpeg(width: u16, height: u16) -> Vec<u8> {
+    let mut file = Vec::new();
+    let pixels = [40, 90, 220].repeat(usize::from(width) * usize::from(height));
+    jpeg_encoder::Encoder::new(&mut file, 90)
+        .encode(&pixels, width, height, jpeg_encoder::ColorType::Rgb)
+        .unwrap();
+    file
+}
+
+/// A JPEG that ends early is refused, not filled in, and the reason is said on one line without quotes (found by
+/// the review of B4).
+#[test]
+fn a_truncated_jpeg_is_refused_in_plain_words() {
+    let limits = Limits {
+        longest_side: 4096,
+        most_pixels: 16 * 1024 * 1024,
+    };
+    let whole = jpeg(64, 64);
+    assert!(decode(&whole, &limits).is_ok());
+    let mut truncated = whole.clone();
+    truncated.truncate(whole.len() / 2);
+    let error = decode(&truncated, &limits).unwrap_err();
+    assert!(
+        matches!(error, DecodeError::Broken { format: "JPEG", .. }),
+        "{error:?}"
+    );
+    let said = error.to_string();
+    assert!(!said.contains('\n') && !said.contains('"'), "{said:?}");
+    // A header that claims a large picture over a small body.
+    let mut claimed = jpeg(4000, 8);
+    claimed.truncate(claimed.len() * 2 / 3);
+    assert!(decode(&claimed, &limits).is_err());
+}
