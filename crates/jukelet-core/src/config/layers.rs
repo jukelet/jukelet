@@ -373,3 +373,100 @@ fn markers_in_a_list(
         _ => {}
     }
 }
+
+/// What one document of a higher layer says about one value of the layers below it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Override {
+    /// The keys that lead to the value.
+    pub path: String,
+    /// What the layers below have there; nothing if they have nothing.
+    pub before: Option<Value>,
+    /// What the document puts there; nothing if it removes what is there.
+    pub after: Option<Value>,
+}
+
+/// What an override does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Effect {
+    /// There was nothing below.
+    Adds,
+    Changes,
+    Removes,
+    /// The document says what the layers below say already.
+    ChangesNothing,
+    /// The document removes what is not there: the layer below may have changed since.
+    RemovesNothing,
+}
+
+impl Override {
+    #[must_use]
+    pub fn effect(&self) -> Effect {
+        match (&self.before, &self.after) {
+            (None, Some(_)) => Effect::Adds,
+            (Some(before), Some(after)) if before == after => Effect::ChangesNothing,
+            (Some(_), Some(_)) => Effect::Changes,
+            (Some(_), None) => Effect::Removes,
+            (None, None) => Effect::RemovesNothing,
+        }
+    }
+}
+
+/// Lists what a document says against the merge of the layers below it, value by value, in the order of the
+/// document's keys: where maps merge, each value inside them is its own override. The document's `schema` is
+/// not one. A map with a removal marker is the removal of what is below and, if it has other keys, what it
+/// then adds.
+#[must_use]
+pub fn overrides(below: &Map<String, Value>, document: &Map<String, Value>) -> Vec<Override> {
+    let mut found = Vec::new();
+    for (key, value) in document {
+        if key != "schema" && key != REMOVE {
+            compare(below.get(key), value, key.clone(), &mut found);
+        }
+    }
+    found
+}
+
+fn compare(below: Option<&Value>, value: &Value, path: String, found: &mut Vec<Override>) {
+    let Value::Object(map) = value else {
+        return found.push(Override {
+            path,
+            before: below.cloned(),
+            after: Some(value.clone()),
+        });
+    };
+    let removes = map.get(REMOVE) == Some(&Value::Bool(true));
+    let inside = || map.iter().filter(|(key, _)| *key != REMOVE);
+    let below = match below {
+        _ if removes => {
+            found.push(Override {
+                path: path.clone(),
+                before: below.cloned(),
+                after: None,
+            });
+            None
+        }
+        // A map takes the place of something that is no map, or of nothing; an empty one has no value
+        // inside to be listed by, and is listed itself.
+        Some(other) if !other.is_object() => {
+            return found.push(Override {
+                path,
+                before: Some(other.clone()),
+                after: Some(Value::Object(
+                    inside().map(|(k, v)| (k.clone(), v.clone())).collect(),
+                )),
+            });
+        }
+        None if inside().next().is_none() => {
+            return found.push(Override {
+                path,
+                before: None,
+                after: Some(Value::Object(Map::new())),
+            });
+        }
+        below => below,
+    };
+    for (key, value) in inside() {
+        let under = below.and_then(|below| below.get(key));
+        compare(under, value, format!("{path}.{key}"), found);
+    }
+}
