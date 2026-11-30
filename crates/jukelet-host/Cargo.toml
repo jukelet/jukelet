@@ -32,7 +32,13 @@ serde_path_to_error = { workspace = true }
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true }
 
+[features]
+# What tests and benchmarks need and a program must not call, such as `Node::wait_for_pictures`, which blocks the
+# node's thread. This crate's own tests and benchmarks have it through the dev-dependency on the crate below.
+test-support = []
+
 [dev-dependencies]
+jukelet-host = { workspace = true, features = ["test-support"] }
 # The error the renderer returns for a text it cannot shape, for the test of what the node does with it.
 harfrust = { workspace = true }
 # Writes JPEG pictures for the tests of icons.

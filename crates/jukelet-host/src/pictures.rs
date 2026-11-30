@@ -24,7 +24,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
 /// The largest file that is read as a picture.
 pub const MOST_BYTES: u64 = 8 * 1024 * 1024;
@@ -248,12 +248,13 @@ impl Pictures {
     }
 
     /// Waits until every picture asked for has been answered, or until `timeout` has passed; says whether all
-    /// were. The answers are kept for [`Pictures::take`].
+    /// were. The answers are kept for [`Pictures::take`]. For tests and benchmarks only.
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn wait(&mut self, timeout: Duration) -> bool {
-        let until = Instant::now() + timeout;
+        let until = std::time::Instant::now() + timeout;
         while !self.outstanding.is_empty() {
             let Some(worker) = &self.worker else { break };
-            let left = until.saturating_duration_since(Instant::now());
+            let left = until.saturating_duration_since(std::time::Instant::now());
             match worker.done.recv_timeout(left) {
                 Ok(answer) => {
                     self.outstanding.remove(&answer.0);
