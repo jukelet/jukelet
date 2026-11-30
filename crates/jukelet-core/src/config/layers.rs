@@ -378,6 +378,9 @@ fn markers_in_a_list(
 #[derive(Debug, Clone, PartialEq)]
 pub struct Override {
     /// The keys that lead to the value.
+    pub keys: Vec<String>,
+    /// The keys joined with dots, as a path is written everywhere in the configuration. Keys of entities have
+    /// no dots; keys inside the free-form settings of a plugin may, and two such values then share a path.
     pub path: String,
     /// What the layers below have there; nothing if they have nothing.
     pub before: Option<Value>,
@@ -415,49 +418,42 @@ impl Override {
 /// document's keys: where maps merge, each value inside them is its own override. The document's `schema` is
 /// not one. A map with a removal marker is the removal of what is below and, if it has other keys, what it
 /// then adds.
-///
-/// A path is the keys joined with dots, as everywhere in the configuration. Keys of entities have no dots;
-/// keys inside the free-form settings of a plugin may, and two such values can then share a path.
 #[must_use]
 pub fn overrides(below: &Map<String, Value>, document: &Map<String, Value>) -> Vec<Override> {
     let mut found = Vec::new();
     for (key, value) in document {
         if key != "schema" && key != REMOVE {
-            compare(below.get(key), value, key.clone(), &mut found);
+            compare(below.get(key), value, alloc::vec![key.clone()], &mut found);
         }
     }
     found
 }
 
-fn compare(below: Option<&Value>, value: &Value, path: String, found: &mut Vec<Override>) {
+fn compare(below: Option<&Value>, value: &Value, keys: Vec<String>, found: &mut Vec<Override>) {
+    let listed = |keys: Vec<String>, before: Option<&Value>, after: Option<Value>| Override {
+        path: keys.join("."),
+        keys,
+        before: before.cloned(),
+        after,
+    };
     let Value::Object(map) = value else {
-        return found.push(Override {
-            path,
-            before: below.cloned(),
-            after: Some(value.clone()),
-        });
+        return found.push(listed(keys, below, Some(value.clone())));
     };
     let removes = map.get(REMOVE) == Some(&Value::Bool(true));
     let inside = || map.iter().filter(|(key, _)| *key != REMOVE);
     let below = match below {
         _ if removes => {
-            found.push(Override {
-                path: path.clone(),
-                before: below.cloned(),
-                after: None,
-            });
+            found.push(listed(keys.clone(), below, None));
             None
         }
-        // A map takes the place of something that is no map, or of nothing; an empty one has no value
-        // inside to be listed by, and is listed itself.
+        // A map takes the place of something that is no map.
         Some(other) if !other.is_object() => {
-            return found.push(Override {
-                path,
-                before: Some(other.clone()),
-                after: Some(Value::Object(
-                    inside().map(|(k, v)| (k.clone(), v.clone())).collect(),
-                )),
-            });
+            let map = inside().map(|(key, value)| (key.clone(), value.clone()));
+            return found.push(listed(
+                keys,
+                Some(other),
+                Some(Value::Object(map.collect())),
+            ));
         }
         below => below,
     };
@@ -468,19 +464,14 @@ fn compare(below: Option<&Value>, value: &Value, path: String, found: &mut Vec<O
     let first = found.len();
     for (key, value) in inside() {
         let under = below.and_then(|below| below.get(key));
-        compare(under, value, format!("{path}.{key}"), found);
+        let mut deeper = keys.clone();
+        deeper.push(key.clone());
+        compare(under, value, deeper, found);
     }
     // Where nothing is below, the merge makes a map for what the document says inside it. If nothing inside
     // puts a value there, because the map is empty or only removes what is not there, the map is what the
     // document adds: an entity with nothing in it, which a node may refuse.
     if below.is_none() && found[first..].iter().all(|inner| inner.after.is_none()) {
-        found.insert(
-            first,
-            Override {
-                path,
-                before: None,
-                after: Some(Value::Object(Map::new())),
-            },
-        );
+        found.insert(first, listed(keys, None, Some(Value::Object(Map::new()))));
     }
 }
