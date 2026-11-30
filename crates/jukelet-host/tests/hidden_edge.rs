@@ -118,13 +118,20 @@ fn a_hidden_edge_set_on_a_running_node_draws_every_key_again_inside_it() {
         (before.0 + 4, before.1 + 4),
         "the four keys with a tile"
     );
-    // The API serves the new images.
+    // The API serves the images the deck has, by their hashes, so the browser's copy of a surface shows the hidden
+    // edge too (ADR 0022: "The WebUI shows the same rendered image, fetched by hash").
     let shown = node
         .screen(&jukelet_api::surface::Screen {
             surface: "deck".parse().unwrap(),
         })
         .unwrap();
-    assert!(node.tile(&shown.keys[0].tile).is_some());
+    let file = node.tile(&shown.keys[0].tile).expect("the image is served");
+    let mut reader = png::Decoder::new(std::io::Cursor::new(file))
+        .read_info()
+        .unwrap();
+    let mut rgb = vec![0; reader.output_buffer_size().unwrap()];
+    reader.next_frame(&mut rgb).unwrap();
+    assert_eq!(Some(rgb), image(small).map(|image| image.rgb));
 
     let config = layers(None).config().unwrap();
     assert_eq!(node.apply(&config, &plugins), Ok(true));
