@@ -10,6 +10,8 @@
 //! asynchronous runtime, in front of the same `pump`.
 
 mod api;
+#[cfg(test)]
+mod tests;
 
 use jukelet_api::playback::Now;
 use jukelet_api::stream;
@@ -36,6 +38,14 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
+
+/// The function that turns a tile into pixels.
+type Renderer = fn(
+    &Tile,
+    &Profile,
+    &Theme,
+    &FontSet,
+) -> Result<jukelet_render::Image, jukelet_render::RenderError>;
 
 /// The settings of a plugin instance, as the configuration document has them.
 pub type Settings = serde_json::Map<String, serde_json::Value>;
@@ -187,6 +197,8 @@ pub struct Node {
     transformers: Vec<Transformer>,
     fonts: FontSet,
     theme: Theme,
+    /// What draws tiles: the renderer of ADR 0022. A test puts one that refuses in its place.
+    renderer: Renderer,
     /// Where the server serves local files, if the node has a server.
     media_base: Option<String>,
     /// The local files that were handed to an output as a stream, by the name they are served under. Only
@@ -312,6 +324,7 @@ impl Node {
             transformers,
             fonts: FontSet::bundled(),
             theme: Theme::default(),
+            renderer: render,
             media_base: media.map(|base| base.trim_end_matches('/').to_owned()),
             media: HashMap::new(),
             rendered: HashMap::new(),
@@ -754,7 +767,9 @@ impl Node {
         inputs.into_iter().for_each(|input| self.step(input));
     }
 
-    /// Renders tiles and sends them to a surface, one per key.
+    /// Renders tiles and sends them to a surface, one per key. Every key is in what the API says the surface
+    /// shows, at its place, also one whose tile cannot be rendered: a client that presses by position must press
+    /// the key it sees (found by the review of A3).
     fn show(
         &mut self,
         surface: SurfaceId,
@@ -763,11 +778,11 @@ impl Node {
         pages: usize,
         tiles: &[Tile],
     ) {
-        let found = self.surfaces.values_mut().find_map(|instance| {
+        let found = self.surfaces.values().find_map(|instance| {
             let device = instance.devices.iter().find(|(_, (id, _))| *id == surface);
-            device.map(|(device, (_, keys))| (device.clone(), *keys, &mut instance.plugin))
+            device.map(|(device, (_, keys))| (device.clone(), *keys))
         });
-        let Some((device, keys, plugin)) = found else {
+        let Some((device, keys)) = found else {
             return;
         };
         if keys.image_width != keys.image_height {
@@ -775,31 +790,16 @@ impl Node {
                 "the surface '{device}' has keys that are not square; tiles are square"
             ));
         }
+        let drawn: Vec<(Image, String)> = (tiles.iter())
+            .map(|tile| self.draw(tile, keys.image_width))
+            .collect();
+        let plugin = self.surfaces.values_mut().find_map(|instance| {
+            let ours = instance.devices.values().any(|(id, _)| *id == surface);
+            ours.then_some(&mut instance.plugin)
+        });
+        let Some(plugin) = plugin else { return };
         let mut shown = Vec::with_capacity(tiles.len());
-        for (index, tile) in tiles.iter().enumerate() {
-            let size = keys.image_width;
-            let (image, hash) = match self.rendered.get(&(tile.clone(), size)) {
-                Some(rendered) => rendered.clone(),
-                None => match render(tile, &Profile { size }, &self.theme, &self.fonts) {
-                    Ok(drawn) => {
-                        let image = Image {
-                            width: drawn.width(),
-                            height: drawn.height(),
-                            rgb: drawn.as_rgb().to_vec(),
-                        };
-                        let hash = api::hash(&image);
-                        self.images.insert(hash.clone(), image.clone());
-                        let rendered = (image, hash);
-                        self.rendered.insert((tile.clone(), size), rendered.clone());
-                        rendered
-                    }
-                    Err(error) => {
-                        self.log
-                            .push(format!("the tile {tile:?} cannot be rendered: {error}"));
-                        continue;
-                    }
-                },
-            };
+        for (index, (tile, (image, hash))) in tiles.iter().zip(drawn).enumerate() {
             shown.push(api::key(tile, hash));
             let row = (index / usize::from(keys.columns)) as u8;
             let column = (index % usize::from(keys.columns)) as u8;
@@ -827,6 +827,49 @@ impl Node {
             });
         }
         self.screens.insert(surface, screen);
+    }
+
+    /// The image of a tile at a size and the hash of its pixels, drawn once and then kept.
+    ///
+    /// A tile that cannot be rendered is drawn as an empty key with the frame of its live state, so that the
+    /// key keeps its place on the surface and still shows what plays there; the log says why, once, because
+    /// what cannot be rendered is kept like what can. The API still gives the key its label and its words.
+    fn draw(&mut self, tile: &Tile, size: u16) -> (Image, String) {
+        if let Some(rendered) = self.rendered.get(&(tile.clone(), size)) {
+            return rendered.clone();
+        }
+        let profile = Profile { size };
+        let image = match (self.renderer)(tile, &profile, &self.theme, &self.fonts) {
+            Ok(drawn) => image_of(&drawn),
+            Err(error) => {
+                self.log.push(format!(
+                    "the tile {tile:?} cannot be rendered and is shown as an empty key: {error}"
+                ));
+                let empty = Tile {
+                    live: tile.live,
+                    ..Tile::default()
+                };
+                match (self.renderer)(&empty, &profile, &self.theme, &self.fonts) {
+                    Ok(drawn) => image_of(&drawn),
+                    // An empty tile has no text to shape; should it fail all the same, the key is the
+                    // background colour, which needs no renderer.
+                    Err(_) => {
+                        let background = self.theme.background;
+                        let pixels = usize::from(size) * usize::from(size);
+                        Image {
+                            width: size,
+                            height: size,
+                            rgb: [background.0, background.1, background.2].repeat(pixels),
+                        }
+                    }
+                }
+            }
+        };
+        let hash = api::hash(&image);
+        self.images.insert(hash.clone(), image.clone());
+        let rendered = (image, hash);
+        self.rendered.insert((tile.clone(), size), rendered.clone());
+        rendered
     }
 
     /// Gives the screens that surfaces show the names the configuration gives them now. The core sends a surface
@@ -915,6 +958,15 @@ impl Node {
             self.log
                 .push(format!("the output '{output}' refused to stop: {error:?}"));
         }
+    }
+}
+
+/// A rendered tile as the plugin contract carries an image.
+fn image_of(drawn: &jukelet_render::Image) -> Image {
+    Image {
+        width: drawn.width(),
+        height: drawn.height(),
+        rgb: drawn.as_rgb().to_vec(),
     }
 }
 
