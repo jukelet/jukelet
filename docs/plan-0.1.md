@@ -920,8 +920,11 @@ this part in more detail.
   timeout the request is over: the event `StartTimedOut`, `Stop` to the output so that the item does not start
   sounding later while the tile says it did not, the node's log (`the output '…' did not make '…' audible within
   15 s; it was told to stop`), nothing playing in `playback.now-playing` and on the stream, and the item's tiles and
-  the widget marked as refused, in words "did not play" (the words of a refused press changed from "cannot be
-  played" to fit both), until the next press anywhere or the next request. A report of the output about the given-up
+  the widget marked as failed (`Live::Failed`, drawn with the warning frame of a refused press), in words "did not
+  play", until the next press anywhere or the next request. A refused press (an item the source does not have, an
+  output that is not there, a form it cannot play) keeps its own state and words, "cannot be played": the first
+  version of B5 gave both "did not play", and the review asked to keep the two apart, which costs one state of the
+  tile and of the API (`refused`, `failed`). A report of the output about the given-up
   request is not recorded. The core has no clock: it counts the `TimePassed` it is given, and says that it waits
   (`Core::waits`) while a start is under way, so that `jukeletd` hands it time then. Tested to the millisecond in
   `crates/jukelet-core/tests/busy.rs` and through the node, with an output that never reports and time in the

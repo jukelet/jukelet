@@ -397,6 +397,7 @@ impl IntoDomain for jukelet_api::surface::Live {
             Self::Playing => Live::Playing,
             Self::Paused => Live::Paused,
             Self::Refused => Live::Refused,
+            Self::Failed => Live::Failed,
         }
     }
 }

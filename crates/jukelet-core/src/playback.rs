@@ -278,7 +278,7 @@ impl Playback {
         }
         (attached.failed.as_ref()).map(|asked| Now {
             asked,
-            live: Live::Refused,
+            live: Live::Failed,
         })
     }
 

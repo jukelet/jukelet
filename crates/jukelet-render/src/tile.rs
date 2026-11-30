@@ -251,7 +251,7 @@ fn draw(
         Live::Starting => Some((theme.foreground, HALF)),
         Live::Playing => Some((theme.accent, FULL)),
         Live::Paused => Some((theme.accent, HALF)),
-        Live::Refused => Some((theme.warning, FULL)),
+        Live::Refused | Live::Failed => Some((theme.warning, FULL)),
     };
     if let Some((colour, coverage)) = frame {
         let thickness = (round(side * FRAME) as u16).max(2);

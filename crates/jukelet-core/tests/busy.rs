@@ -156,7 +156,7 @@ fn a_start_that_is_not_audible_in_time_is_given_up_and_says_so() {
         }]
     );
     // The tile says that it did not play, and the output is told to stop, so that nothing sounds later unseen.
-    assert_eq!(lives(&outputs), Some([Live::Refused, Live::Idle]));
+    assert_eq!(lives(&outputs), Some([Live::Failed, Live::Idle]));
     assert!(outputs.contains(&Output::Effect(Effect::Stop { output: speaker() })));
     assert!(!core.waits(), "nothing is starting any more");
 
@@ -176,7 +176,7 @@ fn an_output_that_never_reports_times_out_too() {
     let mut core = node();
     core.step(press(1));
     let outputs = core.step(pass(TIMEOUT));
-    assert_eq!(lives(&outputs), Some([Live::Idle, Live::Refused]));
+    assert_eq!(lives(&outputs), Some([Live::Idle, Live::Failed]));
     assert_eq!(
         events(&outputs),
         [Event::StartTimedOut {
@@ -195,7 +195,7 @@ fn a_second_press_on_a_starting_tile_is_dropped() {
     assert_eq!(outputs, Vec::new(), "no request, no event, no tile");
     // The timeout still counts from the first press.
     let outputs = core.step(pass(TIMEOUT / 2));
-    assert_eq!(lives(&outputs), Some([Live::Refused, Live::Idle]));
+    assert_eq!(lives(&outputs), Some([Live::Failed, Live::Idle]));
 
     // Once the item plays, a press asks for it again, as before.
     core.step(press(0));
@@ -213,7 +213,7 @@ fn another_item_replaces_a_start_and_has_its_own_time() {
     assert_eq!(lives(&outputs), Some([Live::Idle, Live::Starting]));
     assert_eq!(core.step(pass(TIMEOUT - 1)), Vec::new());
     let outputs = core.step(pass(1));
-    assert_eq!(lives(&outputs), Some([Live::Idle, Live::Refused]));
+    assert_eq!(lives(&outputs), Some([Live::Idle, Live::Failed]));
 }
 
 #[test]

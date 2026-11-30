@@ -227,10 +227,11 @@ export interface components {
             tile: string;
         };
         /**
-         * @description The live state of a tile.
+         * @description The live state of a tile: `refused` when a press on it was refused because the item cannot be played now, and
+         *     `failed` when its item was asked for and did not play, because the node gave its start up.
          * @enum {string}
          */
-        Live: "idle" | "starting" | "playing" | "paused" | "refused";
+        Live: "idle" | "starting" | "playing" | "paused" | "refused" | "failed";
         /** @description From the server: something the client follows has changed. */
         Message: {
             event: components["schemas"]["Event"];

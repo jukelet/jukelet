@@ -83,7 +83,8 @@ pub struct Key {
     pub text: String,
 }
 
-/// The live state of a tile.
+/// The live state of a tile: `refused` when a press on it was refused because the item cannot be played now, and
+/// `failed` when its item was asked for and did not play, because the node gave its start up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum Live {
@@ -93,6 +94,7 @@ pub enum Live {
     Playing,
     Paused,
     Refused,
+    Failed,
 }
 
 impl From<jukelet_domain::tile::Live> for Live {
@@ -104,6 +106,7 @@ impl From<jukelet_domain::tile::Live> for Live {
             Domain::Playing => Self::Playing,
             Domain::Paused => Self::Paused,
             Domain::Refused => Self::Refused,
+            Domain::Failed => Self::Failed,
         }
     }
 }
