@@ -130,8 +130,10 @@ to a Mac; nothing was tried on a 15-key device or on a Mini.
   now-playing display is next worked on.
 - The plugin reads keys when the program's loop calls it, every 20 ms, on the node's thread, and sends images on
   that thread too. Once a second it also lists the system's HID devices there (D-4), to open decks that were
-  plugged in. Listing 36 devices took 3.4 to 8.1 ms on an Apple M3 Pro (release build, 100 calls); it was not
-  measured on Linux or on a Raspberry Pi.
+  plugged in. Listing Elgato's devices took 1.3 to 5.1 ms on an Apple M3 Pro (release build, 100 calls; listing
+  all 36 HID devices of that machine took 3.4 to 8.1 ms); it was not measured on Linux or on a Raspberry Pi.
+- A device that cannot be opened, or that is lost while the system still lists it, is tried again after 2, 4, 8,
+  16 and then every 30 looks, and at once after it was pulled and plugged in.
 - S-26 on the device (D-4, macOS, three times): pulling the cable took the surface off the node within 60 ms of
   the system losing the USB device. After plugging in, the node listed the surface, with its screen drawn, 0.90,
   0.25 and 0.91 s after the system listed the USB device. The owner saw the tiles about 3 s after pushing the
