@@ -13,7 +13,7 @@ use std::process::ExitCode;
 
 const USAGE: &str = "\
 Usage: jukelet config check <configuration> [--managed <file>]
-       jukelet config show <configuration> [--managed <file>] [--origins]
+       jukelet config show [--effective] <configuration> [--managed <file>] [--origins]
        jukelet config diff <configuration> --managed <file>
        jukelet status [--node <host:port>]
        jukelet --version
@@ -61,6 +61,8 @@ pub struct Said {
     pub out: String,
     /// For standard error: what is wrong.
     pub problems: String,
+    /// For standard error as well: what a person should know, with nothing being wrong.
+    pub notes: String,
 }
 
 impl Said {
@@ -99,6 +101,8 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
                         managed = Some(PathBuf::from(path));
                     }
                     "--origins" if action == "show" => origins = true,
+                    // What `show` prints; ADR 0005 writes the command with it.
+                    "--effective" if action == "show" => {}
                     option if option.starts_with('-') => {
                         return Err(format!("config {action} has no option '{option}'"));
                     }
@@ -132,8 +136,17 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
 }
 
 fn main() -> ExitCode {
-    let arguments: Vec<String> = std::env::args().skip(1).collect();
-    let said = match parse(&arguments) {
+    // An argument that is not Unicode, as a file name on Unix may be, is refused in words.
+    let arguments: Result<Vec<String>, _> = (std::env::args_os().skip(1))
+        .map(std::ffi::OsString::into_string)
+        .collect();
+    let parsed = match &arguments {
+        Ok(arguments) => parse(arguments),
+        Err(odd) => Err(format!(
+            "the argument {odd:?} is not Unicode text; a path that is not cannot be named here"
+        )),
+    };
+    let said = match parsed {
         Ok(Command::Help) => Said {
             out: USAGE.into(),
             ..Said::default()
@@ -157,6 +170,7 @@ fn main() -> ExitCode {
     };
     // Whoever started the program may have stopped reading, as `jukelet config show | head` does.
     let _ = std::io::stdout().write_all(said.out.as_bytes());
+    let _ = std::io::stderr().write_all(said.notes.as_bytes());
     let _ = std::io::stderr().write_all(said.problems.as_bytes());
     if said.well() {
         ExitCode::SUCCESS
@@ -190,7 +204,7 @@ mod tests {
             })
         );
         assert_eq!(
-            command("config show --managed m.yaml home.yaml --origins"),
+            command("config show --effective --managed m.yaml home.yaml --origins"),
             Ok(Command::Show {
                 files: "home.yaml".into(),
                 managed: Some("m.yaml".into()),
@@ -207,6 +221,10 @@ mod tests {
         assert_eq!(
             command("config diff home.d"),
             Err("config diff needs --managed: the file with the overrides".into())
+        );
+        assert_eq!(
+            command("config diff --effective home.d"),
+            Err("config diff has no option '--effective'".into())
         );
         assert_eq!(
             command("config check --origins home.d"),
