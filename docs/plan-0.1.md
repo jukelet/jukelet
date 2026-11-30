@@ -71,7 +71,7 @@ device; such runs need the owner's permission (`CLAUDE.md`).
 | D-2 | The protocol of the Mini, which is a different, older one | to verify | |
 | D-3 | The surface plugin on hidapi: keys and images | yes | yes: `plugins/streamdeck` and `jukeletd run`, tried on an XL (2022) on macOS |
 | D-4 | Hot-plug and reconnection (F-CS-4); S-26 on the simulator and on the device | yes | yes; see section 4 for the two seconds of S-26 |
-| D-5 | Brightness and night dimming (F-CS-6, basic) | yes | |
+| D-5 | Brightness and night dimming (F-CS-6, basic) | yes | in part: a brightness setting. Dimming waits for the owner's word on its scope |
 
 ### E. Boundaries
 
@@ -143,6 +143,13 @@ to a Mac; nothing was tried on a 15-key device or on a Mini.
 - A surface that comes back starts on the first page of its screen: the core keeps nothing about a surface that
   left. S-26 says "its current screen"; with one screen there is no difference yet, and row B1 (navigation with
   history) has to decide what a returning surface shows.
+- Brightness (D-5): `settings: { brightness: <per cent> }` on the surface is given to every deck when it is
+  opened. The XL took 10 and 70 without complaint; nobody was asked to look at it. Dimming is not built. F-CS-6
+  asks for dimming on a schedule, a screen saver after inactivity and waking without triggering the action. A
+  schedule needs the time of day, whose ADR (0018) is proposed; the author's suggestion for 0.1 is dimming after
+  inactivity and a first press that only wakes, which need the passing of time and no clock, and the schedule in
+  0.3 with the rules. The core has no notion of time passing yet (ADR 0003: it holds no clock), so either form
+  starts with a time input to the core.
 - On Linux the plugin uses hidapi's backend written in Rust (`linux-native-basic-udev`), so that building needs
   no system library. It was built there by CI only and has not been run on Linux. Decision D3 (the right to open
   `hidraw`) is still open and is needed before it can be.
