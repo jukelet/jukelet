@@ -183,6 +183,10 @@ pub struct StationDocument {
     /// Dimming the station's surfaces when nobody presses them (F-CS-6).
     #[serde(default)]
     pub dim: Option<DimDocument>,
+    /// How much of each edge of its keys a surface of the station does not show, in per cent of a key's side: the
+    /// tiles are drawn inside it. Without it, nothing is hidden.
+    #[serde(default)]
+    pub hidden_edge: Option<u8>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -331,7 +335,15 @@ pub struct Station {
     pub home: ConfigKey,
     /// How bright the station's surfaces are and whether they dim; nothing leaves them as they are.
     pub light: Option<Light>,
+    /// How much of each edge of their keys the station's surfaces do not show, in per cent of a key's side, at most
+    /// [`HIDDEN_EDGE`].
+    pub hidden_edge: u8,
 }
+
+/// The largest edge of a key, in per cent of its side, that a station may say its surfaces hide. The frame of the
+/// live state is 4 per cent wide and a badge stands 6 per cent in; a fifth of the side on each edge leaves three
+/// fifths of the key for the tile, and a larger value is more likely a mistake (pixels for per cent) than a window.
+pub const HIDDEN_EDGE: u8 = 20;
 
 /// An item as a source knows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -932,6 +944,15 @@ pub fn validate(document: &Document) -> Result<Config, Vec<Problem>> {
             });
             let light = (station.brightness.is_some() || station.dim.is_some())
                 .then_some(Light { awake, dim });
+            let hidden_edge = station.hidden_edge.unwrap_or(0);
+            if hidden_edge > HIDDEN_EDGE {
+                problem(
+                    format!("{at}.hidden-edge"),
+                    format!(
+                        "a hidden edge is from 0 to {HIDDEN_EDGE} per cent of a key's side; found {hidden_edge}"
+                    ),
+                );
+            }
             let profile = document.profiles.get(&station.default_profile);
             if profile.is_none() {
                 let name = &station.default_profile;
@@ -950,6 +971,7 @@ pub fn validate(document: &Document) -> Result<Config, Vec<Problem>> {
                     profile: station.default_profile.clone(),
                     home: profile.home.clone(),
                     light,
+                    hidden_edge,
                 })
         }
         (None, _) => {

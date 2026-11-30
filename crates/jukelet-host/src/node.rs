@@ -210,9 +210,9 @@ pub struct Node {
     /// The local files that were handed to an output as a stream, by the name they are served under. Only
     /// these are served: a file is reachable over HTTP once the household has played it, not before.
     media: HashMap<String, PathBuf>,
-    /// Rendered tiles by description, size and the number of the picture they show, if any, so that a tile is
-    /// drawn once, with the hash of their pixels.
-    rendered: HashMap<(Tile, u16, Option<u64>), (Image, String)>,
+    /// Rendered tiles by description, render profile and the number of the picture they show, if any, so that a
+    /// tile is drawn once, with the hash of their pixels.
+    rendered: HashMap<(Tile, Profile, Option<u64>), (Image, String)>,
     /// The pictures that tiles show, read off the node's thread.
     pictures: Pictures,
     /// The tiles each surface was last sent, so that a picture that arrives later is drawn on them.
@@ -543,7 +543,14 @@ impl Node {
         // An item that still plays keeps its title, also when no screen shows it any more.
         self.titles.extend(titles);
         self.default_output = default_output.clone();
+        let hidden = self.config.station.hidden_edge != station.hidden_edge;
         self.config = config.clone();
+        if hidden {
+            // Tiles drawn for another edge would only take memory.
+            let edge = station.hidden_edge;
+            (self.rendered)
+                .retain(|(_, profile, _), _| *profile == Profile::hiding(profile.size, edge));
+        }
         // Pictures the configuration no longer names are forgotten, and so is what was drawn with them.
         let in_use = named::in_config(config);
         self.rendered
@@ -561,6 +568,10 @@ impl Node {
             }),
         });
         self.rename_screens();
+        if hidden {
+            // The core's tiles are the same; their images are not.
+            self.draw_again();
+        }
 
         for (number, output) in new_outputs {
             self.outputs.insert(number, output);
@@ -1050,11 +1061,12 @@ impl Node {
         // A picture that has not been read is asked for, and the tile is drawn with what stands in for it.
         let picture = picture_of(tile).and_then(|image| self.pictures.get(image));
         let number = picture.as_ref().map(|(_, number)| *number);
-        let key = (tile.clone(), size, number);
+        // The station says how much of a key's edge its surfaces hide; the tile is drawn inside it (ADR 0022).
+        let profile = Profile::hiding(size, self.config.station.hidden_edge);
+        let key = (tile.clone(), profile, number);
         if let Some(rendered) = self.rendered.get(&key) {
             return rendered.clone();
         }
-        let profile = Profile::new(size);
         let picture = picture.as_ref().map(|(picture, _)| &**picture);
         let image = match (self.renderer)(tile, picture, &profile, &self.theme, &self.fonts) {
             Ok(drawn) => image_of(&drawn),
@@ -1087,6 +1099,22 @@ impl Node {
         let rendered = (image, hash);
         self.rendered.insert(key, rendered.clone());
         rendered
+    }
+
+    /// Draws every surface again with the tiles it was last sent: the render profile changed and the core's tiles
+    /// did not. Only keys whose image changes are sent.
+    fn draw_again(&mut self) {
+        let surfaces: Vec<SurfaceId> = self.sent.keys().copied().collect();
+        for surface in surfaces {
+            let (Some(tiles), Some(shown)) = (self.sent.get(&surface), self.screens.get(&surface))
+            else {
+                continue;
+            };
+            let (tiles, screen) = (tiles.clone(), shown.screen.clone());
+            let (page, pages) = (shown.page as usize, shown.pages as usize);
+            self.show(surface, &screen, page, pages, tiles);
+        }
+        self.keep_shown_images();
     }
 
     /// Gives the screens that surfaces show the names the configuration gives them now. The core sends a surface

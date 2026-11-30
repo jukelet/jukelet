@@ -75,8 +75,10 @@ seconds. A surface with
 `plugin: streamdeck` is every Stream Deck with 15 or 32 keys that is attached, also one that is plugged in later; each
 is named by its serial number in lower case. `brightness: 60` on the station sets how bright its surfaces are, in per
 cent, and `dim: { after-inactivity: 2m, to: 5 }` dims them when nobody presses them; the first press on a dimmed surface
-only wakes it. A deck keeps the brightness it was last given after the program ends. Close the vendor's Stream Deck
-program first: it holds the device. On Linux the program needs the right to open the device's `hidraw` node.
+only wakes it. A deck keeps the brightness it was last given after the program ends. `hidden-edge: 3` on the station
+draws every tile 3 per cent of a key's side in from each edge, for a device whose window covers the edge of its keys;
+none is hidden without it. Close the vendor's Stream Deck program first: it holds the device. On Linux the program
+needs the right to open the device's `hidraw` node.
 
 `cargo run -p jukelet -- config check <file or folder> [--managed <file>]` reads a configuration as a node would
 and says whether it is valid, with the file and line of every problem; `config show` prints what the layers merge
