@@ -526,9 +526,11 @@ Since milestone 0.1 (2026-11-30) a configuration is read as the layers `defaults
 - A key of a map is always text, so a screen may be called `1`; a reference to it is a value and is written `home: "1"`.
   The message for `home: 1` is the general one about a wrong type and does not say to quote.
 - A managed file that lies among the documents of the `files` layer is refused, because it would be read as both layers.
-  A folder below the configuration folder that cannot be read is passed over, as a volume's own `lost+found` is (the
-  owner's choice, 2026-11-30); `jukeletd run` names it when it starts and `jukelet config check` when it checks, because
-  a document in it would not be part of the configuration. The configuration folder itself must be readable.
+    A folder below the configuration folder that the program is not allowed to read is passed over, as a volume's own
+  `lost+found` is (the owner's choice, 2026-11-30); `jukeletd run` names it when it starts and `jukelet config check`,
+  `show` and `diff` when they read, because a document in it is not part of the configuration. Any other failure to read
+  a folder is an error, and the configuration folder itself must be readable. A folder that turns unreadable while a
+  node runs takes nothing out of the running configuration: the node reports it and keeps what it runs.
 - While `jukeletd run` runs, it reads the documents of both layers again twice a second and applies a change within
   about a second of the last write, as a whole or not at all (S-25). An edit that does not validate is written to the
   program's log with the document, the line and the reason. One that validates and that the node cannot apply, because
