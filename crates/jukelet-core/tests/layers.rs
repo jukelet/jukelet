@@ -1,0 +1,292 @@
+//! The merge of configuration layers (ADR 0005, `docs/config-schema.md` section 1).
+
+use jukelet_core::config::layers::{Layer, Merged, Sheet, merge};
+use serde_json::{Map, Value, json};
+
+/// Merges documents given as (layer, name, content).
+fn merged(documents: &[(Layer, &str, Value)]) -> Merged {
+    let contents: Vec<&Map<String, Value>> = documents
+        .iter()
+        .map(|(_, _, content)| content.as_object().expect("a document is a map"))
+        .collect();
+    let sheets: Vec<Sheet<'_>> = documents
+        .iter()
+        .zip(contents)
+        .map(|((layer, name, _), content)| Sheet {
+            layer: *layer,
+            name,
+            content,
+        })
+        .collect();
+    merge(&sheets)
+}
+
+/// The problems of a merge, as text.
+fn problems(merged: &Merged) -> Vec<String> {
+    merged
+        .problems
+        .iter()
+        .map(|problem| {
+            format!(
+                "{}: {}: {}",
+                problem.document, problem.path, problem.message
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn maps_merge_by_key_and_everything_else_is_replaced() {
+    let result = merged(&[
+        (
+            Layer::Files,
+            "home.yaml",
+            json!({
+                "schema": 1,
+                "sources": { "files": { "plugin": "local-files", "settings": { "roots": ["/a", "/b"], "deep": { "x": 1, "y": 2 } } } },
+                "screens": { "stories": { "name": "Stories", "placements": { "sam": { "order": 10, "label": "Sam" } } } },
+            }),
+        ),
+        (
+            Layer::Managed,
+            "managed.yaml",
+            json!({
+                "schema": 1,
+                "sources": { "files": { "settings": { "roots": ["/c"], "deep": { "y": 3 } } } },
+                "screens": {
+                    "stories": { "placements": { "sam": { "label": "Fireman Sam" }, "new": { "order": 20 } } },
+                    "music": { "name": "Music" },
+                },
+            }),
+        ),
+    ]);
+    assert_eq!(problems(&result), [] as [&str; 0]);
+    assert_eq!(
+        Value::Object(result.document.clone()),
+        json!({
+            "schema": 1,
+            // A list is replaced, a map inside free-form settings is merged like any other.
+            "sources": { "files": { "plugin": "local-files", "settings": { "roots": ["/c"], "deep": { "x": 1, "y": 3 } } } },
+            "screens": {
+                "stories": {
+                    "name": "Stories",
+                    "placements": { "sam": { "order": 10, "label": "Fireman Sam" }, "new": { "order": 20 } },
+                },
+                "music": { "name": "Music" },
+            },
+        })
+    );
+
+    // Where each value comes from: the document that says it, and for a map the one that defines it.
+    assert_eq!(result.origin("screens.stories.name"), Some(0));
+    assert_eq!(
+        result.origin("screens.stories.placements.sam.label"),
+        Some(1)
+    );
+    assert_eq!(result.origin("screens.stories.placements.sam"), Some(0));
+    assert_eq!(result.origin("screens.stories.placements.new"), Some(1));
+    assert_eq!(result.origin("screens.music"), Some(1));
+    assert_eq!(result.origin("sources.files.settings.roots.0"), Some(1));
+    // What nothing says is looked for around it.
+    assert_eq!(result.origin("screens.stories.icon"), Some(0));
+    assert_eq!(result.origin("rules.bedtime"), None);
+}
+
+#[test]
+fn layers_are_taken_from_the_lowest_whatever_the_order_given() {
+    let managed = (
+        Layer::Managed,
+        "m",
+        json!({ "schema": 1, "profiles": { "kid": { "name": "Managed" } } }),
+    );
+    let files = (
+        Layer::Files,
+        "f",
+        json!({ "schema": 1, "profiles": { "kid": { "name": "File", "home": "a" } } }),
+    );
+    let defaults = (
+        Layer::Defaults,
+        "d",
+        json!({ "schema": 1, "profiles": { "kid": { "name": "Default", "home": "z" } } }),
+    );
+    for documents in [
+        [managed.clone(), files.clone(), defaults.clone()],
+        [defaults, files, managed],
+    ] {
+        let result = merged(&documents);
+        assert_eq!(
+            result.document["profiles"]["kid"],
+            json!({ "name": "Managed", "home": "a" })
+        );
+    }
+}
+
+#[test]
+fn a_marker_removes_what_lower_layers_say() {
+    let lower = json!({
+        "schema": 1,
+        "stations": { "demo": { "output": "a/b", "brightness": 60, "dim": { "after-inactivity": "2m", "to": 5 } } },
+        "screens": { "stories": { "name": "Stories", "placements": { "sam": { "order": 10 } } }, "music": { "name": "Music" } },
+    });
+    let result = merged(&[
+        (Layer::Files, "home.yaml", lower.clone()),
+        (
+            Layer::Managed,
+            "managed.yaml",
+            json!({
+                "schema": 1,
+                "stations": { "demo": { "brightness": { "$remove": true }, "dim": { "$remove": true, "after-inactivity": "5m" } } },
+                "screens": {
+                    // An entity is removed.
+                    "music": { "$remove": true },
+                    // A marker with other keys replaces: nothing of the lower screen is left.
+                    "stories": { "$remove": true, "name": "Tales" },
+                    // Nothing to remove is not a mistake: the lower layer may have changed.
+                    "gone": { "$remove": true },
+                    "fresh": { "name": "Fresh", "placements": { "old": { "$remove": true } } },
+                },
+            }),
+        ),
+    ]);
+    assert_eq!(problems(&result), [] as [&str; 0]);
+    assert_eq!(
+        Value::Object(result.document.clone()),
+        json!({
+            "schema": 1,
+            "stations": { "demo": { "output": "a/b", "dim": { "after-inactivity": "5m" } } },
+            "screens": { "stories": { "name": "Tales" }, "fresh": { "name": "Fresh", "placements": {} } },
+        })
+    );
+    assert_eq!(
+        result.origin("screens.stories"),
+        Some(1),
+        "the screen is the higher layer's now"
+    );
+    assert_eq!(
+        result.origin("stations.demo.brightness"),
+        Some(0),
+        "gone; shown at the station"
+    );
+
+    // A higher layer can bring back what a lower one removed, and a marker in the lowest removes nothing.
+    let result = merged(&[
+        (
+            Layer::Defaults,
+            "d",
+            json!({ "schema": 1, "screens": { "music": { "name": "M", "$remove": true } } }),
+        ),
+        (
+            Layer::Files,
+            "f",
+            json!({ "schema": 1, "screens": { "music": { "$remove": true } } }),
+        ),
+        (
+            Layer::Managed,
+            "m",
+            json!({ "schema": 1, "screens": { "music": { "name": "Again" } } }),
+        ),
+    ]);
+    assert_eq!(
+        result.document["screens"],
+        json!({ "music": { "name": "Again" } })
+    );
+    assert_eq!(result.origin("screens.music.name"), Some(2));
+}
+
+#[test]
+fn a_marker_that_would_mean_nothing_is_refused() {
+    let result = merged(&[(
+        Layer::Files,
+        "home.yaml",
+        json!({
+            "schema": 1,
+            "$remove": true,
+            "screens": { "music": { "$remove": false }, "stories": { "$remove": "yes", "name": "S" } },
+            "stations": { "demo": { "surfaces": [{ "plugin": "a" }, { "plugin": "b", "settings": { "$remove": true } }] } },
+        }),
+    )]);
+    assert_eq!(
+        problems(&result),
+        [
+            "0: $remove: '$remove' removes one entity or field; a document cannot remove everything",
+            "0: screens.music.$remove: '$remove' is written with 'true' and nothing else; found false",
+            "0: screens.stories.$remove: '$remove' is written with 'true' and nothing else; found \"yes\"",
+            "0: stations.demo.surfaces.1.settings: a list is replaced as a whole; '$remove' cannot remove \
+             anything inside one",
+        ]
+    );
+    // A refused marker is never left in the effective document as if it were a value of a map that merges.
+    assert_eq!(
+        result.document["screens"]["stories"],
+        json!({ "name": "S" })
+    );
+}
+
+#[test]
+fn the_documents_of_a_layer_add_up_and_share_no_entity() {
+    let result = merged(&[
+        (
+            Layer::Files,
+            "a.yaml",
+            json!({ "schema": 1, "screens": { "stories": { "name": "A" } }, "profiles": { "kid": { "name": "K" } } }),
+        ),
+        (
+            Layer::Files,
+            "b.yaml",
+            json!({ "schema": 1, "screens": { "music": { "name": "B" } } }),
+        ),
+    ]);
+    assert_eq!(problems(&result), [] as [&str; 0]);
+    assert_eq!(
+        result.document["screens"],
+        json!({ "stories": { "name": "A" }, "music": { "name": "B" } })
+    );
+
+    let result = merged(&[
+        (
+            Layer::Files,
+            "a.yaml",
+            json!({ "schema": 1, "screens": { "stories": { "name": "A" } } }),
+        ),
+        (
+            Layer::Managed,
+            "m.yaml",
+            json!({ "schema": 1, "screens": { "stories": { "name": "M" } } }),
+        ),
+        (
+            Layer::Files,
+            "b.yaml",
+            json!({ "schema": 1, "screens": { "stories": { "placements": {} }, "music": { "$remove": true } } }),
+        ),
+    ]);
+    assert_eq!(
+        problems(&result),
+        [
+            "2: screens.stories: this is also in a.yaml; in the layer 'files' an entity is in one document"
+        ],
+        "the same entity in another layer is an override, not a clash"
+    );
+}
+
+#[test]
+fn every_document_says_the_schema_the_program_reads() {
+    let result = merged(&[
+        (Layer::Defaults, "d", json!({ "schema": 1 })),
+        (Layer::Files, "a.yaml", json!({ "screens": {} })),
+        (Layer::Files, "b.yaml", json!({ "schema": 2 })),
+        (Layer::Managed, "m.yaml", json!({ "schema": "1" })),
+    ]);
+    assert_eq!(
+        problems(&result),
+        [
+            "1: schema: a document says its schema, as in 'schema: 1'",
+            "2: schema: this program reads schema 1, the document says 2",
+            "3: schema: this program reads schema 1, the document says \"1\"",
+        ]
+    );
+    assert_eq!(result.document["schema"], json!(1));
+    assert_eq!(
+        merged(&[]).document,
+        *json!({ "schema": 1 }).as_object().unwrap()
+    );
+}
