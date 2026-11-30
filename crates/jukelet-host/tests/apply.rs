@@ -1,0 +1,330 @@
+//! A configuration that changes while the node runs (ADR 0005, flow 7, S-25): the change is applied as a
+//! whole without a restart, or the node runs on as it was.
+
+mod common;
+
+use common::*;
+use jukelet_api::playback::{NowPlaying, State};
+use jukelet_core::config::Config;
+use jukelet_core::config::layers::Layer;
+use jukelet_core::{Event, SurfaceId};
+use jukelet_domain::id::ConfigKey;
+use jukelet_domain::tile::Live;
+use jukelet_host::config::{Layers, parse};
+use jukelet_host::node::Node;
+use jukelet_plugin_simulators::{SimulatedOutput, VirtualSurface};
+use std::cell::RefCell;
+use std::rc::Rc;
+
+fn key(text: &str) -> ConfigKey {
+    text.parse().unwrap()
+}
+
+/// The household with one piece of its document replaced.
+fn household_with(old: &str, new: &str) -> Config {
+    assert!(HOUSEHOLD.contains(old), "the fixture has no {old:?}");
+    parse(&HOUSEHOLD.replacen(old, new, 1), "home.yaml").expect("the document is valid")
+}
+
+/// A started node, with the plugins it was started with and can be changed with.
+struct Running {
+    node: Node,
+    plugins: Simulators,
+}
+
+impl Running {
+    fn start() -> Self {
+        let plugins = Simulators::default();
+        let config = parse(HOUSEHOLD, "home.yaml").unwrap();
+        let mut node = Node::start(&config, &plugins, None).expect("the node starts");
+        node.take_events();
+        node.take_log();
+        Running { node, plugins }
+    }
+
+    /// The surface and the output that were created last.
+    fn surface(&self) -> Rc<RefCell<VirtualSurface>> {
+        self.plugins.surface.borrow().clone().unwrap()
+    }
+
+    fn output(&self) -> Rc<RefCell<SimulatedOutput>> {
+        self.plugins.output.borrow().clone().unwrap()
+    }
+
+    fn apply(&mut self, config: &Config) -> Result<bool, Vec<String>> {
+        self.node.apply(config, &self.plugins)
+    }
+
+    fn press(&mut self, row: u8, column: u8) -> Vec<Event> {
+        self.surface()
+            .borrow_mut()
+            .press("deck", row, column)
+            .unwrap();
+        self.node.pump();
+        self.node.take_events()
+    }
+
+    fn tick(&mut self) -> Vec<Event> {
+        self.output().borrow_mut().tick();
+        self.node.pump();
+        self.node.take_events()
+    }
+
+    fn state(&self, output: &str) -> Option<State> {
+        let playing = self.node.now_playing(&NowPlaying {
+            output: key(output),
+        });
+        playing.unwrap().now.map(|now| now.state)
+    }
+}
+
+#[test]
+fn a_changed_screen_shows_without_a_restart_and_what_plays_goes_on() {
+    let mut home = Running::start();
+    let (surface, output) = (home.surface(), home.output());
+    home.press(0, 0);
+    home.tick();
+    assert_eq!(home.state("browser/tab"), Some(State::Starting));
+    let sent = surface.borrow().received("deck");
+
+    // The same configuration is no change.
+    assert_eq!(
+        home.apply(&parse(HOUSEHOLD, "home.yaml").unwrap()),
+        Ok(false)
+    );
+    assert_eq!(surface.borrow().received("deck"), sent);
+
+    let renamed = household_with("label: \"Radio\"", "label: \"Trójka\"");
+    assert_eq!(home.apply(&renamed), Ok(true));
+    assert_eq!(home.node.config(), &renamed);
+    assert_eq!(
+        surface.borrow().image("deck", 0, 1).cloned(),
+        drawn(None, "Trójka", Live::Idle)
+    );
+    assert_eq!(home.node.take_events(), [], "no device came or went");
+
+    // The plugins are the ones the node started with, and the item that was starting goes on to play.
+    assert!(Rc::ptr_eq(&surface, &home.surface()) && Rc::ptr_eq(&output, &home.output()));
+    home.tick();
+    assert_eq!(home.state("browser/tab"), Some(State::Playing));
+    assert_eq!(
+        surface.borrow().image("deck", 0, 0).cloned(),
+        drawn(Some("🚒"), "Wielki pożar", Live::Playing)
+    );
+}
+
+#[test]
+fn a_change_that_cannot_be_applied_leaves_the_node_as_it_was() {
+    let mut home = Running::start();
+    let surface = home.surface();
+    let before = parse(HOUSEHOLD, "home.yaml").unwrap();
+    let sent = surface.borrow().received("deck");
+
+    // One document changes a label, adds an output the program has no plugin for, and a surface that lacks
+    // its settings. Nothing of it happens, the label included.
+    let change = HOUSEHOLD
+        .replacen("label: \"Radio\"", "label: \"Trójka\"", 1)
+        .replacen(
+            "  browser: { plugin: simulated-output }",
+            "  browser: { plugin: simulated-output }\n  kitchen: { plugin: sonos }",
+            1,
+        )
+        .replacen(
+            "    output: browser/tab",
+            "      - { plugin: virtual-surface, settings: { rows: 1 } }\n    output: browser/tab",
+            1,
+        );
+    let refused = home
+        .apply(&parse(&change, "home.yaml").unwrap())
+        .unwrap_err();
+    assert_eq!(refused.len(), 2, "{refused:?}");
+    assert!(
+        refused[0].contains("output 'kitchen'") && refused[0].contains("'sonos'"),
+        "{refused:?}"
+    );
+    assert!(refused[1].contains("'columns' is missing"), "{refused:?}");
+
+    assert_eq!(home.node.config(), &before);
+    assert_eq!(
+        surface.borrow().received("deck"),
+        sent,
+        "nothing was redrawn"
+    );
+    assert_eq!(
+        surface.borrow().image("deck", 0, 1).cloned(),
+        drawn(None, "Radio", Live::Idle)
+    );
+    assert_eq!(home.node.take_events(), []);
+    assert_eq!(home.node.overview().outputs, [key("browser/tab")]);
+
+    // The node works as before, and a change that can be applied still is.
+    assert!(matches!(
+        home.press(0, 0)[..],
+        [Event::PlayRequested { .. }]
+    ));
+    assert_eq!(
+        home.apply(&household_with("label: \"Radio\"", "label: \"Trójka\"")),
+        Ok(true)
+    );
+}
+
+#[test]
+fn an_item_that_joins_a_screen_is_asked_of_its_source() {
+    let mut home = Running::start();
+    let surface = home.surface();
+    // The album leaves the screen and comes back under another key; a story the source lacks joins too.
+    let without = household_with(
+        "      album: { order: 30, item: { source: catalogue, path: album } }\n",
+        "",
+    );
+    assert_eq!(home.apply(&without), Ok(true));
+    assert_eq!(
+        surface.borrow().image("deck", 0, 2).cloned(),
+        drawn(None, "Missing", Live::Idle)
+    );
+    home.node.take_log();
+
+    let with = household_with(
+        "      album: { order: 30, item: { source: catalogue, path: album } }\n",
+        "      jazz: { order: 5, item: { source: catalogue, path: album } }\n      \
+         lost: { order: 6, item: { source: catalogue, path: nowhere }, label: Lost }\n",
+    );
+    assert_eq!(home.apply(&with), Ok(true));
+    assert_eq!(
+        surface.borrow().image("deck", 0, 0).cloned(),
+        drawn(None, "Kind of Blue", Live::Idle),
+        "named after its item, as the source names it"
+    );
+    // As at the start, what a source does not have is no reason to refuse the change.
+    let log = home.node.take_log();
+    assert!(log.iter().any(|line| line.contains("'nowhere'")), "{log:?}");
+}
+
+#[test]
+fn a_changed_surface_is_replaced_and_the_one_it_was_is_cleared() {
+    let mut home = Running::start();
+    let old = home.surface();
+    let output = home.output();
+
+    let taller = household_with("rows: 2, columns: 3", "rows: 3, columns: 3");
+    assert_eq!(home.apply(&taller), Ok(true));
+    let new = home.surface();
+    assert!(!Rc::ptr_eq(&old, &new));
+    assert!(
+        Rc::ptr_eq(&output, &home.output()),
+        "the output was not touched"
+    );
+    assert_eq!(
+        home.node.take_events(),
+        [
+            Event::SurfaceDetached {
+                surface: SurfaceId(1)
+            },
+            Event::SurfaceAttached {
+                surface: SurfaceId(2)
+            },
+        ]
+    );
+    assert_eq!(
+        old.borrow().image("deck", 0, 0),
+        None,
+        "the old surface shows nothing of the node's"
+    );
+    assert_eq!(new.borrow().received("deck"), 9);
+    assert_eq!(
+        new.borrow().image("deck", 0, 0).cloned(),
+        drawn(Some("🚒"), "Wielki pożar", Live::Idle)
+    );
+
+    // A press on the surface that is gone reaches nothing; one on the new surface plays.
+    old.borrow_mut().press("deck", 0, 0).unwrap();
+    home.node.pump();
+    assert_eq!(home.node.take_events(), []);
+    assert!(matches!(
+        home.press(0, 0)[..],
+        [Event::PlayRequested { .. }]
+    ));
+}
+
+#[test]
+fn an_output_that_leaves_the_configuration_stops_and_the_new_one_plays() {
+    let mut home = Running::start();
+    let old = home.output();
+    home.press(0, 0);
+    assert_eq!(home.state("browser/tab"), Some(State::Starting));
+
+    // The output gets another key, so it is another output: the station plays on `kitchen/tab` now.
+    let moved = HOUSEHOLD
+        .replacen(
+            "  browser: { plugin: simulated-output }",
+            "  kitchen: { plugin: simulated-output }",
+            1,
+        )
+        .replacen("output: browser/tab", "output: kitchen/tab", 1);
+    assert_eq!(home.apply(&parse(&moved, "home.yaml").unwrap()), Ok(true));
+    assert_eq!(
+        home.node.take_events(),
+        [
+            Event::OutputDetached {
+                output: key("browser/tab")
+            },
+            Event::OutputAttached {
+                output: key("kitchen/tab")
+            },
+        ]
+    );
+    assert!(
+        !old.borrow_mut().tick(),
+        "what Jukelet started on the old output was stopped"
+    );
+    assert!(
+        home.node
+            .now_playing(&NowPlaying {
+                output: key("browser/tab")
+            })
+            .is_err()
+    );
+    assert_eq!(home.node.overview().default_output, key("kitchen/tab"));
+    assert_eq!(home.state("kitchen/tab"), None);
+
+    let events = home.press(0, 1);
+    assert!(
+        matches!(&events[..], [Event::PlayRequested { output, .. }] if *output == key("kitchen/tab")),
+        "{events:?}"
+    );
+    assert!(home.output().borrow().taken("tab").is_some());
+}
+
+/// S-25 as far as the node goes: a broken configuration is not applied and says where it is broken; after
+/// the fix the change applies without a restart and the screen is redrawn.
+#[test]
+fn a_broken_configuration_is_not_applied_and_the_fixed_one_is() {
+    let mut home = Running::start();
+    let surface = home.surface();
+    let files = |text: &str| Layers::new().with(Layer::Files, "home.yaml", text);
+
+    // The maker saves the file with a reference to an item of a source that is not there.
+    let broken = HOUSEHOLD.replacen(
+        "radio: { order: 20, item: { source: catalogue, path: trojka }, label: \"Radio\" }",
+        "radio: { order: 20, item: { source: wireless, path: trojka }, label: \"Wireless\" }",
+        1,
+    );
+    let problems = files(&broken).config().unwrap_err();
+    assert_eq!(
+        problems[0].to_string(),
+        "home.yaml:20:43: screens.stories.placements.radio.item.source: there is no source 'wireless'"
+    );
+    // Nothing reached the node: it shows what it showed.
+    assert_eq!(
+        surface.borrow().image("deck", 0, 1).cloned(),
+        drawn(None, "Radio", Live::Idle)
+    );
+
+    let fixed = broken.replacen("source: wireless", "source: catalogue", 1);
+    let config = files(&fixed).config().expect("the fixed document is valid");
+    assert_eq!(home.apply(&config), Ok(true));
+    assert_eq!(
+        surface.borrow().image("deck", 0, 1).cloned(),
+        drawn(None, "Wireless", Live::Idle)
+    );
+}
