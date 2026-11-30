@@ -1,12 +1,13 @@
 //! Screens and placements (ADR 0011).
 //!
-//! A screen has content and a layout. This module has the library screen, whose content is a list of
-//! placements, with the automatic layout or a fixed one with a variant per grid; dynamic screens and templates
-//! are added to it as they are built. A placement may lead to another screen of the library, which is how
-//! screens form a tree that a surface navigates (F-ACT-1).
+//! A screen has content and a layout, and the slots of a layout template. This module has the library screen,
+//! whose content is a list of placements, with the automatic layout or a fixed one with a variant per grid, and
+//! the slots its template reserves on every page; dynamic screens are added to it as they are built. A
+//! placement may lead to another screen of the library, which is how screens form a tree that a surface
+//! navigates (F-ACT-1).
 
 use crate::id::{ConfigKey, ItemId, Slug};
-use crate::layout::{self, Grid, Page, Pinned, Position};
+use crate::layout::{Anchor, Direction, Grid, Page, Pinned, Position, Slots};
 use crate::tile::Icon;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
@@ -52,7 +53,7 @@ pub enum Target {
     Action(Action),
 }
 
-/// A bare action. Layout templates (ADR 0011) put the same actions into fixed slots.
+/// A bare action. Layout templates (ADR 0011) put the same actions into fixed slots ([`Slot`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Action {
     /// `nav.back`: back to the screen and page the surface showed before it opened the one it shows.
@@ -81,14 +82,48 @@ pub struct Variant {
     pub positions: BTreeMap<Slug, Position>,
 }
 
-/// A library screen: placements in their order, and a layout.
+/// A fixed slot of a layout template (ADR 0011, F-SCR-3): a key that shows the same thing on every page of every
+/// screen that has the template, found on each grid by its anchor, never by an index.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Slot {
+    /// The slot's own key within its template, by which a screen drops it.
+    pub key: Slug,
+    pub anchor: Anchor,
+    pub content: SlotContent,
+}
+
+/// What a slot shows and does. The now-playing widget (row B5) and the other contents of the schema draft
+/// (volume, "what's this song", the active profile) come with their features.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SlotContent {
+    /// A key with this action, as a placement with the bare action would be.
+    Action(Action),
+    /// Where the paging key in this direction goes when the content needs paging keys. Its key holds content
+    /// when it does not (ADR 0011: the automatic layout adds paging slots only when the content overflows).
+    Paging(Direction),
+}
+
+impl SlotContent {
+    /// The direction a paging slot turns; nothing for a slot that holds its key.
+    fn turns(self) -> Option<Direction> {
+        match self {
+            SlotContent::Paging(direction) => Some(direction),
+            SlotContent::Action(_) => None,
+        }
+    }
+}
+
+/// A library screen: placements in their order, a layout, and the slots of its layout template.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Screen {
     key: ConfigKey,
     name: String,
     placements: Vec<Placement>,
     layout: Layout,
-    /// The variants of a fixed layout resolved against the placements, in the order of the layout's variants.
+    /// The slots of the screen's layout template, without those the screen drops; none if it has no template.
+    slots: Vec<Slot>,
+    /// The variants of a fixed layout resolved against the placements and the slots, in the order of the
+    /// layout's variants.
     pinned: Vec<Pinned>,
 }
 
@@ -116,15 +151,34 @@ impl Screen {
             name: name.into(),
             placements,
             layout: Layout::Automatic,
+            slots: Vec::new(),
             pinned: Vec::new(),
         })
     }
 
     /// The screen with this layout in place of the one it had. What a variant says of a placement the screen
     /// does not have is passed over, and so is a grid that an earlier variant is for; the configuration's
-    /// validation refuses both, and whatever else a variant cannot mean ([`Pinned::new`]).
+    /// validation refuses both, and whatever else a variant cannot mean ([`Pinned::around`]).
     pub fn with_layout(mut self, layout: Layout) -> Self {
-        self.pinned = match &layout {
+        self.layout = layout;
+        self.pin();
+        self
+    }
+
+    /// The screen with these slots of a layout template in place of the ones it had, in the template's order:
+    /// of two slots that fall on one key of a small grid, the earlier takes it. The template, its inheritance
+    /// and the slots a screen drops are the configuration's to resolve; the screen has the slots that are left.
+    /// A slot outside a grid is not on it, and a variant's position at a slot's key is passed over
+    /// ([`Pinned::around`]).
+    pub fn with_slots(mut self, slots: impl IntoIterator<Item = Slot>) -> Self {
+        self.slots = slots.into_iter().collect();
+        self.pin();
+        self
+    }
+
+    /// Resolves the variants of a fixed layout against the placements and the slots.
+    fn pin(&mut self) {
+        self.pinned = match &self.layout {
             Layout::Automatic => Vec::new(),
             Layout::Fixed(variants) => {
                 let index: BTreeMap<&Slug, usize> = (self.placements.iter().enumerate())
@@ -137,13 +191,18 @@ impl Screen {
                     }
                     let positions = (variant.positions.iter())
                         .filter_map(|(key, position)| Some((*index.get(key)?, *position)));
-                    pinned.push(Pinned::new(variant.grid, self.placements.len(), positions));
+                    let slots = self.slots_on(variant.grid);
+                    pinned.push(Pinned::around(slots, self.placements.len(), positions));
                 }
                 pinned
             }
         };
-        self.layout = layout;
-        self
+    }
+
+    /// The keys the screen's slots take on a grid.
+    pub fn slots_on(&self, grid: Grid) -> Slots {
+        let slots = (self.slots.iter()).map(|slot| (slot.anchor, slot.content.turns()));
+        Slots::on(grid, slots)
     }
 
     pub fn key(&self) -> &ConfigKey {
@@ -164,13 +223,20 @@ impl Screen {
         &self.layout
     }
 
+    /// The slots of the screen's layout template, without those the screen drops.
+    pub fn slots(&self) -> &[Slot] {
+        &self.slots
+    }
+
     /// Resolves one page of the screen for a key grid: with the variant of a fixed layout for exactly that grid
-    /// if there is one, and automatically otherwise, so that no placement is lost on any surface (S-18). An
-    /// entry of the page is an index into [`placements`](Self::placements).
+    /// if there is one, and automatically otherwise, both around the slots of the screen's template, so that
+    /// they are at their anchors on every page and no placement is lost on any surface (S-18). An entry of the
+    /// page is an index into [`placements`](Self::placements), and a slot an index into
+    /// [`slots`](Self::slots).
     pub fn page(&self, grid: Grid, page: usize) -> Page {
         match self.pinned.iter().find(|pinned| pinned.grid() == grid) {
             Some(pinned) => pinned.page(page),
-            None => layout::automatic(self.placements.len(), grid, page),
+            None => self.slots_on(grid).automatic(self.placements.len(), page),
         }
     }
 }
@@ -317,6 +383,7 @@ mod tests {
             .iter()
             .map(|cell| match cell {
                 Cell::Entry(index) => screen.placements()[*index].key.as_str(),
+                Cell::Slot(index) => screen.slots()[*index].key.as_str(),
                 Cell::Turn(_) => "turn",
                 Cell::Empty => "",
             })
@@ -384,5 +451,128 @@ mod tests {
         // Back to automatic.
         let automatic = screen.with_layout(Layout::Automatic);
         assert_eq!(shown(&automatic, Grid::new(1, 2).unwrap(), 0), ["a", "b"]);
+    }
+
+    fn slot(key: &str, anchor: &str, content: SlotContent) -> Slot {
+        Slot {
+            key: key.parse().unwrap(),
+            anchor: anchor.parse().unwrap(),
+            content,
+        }
+    }
+
+    fn back(anchor: &str) -> Slot {
+        slot("back", anchor, SlotContent::Action(Action::Back))
+    }
+
+    #[test]
+    fn slots_hold_their_keys_on_every_page_and_the_placements_flow_around_them() {
+        let screen = screen(
+            (1..=7)
+                .map(|n| placement(&alloc::format!("p{n}"), n))
+                .collect(),
+        )
+        .unwrap()
+        .with_slots([back("top-left")]);
+        let mini = Grid::new(2, 3).unwrap();
+        // Seven placements and "back" on six keys: three placements and two paging keys a page.
+        assert_eq!(
+            shown(&screen, mini, 0),
+            ["back", "p1", "p2", "p3", "turn", "turn"]
+        );
+        assert_eq!(
+            shown(&screen, mini, 1),
+            ["back", "p4", "p5", "p6", "turn", "turn"]
+        );
+        assert_eq!(
+            shown(&screen, mini, 2),
+            ["back", "p7", "", "", "turn", "turn"]
+        );
+        // On a grid of its own size the template is the same, at the same anchor.
+        let xl = Grid::new(4, 8).unwrap();
+        assert_eq!(shown(&screen, xl, 0)[..3], ["back", "p1", "p2"]);
+        assert_eq!(screen.page(xl, 0).count, 1);
+    }
+
+    #[test]
+    fn paging_slots_say_where_the_paging_keys_go_and_hold_content_when_none_are_needed() {
+        let paging = [
+            slot(
+                "earlier",
+                "top-right",
+                SlotContent::Paging(Direction::Previous),
+            ),
+            slot(
+                "later",
+                "bottom-right",
+                SlotContent::Paging(Direction::Next),
+            ),
+        ];
+        let many = screen(
+            (1..=7)
+                .map(|n| placement(&alloc::format!("p{n}"), n))
+                .collect(),
+        )
+        .unwrap()
+        .with_slots(paging.clone());
+        let mini = Grid::new(2, 3).unwrap();
+        let first = many.page(mini, 0);
+        assert!(matches!(
+            first.cells[2],
+            Cell::Turn(crate::layout::Turn {
+                direction: Direction::Previous,
+                to: None
+            })
+        ));
+        assert!(matches!(
+            first.cells[5],
+            Cell::Turn(crate::layout::Turn {
+                direction: Direction::Next,
+                to: Some(1)
+            })
+        ));
+        assert_eq!(
+            shown(&many, mini, 0),
+            ["p1", "p2", "turn", "p3", "p4", "turn"]
+        );
+        assert_eq!(
+            shown(&many, mini, 1),
+            ["p5", "p6", "turn", "p7", "", "turn"]
+        );
+        // Content that fits needs no paging keys, and their keys hold placements.
+        let few = screen(
+            (1..=6)
+                .map(|n| placement(&alloc::format!("p{n}"), n))
+                .collect(),
+        )
+        .unwrap()
+        .with_slots(paging);
+        assert_eq!(shown(&few, mini, 0), ["p1", "p2", "p3", "p4", "p5", "p6"]);
+    }
+
+    #[test]
+    fn a_variant_flows_around_the_slots_and_a_position_at_a_slot_is_passed_over() {
+        let fixed = Layout::Fixed(vec![variant("3x2", &[("c", 0, 0), ("a", 1, 2)])]);
+        let screen = screen(vec![
+            placement("a", 1),
+            placement("b", 2),
+            placement("c", 3),
+        ])
+        .unwrap()
+        .with_layout(fixed.clone())
+        .with_slots([back("top-left")]);
+        let mini = Grid::new(2, 3).unwrap();
+        // "c" was to be at the top left, which "back" holds; it flows.
+        assert_eq!(shown(&screen, mini, 0), ["back", "b", "c", "", "", "a"]);
+        // The order in which the layout and the slots are given changes nothing.
+        let other_way = super::Screen::new(
+            "stories".parse().unwrap(),
+            "Stories",
+            [placement("a", 1), placement("b", 2), placement("c", 3)],
+        )
+        .unwrap()
+        .with_slots([back("top-left")])
+        .with_layout(fixed);
+        assert_eq!(other_way, screen);
     }
 }
