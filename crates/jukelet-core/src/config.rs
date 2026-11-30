@@ -8,8 +8,8 @@
 //! This is the walking skeleton's part of `docs/config-schema.md`: sources, outputs, one station, profiles
 //! with a home screen, and library screens with placements that play an item, open another screen, go back or
 //! home, or show what plays, laid out automatically or with a fixed variant per grid, and layout templates whose
-//! slots the household and each screen choose. What the schema describes and this model does not know yet is refused with
-//! an error instead of being ignored, so a document never means less than it says.
+//! slots the household and each screen choose. What the schema describes and this model does not know yet is
+//! refused with an error instead of being ignored, so a document never means less than it says.
 //!
 //! A configuration is written in several documents in layers; [`layers`] merges them into the one effective
 //! document that is read into this model. Change sets are milestone 0.1.
