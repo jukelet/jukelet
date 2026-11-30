@@ -62,7 +62,7 @@ pub fn start(files: &Path, managed: Option<&Path>, port: u16) -> Result<Server, 
         let mut node = Node::start(&config, &plugins, Some(media))?;
         // What went wrong at the start is worth a line: a device that is not there, a file that is missing.
         for line in node.take_log() {
-            eprintln!("jukeletd: {line}");
+            crate::say(&line);
         }
         Ok((node, plugins.ticker(Some(watcher))))
     })

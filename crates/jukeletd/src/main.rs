@@ -102,6 +102,13 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
     }
 }
 
+/// Writes a line to the program's log, which is standard error. Whoever started the program may have stopped
+/// reading it; the node is what matters, and it must not end over a line that nobody takes.
+fn say(line: &str) {
+    use std::io::Write;
+    let _ = writeln!(std::io::stderr(), "jukeletd: {line}");
+}
+
 /// Waits until the program is asked to end: Ctrl-C, or the signal a service manager sends. A node that is
 /// stopped after this hands its devices back; one that is killed cannot.
 fn until_asked_to_end() {
