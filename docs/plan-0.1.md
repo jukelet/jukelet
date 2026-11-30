@@ -36,7 +36,7 @@ device; such runs need the owner's permission (`CLAUDE.md`).
 | A1 | Errors in what a configuration says carry the file and the line (S-25, F-CFG-2) | no | yes |
 | A2 | The layers `defaults`, `files`, `managed` and their merge rules (ADR 0005) | no | yes: read and merged at the start; section 5 |
 | A3 | A change is applied as a whole without a restart, or rejected as a whole | no | yes: `Node::apply`; nothing calls it in the program until A4; section 5 |
-| A4 | Watching the configuration files | no | |
+| A4 | Watching the configuration files | no | yes: `jukeletd run` applies an edited file within about a second; S-25's first two points pass with the built program; section 5 |
 | A5 | The CLI: `jukelet config check`, `config diff`, diagnostics | no | |
 | A6 | Overrides written to the managed layer through the API; S-25 as a whole | no | |
 
@@ -182,17 +182,29 @@ Built in A2 on 2026-11-30; `config-schema.md`, section 10, says what a document 
   of `apply`; in short: plugin instances that the configuration says the same of are kept with their devices and
   what plays on them, new and changed ones are created before anything is touched, and then the core is given
   the new setup as `Input::SetupChanged` and redraws only the surfaces whose tiles differ.
-- What A3 leaves to A4: the program does not call `apply` yet. `jukeletd`'s `Linked` remembers the simulated
-  outputs and the Stream Decks it made in lists that only grow, and its ticker is a copy of those lists from the
-  start. Before `apply` is used there, the ticker has to follow the lists, an instance that the node dropped has
-  to leave them, and "a Stream Deck can be a surface only once" has to count the decks that still exist. The
-  place to call `apply` is the ticker, which runs on the node's thread and owns the plugins.
+- A4 (2026-11-30): `jukelet_host::config::watch::Watcher` reads the layers from disk again every half second on
+  a thread of its own, and when two looks in a row read the same text and it differs from what was last handed
+  on, it validates and hands on a `Config` or the diagnostics. It watches by reading, without a service of the
+  operating system: no new dependency, the same behaviour on every platform and on mounted folders, and no trust
+  in file times. The cost is a read of every document twice a second; it was not measured, and on a Raspberry Pi
+  with an SD card it should be before the interval is taken as settled.
+- `jukeletd run` takes what the watcher hands on in its ticker, on the node's thread, and calls `Node::apply`
+  there; the ticker now owns the plugins. The node's thread reads no file and validates nothing. What became of
+  a change is written to the program's log (standard error): applied, or not applied with the file, line and
+  reason. `Linked` knows its simulated outputs and Stream Decks without owning them, so an instance the node
+  drops is gone and "a Stream Deck can be a surface only once" counts the decks that exist.
+- What S-25 still lacks after A4: the panel does not show a rejected change (nothing of the API says it), and its
+  third point, an override in the managed layer and `jukelet config diff`, is A5 and A6. A change of the managed
+  file on disk is watched and applied like a change of the others.
+- The Stream Deck plugin was not run with a changed configuration on a device: removing `streamdeck` from a
+  station and adding it again while the node runs is untried.
 - A request through the API (A6) reaches the node through the server's `Ask`, and the server has no plugins: the
   function that starts the node returns `(Node, Tick)`. A6 has to hand the server the plugins, or route its
   changes through the ticker as A4 does.
 - The budget "configuration apply (one placement)" is measured by the benchmark for `Node::apply` alone
-  (`performance-budgets.md`, section 3). What comes before it, reading the files again, merging and validating,
-  is not measured; A4 runs that on the node's thread or beside it and has to say which and what it costs.
+  (`performance-budgets.md`, section 3). What comes before it is not in the budget's span ("change set
+  received") and is not measured: noticing the change, which takes one to two looks of the watcher (0.5 to 1 s),
+  and reading, merging and validating, which run on the watcher's thread.
 - `apply` does not ask a source again for an item it already described, so that a source which does not answer
   just now takes no working tile away. The other side of that: a title or a form that changed at the source is
   not noticed until the item leaves and joins the configuration, or the source's settings change, or the node
