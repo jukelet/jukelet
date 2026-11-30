@@ -69,7 +69,7 @@ device; such runs need the owner's permission (`CLAUDE.md`).
 |---|---|---|---|
 | D-1 | The protocol crate for the 15-key and 32-key models, tested on recorded reports (D2) | to verify | yes: `plugins/streamdeck-protocol`, tried on an XL (2022) |
 | D-2 | The protocol of the Mini, which is a different, older one | to verify | |
-| D-3 | The surface plugin on hidapi: keys and images | yes | |
+| D-3 | The surface plugin on hidapi: keys and images | yes | yes: `plugins/streamdeck` and `jukeletd run`, tried on an XL (2022) on macOS |
 | D-4 | Hot-plug and reconnection (F-CS-4); S-26 on the simulator and on the device | yes | |
 | D-5 | Brightness and night dimming (F-CS-6, basic) | yes | |
 
@@ -121,6 +121,20 @@ to a Mac; nothing was tried on a 15-key device or on a Mini.
   was measured with a scratch program on hidapi 2.6.7 that was not kept; D-3 repeats it with the plugin.
 - A program of the vendor that runs on the same machine holds the device and repaints it; it must be closed
   while Jukelet uses the deck.
+- With the plugin (D-3), on macOS: a press of a real key started an item and the tile showed it; pulling the
+  cable was noticed at the next read, the surface left the node and playback went on. A device that is plugged
+  in while the program runs is not found yet (D-4); it shows its logo.
+- On the owner's XL the frame around the playing tile, which the renderer draws 4 % of the side wide at the very
+  edge, was hard to see on the left side of the key and clear on the other three. Either the key's window covers
+  the outermost pixels or this one device is off-centre; no second device was compared. If it is the window, the
+  renderer needs a margin per surface (ADR 0022 leaves surface properties to the profile); row B5 is where the
+  now-playing display is next worked on.
+- The plugin reads keys when the program's loop calls it, every 20 ms, on the node's thread, and sends images on
+  that thread too. D-4 has to measure what listing the system's HID devices costs there before it does so
+  regularly.
+- On Linux the plugin uses hidapi's backend written in Rust (`linux-native-basic-udev`), so that building needs
+  no system library. It was built there by CI only and has not been run on Linux. Decision D3 (the right to open
+  `hidraw`) is still open and is needed before it can be.
 - The Mini (0x0063, 0x0090 and others) uses an older protocol: BMP of 80 × 80 pixels rotated by 90°, a header of
   16 bytes without a length, an input report of 65 bytes, and feature reports of its own. Its documentation
   leaves more open than that of the other two.
