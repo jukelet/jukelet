@@ -62,20 +62,18 @@ passes requests for the API on to the demo.
 `cargo demo` starts a node with simulated devices and generated sound on this machine and prints the address of
 its API; it is the quickest way to see a change at work.
 
-`cargo run -p jukeletd -- run <file>` starts a node with the configuration in a file and the devices attached to
-this machine. A folder in place of the file is read as every `*.yaml` and `*.yml` file in and below it, and
-`--managed <file>` names a document that overrides them value by value (the layers of ADR 0005;
-`docs/config-schema.md`, section 10). While the node runs, an edit to these files is applied within about a
-second, without a restart; an edit that is not valid is reported on standard error with its file and line, one
-that the node cannot apply with its reason, and neither changes anything. A new document is noticed within about
-ten seconds. A surface with `plugin: streamdeck` is every Stream Deck with 15 or 32
-keys that is attached, also one that is plugged in later; each is named by its serial number in lower case.
-`brightness: 60` on the
-station sets how bright its surfaces are, in per cent, and `dim: { after-inactivity: 2m, to: 5 }` dims them when
-nobody presses them; the first press on a dimmed surface only wakes it. A deck keeps the brightness it was last
-given after the program ends.
-Close the vendor's Stream Deck program first: it holds the device. On Linux the program needs the right to open
-the device's `hidraw` node.
+`cargo run -p jukeletd -- run <file>` starts a node with the configuration in a file and the devices attached to this
+machine. A folder in place of the file is read as every `*.yaml` and `*.yml` file in and below it. `--state <folder>`
+names where the node keeps what it writes itself: `managed.yaml`, the changes made through the API, which override the
+files value by value and never rewrite them (the layers of ADR 0005; `docs/config-schema.md`, section 10). Without it
+the node refuses such changes. While the node runs, an edit to these files is applied within about a second, without a
+restart; an edit that is not valid is reported on standard error with its file and line, one that the node cannot apply
+with its reason, and neither changes anything. A new document is noticed within about ten seconds. A surface with
+`plugin: streamdeck` is every Stream Deck with 15 or 32 keys that is attached, also one that is plugged in later; each
+is named by its serial number in lower case. `brightness: 60` on the station sets how bright its surfaces are, in per
+cent, and `dim: { after-inactivity: 2m, to: 5 }` dims them when nobody presses them; the first press on a dimmed surface
+only wakes it. A deck keeps the brightness it was last given after the program ends. Close the vendor's Stream Deck
+program first: it holds the device. On Linux the program needs the right to open the device's `hidraw` node.
 
 `cargo run -p jukelet -- config check <file or folder> [--managed <file>]` reads a configuration as a node would
 and says whether it is valid, with the file and line of every problem; `config show` prints what the layers merge
