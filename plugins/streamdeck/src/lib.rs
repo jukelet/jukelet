@@ -43,8 +43,9 @@ pub struct Lost;
 pub trait Bus {
     type Link: Link;
 
-    /// The HID devices that are attached now.
-    fn list(&mut self) -> Vec<Found>;
+    /// The HID devices that are attached now, or nothing if the system could not say. A bus may leave out
+    /// what is not of the vendor [`VENDOR`](jukelet_plugin_streamdeck_protocol::VENDOR).
+    fn list(&mut self) -> Option<Vec<Found>>;
 
     /// Opens a device; the error says why not, in words for a log.
     fn open(&mut self, found: &Found) -> Result<Self::Link, String>;
@@ -73,11 +74,27 @@ pub struct StreamDeck<B: Bus> {
     host: Box<dyn HostEvents>,
     /// What could not be done with a device that was found, for the program's log.
     log: Vec<String>,
-    /// The devices that are attached and cannot be used, by path, so that each is said once.
-    unusable: Vec<String>,
+    /// The devices that are attached and gave trouble, so that each is said once and tried again later.
+    troubled: Vec<Trouble>,
+    /// Whether the first look is over; a deck found after it is worth a line in the log.
+    started: bool,
     /// When the plugin last looked at what is attached.
     looked: Instant,
 }
+
+/// A device that could not be opened or was lost while it stayed attached.
+struct Trouble {
+    path: String,
+    /// How often in a row.
+    times: u32,
+    /// How many looks to leave it alone.
+    wait: u32,
+}
+
+/// The most looks a device that keeps giving trouble is left alone.
+const PATIENCE: u32 = 30;
+/// For a device that will not become usable while it is attached.
+const NEVER: u32 = u32::MAX;
 
 struct Deck<L: Link> {
     id: String,
@@ -96,10 +113,12 @@ impl<B: Bus> StreamDeck<B> {
             decks: Vec::new(),
             host,
             log: Vec::new(),
-            unusable: Vec::new(),
+            troubled: Vec::new(),
+            started: false,
             looked: Instant::now(),
         };
         plugin.look();
+        plugin.started = true;
         if plugin.decks.is_empty() {
             plugin.log.push("no Stream Deck is in use".into());
         }
@@ -109,12 +128,25 @@ impl<B: Bus> StreamDeck<B> {
     /// Looks at what is attached now: opens Stream Decks that are new, and forgets those that are no longer
     /// there. Returns whether the devices of the plugin changed. [`poll`](Self::poll) does this once in
     /// [`LOOK`]; a program need not call it.
+    ///
+    /// A device that could not be opened, or that was lost while the system still lists it, is tried again
+    /// after a growing number of looks, so that a deck that needs a moment is found and one that is broken is
+    /// not opened and drawn on every second.
     pub fn look(&mut self) -> bool {
-        let found = self.bus.list();
+        // If the system cannot say what is attached, nothing is known to have changed.
+        let Some(found) = self.bus.list() else {
+            return false;
+        };
         let listed = |path: &str| found.iter().any(|found| found.path == path);
-        // What could not be used is said once, and again only if it is plugged in again.
-        self.unusable.retain(|path| listed(path));
-        let before = self.decks.len();
+        // Trouble is over when the device is pulled, and when it has stayed open from one look to the next.
+        let decks = &self.decks;
+        self.troubled.retain(|trouble| {
+            listed(&trouble.path) && !decks.iter().any(|deck| deck.path == trouble.path)
+        });
+        for trouble in &mut self.troubled {
+            trouble.wait = trouble.wait.saturating_sub(1);
+        }
+
         let gone: Vec<String> = self
             .decks
             .iter()
@@ -125,51 +157,91 @@ impl<B: Bus> StreamDeck<B> {
             self.decks.retain(|deck| deck.id != *id);
             self.log.push(format!("the Stream Deck '{id}' is gone"));
         }
-        let mut changed = self.decks.len() != before;
+        let mut changed = !gone.is_empty();
 
         for found in &found {
             let known = self.decks.iter().any(|deck| deck.path == found.path);
-            if found.vendor != VENDOR || known || self.unusable.contains(&found.path) {
+            let waiting = |trouble: &Trouble| trouble.path == found.path && trouble.wait > 0;
+            if found.vendor != VENDOR || known || self.troubled.iter().any(waiting) {
                 continue;
             }
             let Some(model) = Model::from_product(found.product) else {
                 // The Mini and the first Stream Deck speak older protocols; Elgato also makes devices that
                 // are not decks. Said, because a deck that stays on its logo needs a reason.
-                self.log.push(format!(
-                    "the Elgato device with the product number {:#06x} is not a Stream Deck this plugin knows; \
-                     the 15-key and the 32-key models are",
-                    found.product
-                ));
-                self.unusable.push(found.path.clone());
+                if self.trouble(&found.path, Some(NEVER)) {
+                    self.log.push(format!(
+                        "the Elgato device with the product number {:#06x} is not a Stream Deck this plugin \
+                         knows; the 15-key and the 32-key models are",
+                        found.product
+                    ));
+                }
                 continue;
             };
             match open(&mut self.bus, found, model) {
                 Ok(deck) if self.decks.iter().any(|known| known.id == deck.id) => {
-                    self.log.push(format!(
-                        "two devices answer with the serial number '{}'; the second is not used",
-                        deck.id
-                    ));
-                    self.unusable.push(found.path.clone());
+                    if self.trouble(&found.path, None) {
+                        self.log.push(format!(
+                            "two devices answer with the serial number '{}'; the second is not used",
+                            deck.id
+                        ));
+                    }
                 }
+                // A deck that left and came back between two looks is opened at the next one: the host has
+                // to hear that it was gone, or it would take the new device for the old one and draw nothing.
+                Ok(deck) if gone.contains(&deck.id) => {}
                 Ok(deck) => {
+                    if self.started {
+                        self.log
+                            .push(format!("the Stream Deck '{}' is in use", deck.id));
+                    }
                     self.decks.push(deck);
                     changed = true;
                 }
                 Err(problem) => {
-                    self.log
-                        .push(format!("a {} is not used: {problem}", model.name()));
-                    self.unusable.push(found.path.clone());
+                    if self.trouble(&found.path, None) {
+                        self.log
+                            .push(format!("a {} is not used: {problem}", model.name()));
+                    }
                 }
             }
         }
         changed
     }
 
+    /// Notes that the device at a path gave trouble, and says whether that is new. The device is left alone
+    /// for `wait` looks, or for twice as many as the last time, at most [`PATIENCE`].
+    fn trouble(&mut self, path: &str, wait: Option<u32>) -> bool {
+        match self
+            .troubled
+            .iter_mut()
+            .find(|trouble| trouble.path == path)
+        {
+            Some(trouble) => {
+                trouble.times += 1;
+                trouble.wait = wait.unwrap_or_else(|| PATIENCE.min(1 << trouble.times.min(16)));
+                false
+            }
+            None => {
+                self.troubled.push(Trouble {
+                    path: path.into(),
+                    times: 1,
+                    wait: wait.unwrap_or(2),
+                });
+                true
+            }
+        }
+    }
+
     /// Reads the keys of every device and reports presses and releases to the host. A device that no longer
     /// answers is forgotten, one that was plugged in is opened, and the host is told that the devices changed.
     pub fn poll(&mut self) {
-        if self.looked.elapsed() >= LOOK {
-            self.looked = Instant::now();
+        self.poll_at(Instant::now());
+    }
+
+    /// As [`poll`](Self::poll), at a time the caller names, so that a test need not wait.
+    pub fn poll_at(&mut self, now: Instant) {
+        if now.saturating_duration_since(self.looked) >= LOOK {
+            self.looked = now;
             if self.look() {
                 self.host.devices_changed();
             }
@@ -211,12 +283,14 @@ impl<B: Bus> StreamDeck<B> {
     /// Drops a device that no longer answers. A key that was down is not reported as released: a release is
     /// what the host acts on, and pulling the cable is not a press.
     fn forget(&mut self, id: &str) {
-        let before = self.decks.len();
-        self.decks.retain(|deck| deck.id != id);
-        if self.decks.len() != before {
-            self.log.push(format!("the Stream Deck '{id}' is gone"));
-            self.host.devices_changed();
-        }
+        let Some(place) = self.decks.iter().position(|deck| deck.id == id) else {
+            return;
+        };
+        let deck = self.decks.remove(place);
+        // If the system still lists it, the next looks open it again, each time a little later.
+        self.trouble(&deck.path, None);
+        self.log.push(format!("the Stream Deck '{id}' is gone"));
+        self.host.devices_changed();
     }
 
     fn deck(&mut self, id: &str) -> Result<&mut Deck<B::Link>, Error> {
