@@ -444,3 +444,41 @@ fn shown_on_the_small_deck(node: &Node) -> Vec<String> {
     assert_eq!((shown.rows, shown.columns), (2, 3));
     shown.keys.into_iter().map(|key| key.label).collect()
 }
+
+/// A screen arranged by hand in a file is switched back to the automatic layout by one value in the managed
+/// layer, as a change through the API writes it, and to its variant again when that value is dropped (ADR 0005).
+#[test]
+fn an_override_of_the_mode_alone_turns_a_fixed_layout_back_to_automatic() {
+    use jukelet_host::config::{Layer, Layers};
+
+    let file = screens_with(
+        "    name: Bajki\n",
+        "    name: Bajki\n    layout:\n      mode: fixed\n      variants:\n        3x2: { sam: [2, 2] }\n",
+    );
+    let layers = |managed: Option<&str>| {
+        let layers = Layers::new().with(Layer::Files, "home.yaml", file.as_str());
+        match managed {
+            Some(managed) => layers.with(Layer::Managed, "managed.yaml", managed),
+            None => layers,
+        }
+    };
+    let mut home = household(&file);
+    let sam = drawn(Some("🚒"), "Wielki pożar", Live::Idle);
+    assert_eq!(home.key(1, 1), sam);
+
+    let automatic = "schema: 1\nscreens:\n  stories:\n    layout:\n      mode: automatic\n";
+    let overridden = layers(Some(automatic))
+        .config()
+        .expect("the override is valid");
+    assert_eq!(
+        home.node.apply(&overridden, &Simulators::default()),
+        Ok(true)
+    );
+    assert_eq!(home.key(0, 0), sam);
+    assert_eq!(home.key(1, 1), drawn(None, "", Live::Idle));
+
+    let dropped = layers(None).config().unwrap();
+    assert_eq!(home.node.apply(&dropped, &Simulators::default()), Ok(true));
+    assert_eq!(home.key(1, 1), sam);
+    assert_eq!(home.key(0, 0), drawn(None, "Muzyka", Live::Idle));
+}

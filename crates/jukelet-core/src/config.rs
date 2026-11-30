@@ -112,7 +112,7 @@ pub struct LayoutDocument {
     pub mode: LayoutMode,
     /// The variants of a fixed layout, by the grid each is for, written as its columns and rows (`8x4`). A
     /// variant gives placements, by their keys, a key of the first page as `[row, column]`, both counted from 1
-    /// from the top left.
+    /// from the top left. An automatic layout's variants are checked and not used.
     #[serde(default)]
     pub variants: Option<BTreeMap<String, BTreeMap<Slug, [u8; 2]>>>,
 }
@@ -237,7 +237,9 @@ fn seconds(written: &str) -> Option<u32> {
 
 /// Reads the layout of a screen, written at `at`, or says everything that is wrong with it.
 ///
-/// A fixed layout has at least one variant, and only a fixed layout has variants. A variant is named after its
+/// A fixed layout has at least one variant. An automatic layout may have variants too, which are checked and not
+/// used, so that a layer above the one that arranged a screen by hand can turn it back to automatic with `mode`
+/// alone, and back to fixed by dropping that value (ADR 0005). A variant is named after its
 /// grid (`8x4`, [`Grid`]'s form) and positions placements of its screen at keys of the grid, each key at most
 /// once. It must leave two keys free for paging when the placements it does not position do not fit on the
 /// first page, as [`layout::Pinned`] lays them out; otherwise it would not be used.
@@ -250,13 +252,8 @@ fn layout(
     let mut problem = |path: String, message: String| problems.push(Problem { path, message });
     let variants = match (written.mode, &written.variants) {
         (LayoutMode::Automatic, None) => return Ok(Layout::Automatic),
-        (LayoutMode::Automatic, Some(_)) => {
-            problem(
-                format!("{at}.variants"),
-                "only a fixed layout (mode: fixed) has variants; this one is automatic".into(),
-            );
-            return Err(problems);
-        }
+        // Kept and not used: one value in a higher layer turns a fixed layout back to automatic.
+        (LayoutMode::Automatic, Some(variants)) => variants,
         (LayoutMode::Fixed, Some(variants)) if !variants.is_empty() => variants,
         (LayoutMode::Fixed, _) => {
             problem(
@@ -350,10 +347,10 @@ fn layout(
             positions: placed,
         });
     }
-    if problems.is_empty() {
-        Ok(Layout::Fixed(resolved))
-    } else {
-        Err(problems)
+    match written.mode {
+        _ if !problems.is_empty() => Err(problems),
+        LayoutMode::Automatic => Ok(Layout::Automatic),
+        LayoutMode::Fixed => Ok(Layout::Fixed(resolved)),
     }
 }
 
