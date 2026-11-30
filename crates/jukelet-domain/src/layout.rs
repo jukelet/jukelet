@@ -332,6 +332,11 @@ impl Slots {
         self.grid
     }
 
+    /// How many keys the slots hold on every page; paging slots are not counted.
+    pub fn held(&self) -> usize {
+        self.held.len()
+    }
+
     /// The slot that holds a key on every page, if one does.
     pub fn holds(&self, key: usize) -> Option<usize> {
         let index = self.held.binary_search_by_key(&key, |&(key, _)| key);

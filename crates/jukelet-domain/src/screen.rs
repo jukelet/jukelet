@@ -105,7 +105,7 @@ pub enum SlotContent {
 
 impl SlotContent {
     /// The direction a paging slot turns; nothing for a slot that holds its key.
-    fn turns(self) -> Option<Direction> {
+    pub fn turns(self) -> Option<Direction> {
         match self {
             SlotContent::Paging(direction) => Some(direction),
             SlotContent::Action(_) => None,

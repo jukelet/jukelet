@@ -687,3 +687,247 @@ fn a_fixed_layout_has_a_variant_and_an_automatic_one_keeps_its_unused() {
         );
     }
 }
+
+/// The household with a template section and a household template, written after its screens.
+fn with_templates(templates: &str) -> String {
+    format!("{HOUSEHOLD}{templates}")
+}
+
+/// The keys of a screen's slots and where they are, as the model has them.
+fn slots_of(config: &jukelet_core::config::Config, screen: &str) -> Vec<String> {
+    config.screens[&key(screen)]
+        .slots()
+        .iter()
+        .map(|slot| format!("{} {}", slot.key, slot.anchor))
+        .collect()
+}
+
+const NAVIGATION: &str = "\
+household:
+  layout-template: navigation
+templates:
+  navigation:
+    slots:
+      back: { anchor: top-left, action: nav.back }
+      home: { anchor: \"row 1, last\", action: nav.home }
+      earlier: { anchor: \"row -1, column -2\", action: nav.previous-page }
+      later: { anchor: bottom-right, action: nav.next-page }
+  sparse:
+    slots:
+      back: { anchor: bottom-left, action: nav.back }
+";
+
+#[test]
+fn screens_inherit_the_household_template_and_may_choose_another_drop_slots_or_opt_out() {
+    use jukelet_domain::layout::Direction;
+    use jukelet_domain::screen::{Action, SlotContent};
+
+    let config = parse(&with_templates(NAVIGATION), "home.yaml").unwrap();
+    // In the order of the slots' keys, which is the order in which slots on one key of a small grid give way.
+    assert_eq!(
+        slots_of(&config, "stories"),
+        [
+            "back top-left",
+            "earlier row -1, column -2",
+            "home top-right",
+            "later bottom-right"
+        ]
+    );
+    let stories = &config.screens[&key("stories")];
+    assert_eq!(
+        stories
+            .slots()
+            .iter()
+            .map(|slot| slot.content)
+            .collect::<Vec<_>>(),
+        [
+            SlotContent::Action(Action::Back),
+            SlotContent::Paging(Direction::Previous),
+            SlotContent::Action(Action::Home),
+            SlotContent::Paging(Direction::Next),
+        ]
+    );
+    assert_eq!(slots_of(&config, "music").len(), 4);
+
+    // A screen chooses another template, drops slots of its own, or has none.
+    let chosen = with_templates(NAVIGATION).replacen(
+        "    name: Music\n",
+        "    name: Music\n    template: sparse\n",
+        1,
+    );
+    let config = parse(&chosen, "home.yaml").unwrap();
+    assert_eq!(slots_of(&config, "music"), ["back bottom-left"]);
+    let dropped = with_templates(NAVIGATION).replacen(
+        "    name: Music\n",
+        "    name: Music\n    slots: { home: false, earlier: false, back: true }\n",
+        1,
+    );
+    let config = parse(&dropped, "home.yaml").unwrap();
+    assert_eq!(
+        slots_of(&config, "music"),
+        ["back top-left", "later bottom-right"]
+    );
+    let none = with_templates(NAVIGATION).replacen(
+        "    name: Music\n",
+        "    name: Music\n    template: false\n    slots: { home: false }\n",
+        1,
+    );
+    let config = parse(&none, "home.yaml").unwrap();
+    assert_eq!(slots_of(&config, "music"), [] as [&str; 0]);
+    assert_eq!(slots_of(&config, "stories").len(), 4);
+
+    // Without a household template a screen has slots only if it names a template.
+    let unused =
+        with_templates(&NAVIGATION.replace("household:\n  layout-template: navigation\n", ""));
+    let config = parse(&unused, "home.yaml").unwrap();
+    assert_eq!(slots_of(&config, "stories"), [] as [&str; 0]);
+}
+
+#[test]
+fn a_template_says_only_what_it_can_mean_and_every_mistake_is_reported_with_its_line() {
+    let document = with_templates(
+        "\
+household:
+  layout-template: nowhere
+templates:
+  wrong:
+    slots:
+      a: { anchor: top-middle, action: nav.back }
+      b: { anchor: dial 1, action: nav.home }
+      c: { anchor: \"row 0, last\", action: nav.home }
+      d: { anchor: top-left, action: nav.back }
+      e: { anchor: \"row 1, column 1\", action: nav.home }
+      f: { anchor: bottom-left, action: nav.next-page }
+      g: { anchor: bottom-right, action: nav.next-page }
+",
+    )
+    .replacen(
+        "    name: Music\n",
+        "    name: Music\n    template: elsewhere\n    slots: { bakc: false }\n",
+        1,
+    );
+    let anchor = "an anchor is a corner, such as 'top-left' or 'bottom-right', or a row and a column, such as \
+                  'row 1, last' or 'row -1, column -3', counted from 1 and from the end when negative";
+    assert_eq!(
+        problems(&document),
+        [
+            format!("home.yaml:50:20: templates.wrong.slots.a.anchor: {anchor}; found 'top-middle'"),
+            "home.yaml:51:20: templates.wrong.slots.b.anchor: slots on dials are not supported yet: no surface \
+             has dials so far; an anchor is a key of the grid; found 'dial 1'"
+                .into(),
+            format!("home.yaml:52:20: templates.wrong.slots.c.anchor: {anchor}; found 'row 0, last'"),
+            "home.yaml:54:20: templates.wrong.slots.e.anchor: the slot 'd' is at top-left already; a key holds \
+             one slot"
+                .into(),
+            "home.yaml:56:42: templates.wrong.slots.g.action: the slot 'f' is the key to the next page already; \
+             a template has one"
+                .into(),
+            "home.yaml:46:20: household.layout-template: there is no template 'nowhere'".into(),
+            "home.yaml:43:15: screens.music.template: there is no template 'elsewhere'".into(),
+            "home.yaml:44:20: screens.music.slots.bakc: no template has a slot 'bakc'".into(),
+        ]
+    );
+
+    // What the schema draft says of templates and slots and is not built is refused, and so is `true` for a
+    // screen's template, which names none.
+    for (old, new, expected) in [
+        (
+            "nav.next-page }",
+            "volume.step, with: { by: 5 } }",
+            "templates.navigation.slots.later.action: unknown variant `volume.step`",
+        ),
+        (
+            "nav.next-page }",
+            "nav.next-page, with: { by: 5 } }",
+            "templates.navigation.slots.later.with: unknown field `with`",
+        ),
+        (
+            "    name: Music\n",
+            "    name: Music\n    template: true\n",
+            "screens.music.template: invalid value: boolean `true`, expected the key of a template, or false for \
+             none",
+        ),
+        (
+            "    name: Music\n",
+            "    name: Music\n    template: Sparse\n",
+            "screens.music.template: ",
+        ),
+        (
+            "  family:\n    name: Rodzina\n",
+            "  family:\n    name: Rodzina\n    layout-template: sparse\n",
+            "profiles.family.layout-template: unknown field `layout-template`",
+        ),
+        (
+            "household:\n",
+            "household:\n  name: Home\n",
+            "household.name: unknown field `name`",
+        ),
+    ] {
+        let document = with_templates(NAVIGATION);
+        assert!(document.contains(old), "{old:?}");
+        let found = problems(&document.replacen(old, new, 1));
+        assert!(
+            found.len() == 1 && found[0].contains(expected),
+            "{new:?}: {found:?}"
+        );
+    }
+}
+
+#[test]
+fn a_variant_leaves_the_keys_of_the_slots_to_them_and_room_beside_them() {
+    // On a 3 × 2 grid "back" is at the top left and "home" at the top right; the paging slots are the last two
+    // keys of the bottom row.
+    let laid_out = |variants: &str| {
+        let document = stories_laid_out(&format!("      mode: fixed\n      variants:\n{variants}"));
+        with_templates(NAVIGATION).replacen(HOUSEHOLD, &document, 1)
+    };
+    assert_eq!(
+        problems(&laid_out(
+            "        3x2: { clock: [1, 1], again: [1, 3], bookworm: [2, 2] }\n"
+        )),
+        [
+            "home.yaml:29:31: screens.stories.layout.variants.3x2.again: the key at row 1, column 3 is the slot \
+             'home' of the template 'navigation' on this grid; give the placement another key, or drop the slot \
+             on this screen with `slots: { home: false }`",
+            "home.yaml:29:46: screens.stories.layout.variants.3x2.bookworm: the key at row 2, column 2 is the \
+             slot 'earlier' of the template 'navigation' on this grid; give the placement another key, or drop \
+             the slot on this screen with `slots: { earlier: false }`",
+            "home.yaml:29:16: screens.stories.layout.variants.3x2.clock: the key at row 1, column 1 is the slot \
+             'back' of the template 'navigation' on this grid; give the placement another key, or drop the slot \
+             on this screen with `slots: { back: false }`",
+        ]
+    );
+    // Four placements on a 4 × 1 grid: "back" and "home" leave two keys, too few for paging keys and a placement.
+    // On a 5 × 1 grid they leave three, and the variant takes two of them; the paging keys need two.
+    assert_eq!(
+        problems(&laid_out(
+            "        4x1: { clock: [1, 2] }\n        5x1: { clock: [1, 2], again: [1, 3] }\n"
+        )),
+        [
+            "home.yaml:29:9: screens.stories.layout.variants.4x1: the slots of the template 'navigation' leave 2 \
+             of the 4 keys of this grid, which the 3 placements the variant does not position need for paging keys \
+             and for themselves; drop slots on this screen, or remove the variant",
+            "home.yaml:30:9: screens.stories.layout.variants.5x1: the variant leaves 1 of its 5 keys free beside \
+             the 2 slots of the template 'navigation', and the 2 placements it does not position need more than \
+             that; it has to leave two keys free for turning the pages",
+        ]
+    );
+    // The same variants are good where the screen drops the slots, or has no template; and an automatic layout's
+    // unused variants are not checked against the template.
+    let dropping = laid_out("        3x2: { clock: [1, 1], again: [1, 3], bookworm: [2, 2] }\n")
+        .replacen(
+            "    name: Stories\n",
+            "    name: Stories\n    slots: { back: false, home: false, earlier: false }\n",
+            1,
+        );
+    parse(&dropping, "home.yaml").expect("the slots are dropped");
+    let opted_out = laid_out("        4x1: { clock: [1, 2] }\n").replacen(
+        "    name: Stories\n",
+        "    name: Stories\n    template: false\n",
+        1,
+    );
+    parse(&opted_out, "home.yaml").expect("the screen has no template");
+    let unused =
+        laid_out("        3x2: { clock: [1, 1] }\n").replacen("mode: fixed", "mode: automatic", 1);
+    parse(&unused, "home.yaml").expect("the variant is not used");
+}

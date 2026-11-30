@@ -7,9 +7,9 @@
 //!
 //! This is the walking skeleton's part of `docs/config-schema.md`: sources, outputs, one station, profiles
 //! with a home screen, and library screens with placements that play an item, open another screen or go back
-//! or home, laid out automatically or with a fixed variant per grid. What the schema describes and this model
-//! does not know yet is refused with an error instead of being ignored, so a document never means less than it
-//! says.
+//! or home, laid out automatically or with a fixed variant per grid, and layout templates whose slots the
+//! household and each screen choose. What the schema describes and this model does not know yet is refused with
+//! an error instead of being ignored, so a document never means less than it says.
 //!
 //! A configuration is written in several documents in layers; [`layers`] merges them into the one effective
 //! document that is read into this model. Change sets are milestone 0.1.
@@ -17,15 +17,18 @@
 pub mod layers;
 
 use crate::light::{Dim, Light};
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
+use core::fmt;
 use jukelet_domain::id::{ConfigKey, ItemId, Slug};
-use jukelet_domain::layout::{self, Grid, Position};
-use jukelet_domain::screen::{Action, Layout, Placement, Screen, Target, Variant};
+use jukelet_domain::layout::{self, Anchor, Direction, Grid, Position, Slots};
+use jukelet_domain::screen::{
+    Action, Layout, Placement, Screen, Slot, SlotContent, Target, Variant,
+};
 use jukelet_domain::tile::Icon;
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 
 /// The schema version this program reads.
 pub const SCHEMA: u32 = 1;
@@ -45,6 +48,92 @@ pub struct Document {
     pub profiles: BTreeMap<ConfigKey, ProfileDocument>,
     #[serde(default)]
     pub screens: BTreeMap<ConfigKey, ScreenDocument>,
+    /// What holds for the whole household; so far only its layout template.
+    #[serde(default)]
+    pub household: Option<HouseholdDocument>,
+    /// Layout templates, whose slots screens inherit (ADR 0011).
+    #[serde(default)]
+    pub templates: BTreeMap<ConfigKey, TemplateDocument>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct HouseholdDocument {
+    /// The template of every screen that does not choose its own. Profiles, which come between the household and
+    /// the screen (ADR 0011), choose one with ADR 0013.
+    #[serde(default)]
+    pub layout_template: Option<ConfigKey>,
+}
+
+/// A layout template: fixed slots, each at an anchor, that hold their keys on every page of every screen that has
+/// the template.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct TemplateDocument {
+    #[serde(default)]
+    pub slots: BTreeMap<Slug, SlotDocument>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct SlotDocument {
+    /// Where the slot is, as [`Anchor`] reads it: `top-left`, `row 1, last`, `row -1, column -3`.
+    pub anchor: String,
+    pub action: SlotActionDocument,
+}
+
+/// What a slot does, as written. Navigation is read so far; the other actions of the schema come with their
+/// features and are refused until then.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub enum SlotActionDocument {
+    #[serde(rename = "nav.back")]
+    Back,
+    #[serde(rename = "nav.home")]
+    Home,
+    /// The paging key to the previous page goes here when the content needs paging keys.
+    #[serde(rename = "nav.previous-page")]
+    PreviousPage,
+    /// The paging key to the next page goes here when the content needs paging keys.
+    #[serde(rename = "nav.next-page")]
+    NextPage,
+}
+
+/// The template a screen chooses: a template's key, or `false` for none at all.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TemplateChoice {
+    /// The screen opts out of templates, also of the household's.
+    None,
+    Template(ConfigKey),
+}
+
+impl<'de> Deserialize<'de> for TemplateChoice {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Choice;
+
+        impl serde::de::Visitor<'_> for Choice {
+            type Value = TemplateChoice;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("the key of a template, or false for none")
+            }
+
+            fn visit_bool<E: serde::de::Error>(self, value: bool) -> Result<TemplateChoice, E> {
+                match value {
+                    false => Ok(TemplateChoice::None),
+                    true => Err(E::invalid_value(serde::de::Unexpected::Bool(true), &self)),
+                }
+            }
+
+            fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<TemplateChoice, E> {
+                value
+                    .parse()
+                    .map(TemplateChoice::Template)
+                    .map_err(E::custom)
+            }
+        }
+
+        deserializer.deserialize_any(Choice)
+    }
 }
 
 /// An instance of a source or output plugin.
@@ -102,6 +191,13 @@ pub struct ScreenDocument {
     /// Without it, the layout is automatic.
     #[serde(default)]
     pub layout: Option<LayoutDocument>,
+    /// The screen's layout template; without it, the household's.
+    #[serde(default)]
+    pub template: Option<TemplateChoice>,
+    /// Slots of its template the screen does without, each written with `false`. `true` keeps a slot, as having
+    /// no entry does.
+    #[serde(default)]
+    pub slots: BTreeMap<Slug, bool>,
 }
 
 /// A screen's layout, as written: `automatic`, or `fixed` with a variant per grid.
@@ -243,10 +339,16 @@ fn seconds(written: &str) -> Option<u32> {
 /// grid (`8x4`, [`Grid`]'s form) and positions placements of its screen at keys of the grid, each key at most
 /// once. It must leave two keys free for paging when the placements it does not position do not fit on the
 /// first page, as [`layout::Pinned`] lays them out; otherwise it would not be used.
+///
+/// The variants of a fixed layout are checked against the slots of the screen's `template` too: a position at a
+/// key a slot takes on the variant's grid is refused, and the slots count among the keys that are not free. The
+/// unused variants of an automatic layout are not, so that a higher layer can add a template to the household
+/// and turn a screen to the automatic layout in one change.
 fn layout(
     at: &str,
     screen: &ScreenDocument,
     written: &LayoutDocument,
+    template: Option<(&ConfigKey, &[Slot])>,
 ) -> Result<Layout, Vec<Problem>> {
     let mut problems = Vec::new();
     let mut problem = |path: String, message: String| problems.push(Problem { path, message });
@@ -264,6 +366,7 @@ fn layout(
         }
     };
 
+    let template = template.filter(|_| written.mode == LayoutMode::Fixed);
     let mut resolved = Vec::new();
     for (name, positions) in variants {
         let at = format!("{at}.variants.{name}");
@@ -277,6 +380,12 @@ fn layout(
             );
             continue;
         };
+        let slots = template.map(|(_, slots)| {
+            Slots::on(
+                grid,
+                slots.iter().map(|slot| (slot.anchor, slot.content.turns())),
+            )
+        });
         let mut taken: BTreeMap<Position, &Slug> = BTreeMap::new();
         let mut placed = BTreeMap::new();
         for (placement, &[row, column]) in positions {
@@ -317,6 +426,22 @@ fn layout(
                     column: column - 1,
                 },
             };
+            let slot = (template.zip(grid.index(position))).and_then(|((_, slots), key)| {
+                // Of two slots on one key of a small grid, the earlier takes it, as `Slots` has it.
+                slots.iter().find(|slot| slot.anchor.key(grid) == Some(key))
+            });
+            if let (Some(slot), Some((template, _))) = (slot, template) {
+                let name = &slot.key;
+                problem(
+                    at,
+                    format!(
+                        "the key at row {row}, column {column} is the slot '{name}' of the template \
+                         '{template}' on this grid; give the placement another key, or drop the slot on this \
+                         screen with `slots: {{ {name}: false }}`"
+                    ),
+                );
+                continue;
+            }
             if let Some(other) = taken.insert(position, placement) {
                 problem(
                     at,
@@ -330,17 +455,29 @@ fn layout(
             }
             placed.insert(placement.clone(), position);
         }
+        let keys = grid.keys();
+        let held = slots.as_ref().map_or(0, Slots::held);
         let flowing = screen.placements.len() - placed.len();
-        let free = grid.keys() - placed.len();
-        if !layout::fits(grid.keys(), 0, free, flowing) {
-            problem(
-                at,
-                format!(
-                    "the variant leaves {free} of its {keys} keys free, and the {flowing} placements it does not \
-                     position need more than that; it has to leave two keys free for turning the pages",
-                    keys = grid.keys()
+        let free = keys - held - placed.len();
+        if !layout::fits(keys, held, free, flowing) {
+            let message = match template {
+                Some((template, _)) if keys - held <= 2 => format!(
+                    "the slots of the template '{template}' leave {left} of the {keys} keys of this grid, which \
+                     the {flowing} placements the variant does not position need for paging keys and for \
+                     themselves; drop slots on this screen, or remove the variant",
+                    left = keys - held
                 ),
-            );
+                Some((template, _)) => format!(
+                    "the variant leaves {free} of its {keys} keys free beside the {held} slots of the template \
+                     '{template}', and the {flowing} placements it does not position need more than that; it has \
+                     to leave two keys free for turning the pages"
+                ),
+                None => format!(
+                    "the variant leaves {free} of its {keys} keys free, and the {flowing} placements it does not \
+                     position need more than that; it has to leave two keys free for turning the pages"
+                ),
+            };
+            problem(at, message);
         }
         resolved.push(Variant {
             grid,
@@ -351,6 +488,64 @@ fn layout(
         _ if !problems.is_empty() => Err(problems),
         LayoutMode::Automatic => Ok(Layout::Automatic),
         LayoutMode::Fixed => Ok(Layout::Fixed(resolved)),
+    }
+}
+
+/// Reads a layout template, written at `at`, into its slots in the order of their keys, or says everything that is
+/// wrong with it: an anchor that is not one, two slots at one anchor, and two paging slots for one direction.
+fn template(at: &str, written: &TemplateDocument) -> Result<Vec<Slot>, Vec<Problem>> {
+    let mut problems = Vec::new();
+    let mut problem = |path: String, message: String| problems.push(Problem { path, message });
+    let mut anchors: BTreeMap<Anchor, &Slug> = BTreeMap::new();
+    let mut paging: BTreeMap<bool, &Slug> = BTreeMap::new();
+    let mut slots = Vec::new();
+    for (key, slot) in &written.slots {
+        let at = format!("{at}.slots.{key}");
+        let anchor = match slot.anchor.parse::<Anchor>() {
+            Ok(anchor) => anchor,
+            Err(error) => {
+                let found = &slot.anchor;
+                problem(format!("{at}.anchor"), format!("{error}; found '{found}'"));
+                continue;
+            }
+        };
+        if let Some(other) = anchors.insert(anchor, key) {
+            problem(
+                format!("{at}.anchor"),
+                format!("the slot '{other}' is at {anchor} already; a key holds one slot"),
+            );
+            anchors.insert(anchor, other);
+            continue;
+        }
+        let content = match slot.action {
+            SlotActionDocument::Back => SlotContent::Action(Action::Back),
+            SlotActionDocument::Home => SlotContent::Action(Action::Home),
+            SlotActionDocument::PreviousPage => SlotContent::Paging(Direction::Previous),
+            SlotActionDocument::NextPage => SlotContent::Paging(Direction::Next),
+        };
+        if let SlotContent::Paging(direction) = content {
+            let next = direction == Direction::Next;
+            if let Some(other) = paging.insert(next, key) {
+                let way = if next { "next" } else { "previous" };
+                problem(
+                    format!("{at}.action"),
+                    format!(
+                        "the slot '{other}' is the key to the {way} page already; a template has one"
+                    ),
+                );
+                paging.insert(next, other);
+                continue;
+            }
+        }
+        slots.push(Slot {
+            key: key.clone(),
+            anchor,
+            content,
+        });
+    }
+    match problems.is_empty() {
+        true => Ok(slots),
+        false => Err(problems),
     }
 }
 
@@ -375,6 +570,34 @@ pub fn validate(document: &Document) -> Result<Config, Vec<Problem>> {
             format!("this program reads schema {SCHEMA}, the document says {found}"),
         );
     }
+
+    // Templates, the household's, and the names of all slots, by which screens drop them.
+    let mut templates: BTreeMap<&ConfigKey, Vec<Slot>> = BTreeMap::new();
+    for (key, written) in &document.templates {
+        match template(&format!("templates.{key}"), written) {
+            Ok(slots) => {
+                templates.insert(key, slots);
+            }
+            Err(found) => {
+                for Problem { path, message } in found {
+                    problem(path, message);
+                }
+            }
+        }
+    }
+    let household =
+        (document.household.as_ref()).and_then(|household| household.layout_template.as_ref());
+    if let Some(key) = household
+        && !document.templates.contains_key(key)
+    {
+        problem(
+            "household.layout-template".into(),
+            format!("there is no template '{key}'"),
+        );
+    }
+    let slot_names: BTreeSet<&Slug> = (document.templates.values())
+        .flat_map(|template| template.slots.keys())
+        .collect();
 
     // Screens, with their items resolved.
     let mut screens = BTreeMap::new();
@@ -449,19 +672,55 @@ pub fn validate(document: &Document) -> Result<Config, Vec<Problem>> {
                 target,
             });
         }
+        // The screen's template, or the household's, without the slots the screen drops. A slot that no template
+        // has is refused, so that a misspelt name does not leave a slot on the screen; one that only another
+        // template has is passed over, so that a higher layer can switch the screen to another template, or opt
+        // it out, with one value.
+        let chosen = match &screen.template {
+            Some(TemplateChoice::None) => None,
+            Some(TemplateChoice::Template(template)) => {
+                if !document.templates.contains_key(template) {
+                    problem(
+                        format!("screens.{key}.template"),
+                        format!("there is no template '{template}'"),
+                    );
+                }
+                Some(template)
+            }
+            None => household,
+        };
+        for name in screen.slots.keys() {
+            if !slot_names.contains(name) {
+                problem(
+                    format!("screens.{key}.slots.{name}"),
+                    format!("no template has a slot '{name}'"),
+                );
+            }
+        }
+        let slots: Vec<Slot> = (chosen.and_then(|chosen| templates.get(chosen)))
+            .map(|slots| {
+                (slots.iter())
+                    .filter(|slot| screen.slots.get(&slot.key) != Some(&false))
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+        let template = chosen.map(|chosen| (chosen, slots.as_slice()));
         let layout = match &screen.layout {
-            Some(written) => self::layout(&format!("screens.{key}.layout"), screen, written)
-                .unwrap_or_else(|found| {
-                    for Problem { path, message } in found {
-                        problem(path, message);
-                    }
-                    Layout::Automatic
-                }),
+            Some(written) => {
+                self::layout(&format!("screens.{key}.layout"), screen, written, template)
+                    .unwrap_or_else(|found| {
+                        for Problem { path, message } in found {
+                            problem(path, message);
+                        }
+                        Layout::Automatic
+                    })
+            }
             None => Layout::Automatic,
         };
         // Keys of a map are distinct, so a screen cannot have two placements with one key.
         if let Ok(resolved) = Screen::new(key.clone(), screen.name.clone(), placements) {
-            screens.insert(key.clone(), resolved.with_layout(layout));
+            screens.insert(key.clone(), resolved.with_layout(layout).with_slots(slots));
         }
     }
 

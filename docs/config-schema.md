@@ -457,8 +457,10 @@ part, in `jukelet-core::config` (the model, its validation, and the merge of lay
 | `schema` | Must be 1 |
 | `sources`, `outputs` | `plugin` and free-form `settings` per instance |
 | `stations` | Exactly one station, with `surfaces` (`plugin` and `settings` each; every device the plugin reports is used), `output` (`<output>/<device>`), `default-profile`, `brightness` (0 to 100 per cent) and `dim: { after-inactivity, to }` (a time as `90s`, `2m` or `1h`, and a brightness no higher than the station's). Without the last two a surface is left as bright as it is. The surface plugin `streamdeck` takes no settings and can be a surface once; `match:` of the draft is not built |
-| `profiles` | `name` and `home` |
-| `screens` | `name`, `placements` with `order`, `label`, `icon: { emoji: … }` and at most one of `item`, `screen` (the key of a screen a press opens) and `action` (`nav.back` or `nav.home`, without `with`), and `layout` with `mode` (`automatic`, the default, or `fixed`) and the `variants` of a fixed layout. Not read: the layout's `sort` and `new-placement`, and the screen's `template` |
+| `household` | `layout-template`: the template of every screen that does not choose its own |
+| `profiles` | `name` and `home`. Not read: `layout-template`, which comes with profiles (milestone 0.2) |
+| `templates` | `slots`, each with an `anchor` and an `action`: `nav.back`, `nav.home`, `nav.previous-page` or `nav.next-page`, without `with` |
+| `screens` | `name`, `placements` with `order`, `label`, `icon: { emoji: … }` and at most one of `item`, `screen` (the key of a screen a press opens) and `action` (`nav.back` or `nav.home`, without `with`), `layout` with `mode` (`automatic`, the default, or `fixed`) and the `variants` of a fixed layout, `template` (a template's key, or `false` for none) and `slots` (the slots of the template the screen drops, each with `false`). Not read: the layout's `sort` and `new-placement` |
 
 Everything else in this document, and every unknown key, is refused with an error. A document never means less
 than it says: one that sets a limit must not load without the limit.
@@ -505,6 +507,39 @@ What the first meeting with a YAML reader (`serde-saphyr` 2.2.0, 2026-11-29) set
   placement the screen does not have, a row or a column that is 0 or outside the grid, a key given to two
   placements (shown at the one whose key sorts later, naming the other), and a position that is not a list of two
   numbers.
+- Layout templates (milestone 0.1, row B3; ADR 0011, F-SCR-3) are written as section 4 shows, under `templates`, and
+  a screen uses the one its `template` names, or else the one `household.layout-template` names, or none. The draft
+  did not say where the household's template is written; `household` is read for it alone, and its other fields of
+  section 2 are refused until they are built. A profile's `layout-template`, between the household and the screen in
+  ADR 0011, comes with profiles in milestone 0.2. `template: false` opts a screen out of templates, also of the
+  household's; the draft did not say how a screen opts out or drops a slot. A screen drops a slot of its template
+  with `slots: { volume-up: false }`; `true` keeps it, as no entry does, so that a higher layer can bring back a slot
+  that a lower one drops. These are maps, so that layers merge them slot by slot.
+- A slot is at an `anchor` and does one `action`. An anchor is a corner (`top-left`, `top-right`, `bottom-left`,
+  `bottom-right`) or `row <line>, column <line>`, where a line is counted from 1 from the top or the left, or from
+  the end when negative (`row -1, column -3`), or is `first` or `last`; `row 1, last` writes the column in short, as
+  ADR 0011 does. Spaces around the comma do not matter. This answers open point 3 as built; the draft named the
+  forms and not the grammar. `dial <n>` is refused, because no surface has dials yet (the Stream Deck Plus is
+  milestone 0.3). Of the actions, `nav.back` and `nav.home` do what they do as placements; `nav.previous-page` and
+  `nav.next-page` are new names for the paging keys of S-18's "fixed slots for back and paging": they say where the
+  paging keys go when the content needs them, and their keys hold content when it does not (ADR 0011: the automatic
+  layout adds paging slots only when the content overflows). Without them the paging keys take the last two keys
+  that are free, as before; with one of them, the other takes the last key that is free. Neither is read as the
+  action of a placement. The other actions of section 4 (`say.now-playing`, `volume.step`) are refused until
+  they are built.
+- A slot holds its key on every page of every screen that has its template, on every grid, and the placements flow
+  around it. An anchor that counts past the edge of a small grid is not on that grid; of two slots on one key of a
+  small grid the one whose key sorts first has it, which no validation can see because the grids are the devices'.
+  Where the slots of a template would leave a grid no key for content beside the paging keys, the screen is laid out
+  on that grid without them, so that nothing is lost.
+- A variant of a fixed layout leaves the keys of the screen's slots to them: a position at a key that a slot takes on
+  the variant's grid, a paging slot's too, is refused, and the keys the slots hold count against the room for paging
+  keys. The unused variants of an automatic layout are checked as before, without the template.
+- Refused, each with its line: an anchor that is not one, two slots of a template at one anchor, two slots for the
+  key to the same page, a template that is not there (from the household or a screen), `template: true`, and a slot
+  in a screen's `slots` that no template has. A slot that another template has and the screen's does not is passed
+  over, so that a higher layer can switch a screen's template or opt it out with one value. These choices wait for
+  the owner's confirmation (`plan-0.1.md`, section 1, D10).
 - The device in `<output>/<device>` is the identifier the output plugin reports, and it must have the form of a
   configuration key. The draft's `outputs.<key>.devices` with `match`, which gives a device a key of the
   household's choosing, and `match` on surfaces are not read yet.
@@ -586,7 +621,8 @@ Since milestone 0.1 (2026-11-30) a configuration is read as the layers `defaults
 1. Whether durations and times are strings (`20m`, `"20:00"`) or structured values; strings are friendlier to
    write and need a strict grammar.
 2. The binary encoding of documents for the Embedded variant.
-3. The exact anchor grammar for layout templates.
+3. The exact anchor grammar for layout templates. Built in milestone 0.1 as section 10 says; it waits for the
+   owner's confirmation (`plan-0.1.md`, section 1, D10).
 4. Whether inline rule definitions inside a profile are worth the second way of writing the same thing.
 5. An item's identifier is derived from the *kind* of its source and its external identifier (ADR 0020). Two
    instances of one plugin, for example two `local-files` sources with different folders, then give the same
