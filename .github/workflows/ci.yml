@@ -37,7 +37,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-latest]
+        # No macOS while the repository is private and its minutes are paid for: a macOS minute is charged at a
+        # multiple of a Linux one. The tests still run on macOS before every pull request, because that is where
+        # the owner and the agents work. To be put back when the repository is public (ADR 0025, tier 2).
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
