@@ -32,7 +32,7 @@ use jukelet_plugin_api::surface::{Image, KeyGrid, Surface};
 use jukelet_plugin_api::types::{
     Error as PluginError, HttpStream, LocalFile, PlayableForm, ServiceUri,
 };
-use jukelet_render::{FontSet, Profile, Theme, render};
+use jukelet_render::{FontSet, Picture, Profile, Theme, render};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::PathBuf;
@@ -42,6 +42,7 @@ use std::time::Duration;
 /// The function that turns a tile into pixels.
 type Renderer = fn(
     &Tile,
+    Option<&Picture>,
     &Profile,
     &Theme,
     &FontSet,
@@ -839,7 +840,7 @@ impl Node {
             return rendered.clone();
         }
         let profile = Profile { size };
-        let image = match (self.renderer)(tile, &profile, &self.theme, &self.fonts) {
+        let image = match (self.renderer)(tile, None, &profile, &self.theme, &self.fonts) {
             Ok(drawn) => image_of(&drawn),
             Err(error) => {
                 self.log.push(format!(
@@ -849,7 +850,7 @@ impl Node {
                     live: tile.live,
                     ..Tile::default()
                 };
-                match (self.renderer)(&empty, &profile, &self.theme, &self.fonts) {
+                match (self.renderer)(&empty, None, &profile, &self.theme, &self.fonts) {
                     Ok(drawn) => image_of(&drawn),
                     // An empty tile has no text to shape; should it fail all the same, the key is the
                     // background colour, which needs no renderer.

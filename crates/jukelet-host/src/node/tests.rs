@@ -106,6 +106,7 @@ impl Plugins for Simulated {
 /// The renderer, except that it refuses every tile labelled "Kind of Blue", as it would a text it cannot shape.
 fn refusing(
     tile: &Tile,
+    picture: Option<&Picture>,
     profile: &Profile,
     theme: &Theme,
     fonts: &FontSet,
@@ -113,13 +114,14 @@ fn refusing(
     if tile.label == "Kind of Blue" {
         return Err(RenderError::Shaping(harfrust::ShapeError::DirectionUnset));
     }
-    render(tile, profile, theme, fonts)
+    render(tile, picture, profile, theme, fonts)
 }
 
 fn drawn(tile: &Tile) -> Image {
     image_of(
         &render(
             tile,
+            None,
             &Profile { size: 72 },
             &Theme::default(),
             &FontSet::bundled(),

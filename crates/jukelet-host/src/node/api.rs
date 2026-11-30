@@ -289,10 +289,11 @@ pub(super) fn hash(image: &Image) -> String {
 pub(super) fn key(tile: &Tile, hash: String) -> Key {
     let live = Live::from(tile.live);
     // The tile in words. A tile with an icon only has no words yet; the emoji stands in until tiles carry a
-    // name for assistive technology.
+    // name for assistive technology, also the one a picture gives to stand in for it. A picture alone has none.
     let name = match (&tile.label, &tile.icon) {
         (label, _) if !label.is_empty() => label.clone(),
         (_, Some(Icon::Emoji(emoji))) => emoji.clone(),
+        (_, Some(Icon::Picture { instead, .. })) => instead.clone().unwrap_or_default(),
         _ => String::new(),
     };
     let state = match tile.live {

@@ -60,6 +60,16 @@ impl Image {
         }
     }
 
+    /// Lays a colour that is already multiplied by its alpha over the pixel. Colours and alpha are from 0 to 255.
+    pub(crate) fn over(&mut self, x: u16, y: u16, premultiplied: [f32; 3], alpha: f32) {
+        let Some(at) = self.offset(x, y) else { return };
+        let rest = 1.0 - alpha.clamp(0.0, 255.0) / 255.0;
+        for (channel, value) in premultiplied.into_iter().enumerate() {
+            let under = f32::from(self.pixels[at + channel]);
+            self.pixels[at + channel] = ((value + under * rest).clamp(0.0, 255.0) + 0.5) as u8;
+        }
+    }
+
     fn offset(&self, x: u16, y: u16) -> Option<usize> {
         (x < self.width && y < self.height)
             .then(|| (usize::from(y) * usize::from(self.width) + usize::from(x)) * 3)

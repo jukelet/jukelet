@@ -14,8 +14,8 @@
 //! JUKELET_UPDATE_REFERENCES=1 cargo test -p jukelet-render --test reference
 //! ```
 
-use jukelet_domain::tile::{Icon, Live, Tile};
-use jukelet_render::{FontSet, Image, Profile, Theme, render};
+use jukelet_domain::tile::{Icon, ImageRef, Live, Tile};
+use jukelet_render::{FontSet, Image, Picture, Profile, Theme, render};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -23,8 +23,9 @@ use std::path::{Path, PathBuf};
 /// Tile sides in pixels: Stream Deck MK.2, Stream Deck XL, and a tile enlarged in the WebUI.
 const SIZES: [u16; 3] = [72, 96, 144];
 
-/// File name and tile. A new feature of the tile description adds its cases here.
-fn cases() -> Vec<(&'static str, Tile)> {
+/// File name, tile, and the picture of its icon if the host has one. A new feature of the tile description adds
+/// its cases here.
+fn cases() -> Vec<(&'static str, Tile, Option<Picture>)> {
     let tile = |icon: Option<&str>, label: &str| Tile {
         icon: icon.map(|emoji| Icon::Emoji(emoji.into())),
         label: label.into(),
@@ -34,7 +35,7 @@ fn cases() -> Vec<(&'static str, Tile)> {
         live,
         ..tile(Some("🚒"), "Strażak Sam")
     };
-    vec![
+    let plain = vec![
         ("empty", tile(None, "")),
         ("label", tile(None, "Radio")),
         ("label-polish-letters", tile(None, "Zażółć gęślą jaźń")),
@@ -67,7 +68,104 @@ fn cases() -> Vec<(&'static str, Tile)> {
         ("live-playing", live(Live::Playing)),
         ("live-paused", live(Live::Paused)),
         ("live-refused", live(Live::Refused)),
-    ]
+    ];
+    let mut cases: Vec<_> = plain
+        .into_iter()
+        .map(|(name, tile)| (name, tile, None))
+        .collect();
+
+    // Pictures, as the host hands them over decoded, and what stands in for one the host does not have.
+    let picture = |instead: Option<&str>, label: &str| Tile {
+        icon: Some(Icon::Picture {
+            image: ImageRef::File("tiles/picture.png".into()),
+            instead: instead.map(Into::into),
+        }),
+        label: label.into(),
+        ..Tile::default()
+    };
+    cases.extend([
+        ("picture", picture(None, ""), Some(painting())),
+        (
+            "picture-and-label",
+            picture(None, "Mól książkowy"),
+            Some(painting()),
+        ),
+        ("picture-with-transparency", picture(None, ""), Some(disc())),
+        (
+            "picture-wide-and-label",
+            picture(None, "Kolej"),
+            Some(stripes()),
+        ),
+        (
+            "picture-playing",
+            Tile {
+                live: Live::Playing,
+                ..picture(None, "Mól książkowy")
+            },
+            Some(painting()),
+        ),
+        ("picture-missing", picture(None, ""), None),
+        (
+            "picture-missing-and-label",
+            picture(None, "Mól książkowy"),
+            None,
+        ),
+        (
+            "picture-missing-with-emoji-instead",
+            picture(Some("📖"), "Mól książkowy"),
+            None,
+        ),
+    ]);
+    cases
+}
+
+/// An opaque picture of 80 × 80 pixels: a sky that turns from blue to orange, with a yellow sun and green ground.
+fn painting() -> Picture {
+    let mut rgba = Vec::new();
+    for y in 0..80u32 {
+        for x in 0..80u32 {
+            let (dx, dy) = (x as i32 - 52, y as i32 - 34);
+            let pixel = if dx * dx + dy * dy <= 12 * 12 {
+                [250, 210, 40]
+            } else if y >= 56 {
+                [40, 140 + (x % 8) as u8 * 4, 60]
+            } else {
+                [(60 + y * 3) as u8, (90 + y) as u8, (220 - y * 2) as u8]
+            };
+            rgba.extend_from_slice(&[pixel[0], pixel[1], pixel[2], 255]);
+        }
+    }
+    Picture::new(80, 80, rgba).unwrap()
+}
+
+/// A red disc on a transparent ground, 48 × 48 pixels, with an edge that fades over two pixels.
+fn disc() -> Picture {
+    let mut rgba = Vec::new();
+    for y in 0..48i32 {
+        for x in 0..48i32 {
+            let distance = ((x * 2 - 47).pow(2) + (y * 2 - 47).pow(2)) as f32;
+            let inside = (40.0 - distance.sqrt() / 1.0).clamp(0.0, 4.0) / 4.0;
+            rgba.extend_from_slice(&[220, 40, 50, (inside * 255.0) as u8]);
+        }
+    }
+    Picture::new(48, 48, rgba).unwrap()
+}
+
+/// A picture three times wider than it is high: stripes of four colours.
+fn stripes() -> Picture {
+    const COLOURS: [[u8; 4]; 4] = [
+        [230, 60, 60, 255],
+        [240, 200, 50, 255],
+        [60, 170, 90, 255],
+        [60, 110, 220, 255],
+    ];
+    let mut rgba = Vec::new();
+    for _ in 0..40 {
+        for x in 0..120 {
+            rgba.extend_from_slice(&COLOURS[x / 30]);
+        }
+    }
+    Picture::new(120, 40, rgba).unwrap()
 }
 
 #[test]
@@ -86,21 +184,27 @@ fn tiles_match_their_reference_images() {
     let mut failures = Vec::new();
     let mut expected_files = BTreeSet::new();
     for size in SIZES {
-        for (name, tile) in cases() {
-            let drawn = render(&tile, &Profile { size }, &Theme::default(), &fonts)
-                .expect("the tile renders");
+        for (name, tile, picture) in cases() {
+            let drawn = render(
+                &tile,
+                picture.as_ref(),
+                &Profile { size },
+                &Theme::default(),
+                &fonts,
+            )
+            .expect("the tile renders");
             let path = references
                 .join(size.to_string())
                 .join(format!("{name}.png"));
             expected_files.insert(path.clone());
 
             let stored = path.exists().then(|| read_png(&path));
-            if stored.as_ref() == Some(&Picture::of(&drawn)) {
+            if stored.as_ref() == Some(&Stored::of(&drawn)) {
                 continue;
             }
             if update {
                 fs::create_dir_all(path.parent().unwrap()).unwrap();
-                write_png(&path, &Picture::of(&drawn));
+                write_png(&path, &Stored::of(&drawn));
                 continue;
             }
             match stored {
@@ -111,7 +215,7 @@ fn tiles_match_their_reference_images() {
                 Some(stored) => {
                     let report = differences.join(format!("{size}-{name}.png"));
                     fs::create_dir_all(&differences).unwrap();
-                    write_png(&report, &side_by_side(&stored, &Picture::of(&drawn)));
+                    write_png(&report, &side_by_side(&stored, &Stored::of(&drawn)));
                     failures.push(format!(
                         "{size}/{name}: differs from the reference, see {}",
                         report.display()
@@ -146,13 +250,13 @@ fn tiles_match_their_reference_images() {
 
 /// Pixels as they are stored in a file: rows of red, green and blue bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Picture {
+struct Stored {
     width: u32,
     height: u32,
     rgb: Vec<u8>,
 }
 
-impl Picture {
+impl Stored {
     fn of(image: &Image) -> Self {
         Self {
             width: image.width().into(),
@@ -171,7 +275,7 @@ impl Picture {
 
 /// The stored image, the drawn image and their difference, with a gap between them. In the third panel a pixel
 /// that differs is red and one that agrees is a dark copy of the stored image.
-fn side_by_side(stored: &Picture, drawn: &Picture) -> Picture {
+fn side_by_side(stored: &Stored, drawn: &Stored) -> Stored {
     const GAP: u32 = 4;
     const GAP_COLOUR: [u8; 3] = [128, 128, 128];
     let width = stored.width.max(drawn.width);
@@ -196,14 +300,14 @@ fn side_by_side(stored: &Picture, drawn: &Picture) -> Picture {
             }
         }
     }
-    Picture {
+    Stored {
         width: width * 3 + GAP * 2,
         height,
         rgb,
     }
 }
 
-fn read_png(path: &Path) -> Picture {
+fn read_png(path: &Path) -> Stored {
     let file = fs::File::open(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
     let mut reader = png::Decoder::new(std::io::BufReader::new(file))
         .read_info()
@@ -222,14 +326,14 @@ fn read_png(path: &Path) -> Picture {
         path.display()
     );
     rgb.truncate(info.buffer_size());
-    Picture {
+    Stored {
         width: info.width,
         height: info.height,
         rgb,
     }
 }
 
-fn write_png(path: &Path, picture: &Picture) {
+fn write_png(path: &Path, picture: &Stored) {
     let file = fs::File::create(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
     let mut encoder =
         png::Encoder::new(std::io::BufWriter::new(file), picture.width, picture.height);
