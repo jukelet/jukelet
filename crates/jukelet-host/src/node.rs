@@ -171,6 +171,8 @@ pub struct Node {
     rendered: HashMap<(Tile, u16), (Image, String)>,
     /// Every image a surface was sent, by the hash of its pixels, for clients that show surfaces themselves.
     images: HashMap<String, Image>,
+    /// The items of the configuration, as their sources described them when they were asked.
+    items: BTreeMap<ItemId, Item>,
     /// The titles of the items the node knows.
     titles: BTreeMap<ItemId, String>,
     /// What each surface shows, as the API describes it.
@@ -248,7 +250,9 @@ impl Node {
             return Err(problems);
         };
 
-        let (items, titles) = describe(&mut sources, config, &mut log);
+        let items = describe(&mut sources, config, &BTreeMap::new(), &mut log);
+        let titles = titles_of(&items);
+        let described = by_id(&items);
 
         let home = config.screens[&station.home].clone();
         // The stream proxy, the other transformer of ADR 0015, is not built yet.
@@ -278,6 +282,7 @@ impl Node {
             media: HashMap::new(),
             rendered: HashMap::new(),
             images: HashMap::new(),
+            items: described,
             titles,
             screens: BTreeMap::new(),
             playing: BTreeMap::new(),
@@ -306,13 +311,15 @@ impl Node {
     /// Applies a changed configuration without a restart, as a whole or not at all (ADR 0005, S-25). `Ok`
     /// says whether anything changed.
     ///
-    /// Plugin instances that the new configuration says the same of are kept, with their devices and with
-    /// what plays on them. Everything a new or changed instance needs is created first; if a plugin is not
-    /// available or refuses its settings, the reasons are returned and the node runs on as it was. After
-    /// that nothing can fail: instances that are gone are taken away, an output of theirs that plays is
-    /// told to stop and a surface of theirs is cleared, the core is given the new setup, and the new
-    /// instances attach their devices. As at the start, an item that a source does not have is no reason to
-    /// refuse: its tile refuses to play and the log says why.
+    /// What the plugins reported before the change is handled first, against the node as it was. Plugin
+    /// instances that the new configuration says the same of are kept, with their devices and with what
+    /// plays on them, and the items of a kept source are not asked for again. Everything a new or changed
+    /// instance needs is created first; if a plugin is not available or refuses its settings, the reasons are
+    /// returned and the node runs on as it was. After that nothing can fail: instances that are gone are
+    /// taken away, an output of theirs that plays is told to stop and a surface of theirs is cleared, the
+    /// core is given the new setup, and the new instances attach their devices. As at the start, an item that
+    /// a source does not have is no reason to refuse: its tile refuses to play and the log says why. It is
+    /// asked for again at the next change.
     ///
     /// A changed instance is created while the one it replaces still exists, so a plugin that holds a device
     /// only one instance can hold refuses the change. An instance that was created for a change which is
@@ -321,6 +328,9 @@ impl Node {
         if *config == self.config {
             return Ok(false);
         }
+        // What the devices reported so far was meant for the node as it is: a press on a key is a press on
+        // what the key showed.
+        self.pump();
         let mut problems = Vec::new();
         let mut next = self.next_instance;
 
@@ -383,8 +393,19 @@ impl Node {
         self.sources.retain(|key, source| {
             (config.sources.get(key)).is_some_and(|instance| source.instance == *instance)
         });
+        // Items of a source that is as it was are not asked for again: a source that does not answer just
+        // now must not take away tiles that work, and a change costs no more than what it changes.
+        let known: BTreeMap<ItemId, Item> = (self.items.iter())
+            .filter(|(id, _)| {
+                let at = config.items.iter().find(|item| item.id == **id);
+                at.is_some_and(|item| !new_sources.contains_key(&item.source))
+            })
+            .map(|(id, item)| (*id, item.clone()))
+            .collect();
         self.sources.append(&mut new_sources);
-        let (items, titles) = describe(&mut self.sources, config, &mut self.log);
+        let items = describe(&mut self.sources, config, &known, &mut self.log);
+        self.items = by_id(&items);
+        let titles = titles_of(&items);
 
         let gone_outputs: Vec<usize> = (self.outputs.iter())
             .filter(|(_, output)| config.outputs.get(&output.key) != Some(&output.instance))
@@ -863,16 +884,31 @@ fn new_surface(
     }
 }
 
-/// Asks the sources for the items the screens of a configuration show, as the sources describe them now: the
-/// items, and their titles. An item that a source does not have is left out and the log says why.
+fn by_id(items: &[Item]) -> BTreeMap<ItemId, Item> {
+    items.iter().map(|item| (item.id, item.clone())).collect()
+}
+
+fn titles_of(items: &[Item]) -> BTreeMap<ItemId, String> {
+    (items.iter())
+        .map(|item| (item.id, item.title.clone()))
+        .collect()
+}
+
+/// The items the screens of a configuration show. One that is `known` is taken as it is; the others are asked
+/// of their sources, as the sources describe them now. An item that a source does not have is left out and
+/// the log says why.
 fn describe(
     sources: &mut BTreeMap<ConfigKey, SourceInstance>,
     config: &Config,
+    known: &BTreeMap<ItemId, Item>,
     log: &mut Vec<String>,
-) -> (Vec<Item>, BTreeMap<ItemId, String>) {
+) -> Vec<Item> {
     let mut items = Vec::new();
-    let mut titles = BTreeMap::new();
     for item in &config.items {
+        if let Some(known) = known.get(&item.id) {
+            items.push(known.clone());
+            continue;
+        }
         let source = &mut sources
             .get_mut(&item.source)
             .expect("validation checked that the source exists")
@@ -893,7 +929,6 @@ fn describe(
                         None
                     }
                 });
-                titles.insert(item.id, described.title.clone());
                 items.push(Item {
                     id: item.id,
                     title: described.title,
@@ -906,7 +941,7 @@ fn describe(
             )),
         }
     }
-    (items, titles)
+    items
 }
 
 fn unavailable(kind: &str, key: &ConfigKey, instance: &PluginInstance, reason: &str) -> String {
