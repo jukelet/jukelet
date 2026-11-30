@@ -486,40 +486,39 @@ What the first meeting with a YAML reader (`serde-saphyr` 2.2.0, 2026-11-29) set
 Since milestone 0.1 (2026-11-30) a configuration is read as the layers `defaults`, `files` and `managed`
 (ADR 0005); `packs/<namespace>` and `subscription` are not built.
 
-- `defaults` is one document inside the program (`crates/jukelet-host/src/config/defaults.yaml`); it says its
-  schema and nothing else yet.
-- `files` is what `jukeletd run <configuration>` names: one file, or a folder, of which every file ending in
-  `.yaml` or `.yml` is a document. Names that start with a dot and folders inside the folder are passed over. A
-  folder without a document is an error.
+- `defaults` is one document inside the program (`crates/jukelet-host/src/config/defaults.yaml`); it says its schema and
+  nothing else yet.
+- `files` is what `jukeletd run <configuration>` names: one file, or a folder, of which every file ending in `.yaml` or
+  `.yml` is a document, also in the folders inside it (the owner's choice, 2026-11-30). Names that start with a dot are
+  passed over, files and folders alike, and so is a link to a folder. A folder without a document is an error. A copy of
+  a document left in a folder below is therefore read too, and is refused as an entity in two documents.
 - `managed` is one file, named with `--managed <file>`. It need not exist. Nothing writes it yet (row A6 of
   `plan-0.1.md`), and where it is kept when the option is not given is not decided.
-- Every document says `schema: 1`, also one that only overrides. A document that is empty or is not a map is
-  refused.
-- The merge follows the table in section 1. Free-form `settings` of a plugin instance are a map like any other
-  and merge by key; a list in them is replaced.
-- The marker is the map `{ $remove: true }` in the place of the entity or the field: `music: { $remove: true }`
-  removes a screen, `brightness: { $remove: true }` a field. The draft did not say what a marker with other keys
-  beside it means; as built, the lower layers' value is removed and the other keys are all that is there, which
-  is also the way to replace a map instead of merging into it. A marker with nothing below it removes nothing and
-  is no error, because the lower layer may have changed. Refused: a value other than `true`, a marker at the top
-  of a document, and a marker anywhere inside a list, where it could remove nothing.
-- Within one layer documents add up, and an entity (`screens.stories`) that is in two of them is an error that
-  names both. A layer's documents are never merged into each other entity by entity.
-- Only the merged configuration is read into the model and validated. Each problem names the document that says
-  the value, with the line and column there, and the diagnostic carries the layer. For a value that several
-  documents add to (a screen with an overridden label), that is the lowest document, the one that defines it.
-  What no document says (a configuration without a station) is put to the only document outside the defaults,
-  and to none if there are several.
-- A value is now typed by how it is written and not by what the model expects, because documents are merged as
-  data before the model reads them. `label: 123` was the text "123" in M0 and is refused now ("invalid type:
-  integer `123`, expected a string"); it is written `label: "123"`. This is the JSON data model that ADR 0005
-  restricts documents to, and what an editor with the JSON Schema shows. Of YAML's words for true and false only
-  `true` and `false` are booleans (YAML 1.2); `yes`, `no`, `on` and `off` are text.
-- A mistake of shape (an unknown key, a wrong type, a missing field) is found in the merged document, so its
-  text now comes from `serde` and carries the keys that lead to it: `home.yaml:21:5: profiles.family.colour:
-  unknown field …`. The path is found with `serde_path_to_error` 0.1.20 (MIT OR Apache-2.0, checked on
-  2026-11-30), which the build already had through `axum`. Such a mistake is still reported one at a time and hides the contradictions; mistakes of single
-  documents (schema, a marker, an entity twice) are reported together with the contradictions.
+- Every document says `schema: 1`, also one that only overrides. A document that is empty or is not a map is refused.
+- The merge follows the table in section 1. Free-form `settings` of a plugin instance are a map like any other and merge
+  by key; a list in them is replaced.
+- The marker is the map `{ $remove: true }` in the place of the entity or the field: `music: { $remove: true }` removes
+  a screen, `brightness: { $remove: true }` a field. The draft did not say what a marker with other keys beside it
+  means. The owner chose on 2026-11-30: the lower layers' value is removed and the other keys are all that is there,
+  which is also the way to replace a map instead of merging into it. A marker with nothing below it removes nothing and
+  is no error, because the lower layer may have changed. Refused: a value other than `true`, a marker at the top of a
+  document, and a marker anywhere inside a list, where it could remove nothing.
+- Within one layer documents add up, and an entity (`screens.stories`) that is in two of them is an error that names
+  both. A layer's documents are never merged into each other entity by entity.
+- Only the merged configuration is read into the model and validated. Each problem names the document that says the
+  value, with the line and column there, and the diagnostic carries the layer. For a value that several documents add to
+  (a screen with an overridden label), that is the lowest document, the one that defines it. What no document says (a
+  configuration without a station) is put to the only document outside the defaults, and to none if there are several.
+- A value is now typed by how it is written and not by what the model expects (accepted by the owner on 2026-11-30),
+  because documents are merged as data before the model reads them. `label: 123` was the text "123" in M0 and is refused
+  now ("invalid type: integer `123`, expected a string"); it is written `label: "123"`. This is the JSON data model that
+  ADR 0005 restricts documents to, and what an editor with the JSON Schema shows. Of YAML's words for true and false
+  only `true` and `false` are booleans (YAML 1.2); `yes`, `no`, `on` and `off` are text.
+- A mistake of shape (an unknown key, a wrong type, a missing field) is found in the merged document, so its text now
+  comes from `serde` and carries the keys that lead to it: `home.yaml:21:5: profiles.family.colour: unknown field …`.
+  The path is found with `serde_path_to_error` 0.1.20 (MIT OR Apache-2.0, checked on 2026-11-30), which the build
+  already had through `axum`. Such a mistake is still reported one at a time and hides the contradictions; mistakes of
+  single documents (schema, a marker, an entity twice) are reported together with the contradictions.
 
 ## 11. Open points
 
@@ -535,6 +534,4 @@ Since milestone 0.1 (2026-11-30) a configuration is read as the layers `defaults
    One instance per plugin is safe until this is decided.
 6. How `sources.<key>.settings.roots` with several folders maps to identifiers; the local-files plugin reads one
    folder so far.
-7. Whether a removal marker with other keys beside it replaces the map, as built (section 10), or is an error.
-8. Where the `managed` layer is kept when no option names it, and whether the `files` layer looks into folders
-   inside its folder.
+7. Where the `managed` layer is kept when no option names it. It must be outside what the `files` layer reads.

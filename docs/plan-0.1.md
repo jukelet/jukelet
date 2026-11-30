@@ -180,7 +180,7 @@ Built in A2 on 2026-11-30; `config-schema.md`, section 10, says what a document 
 - The effective document is not kept after `Layers::config`: `config show --effective` and `config diff` (A5)
   need it, with the layer of each value, which `Merged::origin` already answers.
 - Nothing writes the managed layer (A6), and where it lives without `--managed` is open
-  (`config-schema.md`, open point 8). Change sets, their inverse and the audit trail of ADR 0005 are not begun.
-- Two readings of the documents were chosen while building and wait for the owner: a removal marker with other
-  keys replaces the map (open point 7), and a value is typed by how it is written, so `label: 123` needs quotes
-  (section 10).
+  (`config-schema.md`, open point 7). Change sets, their inverse and the audit trail of ADR 0005 are not begun.
+- The owner decided on 2026-11-30: a removal marker with other keys beside it replaces the map; a value is typed
+  by how it is written, so `label: 123` needs quotes; and the `files` layer looks into the folders inside its
+  folder. A4 therefore watches a tree, not one folder.

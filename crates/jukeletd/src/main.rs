@@ -19,7 +19,7 @@ Usage: jukeletd demo [--port <port>] [--dir <folder>]
 
   demo           Start a node with simulated devices and generated sound.
   run            Start a node with a configuration and the devices of this machine. The configuration is
-                 a file, or a folder with every *.yaml and *.yml file in it.
+                 a file, or a folder with every *.yaml and *.yml file in and below it.
   --managed <file>
                  The file with what was changed through the program; it overrides the configuration
                  value by value and need not exist.
