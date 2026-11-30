@@ -218,12 +218,21 @@ fn with_pictures(files: &[String]) -> String {
 }
 
 /// A fresh folder for a test of this module.
-fn scratch(name: &str) -> std::path::PathBuf {
+/// A folder of a test, removed when the test ends.
+struct Scratch(std::path::PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn scratch(name: &str) -> Scratch {
     let folder =
         std::env::temp_dir().join(format!("jukelet-node-tests-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(&folder).unwrap();
-    folder
+    Scratch(folder)
 }
 
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -233,11 +242,12 @@ const PATIENCE: Duration = Duration::from_secs(20);
 /// of B4: both grew by one or two entries for each).
 #[test]
 fn the_kept_images_and_tiles_are_bounded_by_what_is_in_use() {
-    let folder = scratch("bounded");
+    let scratch = scratch("bounded");
+    let folder = &scratch.0;
     std::fs::write(folder.join("a.png"), png_file(0)).unwrap();
     let plugins = Simulated::default();
     let config = parse(&with_pictures(&["a.png".into()]), "home.yaml").unwrap();
-    let mut node = Node::start_in(&folder, &config, &plugins, None).unwrap();
+    let mut node = Node::start_in(folder, &config, &plugins, None).unwrap();
     assert!(node.wait_for_pictures(PATIENCE));
     let (images, rendered) = (node.images.len(), node.rendered.len());
 
