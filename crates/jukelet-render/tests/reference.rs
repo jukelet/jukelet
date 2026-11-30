@@ -14,7 +14,7 @@
 //! JUKELET_UPDATE_REFERENCES=1 cargo test -p jukelet-render --test reference
 //! ```
 
-use jukelet_domain::tile::{Icon, ImageRef, Live, Tile};
+use jukelet_domain::tile::{Badge, BadgeKind, Corner, Icon, ImageRef, Live, Tile};
 use jukelet_render::{FontSet, Image, Picture, Profile, Theme, render};
 use std::collections::BTreeSet;
 use std::fs;
@@ -113,6 +113,58 @@ fn cases() -> Vec<(&'static str, Tile, Option<Picture>)> {
         (
             "picture-missing-with-emoji-instead",
             picture(Some("📖"), "Mól książkowy"),
+            None,
+        ),
+    ]);
+
+    // Badges: an item its source does not have, on its own, under an icon, with a label alone, with the frame of a
+    // refused press, and on every corner.
+    let unavailable = |corner| Badge {
+        kind: BadgeKind::Unavailable,
+        corner,
+    };
+    let badged = |tile: Tile, corners: &[Corner]| Tile {
+        badges: corners.iter().map(|&corner| unavailable(corner)).collect(),
+        ..tile
+    };
+    cases.extend([
+        (
+            "badge-unavailable",
+            badged(tile(None, ""), &[Corner::TopRight]),
+            None,
+        ),
+        (
+            "badge-unavailable-icon-and-label",
+            badged(tile(Some("📖"), "Mól książkowy"), &[Corner::TopRight]),
+            None,
+        ),
+        (
+            "badge-unavailable-label",
+            badged(tile(None, "Kolorowe bajki"), &[Corner::TopRight]),
+            None,
+        ),
+        (
+            "badge-unavailable-refused",
+            badged(live(Live::Refused), &[Corner::TopRight]),
+            None,
+        ),
+        (
+            "badge-unavailable-picture",
+            badged(picture(None, "Mól książkowy"), &[Corner::TopRight]),
+            Some(painting()),
+        ),
+        (
+            "badge-corners",
+            badged(
+                tile(None, ""),
+                &[
+                    Corner::TopLeft,
+                    Corner::TopRight,
+                    Corner::BottomLeft,
+                    Corner::BottomRight,
+                    Corner::TopLeft,
+                ],
+            ),
             None,
         ),
     ]);

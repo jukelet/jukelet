@@ -102,7 +102,7 @@ fn picture_tile(file: &str, instead: Option<&str>, label: &str) -> Tile {
             instead: instead.map(Into::into),
         }),
         label: label.into(),
-        live: Live::Idle,
+        ..Tile::default()
     }
 }
 

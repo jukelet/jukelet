@@ -2,7 +2,7 @@
 //!
 //! These tests check properties of the image; `reference.rs` compares whole images with stored ones.
 
-use jukelet_domain::tile::{Icon, ImageRef, Tile};
+use jukelet_domain::tile::{Badge, BadgeKind, Corner, Icon, ImageRef, Tile};
 use jukelet_render::{FontSet, Image, Picture, Profile, Rgb, Theme, render};
 
 fn fonts() -> FontSet {
@@ -160,6 +160,21 @@ fn nothing_is_drawn_in_the_margin() {
         ),
         tile(Some("🚒"), "Strażak Sam"),
         tile(Some("👨\u{200d}👩\u{200d}👧"), "WWWWWWWWWWWWWWWWWWWWWWWW"),
+        // Badges stay inside the margin, where the frame of the live state does not cover them.
+        Tile {
+            badges: [
+                Corner::TopLeft,
+                Corner::TopRight,
+                Corner::BottomLeft,
+                Corner::BottomRight,
+            ]
+            .map(|corner| Badge {
+                kind: BadgeKind::Unavailable,
+                corner,
+            })
+            .to_vec(),
+            ..tile(Some("📖"), "Bajki")
+        },
     ];
     for size in SIZES {
         // One pixel less than the margin: anti-aliasing may touch the pixel next to the outline.

@@ -81,6 +81,8 @@ fn a_client_reads_the_screen_of_a_surface() {
     );
     assert!(shown.keys.iter().all(|key| key.live == Live::Idle));
     assert_eq!(shown.keys[0].text, "Wielki pożar");
+    // The badge of an item that its source does not have is in the tile's words (F-TILE-3).
+    assert_eq!(shown.keys[3].text, "Missing, unavailable");
     assert_eq!(shown.keys[4].text, "", "an empty key has nothing to say");
 
     // Two keys that look the same share an image; keys that differ do not.

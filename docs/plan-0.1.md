@@ -716,3 +716,23 @@ in more detail.
   orientation a camera writes into a JPEG, words for assistive technology of a tile that has only a picture (the API's
   `text` is its label, or the emoji that stands in, or nothing), and a per-surface size of the kept picture for tiles
   larger than 144 pixels.
+- Badges (F-TILE-3): the tile description has `badges`, each a kind and a corner, one mechanism for every kind as
+  F-TILE-3 asks; plugins will set them on the tiles of their widgets when widgets come. Of the kinds F-TILE-3 and
+  the documents name, 0.1 has the state of one: an item that its source does not have, or did not describe because
+  it could not be reached, which until B4 was a tile that refused its press and looked like a label alone or an
+  empty key. The core gives its tile the badge `Unavailable` on the top right corner, drawn as ⚠ in the theme's
+  warning colour on a disc of the background colour, and the API adds "unavailable" to the tile's words
+  (`Missing, unavailable`). Requirements and scenarios have it as the ⚠️ badge of unavailable items. The other
+  kinds come with the features that know their state: limit, max and 🌙 with the rules of 0.3 (the volume ceiling
+  of C2 may want "max" sooner), favourite with favourites (0.2), loading with the busy indicator (B5), offline with
+  the connectivity service (0.3), new with refreshing from sources, series progress with series (0.2), and
+  "authorisation needed" with Spotify. Nothing in a configuration sets a badge.
+- Where badges are drawn: one a corner, the first of a corner if there are more, at the corner of the content, the
+  tile's margin of 6 % in from both edges, so the frame of the live state (4 % at the very edge) never covers them
+  and they are where the frame's problem on the owner's XL (section 4) cannot hide them; the one badge there is is on
+  the right, away from the left edge where that frame was hard to see. They are placed from the same `margin` as the
+  label and the icon, so the per-surface margin that B5 may add moves them with everything else. A badge covers the
+  corner of an icon or a long first line of a label under it; the disc keeps the sign readable. A dimmed surface dims
+  the badge with the rest; a dark key (nothing there, or "back" that leads nowhere) has no item and no badge.
+- The reference images (`crates/jukelet-render/tests/reference`) gained 8 cases of pictures and 6 of badges at each
+  of the three sizes, which were looked at; the earlier images did not change.

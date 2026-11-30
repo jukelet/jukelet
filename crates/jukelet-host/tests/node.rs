@@ -19,7 +19,7 @@ fn a_started_node_shows_the_home_screen_on_the_surface() {
     );
     assert_eq!(home.key(0, 1), drawn(None, "Radio", Live::Idle));
     assert_eq!(home.key(0, 2), drawn(None, "Kind of Blue", Live::Idle));
-    assert_eq!(home.key(1, 0), drawn(None, "Missing", Live::Idle));
+    assert_eq!(home.key(1, 0), unavailable("Missing", Live::Idle));
     assert_eq!(
         home.key(1, 1),
         drawn(None, "", Live::Idle),
@@ -138,7 +138,7 @@ fn what_cannot_play_is_refused_on_the_tile() {
         ),
         "{events:?}"
     );
-    assert_eq!(home.key(1, 0), drawn(None, "Missing", Live::Refused));
+    assert_eq!(home.key(1, 0), unavailable("Missing", Live::Refused));
     assert_eq!(
         home.key(0, 2),
         drawn(None, "Kind of Blue", Live::Idle),

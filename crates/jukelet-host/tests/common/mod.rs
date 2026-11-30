@@ -5,7 +5,7 @@
 
 use jukelet_core::Event;
 use jukelet_domain::id::{ItemId, Slug};
-use jukelet_domain::tile::{Icon, Live, Tile};
+use jukelet_domain::tile::{Badge, BadgeKind, Corner, Icon, Live, Tile};
 use jukelet_host::config::parse;
 use jukelet_host::node::{Node, Plugins, Settings};
 use jukelet_plugin_api::host_events::HostEvents;
@@ -342,13 +342,31 @@ impl Household {
 
 /// The image the renderer makes of a tile at the deck's size: what the surface must have received.
 pub fn drawn(icon: Option<&str>, label: &str, live: Live) -> Option<Image> {
-    let tile = Tile {
+    drawn_tile(&Tile {
         icon: icon.map(|emoji| Icon::Emoji(emoji.into())),
         label: label.into(),
         live,
-    };
+        ..Tile::default()
+    })
+}
+
+/// The image of the tile of an item that its source does not have: with the badge that says so.
+pub fn unavailable(label: &str, live: Live) -> Option<Image> {
+    drawn_tile(&Tile {
+        label: label.into(),
+        live,
+        badges: vec![Badge {
+            kind: BadgeKind::Unavailable,
+            corner: Corner::TopRight,
+        }],
+        ..Tile::default()
+    })
+}
+
+/// The image the renderer makes of a tile at the deck's size.
+pub fn drawn_tile(tile: &Tile) -> Option<Image> {
     let image = render(
-        &tile,
+        tile,
         None,
         &Profile { size: 72 },
         &Theme::default(),
