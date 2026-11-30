@@ -704,6 +704,7 @@ dependencies = [
  "jukelet-api",
  "jukelet-core",
  "jukelet-domain",
+ "jukelet-host",
  "jukelet-plugin-api",
  "jukelet-plugin-simulators",
  "jukelet-render",

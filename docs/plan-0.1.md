@@ -800,3 +800,6 @@ in more detail.
   refused (the decoder's strict mode) instead of being shown with pixels filled in; the decoder's reasons are said on
   one line without its quotes; `pictures::read` names a path that leads out of the folder as such when it is called
   without validation.
+- `Node::wait_for_pictures`, which blocks the node's thread, exists only for tests and benchmarks (after the review of
+  B4), with the feature `test-support` of `jukelet-host`, which its own tests and benchmark enable through a
+  dev-dependency on the crate.

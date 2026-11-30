@@ -676,8 +676,9 @@ impl Node {
     }
 
     /// Waits until the pictures asked for so far have been read, at most `timeout`, and draws them; says
-    /// whether all were read in time. A program need not call it, because [`Node::pump`] draws what has been
-    /// read; a test and a benchmark use it to know that the pictures are there.
+    /// whether all were read in time. For tests and benchmarks only, with the feature `test-support`: it blocks
+    /// the node's thread, and a program has no need of it, because [`Node::pump`] draws what has been read.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn wait_for_pictures(&mut self, timeout: Duration) -> bool {
         let all = self.pictures.wait(timeout);
         self.pump();
