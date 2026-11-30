@@ -318,19 +318,16 @@ pub(super) fn key(tile: &Tile, hash: String) -> Key {
     let badges = tile.badges.iter().map(|badge| match badge.kind {
         BadgeKind::Unavailable => "unavailable",
     });
-    // A widget says what it is first, and that it shows nothing when it does: "now playing, Fireman Sam, playing",
-    // "now playing, nothing". A widget that shows the label and icon of its placement says those.
-    let (widget, nothing) = match tile.widget {
-        Some(Widget::NowPlaying) => ("now playing", "nothing"),
-        None => ("", ""),
+    // A widget says what it is, and what it shows: "now playing, Fireman Sam, playing". While it shows nothing it
+    // says so, after the label and icon its placement shows then, which are not what plays: "Cisza, now playing,
+    // nothing" (changed after the review of B5, where that read "now playing, Cisza").
+    let idle = tile.live == TileLive::Idle;
+    let words: Vec<&str> = match tile.widget {
+        Some(Widget::NowPlaying) if idle => vec![name.as_str(), "now playing", "nothing"],
+        Some(Widget::NowPlaying) => vec!["now playing", name.as_str(), state],
+        None => vec![name.as_str(), state],
     };
-    let nothing = match name.is_empty() && tile.live == TileLive::Idle {
-        true => nothing,
-        false => "",
-    };
-    let words: Vec<&str> = [widget, name.as_str(), nothing, state]
-        .into_iter()
-        .chain(badges)
+    let words: Vec<&str> = (words.into_iter().chain(badges))
         .filter(|word| !word.is_empty())
         .collect();
     let text = words.join(", ");

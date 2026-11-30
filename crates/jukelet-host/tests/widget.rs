@@ -264,3 +264,15 @@ fn a_managed_layer_adds_the_widget_to_a_template_of_a_file_with_one_value() {
     assert_eq!(words(&node)[3], "");
     assert_eq!(words(&node)[5], "");
 }
+
+/// The words of a widget are true while nothing plays: a placement's own label and icon are not what plays (found
+/// by the review of B5, where the idle placement read "now playing, Cisza").
+#[test]
+fn an_idle_widget_says_that_nothing_plays() {
+    let (mut node, plugins, small, _) = started(PLAYER);
+    press(&mut node, &small, 0, 2);
+    assert_eq!(words(&node)[1], "Cisza, now playing, nothing");
+    let large = plugins.surfaces.borrow()[1].clone();
+    press(&mut node, &large, 0, 1);
+    assert_eq!(words(&node)[1], "now playing, Radio, starting");
+}
