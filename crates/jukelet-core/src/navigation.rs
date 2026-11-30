@@ -412,8 +412,9 @@ fn compose(screen: &Screen, cell: &Cell, refused: bool, lead: &Lead, playback: &
 ///
 /// The now-playing widget shows what the station's output plays of Jukelet's, or the start that timed out on it, as
 /// the placement whose press started it shows it, with the configuration as it is now: its icon, and its label or
-/// else the item's title; and its live state, with the busy indicator while it starts. Without that placement it
-/// shows the item's title alone. Position, progress and the artwork of what plays come
+/// else the item's title; and its live state, with the busy indicator while it starts. When that placement is gone,
+/// its screen is gone, or it now plays another item, the widget shows the item's title alone and no icon: an item
+/// has no icon of its own until artwork comes (D12). Position, progress and the artwork of what plays come
 /// with stage C, which brings them from the outputs and sources.
 fn shows(
     widget: Widget,
@@ -432,11 +433,15 @@ fn shows(
             },
             Some(now) => {
                 let origin = now.asked.origin.as_ref();
+                // The placement's look only while it still plays this item: a change may have kept its key and
+                // given it another item (found by the review of B5).
+                let plays = Some(Target::Item(now.asked.item));
                 let placement = origin.and_then(|origin| {
                     let screen = lead.screens.get(&origin.screen)?;
                     let mut placements = screen.placements().iter();
                     placements.find(|placement| placement.key == origin.placement)
                 });
+                let placement = placement.filter(|placement| placement.target == plays);
                 let icon = placement.and_then(|placement| placement.icon.clone());
                 let label = match placement {
                     Some(placement) if !placement.label.is_empty() => placement.label.clone(),

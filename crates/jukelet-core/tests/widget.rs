@@ -502,3 +502,72 @@ fn a_widget_placement_is_where_a_fixed_variant_puts_it() {
     );
     assert_eq!(tiles(&outputs, XL).unwrap()[1], starting, "after 'back'");
 }
+
+/// The widget shows the look of the placement that started what plays only while that placement still plays it: a
+/// change that keeps the placement's key and gives it another item, removes the placement, or removes its screen
+/// leaves the widget with the item's title and no icon (found by the review of B5: the widget showed the other
+/// item's label and icon over the first item's state).
+#[test]
+fn the_widget_shows_the_placements_look_only_while_it_plays_the_item() {
+    let title_alone = Tile {
+        icon: None,
+        ..showing_sam(Live::Playing)
+    };
+    let stories_with = |placements: Vec<Placement>| {
+        let mut screens = screens(emoji("🚒"));
+        let slots = screens[&key("stories")].slots().to_vec();
+        let stories = Screen::new(key("stories"), "Bajki", placements)
+            .unwrap()
+            .with_slots(slots);
+        screens.insert(key("stories"), stories);
+        screens
+    };
+    let retargeted = stories_with(vec![
+        placement("sam", 10, emoji("🎷"), "Jazz!", Target::Item(jazz().id)),
+        placement("jazz", 20, None, "", Target::Item(jazz().id)),
+    ]);
+    let removed = stories_with(vec![placement(
+        "jazz",
+        20,
+        None,
+        "",
+        Target::Item(jazz().id),
+    )]);
+    for (case, changed) in [("retargeted", retargeted), ("removed", removed)] {
+        let mut core = node(None);
+        core.step(press(DECK, 0));
+        core.step(report(1, Transport::Playing));
+        let outputs = core.step(Input::SetupChanged {
+            setup: Box::new(setup(changed, None)),
+        });
+        let deck = tiles(&outputs, DECK).unwrap();
+        assert_eq!(deck[5], title_alone, "{case}");
+        assert_eq!(
+            deck[0].live,
+            Live::Idle,
+            "{case}: the placement plays something else"
+        );
+    }
+
+    // The screen of the placement gone: a deck on the music screen keeps showing the fire engine's title.
+    let mut core = Core::new(setup(screens(emoji("🚒")), None));
+    attach(&mut core, DECK, 2, 3, "deck");
+    core.step(Input::OutputAttached {
+        output: speaker(),
+        accepts: Accepts {
+            schemes: vec![Scheme::Http],
+            ..Accepts::default()
+        },
+    });
+    core.step(press(DECK, 0));
+    core.step(report(1, Transport::Playing));
+    core.step(press(DECK, 2));
+    let mut music_home = screens(emoji("🚒"));
+    music_home.remove(&key("stories"));
+    let mut changed = setup(music_home, None);
+    changed.home = key("music");
+    let outputs = core.step(Input::SetupChanged {
+        setup: Box::new(changed),
+    });
+    assert_eq!(tiles(&outputs, DECK).unwrap()[1], title_alone);
+}
