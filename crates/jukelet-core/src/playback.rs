@@ -54,6 +54,19 @@ impl Playback {
         }
     }
 
+    /// The items, the output that presses play on, and the transformers changed. The outputs stay attached
+    /// and go on playing what they play.
+    pub(crate) fn set(
+        &mut self,
+        items: Vec<Item>,
+        default_output: ConfigKey,
+        transformers: Vec<Transformer>,
+    ) {
+        self.items = items.into_iter().map(|item| (item.id, item)).collect();
+        self.default_output = default_output;
+        self.transformers = transformers;
+    }
+
     /// An output that attaches again starts with nothing playing: what it did meanwhile was not Jukelet's.
     pub(crate) fn attach(&mut self, output: ConfigKey, accepts: Accepts) -> Vec<Output> {
         self.outputs.insert(

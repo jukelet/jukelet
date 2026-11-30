@@ -20,6 +20,7 @@ mod navigation;
 mod playback;
 pub mod storage;
 
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::item::Item;
@@ -31,9 +32,9 @@ use light::{Light, Lights};
 use navigation::{Navigation, Pressed};
 use playback::Playback;
 
-/// What a node is set up with. The configuration document is read into this by the host; until configuration
-/// can change at run time, a core is created once from it.
-#[derive(Debug, Clone)]
+/// What a node is set up with. The configuration is read into this by the host. A core is created from one,
+/// and is given another when the configuration changes ([`Input::SetupChanged`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Setup {
     /// The screen every surface shows.
     pub home: Screen,
@@ -80,6 +81,12 @@ pub enum Input {
         play: PlayId,
         state: Transport,
     },
+    /// The configuration changed, and this is what the node is set up with from now on (ADR 0005). It takes
+    /// the place of the old setup as a whole, in this one step. Surfaces and outputs stay attached, and what
+    /// plays goes on playing, also an item that no screen shows any more. A surface stays on its page if the
+    /// screen still has it, loses the mark of a refused press, and is sent tiles only if they changed. If the
+    /// brightness changed, every surface is awake again and is told the new one.
+    SetupChanged { setup: Box<Setup> },
     /// This much time went by since the last such input, or since the core was created. The core has no
     /// clock of its own; whatever it does after a while, it does when it is told that the while is over.
     TimePassed { millis: u32 },
@@ -258,6 +265,13 @@ impl Core {
             }
             Input::BrightnessNotSet { surface } => self.lights.cannot_dim(surface),
             Input::TimePassed { millis } => self.lights.pass(millis),
+            Input::SetupChanged { setup } => {
+                let setup = *setup;
+                self.navigation.set_home(setup.home);
+                self.playback
+                    .set(setup.items, setup.default_output, setup.transformers);
+                self.lights.set(setup.light)
+            }
             Input::OutputAttached { output, accepts } => self.playback.attach(output, accepts),
             Input::OutputDetached { output } => self.playback.detach(&output),
             Input::StopRequested { output } => self.playback.stop(output),

@@ -51,6 +51,33 @@ impl Lights {
         }
     }
 
+    /// The brightness of the node changed. Every surface is awake again, counts from now, and is told how
+    /// bright that is. If the node no longer says how bright a surface is, one that was dimmed is made as
+    /// bright as it was in use, so that it is not left dark. A surface that takes no brightness is left alone.
+    pub(crate) fn set(&mut self, light: Option<Light>) -> Vec<Output> {
+        if light == self.light {
+            return Vec::new();
+        }
+        let before = core::mem::replace(&mut self.light, light);
+        let mut outputs = Vec::new();
+        for (&surface, lit) in &mut self.surfaces {
+            lit.idle = 0;
+            let dimmed = core::mem::take(&mut lit.dimmed);
+            if lit.fixed {
+                continue;
+            }
+            if dimmed {
+                outputs.push(Output::Event(Event::SurfaceWoke { surface }));
+            }
+            match (light, before) {
+                (Some(light), _) => outputs.push(brightness(surface, light.awake)),
+                (None, Some(before)) if dimmed => outputs.push(brightness(surface, before.awake)),
+                (None, _) => {}
+            }
+        }
+        outputs
+    }
+
     /// A surface that attaches is awake and is told how bright that is.
     pub(crate) fn attach(&mut self, surface: SurfaceId) -> Vec<Output> {
         self.surfaces.insert(surface, Lit::default());
