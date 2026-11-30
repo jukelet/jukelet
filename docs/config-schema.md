@@ -542,7 +542,9 @@ What the first meeting with a YAML reader (`serde-saphyr` 2.2.0, 2026-11-29) set
   Whether slots should give way one at a time instead waits for the owner (`plan-0.1.md`, section 1, D10).
 - A variant of a fixed layout leaves the keys of the screen's slots to them: a position at a key that a slot takes on
   the variant's grid, a paging slot's too, is refused, and the keys the slots hold count against the room for paging
-  keys. The unused variants of an automatic layout are checked as before, without the template.
+  keys. Two slots that hold their keys at one key of the variant's grid, of which the later would never be shown
+  there, are refused at the variant's line, naming both (since the review of B3). The unused variants of an
+  automatic layout are checked as before, without the template.
 - Refused, each with its line: an anchor that is not one, two slots of a template at one anchor, two slots for the
   key to the same page, a template that is not there (from the household or a screen), `template: true`, and a slot
   in a screen's `slots` that no template has. A slot that another template has and the screen's does not is passed

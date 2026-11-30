@@ -949,3 +949,36 @@ fn a_slot_that_holds_its_key_has_it_before_a_paging_slot_on_a_variants_grid() {
         "{found:?}"
     );
 }
+
+#[test]
+fn two_slots_that_hold_one_key_of_a_variants_grid_are_refused() {
+    // "home" three keys from the right is the top left of a 3 × 2 Mini, where "back" is.
+    let template = "household: { layout-template: crowded }\ntemplates:\n  crowded:\n    slots:\n      \
+                    back: { anchor: top-left, action: nav.back }\n      \
+                    home: { anchor: \"row 1, column -3\", action: nav.home }\n";
+    let fixed = format!(
+        "{}{template}",
+        stories_laid_out("      mode: fixed\n      variants:\n        3x2: { clock: [2, 3] }\n")
+    );
+    assert_eq!(
+        problems(&fixed),
+        [
+            "home.yaml:29:9: screens.stories.layout.variants.3x2: on this grid the slots 'back' and 'home' of the \
+             template 'crowded' are both at row 1, column 1, and 'home' would not be shown; move one of them, or \
+             drop one on this screen with `slots: { home: false }`"
+        ]
+    );
+    // On a grid without a variant validation cannot see it; neither does an automatic layout's unused variant
+    // count, and a screen that drops one of the two is good.
+    parse(
+        &fixed.replacen("mode: fixed", "mode: automatic", 1),
+        "home.yaml",
+    )
+    .expect("not used");
+    let dropped = fixed.replacen(
+        "    name: Stories\n",
+        "    name: Stories\n    slots: { home: false }\n",
+        1,
+    );
+    parse(&dropped, "home.yaml").expect("one slot is dropped");
+}
