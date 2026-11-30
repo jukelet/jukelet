@@ -1,6 +1,6 @@
 # 0028. The node's state folder
 
-- Status: proposed
+- Status: accepted (2026-11-30, by the project owner)
 - Date: 2026-11-30
 - Requirements: F-CFG-1, F-CFG-4, F-CFG-6, F-CFG-7, NF-REL-2, NF-PLAT-2; scenario S-25
 

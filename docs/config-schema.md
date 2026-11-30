@@ -492,7 +492,7 @@ Since milestone 0.1 (2026-11-30) a configuration is read as the layers `defaults
   `.yml` is a document, also in the folders inside it (the owner's choice, 2026-11-30). Names that start with a dot are
   passed over, files and folders alike, and so is a link to a folder. A folder without a document is an error. A copy of
   a document left in a folder below is therefore read too, and is refused as an entity in two documents.
-- `managed` is one file: `managed.yaml` in the folder that `jukeletd run --state <folder>` names (ADR 0028, proposed),
+- `managed` is one file: `managed.yaml` in the folder that `jukeletd run --state <folder>` names (ADR 0028),
   or the file that `--managed <file>` names. It need not exist. The node writes it when the configuration is changed
   through the API (`config.change`): the edits are made in the document, the layers with it are validated as a whole,
   the node applies the result, and only then is the document written, whole and in one step. Without a place for it the
@@ -526,9 +526,9 @@ Since milestone 0.1 (2026-11-30) a configuration is read as the layers `defaults
 - A key of a map is always text, so a screen may be called `1`; a reference to it is a value and is written `home: "1"`.
   The message for `home: 1` is the general one about a wrong type and does not say to quote.
 - A managed file that lies among the documents of the `files` layer is refused, because it would be read as both layers.
-  A folder below the configuration folder that cannot be read stops the start, also one that holds no document
-  (`lost+found` at the root of a volume): it may hold one, and a configuration must not mean less than it says. Such a
-  folder is kept out by keeping the documents one folder deeper.
+  A folder below the configuration folder that cannot be read is passed over, as a volume's own `lost+found` is (the
+  owner's choice, 2026-11-30); `jukeletd run` names it when it starts and `jukelet config check` when it checks, because
+  a document in it would not be part of the configuration. The configuration folder itself must be readable.
 - While `jukeletd run` runs, it reads the documents of both layers again twice a second and applies a change within
   about a second of the last write, as a whole or not at all (S-25). An edit that does not validate is written to the
   program's log with the document, the line and the reason. One that validates and that the node cannot apply, because

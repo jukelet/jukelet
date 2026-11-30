@@ -250,8 +250,9 @@ Built in A2 on 2026-11-30; `config-schema.md`, section 10, says what a document 
   its own settings; no plugin has such settings yet.
 - The effective document is not kept after `Layers::config`: `config show --effective` and `config diff` (A5)
   need it, with the layer of each value, which `Merged::origin` already answers.
-- The review of A2 left one question for the owner: whether a folder below the configuration folder that cannot be
-  read should stop the start, as built, or be passed over.
+- A folder below the configuration folder that cannot be read is passed over (the owner's choice, 2026-11-30,
+  after the review of A2 asked): `Layers::passed_over` names such folders, `jukeletd run` says them once at its
+  start and `jukelet config check` and `show` on standard error. The watcher does not say them again.
 - A6 (2026-11-30): the API changes the configuration. `config.change` takes edits, each a path as a list of keys
   with a value to set or the word to drop it; `config.overrides` lists what the managed layer overrides, with
   where the overridden value is defined. `jukelet_host::config::managed::Managed` makes the change: it edits the
@@ -260,10 +261,9 @@ Built in A2 on 2026-11-30; `config-schema.md`, section 10, says what a document 
   back what it ran. The node reaches all this through `node::Configuration`, which the program gives it, because
   the files and the plugins are the program's; `jukeletd` tells the watcher what it wrote, so that its own write
   is not taken for an edit.
-- Where the node keeps what it writes is ADR 0028, which is **proposed**: `jukeletd run --state <folder>`, with
-  `managed.yaml` inside, and no default folder. It was built as proposed because the owner asked on 2026-11-30
-  for the work to go on with this recommendation; accepting the ADR is still the owner's. Without `--state` or
-  `--managed` the node refuses changes (`no-managed-layer`), and `node.overview` says so in `keeps-changes`.
+- Where the node keeps what it writes is ADR 0028, which the owner accepted on 2026-11-30: `jukeletd run --state
+  <folder>`, with `managed.yaml` inside, and no default folder. Without `--state` or `--managed` the node
+  refuses changes (`no-managed-layer`), and `node.overview` says so in `keeps-changes`.
 - S-25 as a whole, with the built program (`crates/jukeletd/tests/watch.rs`): a broken edit of a file is rejected
   and reported with file, line and reason; the fix applies without a restart; a change through the API is an
   override in the managed layer, the maker's file is byte for byte as it was, the node says that the value is
@@ -278,6 +278,11 @@ Built in A2 on 2026-11-30; `config-schema.md`, section 10, says what a document 
   change without applying it; the audit trail; undo. They need the state database (ADR 0006, ADR 0028). The API
   has no sign-in yet (ADR 0023), so whoever reaches the node's own machine can change its configuration, as they
   can press its keys.
+- The owner said on 2026-11-30, about that last point, that there should be sign-in. ADR 0023 is still proposed
+  and the roadmap has users, sessions and tokens in a later milestone; nothing of it is built or planned in 0.1.
+  Until it is, the API stays on the node's own machine, which is all that guards `config.change`. Whether sign-in
+  moves into 0.1, or `config.change` waits for it, is the owner's to say before stage C opens a listener on the
+  local network (decision D1).
 - The order of a change, after the review of A6: the document is written beside its place and made durable
   before the node is asked, so a state folder that cannot be written is found while nothing has changed; the node
   applies; the file is renamed into place. Only a failed rename, which no test provokes, makes the node go back.
