@@ -1175,6 +1175,27 @@ mod tests {
         assert!(row.takes(3) && !row.takes(1));
     }
 
+    /// Deliberate, and waiting for the owner (D10): the slots give way as a whole when the content overflows a grid
+    /// they leave too few keys of, so the same grid shows them or not by the number of placements.
+    #[test]
+    fn a_template_gives_way_on_a_small_grid_only_when_the_content_overflows() {
+        let slots = Slots::on(grid(2, 2), [back_at("top-left"), back_at("row 1, last")]);
+        let (back, home) = (Cell::Slot(0), Cell::Slot(1));
+        assert_eq!(
+            slots.automatic(2, 0).cells,
+            [back, home, Entry(0), Entry(1)]
+        );
+        // Three placements fit on the four keys only without the slots.
+        let overflowing = slots.automatic(3, 0);
+        assert_eq!(overflowing.cells, [Entry(0), Entry(1), Entry(2), Empty]);
+        assert_eq!(overflowing, automatic(3, grid(2, 2), 0));
+        // Five need paging keys, and get them where the automatic layout puts them.
+        assert_eq!(
+            slots.automatic(5, 0).cells,
+            [Entry(0), Entry(1), previous(None), next(Some(1))]
+        );
+    }
+
     #[test]
     fn a_slot_that_holds_its_key_has_it_before_a_paging_slot_whatever_their_order() {
         // "back" at the top left and the key to the previous page at the bottom left are one key on a row.
