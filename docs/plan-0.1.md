@@ -218,9 +218,15 @@ Built in A2 on 2026-11-30; `config-schema.md`, section 10, says what a document 
   just now takes no working tile away. The other side of that: a title or a form that changed at the source is
   not noticed until the item leaves and joins the configuration, or the source's settings change, or the node
   restarts. Change watching for sources is row C5.
-- Found by the review of A3 and left: when a tile cannot be rendered, `Node::show` leaves its key out of what
-  the API says the surface shows, so a client that presses by position presses the wrong key. It is older than
-  A3 and no label is known that the renderer refuses; rows B4 and B5 work on what a tile shows.
+- Found by the review of A3, left then and fixed in row B4 (2026-11-30): when a tile could not be rendered,
+  `Node::show` left its key out of what the API says the surface shows, so the keys after it shifted and a client
+  that presses by position pressed the wrong key; the deck kept the old image on that key. Now every key is in
+  `surface.screen` at its place, with the label and the words of its tile, and the deck is sent an empty key with
+  the frame of the tile's live state (`Node::draw`); the log (standard error of `jukeletd`) says once which tile
+  could not be rendered and why, because the outcome is kept like a drawn tile. No tile the configuration can
+  describe is refused by the renderer, so the test (`a_tile_that_cannot_be_rendered_keeps_its_key_in_what_the_api_says`
+  in `crates/jukelet-host/src/node/tests.rs`) puts a renderer that refuses one label in its place; with the old
+  code it fails. A surface whose keys are not square is still not drawn at all, and is not in `surface.screen`.
 - A5 (2026-11-30): the program `jukelet` (`crates/jukelet`, the CLI of ADR 0003) reads a configuration from disk
   with the host's `Layers`, as `jukeletd run` does, and needs no running node for it. `config check` says whether
   a node would apply it, with every problem's file and line; `config show` prints the effective configuration as
@@ -473,11 +479,10 @@ Built in B2 on 2026-11-30. `config-schema.md`, section 10, says what a document 
   pages; a story added by a change is shown on both without a restart. Not of B2: the fixed slots for "back" and
   paging on the XL (B3; here "back" is a placement the variant positions), screens attached to profiles and the
   panel that lists them (0.2). It was not run with the built program or on a device.
-- The defect of section 5 (a tile that cannot be rendered leaves its key out of what `surface.screen` says, so the
-  keys after it shift) is untouched and weighs more now that a key's place is chosen by hand: a client that presses
-  by position would press a key other than the one a parent placed. It stays assigned to rows B4 and B5; the
-  review of B2 confirmed it and left it there. B2 does not make it easier to fix: the fix is in `Node::show`, which
-  has to give the API an entry for every key, for example the empty tile's, whatever the layout.
+- The defect of section 5 (a tile that cannot be rendered left its key out of what `surface.screen` says, so the
+  keys after it shifted) was untouched by B2 and weighed more once a key's place is chosen by hand: a client that
+  presses by position would press a key other than the one a parent placed. The review of B2 confirmed it and left
+  it to B4, which fixed it in `Node::show` (section 5).
 - A change to the placements can be refused because of a variant in another layer (found by the review of B2, part
   of D9): when the managed layer removes a placement that a variant in a hand-written file positions, validation
   refuses the change with `…variants.3x2.clock: the screen has no placement 'clock'`, at the file's line. This is
@@ -606,9 +611,9 @@ same as this part in more detail.
   the surfaces whose tiles differ: a template for one screen does not draw a deck on another, and slots that are dark
   where a deck is (home with no history) do not draw it either; a deck unplugged meanwhile comes back with the new
   slots (`a_template_changed_under_a_running_node_redraws_only_the_decks_of_its_screens`).
-- The defect of section 5 (`Node::show` leaves a tile that cannot be rendered out of what the API says) is untouched: a
-  slot's tile goes through the same composer and renderer as a placement's, and the tests above read every key of a
-  templated screen through the API. It stays with rows B4 and B5.
+- The defect of section 5 (`Node::show` left a tile that cannot be rendered out of what the API says) was untouched by
+  B3: a slot's tile goes through the same composer and renderer as a placement's, and the tests above read every key
+  of a templated screen through the API. B4 fixed it (section 5).
 - S-18 as far as B3 goes, in `s_18_one_screen_two_devices_with_fixed_slots_for_back_and_paging` (core): the screen of
   34 stories, with a template of "back", "home" and the two paging keys, is paged on the XL with the slots at their
   anchors on every page and the XL's variant around them, and on the Mini with the same slots at the same anchors;

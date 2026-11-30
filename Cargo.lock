@@ -699,6 +699,7 @@ name = "jukelet-host"
 version = "0.0.0"
 dependencies = [
  "axum",
+ "harfrust",
  "jukelet-api",
  "jukelet-core",
  "jukelet-domain",
