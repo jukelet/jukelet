@@ -1,13 +1,14 @@
 //! Screens and placements (ADR 0011).
 //!
 //! A screen has content and a layout. This module has the library screen, whose content is a list of
-//! placements, with the automatic layout; dynamic screens, fixed layout variants and templates are added to it
-//! as they are built. A placement may lead to another screen of the library, which is how screens form a
-//! tree that a surface navigates (F-ACT-1).
+//! placements, with the automatic layout or a fixed one with a variant per grid; dynamic screens and templates
+//! are added to it as they are built. A placement may lead to another screen of the library, which is how
+//! screens form a tree that a surface navigates (F-ACT-1).
 
 use crate::id::{ConfigKey, ItemId, Slug};
-use crate::layout::{self, Grid, Page};
+use crate::layout::{self, Grid, Page, Pinned, Position};
 use crate::tile::Icon;
+use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
@@ -60,12 +61,35 @@ pub enum Action {
     Home,
 }
 
-/// A library screen: placements in their order.
+/// How a screen puts its placements on keys (ADR 0011, F-SCR-2).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Layout {
+    /// In the screen's order, flowed along the rows and paged by the surface's number of keys.
+    #[default]
+    Automatic,
+    /// Arranged by hand for some grids: a surface whose grid has a variant is laid out as the variant says, and
+    /// any other surface automatically, over the same placements.
+    Fixed(Vec<Variant>),
+}
+
+/// The arrangement of a fixed layout for one grid.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Variant {
+    pub grid: Grid,
+    /// The keys of the first page that the variant gives to placements, by the placements' keys. The other
+    /// placements flow around them ([`Pinned`]).
+    pub positions: BTreeMap<Slug, Position>,
+}
+
+/// A library screen: placements in their order, and a layout.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Screen {
     key: ConfigKey,
     name: String,
     placements: Vec<Placement>,
+    layout: Layout,
+    /// The variants of a fixed layout resolved against the placements, in the order of the layout's variants.
+    pinned: Vec<Pinned>,
 }
 
 impl Screen {
@@ -91,7 +115,35 @@ impl Screen {
             key,
             name: name.into(),
             placements,
+            layout: Layout::Automatic,
+            pinned: Vec::new(),
         })
+    }
+
+    /// The screen with this layout in place of the one it had. What a variant says of a placement the screen
+    /// does not have is passed over, and so is a grid that an earlier variant is for; the configuration's
+    /// validation refuses both, and whatever else a variant cannot mean ([`Pinned::new`]).
+    pub fn with_layout(mut self, layout: Layout) -> Self {
+        self.pinned = match &layout {
+            Layout::Automatic => Vec::new(),
+            Layout::Fixed(variants) => {
+                let index: BTreeMap<&Slug, usize> = (self.placements.iter().enumerate())
+                    .map(|(index, placement)| (&placement.key, index))
+                    .collect();
+                let mut pinned: Vec<Pinned> = Vec::with_capacity(variants.len());
+                for variant in variants {
+                    if pinned.iter().any(|known| known.grid() == variant.grid) {
+                        continue;
+                    }
+                    let positions = (variant.positions.iter())
+                        .filter_map(|(key, position)| Some((*index.get(key)?, *position)));
+                    pinned.push(Pinned::new(variant.grid, self.placements.len(), positions));
+                }
+                pinned
+            }
+        };
+        self.layout = layout;
+        self
     }
 
     pub fn key(&self) -> &ConfigKey {
@@ -108,10 +160,18 @@ impl Screen {
         &self.placements
     }
 
-    /// Resolves one page of the screen for a key grid. An entry of the page is an index into
-    /// [`placements`](Self::placements).
+    pub fn layout(&self) -> &Layout {
+        &self.layout
+    }
+
+    /// Resolves one page of the screen for a key grid: with the variant of a fixed layout for exactly that grid
+    /// if there is one, and automatically otherwise, so that no placement is lost on any surface (S-18). An
+    /// entry of the page is an index into [`placements`](Self::placements).
     pub fn page(&self, grid: Grid, page: usize) -> Page {
-        layout::automatic(self.placements.len(), grid, page)
+        match self.pinned.iter().find(|pinned| pinned.grid() == grid) {
+            Some(pinned) => pinned.page(page),
+            None => layout::automatic(self.placements.len(), grid, page),
+        }
     }
 }
 
@@ -248,5 +308,81 @@ mod tests {
             })
             .collect();
         assert_eq!(shown, ["p2", "p1", "p0"]);
+    }
+
+    fn shown(screen: &Screen, grid: Grid, page: usize) -> Vec<&str> {
+        screen
+            .page(grid, page)
+            .cells
+            .iter()
+            .map(|cell| match cell {
+                Cell::Entry(index) => screen.placements()[*index].key.as_str(),
+                Cell::Turn(_) => "turn",
+                Cell::Empty => "",
+            })
+            .collect()
+    }
+
+    fn variant(grid: &str, positions: &[(&str, u8, u8)]) -> Variant {
+        Variant {
+            grid: grid.parse().unwrap(),
+            positions: positions
+                .iter()
+                .map(|&(key, row, column)| (key.parse().unwrap(), Position { row, column }))
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn a_fixed_layout_is_used_on_the_grid_of_its_variant_only() {
+        let fixed = Layout::Fixed(vec![variant("3x2", &[("c", 0, 0), ("a", 1, 2)])]);
+        let screen = screen(vec![
+            placement("a", 1),
+            placement("b", 2),
+            placement("c", 3),
+        ])
+        .unwrap()
+        .with_layout(fixed.clone());
+        assert_eq!(screen.layout(), &fixed);
+        let mini = Grid::new(2, 3).unwrap();
+        assert_eq!(shown(&screen, mini, 0), ["c", "b", "", "", "", "a"]);
+        // Another grid has no variant and falls back to the automatic layout over the same placements.
+        let row = Grid::new(1, 3).unwrap();
+        assert_eq!(shown(&screen, row, 0), ["a", "b", "c"]);
+        // So does a grid with the same number of keys in another shape.
+        let column = Grid::new(3, 2).unwrap();
+        assert_eq!(shown(&screen, column, 0), ["a", "b", "c", "", "", ""]);
+    }
+
+    #[test]
+    fn a_variant_follows_placements_by_key_whatever_their_order() {
+        let screen = screen(vec![placement("a", 1), placement("b", 2)])
+            .unwrap()
+            .with_layout(Layout::Fixed(vec![variant("2x1", &[("a", 0, 1)])]));
+        assert_eq!(shown(&screen, Grid::new(1, 2).unwrap(), 0), ["b", "a"]);
+        // A placement that moves in the order stays where the variant puts it.
+        let moved = Screen::new(
+            "stories".parse().unwrap(),
+            "Stories",
+            [placement("a", 3), placement("b", 2)],
+        )
+        .unwrap()
+        .with_layout(screen.layout().clone());
+        assert_eq!(shown(&moved, Grid::new(1, 2).unwrap(), 0), ["b", "a"]);
+    }
+
+    #[test]
+    fn what_a_layout_cannot_mean_is_passed_over() {
+        let screen = screen(vec![placement("a", 1), placement("b", 2)])
+            .unwrap()
+            .with_layout(Layout::Fixed(vec![
+                variant("2x1", &[("nowhere", 0, 0), ("b", 0, 0)]),
+                // A second variant for the same grid.
+                variant("2x1", &[("a", 0, 0)]),
+            ]));
+        assert_eq!(shown(&screen, Grid::new(1, 2).unwrap(), 0), ["b", "a"]);
+        // Back to automatic.
+        let automatic = screen.with_layout(Layout::Automatic);
+        assert_eq!(shown(&automatic, Grid::new(1, 2).unwrap(), 0), ["a", "b"]);
     }
 }
