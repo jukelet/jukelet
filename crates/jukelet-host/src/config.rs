@@ -5,6 +5,8 @@
 //! their merge. A configuration that cannot be read or does not validate is reported with the document, the
 //! place and the reason (S-25), and nothing of it is applied.
 
+pub mod watch;
+
 use jukelet_core::config::layers::{Layer, Merged, Sheet, merge};
 use jukelet_core::config::{Config, Document, validate};
 use serde_json::{Map, Value};
