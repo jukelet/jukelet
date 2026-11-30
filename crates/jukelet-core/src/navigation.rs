@@ -48,6 +48,16 @@ impl Navigation {
         }
     }
 
+    /// The home screen changed. A surface stays on the page it shows, or on the last one the screen now has.
+    /// What a key meant when a press on it was refused may be something else now, so the mark goes.
+    pub(crate) fn set_home(&mut self, home: Screen) {
+        self.home = home;
+        for shown in self.surfaces.values_mut() {
+            shown.page = self.home.page(shown.grid, shown.page).number;
+            shown.refused = None;
+        }
+    }
+
     /// A surface that attaches, also one that attaches again with another grid, starts on the first page.
     pub(crate) fn attach(&mut self, surface: SurfaceId, grid: Grid) -> Vec<Output> {
         self.surfaces.insert(
