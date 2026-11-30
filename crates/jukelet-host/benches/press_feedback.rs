@@ -739,7 +739,8 @@ fn main() -> ExitCode {
          0.1 s while a start is under way, which sends nothing; times in milliseconds.\n"
     );
     println!(
-        "| Keys | Tile | Samples | Feedback p50 | Feedback p95 | Feedback max | Tick samples | Tick p50 | Tick p95 | Tick max |"
+        "| Keys | Tile | Samples | Feedback p50 | Feedback p95 | Feedback max | Tick samples | Tick p50 | Tick p95 | \
+         Tick max |"
     );
     println!("|---|---|---|---|---|---|---|---|---|---|");
     for ((grid, feedback), (_, tick)) in widgets.iter_mut().zip(&mut ticks) {

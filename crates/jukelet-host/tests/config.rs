@@ -530,8 +530,8 @@ fn a_placement_opens_a_screen_that_is_there_and_stands_for_one_thing() {
     assert_eq!(
         problems(&document),
         [
-            "home.yaml:35:7: screens.stories.placements.again: a placement has an item, a screen, an action or a widget, \
-             not several",
+            "home.yaml:35:7: screens.stories.placements.again: a placement has an item, a screen, an action or a \
+             widget, not several",
             "home.yaml:42:17: screens.stories.placements.clock.screen: there is no screen 'nowhere'",
         ]
     );

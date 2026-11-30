@@ -69,7 +69,8 @@ fn a_hidden_edge_is_read_and_a_value_that_cannot_be_one_is_refused_at_its_line()
     assert_eq!(
         problems,
         [
-            "home.yaml:13:18: stations.demo.hidden-edge: a hidden edge is from 0 to 20 per cent of a key's side; found 21"
+            "home.yaml:13:18: stations.demo.hidden-edge: a hidden edge is from 0 to 20 per cent of a key's side; \
+             found 21"
         ]
     );
 }

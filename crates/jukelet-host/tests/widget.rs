@@ -228,7 +228,8 @@ fn a_managed_layer_adds_the_widget_to_a_template_of_a_file_with_one_value() {
     assert_eq!(words(&node)[5], "");
 
     let (small_before, large_before) = (received(&small), received(&large));
-    let added = "schema: 1\ntemplates:\n  player:\n    slots:\n      now: { anchor: bottom-right, widget: now-playing }\n";
+    let added = "schema: 1\ntemplates:\n  player:\n    slots:\n      \
+                 now: { anchor: bottom-right, widget: now-playing }\n";
     let config = layers(Some(added)).config().expect("the override is valid");
     assert_eq!(node.apply(&config, &plugins), Ok(true));
     assert_eq!(words(&node)[5], "now playing, Wielki pożar, playing");
@@ -251,7 +252,8 @@ fn a_managed_layer_adds_the_widget_to_a_template_of_a_file_with_one_value() {
             "managed.yaml:5:7: templates.player.slots.back: a slot has an action or a widget, not both"
         ]
     );
-    let removed = "schema: 1\ntemplates:\n  player:\n    slots:\n      back: { widget: now-playing, action: { $remove: true } }\n";
+    let removed = "schema: 1\ntemplates:\n  player:\n    slots:\n      \
+                   back: { widget: now-playing, action: { $remove: true } }\n";
     let config = layers(Some(removed))
         .config()
         .expect("the override is valid");
