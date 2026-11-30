@@ -333,6 +333,11 @@ documentation of `Input`, `Event` and `navigation` says the same as this section
   a screen. The effect `ShowTiles` names the screen, and the API's `surface.screen` says the screen's key and
   name (`screen`, `name`), so `jukelet status` prints them. The WebUI has them in its types and shows neither
   yet. A surface is sent tiles again when its screen changes, also when the tiles look the same.
+- The name is the one property of a screen that the API shows beside its tiles and pages, and the core does not
+  send tiles for it: a change that only renames the screen a surface shows would leave the old name in
+  `surface.screen` and on the stream. After a change the node therefore gives the screens that surfaces show their
+  new names and tells the clients of the stream, without sending the deck any image (`Node::rename_screens`;
+  found by the review of B1).
 - A surface that leaves and comes back (S-26) is shown the screen, page and history it left with. This is choice D7 of
   section 1, made on the recommendation given to the session that built B1 and **waiting for the owner's confirmation**;
   the documents leave it open. How it works: `Input::SurfaceAttached` carries a `name`, which the host takes from the

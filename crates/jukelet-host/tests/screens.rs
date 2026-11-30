@@ -267,3 +267,37 @@ fn a_node_starts_on_the_home_screen_of_the_station() {
     assert_eq!(shown.keys[0].label, "");
     assert_eq!(shown.keys[0].text, "");
 }
+
+#[test]
+fn a_renamed_screen_is_named_anew_without_drawing_the_deck_again() {
+    let mut home = in_music();
+    home.node.take_changes();
+    let sent = home.surface.borrow().received("deck");
+    let renamed = screens_with("name: Muzyka", "name: Music");
+    assert_eq!(
+        home.node.apply(&config(&renamed), &Simulators::default()),
+        Ok(true)
+    );
+    assert_eq!(screen_of(&home), ("music".into(), "Music".into(), 0));
+    let changes = home.node.take_changes();
+    assert!(
+        changes.iter().any(|change| matches!(
+            change,
+            jukelet_api::stream::Event::SurfaceChanged { screen, .. } if screen.name == "Music"
+        )),
+        "the clients of the stream are told: {changes:?}"
+    );
+    assert_eq!(
+        home.surface.borrow().received("deck"),
+        sent,
+        "the tiles are as they were and are not sent again"
+    );
+    // A screen that the deck does not show is renamed without a word to anyone.
+    let stories = screens_with("name: Bajki", "name: Opowieści");
+    let stories = stories.replace("name: Muzyka", "name: Music");
+    assert_eq!(
+        home.node.apply(&config(&stories), &Simulators::default()),
+        Ok(true)
+    );
+    assert_eq!(home.node.take_changes(), []);
+}
