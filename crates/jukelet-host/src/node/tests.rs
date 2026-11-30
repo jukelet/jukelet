@@ -190,3 +190,109 @@ fn a_tile_that_cannot_be_rendered_keeps_its_key_in_what_the_api_says() {
     assert_eq!(node.take_log(), Vec::<String>::new());
     assert_eq!(node.screens[&surface], shown);
 }
+
+/// A PNG file of 8 × 8 pixels in a colour of `shade`.
+fn png_file(shade: u8) -> Vec<u8> {
+    let mut file = Vec::new();
+    let mut encoder = png::Encoder::new(&mut file, 8, 8);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().unwrap();
+    writer
+        .write_image_data(&[shade, 100, 50, 255].repeat(64))
+        .unwrap();
+    writer.finish().unwrap();
+    file
+}
+
+/// A household whose one screen shows the picture files `files`.
+fn with_pictures(files: &[String]) -> String {
+    let mut document = HOUSEHOLD.split("screens:").next().unwrap().to_owned();
+    document.push_str("screens:\n  music:\n    name: Music\n    placements:\n");
+    for (index, file) in files.iter().enumerate() {
+        document.push_str(&format!(
+            "      p{index}: {{ order: {index}, label: L{index}, icon: {{ file: {file} }} }}\n"
+        ));
+    }
+    document
+}
+
+/// A fresh folder for a test of this module.
+fn scratch(name: &str) -> std::path::PathBuf {
+    let folder =
+        std::env::temp_dir().join(format!("jukelet-node-tests-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    folder
+}
+
+const PATIENCE: Duration = Duration::from_secs(20);
+
+/// The images served to clients and the tiles kept drawn stay bounded by what is in use while a picture file
+/// changes again and again, and while configurations come and go each with another picture (found by the review
+/// of B4: both grew by one or two entries for each).
+#[test]
+fn the_kept_images_and_tiles_are_bounded_by_what_is_in_use() {
+    let folder = scratch("bounded");
+    std::fs::write(folder.join("a.png"), png_file(0)).unwrap();
+    let plugins = Simulated::default();
+    let config = parse(&with_pictures(&["a.png".into()]), "home.yaml").unwrap();
+    let mut node = Node::start_in(&folder, &config, &plugins, None).unwrap();
+    assert!(node.wait_for_pictures(PATIENCE));
+    let (images, rendered) = (node.images.len(), node.rendered.len());
+
+    for shade in 1..=20 {
+        std::fs::write(folder.join("a.png"), png_file(shade)).unwrap();
+        node.advance(crate::pictures::LOOK);
+        assert!(node.wait_for_pictures(PATIENCE));
+    }
+    assert!(
+        node.images.len() <= images + 1,
+        "{} images",
+        node.images.len()
+    );
+    assert!(
+        node.rendered.len() <= rendered + 1,
+        "{} tiles",
+        node.rendered.len()
+    );
+
+    for index in 0..20 {
+        let file = format!("p{index}.png");
+        std::fs::write(folder.join(&file), png_file(index)).unwrap();
+        let config = parse(&with_pictures(&[file]), "home.yaml").unwrap();
+        assert_eq!(node.apply(&config, &plugins), Ok(true));
+        assert!(node.wait_for_pictures(PATIENCE));
+    }
+    assert!(
+        node.images.len() <= images + 2,
+        "{} images",
+        node.images.len()
+    );
+    assert!(
+        node.rendered.len() <= rendered + 2,
+        "{} tiles",
+        node.rendered.len()
+    );
+    // What is shown is still served.
+    let shown = node.screens.values().next().unwrap();
+    assert!(shown.keys.iter().all(|key| node.tile(&key.tile).is_some()));
+}
+
+/// A deck that is unplugged and plugged in again is a new surface; what the old one showed is forgotten (found by
+/// the review of B4: one entry stayed for every replug).
+#[test]
+fn an_unplugged_surface_leaves_nothing_behind() {
+    let config = parse(HOUSEHOLD, "home.yaml").unwrap();
+    let plugins = Simulated::default();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    let deck = plugins.deck.borrow().clone().unwrap();
+    for _ in 0..5 {
+        deck.borrow_mut().unplug("deck");
+        node.pump();
+        assert!(node.screens.is_empty() && node.sent.is_empty());
+        deck.borrow_mut().plug("deck");
+        node.pump();
+        assert_eq!((node.screens.len(), node.sent.len()), (1, 1));
+    }
+}

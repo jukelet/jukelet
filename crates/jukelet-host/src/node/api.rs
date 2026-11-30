@@ -126,7 +126,8 @@ impl Node {
     }
 
     /// The image of a tile as a PNG file, by the hash a screen names it with. An image never changes, so a
-    /// client may keep it for ever.
+    /// client may keep it for ever; the node serves it while it shows it or keeps it drawn, and forgets it when its
+    /// picture changes or its configuration is gone.
     pub fn tile(&self, hash: &str) -> Option<Vec<u8>> {
         let image = self.images.get(hash)?;
         let mut file = Vec::new();
