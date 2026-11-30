@@ -20,15 +20,17 @@ fn problems(diagnostics: &[Diagnostic], what: &str) -> String {
     text
 }
 
-/// A word about a managed file that was named and is not there. It is no problem, since nothing may have been
-/// changed through the program yet; but a mistyped path must not pass for that.
-fn notes(files: &Path, managed: Option<&Path>) -> String {
-    let passed: String = (Layers::passed_over(files).iter())
+/// What a person should know about how the configuration was read, with nothing being wrong: the folders
+/// that were passed over, and a managed file that was named and is not there.
+fn notes(layers: Option<&Layers>, managed: Option<&Path>) -> String {
+    let passed: String = (layers.map(Layers::passed_over).unwrap_or_default().iter())
         .map(|line| format!("jukelet: {line}\n"))
         .collect();
     passed + &absent(managed)
 }
 
+/// A word about a managed file that was named and is not there. It is no problem, since nothing may have been
+/// changed through the program yet; but a mistyped path must not pass for that.
 fn absent(managed: Option<&Path>) -> String {
     match managed {
         Some(path) if !path.exists() => format!(
@@ -41,8 +43,17 @@ fn absent(managed: Option<&Path>) -> String {
 
 /// `config check`: whether a node would apply the configuration.
 pub fn check(files: &Path, managed: Option<&Path>) -> Said {
-    let read = Layers::read(files, managed).and_then(|layers| layers.config());
-    match read {
+    let layers = match Layers::read(files, managed) {
+        Ok(layers) => layers,
+        Err(diagnostics) => {
+            return Said {
+                problems: problems(&diagnostics, "a node would not apply this configuration"),
+                notes: notes(None, managed),
+                ..Said::default()
+            };
+        }
+    };
+    match layers.config() {
         Ok(config) => {
             let count = |count: usize, one: &str| match count {
                 1 => format!("1 {one}"),
@@ -56,13 +67,13 @@ pub fn check(files: &Path, managed: Option<&Path>) -> Said {
                     count(config.screens.len(), "screen"),
                     count(config.items.len(), "item"),
                 ),
-                notes: notes(files, managed),
+                notes: notes(Some(&layers), managed),
                 ..Said::default()
             }
         }
         Err(diagnostics) => Said {
             problems: problems(&diagnostics, "a node would not apply this configuration"),
-            notes: notes(files, managed),
+            notes: notes(Some(&layers), managed),
             ..Said::default()
         },
     }
@@ -104,6 +115,7 @@ pub fn show(files: &Path, managed: Option<&Path>, origins: bool) -> Said {
         Err(diagnostics) => {
             return Said {
                 problems: problems(&diagnostics, "there is no configuration to show"),
+                notes: notes(None, managed),
                 ..Said::default()
             };
         }
@@ -113,6 +125,7 @@ pub fn show(files: &Path, managed: Option<&Path>, origins: bool) -> Said {
         Err(diagnostics) => {
             return Said {
                 problems: problems(&diagnostics, "there is no configuration to show"),
+                notes: notes(Some(&layers), managed),
                 ..Said::default()
             };
         }
@@ -143,7 +156,7 @@ pub fn show(files: &Path, managed: Option<&Path>, origins: bool) -> Said {
     Said {
         out,
         problems,
-        notes: notes(files, managed),
+        notes: notes(Some(&layers), managed),
     }
 }
 
@@ -179,9 +192,16 @@ pub fn diff(files: &Path, managed: &Path) -> Said {
         Ok(layers) => layers,
         Err(diagnostics) => return unlisted(diagnostics),
     };
+    // A document in a folder that was passed over is not below the overrides that are listed.
+    let notes = notes(Some(&layers), None);
     let overrides = match layers.overrides() {
         Ok(overrides) => overrides,
-        Err(diagnostics) => return unlisted(diagnostics),
+        Err(diagnostics) => {
+            return Said {
+                notes,
+                ..unlisted(diagnostics)
+            };
+        }
     };
     let mut out = String::new();
     for found in &overrides {
@@ -215,6 +235,6 @@ pub fn diff(files: &Path, managed: &Path) -> Said {
     Said {
         out,
         problems,
-        ..Said::default()
+        notes,
     }
 }

@@ -424,3 +424,36 @@ fn status_says_what_a_running_node_has_and_does() {
         format!("jukelet: what answers at {other} is not a Jukelet node\n")
     );
 }
+
+/// A folder below the configuration folder that the program may not read is passed over, and every command
+/// that reads the configuration says so: a document in it is not part of what is checked, shown or compared.
+#[cfg(unix)]
+#[test]
+fn a_folder_that_was_passed_over_is_named() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (folder, _) = folder("passed-over", HOUSEHOLD, Some(MANAGED));
+    let below = folder.join("lost+found");
+    std::fs::create_dir(&below).unwrap();
+    std::fs::set_permissions(&below, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let may_read = std::fs::read_dir(&below).is_ok();
+    let managed = ["--managed", ".state/managed.yaml"];
+    let said: Vec<(Option<i32>, String, String)> = ["check", "show", "diff"]
+        .iter()
+        .map(|action| jukelet(&folder, &[&["config", action, "."][..], &managed].concat()))
+        .collect();
+    std::fs::set_permissions(&below, std::fs::Permissions::from_mode(0o755)).unwrap();
+    if may_read {
+        // Whoever runs this test may read everything, as root does; there is nothing to try then.
+        return;
+    }
+    for (code, _, notes) in said {
+        assert_eq!(code, Some(0), "{notes}");
+        assert!(
+            notes.starts_with(
+                "jukelet: ./lost+found: the folder cannot be read and is passed over: "
+            ),
+            "{notes}"
+        );
+    }
+}
