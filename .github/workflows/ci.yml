@@ -2,24 +2,62 @@
 # rust-toolchain.toml, except in the Xtensa job.
 name: ci
 
+# Minutes are paid for while the repository is private, so nothing runs twice:
+#
+# - A pull request is the check. Pull requests are merged by rebase after it passed, so `main` holds commits
+#   that were checked already and is not built again.
+# - `main` is built only when the dependencies or the toolchain changed. That run fills the caches of compiled
+#   dependencies, which every pull request then starts from: a pull request can read the caches of `main` and
+#   its own, not those of other pull requests.
+# - A pull request that changes only documents runs the `docs` job and none of the others (see `changes`).
 on:
   pull_request:
   push:
     branches: [main]
+    paths: [Cargo.lock, rust-toolchain.toml, .github/workflows/ci.yml]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -D warnings
 
 jobs:
+  # Says whether a change touches anything but documents. Documents are what is under docs/ and the Markdown
+  # and licence files at the top; no code reads them. A run that is not for a pull request builds everything.
+  changes:
+    runs-on: ubuntu-24.04
+    outputs:
+      code: ${{ steps.look.outputs.code }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: look
+        env:
+          BASE: ${{ github.base_ref }}
+        run: |
+          code=true
+          if [ -n "$BASE" ]; then
+            changed=$(git diff --name-only "origin/$BASE...HEAD")
+            echo "$changed"
+            # Unknown is code: only a list in which every file is a document skips the other jobs.
+            if [ -n "$changed" ] && ! echo "$changed" | grep --quiet --invert-match --extended-regexp \
+              '^docs/|^[^/]+\.md$|^NOTICE$|^LICENSE-'; then
+              code=false
+            fi
+          fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+
   format:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -27,13 +65,19 @@ jobs:
       - run: cargo fmt --all --check
 
   lint:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install
+      # Compiled dependencies, kept between runs (v2.9.3).
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 
   test:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -45,6 +89,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install
+      # Compiled dependencies, kept between runs (v2.9.3).
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       - run: cargo test --locked --workspace --all-features
       # A renderer test that fails leaves the expected image, the image it drew and their difference.
       - if: failure()
@@ -56,6 +102,8 @@ jobs:
 
   # The WebUI: its types check, its tests pass and it builds into the static files the node serves.
   webui:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -77,6 +125,8 @@ jobs:
   # S-11 as a test: the built program started as a contributor starts it, and its page in a real browser, from
   # the press on a tile to the sound in the page.
   e2e:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     # The program is built with its pages inside, as it will be shipped, so that this job tests what a
     # household gets: one file, and nothing beside it.
@@ -85,6 +135,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install
+      # Compiled dependencies, kept between runs (v2.9.3).
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -114,10 +166,14 @@ jobs:
   # NF-PERF-1: press feedback and command accept, measured inside the node on flow 1. The table goes to the
   # run's summary; the job fails if a 95th percentile exceeds the budget of the Full variant.
   benchmark:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install
+      # Compiled dependencies, kept between runs (v2.9.3).
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       - run: >
           set -o pipefail;
           cargo bench --locked --package jukelet-host --bench press_feedback
@@ -147,6 +203,8 @@ jobs:
 
   # Licences, advisories, bans and sources (deny.toml).
   dependencies:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -159,10 +217,14 @@ jobs:
   # of the core's crates, so it is checked last and catches what only shows when they are built together. The
   # portable protocol parts of plugins are named one by one.
   portability-riscv32imafc:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install
+      # Compiled dependencies, kept between runs (v2.9.3).
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       - run: >
           cargo check --locked --target riscv32imafc-unknown-none-elf
           -p jukelet-domain -p jukelet-core -p jukelet-render -p jukelet-api -p jukelet-plugin-api -p jukelet-plugin-streamdeck-protocol
@@ -171,6 +233,8 @@ jobs:
   # The Xtensa target exists only in Espressif's fork of the compiler, a nightly build that has no prebuilt
   # `core` for the target; hence the pinned version, `+esp` and `-Zbuild-std`.
   portability-xtensa-esp32s3:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
