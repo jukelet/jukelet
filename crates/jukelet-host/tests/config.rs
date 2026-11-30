@@ -550,3 +550,133 @@ fn a_placement_opens_a_screen_that_is_there_and_stands_for_one_thing() {
         "{found:?}"
     );
 }
+
+/// The household with a layout for the stories, written in its lines after the screen's name.
+fn stories_laid_out(layout: &str) -> String {
+    household_with(
+        "    name: Stories\n",
+        &format!("    name: Stories\n    layout:\n{layout}"),
+    )
+}
+
+#[test]
+fn a_screen_may_have_a_fixed_layout_with_a_variant_per_grid() {
+    use jukelet_domain::layout::{Cell, Grid, Position};
+    use jukelet_domain::screen::{Layout, Variant};
+
+    let document = stories_laid_out(
+        "      mode: fixed\n      variants:\n        \"3x2\": { clock: [1, 1], again: [2, 3] }\n        \
+         4x1:\n          bookworm: [1, 4]\n",
+    );
+    let config = parse(&document, "home.yaml").unwrap();
+    let stories = &config.screens[&key("stories")];
+    let at = |row, column| Position { row, column };
+    assert_eq!(
+        stories.layout(),
+        &Layout::Fixed(vec![
+            Variant {
+                grid: Grid::new(2, 3).unwrap(),
+                positions: [("again", at(1, 2)), ("clock", at(0, 0))]
+                    .map(|(placement, position)| (placement.parse().unwrap(), position))
+                    .into(),
+            },
+            Variant {
+                grid: Grid::new(1, 4).unwrap(),
+                positions: [("bookworm".parse().unwrap(), at(0, 3))].into(),
+            },
+        ])
+    );
+    // Counted from 1 in the document and from 0 in the model: the clock is at the top left of a 3x2 grid.
+    let labels: Vec<&str> = stories
+        .page(Grid::new(2, 3).unwrap(), 0)
+        .cells
+        .iter()
+        .map(|cell| match cell {
+            Cell::Entry(index) => stories.placements()[*index].key.as_str(),
+            _ => "",
+        })
+        .collect();
+    assert_eq!(
+        labels,
+        ["clock", "fireman-sam", "bookworm", "", "", "again"]
+    );
+
+    // An automatic layout may be written out, and is what a screen without a layout has.
+    let automatic = stories_laid_out("      mode: automatic\n");
+    let config = parse(&automatic, "home.yaml").unwrap();
+    assert_eq!(config.screens[&key("stories")].layout(), &Layout::Automatic);
+    assert_eq!(config.screens[&key("music")].layout(), &Layout::Automatic);
+}
+
+#[test]
+fn a_variant_says_only_what_it_can_mean_and_every_mistake_is_reported_with_its_line() {
+    let document = stories_laid_out(
+        "      mode: fixed\n      variants:\n        \
+         3x1: { clock: [1, 1], again: [1, 2] }\n        \
+         3x2:\n          again: [1, 1]\n          bookworm: [0, 2]\n          clock: [1, 1]\n          \
+         fireman-sam: [3, 1]\n          nobody: [1, 2]\n        \
+         5x3: { clock: [1, 6] }\n        \
+         8by4: {}\n",
+    );
+    assert_eq!(
+        problems(&document),
+        [
+            "home.yaml:29:9: screens.stories.layout.variants.3x1: the variant leaves 1 of its 3 keys free, and \
+             the 2 placements it does not position need more than that; it has to leave two keys free for \
+             turning the pages",
+            "home.yaml:32:11: screens.stories.layout.variants.3x2.bookworm: a key is written as [row, column], \
+             both counted from 1; found [0, 2]",
+            "home.yaml:33:11: screens.stories.layout.variants.3x2.clock: the key at row 1, column 1 is given to \
+             'again' already; a key shows one placement",
+            "home.yaml:34:11: screens.stories.layout.variants.3x2.fireman-sam: row 3 is outside the grid 3x2, \
+             which has 2 rows",
+            "home.yaml:35:11: screens.stories.layout.variants.3x2.nobody: the screen has no placement 'nobody'",
+            "home.yaml:36:16: screens.stories.layout.variants.5x3.clock: column 6 is outside the grid 5x3, which \
+             has 5 columns",
+            "home.yaml:37:9: screens.stories.layout.variants.8by4: a variant is named after its grid, as its \
+             columns and rows, such as '8x4' or '3x2'; found '8by4'",
+        ]
+    );
+}
+
+#[test]
+fn only_a_fixed_layout_has_variants_and_it_has_at_least_one() {
+    assert_eq!(
+        problems(&stories_laid_out(
+            "      variants: { 3x2: { clock: [1, 1] } }\n"
+        )),
+        [
+            "home.yaml:27:7: screens.stories.layout.variants: only a fixed layout (mode: fixed) has variants; \
+          this one is automatic"
+        ]
+    );
+    let none = "home.yaml:26:5: screens.stories.layout: a fixed layout has a variant for at least one grid, such \
+                as '8x4'";
+    assert_eq!(problems(&stories_laid_out("      mode: fixed\n")), [none]);
+    assert_eq!(
+        problems(&stories_laid_out("      mode: fixed\n      variants: {}\n")),
+        [none]
+    );
+
+    // What the schema draft says of layouts and is not built is refused, as is a position that is no pair.
+    for (layout, expected) in [
+        (
+            "      sort: alphabetical\n",
+            "screens.stories.layout.sort: unknown field `sort`",
+        ),
+        (
+            "      mode: grid\n",
+            "screens.stories.layout.mode: unknown variant `grid`",
+        ),
+        (
+            "      mode: fixed\n      variants: { 3x2: { clock: [1, 1, 1] } }\n",
+            "screens.stories.layout.variants.3x2.clock: invalid length 3",
+        ),
+    ] {
+        let found = problems(&stories_laid_out(layout));
+        assert!(
+            found.len() == 1 && found[0].contains(expected),
+            "{layout:?}: {found:?}"
+        );
+    }
+}

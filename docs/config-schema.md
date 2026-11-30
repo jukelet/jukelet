@@ -458,7 +458,7 @@ part, in `jukelet-core::config` (the model, its validation, and the merge of lay
 | `sources`, `outputs` | `plugin` and free-form `settings` per instance |
 | `stations` | Exactly one station, with `surfaces` (`plugin` and `settings` each; every device the plugin reports is used), `output` (`<output>/<device>`), `default-profile`, `brightness` (0 to 100 per cent) and `dim: { after-inactivity, to }` (a time as `90s`, `2m` or `1h`, and a brightness no higher than the station's). Without the last two a surface is left as bright as it is. The surface plugin `streamdeck` takes no settings and can be a surface once; `match:` of the draft is not built |
 | `profiles` | `name` and `home` |
-| `screens` | `name` and `placements` with `order`, `label`, `icon: { emoji: … }` and at most one of `item`, `screen` (the key of a screen a press opens) and `action` (`nav.back` or `nav.home`, without `with`) |
+| `screens` | `name`, `placements` with `order`, `label`, `icon: { emoji: … }` and at most one of `item`, `screen` (the key of a screen a press opens) and `action` (`nav.back` or `nav.home`, without `with`), and `layout` with `mode` (`automatic`, the default, or `fixed`) and the `variants` of a fixed layout; `sort`, `new-placement` and `template` are not read |
 
 Everything else in this document, and every unknown key, is refused with an error. A document never means less
 than it says: one that sets a limit must not load without the limit.
@@ -483,6 +483,25 @@ What the first meeting with a YAML reader (`serde-saphyr` 2.2.0, 2026-11-29) set
   a label is named after its item or the screen it opens; `nav.back` and `nav.home` show ↩ and 🏠 unless the
   placement gives an icon, and are dark where they lead nowhere. What a surface does with them is in
   `plan-0.1.md`, section 6.
+- A fixed layout (milestone 0.1, row B2) has a variant for at least one grid, and only a fixed layout has variants.
+  A variant is named after its grid as its columns and rows, `8x4` for a Stream Deck XL, `5x3` for a 15-key deck,
+  `3x2` for a Mini; quoting the name, as section 4 does, is allowed and not needed. A name is written only one way
+  (no leading zeros), so that a layout cannot have two variants for one grid. A variant gives placements of its
+  screen, by their keys, a key of the first page as `[row, column]`, both counted from 1 from the top left, as the
+  anchors of templates count rows (ADR 0011: `row 1, last`); the draft did not say where counting starts. A
+  surface uses the variant for exactly its grid and lays the screen out automatically otherwise.
+- The placements a variant does not position flow around the ones it does, in the screen's order, as the comment
+  in section 4 says, and on to further pages; nothing is dropped. The draft did not say how a fixed layout pages.
+  As built: when the placements do not fit on the first page, the paging keys take the last two keys the variant
+  leaves free and keep them on every page; later pages hold flowing placements on every other key, and the ones
+  the variant positions are on the first page only. A variant that would leave fewer than two keys free for paging
+  keys that its screen needs is refused, on grids of more than two keys. Keys that nothing fills are empty and
+  dark. `nav.back` and `nav.home` are placements like any other there. These choices wait for the owner's
+  confirmation (`plan-0.1.md`, section 1, D9).
+- Refused, each with the line of the variant or the position: a variant with a name that is not a grid, a
+  placement the screen does not have, a row or a column that is 0 or outside the grid, a key given to two
+  placements (shown at the one whose key sorts later, naming the other), and a position that is not a list of two
+  numbers.
 - The device in `<output>/<device>` is the identifier the output plugin reports, and it must have the form of a
   configuration key. The draft's `outputs.<key>.devices` with `match`, which gives a device a key of the
   household's choosing, and `match` on surfaces are not read yet.

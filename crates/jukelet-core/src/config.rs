@@ -7,8 +7,9 @@
 //!
 //! This is the walking skeleton's part of `docs/config-schema.md`: sources, outputs, one station, profiles
 //! with a home screen, and library screens with placements that play an item, open another screen or go back
-//! or home. What the schema describes and this model does not
-//! know yet is refused with an error instead of being ignored, so a document never means less than it says.
+//! or home, laid out automatically or with a fixed variant per grid. What the schema describes and this model
+//! does not know yet is refused with an error instead of being ignored, so a document never means less than it
+//! says.
 //!
 //! A configuration is written in several documents in layers; [`layers`] merges them into the one effective
 //! document that is read into this model. Change sets are milestone 0.1.
@@ -21,7 +22,8 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use jukelet_domain::id::{ConfigKey, ItemId, Slug};
-use jukelet_domain::screen::{Action, Placement, Screen, Target};
+use jukelet_domain::layout::{self, Grid, Position};
+use jukelet_domain::screen::{Action, Layout, Placement, Screen, Target, Variant};
 use jukelet_domain::tile::Icon;
 use serde::Deserialize;
 
@@ -97,6 +99,30 @@ pub struct ScreenDocument {
     pub name: String,
     #[serde(default)]
     pub placements: BTreeMap<Slug, PlacementDocument>,
+    /// Without it, the layout is automatic.
+    #[serde(default)]
+    pub layout: Option<LayoutDocument>,
+}
+
+/// A screen's layout, as written: `automatic`, or `fixed` with a variant per grid.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct LayoutDocument {
+    #[serde(default)]
+    pub mode: LayoutMode,
+    /// The variants of a fixed layout, by the grid each is for, written as its columns and rows (`8x4`). A
+    /// variant gives placements, by their keys, a key of the first page as `[row, column]`, both counted from 1
+    /// from the top left.
+    #[serde(default)]
+    pub variants: Option<BTreeMap<String, BTreeMap<Slug, [u8; 2]>>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LayoutMode {
+    #[default]
+    Automatic,
+    Fixed,
 }
 
 /// A placement stands for at most one thing: an `item`, a `screen` that a press opens, or a bare `action`.
@@ -209,6 +235,128 @@ fn seconds(written: &str) -> Option<u32> {
     number.checked_mul(factor)
 }
 
+/// Reads the layout of a screen, written at `at`, or says everything that is wrong with it.
+///
+/// A fixed layout has at least one variant, and only a fixed layout has variants. A variant is named after its
+/// grid (`8x4`, [`Grid`]'s form) and positions placements of its screen at keys of the grid, each key at most
+/// once. It must leave two keys free for paging when the placements it does not position do not fit on the
+/// first page, as [`layout::Pinned`] lays them out; otherwise it would not be used.
+fn layout(
+    at: &str,
+    screen: &ScreenDocument,
+    written: &LayoutDocument,
+) -> Result<Layout, Vec<Problem>> {
+    let mut problems = Vec::new();
+    let mut problem = |path: String, message: String| problems.push(Problem { path, message });
+    let variants = match (written.mode, &written.variants) {
+        (LayoutMode::Automatic, None) => return Ok(Layout::Automatic),
+        (LayoutMode::Automatic, Some(_)) => {
+            problem(
+                format!("{at}.variants"),
+                "only a fixed layout (mode: fixed) has variants; this one is automatic".into(),
+            );
+            return Err(problems);
+        }
+        (LayoutMode::Fixed, Some(variants)) if !variants.is_empty() => variants,
+        (LayoutMode::Fixed, _) => {
+            problem(
+                at.into(),
+                "a fixed layout has a variant for at least one grid, such as '8x4'".into(),
+            );
+            return Err(problems);
+        }
+    };
+
+    let mut resolved = Vec::new();
+    for (name, positions) in variants {
+        let at = format!("{at}.variants.{name}");
+        let Ok(grid) = name.parse::<Grid>() else {
+            problem(
+                at,
+                format!(
+                    "a variant is named after its grid, as its columns and rows, such as '8x4' or '3x2'; \
+                     found '{name}'"
+                ),
+            );
+            continue;
+        };
+        let mut taken: BTreeMap<Position, &Slug> = BTreeMap::new();
+        let mut placed = BTreeMap::new();
+        for (placement, &[row, column]) in positions {
+            let at = format!("{at}.{placement}");
+            if !screen.placements.contains_key(placement) {
+                problem(at, format!("the screen has no placement '{placement}'"));
+                continue;
+            }
+            let (rows, columns) = (grid.rows(), grid.columns());
+            let position = match (row, column) {
+                (0, _) | (_, 0) => {
+                    problem(
+                        at,
+                        format!(
+                            "a key is written as [row, column], both counted from 1; found [{row}, {column}]"
+                        ),
+                    );
+                    continue;
+                }
+                (row, _) if row > rows => {
+                    problem(
+                        at,
+                        format!("row {row} is outside the grid {grid}, which has {rows} rows"),
+                    );
+                    continue;
+                }
+                (_, column) if column > columns => {
+                    problem(
+                        at,
+                        format!(
+                            "column {column} is outside the grid {grid}, which has {columns} columns"
+                        ),
+                    );
+                    continue;
+                }
+                (row, column) => Position {
+                    row: row - 1,
+                    column: column - 1,
+                },
+            };
+            if let Some(other) = taken.insert(position, placement) {
+                problem(
+                    at,
+                    format!(
+                        "the key at row {row}, column {column} is given to '{other}' already; a key shows \
+                         one placement"
+                    ),
+                );
+                taken.insert(position, other);
+                continue;
+            }
+            placed.insert(placement.clone(), position);
+        }
+        let flowing = screen.placements.len() - placed.len();
+        let free = grid.keys() - placed.len();
+        if !layout::fits(grid.keys(), free, flowing) {
+            problem(
+                at,
+                format!(
+                    "the variant leaves {free} of its {keys} keys free, and the {flowing} placements it does not \
+                     position need more than that; it has to leave two keys free for turning the pages",
+                    keys = grid.keys()
+                ),
+            );
+        }
+        resolved.push(Variant {
+            grid,
+            positions: placed,
+        });
+    }
+    if problems.is_empty() {
+        Ok(Layout::Fixed(resolved))
+    } else {
+        Err(problems)
+    }
+}
+
 /// Something wrong with a document.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Problem {
@@ -304,9 +452,19 @@ pub fn validate(document: &Document) -> Result<Config, Vec<Problem>> {
                 target,
             });
         }
+        let layout = match &screen.layout {
+            Some(written) => self::layout(&format!("screens.{key}.layout"), screen, written)
+                .unwrap_or_else(|found| {
+                    for Problem { path, message } in found {
+                        problem(path, message);
+                    }
+                    Layout::Automatic
+                }),
+            None => Layout::Automatic,
+        };
         // Keys of a map are distinct, so a screen cannot have two placements with one key.
         if let Ok(resolved) = Screen::new(key.clone(), screen.name.clone(), placements) {
-            screens.insert(key.clone(), resolved);
+            screens.insert(key.clone(), resolved.with_layout(layout));
         }
     }
 
