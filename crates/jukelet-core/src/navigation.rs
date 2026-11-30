@@ -66,17 +66,30 @@ impl Trail {
     /// Takes the screens that are no longer there out of the history. If the screen shown is gone, the surface
     /// goes to the newest screen of the history that is left, as a press on "back" would, or else home. Says
     /// whether the screen shown changed.
+    ///
+    /// A screen that was between two visits of another leaves them side by side; they become one, the newer, so
+    /// that "back" never leads to the screen it starts from. The same holds for the newest visit and the screen
+    /// shown.
     fn settle(&mut self, screens: &BTreeMap<ConfigKey, Screen>, home: &ConfigKey) -> bool {
         self.history
             .retain(|visit| screens.contains_key(&visit.screen));
-        if screens.contains_key(&self.at.screen) {
-            return false;
-        }
-        self.at = self.history.pop().unwrap_or(Visit {
-            screen: home.clone(),
-            page: 0,
+        self.history.dedup_by(|newer, older| {
+            let same = newer.screen == older.screen;
+            if same {
+                older.page = newer.page;
+            }
+            same
         });
-        true
+        let moved = !screens.contains_key(&self.at.screen);
+        if moved {
+            self.at = self.history.pop().unwrap_or(Visit {
+                screen: home.clone(),
+                page: 0,
+            });
+        } else if self.history.last().map(|visit| &visit.screen) == Some(&self.at.screen) {
+            self.history.pop();
+        }
+        moved
     }
 }
 

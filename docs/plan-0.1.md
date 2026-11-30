@@ -378,6 +378,10 @@ documentation of `Input`, `Event` and `navigation` says the same as this section
   surface plugin instance that a change replaces detaches and attaches its devices again, and they keep their
   place by name. Tested in `crates/jukelet-core/tests/screens.rs` and, through the node and the renderer, in
   `crates/jukelet-host/tests/screens.rs`.
+- Visits of one screen that a removed screen separated become one, the newer with its page, and a newest visit of
+  the screen that is shown is dropped, so that "back" never leads to the screen it starts from (found by the review
+  of B1). This happens only when the configuration changes: a placement that opens the screen it is on still adds
+  a visit of that screen, and "back" then returns to the page it left.
 - The core does not refuse a setup in which a placement opens a screen that is not there or the home screen is
   missing, which validation keeps from a node: such a placement leads nowhere and such a screen is shown as empty
   keys.

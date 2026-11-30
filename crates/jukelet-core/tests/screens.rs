@@ -545,3 +545,56 @@ fn the_same_inputs_give_the_same_outputs() {
     };
     assert_eq!(run(), run());
 }
+
+#[test]
+fn a_pruned_history_leads_back_to_each_screen_once() {
+    // Three screens that each open the others; key 0 is "back", keys 1 and 2 open the other two.
+    let all = || -> BTreeMap<ConfigKey, Screen> {
+        [("a", ["b", "c"]), ("b", ["a", "c"]), ("c", ["a", "b"])]
+            .into_iter()
+            .map(|(this, others)| {
+                let placements = [
+                    placement("back", 0, "Back", back()),
+                    placement("first", 1, others[0], opens(others[0])),
+                    placement("second", 2, others[1], opens(others[1])),
+                ];
+                (key(this), Screen::new(key(this), this, placements).unwrap())
+            })
+            .collect()
+    };
+    let without_b = || {
+        let mut screens = all();
+        screens.remove(&key("b"));
+        screens
+    };
+
+    // a, b, a and then c: without b, the history is a, a, which is one way back to a, not two.
+    let mut core = Core::new(setup(all(), "a"));
+    core.step(attach(DECK, "deck"));
+    core.step(press(DECK, 1));
+    core.step(press(DECK, 1));
+    core.step(press(DECK, 2));
+    core.step(changed(without_b(), "a"));
+    assert_eq!(
+        events(&core.step(press(DECK, 0))),
+        shown_event(DECK, "a", 0)
+    );
+    assert_eq!(
+        core.step(press(DECK, 0)),
+        [],
+        "a is shown and nothing is before it"
+    );
+
+    // a, b and then a: without b, "back" would lead to the screen that is shown.
+    let mut core = Core::new(setup(all(), "a"));
+    core.step(attach(DECK, "deck"));
+    core.step(press(DECK, 1));
+    core.step(press(DECK, 1));
+    let changed_ = core.step(changed(without_b(), "a"));
+    assert_eq!(
+        shown(&changed_, DECK).2[0],
+        "",
+        "back leads nowhere and is dark"
+    );
+    assert_eq!(core.step(press(DECK, 0)), []);
+}
