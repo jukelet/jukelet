@@ -341,7 +341,8 @@ fn a_start_that_stops_before_it_is_audible_failed() {
 
 /// After the core gave a start up, or ended it on a stop asked for, it keeps the request until the output reports
 /// that it stopped: a late start is told to stop again, a few times at most and not in a loop, and a stop asked for
-/// always reaches the output (found by the review of B5, where a late start could neither be seen nor stopped).
+/// reaches the output while it stays attached (found by the review of B5, where a late start could neither be seen
+/// nor stopped).
 #[test]
 fn a_late_start_of_an_ended_request_is_stopped_again_a_few_times() {
     use jukelet_core::STOPS_AFTER_END;
@@ -372,7 +373,7 @@ fn a_late_start_of_an_ended_request_is_stopped_again_a_few_times() {
     let outputs = core.step(report(1, Transport::Playing));
     assert_eq!(events(&outputs), [late(false)]);
     assert_eq!(stops(&outputs), 0, "not a loop");
-    // A person's stop always reaches it, however often it was told.
+    // A person's stop reaches it, however often it was told.
     let outputs = core.step(Input::StopRequested { output: speaker() });
     assert_eq!(stops(&outputs), 1);
     // Once it reports that it stopped, the request is forgotten, and nothing is left to stop.
@@ -390,4 +391,29 @@ fn a_late_start_of_an_ended_request_is_stopped_again_a_few_times() {
     assert_eq!(stops(&outputs), 1);
     core.step(press(0));
     assert_eq!(core.step(report(2, Transport::Playing)), Vec::new());
+}
+
+/// An output that leaves takes the request the core ended with it: when it comes back it starts with nothing of
+/// Jukelet's, and a stop asked for then sends nothing, because what it plays may not be Jukelet's.
+#[test]
+fn an_ended_request_is_forgotten_when_its_output_leaves() {
+    let mut core = node();
+    core.step(press(0));
+    core.step(pass(TIMEOUT));
+    core.step(Input::OutputDetached { output: speaker() });
+    core.step(Input::OutputAttached {
+        output: speaker(),
+        accepts: Accepts {
+            schemes: vec![Scheme::Http],
+            ..Accepts::default()
+        },
+    });
+    assert_eq!(core.step(report(1, Transport::Playing)), Vec::new());
+    let outputs = core.step(Input::StopRequested { output: speaker() });
+    assert!(
+        !outputs
+            .iter()
+            .any(|output| matches!(output, Output::Effect(Effect::Stop { .. }))),
+        "{outputs:?}"
+    );
 }

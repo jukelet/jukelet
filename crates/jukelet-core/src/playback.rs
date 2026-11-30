@@ -259,7 +259,9 @@ impl Playback {
                 attached.playing = Some(current);
                 vec![Output::Effect(Effect::Stop { output })]
             }
-            // A request the core ended may have started late: a stop a person asks for always reaches the output.
+            // A request the core ended may have started late: a stop a person asks for reaches the output while it stays
+            // attached. One that leaves and comes back starts with nothing of Jukelet's, and is not stopped: what it
+            // plays then may not be Jukelet's (ADR 0014's foreign sessions are not built).
             None if attached.ended.is_some() => vec![Output::Effect(Effect::Stop { output })],
             None => Vec::new(),
         }
