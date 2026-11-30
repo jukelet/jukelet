@@ -470,8 +470,10 @@ What the first meeting with a YAML reader (`serde-saphyr` 2.2.0, 2026-11-29) set
 - A placement's `order` defaults to 0; placements with the same order are sorted by key.
 - A mistake in writing (syntax, a wrong type, an unknown key, an invalid configuration key) is reported with
   file, line and column, one at a time. A contradiction in what the document says (a missing screen, source,
-  output or profile) is reported with the keys that lead to the value, all at once, but **without a line**: the
-  model is validated after reading, and it does not carry positions yet. S-25 asks for the line in both cases.
+  output or profile) is reported with the keys that lead to the value, all at once, and since milestone 0.1 with
+  the line and column too, as S-25 asks. The model is validated after reading and carries no positions, so the
+  host goes through the text a second time to find where the value at those keys is written. A map or a list is
+  shown at its key; a value under an alias, or under a key that is not plain text, at what is around it.
 - Anchors and aliases are accepted by the reader, although ADR 0005 restricts documents to the JSON data model.
 - The device in `<output>/<device>` is the identifier the output plugin reports, and it must have the form of a
   configuration key. The draft's `outputs.<key>.devices` with `match`, which gives a device a key of the
