@@ -415,6 +415,9 @@ impl Override {
 /// document's keys: where maps merge, each value inside them is its own override. The document's `schema` is
 /// not one. A map with a removal marker is the removal of what is below and, if it has other keys, what it
 /// then adds.
+///
+/// A path is the keys joined with dots, as everywhere in the configuration. Keys of entities have no dots;
+/// keys inside the free-form settings of a plugin may, and two such values can then share a path.
 #[must_use]
 pub fn overrides(below: &Map<String, Value>, document: &Map<String, Value>) -> Vec<Override> {
     let mut found = Vec::new();
@@ -456,17 +459,28 @@ fn compare(below: Option<&Value>, value: &Value, path: String, found: &mut Vec<O
                 )),
             });
         }
-        None if inside().next().is_none() => {
-            return found.push(Override {
-                path,
-                before: None,
-                after: Some(Value::Object(Map::new())),
-            });
-        }
         below => below,
     };
+    if removes && inside().next().is_none() {
+        // The marker alone: the merge puts nothing in the place of what it removes.
+        return;
+    }
+    let first = found.len();
     for (key, value) in inside() {
         let under = below.and_then(|below| below.get(key));
         compare(under, value, format!("{path}.{key}"), found);
+    }
+    // Where nothing is below, the merge makes a map for what the document says inside it. If nothing inside
+    // puts a value there, because the map is empty or only removes what is not there, the map is what the
+    // document adds: an entity with nothing in it, which a node may refuse.
+    if below.is_none() && found[first..].iter().all(|inner| inner.after.is_none()) {
+        found.insert(
+            first,
+            Override {
+                path,
+                before: None,
+                after: Some(Value::Object(Map::new())),
+            },
+        );
     }
 }

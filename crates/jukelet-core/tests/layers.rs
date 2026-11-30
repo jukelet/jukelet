@@ -465,3 +465,59 @@ fn the_overrides_of_a_document_are_listed_value_by_value() {
         []
     );
 }
+
+/// The listing says what the merge does: every value the merge takes from the document is listed, also a map
+/// that the document only brings into being.
+#[test]
+fn the_overrides_account_for_everything_the_merge_changes() {
+    use jukelet_core::config::layers::{Effect, overrides};
+
+    let below = json!({ "schema": 1, "stations": { "demo": { "output": "a/b" } } });
+    // The station was renamed in the files after this override was written.
+    let managed = json!({
+        "schema": 1,
+        "stations": { "kitchen": { "brightness": { "$remove": true }, "dim": { "to": { "$remove": true } } } },
+        "screens": { "new": { "$remove": true, "placements": {} } },
+    });
+    let found = overrides(below.as_object().unwrap(), managed.as_object().unwrap());
+    let listed: Vec<(&str, Effect)> = found
+        .iter()
+        .map(|found| (found.path.as_str(), found.effect()))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("screens.new", Effect::RemovesNothing),
+            ("screens.new.placements", Effect::Adds),
+            ("stations.kitchen.brightness", Effect::RemovesNothing),
+            // The merge makes an empty map of this, and with it the station, which a node then refuses.
+            ("stations.kitchen.dim", Effect::Adds),
+            ("stations.kitchen.dim.to", Effect::RemovesNothing),
+        ]
+    );
+    let result = merged(&[(Layer::Files, "f", below), (Layer::Managed, "m", managed)]);
+    assert_eq!(result.document["stations"]["kitchen"], json!({ "dim": {} }));
+    assert_eq!(
+        result.document["screens"]["new"],
+        json!({ "placements": {} })
+    );
+
+    // A map that only removes what is not there is listed itself: the merge makes an empty station of it.
+    let managed =
+        json!({ "schema": 1, "stations": { "kitchen": { "brightness": { "$remove": true } } } });
+    let below = json!({ "schema": 1, "stations": { "demo": { "output": "a/b" } } });
+    let found = overrides(below.as_object().unwrap(), managed.as_object().unwrap());
+    let listed: Vec<(&str, Effect)> = found
+        .iter()
+        .map(|found| (found.path.as_str(), found.effect()))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("stations.kitchen", Effect::Adds),
+            ("stations.kitchen.brightness", Effect::RemovesNothing)
+        ]
+    );
+    let result = merged(&[(Layer::Files, "f", below), (Layer::Managed, "m", managed)]);
+    assert_eq!(result.document["stations"]["kitchen"], json!({}));
+}
