@@ -11,6 +11,11 @@
 //! The pressed key is the last one of a full screen, the worst place: the node still sends a whole page when
 //! one tile changes, in key order.
 //!
+//! It also measures **configuration apply** for one placement: from the node being handed a configuration in
+//! which the last placement of the screen has another label to the screen's tiles being handed to the surface
+//! driver, which is all of [`Node::apply`]. Reading and validating the documents is not in it. Warm is a label
+//! the node has drawn before, cold one it has not.
+//!
 //! The run fails if the 95th percentile of a metric exceeds its budget for the Full variant. The budgets are
 //! for a Raspberry Pi 4, and this runs wherever it is started, so on a build machine the check only catches a
 //! regression of one or two orders of magnitude; the table is the result worth reading.
@@ -37,6 +42,7 @@ use std::time::{Duration, Instant};
 /// Budgets of the Full variant, 95th percentile.
 const PRESS_FEEDBACK: Duration = Duration::from_millis(100);
 const COMMAND_ACCEPT: Duration = Duration::from_millis(50);
+const CONFIGURATION_APPLY: Duration = Duration::from_millis(500);
 
 const WARM_SAMPLES: usize = 400;
 const COLD_SAMPLES: usize = 40;
@@ -184,8 +190,9 @@ impl Plugins for Bench {
     }
 }
 
-/// A household whose one screen fills the grid: a placement with an icon and a label on every key.
-fn household(keys: usize) -> String {
+/// A household whose one screen fills the grid: a placement with an icon on every key, named after its item.
+/// With a `label`, the last placement is called that instead.
+fn household(keys: usize, label: Option<&str>) -> String {
     let mut document = String::from(
         "schema: 1
 sources: { library: { plugin: simulated-source } }
@@ -203,9 +210,13 @@ screens:
 ",
     );
     for index in 0..keys {
+        let label = match label {
+            Some(label) if index + 1 == keys => format!(", label: \"{label}\""),
+            _ => String::new(),
+        };
         let _ = writeln!(
             document,
-            "      story-{index}: {{ order: {index}, item: {{ source: library, path: track-{index} }}, icon: {{ emoji: \"📖\" }} }}"
+            "      story-{index}: {{ order: {index}, item: {{ source: library, path: track-{index} }}, icon: {{ emoji: \"📖\" }}{label} }}"
         );
     }
     document
@@ -214,6 +225,8 @@ screens:
 /// A started node on a grid, with the hands the benchmark needs.
 struct Running {
     node: Node,
+    plugins: Bench,
+    keys: usize,
     clock: Rc<Clock>,
     surface: Rc<RefCell<VirtualSurface>>,
     output: Rc<RefCell<SimulatedOutput>>,
@@ -222,7 +235,7 @@ struct Running {
 fn start(grid: (u8, u8, u16)) -> Running {
     let keys = usize::from(grid.0) * usize::from(grid.1);
     let config =
-        parse(&household(keys), "the benchmark's household").expect("the household is valid");
+        parse(&household(keys, None), "the benchmark's household").expect("the household is valid");
     let plugins = Bench {
         keys,
         grid,
@@ -248,7 +261,9 @@ fn start(grid: (u8, u8, u16)) -> Running {
         .expect("the output was created");
     Running {
         node,
-        clock: plugins.clock,
+        clock: plugins.clock.clone(),
+        plugins,
+        keys,
         surface,
         output,
     }
@@ -279,6 +294,26 @@ impl Running {
         (feedback - pressed, accepted - pressed)
     }
 
+    /// Applies the household with its last placement called `label`, and returns how long the node took from
+    /// being handed the configuration to having handed the screen to the surface.
+    fn rename(&mut self, label: &str) -> Duration {
+        let config = parse(
+            &household(self.keys, Some(label)),
+            "the benchmark's household",
+        )
+        .expect("the household is valid");
+        let sent = self.surface.borrow().received("deck");
+        let handed = Instant::now();
+        let applied = self.node.apply(&config, &self.plugins);
+        let took = handed.elapsed();
+        assert_eq!(applied, Ok(true), "the change is applied");
+        assert!(
+            self.surface.borrow().received("deck") > sent,
+            "the screen was handed to the surface"
+        );
+        took
+    }
+
     /// Lets the simulated output start what it was asked for; not part of what is measured.
     fn settle(&mut self) {
         while self.output.borrow_mut().tick() {
@@ -307,7 +342,21 @@ fn milliseconds(duration: Duration) -> String {
 
 fn main() -> ExitCode {
     let mut samples = Vec::new();
+    let mut applies = Vec::new();
     for grid in GRIDS {
+        // Configuration apply. Warm: two labels in turn, both drawn before. Cold: a label never drawn.
+        let mut running = start(grid);
+        running.rename("One name");
+        running.rename("Another name");
+        let warm = (0..WARM_SAMPLES / 2)
+            .map(|index| running.rename(["One name", "Another name"][index % 2]))
+            .collect::<Vec<_>>();
+        let cold = (0..COLD_SAMPLES)
+            .map(|index| running.rename(&format!("Name {index}")))
+            .collect::<Vec<_>>();
+        applies.push((grid, "warm", warm));
+        applies.push((grid, "cold", cold));
+
         let last = (grid.0 - 1, grid.1 - 1);
 
         // Warm: the same two keys in turn, so every tile state has been drawn before.
@@ -376,10 +425,32 @@ fn main() -> ExitCode {
             milliseconds(accept_95),
         );
     }
+    println!("\n### Configuration apply (one placement)\n");
     println!(
-        "\nBudgets of the Full variant on a Raspberry Pi 4, 95th percentile: press feedback {} ms, command accept {} ms.",
+        "A configuration with one changed label, from the node being handed it to the screen being handed to \
+         the surface; times in milliseconds.\n"
+    );
+    println!("| Keys | Tile | Cache | Samples | Apply p50 | Apply p95 | Apply max |");
+    println!("|---|---|---|---|---|---|---|");
+    for (grid, cache, times) in &mut applies {
+        let (rows, columns, size) = *grid;
+        let apply_95 = percentile(times, 95);
+        within &= apply_95 <= CONFIGURATION_APPLY;
+        println!(
+            "| {} | {size} px | {cache} | {} | {} | {} | {} |",
+            u32::from(rows) * u32::from(columns),
+            times.len(),
+            milliseconds(percentile(times, 50)),
+            milliseconds(apply_95),
+            milliseconds(*times.last().expect("there are samples")),
+        );
+    }
+    println!(
+        "\nBudgets of the Full variant on a Raspberry Pi 4, 95th percentile: press feedback {} ms, command accept \
+         {} ms, configuration apply {} ms.",
         PRESS_FEEDBACK.as_millis(),
-        COMMAND_ACCEPT.as_millis()
+        COMMAND_ACCEPT.as_millis(),
+        CONFIGURATION_APPLY.as_millis()
     );
     if within {
         println!("Every 95th percentile above is within them on this machine.");
