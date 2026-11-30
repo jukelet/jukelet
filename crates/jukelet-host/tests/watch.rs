@@ -45,6 +45,15 @@ fn watched(name: &str) -> (PathBuf, Watcher) {
     (folder, watcher)
 }
 
+/// Saves a file as an editor that is careful does: whole, under another name, and then in its place. A plain
+/// write empties the file first, and a watcher that looks every few milliseconds could read it empty twice.
+fn save(path: impl AsRef<Path>, text: impl AsRef<[u8]>) -> std::io::Result<()> {
+    let path = path.as_ref();
+    let beside = path.with_extension("saving");
+    std::fs::write(&beside, text)?;
+    std::fs::rename(beside, path)
+}
+
 /// The next outcome, waited for as long as a slow machine may need.
 fn next(watcher: &Watcher) -> Outcome {
     let until = Instant::now() + Duration::from_secs(10);
@@ -75,7 +84,7 @@ fn a_changed_file_is_handed_on_once() {
     let (folder, watcher) = watched("changed");
     nothing(&watcher);
 
-    std::fs::write(
+    save(
         folder.join("home.yaml"),
         HOUSEHOLD.replace("label: Sam", "label: Fireman Sam"),
     )
@@ -84,7 +93,7 @@ fn a_changed_file_is_handed_on_once() {
     nothing(&watcher);
 
     // A file that is written again with what it says already is no change.
-    std::fs::write(
+    save(
         folder.join("home.yaml"),
         HOUSEHOLD.replace("label: Sam", "label: Fireman Sam"),
     )
@@ -96,7 +105,7 @@ fn a_changed_file_is_handed_on_once() {
 #[test]
 fn a_broken_file_is_reported_and_the_fixed_one_is_handed_on() {
     let (folder, watcher) = watched("broken");
-    std::fs::write(
+    save(
         folder.join("home.yaml"),
         HOUSEHOLD.replace("home: stories", "home: lullabies"),
     )
@@ -114,7 +123,7 @@ fn a_broken_file_is_reported_and_the_fixed_one_is_handed_on() {
     // It is said once, not at every look.
     nothing(&watcher);
 
-    std::fs::write(
+    save(
         folder.join("home.yaml"),
         HOUSEHOLD.replace("label: Sam", "label: Fixed"),
     )
@@ -122,7 +131,7 @@ fn a_broken_file_is_reported_and_the_fixed_one_is_handed_on() {
     assert_eq!(label(&next(&watcher)), "Fixed");
 
     // Going back to what ran at the start is a change like any other.
-    std::fs::write(folder.join("home.yaml"), HOUSEHOLD).unwrap();
+    save(folder.join("home.yaml"), HOUSEHOLD).unwrap();
     assert_eq!(label(&next(&watcher)), "Sam");
 }
 
@@ -131,7 +140,7 @@ fn files_that_come_and_go_and_the_managed_file_are_seen() {
     let (folder, watcher) = watched("files");
     // A new document in a folder below.
     std::fs::create_dir(folder.join("screens")).unwrap();
-    std::fs::write(
+    save(
         folder.join("screens/music.yaml"),
         "schema: 1\nscreens:\n  music: { name: Music }\n",
     )
@@ -140,7 +149,7 @@ fn files_that_come_and_go_and_the_managed_file_are_seen() {
     assert!(outcome.unwrap().screens.contains_key(&key("music")));
 
     // The managed file appears.
-    std::fs::write(
+    save(
         folder.join(".state/managed.yaml"),
         "schema: 1\nscreens:\n  stories:\n    placements:\n      sam: { label: Managed }\n",
     )
@@ -153,8 +162,8 @@ fn files_that_come_and_go_and_the_managed_file_are_seen() {
     assert!(!outcome.unwrap().screens.contains_key(&key("music")));
 
     // What is not a document changes nothing.
-    std::fs::write(folder.join("notes.txt"), "remember the milk").unwrap();
-    std::fs::write(folder.join(".state/other.yaml"), "not: [yaml").unwrap();
+    save(folder.join("notes.txt"), "remember the milk").unwrap();
+    save(folder.join(".state/other.yaml"), "not: [yaml").unwrap();
     nothing(&watcher);
 
     // The last document goes: that is reported, and the node would keep what it runs.

@@ -151,69 +151,75 @@ impl Layers {
     ///
     /// Nothing is checked here beyond that the files can be read; [`Layers::config`] does the rest.
     pub fn read(files: &Path, managed: Option<&Path>) -> Result<Self, Vec<Diagnostic>> {
-        let unreadable = |layer, path: &Path, what: &str, error: std::io::Error| Diagnostic {
-            layer: Some(layer),
-            file: Some(path.display().to_string()),
-            position: None,
-            path: None,
-            message: format!("the {what} cannot be read: {error}"),
-        };
-        let mut layers = Layers::new();
-        let mut problems = Vec::new();
+        Self::load(&Self::find(files, managed)?, managed)
+    }
 
+    /// Finds the documents of the layer `files`: the file itself, or the documents in and below a folder, in
+    /// an order that is the same from run to run. This is the part of [`Layers::read`] that walks folders; a
+    /// watcher does it less often than it reads the documents it knows.
+    pub fn find(files: &Path, managed: Option<&Path>) -> Result<Vec<PathBuf>, Vec<Diagnostic>> {
+        let problem = |layer, path: &Path, message: String| {
+            vec![Diagnostic {
+                layer: Some(layer),
+                file: Some(path.display().to_string()),
+                position: None,
+                path: None,
+                message,
+            }]
+        };
         let mut paths = Vec::new();
         if files.is_dir() {
-            match documents_below(files, &mut paths) {
-                // File names carry no meaning; the order only keeps diagnostics the same from run to run.
-                Ok(()) => paths.sort(),
-                Err((path, error)) => {
-                    problems.push(unreadable(Layer::Files, &path, "folder", error));
-                }
-            }
-            if paths.is_empty() && problems.is_empty() {
-                problems.push(Diagnostic {
-                    layer: Some(Layer::Files),
-                    file: Some(files.display().to_string()),
-                    position: None,
-                    path: None,
-                    message: "the folder has no configuration document (*.yaml, *.yml)".into(),
-                });
+            documents_below(files, &mut paths).map_err(|(path, error)| {
+                let message = format!("the folder cannot be read: {error}");
+                problem(Layer::Files, &path, message)
+            })?;
+            // File names carry no meaning; the order only keeps diagnostics the same from run to run.
+            paths.sort();
+            if paths.is_empty() {
+                let message = "the folder has no configuration document (*.yaml, *.yml)";
+                return Err(problem(Layer::Files, files, message.into()));
             }
         } else {
             paths.push(files.to_path_buf());
         }
-        let layers_paths = paths.clone();
-        for path in paths {
-            match std::fs::read_to_string(&path) {
+        // A managed file that the walk found would be a document of both layers, and the clash between its
+        // two readings would be reported as if the person had written an entity twice.
+        if let Some(managed) = managed
+            && let Ok(managed_at) = managed.canonicalize()
+            && (paths.iter()).any(|path| path.canonicalize().is_ok_and(|path| path == managed_at))
+        {
+            let message = format!(
+                "the managed file is among the documents of {}; keep it outside, or below a folder whose \
+                 name starts with a dot",
+                files.display()
+            );
+            return Err(problem(Layer::Managed, managed, message));
+        }
+        Ok(paths)
+    }
+
+    /// Reads the documents at these paths as the layer `files`, and the managed file if it is there.
+    pub fn load(files: &[PathBuf], managed: Option<&Path>) -> Result<Self, Vec<Diagnostic>> {
+        let unreadable = |layer, path: &Path, error: std::io::Error| Diagnostic {
+            layer: Some(layer),
+            file: Some(path.display().to_string()),
+            position: None,
+            path: None,
+            message: format!("the file cannot be read: {error}"),
+        };
+        let mut layers = Layers::new();
+        let mut problems = Vec::new();
+        for path in files {
+            match std::fs::read_to_string(path) {
                 Ok(text) => layers = layers.with(Layer::Files, path.display().to_string(), text),
-                Err(error) => problems.push(unreadable(Layer::Files, &path, "file", error)),
+                Err(error) => problems.push(unreadable(Layer::Files, path, error)),
             }
         }
-
         if let Some(path) = managed {
-            // A managed file that the walk above found would be a document of both layers, and the clash
-            // between its two readings would be reported as if the person had written an entity twice.
-            let same = |other: &PathBuf| match (path.canonicalize(), other.canonicalize()) {
-                (Ok(one), Ok(other)) => one == other,
-                _ => false,
-            };
-            if layers_paths.iter().any(same) {
-                problems.push(Diagnostic {
-                    layer: Some(Layer::Managed),
-                    file: Some(path.display().to_string()),
-                    position: None,
-                    path: None,
-                    message: format!(
-                        "the managed file is among the documents of {}; keep it outside, or below a folder \
-                         whose name starts with a dot",
-                        files.display()
-                    ),
-                });
-            }
             match std::fs::read_to_string(path) {
                 Ok(text) => layers = layers.with(Layer::Managed, path.display().to_string(), text),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => problems.push(unreadable(Layer::Managed, path, "file", error)),
+                Err(error) => problems.push(unreadable(Layer::Managed, path, error)),
             }
         }
         if problems.is_empty() {
@@ -300,13 +306,13 @@ fn documents_below(
         if entry.file_name().to_string_lossy().starts_with('.') {
             continue;
         }
+        // The name is looked at before the file is: a folder of a household's music beside its documents is
+        // listed, and nothing in it is opened or asked about.
+        let document =
+            (path.extension()).is_some_and(|extension| extension == "yaml" || extension == "yml");
         if entry.file_type().map_err(failed)?.is_dir() {
             documents_below(&path, found)?;
-        } else if path.is_file()
-            && path
-                .extension()
-                .is_some_and(|extension| extension == "yaml" || extension == "yml")
-        {
+        } else if document && path.is_file() {
             found.push(path);
         }
     }
