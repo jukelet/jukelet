@@ -157,6 +157,31 @@ fn a_problem_names_the_document_and_the_line_it_is_written_in() {
         ["managed.yaml:3:3: screens.lullabies: missing field `name`"]
     );
 
+    // A contradiction that an override makes of two values is shown at the override, not at the value below
+    // it, which was right before.
+    let layers = household(
+        "schema: 1\nscreens:\n  stories:\n    placements:\n      bookworm:\n        item: { uri: \"x:y\" }\n",
+    );
+    assert_eq!(
+        problems(&layers),
+        [
+            "managed.yaml:6:9: screens.stories.placements.bookworm.item: an item at a source has either a path or \
+             a uri"
+        ]
+    );
+    // A marker inside a list is refused once, and does not hide what else is wrong.
+    let layers = household(
+        "schema: 1\nstations:\n  demo:\n    surfaces: [{ plugin: a, $remove: true }]\nprofiles:\n  family: { home: gone }\n",
+    );
+    assert_eq!(
+        problems(&layers),
+        [
+            "managed.yaml:4:16: stations.demo.surfaces.0: a list is replaced as a whole; '$remove' cannot remove \
+             anything inside one",
+            "managed.yaml:6:19: profiles.family.home: there is no screen 'gone'",
+        ]
+    );
+
     // What is wrong with single documents and what is wrong with the whole are reported together.
     let layers = Layers::new()
         .with(
@@ -183,8 +208,8 @@ fn a_problem_names_the_document_and_the_line_it_is_written_in() {
         problems(&layers),
         [
             "library.yaml:1:9: schema: this program reads schema 1, the document says 7",
-            "more.yaml:3:3: screens.music: this is also in library.yaml; in the layer 'files' an entity is in \
-             one document",
+            "more.yaml:3:3: screens.music: this is also in library.yaml; in the layer 'files' it is in one \
+             document",
             "managed.yaml:2:32: screens.stories.$remove: '$remove' is written with 'true' and nothing else; \
              found \"yes\"",
             "devices.yaml:8:13: stations.demo.output: there is no output 'kitchen'",

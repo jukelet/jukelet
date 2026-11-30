@@ -77,18 +77,21 @@ fn maps_merge_by_key_and_everything_else_is_replaced() {
         })
     );
 
-    // Where each value comes from: the document that says it, and for a map the one that defines it.
+    // Where each value comes from: the document that says it, and for a map the highest that adds to it.
     assert_eq!(result.origin("screens.stories.name"), Some(0));
     assert_eq!(
         result.origin("screens.stories.placements.sam.label"),
         Some(1)
     );
-    assert_eq!(result.origin("screens.stories.placements.sam"), Some(0));
+    assert_eq!(result.origin("screens.stories.placements.sam"), Some(1));
+    assert_eq!(result.origin("sources.files.plugin"), Some(0));
+    assert_eq!(result.origin("sources.files"), Some(1));
     assert_eq!(result.origin("screens.stories.placements.new"), Some(1));
     assert_eq!(result.origin("screens.music"), Some(1));
     assert_eq!(result.origin("sources.files.settings.roots.0"), Some(1));
     // What nothing says is looked for around it.
-    assert_eq!(result.origin("screens.stories.icon"), Some(0));
+    assert_eq!(result.origin("screens.stories.icon"), Some(1));
+    assert_eq!(result.origin("sources.files.plugin.nothing"), Some(0));
     assert_eq!(result.origin("rules.bedtime"), None);
 }
 
@@ -164,8 +167,8 @@ fn a_marker_removes_what_lower_layers_say() {
     );
     assert_eq!(
         result.origin("stations.demo.brightness"),
-        Some(0),
-        "gone; shown at the station"
+        Some(1),
+        "gone; shown at the station, which the higher document changed"
     );
 
     // A higher layer can bring back what a lower one removed, and a marker in the lowest removes nothing.
@@ -215,7 +218,12 @@ fn a_marker_that_would_mean_nothing_is_refused() {
              anything inside one",
         ]
     );
-    // A refused marker is never left in the effective document as if it were a value of a map that merges.
+    // A refused marker is never left in the effective document, where the model would trip over it as a key
+    // it does not know and say nothing of what else is wrong.
+    assert_eq!(
+        result.document["stations"]["demo"]["surfaces"],
+        json!([{ "plugin": "a" }, { "plugin": "b", "settings": {} }])
+    );
     assert_eq!(
         result.document["screens"]["stories"],
         json!({ "name": "S" })
@@ -261,9 +269,7 @@ fn the_documents_of_a_layer_add_up_and_share_no_entity() {
     ]);
     assert_eq!(
         problems(&result),
-        [
-            "2: screens.stories: this is also in a.yaml; in the layer 'files' an entity is in one document"
-        ],
+        ["2: screens.stories: this is also in a.yaml; in the layer 'files' it is in one document"],
         "the same entity in another layer is an override, not a clash"
     );
 }
@@ -288,5 +294,113 @@ fn every_document_says_the_schema_the_program_reads() {
     assert_eq!(
         merged(&[]).document,
         *json!({ "schema": 1 }).as_object().unwrap()
+    );
+}
+
+/// File names carry no meaning: the documents of a layer are one layer in whatever order they are read.
+#[test]
+fn a_marker_removes_nothing_of_its_own_layer() {
+    let lower = (
+        Layer::Defaults,
+        "d",
+        json!({ "schema": 1, "screens": { "old": { "name": "Old" } } }),
+    );
+    let stories = (
+        Layer::Files,
+        "a.yaml",
+        json!({ "schema": 1, "screens": { "stories": { "name": "Stories" } } }),
+    );
+    let music = (
+        Layer::Files,
+        "z.yaml",
+        json!({ "schema": 1, "screens": { "$remove": true, "music": { "name": "Music" } } }),
+    );
+    let expected = json!({ "stories": { "name": "Stories" }, "music": { "name": "Music" } });
+    for documents in [
+        [lower.clone(), stories.clone(), music.clone()],
+        [music, lower, stories],
+    ] {
+        let result = merged(&documents);
+        assert_eq!(problems(&result), [] as [&str; 0]);
+        assert_eq!(result.document["screens"], expected);
+    }
+
+    // A section that only removes leaves no section behind, and one that is written empty is there.
+    let result = merged(&[
+        (
+            Layer::Files,
+            "f",
+            json!({ "schema": 1, "rules": { "bedtime": {} }, "screens": { "a": {} } }),
+        ),
+        (
+            Layer::Managed,
+            "m",
+            json!({ "schema": 1, "rules": { "$remove": true }, "screens": {}, "profiles": {} }),
+        ),
+    ]);
+    assert_eq!(
+        Value::Object(result.document.clone()),
+        json!({ "schema": 1, "screens": { "a": {} }, "profiles": {} })
+    );
+    assert_eq!(result.origin("screens.a"), Some(0));
+}
+
+#[test]
+fn a_section_that_is_no_map_is_in_one_document_of_a_layer() {
+    // `screens:` with nothing after it is null in YAML: it cannot be added to what another document says.
+    let empty = (
+        Layer::Files,
+        "a.yaml",
+        json!({ "schema": 1, "screens": null }),
+    );
+    let full = (
+        Layer::Files,
+        "b.yaml",
+        json!({ "schema": 1, "screens": { "stories": { "name": "S" } } }),
+    );
+    assert_eq!(
+        problems(&merged(&[empty.clone(), full.clone()])),
+        ["1: screens: this is also in a.yaml; in the layer 'files' it is in one document"]
+    );
+    assert_eq!(
+        problems(&merged(&[full, empty])),
+        ["1: screens: this is also in b.yaml; in the layer 'files' it is in one document"]
+    );
+    // In a higher layer it replaces, as everything that is not a map does.
+    let result = merged(&[
+        (
+            Layer::Files,
+            "f",
+            json!({ "schema": 1, "screens": { "a": {} } }),
+        ),
+        (Layer::Managed, "m", json!({ "schema": 1, "screens": null })),
+    ]);
+    assert_eq!(problems(&result), [] as [&str; 0]);
+    assert_eq!(result.document["screens"], Value::Null);
+    assert_eq!(result.origin("screens.a"), Some(1));
+}
+
+#[test]
+fn a_key_with_dots_is_found_by_its_document() {
+    let result = merged(&[
+        (
+            Layer::Files,
+            "a",
+            json!({ "schema": 1, "screens": { "fireman": { "name": "F" } } }),
+        ),
+        (
+            Layer::Files,
+            "b",
+            json!({ "schema": 1, "screens": { "fireman.sam": { "name": "S", "sam": 1 } } }),
+        ),
+    ]);
+    assert_eq!(result.origin("screens.fireman.name"), Some(0));
+    assert_eq!(result.origin("screens.fireman.sam"), Some(1));
+    assert_eq!(result.origin("screens.fireman.sam.name"), Some(1));
+    assert_eq!(result.origin("screens.fireman.sam.sam"), Some(1));
+    assert_eq!(
+        result.origin("screens.firemen"),
+        Some(1),
+        "the section, by its highest document"
     );
 }
