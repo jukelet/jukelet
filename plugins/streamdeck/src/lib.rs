@@ -431,8 +431,14 @@ impl<B: Bus> Surface for StreamDeck<B> {
         if self.deck(&device)?.link.send_feature(&report).is_ok() {
             Ok(())
         } else {
-            self.forget(&device);
-            Err(Error::DeviceGone)
+            // Not taken for gone: a deck may refuse this and still take images, as when it is opened. If it
+            // is gone, the next read or image says so.
+            self.log.push(format!(
+                "the Stream Deck '{device}' did not take its brightness and keeps the one it had"
+            ));
+            Err(Error::Other(
+                "the device did not take the brightness".into(),
+            ))
         }
     }
 }

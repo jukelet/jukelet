@@ -163,7 +163,8 @@ interface surface {
     /// Makes every key dark.
     clear: func(device: string) -> result<_, error>;
     /// Sets how bright the device is, in per cent of its brightest; the host sends no more than 100. A device
-    /// whose brightness cannot be set answers `not-supported`.
+    /// whose brightness cannot be set answers `not-supported`. A device need not keep its brightness while it
+    /// is away: the host sets it again when the device is back.
     set-brightness: func(device: string, percent: u8) -> result<_, error>;
 }
 

@@ -46,6 +46,7 @@ pub trait Surface {
     /// Makes every key dark.
     fn clear(&mut self, device: String) -> Result<(), Error>;
     /// Sets how bright the device is, in per cent of its brightest; the host sends no more than 100. A device
-    /// whose brightness cannot be set answers [`Error::NotSupported`].
+    /// whose brightness cannot be set answers [`Error::NotSupported`]. A device need not keep its brightness
+    /// while it is away: the host sets it again when the device is back.
     fn set_brightness(&mut self, device: String, percent: u8) -> Result<(), Error>;
 }

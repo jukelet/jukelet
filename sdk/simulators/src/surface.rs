@@ -85,9 +85,8 @@ impl VirtualSurface {
     /// How bright a device is, in per cent: 100 until it is told otherwise. Nothing for a device that does not
     /// exist.
     pub fn brightness(&self, device: &str) -> Option<u8> {
-        let known = self.devices.iter();
-        known
-            .into_iter()
+        self.devices
+            .iter()
             .find(|known| known.device.id == device)
             .map(|known| known.brightness)
     }

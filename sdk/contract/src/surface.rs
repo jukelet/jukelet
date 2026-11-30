@@ -17,7 +17,8 @@ pub trait Harness {
     fn press(&mut self, device: &Device, row: u8, column: u8) -> bool;
 }
 
-/// Takes a surface through its contract. The suite draws on every key of every device.
+/// Takes a surface through its contract. The suite draws on every key of every device and changes its
+/// brightness, which it leaves at 100; a harness with a real device puts back what the device showed.
 ///
 /// What a surface must do:
 ///
