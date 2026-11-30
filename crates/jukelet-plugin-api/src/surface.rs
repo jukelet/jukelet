@@ -1,7 +1,8 @@
 //! A control surface: keys with displays (`interface surface`).
 //!
 //! A device the surface does not have is answered with [`Error::DeviceGone`]; a key outside the grid and an
-//! image that is not of the declared size with [`Error::NotSupported`]. The surface suite of `jukelet-sdk`
+//! image that is not of the declared size with [`Error::NotSupported`]; so is a brightness, by a device that
+//! has none to set. The surface suite of `jukelet-sdk`
 //! checks these rules.
 
 use crate::types::Error;
@@ -44,4 +45,7 @@ pub trait Surface {
     ) -> Result<(), Error>;
     /// Makes every key dark.
     fn clear(&mut self, device: String) -> Result<(), Error>;
+    /// Sets how bright the device is, in per cent of its brightest; the host sends no more than 100. A device
+    /// whose brightness cannot be set answers [`Error::NotSupported`].
+    fn set_brightness(&mut self, device: String, percent: u8) -> Result<(), Error>;
 }

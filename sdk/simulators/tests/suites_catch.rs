@@ -251,6 +251,7 @@ enum SurfaceFault {
     TakesAnyImage,
     HasMoreKeysThanItSays,
     ForgetsTheRelease,
+    CannotGoDark,
 }
 
 struct BrokenSurface {
@@ -303,6 +304,12 @@ impl Surface for BrokenSurface {
     fn clear(&mut self, device: String) -> Result<(), Error> {
         self.inner.clear(device)
     }
+    fn set_brightness(&mut self, device: String, percent: u8) -> Result<(), Error> {
+        if self.fault == SurfaceFault::CannotGoDark && percent == 0 {
+            return Err(Error::NotSupported);
+        }
+        self.inner.set_brightness(device, percent)
+    }
 }
 
 impl surface::Harness for BrokenSurface {
@@ -343,4 +350,10 @@ fn a_surface_with_more_keys_than_it_declares() {
 #[should_panic(expected = "'deck' reports a press of its last key")]
 fn a_surface_that_reports_half_a_press() {
     surface::check(&mut broken_surface(SurfaceFault::ForgetsTheRelease));
+}
+
+#[test]
+#[should_panic(expected = "'deck' takes every brightness or none")]
+fn a_surface_that_takes_some_brightness_and_refuses_another() {
+    surface::check(&mut broken_surface(SurfaceFault::CannotGoDark));
 }

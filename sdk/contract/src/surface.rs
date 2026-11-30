@@ -26,6 +26,7 @@ pub trait Harness {
 /// - Take an image of the declared size for every key.
 /// - Refuse an image of another size, and a key outside the grid, with `not-supported`.
 /// - Clear on request.
+/// - Take every brightness from 0 to 100, or answer `not-supported` to each of them.
 /// - Report a press as `key-down` and then `key-up` for that key.
 /// - Answer `device-gone` for a device it does not have.
 pub fn check(harness: &mut dyn Harness) {
@@ -103,6 +104,15 @@ pub fn check(harness: &mut dyn Harness) {
             );
         }
         assert_eq!(harness.surface().clear(id.clone()), Ok(()), "'{id}' clears");
+        let dimmed =
+            [0, 40, 100].map(|percent| harness.surface().set_brightness(id.clone(), percent));
+        assert!(
+            dimmed.iter().all(|answer| *answer == Ok(()))
+                || dimmed
+                    .iter()
+                    .all(|answer| *answer == Err(Error::NotSupported)),
+            "'{id}' takes every brightness or none: {dimmed:?}"
+        );
         assert_eq!(
             harness.reported(),
             [],
@@ -140,5 +150,12 @@ pub fn check(harness: &mut dyn Harness) {
         harness.surface().set_key_image(gone.clone(), 0, 0, pixel),
         Err(Error::DeviceGone)
     );
-    assert_eq!(harness.surface().clear(gone), Err(Error::DeviceGone));
+    assert_eq!(
+        harness.surface().clear(gone.clone()),
+        Err(Error::DeviceGone)
+    );
+    assert_eq!(
+        harness.surface().set_brightness(gone, 50),
+        Err(Error::DeviceGone)
+    );
 }

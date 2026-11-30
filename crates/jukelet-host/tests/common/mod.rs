@@ -103,6 +103,9 @@ impl Surface for Shared<VirtualSurface> {
     fn clear(&mut self, device: String) -> Result<(), Error> {
         self.0.borrow_mut().clear(device)
     }
+    fn set_brightness(&mut self, device: String, percent: u8) -> Result<(), Error> {
+        self.0.borrow_mut().set_brightness(device, percent)
+    }
 }
 
 /// An output whose device can refuse to play and can go away, as a speaker that is unplugged does.

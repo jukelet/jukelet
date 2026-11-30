@@ -162,6 +162,9 @@ interface surface {
     set-key-image: func(device: string, row: u8, column: u8, image: image) -> result<_, error>;
     /// Makes every key dark.
     clear: func(device: string) -> result<_, error>;
+    /// Sets how bright the device is, in per cent of its brightest; the host sends no more than 100. A device
+    /// whose brightness cannot be set answers `not-supported`.
+    set-brightness: func(device: string, percent: u8) -> result<_, error>;
 }
 
 /// What a plugin reports to the host. These calls return at once; the core handles them later.

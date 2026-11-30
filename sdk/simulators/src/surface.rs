@@ -17,6 +17,8 @@ struct Virtual {
     received: usize,
     /// Whether the device is plugged in. One that is not is not listed and takes nothing.
     attached: bool,
+    /// How bright the device is, in per cent.
+    brightness: u8,
 }
 
 impl VirtualSurface {
@@ -29,6 +31,7 @@ impl VirtualSurface {
                 device,
                 received: 0,
                 attached: true,
+                brightness: 100,
             })
             .collect();
         Self { devices, host }
@@ -77,6 +80,16 @@ impl VirtualSurface {
             .keys
             .get(index(&known.device, row, column).ok()?)?
             .as_ref()
+    }
+
+    /// How bright a device is, in per cent: 100 until it is told otherwise. Nothing for a device that does not
+    /// exist.
+    pub fn brightness(&self, device: &str) -> Option<u8> {
+        let known = self.devices.iter();
+        known
+            .into_iter()
+            .find(|known| known.device.id == device)
+            .map(|known| known.brightness)
     }
 
     /// How many images the device has been sent since it was created.
@@ -137,6 +150,11 @@ impl Surface for VirtualSurface {
 
     fn clear(&mut self, device: String) -> Result<(), Error> {
         self.find(&device)?.keys.fill(None);
+        Ok(())
+    }
+
+    fn set_brightness(&mut self, device: String, percent: u8) -> Result<(), Error> {
+        self.find(&device)?.brightness = percent.min(100);
         Ok(())
     }
 }

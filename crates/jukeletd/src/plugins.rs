@@ -191,6 +191,9 @@ impl Surface for Decks {
     fn clear(&mut self, device: String) -> Result<(), Error> {
         self.0.borrow_mut().clear(device)
     }
+    fn set_brightness(&mut self, device: String, percent: u8) -> Result<(), Error> {
+        self.0.borrow_mut().set_brightness(device, percent)
+    }
 }
 
 /// The settings of a `streamdeck` surface: `brightness`, a whole number of per cent, or nothing. A setting the
