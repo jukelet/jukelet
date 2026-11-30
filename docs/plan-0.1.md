@@ -70,7 +70,7 @@ device; such runs need the owner's permission (`CLAUDE.md`).
 | D-1 | The protocol crate for the 15-key and 32-key models, tested on recorded reports (D2) | to verify | yes: `plugins/streamdeck-protocol`, tried on an XL (2022) |
 | D-2 | The protocol of the Mini, which is a different, older one | to verify | |
 | D-3 | The surface plugin on hidapi: keys and images | yes | yes: `plugins/streamdeck` and `jukeletd run`, tried on an XL (2022) on macOS |
-| D-4 | Hot-plug and reconnection (F-CS-4); S-26 on the simulator and on the device | yes | |
+| D-4 | Hot-plug and reconnection (F-CS-4); S-26 on the simulator and on the device | yes | yes; see section 4 for the two seconds of S-26 |
 | D-5 | Brightness and night dimming (F-CS-6, basic) | yes | |
 
 ### E. Boundaries
@@ -122,16 +122,25 @@ to a Mac; nothing was tried on a 15-key device or on a Mini.
 - A program of the vendor that runs on the same machine holds the device and repaints it; it must be closed
   while Jukelet uses the deck.
 - With the plugin (D-3), on macOS: a press of a real key started an item and the tile showed it; pulling the
-  cable was noticed at the next read, the surface left the node and playback went on. A device that is plugged
-  in while the program runs is not found yet (D-4); it shows its logo.
+  cable was noticed at the next read, the surface left the node and playback went on.
 - On the owner's XL the frame around the playing tile, which the renderer draws 4 % of the side wide at the very
   edge, was hard to see on the left side of the key and clear on the other three. Either the key's window covers
   the outermost pixels or this one device is off-centre; no second device was compared. If it is the window, the
   renderer needs a margin per surface (ADR 0022 leaves surface properties to the profile); row B5 is where the
   now-playing display is next worked on.
 - The plugin reads keys when the program's loop calls it, every 20 ms, on the node's thread, and sends images on
-  that thread too. D-4 has to measure what listing the system's HID devices costs there before it does so
-  regularly.
+  that thread too. Once a second it also lists the system's HID devices there (D-4), to open decks that were
+  plugged in. Listing 36 devices took 3.4 to 8.1 ms on an Apple M3 Pro (release build, 100 calls); it was not
+  measured on Linux or on a Raspberry Pi.
+- S-26 on the device (D-4, macOS, three times): pulling the cable took the surface off the node within 60 ms of
+  the system losing the USB device. After plugging in, the node listed the surface, with its screen drawn, 0.90,
+  0.25 and 0.91 s after the system listed the USB device. The owner saw the tiles about 3 s after pushing the
+  cable in: the deck needs about 2 s before the system sees it. Whether the two seconds of S-26 count from the
+  cable or from the system is the owner's to say; looking more often than once a second would take up to 0.75 s
+  off, at the price of the listing above on the node's thread, which is unmeasured on a Raspberry Pi.
+- A surface that comes back starts on the first page of its screen: the core keeps nothing about a surface that
+  left. S-26 says "its current screen"; with one screen there is no difference yet, and row B1 (navigation with
+  history) has to decide what a returning surface shows.
 - On Linux the plugin uses hidapi's backend written in Rust (`linux-native-basic-udev`), so that building needs
   no system library. It was built there by CI only and has not been run on Linux. Decision D3 (the right to open
   `hidraw`) is still open and is needed before it can be.
