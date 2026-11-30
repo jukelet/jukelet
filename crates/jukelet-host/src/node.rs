@@ -68,8 +68,12 @@ pub trait Configuration {
         node: &mut Node,
         change: &jukelet_api::config::Change,
     ) -> Result<(), jukelet_api::error::Error>;
-    /// What the managed layer overrides.
-    fn overrides(&mut self) -> Result<jukelet_api::config::Overridden, jukelet_api::error::Error>;
+    /// What the managed layer overrides. It is given the node, whose configuration says whether what was
+    /// listed before still holds; the node's thread should not read files for every question.
+    fn overrides(
+        &mut self,
+        node: &Node,
+    ) -> Result<jukelet_api::config::Overridden, jukelet_api::error::Error>;
 }
 
 /// Something a plugin reported, with the plugin it came from.

@@ -100,10 +100,12 @@ impl Node {
 
     /// `config.overrides`: what the managed layer overrides in the layers below it.
     pub fn overrides(&mut self) -> Result<Overridden, Error> {
-        match &mut self.configuration {
-            Some(configuration) => configuration.overrides(),
-            None => Err(no_managed_layer()),
-        }
+        let Some(mut configuration) = self.configuration.take() else {
+            return Err(no_managed_layer());
+        };
+        let overridden = configuration.overrides(self);
+        self.configuration = Some(configuration);
+        overridden
     }
 
     /// `node.overview`: the surfaces and outputs of the node.
