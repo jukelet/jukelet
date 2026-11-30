@@ -753,9 +753,13 @@ in more detail.
   and they are where the frame's problem on the owner's XL (section 4) cannot hide them; the one badge there is is on
   the right, away from the left edge where that frame was hard to see. They are placed from the same `margin` as the
   label and the icon, so the per-surface margin that B5 may add moves them with everything else. A badge covers the
-  corner of an icon or a long first line of a label under it; the disc keeps the sign readable. A dimmed surface dims
+  corner of an icon; the disc keeps the sign readable. A label never goes under a badge: a tile with a badge
+  has its label at the bottom, where it is under an icon, and badges go only in the top corners (`Corner` has no
+  bottom ones). Until the review of B4 a label alone stood in the middle and the badge covered the end of the first
+  line of three (`a_badge_does_not_cover_the_label`, and the reference image
+  `badge-unavailable-label-three-lines`). A dimmed surface dims
   the badge with the rest; a dark key (nothing there, or "back" that leads nowhere) has no item and no badge.
-- The reference images (`crates/jukelet-render/tests/reference`) gained 8 cases of pictures and 6 of badges at each
+- The reference images (`crates/jukelet-render/tests/reference`) gained 8 cases of pictures and 7 of badges at each
   of the three sizes, which were looked at; the earlier images did not change.
 - Measured with `press_feedback` on an Apple M3 Pro (release build, 2026-11-30, three runs each, 95th percentile),
   before B4 (`origin/main`) and after it, on 32 keys: press feedback 0.030 to 0.031 and 0.033 to 0.036 ms warm, 0.41

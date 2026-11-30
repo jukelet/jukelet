@@ -100,21 +100,24 @@ pub fn render(
     let inner = side - 2.0 * margin;
     let has_label = !tile.label.trim().is_empty();
 
-    // The label: under the icon it stands on the bottom margin, alone it is centred.
+    // The label: under the icon it stands on the bottom margin, alone it is centred. A tile with a badge has its
+    // label where it would be under an icon, so that the badges in the top corners never cover it (found by the
+    // review of B4: a label of three lines lost the end of its first line under the badge).
+    let low = tile.icon.is_some() || !tile.badges.is_empty();
     let mut icon_bottom = side - margin;
     if has_label {
-        let (size, max_lines) = match tile.icon {
-            Some(_) => (LABEL_SIZE_UNDER_ICON, LABEL_LINES_UNDER_ICON),
-            None => (LABEL_SIZE_ALONE, LABEL_LINES_ALONE),
+        let (size, max_lines) = match low {
+            true => (LABEL_SIZE_UNDER_ICON, LABEL_LINES_UNDER_ICON),
+            false => (LABEL_SIZE_ALONE, LABEL_LINES_ALONE),
         };
         let face = Face::new(&fonts.text, round(side * size));
         let (ascent, descent) = face.ascent_and_descent();
         let line_height = round(ascent + descent);
         let lines = wrap(&face, &tile.label, inner, max_lines)?;
         let block = line_height * lines.len() as f32;
-        let top = match tile.icon {
-            Some(_) => side - margin - block,
-            None => round((side - block) / 2.0),
+        let top = match low {
+            true => side - margin - block,
+            false => round((side - block) / 2.0),
         };
         for (index, line) in lines.iter().enumerate() {
             let x = round((side - line.width) / 2.0);
@@ -164,7 +167,7 @@ pub fn render(
 
     // Badges, one a corner, the first of a corner if there are more, inside the margin: the frame of the live state
     // is drawn in the margin and must not cover them, and a key's window may hide its outermost pixels.
-    let mut corners: [bool; 4] = [false; 4];
+    let mut corners: [bool; 2] = [false; 2];
     for badge in &tile.badges {
         let index = badge.corner as usize;
         if !corners[index] {
@@ -211,13 +214,10 @@ fn draw_badge(
     };
     let diameter = round(side * BADGE);
     let left = match badge.corner {
-        Corner::TopLeft | Corner::BottomLeft => inset,
-        Corner::TopRight | Corner::BottomRight => side - inset - diameter,
+        Corner::TopLeft => inset,
+        Corner::TopRight => side - inset - diameter,
     };
-    let top = match badge.corner {
-        Corner::TopLeft | Corner::TopRight => inset,
-        Corner::BottomLeft | Corner::BottomRight => side - inset - diameter,
-    };
+    let top = inset;
     disc(
         image,
         left as u16,

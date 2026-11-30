@@ -143,6 +143,15 @@ fn cases() -> Vec<(&'static str, Tile, Option<Picture>)> {
             badged(tile(None, "Kolorowe bajki"), &[Corner::TopRight]),
             None,
         ),
+        // A label of three lines alone, which a badge must not cover (found by the review of B4).
+        (
+            "badge-unavailable-label-three-lines",
+            badged(
+                tile(None, "Wielki pożar w kuchni strażaka"),
+                &[Corner::TopRight],
+            ),
+            None,
+        ),
         (
             "badge-unavailable-refused",
             badged(live(Live::Refused), &[Corner::TopRight]),
@@ -157,13 +166,7 @@ fn cases() -> Vec<(&'static str, Tile, Option<Picture>)> {
             "badge-corners",
             badged(
                 tile(None, ""),
-                &[
-                    Corner::TopLeft,
-                    Corner::TopRight,
-                    Corner::BottomLeft,
-                    Corner::BottomRight,
-                    Corner::TopLeft,
-                ],
+                &[Corner::TopLeft, Corner::TopRight, Corner::TopLeft],
             ),
             None,
         ),
