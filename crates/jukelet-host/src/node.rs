@@ -829,6 +829,24 @@ impl Node {
                                 ),
                             });
                         }
+                        Event::PlaysAfterEnd {
+                            output,
+                            item,
+                            stopped,
+                        } => {
+                            let title = self.titles.get(item).map_or("an item", String::as_str);
+                            let then = match stopped {
+                                true => "it was told to stop again".to_owned(),
+                                false => format!(
+                                    "it was told to stop {} times and is not told again; a stop through the API \
+                                     still reaches it",
+                                    jukelet_core::STOPS_AFTER_END
+                                ),
+                            };
+                            self.log.push(format!(
+                                "the output '{output}' plays '{title}', which Jukelet had ended; {then}"
+                            ));
+                        }
                         _ => {}
                     }
                     self.follow(&event);

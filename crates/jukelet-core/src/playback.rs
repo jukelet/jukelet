@@ -52,6 +52,23 @@ struct Attached {
     /// The request whose start timed out, until the next request or the next press: its tiles say that it did not
     /// play.
     failed: Option<Asked>,
+    /// The request the core ended before the output said that it stopped: given up at the timeout, or stopped on a
+    /// request while it started. It is kept until the output reports that it stopped, another request is made, or
+    /// the output leaves, so that a late start of it can be stopped (found by the review of B5).
+    ended: Option<Ended>,
+}
+
+/// How often a request that the core ended is told to stop again when the output reports that it plays it: a few
+/// times, so that an output which answers a stop by playing does not make a loop of the two.
+pub const STOPS_AFTER_END: u8 = 3;
+
+/// A request the core ended, by its number.
+#[derive(Debug, Clone, Copy)]
+struct Ended {
+    play: PlayId,
+    item: ItemId,
+    /// How often it was told to stop again since it ended.
+    stops: u8,
 }
 
 /// What a press asked for, as tiles show it.
@@ -135,6 +152,7 @@ impl Playback {
                 accepts,
                 playing: None,
                 failed: None,
+                ended: None,
             },
         );
         vec![Output::Event(Event::OutputAttached { output })]
@@ -185,6 +203,8 @@ impl Playback {
         let play = PlayId(self.next_play);
         self.next_play += 1;
         attached.failed = None;
+        // The output plays this request in the place of whatever it had: an ended one is over.
+        attached.ended = None;
         attached.playing = Some(Current {
             play,
             asked: Asked {
@@ -220,24 +240,34 @@ impl Playback {
             return Vec::new();
         };
         match attached.playing.take() {
-            Some(current) if current.starting() => vec![
-                Output::Event(Event::StartCancelled {
-                    output: output.clone(),
+            Some(current) if current.starting() => {
+                attached.ended = Some(Ended {
+                    play: current.play,
                     item: current.asked.item,
-                }),
-                Output::Effect(Effect::Stop { output }),
-            ],
+                    stops: 0,
+                });
+                vec![
+                    Output::Event(Event::StartCancelled {
+                        output: output.clone(),
+                        item: current.asked.item,
+                    }),
+                    Output::Effect(Effect::Stop { output }),
+                ]
+            }
             Some(current) => {
                 attached.playing = Some(current);
                 vec![Output::Effect(Effect::Stop { output })]
             }
+            // A request the core ended may have started late: a stop a person asks for always reaches the output.
+            None if attached.ended.is_some() => vec![Output::Effect(Effect::Stop { output })],
             None => Vec::new(),
         }
     }
 
-    /// The output reports the transport of a play request. Only a report about the output's current request
-    /// counts: one about a request that was replaced, or from an output that plays nothing of Jukelet's, is not
-    /// recorded.
+    /// The output reports the transport of a play request. A report about the output's current request is recorded.
+    /// One about a request the core ended is answered: playing or paused with a stop again, a few times at most, and
+    /// stopped by forgetting it. One about a request that was replaced, or from an output that plays nothing of
+    /// Jukelet's, is not recorded.
     pub(crate) fn transport_changed(
         &mut self,
         output: ConfigKey,
@@ -247,6 +277,31 @@ impl Playback {
         let Some(attached) = self.outputs.get_mut(&output) else {
             return Vec::new();
         };
+        if let Some(ended) = &mut attached.ended
+            && ended.play == play
+        {
+            return match state {
+                Transport::Stopped => {
+                    attached.ended = None;
+                    Vec::new()
+                }
+                Transport::Transitioning => Vec::new(),
+                // It started after all: told to stop again, a few times at most, and said.
+                Transport::Playing | Transport::Paused => {
+                    let again = ended.stops < STOPS_AFTER_END;
+                    ended.stops += u8::from(again);
+                    let event = Output::Event(Event::PlaysAfterEnd {
+                        output: output.clone(),
+                        item: ended.item,
+                        stopped: again,
+                    });
+                    match again {
+                        true => vec![event, Output::Effect(Effect::Stop { output })],
+                        false => vec![event],
+                    }
+                }
+            };
+        }
         let Some(current) = &mut attached.playing else {
             return Vec::new();
         };
@@ -349,6 +404,11 @@ impl Playback {
             outputs.push(Output::Effect(Effect::Stop {
                 output: output.clone(),
             }));
+            attached.ended = Some(Ended {
+                play: current.play,
+                item: current.asked.item,
+                stops: 0,
+            });
             attached.failed = Some(current.asked);
         }
         outputs

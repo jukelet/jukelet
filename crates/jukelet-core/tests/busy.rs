@@ -160,9 +160,10 @@ fn a_start_that_is_not_audible_in_time_is_given_up_and_says_so() {
     assert!(outputs.contains(&Output::Effect(Effect::Stop { output: speaker() })));
     assert!(!core.waits(), "nothing is starting any more");
 
-    // What the output says of the request afterwards is not recorded: it was given up.
-    assert_eq!(core.step(report(1, Transport::Playing)), Vec::new());
+    // The output's report that it stopped closes the request; nothing of it is recorded as playing. A late start is
+    // in `a_late_start_of_an_ended_request_is_stopped_again_a_few_times`.
     assert_eq!(core.step(report(1, Transport::Stopped)), Vec::new());
+    assert_eq!(core.step(report(1, Transport::Playing)), Vec::new());
 
     // The mark stays until the next press, which may start the item again.
     assert_eq!(core.step(pass(60_000)), Vec::new());
@@ -336,4 +337,57 @@ fn a_start_that_stops_before_it_is_audible_failed() {
     let outputs = core.step(report(3, Transport::Stopped));
     assert_eq!(lives(&outputs), Some([Live::Idle, Live::Idle]));
     assert_eq!(events(&outputs).len(), 1);
+}
+
+/// After the core gave a start up, or ended it on a stop asked for, it keeps the request until the output reports
+/// that it stopped: a late start is told to stop again, a few times at most and not in a loop, and a stop asked for
+/// always reaches the output (found by the review of B5, where a late start could neither be seen nor stopped).
+#[test]
+fn a_late_start_of_an_ended_request_is_stopped_again_a_few_times() {
+    use jukelet_core::STOPS_AFTER_END;
+    let stops = |outputs: &[Output]| {
+        (outputs.iter())
+            .filter(|output| matches!(output, Output::Effect(Effect::Stop { .. })))
+            .count()
+    };
+    let late = |stopped| Event::PlaysAfterEnd {
+        output: speaker(),
+        item: radio("trojka").id,
+        stopped,
+    };
+    let mut core = node();
+    core.step(press(0));
+    core.step(pass(TIMEOUT));
+    // The output ignored the stop and plays at 16 s.
+    for _ in 0..STOPS_AFTER_END {
+        let outputs = core.step(report(1, Transport::Playing));
+        assert_eq!(events(&outputs), [late(true)]);
+        assert_eq!(stops(&outputs), 1);
+        assert_eq!(
+            lives(&outputs),
+            None,
+            "the tiles still say that it did not play"
+        );
+    }
+    let outputs = core.step(report(1, Transport::Playing));
+    assert_eq!(events(&outputs), [late(false)]);
+    assert_eq!(stops(&outputs), 0, "not a loop");
+    // A person's stop always reaches it, however often it was told.
+    let outputs = core.step(Input::StopRequested { output: speaker() });
+    assert_eq!(stops(&outputs), 1);
+    // Once it reports that it stopped, the request is forgotten, and nothing is left to stop.
+    assert_eq!(core.step(report(1, Transport::Stopped)), Vec::new());
+    assert_eq!(core.step(report(1, Transport::Playing)), Vec::new());
+    assert_eq!(
+        core.step(Input::StopRequested { output: speaker() }),
+        Vec::new()
+    );
+
+    // The same after a stop asked for while it started; another request ends what is kept.
+    core.step(press(1));
+    core.step(Input::StopRequested { output: speaker() });
+    let outputs = core.step(report(2, Transport::Playing));
+    assert_eq!(stops(&outputs), 1);
+    core.step(press(0));
+    assert_eq!(core.step(report(2, Transport::Playing)), Vec::new());
 }

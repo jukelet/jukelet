@@ -21,7 +21,7 @@ mod playback;
 pub mod storage;
 
 pub use navigation::{HISTORY, REMEMBERED};
-pub use playback::STARTING_TIMEOUT;
+pub use playback::{STARTING_TIMEOUT, STOPS_AFTER_END};
 
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
@@ -194,8 +194,8 @@ pub enum Event {
         state: Transport,
     },
     /// The output did not make the item audible within [`STARTING_TIMEOUT`] of the request. The request is over: the output is told to stop, a report
-    /// about the request is not recorded any more, and the item's tiles say that it did not play until the next
-    /// request or press.
+    /// about the request is not recorded as playing any more (see [`Event::PlaysAfterEnd`]), and the item's tiles say
+    /// that it did not play until the next request or press.
     StartTimedOut {
         output: ConfigKey,
         item: ItemId,
@@ -207,8 +207,17 @@ pub enum Event {
         output: ConfigKey,
         item: ItemId,
     },
+    /// The output reported that it plays, or holds paused, a request the core had ended: given up at the timeout, or
+    /// stopped on a request while it started. Nothing is recorded as playing: the request stays ended, and the output
+    /// is told to stop again, `stopped`, at most [`STOPS_AFTER_END`] times a request.
+    PlaysAfterEnd {
+        output: ConfigKey,
+        item: ItemId,
+        stopped: bool,
+    },
     /// A stop was asked for while the output had not made the item audible yet. The start is over, without a mark:
-    /// the output is told to stop, and a report about the request is not recorded any more.
+    /// the output is told to stop, and a report about the request is not recorded as playing any more (see
+    /// [`Event::PlaysAfterEnd`]).
     StartCancelled {
         output: ConfigKey,
         item: ItemId,
