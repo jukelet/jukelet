@@ -368,7 +368,7 @@ pub fn drawn_tile(tile: &Tile) -> Option<Image> {
     let image = render(
         tile,
         None,
-        &Profile { size: 72 },
+        &Profile::new(72),
         &Theme::default(),
         &FontSet::bundled(),
     )

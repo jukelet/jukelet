@@ -14,6 +14,23 @@ use jukelet_domain::tile::{BadgeKind, Corner, Icon, Live, Tile};
 pub struct Profile {
     /// The side of the square tile in pixels: 72 on a Stream Deck MK.2, 96 on an XL.
     pub size: u16,
+    /// How many pixels at each edge of the key the device does not show, because its window covers them. The tile
+    /// is drawn whole in the square that is left, frame, badges and all, and the edge is the background colour. At
+    /// most so much that one pixel is left.
+    pub hidden: u16,
+}
+
+impl Profile {
+    /// A key of `size` pixels whose device shows all of it.
+    pub fn new(size: u16) -> Self {
+        Self { size, hidden: 0 }
+    }
+
+    /// A key of `size` pixels whose device hides `percent` of its side at each edge, rounded to whole pixels.
+    pub fn hiding(size: u16, percent: u8) -> Self {
+        let hidden = round(f32::from(size) * f32::from(percent) / 100.0) as u16;
+        Self { size, hidden }
+    }
 }
 
 /// The colours of a tile. One household theme for now; tokens per role come with themes (F-TILE-5).
@@ -93,6 +110,9 @@ const PLACEHOLDER: &str = "🖼";
 /// Renders a tile. `picture` is the picture of its icon, if the icon is one and the host has it; without it a
 /// picture icon is drawn as the emoji the tile gives instead, or as a placeholder. The same arguments give the
 /// same image on every machine.
+///
+/// A profile that hides an edge of the key has the tile drawn as on a key of the side that is shown, in the middle
+/// of a key of the profile's side, so that everything on it keeps its proportions and stays where it can be seen.
 pub fn render(
     tile: &Tile,
     picture: Option<&Picture>,
@@ -100,8 +120,26 @@ pub fn render(
     theme: &Theme,
     fonts: &FontSet,
 ) -> Result<Image, RenderError> {
+    let hidden = profile.hidden.min(profile.size.saturating_sub(1) / 2);
+    let shown = draw(tile, picture, profile.size - 2 * hidden, theme, fonts)?;
+    if hidden == 0 {
+        return Ok(shown);
+    }
     let mut image = Image::filled(profile.size, profile.size, theme.background);
-    let side = f32::from(profile.size);
+    image.paste(&shown, hidden, hidden);
+    Ok(image)
+}
+
+/// Draws a tile on a key of `pixels` a side that the device shows whole.
+fn draw(
+    tile: &Tile,
+    picture: Option<&Picture>,
+    pixels: u16,
+    theme: &Theme,
+    fonts: &FontSet,
+) -> Result<Image, RenderError> {
+    let mut image = Image::filled(pixels, pixels, theme.background);
+    let side = f32::from(pixels);
     let margin = round(side * MARGIN);
     let inner = side - 2.0 * margin;
     let has_label = !tile.label.trim().is_empty();
@@ -217,9 +255,9 @@ pub fn render(
     };
     if let Some((colour, coverage)) = frame {
         let thickness = (round(side * FRAME) as u16).max(2);
-        for y in 0..profile.size {
-            for x in 0..profile.size {
-                let from_edge = x.min(y).min(profile.size - 1 - x).min(profile.size - 1 - y);
+        for y in 0..pixels {
+            for x in 0..pixels {
+                let from_edge = x.min(y).min(pixels - 1 - x).min(pixels - 1 - y);
                 if from_edge < thickness {
                     image.blend(x, y, colour, coverage);
                 }

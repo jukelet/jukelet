@@ -70,6 +70,21 @@ impl Image {
         }
     }
 
+    /// Copies `other` into this image with its top left at (`left`, `top`); what falls outside is left out.
+    pub(crate) fn paste(&mut self, other: &Image, left: u16, top: u16) {
+        for y in 0..other.height {
+            for x in 0..other.width {
+                let (Some(to), Some(from)) = (
+                    self.offset(left.saturating_add(x), top.saturating_add(y)),
+                    other.offset(x, y),
+                ) else {
+                    continue;
+                };
+                self.pixels[to..to + 3].copy_from_slice(&other.pixels[from..from + 3]);
+            }
+        }
+    }
+
     fn offset(&self, x: u16, y: u16) -> Option<usize> {
         (x < self.width && y < self.height)
             .then(|| (usize::from(y) * usize::from(self.width) + usize::from(x)) * 3)
