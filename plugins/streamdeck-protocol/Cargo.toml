@@ -1,0 +1,15 @@
+[package]
+name = "jukelet-plugin-streamdeck-protocol"
+description = "Jukelet Stream Deck plugin, portable part: the HID protocol of the devices, without a USB transport"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+jpeg-encoder = { workspace = true }

@@ -56,7 +56,11 @@ pub fn layer(name: &str) -> Option<Layer> {
         "jukelet-sdk" => (false, &["jukelet-plugin-api"]),
         // Repository tooling stands outside the layers and uses none of them.
         "jukelet-boundary-check" => (false, &[]),
-        // First-party plugins see the plugin contract and nothing else of the project.
+        // The portable protocol part of a first-party plugin (ADR 0003): what the device speaks, without a
+        // transport, so that the plugin on a host and the firmware can share it.
+        _ if protocol_part(name) => (true, &["jukelet-plugin-api"]),
+        // First-party plugins see the plugin contract and nothing else of the project, apart from their own
+        // protocol part, which `violations` allows.
         _ if name.starts_with("jukelet-plugin-") => (false, &["jukelet-plugin-api"]),
         _ => return None,
     };
@@ -115,6 +119,18 @@ pub fn packages(metadata: &Value) -> Result<Vec<Package>, String> {
         .collect()
 }
 
+/// Whether the crate is the portable protocol part of a first-party plugin: `jukelet-plugin-<name>-protocol`.
+fn protocol_part(name: &str) -> bool {
+    name.starts_with("jukelet-plugin-") && name.ends_with("-protocol")
+}
+
+/// Whether `dependency` is the protocol part of the plugin `package`, or of the plugin a program or the firmware
+/// is built with.
+fn own_protocol(package: &str, dependency: &str) -> bool {
+    protocol_part(dependency)
+        && (dependency.strip_suffix("-protocol") == Some(package) || package == FIRMWARE)
+}
+
 /// Returns one message per violation of the dependency rules; empty when the graph is allowed.
 pub fn violations(packages: &[Package]) -> Vec<String> {
     let workspace: BTreeSet<&str> = packages
@@ -137,6 +153,7 @@ pub fn violations(packages: &[Package]) -> Vec<String> {
             if workspace.contains(dependency.as_str())
                 && !layer.may_depend_on.contains(&dependency.as_str())
                 && !(layer.links_plugins && plugin)
+                && !own_protocol(&package.name, dependency)
             {
                 found.push(format!(
                     "`{}` must not depend on `{dependency}` (ADR 0003)",
@@ -211,6 +228,39 @@ mod tests {
     #[test]
     fn the_graph_of_adr_0003_is_allowed() {
         assert_eq!(violations(&allowed_graph()), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_protocol_part_serves_its_own_plugin_and_the_firmware() {
+        let mut graph = allowed_graph();
+        graph.push(package("jukelet-plugin-sonos-protocol", &[]));
+        graph.push(package(
+            "jukelet-plugin-streamdeck",
+            &["jukelet-plugin-api"],
+        ));
+        let edge = |from: &str| {
+            let mut graph = graph.clone();
+            let package = graph.iter_mut().find(|p| p.name == from).unwrap();
+            let part = "jukelet-plugin-sonos-protocol".to_owned();
+            package.dependencies.insert(part);
+            violations(&graph)
+        };
+        assert_eq!(edge("jukelet-plugin-sonos"), Vec::<String>::new());
+        assert_eq!(edge(FIRMWARE), Vec::<String>::new());
+        assert_eq!(edge("jukeletd"), Vec::<String>::new(), "a program");
+        assert_eq!(
+            edge("jukelet-plugin-streamdeck"),
+            [
+                "`jukelet-plugin-streamdeck` must not depend on `jukelet-plugin-sonos-protocol` \
+                 (ADR 0003)"
+            ]
+        );
+        assert_eq!(
+            edge("jukelet-host"),
+            ["`jukelet-host` must not depend on `jukelet-plugin-sonos-protocol` (ADR 0003)"]
+        );
+        assert!(layer("jukelet-plugin-sonos-protocol").unwrap().portable);
+        assert!(!layer("jukelet-plugin-sonos").unwrap().portable);
     }
 
     #[test]

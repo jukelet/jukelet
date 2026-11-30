@@ -80,7 +80,8 @@ is not listed and for a link between pages that leads nowhere.
 
 - The portable crates (`jukelet-domain`, `jukelet-core`, `jukelet-render`, `jukelet-api`, `jukelet-plugin-api`)
   are `no_std` with `alloc`, do no I/O and depend on each other only as the table in
-  [ADR 0003](docs/adr/0003-core-split-for-portability.md) allows.
+  [ADR 0003](docs/adr/0003-core-split-for-portability.md) allows. So is the protocol part of a plugin
+  (`jukelet-plugin-<name>-protocol`), which only its own plugin and the firmware may depend on.
 - A linked dependency must have a licence compatible with both MIT and Apache-2.0. MPL-2.0 is allowed per
   dependency and listed in `deny.toml`; GPL and AGPL code is never linked
   ([ADR 0026](docs/adr/0026-licence.md)). A pull request that adds a dependency with a licence not yet in
