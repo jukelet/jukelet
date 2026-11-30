@@ -5,6 +5,9 @@
 //! from, which [`Action::Back`] walks and [`Action::Home`] forgets. Opening a screen adds to the history; turning
 //! a page does not. Stations, which share navigation between their surfaces (F-CS-3), come with profiles.
 //!
+//! A screen's page is resolved for each surface's grid with the screen's layout and the slots of its layout
+//! template ([`Screen::page`]); a slot's key behaves as a placement with the slot's action would.
+//!
 //! A surface that leaves is remembered by its name, so that it comes back where it was (S-26): with the same
 //! screen, page and history. A configuration change that removes a screen takes it out of every history, and a
 //! surface that shows it goes back to the newest screen of its history that is left, or home.
@@ -17,7 +20,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::layout::{Cell, Direction, Grid, Page, Turn};
-use jukelet_domain::screen::{Action, Screen, Target};
+use jukelet_domain::screen::{Action, Screen, SlotContent, Target};
 use jukelet_domain::tile::{Icon, Live, Tile};
 
 /// How many screens a history holds. Opening one more forgets the oldest, so a loop of screens that lead to
@@ -224,7 +227,8 @@ impl Navigation {
     }
 
     /// What a press means. A paging key that leads somewhere turns the page; a placement with an item asks for
-    /// that item; one with a screen opens it; "back" and "home" go where they say. A press on an empty key, on
+    /// that item; one with a screen opens it; "back" and "home" go where they say, from a placement or from a
+    /// slot of the screen's template alike. A press on an empty key, on
     /// a key the grid does not have, on a placement without a target, on a key that leads nowhere or on an
     /// unknown surface does nothing. Every press clears the mark of an earlier refusal.
     pub(crate) fn press(&mut self, surface: SurfaceId, key: usize) -> Pressed {
@@ -244,6 +248,10 @@ impl Navigation {
                 })]);
             }
             Some(Cell::Entry(index)) => screen.placements()[*index].target.clone(),
+            Some(Cell::Slot(index)) => match screen.slots()[*index].content {
+                SlotContent::Action(action) => Some(Target::Action(action)),
+                SlotContent::Paging(_) => None,
+            },
             _ => None,
         };
         let trail = &mut shown.trail;
@@ -346,36 +354,30 @@ struct Lead<'a> {
     home: bool,
 }
 
-/// The tile composer: what a cell of a resolved page looks like now.
+/// The tile composer: what a cell of a resolved page looks like now. A slot of the template looks as a
+/// placement with its action and without a label or an icon of its own would.
 fn compose(screen: &Screen, cell: &Cell, refused: bool, lead: &Lead, playback: &Playback) -> Tile {
     match cell {
         Cell::Empty => Tile::default(),
+        Cell::Slot(index) => match screen.slots()[*index].content {
+            SlotContent::Action(action) => {
+                let target = Target::Action(action);
+                tile(Some(&target), "", None, refused, lead, playback)
+            }
+            // A paging slot is a paging key where the content needs one, and is never a slot cell.
+            SlotContent::Paging(_) => Tile::default(),
+        },
         Cell::Entry(index) => {
             let placement = &screen.placements()[*index];
-            let (named, icon) = match &placement.target {
-                // A key that leads nowhere keeps its place and stays dark, as a paging key does.
-                Some(Target::Action(Action::Back)) if !lead.back => return Tile::default(),
-                Some(Target::Action(Action::Home)) if !lead.home => return Tile::default(),
-                // A placement without a label of its own is named after its item or its screen.
-                Some(Target::Item(item)) => (playback.title(*item), None),
-                Some(Target::Screen(to)) => (lead.screens.get(to).map(Screen::name), None),
-                Some(Target::Action(Action::Back)) => (None, Some("↩")),
-                Some(Target::Action(Action::Home)) => (None, Some("🏠")),
-                None => (None, None),
-            };
-            let live = match placement.target {
-                _ if refused => Live::Refused,
-                Some(Target::Item(item)) => playback.live(item),
-                _ => Live::Idle,
-            };
-            let label = match placement.label.is_empty() {
-                true => named.unwrap_or_default().into(),
-                false => placement.label.clone(),
-            };
-            // "Back" and "home" have an icon of their own unless the placement gives one.
-            let icon =
-                (placement.icon.clone()).or_else(|| icon.map(|icon| Icon::Emoji(icon.into())));
-            Tile { icon, label, live }
+            let (target, label) = (placement.target.as_ref(), &placement.label);
+            tile(
+                target,
+                label,
+                placement.icon.as_ref(),
+                refused,
+                lead,
+                playback,
+            )
         }
         // A paging key that leads nowhere keeps its place and stays dark.
         Cell::Turn(Turn { to: None, .. }) => Tile::default(),
@@ -387,4 +389,40 @@ fn compose(screen: &Screen, cell: &Cell, refused: bool, lead: &Lead, playback: &
             ..Tile::default()
         },
     }
+}
+
+/// What a key that stands for `target` looks like now, with the label and the icon its placement gives.
+fn tile(
+    target: Option<&Target>,
+    label: &str,
+    icon: Option<&Icon>,
+    refused: bool,
+    lead: &Lead,
+    playback: &Playback,
+) -> Tile {
+    let (named, own) = match target {
+        // A key that leads nowhere keeps its place and stays dark, as a paging key does.
+        Some(Target::Action(Action::Back)) if !lead.back => return Tile::default(),
+        Some(Target::Action(Action::Home)) if !lead.home => return Tile::default(),
+        // A placement without a label of its own is named after its item or its screen.
+        Some(Target::Item(item)) => (playback.title(*item), None),
+        Some(Target::Screen(to)) => (lead.screens.get(to).map(Screen::name), None),
+        Some(Target::Action(Action::Back)) => (None, Some("↩")),
+        Some(Target::Action(Action::Home)) => (None, Some("🏠")),
+        None => (None, None),
+    };
+    let live = match target {
+        _ if refused => Live::Refused,
+        Some(Target::Item(item)) => playback.live(*item),
+        _ => Live::Idle,
+    };
+    let label = match label.is_empty() {
+        true => named.unwrap_or_default().into(),
+        false => label.into(),
+    };
+    // "Back" and "home" have an icon of their own unless the placement gives one.
+    let icon = icon
+        .cloned()
+        .or_else(|| own.map(|icon| Icon::Emoji(icon.into())));
+    Tile { icon, label, live }
 }

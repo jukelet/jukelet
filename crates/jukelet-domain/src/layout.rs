@@ -1,11 +1,12 @@
 //! Layout resolution: which entry of a screen is shown at which key (ADR 0011).
 //!
-//! Resolution is a pure function of the screen's content, its layout, the surface's geometry and the page, and
-//! it is the same for every kind of surface. This module has the key grid with its two layouts: the automatic
-//! one, in which entries flow along the rows and over pages, and a fixed variant, which puts entries at keys of
-//! the first page and lets the others flow around them ([`Pinned`]). Both are one function underneath, whose
-//! keys that are taken on the first page are where layout templates (row B3) will also reserve their slots. The
-//! other zones of a geometry (dials, touch strip) are added as they are built.
+//! Resolution is a pure function of the screen's content, its layout, its template, the surface's geometry and
+//! the page, and it is the same for every kind of surface. This module has the key grid with its two layouts:
+//! the automatic one, in which entries flow along the rows and over pages, and a fixed variant, which puts
+//! entries at keys of the first page and lets the others flow around them ([`Pinned`]). Both are one function
+//! underneath, and both flow around the slots of a layout template ([`Slots`]), which hold their keys on every
+//! page and are found on a grid by their [`Anchor`]s. The other zones of a geometry (dials, touch strip) are
+//! added as they are built.
 
 use alloc::collections::BTreeMap;
 use alloc::vec;
@@ -108,6 +109,258 @@ pub struct Position {
     pub column: u8,
 }
 
+/// Where a slot of a layout template is, on a grid of any size (ADR 0011): a row and a column, each counted
+/// from the top or the left, or from the bottom or the right. `top-left` is the first key on every grid and
+/// `bottom-right` the last, so one template serves a Mini and an XL alike. An anchor that counts past the edge
+/// of a small grid has no key there ([`key`](Self::key)).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Anchor {
+    pub row: Line,
+    pub column: Line,
+}
+
+/// A row or a column of an [`Anchor`], counted from 0.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Line {
+    /// Counted from the top or the left: `First(0)` is the first.
+    First(u8),
+    /// Counted from the bottom or the right: `Last(0)` is the last.
+    Last(u8),
+}
+
+impl Line {
+    /// The index of the line among `length` lines, if there is such a line.
+    fn on(self, length: u8) -> Option<u8> {
+        match self {
+            Line::First(index) => (index < length).then_some(index),
+            Line::Last(index) => (index < length).then(|| length - 1 - index),
+        }
+    }
+
+    /// The line as a document writes it: counted from 1, and negative from the end.
+    fn written(self) -> i16 {
+        match self {
+            Line::First(index) => i16::from(index) + 1,
+            Line::Last(index) => -i16::from(index) - 1,
+        }
+    }
+}
+
+impl Anchor {
+    /// The index of the key the anchor is at on a grid, counting along the rows from the top left; nothing if the
+    /// grid is too small for it.
+    pub fn key(self, grid: Grid) -> Option<usize> {
+        let row = self.row.on(grid.rows())?;
+        let column = self.column.on(grid.columns())?;
+        grid.index(Position { row, column })
+    }
+}
+
+/// The four corners have names of their own; the other anchors are written as a row and a column.
+const CORNERS: [(&str, Line, Line); 4] = [
+    ("top-left", Line::First(0), Line::First(0)),
+    ("top-right", Line::First(0), Line::Last(0)),
+    ("bottom-left", Line::Last(0), Line::First(0)),
+    ("bottom-right", Line::Last(0), Line::Last(0)),
+];
+
+/// An anchor is written as a corner (`top-left`, `bottom-right`) where it is one, and otherwise as
+/// `row <n>, column <n>`, counted from 1, with negative numbers counted from the end.
+impl fmt::Display for Anchor {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match CORNERS
+            .iter()
+            .find(|(_, row, column)| (*row, *column) == (self.row, self.column))
+        {
+            Some((name, _, _)) => f.write_str(name),
+            None => write!(
+                f,
+                "row {}, column {}",
+                self.row.written(),
+                self.column.written()
+            ),
+        }
+    }
+}
+
+/// Reads an anchor: a corner (`top-left`, `top-right`, `bottom-left`, `bottom-right`), or `row <line>, column
+/// <line>`, where a line is a whole number from 1 to 255 counted from the top or the left, a negative one counted
+/// from the bottom or the right (`-1` is the last), or `first` or `last`. `row <line>, first` and `row <line>,
+/// last` say the column in short, as ADR 0011's `row 1, last` does. Spaces around the comma do not matter; the
+/// words are written in small letters. `dial <n>`, which ADR 0011 names too, is recognised and refused, because
+/// no surface has dials yet.
+impl FromStr for Anchor {
+    type Err = ParseAnchorError;
+
+    fn from_str(written: &str) -> Result<Self, ParseAnchorError> {
+        fn line(written: &str) -> Option<Line> {
+            match written {
+                "first" => return Some(Line::First(0)),
+                "last" => return Some(Line::Last(0)),
+                _ => {}
+            }
+            let (from_end, digits) = match written.strip_prefix('-') {
+                Some(digits) => (true, digits),
+                None => (false, written),
+            };
+            let canonical = !digits.is_empty()
+                && digits.bytes().all(|byte| byte.is_ascii_digit())
+                && !digits.starts_with('0');
+            let number: u8 = canonical.then(|| digits.parse().ok()).flatten()?;
+            Some(match from_end {
+                true => Line::Last(number - 1),
+                false => Line::First(number - 1),
+            })
+        }
+        fn word<'a>(written: &'a str, word: &str) -> Option<&'a str> {
+            let rest = written.strip_prefix(word)?;
+            let trimmed = rest.trim_start();
+            (trimmed.len() < rest.len()).then_some(trimmed)
+        }
+
+        let written = written.trim();
+        if let Some((_, row, column)) = CORNERS.iter().find(|(name, _, _)| *name == written) {
+            return Ok(Self {
+                row: *row,
+                column: *column,
+            });
+        }
+        if word(written, "dial").is_some() {
+            return Err(ParseAnchorError::Dial);
+        }
+        let (row, column) = written
+            .split_once(',')
+            .ok_or(ParseAnchorError::NotAnAnchor)?;
+        let row = word(row.trim(), "row")
+            .and_then(line)
+            .ok_or(ParseAnchorError::NotAnAnchor)?;
+        let column = match column.trim() {
+            "first" => Line::First(0),
+            "last" => Line::Last(0),
+            column => word(column, "column")
+                .and_then(line)
+                .ok_or(ParseAnchorError::NotAnAnchor)?,
+        };
+        Ok(Self { row, column })
+    }
+}
+
+/// Text that is not an anchor of a slot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ParseAnchorError {
+    /// Not written as an anchor is written.
+    NotAnAnchor,
+    /// An anchor on a dial, which no surface has yet.
+    Dial,
+}
+
+impl fmt::Display for ParseAnchorError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            ParseAnchorError::NotAnAnchor => {
+                "an anchor is a corner, such as 'top-left' or 'bottom-right', or a row and a column, such as \
+                 'row 1, last' or 'row -1, column -3', counted from 1 and from the end when negative"
+            }
+            ParseAnchorError::Dial => {
+                "slots on dials are not supported yet: no surface has dials so far; an anchor is a key of the grid"
+            }
+        })
+    }
+}
+
+impl core::error::Error for ParseAnchorError {}
+
+/// The keys that the slots of a layout template take on one grid. A slot holds its key on every page, whatever
+/// the content; a paging slot only says where a paging key goes when the content needs paging keys, and its
+/// key holds content otherwise, as ADR 0011 says the automatic layout adds paging slots only when the content
+/// overflows.
+///
+/// A slot whose anchor is outside the grid is not on it, and of two slots whose anchors fall on one key of a
+/// small grid the earlier takes it. Only the slots that are on the grid are kept, so this costs memory for the
+/// template's slots and not for the grid.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Slots {
+    grid: Grid,
+    /// The keys that slots hold on every page, each with the index of its slot, in the order of the keys.
+    held: Vec<(usize, usize)>,
+    /// Where the paging keys go, if a paging slot says so.
+    previous: Option<usize>,
+    next: Option<usize>,
+}
+
+impl Slots {
+    /// The slots of a template on a grid. Each slot is its anchor and, for a paging slot, the direction it turns;
+    /// a slot is referred to by its index in this sequence ([`Cell::Slot`]). A second paging slot for one
+    /// direction is passed over, as a configuration's validation refuses it.
+    pub fn on(grid: Grid, slots: impl IntoIterator<Item = (Anchor, Option<Direction>)>) -> Self {
+        let mut held = Vec::new();
+        let (mut previous, mut next) = (None, None);
+        for (index, (anchor, turns)) in slots.into_iter().enumerate() {
+            let Some(key) = anchor.key(grid) else {
+                continue;
+            };
+            let taken = |key| {
+                held.iter().any(|&(held, _)| held == key)
+                    || previous == Some(key)
+                    || next == Some(key)
+            };
+            if taken(key) {
+                continue;
+            }
+            match turns {
+                None => held.push((key, index)),
+                Some(Direction::Previous) if previous.is_none() => previous = Some(key),
+                Some(Direction::Next) if next.is_none() => next = Some(key),
+                Some(_) => {}
+            }
+        }
+        held.sort_unstable();
+        Self {
+            grid,
+            held,
+            previous,
+            next,
+        }
+    }
+
+    /// No slots on a grid.
+    pub fn none(grid: Grid) -> Self {
+        Self::on(grid, [])
+    }
+
+    pub fn grid(&self) -> Grid {
+        self.grid
+    }
+
+    /// The slot that holds a key on every page, if one does.
+    pub fn holds(&self, key: usize) -> Option<usize> {
+        let index = self.held.binary_search_by_key(&key, |&(key, _)| key);
+        index.ok().map(|index| self.held[index].1)
+    }
+
+    /// Whether a slot holds the key or turns the pages there, so that a fixed variant cannot give it to an entry.
+    pub fn takes(&self, key: usize) -> bool {
+        self.holds(key).is_some() || self.previous == Some(key) || self.next == Some(key)
+    }
+
+    /// Whether the slots leave room for `entries` entries laid out automatically; see [`fits`].
+    fn fit(&self, entries: usize) -> bool {
+        let held = self.held.len();
+        fits(self.grid.keys(), held, self.grid.keys() - held, entries)
+    }
+
+    /// Resolves one page of the automatic layout around the slots: `entries` entries, already in the screen's
+    /// order, flow along the rows past the keys the slots hold and continue on further pages, with the paging
+    /// keys where the paging slots say or on the last keys that are free. If the slots leave no room for that
+    /// ([`fits`]), the page is laid out without them, so that no entry is lost.
+    pub fn automatic(&self, entries: usize, page: usize) -> Page {
+        if !self.fit(entries) {
+            return automatic(entries, self.grid, page);
+        }
+        lay_out(page, self, |_| None, 0, entries, |entry| entry)
+    }
+}
+
 /// What one key shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Cell {
@@ -115,6 +368,8 @@ pub enum Cell {
     Empty,
     /// The entry with this index in the screen's content.
     Entry(usize),
+    /// The slot of the screen's layout template with this index, which holds its key on every page.
+    Slot(usize),
     /// A key that turns the page.
     Turn(Turn),
 }
@@ -153,29 +408,42 @@ const PAGING_KEYS: usize = 2;
 ///
 /// Paging keys appear only when the content does not fit on one page. They then take the last two keys of
 /// every page, previous before next. A grid of one or two keys has no room for them next to content: its pages
-/// hold content only, and something else on the surface or in the layout template has to turn them.
+/// hold content only, and something else on the surface has to turn them.
 ///
-/// Every entry is on exactly one page, so no surface drops content (S-18).
+/// Every entry is on exactly one page, so no surface drops content (S-18). [`Slots::automatic`] is the same
+/// around the slots of a layout template.
 pub fn automatic(entries: usize, grid: Grid, page: usize) -> Page {
-    lay_out(grid, page, |_| None, grid.keys(), entries, |entry| entry)
+    lay_out(
+        page,
+        &Slots::none(grid),
+        |_| None,
+        0,
+        entries,
+        |entry| entry,
+    )
 }
 
-/// A fixed variant of a screen's layout for one grid (ADR 0011), resolved against the screen's entries: the
-/// keys of the first page it gives to entries. The entries it does not position flow around them, in their
-/// order, into the keys that are left and on to further pages, as in the automatic layout; so a variant may
-/// position a few entries and leave the rest to flow, and no entry is ever dropped (S-18).
+/// A fixed variant of a screen's layout for one grid (ADR 0011), resolved against the screen's entries and its
+/// layout template: the keys of the first page it gives to entries. The entries it does not position flow
+/// around them, in their order, into the keys that are left and on to further pages, as in the automatic
+/// layout; so a variant may position a few entries and leave the rest to flow, and no entry is ever dropped
+/// (S-18). The keys the template's slots take ([`Slots`]) are the template's on every page; a position the
+/// variant gives at such a key is passed over and its entry flows.
 ///
-/// When the content does not fit on the first page, the paging keys take the last two keys that the variant
-/// leaves free, previous before next, and keep them on every page, so that they do not move under the finger.
-/// The later pages hold flowing entries on every other key; the entries the variant positions are on the first
-/// page only. A grid of one or two keys has no paging keys, as in the automatic layout.
+/// When the content does not fit on the first page, the paging keys go where the template's paging slots say,
+/// or else to the last keys that the variant and the slots leave free, previous before next, and keep them on
+/// every page, so that they do not move under the finger. The later pages hold flowing entries on every key
+/// the slots leave; the entries the variant positions are on the first page only. A grid of one or two keys
+/// without slots has no paging keys, as in the automatic layout.
 ///
-/// A variant that leaves fewer than two keys free on a grid of more than two, while there are entries that do
-/// not fit, has no room for the paging keys; the screen is then laid out automatically, which loses nothing.
-/// A configuration's validation refuses such a variant, so that a layout never means less than it says.
+/// A variant that leaves too few keys free for the paging keys its content needs, or a template that leaves no
+/// key for content next to them ([`fits`]), has no room for the paging keys; the screen is then laid out
+/// automatically around the slots, or without them if they do not fit either, which loses nothing. A
+/// configuration's validation refuses such a variant, so that a layout never means less than it says.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pinned {
-    grid: Grid,
+    /// The slots of the screen's template on the variant's grid.
+    slots: Slots,
     /// How many entries the screen has.
     entries: usize,
     /// The keys of the first page the variant gives to entries, each with its entry, in the order of the keys.
@@ -187,37 +455,52 @@ pub struct Pinned {
 }
 
 impl Pinned {
-    /// A variant for `grid` of a screen with `entries` entries, which puts the entry with the index of each
-    /// pair at the pair's position. A pair whose entry is not there, whose position is outside the grid, or
-    /// whose entry or key an earlier pair took is passed over, and its entry flows with the others.
+    /// A variant for `grid` of a screen with `entries` entries and no template, which puts the entry with the
+    /// index of each pair at the pair's position; see [`around`](Self::around).
     pub fn new(
         grid: Grid,
+        entries: usize,
+        positions: impl IntoIterator<Item = (usize, Position)>,
+    ) -> Self {
+        Self::around(Slots::none(grid), entries, positions)
+    }
+
+    /// A variant for the grid of `slots` of a screen with `entries` entries, which puts the entry with the index
+    /// of each pair at the pair's position. A pair whose entry is not there, whose position is outside the grid
+    /// or taken by a slot, or whose entry or key an earlier pair took is passed over, and its entry flows with
+    /// the others.
+    pub fn around(
+        slots: Slots,
         entries: usize,
         positions: impl IntoIterator<Item = (usize, Position)>,
     ) -> Self {
         let mut pins = BTreeMap::new();
         let mut positioned = vec![false; entries];
         for (entry, position) in positions {
-            let Some(key) = grid.index(position) else {
+            let Some(key) = slots.grid.index(position) else {
                 continue;
             };
-            if entry < entries && !positioned[entry] && !pins.contains_key(&key) {
+            if entry < entries
+                && !positioned[entry]
+                && !pins.contains_key(&key)
+                && !slots.takes(key)
+            {
                 pins.insert(key, entry);
                 positioned[entry] = true;
             }
         }
         let flowing = (0..entries).filter(|&entry| !positioned[entry]).collect();
         Self {
-            grid,
+            slots,
             entries,
             pins: pins.into_iter().collect(),
             flowing,
         }
     }
 
-    /// How many keys of the first page the variant leaves free.
+    /// How many keys of the first page the variant and the slots leave free.
     fn free(&self) -> usize {
-        self.grid.keys() - self.pins.len()
+        self.slots.grid.keys() - self.slots.held.len() - self.pins.len()
     }
 
     /// The entry the variant puts at a key of the first page.
@@ -228,64 +511,73 @@ impl Pinned {
 
     /// The grid the variant is for.
     pub fn grid(&self) -> Grid {
-        self.grid
+        self.slots.grid
     }
 
     /// Whether the variant leaves room for the paging keys its content needs; see [`Pinned`].
     pub fn fits(&self) -> bool {
-        fits(self.grid.keys(), self.free(), self.flowing.len())
+        let keys = self.slots.grid.keys();
+        fits(keys, self.slots.held.len(), self.free(), self.flowing.len())
     }
 
     /// Resolves one page.
     pub fn page(&self, page: usize) -> Page {
         if !self.fits() {
-            return automatic(self.entries, self.grid, page);
+            return self.slots.automatic(self.entries, page);
         }
         lay_out(
-            self.grid,
             page,
+            &self.slots,
             |key| self.pinned(key),
-            self.free(),
+            self.pins.len(),
             self.flowing.len(),
             |index| self.flowing[index],
         )
     }
 }
 
-/// Whether a grid of `keys` keys, of which `free` are free on the first page, has room for the paging keys that
-/// `flowing` entries need: none are needed if they fit on the first page or if the grid is too small for paging
-/// keys, and two otherwise.
-pub fn fits(keys: usize, free: usize, flowing: usize) -> bool {
-    flowing <= free || keys <= PAGING_KEYS || free >= PAGING_KEYS
+/// Whether a grid of `keys` keys, of which slots of a template hold `held` on every page and `free` are free on
+/// the first page, has room for the paging keys that `flowing` entries need, and for at least one entry on
+/// every page next to them. None are needed if the entries fit on the first page, and none can be had on a grid
+/// of one or two keys without slots, whose pages hold content only; otherwise two keys must be free on the first
+/// page, and the slots must leave more than two keys on the later ones.
+pub fn fits(keys: usize, held: usize, free: usize, flowing: usize) -> bool {
+    flowing <= free
+        || (held == 0 && keys <= PAGING_KEYS)
+        || (keys - held > PAGING_KEYS && free >= PAGING_KEYS)
 }
 
-/// Lays out one page of a grid. `first` says which entry the first page has at a key before anything flows,
-/// `free` is how many keys of the first page it leaves, and `entry` gives the flowing entries in their order:
-/// `flowing` of them. They fill the free keys of the first page and every key of later pages, apart from the
-/// paging keys, which are the last two keys free on the first page. The caller sees to it that they are there
-/// ([`fits`]).
+/// Lays out one page of the grid of `slots`. The keys the slots hold are theirs on every page. `first` says which
+/// entry the first page has at a key before anything flows, `pins` how many keys it gives so, and `entry` gives
+/// the flowing entries in their order: `flowing` of them. They fill the keys of the first page that are left and
+/// every key of later pages that the slots leave, apart from the paging keys, which go where the paging slots say
+/// or else to the last keys free on the first page. The caller sees to it that they are there ([`fits`]).
 fn lay_out(
-    grid: Grid,
     page: usize,
+    slots: &Slots,
     first: impl Fn(usize) -> Option<usize>,
-    free: usize,
+    pins: usize,
     flowing: usize,
     entry: impl Fn(usize) -> usize,
 ) -> Page {
-    let keys = grid.keys();
-    let paged = flowing > free && keys > PAGING_KEYS;
+    let keys = slots.grid.keys();
+    let held = slots.held.len();
+    let free = keys - held - pins;
+    let paged = flowing > free && keys - held > PAGING_KEYS;
     // The paging keys, previous and next; none for a page without them.
     let (previous, next) = if paged {
-        let mut free_keys = (0..keys).rev().filter(|&key| first(key).is_none());
-        let next = free_keys.next();
-        (free_keys.next(), next)
+        let mut spare = (0..keys)
+            .rev()
+            .filter(|&key| !slots.takes(key) && first(key).is_none());
+        let next = slots.next.or_else(|| spare.next());
+        (slots.previous.or_else(|| spare.next()), next)
     } else {
         (None, None)
     };
     let reserved = if paged { PAGING_KEYS } else { 0 };
     // How many flowing entries the first page holds, and how many every later page.
     let on_first = free - reserved;
-    let per_page = keys - reserved;
+    let per_page = keys - held - reserved;
 
     let count = if flowing <= free {
         1
@@ -310,6 +602,8 @@ fn lay_out(
                     direction: Direction::Next,
                     to: (number + 1 < count).then_some(number + 1),
                 })
+            } else if let Some(slot) = slots.holds(key) {
+                Cell::Slot(slot)
             } else if let Some(entry) = first(key).filter(|_| number == 0) {
                 Cell::Entry(entry)
             } else if next_entry < flowing {
@@ -727,6 +1021,356 @@ mod tests {
                             let first = pinned.page(0);
                             for &(key, entry) in &pinned.pins {
                                 assert_eq!(first.cells[key], Entry(entry), "{context:?}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn anchor(written: &str) -> Anchor {
+        written.parse().unwrap()
+    }
+
+    #[test]
+    fn an_anchor_is_a_corner_or_a_row_and_a_column_counted_from_either_end() {
+        let first = Line::First(0);
+        let last = Line::Last(0);
+        for (written, row, column) in [
+            ("top-left", first, first),
+            ("top-right", first, last),
+            ("bottom-left", last, first),
+            ("bottom-right", last, last),
+            ("row 1, last", first, last),
+            ("row 2, first", Line::First(1), first),
+            ("row -1, column -3", last, Line::Last(2)),
+            ("row 255, column -255", Line::First(254), Line::Last(254)),
+            ("row last, column 2", last, Line::First(1)),
+            ("  row 1 ,  column   4 ", first, Line::First(3)),
+        ] {
+            assert_eq!(anchor(written), Anchor { row, column }, "{written:?}");
+        }
+        for written in [
+            "",
+            "top",
+            "left-top",
+            "Top-Left",
+            "row 0, last",
+            "row 1",
+            "row 1, column 0",
+            "row 01, last",
+            "row +1, last",
+            "row 256, last",
+            "row -256, last",
+            "row 1 last",
+            "row1, last",
+            "row 1, col 2",
+            "row 1, column 2, column 3",
+            "column 1, row 1",
+            "row -0, last",
+        ] {
+            assert_eq!(
+                written.parse::<Anchor>(),
+                Err(ParseAnchorError::NotAnAnchor),
+                "{written:?}"
+            );
+        }
+        assert_eq!("dial 1".parse::<Anchor>(), Err(ParseAnchorError::Dial));
+    }
+
+    #[test]
+    fn an_anchor_is_written_as_it_is_read() {
+        for written in [
+            "top-left",
+            "bottom-right",
+            "row 2, column -1",
+            "row -2, column 3",
+        ] {
+            assert_eq!(anchor(written).to_string(), written);
+            assert_eq!(anchor(&anchor(written).to_string()), anchor(written));
+        }
+        assert_eq!(anchor("row 1, last").to_string(), "top-right");
+        assert_eq!(anchor("row -1, column 1").to_string(), "bottom-left");
+    }
+
+    #[test]
+    fn an_anchor_is_at_one_key_on_every_grid_large_enough_for_it() {
+        let (mini, mk2, xl) = (grid(2, 3), grid(3, 5), grid(4, 8));
+        assert_eq!(anchor("top-left").key(mini), Some(0));
+        assert_eq!(anchor("bottom-right").key(mini), Some(5));
+        assert_eq!(anchor("bottom-right").key(xl), Some(31));
+        assert_eq!(anchor("row 1, last").key(mk2), Some(4));
+        assert_eq!(anchor("row -1, column -3").key(xl), Some(29));
+        assert_eq!(anchor("row -1, column -3").key(mini), Some(3));
+        // Past the edge of a small grid there is no key.
+        assert_eq!(anchor("row 3, column 1").key(mini), None);
+        assert_eq!(anchor("row 1, column -4").key(mini), None);
+        assert_eq!(anchor("row 3, column 1").key(mk2), Some(10));
+    }
+
+    fn back_at(written: &str) -> (Anchor, Option<Direction>) {
+        (anchor(written), None)
+    }
+
+    fn turn_at(written: &str, direction: Direction) -> (Anchor, Option<Direction>) {
+        (anchor(written), Some(direction))
+    }
+
+    #[test]
+    fn slots_outside_a_grid_or_on_a_key_taken_already_are_not_on_it() {
+        // On one row, the top left and the bottom left are one key: the earlier slot has it.
+        let row = Slots::on(
+            grid(1, 4),
+            [
+                back_at("top-left"),
+                back_at("bottom-left"),
+                back_at("row 2, column 1"),
+                turn_at("top-right", Direction::Next),
+                turn_at("bottom-right", Direction::Previous),
+                turn_at("row 1, column 2", Direction::Next),
+            ],
+        );
+        assert_eq!(row.holds(0), Some(0));
+        assert_eq!((row.held.len(), row.previous, row.next), (1, None, Some(3)));
+        assert!(row.takes(3) && !row.takes(1));
+    }
+
+    #[test]
+    fn slots_hold_their_keys_and_the_paging_keys_go_where_the_template_says() {
+        let slots = Slots::on(
+            grid(2, 3),
+            [
+                back_at("top-left"),
+                turn_at("bottom-left", Direction::Previous),
+                turn_at("bottom-right", Direction::Next),
+            ],
+        );
+        let slot = Cell::Slot(0);
+        assert_eq!(
+            slots.automatic(6, 0).cells,
+            [
+                slot,
+                Entry(0),
+                Entry(1),
+                previous(None),
+                Entry(2),
+                next(Some(1))
+            ]
+        );
+        assert_eq!(
+            slots.automatic(6, 1).cells,
+            [
+                slot,
+                Entry(3),
+                Entry(4),
+                previous(Some(0)),
+                Entry(5),
+                next(None)
+            ]
+        );
+        // Five entries fit beside "back", and the paging slots hold two of them.
+        assert_eq!(
+            slots.automatic(5, 0).cells,
+            [slot, Entry(0), Entry(1), Entry(2), Entry(3), Entry(4)]
+        );
+        // A paging slot for one direction only: the other paging key takes the last free key.
+        let next_only = Slots::on(grid(2, 3), [turn_at("top-left", Direction::Next)]);
+        assert_eq!(
+            next_only.automatic(7, 0).cells,
+            [
+                next(Some(1)),
+                Entry(0),
+                Entry(1),
+                Entry(2),
+                Entry(3),
+                previous(None)
+            ]
+        );
+    }
+
+    #[test]
+    fn slots_that_leave_no_room_for_content_are_left_off_that_grid() {
+        // Three keys, "back" and paging keys leave none for content; the grid is laid out without the slot.
+        let three = Slots::on(grid(1, 3), [back_at("top-left")]);
+        assert_eq!(three.automatic(5, 0), automatic(5, grid(1, 3), 0));
+        // Content that fits beside the slot needs no paging keys, and the slot stays.
+        assert_eq!(
+            three.automatic(2, 0).cells,
+            [Cell::Slot(0), Entry(0), Entry(1)]
+        );
+        // Two keys, one of them "back": nothing turns the pages, so the slot gives way.
+        let two = Slots::on(grid(1, 2), [back_at("top-left")]);
+        assert_eq!(two.automatic(3, 1), automatic(3, grid(1, 2), 1));
+        assert_eq!(two.automatic(1, 0).cells, [Cell::Slot(0), Entry(0)]);
+        // A grid held by slots entirely shows them when there is nothing else.
+        let one = Slots::on(grid(1, 1), [back_at("top-left")]);
+        assert_eq!(one.automatic(0, 0).cells, [Cell::Slot(0)]);
+        assert_eq!(one.automatic(1, 0).cells, [Entry(0)]);
+    }
+
+    #[test]
+    fn a_variant_flows_around_the_slots_and_gives_way_to_them_where_it_does_not_fit() {
+        let slots = || Slots::on(grid(2, 3), [back_at("top-left")]);
+        // Entry 2 was to be at the top left, which "back" holds: it flows.
+        let pinned = Pinned::around(slots(), 4, [(2, at(0, 0)), (3, at(0, 1))]);
+        assert_eq!(
+            pinned.page(0).cells,
+            [Cell::Slot(0), Entry(3), Entry(0), Entry(1), Entry(2), Empty]
+        );
+        // Four positioned entries and "back" leave one key, too few for paging keys: laid out around the slot.
+        let crowded = Pinned::around(
+            slots(),
+            7,
+            (0..4).map(|entry| (entry, grid(2, 3).position(entry + 1).unwrap())),
+        );
+        assert!(!crowded.fits());
+        for page in 0..4 {
+            assert_eq!(crowded.page(page), slots().automatic(7, page));
+        }
+    }
+
+    /// Checked for every grid up to 4 × 5, every content size up to 30, templates of up to five slots at anchors
+    /// near every edge, and variants taken from a fixed sequence of numbers: an entry is on exactly one page, a
+    /// slot that holds its key is at its anchor on every page, the paging keys keep their places from page to page
+    /// and are at the paging slots' anchors, and an entry the variant positions is at its key on the first page.
+    /// Where the slots leave no room for content, the page is the one without them.
+    #[test]
+    fn slots_are_on_their_anchors_on_every_page_and_every_entry_is_shown_exactly_once() {
+        let mut seed: u64 = 0x9e37_79b9_7f4a_7c15;
+        let mut random = move |below: usize| {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) as usize % below
+        };
+        let anchors = [
+            "top-left",
+            "top-right",
+            "bottom-left",
+            "bottom-right",
+            "row 1, column 2",
+            "row -1, column -2",
+            "row 2, column 1",
+            "row -2, column -1",
+            "row 3, column 3",
+            "row 1, column -3",
+        ];
+        for rows in 1..=4 {
+            for columns in 1..=5 {
+                let grid = grid(rows, columns);
+                for entries in 0..=30 {
+                    for _ in 0..6 {
+                        let template: Vec<(Anchor, Option<Direction>)> = (0..random(6))
+                            .map(|_| {
+                                let turns = match random(4) {
+                                    0 => Some(Direction::Previous),
+                                    1 => Some(Direction::Next),
+                                    _ => None,
+                                };
+                                (anchor(anchors[random(anchors.len())]), turns)
+                            })
+                            .collect();
+                        let slots = Slots::on(grid, template.iter().copied());
+                        let positions: Vec<(usize, Position)> = (0..random(grid.keys() + 1))
+                            .map(|_| {
+                                (
+                                    random(entries.max(1)),
+                                    grid.position(random(grid.keys())).unwrap(),
+                                )
+                            })
+                            .collect();
+                        let pinned =
+                            Pinned::around(slots.clone(), entries, positions.iter().copied());
+                        let context = (rows, columns, entries, &template, &positions);
+                        for variant in [false, true] {
+                            let page = |number| match variant {
+                                true => pinned.page(number),
+                                false => slots.automatic(entries, number),
+                            };
+                            let with_slots = match variant {
+                                true => pinned.fits() || slots.fit(entries),
+                                false => slots.fit(entries),
+                            };
+                            let count = page(0).count;
+                            let mut shown = Vec::new();
+                            let mut turns = None;
+                            for number in 0..count {
+                                let page = page(number);
+                                assert_eq!(
+                                    (page.number, page.count, page.cells.len()),
+                                    (number, count, grid.keys()),
+                                    "{context:?}"
+                                );
+                                let here: Vec<(usize, Direction)> = (page.cells.iter().enumerate())
+                                    .filter_map(|(key, cell)| match cell {
+                                        Cell::Turn(turn) => Some((key, turn.direction)),
+                                        _ => None,
+                                    })
+                                    .collect();
+                                assert_eq!(*turns.get_or_insert(here.clone()), here, "{context:?}");
+                                if with_slots {
+                                    for &(key, slot) in &slots.held {
+                                        assert_eq!(
+                                            page.cells[key],
+                                            Cell::Slot(slot),
+                                            "{context:?}"
+                                        );
+                                    }
+                                    for (key, direction) in &here {
+                                        let wanted = match direction {
+                                            Direction::Previous => slots.previous,
+                                            Direction::Next => slots.next,
+                                        };
+                                        assert!(
+                                            wanted.is_none_or(|wanted| wanted == *key),
+                                            "{context:?}"
+                                        );
+                                    }
+                                    assert_eq!(
+                                        page.cells
+                                            .iter()
+                                            .filter(|cell| matches!(cell, Cell::Slot(_)))
+                                            .count(),
+                                        slots.held.len(),
+                                        "{context:?}"
+                                    );
+                                } else {
+                                    assert!(
+                                        !page
+                                            .cells
+                                            .iter()
+                                            .any(|cell| matches!(cell, Cell::Slot(_))),
+                                        "{context:?}"
+                                    );
+                                }
+                                if count > 1 && !here.is_empty() {
+                                    assert_eq!(here.len(), 2, "{context:?}");
+                                }
+                                let on_page: Vec<usize> = page
+                                    .cells
+                                    .iter()
+                                    .filter_map(|cell| match cell {
+                                        Entry(entry) => Some(*entry),
+                                        _ => None,
+                                    })
+                                    .collect();
+                                assert!(
+                                    !on_page.is_empty() || entries == 0,
+                                    "an empty page: {context:?}"
+                                );
+                                shown.extend(on_page);
+                            }
+                            shown.sort_unstable();
+                            assert_eq!(shown, (0..entries).collect::<Vec<_>>(), "{context:?}");
+                            if variant && pinned.fits() {
+                                // A variant does not change how many pages the screen has.
+                                assert_eq!(count, slots.automatic(entries, 0).count, "{context:?}");
+                                let first = pinned.page(0);
+                                for &(key, entry) in &pinned.pins {
+                                    assert!(!slots.takes(key), "{context:?}");
+                                    assert_eq!(first.cells[key], Entry(entry), "{context:?}");
+                                }
                             }
                         }
                     }

@@ -332,7 +332,7 @@ fn layout(
         }
         let flowing = screen.placements.len() - placed.len();
         let free = grid.keys() - placed.len();
-        if !layout::fits(grid.keys(), free, flowing) {
+        if !layout::fits(grid.keys(), 0, free, flowing) {
             problem(
                 at,
                 format!(
