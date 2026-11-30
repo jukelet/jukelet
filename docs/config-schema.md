@@ -459,8 +459,8 @@ part, in `jukelet-core::config` (the model, its validation, and the merge of lay
 | `stations` | Exactly one station, with `surfaces` (`plugin` and `settings` each; every device the plugin reports is used), `output` (`<output>/<device>`), `default-profile`, `brightness` (0 to 100 per cent) and `dim: { after-inactivity, to }` (a time as `90s`, `2m` or `1h`, and a brightness no higher than the station's). Without the last two a surface is left as bright as it is. The surface plugin `streamdeck` takes no settings and can be a surface once; `match:` of the draft is not built |
 | `household` | `layout-template`: the template of every screen that does not choose its own |
 | `profiles` | `name` and `home`. Not read: `layout-template`, which comes with profiles (milestone 0.2) |
-| `templates` | `slots`, each with an `anchor` and an `action`: `nav.back`, `nav.home`, `nav.previous-page` or `nav.next-page`, without `with` |
-| `screens` | `name`, `placements` with `order`, `label`, `icon` (`emoji`, `file`, or both) and at most one of `item`, `screen` (the key of a screen a press opens) and `action` (`nav.back` or `nav.home`, without `with`), `layout` with `mode` (`automatic`, the default, or `fixed`) and the `variants` of a fixed layout, `template` (a template's key, or `false` for none) and `slots` (the slots of the template the screen drops, each with `false`). Not read: the layout's `sort` and `new-placement` |
+| `templates` | `slots`, each with an `anchor` and either an `action` (`nav.back`, `nav.home`, `nav.previous-page` or `nav.next-page`, without `with`) or a `widget` (`now-playing`) |
+| `screens` | `name`, `placements` with `order`, `label`, `icon` (`emoji`, `file`, or both) and at most one of `item`, `screen` (the key of a screen a press opens), `action` (`nav.back` or `nav.home`, without `with`) and `widget` (`now-playing`), `layout` with `mode` (`automatic`, the default, or `fixed`) and the `variants` of a fixed layout, `template` (a template's key, or `false` for none) and `slots` (the slots of the template the screen drops, each with `false`). Not read: the layout's `sort` and `new-placement` |
 
 Everything else in this document, and every unknown key, is refused with an error. A document never means less
 than it says: one that sets a limit must not load without the limit.
@@ -573,6 +573,18 @@ What the first meeting with a YAML reader (`serde-saphyr` 2.2.0, 2026-11-29) set
   in a screen's `slots` that no template has. A slot that another template has and the screen's does not is passed
   over, so that a higher layer can switch a screen's template or opt it out with one value. These choices wait for
   the owner's confirmation (`plan-0.1.md`, section 1, D10).
+- The now-playing widget (milestone 0.1, row B5; F-ACT-6) is written `widget: now-playing`: in a slot in the place of
+  its `action`, or on a placement in the place of its `item`, `screen` or `action`. The draft had no way of writing a
+  widget; its `child` template has a slot `what` with the action `say.now-playing`, which speaks and is not built. A
+  slot has exactly one of `action` and `widget`, and one with both or neither is refused at its line; so a higher layer
+  that turns a slot of a file into the widget removes the slot's action in the same change
+  (`back: { widget: now-playing, action: { $remove: true } }`), as a placement that turns from an item into a screen
+  does, while adding a slot with the widget, or dropping it on a screen, is one value. The widget shows what the
+  station's output plays of Jukelet's, as the placement whose press started it shows it now (its icon, and its label
+  or else the item's title), with its state: the busy indicator while it starts, and the mark of a start that timed
+  out. While nothing plays a slot's key is dark, and a placement shows its own `label` and `icon`. A press on it does
+  nothing. Of the widgets of F-ACT-6 only `now-playing` is read; another name is refused. These choices wait for the
+  owner's confirmation (`plan-0.1.md`, section 1, D13).
 - The device in `<output>/<device>` is the identifier the output plugin reports, and it must have the form of a
   configuration key. The draft's `outputs.<key>.devices` with `match`, which gives a device a key of the
   household's choosing, and `match` on surfaces are not read yet.

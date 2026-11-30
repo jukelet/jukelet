@@ -8,7 +8,7 @@
 
 use crate::id::{ConfigKey, ItemId, Slug};
 use crate::layout::{Anchor, Direction, Grid, Page, Pinned, Position, Slots};
-use crate::tile::Icon;
+use crate::tile::{Icon, Widget};
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -51,6 +51,9 @@ pub enum Target {
     Screen(ConfigKey),
     /// An action of its own, without an item.
     Action(Action),
+    /// A widget, which shows something that changes by itself; a press on it does nothing. The placement's label
+    /// and icon are what it shows while it has nothing to show.
+    Widget(Widget),
 }
 
 /// A bare action. Layout templates (ADR 0011) put the same actions into fixed slots ([`Slot`]).
@@ -92,12 +95,14 @@ pub struct Slot {
     pub content: SlotContent,
 }
 
-/// What a slot shows and does. The now-playing widget (row B5) and the other contents of the schema draft
-/// (volume, "what's this song", the active profile) come with their features.
+/// What a slot shows and does. The other contents of the schema draft (volume, "what's this song", the active
+/// profile) come with their features.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SlotContent {
     /// A key with this action, as a placement with the bare action would be.
     Action(Action),
+    /// A key with this widget, as a placement with the widget and without a label or an icon would be.
+    Widget(Widget),
     /// Where the paging key in this direction goes when the content needs paging keys. Its key holds content
     /// when it does not (ADR 0011: the automatic layout adds paging slots only when the content overflows).
     Paging(Direction),
@@ -108,7 +113,7 @@ impl SlotContent {
     pub fn turns(self) -> Option<Direction> {
         match self {
             SlotContent::Paging(direction) => Some(direction),
-            SlotContent::Action(_) => None,
+            SlotContent::Action(_) | SlotContent::Widget(_) => None,
         }
     }
 }

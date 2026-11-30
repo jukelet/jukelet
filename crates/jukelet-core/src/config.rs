@@ -6,9 +6,9 @@
 //! is wrong with it. A document is applied whole or not at all.
 //!
 //! This is the walking skeleton's part of `docs/config-schema.md`: sources, outputs, one station, profiles
-//! with a home screen, and library screens with placements that play an item, open another screen or go back
-//! or home, laid out automatically or with a fixed variant per grid, and layout templates whose slots the
-//! household and each screen choose. What the schema describes and this model does not know yet is refused with
+//! with a home screen, and library screens with placements that play an item, open another screen, go back or
+//! home, or show what plays, laid out automatically or with a fixed variant per grid, and layout templates whose
+//! slots the household and each screen choose. What the schema describes and this model does not know yet is refused with
 //! an error instead of being ignored, so a document never means less than it says.
 //!
 //! A configuration is written in several documents in layers; [`layers`] merges them into the one effective
@@ -27,7 +27,7 @@ use jukelet_domain::layout::{self, Anchor, Direction, Grid, Position, Slots};
 use jukelet_domain::screen::{
     Action, Layout, Placement, Screen, Slot, SlotContent, Target, Variant,
 };
-use jukelet_domain::tile::{Icon, ImageRef};
+use jukelet_domain::tile::{Icon, ImageRef, Widget};
 use serde::{Deserialize, Deserializer};
 
 /// The schema version this program reads.
@@ -74,12 +74,33 @@ pub struct TemplateDocument {
     pub slots: BTreeMap<Slug, SlotDocument>,
 }
 
+/// A slot holds an `action` or a `widget`, exactly one of the two.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct SlotDocument {
     /// Where the slot is, as [`Anchor`] reads it: `top-left`, `row 1, last`, `row -1, column -3`.
     pub anchor: String,
-    pub action: SlotActionDocument,
+    #[serde(default)]
+    pub action: Option<SlotActionDocument>,
+    #[serde(default)]
+    pub widget: Option<WidgetDocument>,
+}
+
+/// A widget, as written (F-ACT-6): a tile that shows something that changes by itself. The other widgets of
+/// F-ACT-6 come with their features and are refused until then.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub enum WidgetDocument {
+    /// What the station's output plays of Jukelet's.
+    #[serde(rename = "now-playing")]
+    NowPlaying,
+}
+
+impl WidgetDocument {
+    fn widget(self) -> Widget {
+        match self {
+            WidgetDocument::NowPlaying => Widget::NowPlaying,
+        }
+    }
 }
 
 /// What a slot does, as written. Navigation is read so far; the other actions of the schema come with their
@@ -220,7 +241,8 @@ pub enum LayoutMode {
     Fixed,
 }
 
-/// A placement stands for at most one thing: an `item`, a `screen` that a press opens, or a bare `action`.
+/// A placement stands for at most one thing: an `item`, a `screen` that a press opens, a bare `action`, or a
+/// `widget`, which shows its `label` and `icon` while it has nothing to show.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct PlacementDocument {
@@ -233,6 +255,8 @@ pub struct PlacementDocument {
     pub screen: Option<ConfigKey>,
     #[serde(default)]
     pub action: Option<ActionDocument>,
+    #[serde(default)]
+    pub widget: Option<WidgetDocument>,
     #[serde(default)]
     pub label: Option<String>,
     #[serde(default)]
@@ -587,11 +611,22 @@ fn template(at: &str, written: &TemplateDocument) -> Result<Vec<Slot>, Vec<Probl
             anchors.insert(anchor, other);
             continue;
         }
-        let content = match slot.action {
-            SlotActionDocument::Back => SlotContent::Action(Action::Back),
-            SlotActionDocument::Home => SlotContent::Action(Action::Home),
-            SlotActionDocument::PreviousPage => SlotContent::Paging(Direction::Previous),
-            SlotActionDocument::NextPage => SlotContent::Paging(Direction::Next),
+        let content = match (slot.action, slot.widget) {
+            (Some(SlotActionDocument::Back), None) => SlotContent::Action(Action::Back),
+            (Some(SlotActionDocument::Home), None) => SlotContent::Action(Action::Home),
+            (Some(SlotActionDocument::PreviousPage), None) => {
+                SlotContent::Paging(Direction::Previous)
+            }
+            (Some(SlotActionDocument::NextPage), None) => SlotContent::Paging(Direction::Next),
+            (None, Some(widget)) => SlotContent::Widget(widget.widget()),
+            (None, None) => {
+                problem(at, "a slot has an action or a widget".into());
+                continue;
+            }
+            (Some(_), Some(_)) => {
+                problem(at, "a slot has an action or a widget, not both".into());
+                continue;
+            }
         };
         if let SlotContent::Paging(direction) = content {
             let next = direction == Direction::Next;
@@ -718,18 +753,20 @@ pub fn validate(document: &Document) -> Result<Config, Vec<Problem>> {
                 placement.item.is_some(),
                 placement.screen.is_some(),
                 placement.action.is_some(),
+                placement.widget.is_some(),
             ];
             if targets.into_iter().filter(|&target| target).count() > 1 {
                 problem(
                     at.clone(),
-                    "a placement has an item, a screen or an action, not several".into(),
+                    "a placement has an item, a screen, an action or a widget, not several".into(),
                 );
             }
-            let target = match (&placement.screen, placement.action) {
-                (Some(to), _) => Some(Target::Screen(to.clone())),
-                (None, Some(ActionDocument::Back)) => Some(Target::Action(Action::Back)),
-                (None, Some(ActionDocument::Home)) => Some(Target::Action(Action::Home)),
-                (None, None) => item.map(Target::Item),
+            let target = match (&placement.screen, placement.action, placement.widget) {
+                (Some(to), _, _) => Some(Target::Screen(to.clone())),
+                (None, Some(ActionDocument::Back), _) => Some(Target::Action(Action::Back)),
+                (None, Some(ActionDocument::Home), _) => Some(Target::Action(Action::Home)),
+                (None, None, Some(widget)) => Some(Target::Widget(widget.widget())),
+                (None, None, None) => item.map(Target::Item),
             };
             let icon = match &placement.icon {
                 None => None,

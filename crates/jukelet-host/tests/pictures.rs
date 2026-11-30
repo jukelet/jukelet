@@ -643,3 +643,60 @@ fn a_picture_is_not_enlarged_on_the_largest_tile() {
         "{log:#?}"
     );
 }
+
+/// The now-playing widget shows the picture of the placement whose press started what plays, through the same image
+/// service and the same kept picture (ADR 0022), and a picture that changes on disk is drawn again on the widget's
+/// key too. No other picture is read for it.
+#[test]
+fn the_now_playing_widget_shows_the_picture_of_what_was_pressed() {
+    use jukelet_domain::tile::Widget;
+    let folder = folder("widget");
+    let sun = plain(16, 16, [250, 200, 40]);
+    std::fs::write(folder.join("tiles/sun.png"), png_of(&sun)).unwrap();
+    let document = household_with(&[("Słońce", "{ file: tiles/sun.png }")]).replacen(
+        "label: \"Słońce\"",
+        "label: \"Słońce\", item: { source: catalogue, path: sam/1 }",
+        1,
+    ) + "household: { layout-template: player }
+templates:
+  player:
+    slots:
+      now: { anchor: bottom-right, widget: now-playing }
+";
+    let (mut node, plugins) = started(&folder, &document);
+    assert!(node.wait_for_pictures(PATIENCE));
+    let surface = plugins.surface.borrow().clone().unwrap();
+    surface.borrow_mut().press("deck", 0, 0).unwrap();
+    node.pump();
+    let widget = |live| Tile {
+        live,
+        widget: Some(Widget::NowPlaying),
+        ..picture_tile("tiles/sun.png", None, "Słońce")
+    };
+    assert_eq!(
+        key(&plugins, 1, 2),
+        drawn_with(&widget(Live::Starting), Some(sun))
+    );
+
+    // Another picture under the same name, of another size so that the next look sees it: the placement's key
+    // and the widget's are drawn again.
+    let moon = plain(20, 20, [200, 200, 230]);
+    std::fs::write(folder.join("tiles/sun.png"), png_of(&moon)).unwrap();
+    node.advance(LOOK);
+    assert!(node.wait_for_pictures(PATIENCE));
+    assert_eq!(
+        key(&plugins, 1, 2),
+        drawn_with(&widget(Live::Starting), Some(moon.clone()))
+    );
+    assert_eq!(
+        key(&plugins, 0, 0),
+        drawn_with(
+            &Tile {
+                live: Live::Starting,
+                ..picture_tile("tiles/sun.png", None, "Słońce")
+            },
+            Some(moon)
+        )
+    );
+    let _ = std::fs::remove_dir_all(&folder);
+}

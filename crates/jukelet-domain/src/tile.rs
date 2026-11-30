@@ -3,8 +3,8 @@
 //! The core computes a description for each position, the renderer turns it into pixels, and the WebUI reads the
 //! same description for the accessible name of the key. A description is never stored.
 //!
-//! So far it has an icon, a label, a live state and badges. Background images, progress and theme tokens are
-//! added as the features that need them are built.
+//! So far it has an icon, a label, a live state, badges, and the widget it is, if it is one. Background images,
+//! progress and theme tokens are added as the features that need them are built.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -19,6 +19,18 @@ pub struct Tile {
     pub live: Live,
     /// Marks of state on the corners of the tile, at most one a corner.
     pub badges: Vec<Badge>,
+    /// The widget the tile is, if it is one: its words say so, also when it shows nothing. The renderer draws it as
+    /// any other tile.
+    pub widget: Option<Widget>,
+}
+
+/// A tile whose content changes by itself (F-ACT-6). Others of F-ACT-6 (clock, timer, remaining limit, series
+/// progress, active profile) and widgets of plugins come with their features.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Widget {
+    /// What the station's output plays of Jukelet's and its state, with the icon and the label of the placement
+    /// whose press started it. Nothing when nothing plays.
+    NowPlaying,
 }
 
 /// A small mark of state on a corner of a tile (F-TILE-3): one mechanism for every kind, which the core sets from

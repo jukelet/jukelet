@@ -12,7 +12,7 @@
 //! screen, page and history. A configuration change that removes a screen takes it out of every history, and a
 //! surface that shows it goes back to the newest screen of its history that is left, or home.
 
-use crate::playback::Playback;
+use crate::playback::{Origin, Playback};
 use crate::{Effect, Event, Output, SurfaceId};
 use alloc::collections::BTreeMap;
 use alloc::string::String;
@@ -21,7 +21,7 @@ use alloc::vec::Vec;
 use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::layout::{Cell, Direction, Grid, Page, Turn};
 use jukelet_domain::screen::{Action, Screen, SlotContent, Target};
-use jukelet_domain::tile::{Badge, BadgeKind, Corner, Icon, Live, Tile};
+use jukelet_domain::tile::{Badge, BadgeKind, Corner, Icon, Live, Tile, Widget};
 
 /// How many screens a history holds. Opening one more forgets the oldest, so a loop of screens that lead to
 /// each other cannot grow it without end; going back that far is not something a household does.
@@ -116,8 +116,11 @@ struct Shown {
 pub(crate) enum Pressed {
     /// Navigation dealt with it; these are the events.
     Handled(Vec<Output>),
-    /// The key shows this item.
-    Item(ItemId),
+    /// The key shows this item, from this placement.
+    Item {
+        item: ItemId,
+        origin: Option<Origin>,
+    },
 }
 
 /// The page of a visit on a grid, if its screen is there.
@@ -229,8 +232,8 @@ impl Navigation {
     /// What a press means. A paging key that leads somewhere turns the page; a placement with an item asks for
     /// that item; one with a screen opens it; "back" and "home" go where they say, from a placement or from a
     /// slot of the screen's template alike. A press on an empty key, on
-    /// a key the grid does not have, on a placement without a target, on a key that leads nowhere or on an
-    /// unknown surface does nothing. Every press clears the mark of an earlier refusal.
+    /// a key the grid does not have, on a placement without a target, on a widget, on a key that leads nowhere or
+    /// on an unknown surface does nothing. Every press clears the mark of an earlier refusal.
     pub(crate) fn press(&mut self, surface: SurfaceId, key: usize) -> Pressed {
         let Some(shown) = self.surfaces.get_mut(&surface) else {
             return Pressed::Handled(Vec::new());
@@ -239,6 +242,7 @@ impl Navigation {
         let Some((screen, current)) = resolve(&self.screens, &shown.trail.at, shown.grid) else {
             return Pressed::Handled(Vec::new());
         };
+        let mut origin = None;
         let target = match current.cells.get(key) {
             Some(Cell::Turn(Turn { to: Some(to), .. })) => {
                 shown.trail.at.page = screen.page(shown.grid, *to).number;
@@ -247,16 +251,24 @@ impl Navigation {
                     page: shown.trail.at.page,
                 })]);
             }
-            Some(Cell::Entry(index)) => screen.placements()[*index].target.clone(),
+            Some(Cell::Entry(index)) => {
+                let placement = &screen.placements()[*index];
+                origin = Some(Origin {
+                    screen: shown.trail.at.screen.clone(),
+                    placement: placement.key.clone(),
+                });
+                placement.target.clone()
+            }
             Some(Cell::Slot(index)) => match screen.slots()[*index].content {
                 SlotContent::Action(action) => Some(Target::Action(action)),
-                SlotContent::Paging(_) => None,
+                // A widget shows; a press on it does nothing.
+                SlotContent::Paging(_) | SlotContent::Widget(_) => None,
             },
             _ => None,
         };
         let trail = &mut shown.trail;
         let to = match target {
-            Some(Target::Item(item)) => return Pressed::Item(item),
+            Some(Target::Item(item)) => return Pressed::Item { item, origin },
             Some(Target::Screen(to)) if self.screens.contains_key(&to) => {
                 let to = Visit {
                     screen: to,
@@ -364,12 +376,16 @@ fn compose(screen: &Screen, cell: &Cell, refused: bool, lead: &Lead, playback: &
                 let target = Target::Action(action);
                 tile(Some(&target), "", None, refused, lead, playback)
             }
+            SlotContent::Widget(widget) => shows(widget, "", None, lead, playback),
             // A paging slot is a paging key where the content needs one, and is never a slot cell.
             SlotContent::Paging(_) => Tile::default(),
         },
         Cell::Entry(index) => {
             let placement = &screen.placements()[*index];
             let (target, label) = (placement.target.as_ref(), &placement.label);
+            if let Some(Target::Widget(widget)) = target {
+                return shows(*widget, label, placement.icon.as_ref(), lead, playback);
+            }
             tile(
                 target,
                 label,
@@ -387,6 +403,53 @@ fn compose(screen: &Screen, cell: &Cell, refused: bool, lead: &Lead, playback: &
                 Direction::Next => "▶",
             }))),
             ..Tile::default()
+        },
+    }
+}
+
+/// What a widget shows now. `label` and `icon` are what it shows while it has nothing to show: those its placement
+/// gives, or none in a slot, which leaves the key dark.
+///
+/// The now-playing widget shows what the station's output plays of Jukelet's, or the start that timed out on it, as
+/// the placement whose press started it shows it, with the configuration as it is now: its icon, and its label or
+/// else the item's title; and its live state, with the busy indicator while it starts. Without that placement it
+/// shows the item's title alone. Position, progress and the artwork of what plays come
+/// with stage C, which brings them from the outputs and sources.
+fn shows(
+    widget: Widget,
+    label: &str,
+    icon: Option<&Icon>,
+    lead: &Lead,
+    playback: &Playback,
+) -> Tile {
+    match widget {
+        Widget::NowPlaying => match playback.now() {
+            None => Tile {
+                icon: icon.cloned(),
+                label: label.into(),
+                widget: Some(widget),
+                ..Tile::default()
+            },
+            Some(now) => {
+                let origin = now.asked.origin.as_ref();
+                let placement = origin.and_then(|origin| {
+                    let screen = lead.screens.get(&origin.screen)?;
+                    let mut placements = screen.placements().iter();
+                    placements.find(|placement| placement.key == origin.placement)
+                });
+                let icon = placement.and_then(|placement| placement.icon.clone());
+                let label = match placement {
+                    Some(placement) if !placement.label.is_empty() => placement.label.clone(),
+                    _ => now.asked.title.clone(),
+                };
+                Tile {
+                    icon,
+                    label,
+                    live: now.live,
+                    badges: Vec::new(),
+                    widget: Some(widget),
+                }
+            }
         },
     }
 }
@@ -409,7 +472,8 @@ fn tile(
         Some(Target::Screen(to)) => (lead.screens.get(to).map(Screen::name), None),
         Some(Target::Action(Action::Back)) => (None, Some("↩")),
         Some(Target::Action(Action::Home)) => (None, Some("🏠")),
-        None => (None, None),
+        // Composed by `shows`; a widget's own label and icon are what it shows while it has nothing to show.
+        Some(Target::Widget(_)) | None => (None, None),
     };
     let live = match target {
         _ if refused => Live::Refused,
@@ -437,5 +501,6 @@ fn tile(
         label,
         live,
         badges,
+        widget: None,
     }
 }
