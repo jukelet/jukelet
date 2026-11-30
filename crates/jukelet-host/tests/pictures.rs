@@ -628,4 +628,18 @@ fn a_picture_is_not_enlarged_on_the_largest_tile() {
             .any(|line| line.contains("no tile is drawn larger than 512")),
         "{log:#?}"
     );
+    // It is said once, not at every change of what the surface would show (left by the review of B4).
+    for label in ["Bigger", "Biggest"] {
+        let changed = parse(
+            &document.replace("\"Big\"", &format!("\"{label}\"")),
+            "home.yaml",
+        )
+        .unwrap();
+        assert_eq!(node.apply(&changed, &plugins), Ok(true));
+    }
+    let log = node.take_log();
+    assert!(
+        !log.iter().any(|line| line.contains("larger than")),
+        "{log:#?}"
+    );
 }
