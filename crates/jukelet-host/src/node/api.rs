@@ -69,8 +69,9 @@ impl Node {
         }
     }
 
-    /// `playback.stop`: stop what Jukelet plays on an output. The output reports when it has stopped, and that
-    /// report is what changes the tiles and the stream; stopping a silent output succeeds and changes nothing.
+    /// `playback.stop`: stop what Jukelet plays on an output. Of an item the output made audible, the output
+    /// reports when it has stopped, and that report is what changes the tiles and the stream; an item that is still
+    /// starting is over at once, without a mark. Stopping a silent output succeeds and changes nothing.
     pub fn stop(&mut self, stop: &Stop) -> Result<(), Error> {
         if !self.playing.contains_key(&stop.output) {
             return Err(Error {
@@ -168,7 +169,9 @@ impl Node {
         let (output, now) = match event {
             Event::OutputAttached { output } => (output, Some(None)),
             // The request is over; what the output reports of it later is not recorded.
-            Event::StartTimedOut { output, .. } => (output, Some(None)),
+            Event::StartTimedOut { output, .. } | Event::StartCancelled { output, .. } => {
+                (output, Some(None))
+            }
             Event::OutputDetached { output } => (output, None),
             Event::PlayRequested { output, item, .. } => {
                 // The output is about to be handed something new; the address of the last stream is over.

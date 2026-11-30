@@ -200,6 +200,12 @@ pub enum Event {
         output: ConfigKey,
         item: ItemId,
     },
+    /// A stop was asked for while the output had not made the item audible yet. The start is over, without a mark:
+    /// the output is told to stop, and a report about the request is not recorded any more.
+    StartCancelled {
+        output: ConfigKey,
+        item: ItemId,
+    },
 }
 
 /// Why a press did not play.

@@ -467,13 +467,22 @@ fn stopping_asks_the_output_and_waits_for_its_report() {
         "and then there is nothing left to stop"
     );
 
-    // An item that has not started yet can be stopped too.
+    // An item that has not started yet can be stopped too; its start is over at once, without a mark.
     core.step(press(0));
+    let outputs = core.step(stop());
     assert_eq!(
-        core.step(stop()),
-        [Output::Effect(Effect::Stop {
+        events(&outputs),
+        [Event::StartCancelled {
+            output: living_room(),
+            item: bookworm().id
+        }]
+    );
+    assert_eq!(lives(&outputs), Some(IDLE));
+    assert_eq!(
+        outputs.last(),
+        Some(&Output::Effect(Effect::Stop {
             output: living_room()
-        })]
+        }))
     );
     assert_eq!(
         core.step(Input::StopRequested {

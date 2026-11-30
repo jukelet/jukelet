@@ -531,3 +531,39 @@ fn an_output_that_buffers_after_it_played_is_left_playing() {
     );
     assert_eq!(now(&node), Some(State::Playing));
 }
+
+/// A stop through the API while the item starts ends the start at once, without a mark and without a word in the
+/// log; the output is told to stop once (found by the review of B5).
+#[test]
+fn a_stop_while_starting_ends_the_start_quietly() {
+    use jukelet_api::playback::{NowPlaying, Stop};
+    let config = parse(
+        &HOUSEHOLD.replacen("plugin: simulated-output", "plugin: fickle-output", 1),
+        "home.yaml",
+    )
+    .unwrap();
+    let plugins = Simulators::default();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    let state = plugins.fickle.borrow().clone().unwrap();
+    let surface = plugins.surface.borrow().clone().unwrap();
+    let output: jukelet_domain::id::ConfigKey = "browser/tab".parse().unwrap();
+    node.take_log();
+
+    surface.borrow_mut().press("deck", 0, 0).unwrap();
+    node.pump();
+    node.stop(&Stop {
+        output: output.clone(),
+    })
+    .unwrap();
+    let playing = node.now_playing(&NowPlaying { output }).unwrap();
+    assert_eq!(playing.now, None);
+    assert_eq!(
+        surface.borrow().image("deck", 0, 0).cloned(),
+        drawn(Some("🚒"), "Wielki pożar", Live::Idle)
+    );
+    for _ in 0..1000 {
+        node.advance(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(state.borrow().stops, 1);
+    assert_eq!(node.take_log(), Vec::<String>::new());
+}
