@@ -22,7 +22,7 @@ Only the owner decides these. A stage that depends on an open decision stops at 
 | D6 | Where the self-hosted runner runs and which Raspberry Pi 4 measures the budgets | The owner offered a Linux machine for the runner on 2026-11-30; the Raspberry Pi 4 is not named yet | F | partly open |
 | D7 | What a surface shows when it comes back (S-26: "its current screen") | The core remembers where a surface that left was, by the name its plugin reports, and shows it there again; at most eight such surfaces are remembered (section 6) | B1 | built on the recommendation in B1; waits for the owner's confirmation |
 | D8 | Navigation shared by a station's surfaces (ADR 0011's default, F-CS-3) is not built in B1; every surface navigates on its own | Build the shared mode, with the station's `navigation: shared \| per-surface`, together with stations and profiles once ADR 0013 is decided; the roadmap puts stations and profiles in milestone 0.2. Until then every surface keeps per-surface navigation, which ADR 0011 permits and M0 already had for paging (section 6) | 0.2 | waits for the owner |
-| D9 | What a fixed layout's variant does with what it does not position, how it pages, and how a position is written: the schema draft says only that "other placements flow", and ADR 0011 that nothing is lost | Placements a variant does not position flow around it in the screen's order and on to further pages; the paging keys take the last two keys the variant leaves free, on every page; a variant that leaves no room for them is refused; a position is `[row, column]` counted from 1, and a variant is named `<columns>x<rows>`; after the review of B2, an automatic layout keeps its variants checked and unused, so that `mode: automatic` alone in a higher layer switches a screen back (section 6) | B2 | built on the recommendation in B2; waits for the owner's confirmation |
+| D9 | What a fixed layout's variant does with what it does not position, how it pages, and how a position is written: the schema draft says only that "other placements flow", and ADR 0011 that nothing is lost | Placements a variant does not position flow around it in the screen's order and on to further pages; the paging keys take the last two keys the variant leaves free, on every page; a variant that leaves no room for them is refused; a position is `[row, column]` counted from 1, and a variant is named `<columns>x<rows>`; after the review of B2, an automatic layout keeps its variants checked and unused, so that `mode: automatic` alone in a higher layer switches a screen back. Also open: a change that removes a placement a variant in another layer positions is refused (built, recommended) or the variant's entry is passed over (section 6) | B2 | built on the recommendation in B2; waits for the owner's confirmation |
 
 ADR 0014 (playback sessions) is still proposed and Sonos touches it (foreign sessions, groups). Stage C builds only
 what does not need it and names the places where it will.
@@ -450,10 +450,10 @@ Built in B2 on 2026-11-30. `config-schema.md`, section 10, says what a document 
   removing a variant leaves every surface on its page; only a change of the placements turns a surface to the last
   page there is.
 - Validation (`jukelet_core::config`) refuses, each with the file and line of the variant or the position: a fixed
-  layout without variants, a name that is not a grid, a placement the screen does
-  not have, a row or a column that is 0 or outside the grid, a key given twice, a variant without room for paging,
-  and, from the reader, a position that is not two numbers and the draft's `sort`, `new-placement` and `template`,
-  which are not built. All problems of a document are reported at once, as the other contradictions are.
+  layout without variants, a name that is not a grid, a placement the screen does not have, a row or a column that is 0
+  or outside the grid, a key given twice, a variant without room for paging, and, from the reader, a position that is
+  not two numbers, the draft's `sort` and `new-placement` of a layout and its `template` of a screen, which are not
+  built. All problems of a document are reported at once, as the other contradictions are.
 - An automatic layout keeps the variants it has, checked and unused (changed after the review of B2, part of D9).
   The review found that a layer above a file with a fixed layout could not turn it back: the managed layer's
   `mode: automatic` merged with the file's variants, and the configuration was refused at the file's line, which
@@ -472,10 +472,21 @@ Built in B2 on 2026-11-30. `config-schema.md`, section 10, says what a document 
   pages; a story added by a change is shown on both without a restart. Not of B2: the fixed slots for "back" and
   paging on the XL (B3; here "back" is a placement the variant positions), screens attached to profiles and the
   panel that lists them (0.2). It was not run with the built program or on a device.
-- The defect of section 5 (a tile that cannot be rendered leaves its key out of what `surface.screen` says) is
-  untouched and matters more now that a key's place is chosen by hand. B2 does not make it easier to fix: the fix
-  is in `Node::show`, which has to give the API an entry for every key, for example the empty tile's, whatever the
-  layout.
+- The defect of section 5 (a tile that cannot be rendered leaves its key out of what `surface.screen` says, so the
+  keys after it shift) is untouched and weighs more now that a key's place is chosen by hand: a client that presses
+  by position would press a key other than the one a parent placed. It stays assigned to rows B4 and B5; the
+  review of B2 confirmed it and left it there. B2 does not make it easier to fix: the fix is in `Node::show`, which
+  has to give the API an entry for every key, for example the empty tile's, whatever the layout.
+- A change to the placements can be refused because of a variant in another layer (found by the review of B2, part
+  of D9): when the managed layer removes a placement that a variant in a hand-written file positions, validation
+  refuses the change with `…variants.3x2.clock: the screen has no placement 'clock'`, at the file's line. This is
+  kept, and is the recommendation: it is how a placement that opens a screen that is gone is refused, and a variant
+  that silently forgot a placement would no longer be the grid the parent arranged. The alternative is to pass over
+  a variant's entry for a placement the screen does not have, as the domain already does (`Screen::with_layout`),
+  which lets any layer remove a placement freely. The consequence of the choice for the panel (roadmap 0.4): it
+  cannot delete a story that a hand-made variant mentions until the variant is edited or overridden; it can write
+  the removal of the placement and of the variant's entry (`clock: { $remove: true }` under the variant) in one
+  change.
 - Measured with `press_feedback` on an Apple M3 Pro (release build, 2026-11-30, three runs each, 95th percentile):
   before and after B2 the numbers overlap run for run on 6, 15 and 32 keys. On 32 keys after B2: press feedback
   0.022 to 0.027 ms warm and 0.24 to 0.33 ms cold, screen transition 0.021 to 0.023 ms warm and 2.8 ms cold,

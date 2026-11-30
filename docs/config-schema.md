@@ -458,7 +458,7 @@ part, in `jukelet-core::config` (the model, its validation, and the merge of lay
 | `sources`, `outputs` | `plugin` and free-form `settings` per instance |
 | `stations` | Exactly one station, with `surfaces` (`plugin` and `settings` each; every device the plugin reports is used), `output` (`<output>/<device>`), `default-profile`, `brightness` (0 to 100 per cent) and `dim: { after-inactivity, to }` (a time as `90s`, `2m` or `1h`, and a brightness no higher than the station's). Without the last two a surface is left as bright as it is. The surface plugin `streamdeck` takes no settings and can be a surface once; `match:` of the draft is not built |
 | `profiles` | `name` and `home` |
-| `screens` | `name`, `placements` with `order`, `label`, `icon: { emoji: … }` and at most one of `item`, `screen` (the key of a screen a press opens) and `action` (`nav.back` or `nav.home`, without `with`), and `layout` with `mode` (`automatic`, the default, or `fixed`) and the `variants` of a fixed layout; `sort`, `new-placement` and `template` are not read |
+| `screens` | `name`, `placements` with `order`, `label`, `icon: { emoji: … }` and at most one of `item`, `screen` (the key of a screen a press opens) and `action` (`nav.back` or `nav.home`, without `with`), and `layout` with `mode` (`automatic`, the default, or `fixed`) and the `variants` of a fixed layout. Not read: the layout's `sort` and `new-placement`, and the screen's `template` |
 
 Everything else in this document, and every unknown key, is refused with an error. A document never means less
 than it says: one that sets a limit must not load without the limit.
