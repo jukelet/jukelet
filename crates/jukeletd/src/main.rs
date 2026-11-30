@@ -1,11 +1,12 @@
 //! The Jukelet daemon.
 //!
-//! For now it has one thing to run: `jukeletd demo`, a node with simulated devices and generated sound, for
-//! trying Jukelet and for working on it without any hardware (NF-DEV-1). Running a household's own
-//! configuration comes with milestone 0.1.
+//! `jukeletd demo` is a node with simulated devices and generated sound, for trying Jukelet and for working on
+//! it without any hardware (NF-DEV-1). `jukeletd run` is a node with a configuration file and the devices that
+//! are attached to this machine.
 
 mod demo;
 mod plugins;
+mod run;
 mod sound;
 
 use std::path::PathBuf;
@@ -13,9 +14,11 @@ use std::process::ExitCode;
 
 const USAGE: &str = "\
 Usage: jukeletd demo [--port <port>] [--dir <folder>]
+       jukeletd run <configuration> [--port <port>]
        jukeletd --version
 
   demo           Start a node with simulated devices and generated sound.
+  run            Start a node with the configuration in a file and the devices of this machine.
   --port <port>  The port of the API on this machine (default 7878; 0 picks a free one).
   --dir <folder> Where the demo keeps its sound files (default: a folder in the system's temporary directory).
 ";
@@ -24,6 +27,7 @@ Usage: jukeletd demo [--port <port>] [--dir <folder>]
 #[derive(Debug, PartialEq)]
 enum Command {
     Demo { port: u16, folder: Option<PathBuf> },
+    Run { file: PathBuf, port: u16 },
     Version,
     Help,
 }
@@ -50,6 +54,30 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
             }
             Ok(Command::Demo { port, folder })
         }
+        Some("run") => {
+            let (mut port, mut file) = (7878, None);
+            while let Some(argument) = arguments.next() {
+                match argument {
+                    "--port" => {
+                        let text = arguments.next().ok_or("--port needs a value")?;
+                        port = text
+                            .parse()
+                            .map_err(|_| format!("'{text}' is not a port"))?;
+                    }
+                    option if option.starts_with('-') => {
+                        return Err(format!("run has no option '{option}'"));
+                    }
+                    path if file.is_none() => file = Some(PathBuf::from(path)),
+                    extra => {
+                        return Err(format!(
+                            "run takes one configuration; '{extra}' is one more"
+                        ));
+                    }
+                }
+            }
+            let file = file.ok_or("run needs a configuration file")?;
+            Ok(Command::Run { file, port })
+        }
         Some(other) => Err(format!("there is no command '{other}'")),
     }
 }
@@ -61,6 +89,14 @@ fn main() -> ExitCode {
         Ok(Command::Version) => println!("jukeletd {}", env!("CARGO_PKG_VERSION")),
         Ok(Command::Demo { port, folder }) => {
             if let Err(problems) = demo::run(port, folder) {
+                for problem in problems {
+                    eprintln!("jukeletd: {problem}");
+                }
+                return ExitCode::FAILURE;
+            }
+        }
+        Ok(Command::Run { file, port }) => {
+            if let Err(problems) = run::run(&file, port) {
                 for problem in problems {
                     eprintln!("jukeletd: {problem}");
                 }
@@ -121,5 +157,28 @@ mod tests {
             Err("demo has no option '--loud'".into())
         );
         assert_eq!(command("serve"), Err("there is no command 'serve'".into()));
+        assert_eq!(
+            command("run home.yaml"),
+            Ok(Command::Run {
+                file: "home.yaml".into(),
+                port: 7878
+            })
+        );
+        assert_eq!(
+            command("run --port 0 home.yaml"),
+            Ok(Command::Run {
+                file: "home.yaml".into(),
+                port: 0
+            })
+        );
+        assert_eq!(command("run"), Err("run needs a configuration file".into()));
+        assert_eq!(
+            command("run a.yaml b.yaml"),
+            Err("run takes one configuration; 'b.yaml' is one more".into())
+        );
+        assert_eq!(
+            command("run a.yaml --dir x"),
+            Err("run has no option '--dir'".into())
+        );
     }
 }
