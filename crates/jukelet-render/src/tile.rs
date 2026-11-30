@@ -74,6 +74,12 @@ const FRAME: f32 = 0.04;
 /// The side of a badge's disc.
 const BADGE: f32 = 0.3;
 
+/// The side of the largest tile a host draws, in pixels: the one bound on the size of a key, which the plugin
+/// contract does not bound. A Stream Deck has 72 or 96; the virtual surface of the demo takes any size up to this.
+/// A picture kept at [`icon_side`] of this size is never enlarged on a tile (ADR 0022: a larger tile is rendered at
+/// its size, not scaled up from a smaller one).
+pub const LARGEST_TILE: u16 = 512;
+
 /// The side of the largest square an icon takes on a tile of `tile_side` pixels: a picture kept at this size is
 /// drawn at that size without being enlarged.
 pub fn icon_side(tile_side: u16) -> u16 {

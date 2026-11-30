@@ -15,7 +15,7 @@
 
 use jukelet_core::config::Config;
 use jukelet_domain::tile::{Icon, ImageRef};
-use jukelet_render::{Limits, Picture, decode, icon_side};
+use jukelet_render::{LARGEST_TILE, Limits, Picture, decode, icon_side};
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
@@ -32,17 +32,15 @@ pub const MOST_BYTES: u64 = 8 * 1024 * 1024;
 pub const LONGEST_SIDE: u32 = 4096;
 /// The most pixels of a picture that is decoded: 16 megapixels, more than a phone's camera takes today.
 pub const MOST_PIXELS: u64 = 16 * 1024 * 1024;
-/// The side of the largest tile the node draws: 144 pixels, a tile enlarged in the WebUI. Stream Decks have 72 and
-/// 96.
-pub const LARGEST_TILE: u16 = 144;
 /// The limits of what is decoded, as the renderer's decoder takes them.
 const LIMITS: Limits = Limits {
     longest_side: LONGEST_SIDE,
     most_pixels: MOST_PIXELS,
 };
 
-/// The longest side of a picture as it is kept: the largest square an icon takes on the largest tile the node
-/// draws ([`LARGEST_TILE`]), as the renderer says (86 pixels), so that no tile needs it larger.
+/// The longest side of a picture as it is kept: the largest square an icon takes on the largest tile a host draws
+/// (`jukelet_render::LARGEST_TILE`, 512 pixels), as the renderer says (307 pixels), so that no tile needs it
+/// larger. A smaller picture is kept as it is.
 pub fn kept_side() -> u16 {
     icon_side(LARGEST_TILE)
 }

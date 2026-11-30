@@ -28,4 +28,4 @@ pub use decode::{DecodeError, Limits, decode};
 pub use font::{FontError, FontSet};
 pub use image::{Image, Rgb};
 pub use picture::Picture;
-pub use tile::{Profile, RenderError, Theme, icon_side, render};
+pub use tile::{LARGEST_TILE, Profile, RenderError, Theme, icon_side, render};
