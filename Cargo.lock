@@ -708,7 +708,7 @@ dependencies = [
  "jukelet-plugin-api",
  "jukelet-plugin-simulators",
  "jukelet-render",
- "libc",
+ "nix",
  "png",
  "rusqlite",
  "serde",
