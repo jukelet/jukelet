@@ -931,3 +931,21 @@ fn a_variant_leaves_the_keys_of_the_slots_to_them_and_room_beside_them() {
         laid_out("        3x2: { clock: [1, 1] }\n").replacen("mode: fixed", "mode: automatic", 1);
     parse(&unused, "home.yaml").expect("the variant is not used");
 }
+
+#[test]
+fn a_slot_that_holds_its_key_has_it_before_a_paging_slot_on_a_variants_grid() {
+    // On one row the top left and the bottom left are one key; "back" has it, although the paging slot sorts first.
+    let document = format!(
+        "{}{}",
+        stories_laid_out("      mode: fixed\n      variants:\n        6x1: { clock: [1, 1] }\n"),
+        "household: { layout-template: row }\ntemplates:\n  row:\n    slots:\n      \
+         aa: { anchor: bottom-left, action: nav.previous-page }\n      \
+         back: { anchor: top-left, action: nav.back }\n"
+    );
+    let found = problems(&document);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0].contains("variants.6x1.clock: the key at row 1, column 1 is the slot 'back'"),
+        "{found:?}"
+    );
+}
