@@ -38,6 +38,8 @@ ctrlc = { version = "3.5.3", features = ["termination"] }
 harfrust = { version = "0.16.2", default-features = false, features = ["libm"] }
 jpeg-encoder = { version = "0.7.1", default-features = false }
 png = "0.18.1"
+# Decodes the JPEG pictures of icons on the host (F-TILE-1).
+zune-jpeg = "0.5.15"
 rusqlite = { version = "0.43.0", default-features = false, features = ["bundled", "cache"] }
 schemars = { version = "1.2.3", default-features = false, features = ["derive"] }
 serde = { version = "1.0.229", default-features = false, features = ["alloc", "derive"] }

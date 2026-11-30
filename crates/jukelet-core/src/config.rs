@@ -27,7 +27,7 @@ use jukelet_domain::layout::{self, Anchor, Direction, Grid, Position, Slots};
 use jukelet_domain::screen::{
     Action, Layout, Placement, Screen, Slot, SlotContent, Target, Variant,
 };
-use jukelet_domain::tile::Icon;
+use jukelet_domain::tile::{Icon, ImageRef};
 use serde::{Deserialize, Deserializer};
 
 /// The schema version this program reads.
@@ -269,10 +269,17 @@ pub struct SourceReference {
     pub uri: Option<String>,
 }
 
+/// A placement's icon as written: an emoji, a picture file, or a picture file with an emoji that stands in for it
+/// while the picture cannot be had (F-TILE-1). Both are fields of one map, so that a higher layer turns an emoji
+/// into a picture with one value, and dropping that value brings the emoji back (ADR 0005).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
-pub enum IconDocument {
-    Emoji(String),
+pub struct IconDocument {
+    #[serde(default)]
+    pub emoji: Option<String>,
+    /// A PNG or JPEG file, by its path relative to the folder of the configuration.
+    #[serde(default)]
+    pub file: Option<String>,
 }
 
 /// A configuration that passed validation: what a node runs.
@@ -518,6 +525,38 @@ fn layout(
     }
 }
 
+/// Checks the path of a picture file as written; whether the file is there, and is a picture, is the host's to
+/// find. A path is relative to the folder of the configuration, with `/` between folders, and stays inside it:
+/// it is not absolute and has no `..`, so that a document, also one a change through the API writes, cannot
+/// name a file elsewhere on the machine. Links inside the folder are the host's to check.
+fn picture_file(path: &str) -> Result<(), String> {
+    const RELATIVE: &str = "a picture file is named by its path relative to the folder of the configuration, \
+                            with `/` between folders";
+    if path.contains("://") {
+        return Err(
+            "pictures at remote addresses are not read yet; save the picture in the folder of the \
+                    configuration and name its file"
+                .into(),
+        );
+    }
+    if path.is_empty() || path.starts_with('/') || path.contains('\\') || path.contains(':') {
+        return Err(RELATIVE.into());
+    }
+    if path.split('/').any(|part| part.is_empty() || part == "..") {
+        return Err(format!(
+            "{RELATIVE}, and stays inside it: no `..` and no empty folder names"
+        ));
+    }
+    let extension = path
+        .rsplit_once('.')
+        .map(|(_, extension)| extension.to_ascii_lowercase());
+    match extension.as_deref() {
+        Some("png" | "jpg" | "jpeg") => Ok(()),
+        Some("svg") => Err("SVG pictures are not read yet; save the picture as PNG".into()),
+        _ => Err("a picture file is a PNG or JPEG picture, named `.png`, `.jpg` or `.jpeg`".into()),
+    }
+}
+
 /// Reads a layout template, written at `at`, into its slots in the order of their keys, or says everything that is
 /// wrong with it: an anchor that is not one, two slots at one anchor, and two paging slots for one direction.
 fn template(at: &str, written: &TemplateDocument) -> Result<Vec<Slot>, Vec<Problem>> {
@@ -688,14 +727,40 @@ pub fn validate(document: &Document) -> Result<Config, Vec<Problem>> {
                 (None, Some(ActionDocument::Home)) => Some(Target::Action(Action::Home)),
                 (None, None) => item.map(Target::Item),
             };
+            let icon = match &placement.icon {
+                None => None,
+                Some(IconDocument {
+                    emoji: Some(emoji),
+                    file: None,
+                }) => Some(Icon::Emoji(emoji.clone())),
+                Some(IconDocument {
+                    emoji,
+                    file: Some(file),
+                }) => {
+                    if let Err(message) = picture_file(file) {
+                        problem(format!("{at}.icon.file"), message);
+                    }
+                    Some(Icon::Picture {
+                        image: ImageRef::File(file.clone()),
+                        instead: emoji.clone(),
+                    })
+                }
+                Some(IconDocument {
+                    emoji: None,
+                    file: None,
+                }) => {
+                    problem(
+                        format!("{at}.icon"),
+                        "an icon has an emoji, a file, or both".into(),
+                    );
+                    None
+                }
+            };
             placements.push(Placement {
                 key: placement_key.clone(),
                 order: placement.order,
                 label: placement.label.clone().unwrap_or_default(),
-                icon: placement
-                    .icon
-                    .as_ref()
-                    .map(|IconDocument::Emoji(emoji)| Icon::Emoji(emoji.clone())),
+                icon,
                 target,
             });
         }
