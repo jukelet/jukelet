@@ -306,3 +306,98 @@ fn an_unplugged_surface_leaves_nothing_behind() {
         assert_eq!((node.screens.len(), node.sent.len()), (1, 1));
     }
 }
+
+/// A surface whose grid the test changes while it stays attached, as a device that comes back with other keys.
+#[derive(Default)]
+struct Regridding {
+    grid: Rc<std::cell::Cell<(u8, u8)>>,
+    sent: Rc<RefCell<Vec<(u8, u8)>>>,
+    host: Rc<RefCell<Option<Box<dyn HostEvents>>>>,
+}
+
+struct Regridded {
+    grid: Rc<std::cell::Cell<(u8, u8)>>,
+    sent: Rc<RefCell<Vec<(u8, u8)>>>,
+}
+
+impl Surface for Regridded {
+    fn devices(&mut self) -> Result<Vec<Deck>, PluginError> {
+        let (rows, columns) = self.grid.get();
+        let keys = KeyGrid {
+            rows,
+            columns,
+            image_width: 72,
+            image_height: 72,
+        };
+        Ok(vec![Deck {
+            id: "deck".into(),
+            name: "Deck".into(),
+            keys,
+        }])
+    }
+    fn set_key_image(
+        &mut self,
+        _: String,
+        row: u8,
+        column: u8,
+        _: Image,
+    ) -> Result<(), PluginError> {
+        self.sent.borrow_mut().push((row, column));
+        Ok(())
+    }
+    fn clear(&mut self, _: String) -> Result<(), PluginError> {
+        Ok(())
+    }
+    fn set_brightness(&mut self, _: String, _: u8) -> Result<(), PluginError> {
+        Err(PluginError::NotSupported)
+    }
+}
+
+impl Plugins for Regridding {
+    fn source(&self, plugin: &Slug, settings: &Settings) -> Result<Box<dyn Source>, String> {
+        Simulated::default().source(plugin, settings)
+    }
+    fn output(
+        &self,
+        plugin: &Slug,
+        settings: &Settings,
+        host: Box<dyn HostEvents>,
+    ) -> Result<Box<dyn Output>, String> {
+        Simulated::default().output(plugin, settings, host)
+    }
+    fn surface(
+        &self,
+        _: &Slug,
+        _: &Settings,
+        host: Box<dyn HostEvents>,
+    ) -> Result<Box<dyn Surface>, String> {
+        *self.host.borrow_mut() = Some(host);
+        Ok(Box::new(Regridded {
+            grid: self.grid.clone(),
+            sent: self.sent.clone(),
+        }))
+    }
+}
+
+/// A key is sent an image only when its image changes, so what a key took is forgotten when the surface's grid
+/// changes: the same tiles in the same order are at other places of another grid, and every key is sent again.
+#[test]
+fn a_surface_with_another_grid_is_sent_every_key_again() {
+    let plugins = Regridding::default();
+    plugins.grid.set((2, 3));
+    let mut node = Node::start(&parse(HOUSEHOLD, "home.yaml").unwrap(), &plugins, None).unwrap();
+    assert_eq!(plugins.sent.borrow().len(), 6);
+    plugins.sent.borrow_mut().clear();
+
+    plugins.grid.set((3, 2));
+    plugins
+        .host
+        .borrow_mut()
+        .as_mut()
+        .unwrap()
+        .devices_changed();
+    node.pump();
+    let mut sent = plugins.sent.borrow().clone();
+    sent.sort();
+    assert_eq!(sent, [(0, 0), (0, 1), (1, 0), (1, 1), (2, 0), (2, 1)]);
+}
