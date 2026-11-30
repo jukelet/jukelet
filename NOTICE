@@ -1,0 +1,10 @@
+Jukelet
+Copyright the Jukelet contributors
+
+Licensed under either of the Apache License, Version 2.0 (LICENSE-APACHE) or the MIT licence (LICENSE-MIT), at your
+option.
+
+Acknowledgements required by the licences of linked dependencies:
+
+- The Stream Deck plugin writes JPEG images with the crate jpeg-encoder. This software is based in part on the
+  work of the Independent JPEG Group.

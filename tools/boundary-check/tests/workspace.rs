@@ -58,6 +58,6 @@ fn portable_crates_declare_no_std() {
         );
         checked += 1;
     }
-    // The five portable crates and the firmware placeholder.
-    assert_eq!(checked, 6);
+    // The five portable crates, the firmware placeholder and the protocol part of the Stream Deck plugin.
+    assert_eq!(checked, 7);
 }

@@ -153,7 +153,8 @@ jobs:
           arguments: --all-features
 
   # OSS-4: the portable crates build for the two Embedded targets (ADR 0003). `jukelet-firmware` depends on all
-  # of them, so it is checked last and catches what only shows when they are built together.
+  # of the core's crates, so it is checked last and catches what only shows when they are built together. The
+  # portable protocol parts of plugins are named one by one.
   portability-riscv32imafc:
     runs-on: ubuntu-24.04
     steps:
@@ -161,7 +162,7 @@ jobs:
       - run: rustup toolchain install
       - run: >
           cargo check --locked --target riscv32imafc-unknown-none-elf
-          -p jukelet-domain -p jukelet-core -p jukelet-render -p jukelet-api -p jukelet-plugin-api
+          -p jukelet-domain -p jukelet-core -p jukelet-render -p jukelet-api -p jukelet-plugin-api -p jukelet-plugin-streamdeck-protocol
           -p jukelet-firmware
 
   # The Xtensa target exists only in Espressif's fork of the compiler, a nightly build that has no prebuilt
@@ -179,5 +180,5 @@ jobs:
           ldproxy: false
       - run: >
           cargo +esp check --locked -Zbuild-std=core,alloc --target xtensa-esp32s3-none-elf
-          -p jukelet-domain -p jukelet-core -p jukelet-render -p jukelet-api -p jukelet-plugin-api
+          -p jukelet-domain -p jukelet-core -p jukelet-render -p jukelet-api -p jukelet-plugin-api -p jukelet-plugin-streamdeck-protocol
           -p jukelet-firmware
