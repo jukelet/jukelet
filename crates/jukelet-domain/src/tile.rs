@@ -3,10 +3,11 @@
 //! The core computes a description for each position, the renderer turns it into pixels, and the WebUI reads the
 //! same description for the accessible name of the key. A description is never stored.
 //!
-//! So far it has an icon, a label and a live state. Background images, badges, progress and theme tokens are
+//! So far it has an icon, a label, a live state and badges. Background images, progress and theme tokens are
 //! added as the features that need them are built.
 
 use alloc::string::String;
+use alloc::vec::Vec;
 
 /// What one key shows.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
@@ -16,6 +17,33 @@ pub struct Tile {
     pub label: String,
     /// What is happening with the thing the tile stands for.
     pub live: Live,
+    /// Marks of state on the corners of the tile, at most one a corner.
+    pub badges: Vec<Badge>,
+}
+
+/// A small mark of state on a corner of a tile (F-TILE-3): one mechanism for every kind, which the core sets from
+/// what it knows and, later, plugins set on the tiles of their widgets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Badge {
+    pub kind: BadgeKind,
+    pub corner: Corner,
+}
+
+/// What a badge says. The kinds of F-TILE-3 are added with the features that know their state: limit, favourite,
+/// loading, offline, new, series progress and max.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BadgeKind {
+    /// What the tile stands for cannot be had: its source does not have the item. A press on it is refused.
+    Unavailable,
+}
+
+/// A corner of a tile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Corner {
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
 }
 
 /// The live state of a tile: feedback for a press and the mark of what is playing.

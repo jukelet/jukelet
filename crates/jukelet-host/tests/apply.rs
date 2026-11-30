@@ -192,7 +192,7 @@ fn an_item_that_joins_a_screen_is_asked_of_its_source() {
     assert_eq!(home.apply(&without), Ok(true));
     assert_eq!(
         surface.borrow().image("deck", 0, 2).cloned(),
-        drawn(None, "Missing", Live::Idle)
+        unavailable("Missing", Live::Idle)
     );
     home.node.take_log();
 
@@ -435,7 +435,8 @@ fn a_source_that_is_out_of_reach_keeps_the_items_it_described() {
     );
     assert_eq!(
         surface.borrow().image("deck", 0, 2).cloned(),
-        drawn(None, "", Live::Idle)
+        unavailable("", Live::Idle),
+        "an item its source did not describe is marked unavailable"
     );
     home.plugins.offline.set(false);
     assert_eq!(

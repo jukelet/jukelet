@@ -6,7 +6,7 @@ use crate::picture::{self, Picture};
 use crate::text::{Face, wrap};
 use core::fmt;
 use harfrust::ShapeError;
-use jukelet_domain::tile::{Icon, Live, Tile};
+use jukelet_domain::tile::{Badge, BadgeKind, Corner, Icon, Live, Tile};
 
 /// The properties of the surface a tile is rendered for (ADR 0022). Rotation and colour formats other than
 /// 24-bit RGB are added with the first surface that needs them.
@@ -71,6 +71,8 @@ const LABEL_LINES_ALONE: usize = 3;
 const ICON_SIZE_WITH_LABEL: f32 = 0.42;
 const ICON_SIZE_ALONE: f32 = 0.6;
 const FRAME: f32 = 0.04;
+/// The side of a badge's disc.
+const BADGE: f32 = 0.3;
 
 /// What stands in for a picture that cannot be had and has no emoji to stand in for it: a framed picture, drawn
 /// in a colour between the foreground and the background, so that the key does not look empty.
@@ -154,6 +156,17 @@ pub fn render(
         }
     }
 
+    // Badges, one a corner, the first of a corner if there are more, inside the margin: the frame of the live state
+    // is drawn in the margin and must not cover them, and a key's window may hide its outermost pixels.
+    let mut corners: [bool; 4] = [false; 4];
+    for badge in &tile.badges {
+        let index = badge.corner as usize;
+        if !corners[index] {
+            corners[index] = true;
+            draw_badge(&mut image, badge, margin, side, theme, fonts)?;
+        }
+    }
+
     // The live state is a frame around the tile, in the margin that text and icons leave free.
     let frame = match tile.live {
         Live::Idle => None,
@@ -175,6 +188,68 @@ pub fn render(
     }
 
     Ok(image)
+}
+
+/// Draws a badge: a disc in the background colour, which keeps it apart from what is under it, and the badge's
+/// sign on it. The disc stands `inset` pixels from the edges of its corner.
+fn draw_badge(
+    image: &mut Image,
+    badge: &Badge,
+    inset: f32,
+    side: f32,
+    theme: &Theme,
+    fonts: &FontSet,
+) -> Result<(), RenderError> {
+    let (sign, colour) = match badge.kind {
+        BadgeKind::Unavailable => ("⚠", theme.warning),
+    };
+    let diameter = round(side * BADGE);
+    let left = match badge.corner {
+        Corner::TopLeft | Corner::BottomLeft => inset,
+        Corner::TopRight | Corner::BottomRight => side - inset - diameter,
+    };
+    let top = match badge.corner {
+        Corner::TopLeft | Corner::TopRight => inset,
+        Corner::BottomLeft | Corner::BottomRight => side - inset - diameter,
+    };
+    disc(
+        image,
+        left as u16,
+        top as u16,
+        diameter as u16,
+        theme.background,
+    );
+    let face = Face::new(&fonts.emoji, round(diameter * 0.72));
+    let line = face.shape(sign)?;
+    if let Some(ink) = face.ink(&line) {
+        let x = round(left + diameter / 2.0 - (ink.left + ink.right) / 2.0);
+        let baseline = round(top + diameter / 2.0 + (ink.bottom + ink.top) / 2.0);
+        face.draw(&line, x, baseline, colour, image);
+    }
+    Ok(())
+}
+
+/// Fills a disc of `diameter` pixels whose bounding square has its top left at (`left`, `top`), with edges smoothed
+/// by sampling each pixel at sixteen points; whole numbers only, so the edge is the same on every machine.
+fn disc(image: &mut Image, left: u16, top: u16, diameter: u16, colour: Rgb) {
+    // In units of an eighth of a pixel, from the centre of the disc.
+    let radius = i32::from(diameter) * 4;
+    for y in 0..diameter {
+        for x in 0..diameter {
+            let mut inside = 0;
+            for sub_y in 0..4 {
+                for sub_x in 0..4 {
+                    let dx = i32::from(x) * 8 + sub_x * 2 + 1 - radius;
+                    let dy = i32::from(y) * 8 + sub_y * 2 + 1 - radius;
+                    inside += i32::from(dx * dx + dy * dy <= radius * radius);
+                }
+            }
+            if inside > 0 {
+                let coverage = (inside * 255 / 16) as u8;
+                image.blend(left + x, top + y, colour, coverage);
+            }
+        }
+    }
 }
 
 /// The colour halfway between two.

@@ -483,3 +483,50 @@ fn stopping_asks_the_output_and_waits_for_its_report() {
         "an output that is not attached"
     );
 }
+
+/// F-TILE-3: the tile of an item that its source does not have says so with a badge on its top right corner, and
+/// keeps it while its press is refused; the tiles of items the node knows have none.
+#[test]
+fn the_tile_of_an_item_its_source_does_not_have_is_marked_unavailable() {
+    use jukelet_domain::tile::{Badge, BadgeKind, Corner};
+
+    let badges = |outputs: &[Output]| {
+        outputs.iter().find_map(|output| match output {
+            Output::Effect(Effect::ShowTiles {
+                surface: DECK,
+                tiles,
+                ..
+            }) => Some(
+                tiles
+                    .iter()
+                    .map(|tile| tile.badges.clone())
+                    .collect::<Vec<_>>(),
+            ),
+            _ => None,
+        })
+    };
+    let unavailable = vec![Badge {
+        kind: BadgeKind::Unavailable,
+        corner: Corner::TopRight,
+    }];
+    let mut core = node();
+    let shown = core.step(Input::SurfaceAttached {
+        surface: DECK,
+        grid: Grid::new(2, 3).unwrap(),
+        name: format!("{:?}", DECK),
+    });
+    assert_eq!(
+        badges(&shown),
+        Some(vec![
+            vec![],
+            vec![],
+            vec![],
+            unavailable.clone(),
+            vec![],
+            vec![]
+        ])
+    );
+    let pressed = core.step(press(3));
+    assert_eq!(lives(&pressed), only(3, Live::Refused));
+    assert_eq!(badges(&pressed).unwrap()[3], unavailable);
+}

@@ -12,7 +12,7 @@ use jukelet_api::stream;
 use jukelet_api::surface::{Key, Live, Press, Screen, Shown};
 use jukelet_core::{Event, Input, SurfaceId, Transport};
 use jukelet_domain::id::ConfigKey;
-use jukelet_domain::tile::{Icon, Live as TileLive, Tile};
+use jukelet_domain::tile::{BadgeKind, Icon, Live as TileLive, Tile};
 use jukelet_plugin_api::surface::{Image, KeyGrid};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
@@ -303,11 +303,15 @@ pub(super) fn key(tile: &Tile, hash: String) -> Key {
         TileLive::Paused => "paused",
         TileLive::Refused => "cannot be played",
     };
-    let text = match (name.is_empty(), state.is_empty()) {
-        (_, true) => name,
-        (true, false) => state.into(),
-        (false, false) => format!("{name}, {state}"),
-    };
+    let badges = tile.badges.iter().map(|badge| match badge.kind {
+        BadgeKind::Unavailable => "unavailable",
+    });
+    let words: Vec<&str> = (std::iter::once(name.as_str()))
+        .chain(std::iter::once(state))
+        .chain(badges)
+        .filter(|word| !word.is_empty())
+        .collect();
+    let text = words.join(", ");
     Key {
         tile: hash,
         label: tile.label.clone(),

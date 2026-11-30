@@ -21,7 +21,7 @@ use alloc::vec::Vec;
 use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::layout::{Cell, Direction, Grid, Page, Turn};
 use jukelet_domain::screen::{Action, Screen, SlotContent, Target};
-use jukelet_domain::tile::{Icon, Live, Tile};
+use jukelet_domain::tile::{Badge, BadgeKind, Corner, Icon, Live, Tile};
 
 /// How many screens a history holds. Opening one more forgets the oldest, so a loop of screens that lead to
 /// each other cannot grow it without end; going back that far is not something a household does.
@@ -424,5 +424,18 @@ fn tile(
     let icon = icon
         .cloned()
         .or_else(|| own.map(|icon| Icon::Emoji(icon.into())));
-    Tile { icon, label, live }
+    // An item the core was not given is one its source does not have, or not now.
+    let badges = match target {
+        Some(Target::Item(item)) if playback.title(*item).is_none() => vec![Badge {
+            kind: BadgeKind::Unavailable,
+            corner: Corner::TopRight,
+        }],
+        _ => Vec::new(),
+    };
+    Tile {
+        icon,
+        label,
+        live,
+        badges,
+    }
 }
