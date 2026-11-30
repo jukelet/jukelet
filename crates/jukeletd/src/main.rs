@@ -14,11 +14,15 @@ use std::process::ExitCode;
 
 const USAGE: &str = "\
 Usage: jukeletd demo [--port <port>] [--dir <folder>]
-       jukeletd run <configuration> [--port <port>]
+       jukeletd run <configuration> [--managed <file>] [--port <port>]
        jukeletd --version
 
   demo           Start a node with simulated devices and generated sound.
-  run            Start a node with the configuration in a file and the devices of this machine.
+  run            Start a node with a configuration and the devices of this machine. The configuration is
+                 a file, or a folder with every *.yaml and *.yml file in it.
+  --managed <file>
+                 The file with what was changed through the program; it overrides the configuration
+                 value by value and need not exist.
   --port <port>  The port of the API on this machine (default 7878; 0 picks a free one).
   --dir <folder> Where the demo keeps its sound files (default: a folder in the system's temporary directory).
 ";
@@ -26,8 +30,15 @@ Usage: jukeletd demo [--port <port>] [--dir <folder>]
 /// What the command line asks for.
 #[derive(Debug, PartialEq)]
 enum Command {
-    Demo { port: u16, folder: Option<PathBuf> },
-    Run { file: PathBuf, port: u16 },
+    Demo {
+        port: u16,
+        folder: Option<PathBuf>,
+    },
+    Run {
+        files: PathBuf,
+        managed: Option<PathBuf>,
+        port: u16,
+    },
     Version,
     Help,
 }
@@ -55,9 +66,13 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
             Ok(Command::Demo { port, folder })
         }
         Some("run") => {
-            let (mut port, mut file) = (7878, None);
+            let (mut port, mut file, mut managed) = (7878, None, None);
             while let Some(argument) = arguments.next() {
                 match argument {
+                    "--managed" => {
+                        let path = arguments.next().ok_or("--managed needs a value")?;
+                        managed = Some(PathBuf::from(path));
+                    }
                     "--port" => {
                         let text = arguments.next().ok_or("--port needs a value")?;
                         port = text
@@ -75,8 +90,12 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
                     }
                 }
             }
-            let file = file.ok_or("run needs a configuration file")?;
-            Ok(Command::Run { file, port })
+            let files = file.ok_or("run needs a configuration: a file or a folder")?;
+            Ok(Command::Run {
+                files,
+                managed,
+                port,
+            })
         }
         Some(other) => Err(format!("there is no command '{other}'")),
     }
@@ -111,8 +130,12 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         }
-        Ok(Command::Run { file, port }) => {
-            if let Err(problems) = run::run(&file, port) {
+        Ok(Command::Run {
+            files,
+            managed,
+            port,
+        }) => {
+            if let Err(problems) = run::run(&files, managed.as_deref(), port) {
                 for problem in problems {
                     eprintln!("jukeletd: {problem}");
                 }
@@ -176,18 +199,27 @@ mod tests {
         assert_eq!(
             command("run home.yaml"),
             Ok(Command::Run {
-                file: "home.yaml".into(),
+                files: "home.yaml".into(),
+                managed: None,
                 port: 7878
             })
         );
         assert_eq!(
-            command("run --port 0 home.yaml"),
+            command("run --port 0 home.d --managed state/managed.yaml"),
             Ok(Command::Run {
-                file: "home.yaml".into(),
+                files: "home.d".into(),
+                managed: Some("state/managed.yaml".into()),
                 port: 0
             })
         );
-        assert_eq!(command("run"), Err("run needs a configuration file".into()));
+        assert_eq!(
+            command("run"),
+            Err("run needs a configuration: a file or a folder".into())
+        );
+        assert_eq!(
+            command("run home.yaml --managed"),
+            Err("--managed needs a value".into())
+        );
         assert_eq!(
             command("run a.yaml b.yaml"),
             Err("run takes one configuration; 'b.yaml' is one more".into())
