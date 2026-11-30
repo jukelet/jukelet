@@ -73,7 +73,11 @@ fn changed(setup: Setup) -> Input {
 
 fn attach(surface: SurfaceId) -> Input {
     let grid = Grid::new(2, 3).unwrap();
-    Input::SurfaceAttached { surface, grid }
+    Input::SurfaceAttached {
+        surface,
+        grid,
+        name: format!("{surface:?}"),
+    }
 }
 
 fn speaker(output: &str) -> Input {

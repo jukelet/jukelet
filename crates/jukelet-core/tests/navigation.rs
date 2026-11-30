@@ -37,7 +37,11 @@ fn mini() -> Grid {
 }
 
 fn attach(surface: SurfaceId, grid: Grid) -> Input {
-    Input::SurfaceAttached { surface, grid }
+    Input::SurfaceAttached {
+        surface,
+        grid,
+        name: format!("{surface:?}"),
+    }
 }
 
 fn press(surface: SurfaceId, key: usize) -> Input {
@@ -197,7 +201,7 @@ fn each_surface_has_its_own_page_and_its_own_grid() {
 }
 
 #[test]
-fn a_detached_surface_is_forgotten() {
+fn a_detached_surface_takes_no_presses_and_comes_back_on_its_page() {
     let mut core = core(7);
     core.step(attach(DECK, mini()));
     core.step(press(DECK, 5));
@@ -213,9 +217,16 @@ fn a_detached_surface_is_forgotten() {
     );
     assert_eq!(core.step(press(DECK, 4)), []);
 
-    // Plugged in again, it starts on the first page.
-    let again = core.step(attach(DECK, mini()));
-    assert_eq!(shown(&again, DECK)[0], "Story 1");
+    // Plugged in again under its name, it shows the page it left on (S-26), also under another handle.
+    let again = core.step(Input::SurfaceAttached {
+        surface: SurfaceId(7),
+        grid: mini(),
+        name: format!("{DECK:?}"),
+    });
+    assert_eq!(shown(&again, SurfaceId(7))[0], "Story 5");
+    // A surface of another name starts on the first page.
+    let other = core.step(attach(REMOTE, mini()));
+    assert_eq!(shown(&other, REMOTE)[0], "Story 1");
 }
 
 #[test]
