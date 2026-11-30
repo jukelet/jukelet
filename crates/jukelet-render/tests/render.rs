@@ -22,7 +22,7 @@ fn tile(icon: Option<&str>, label: &str) -> Tile {
 }
 
 fn draw(tile: &Tile, size: u16) -> Image {
-    render(tile, None, &Profile { size }, &Theme::default(), &fonts()).expect("the tile renders")
+    render(tile, None, &Profile::new(size), &Theme::default(), &fonts()).expect("the tile renders")
 }
 
 /// The smallest box around the pixels that are not background: left, top, right, bottom, inclusive.
@@ -249,7 +249,7 @@ fn with_picture(tile: &Tile, picture: &Picture, size: u16) -> Image {
     render(
         tile,
         Some(picture),
-        &Profile { size },
+        &Profile::new(size),
         &Theme::default(),
         &fonts(),
     )
@@ -441,4 +441,63 @@ fn the_busy_indicator_does_not_cover_the_label() {
             }
         }
     }
+}
+
+/// A key whose device hides an edge shows the tile drawn for the side it shows, in its middle, and the background on
+/// the edge: the frame, the badges and the busy indicator move inside with everything else.
+#[test]
+fn a_hidden_edge_moves_the_whole_tile_inside() {
+    let theme = Theme::default();
+    let cases = [
+        Tile {
+            live: Live::Playing,
+            ..tile(Some("🚒"), "Strażak Sam")
+        },
+        Tile {
+            live: Live::Starting,
+            badges: vec![Badge {
+                kind: BadgeKind::Unavailable,
+                corner: Corner::TopRight,
+            }],
+            ..tile(None, "Wielki pożar w kuchni strażaka")
+        },
+    ];
+    for size in SIZES {
+        for percent in [1, 3, 10] {
+            let profile = Profile::hiding(size, percent);
+            let hidden = profile.hidden;
+            assert_eq!(
+                hidden,
+                (f32::from(size) * f32::from(percent) / 100.0).round() as u16
+            );
+            for case in &cases {
+                let drawn = render(case, None, &profile, &theme, &fonts()).unwrap();
+                let shown = draw(case, size - 2 * hidden);
+                assert_eq!((drawn.width(), drawn.height()), (size, size));
+                for y in 0..size {
+                    for x in 0..size {
+                        let inside = (hidden..size - hidden).contains(&x)
+                            && (hidden..size - hidden).contains(&y);
+                        let expected = match inside {
+                            true => shown.pixel(x - hidden, y - hidden),
+                            false => Some(theme.background),
+                        };
+                        assert_eq!(
+                            drawn.pixel(x, y),
+                            expected,
+                            "{size}, {percent} %: ({x}, {y})"
+                        );
+                    }
+                }
+            }
+        }
+    }
+    // Nothing hidden is the key as it was, and an edge larger than half the key leaves a pixel.
+    assert_eq!(Profile::hiding(96, 0), Profile::new(96));
+    let all = Profile {
+        size: 16,
+        hidden: 40,
+    };
+    let drawn = render(&cases[0], None, &all, &theme, &fonts()).unwrap();
+    assert_eq!((drawn.width(), drawn.height()), (16, 16));
 }

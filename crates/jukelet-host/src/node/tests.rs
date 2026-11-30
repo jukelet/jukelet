@@ -122,7 +122,7 @@ fn drawn(tile: &Tile) -> Image {
         &render(
             tile,
             None,
-            &Profile { size: 72 },
+            &Profile::new(72),
             &Theme::default(),
             &FontSet::bundled(),
         )

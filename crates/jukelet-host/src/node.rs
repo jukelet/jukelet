@@ -1001,7 +1001,7 @@ impl Node {
         if let Some(rendered) = self.rendered.get(&key) {
             return rendered.clone();
         }
-        let profile = Profile { size };
+        let profile = Profile::new(size);
         let picture = picture.as_ref().map(|(picture, _)| &**picture);
         let image = match (self.renderer)(tile, picture, &profile, &self.theme, &self.fonts) {
             Ok(drawn) => image_of(&drawn),

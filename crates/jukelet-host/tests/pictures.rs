@@ -112,7 +112,7 @@ fn drawn_with(tile: &Tile, picture: Option<Picture>) -> Option<Image> {
     let image = render(
         tile,
         picture.as_ref(),
-        &Profile { size: 72 },
+        &Profile::new(72),
         &Theme::default(),
         &FontSet::bundled(),
     )
@@ -607,7 +607,7 @@ fn a_picture_is_not_enlarged_on_the_largest_tile() {
     let image = render(
         &tile,
         Some(&kept),
-        &Profile { size: LARGEST_TILE },
+        &Profile::new(LARGEST_TILE),
         &Theme::default(),
         &FontSet::bundled(),
     )

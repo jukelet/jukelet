@@ -200,6 +200,55 @@ fn cases() -> Vec<(&'static str, Tile, Option<Picture>)> {
     cases
 }
 
+/// Cases on a key whose device hides an edge of it, with the per cent of the side it hides: the frame of what plays,
+/// the busy indicator and a badge all move inside what is shown.
+fn hiding_cases() -> Vec<(&'static str, Tile, Option<Picture>, u8)> {
+    let tile = |live, label: &str| Tile {
+        icon: Some(Icon::Emoji("🚒".into())),
+        label: label.into(),
+        live,
+        ..Tile::default()
+    };
+    vec![
+        (
+            "hidden-edge-playing",
+            tile(Live::Playing, "Strażak Sam"),
+            None,
+            4,
+        ),
+        (
+            "hidden-edge-starting",
+            tile(Live::Starting, "Strażak Sam"),
+            None,
+            4,
+        ),
+        (
+            "hidden-edge-badge",
+            Tile {
+                badges: vec![Badge {
+                    kind: BadgeKind::Unavailable,
+                    corner: Corner::TopRight,
+                }],
+                ..tile(Live::Refused, "Strażak Sam")
+            },
+            None,
+            4,
+        ),
+        (
+            "hidden-edge-picture",
+            Tile {
+                icon: Some(Icon::Picture {
+                    image: ImageRef::File("tiles/picture.png".into()),
+                    instead: None,
+                }),
+                ..tile(Live::Playing, "Mól książkowy")
+            },
+            Some(painting()),
+            8,
+        ),
+    ]
+}
+
 /// An opaque picture of 80 × 80 pixels: a sky that turns from blue to orange, with a yellow sun and green ground.
 fn painting() -> Picture {
     let mut rgba = Vec::new();
@@ -265,11 +314,16 @@ fn tiles_match_their_reference_images() {
     let mut failures = Vec::new();
     let mut expected_files = BTreeSet::new();
     for size in SIZES {
-        for (name, tile, picture) in cases() {
+        let hiding = hiding_cases().into_iter();
+        let all = (cases()
+            .into_iter()
+            .map(|(name, tile, picture)| (name, tile, picture, 0)))
+        .chain(hiding);
+        for (name, tile, picture, hidden) in all {
             let drawn = render(
                 &tile,
                 picture.as_ref(),
-                &Profile { size },
+                &Profile::hiding(size, hidden),
                 &Theme::default(),
                 &fonts,
             )
