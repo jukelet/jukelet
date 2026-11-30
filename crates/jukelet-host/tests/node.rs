@@ -244,23 +244,31 @@ fn an_output_that_refuses_or_goes_away_does_not_leave_a_tile_starting() {
         )
     };
 
-    // The speaker cannot be reached: the request ends at once and the tile goes back.
+    // The speaker cannot be reached: the request ends at once, and the tile says that it did not play (until the
+    // review of B5 it went back to idle without a word), and the log says why, with the plugin's reason, once.
     state.borrow_mut().refuses = true;
     let (events, tile) = press(&mut node);
-    assert!(matches!(
-        &events[..],
-        [
-            Event::PlayRequested { .. },
-            Event::PlaybackChanged {
-                state: Transport::Stopped,
-                ..
-            }
-        ]
-    ));
-    assert_eq!(tile, drawn(Some("🚒"), "Wielki pożar", Live::Idle));
-    let log = node.take_log();
     assert!(
-        log[0].contains("refused to play") && log[0].contains("no route to the speaker"),
+        matches!(
+            &events[..],
+            [
+                Event::PlayRequested { .. },
+                Event::PlaybackChanged {
+                    state: Transport::Stopped,
+                    ..
+                },
+                Event::StartFailed { .. }
+            ]
+        ),
+        "{events:?}"
+    );
+    assert_eq!(tile, drawn(Some("🚒"), "Wielki pożar", Live::Failed));
+    let log = node.take_log();
+    assert_eq!(log.len(), 1, "{log:?}");
+    assert!(
+        log[0].starts_with("'Wielki pożar' did not play: ")
+            && log[0].contains("refused to play")
+            && log[0].contains("no route to the speaker"),
         "{log:?}"
     );
 
@@ -565,5 +573,54 @@ fn a_stop_while_starting_ends_the_start_quietly() {
         node.advance(std::time::Duration::from_millis(20));
     }
     assert_eq!(state.borrow().stops, 1);
+    assert_eq!(node.take_log(), Vec::<String>::new());
+}
+
+/// A start that the output stops before it was audible, as a speaker that refuses the stream it fetched does, did
+/// not play: the tile and the API say so, and the log names the output and the item (found by the review of B5). A
+/// start that another press replaces is no failure.
+#[test]
+fn a_start_that_the_output_stops_before_it_is_audible_did_not_play() {
+    use jukelet_plugin_api::output::Transport as Reported;
+    let config = parse(
+        &HOUSEHOLD.replacen("plugin: simulated-output", "plugin: fickle-output", 1),
+        "home.yaml",
+    )
+    .unwrap();
+    let plugins = Simulators::default();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    let state = plugins.fickle.borrow().clone().unwrap();
+    let surface = plugins.surface.borrow().clone().unwrap();
+    node.take_log();
+    let words = |node: &Node| {
+        let shown = node
+            .screen(&jukelet_api::surface::Screen {
+                surface: "deck".parse().unwrap(),
+            })
+            .unwrap();
+        shown.keys[0].text.clone()
+    };
+
+    surface.borrow_mut().press("deck", 0, 0).unwrap();
+    node.pump();
+    let play = state.borrow().played[0];
+    state.borrow_mut().report(play, Reported::Transitioning);
+    state.borrow_mut().report(play, Reported::Stopped);
+    node.pump();
+    assert_eq!(words(&node), "Wielki pożar, did not play");
+    assert_eq!(
+        node.take_log(),
+        ["the output 'browser/tab' stopped 'Wielki pożar' before it was audible; it did not play"]
+    );
+
+    // Replaced by another press, the first request's end is no failure of anything.
+    surface.borrow_mut().press("deck", 0, 0).unwrap();
+    node.pump();
+    surface.borrow_mut().press("deck", 0, 1).unwrap();
+    node.pump();
+    let first = state.borrow().played[1];
+    state.borrow_mut().report(first, Reported::Stopped);
+    node.pump();
+    assert_eq!(words(&node), "Wielki pożar");
     assert_eq!(node.take_log(), Vec::<String>::new());
 }

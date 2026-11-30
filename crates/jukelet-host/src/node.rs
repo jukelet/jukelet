@@ -222,6 +222,8 @@ pub struct Node {
     taken: BTreeMap<SurfaceId, Vec<Option<String>>>,
     /// Surfaces whose keys no tile is drawn for, because they are not square or are too large; said once each.
     undrawable: BTreeSet<SurfaceId>,
+    /// Why the output refused the request it was just handed, for the log line of the start that failed.
+    refusal: Option<String>,
     /// Every image a surface was sent, by the hash of its pixels, for clients that show surfaces themselves.
     images: HashMap<String, Image>,
     /// The items of the configuration, as their sources described them when they were asked.
@@ -372,6 +374,7 @@ impl Node {
             sent: BTreeMap::new(),
             taken: BTreeMap::new(),
             undrawable: BTreeSet::new(),
+            refusal: None,
             images: HashMap::new(),
             items: described,
             titles,
@@ -806,14 +809,27 @@ impl Node {
         for output in self.core.step(input) {
             match output {
                 CoreOutput::Event(event) => {
-                    if let Event::StartTimedOut { output, item } = &event {
-                        // Not swallowed: the tiles say that it did not play, and the log says why.
-                        let title = self.titles.get(item).map_or("an item", String::as_str);
-                        let seconds = jukelet_core::STARTING_TIMEOUT.as_secs();
-                        self.log.push(format!(
-                            "the output '{output}' did not make '{title}' audible within {seconds} s; it was told \
-                             to stop"
-                        ));
+                    // Not swallowed: the tiles say that it did not play, and the log says why.
+                    match &event {
+                        Event::StartTimedOut { output, item } => {
+                            let title = self.titles.get(item).map_or("an item", String::as_str);
+                            let seconds = jukelet_core::STARTING_TIMEOUT.as_secs();
+                            self.log.push(format!(
+                                "the output '{output}' did not make '{title}' audible within {seconds} s; it was \
+                                 told to stop"
+                            ));
+                        }
+                        Event::StartFailed { output, item } => {
+                            let title = self.titles.get(item).map_or("an item", String::as_str);
+                            // The plugin's reason, when the request failed as it was handed over.
+                            self.log.push(match self.refusal.take() {
+                                Some(reason) => format!("'{title}' did not play: {reason}"),
+                                None => format!(
+                                    "the output '{output}' stopped '{title}' before it was audible; it did not play"
+                                ),
+                            });
+                        }
+                        _ => {}
                     }
                     self.follow(&event);
                     self.events.push(event);
@@ -1182,12 +1198,16 @@ impl Node {
             self.handed(output, stream);
         }
         if let Err(reason) = result {
-            self.log.push(reason);
+            // The core takes the request for a start that failed, and the log line of that names the reason.
+            self.refusal = Some(reason);
             self.step(Input::TransportChanged {
                 output: output.clone(),
                 play,
                 state: Transport::Stopped,
             });
+            if let Some(reason) = self.refusal.take() {
+                self.log.push(reason);
+            }
         }
     }
 

@@ -200,6 +200,13 @@ pub enum Event {
         output: ConfigKey,
         item: ItemId,
     },
+    /// The output reported that it stopped the item before it was ever audible, and nobody had asked it to stop: the
+    /// speaker refused what it was handed, or could not reach it. The item's tiles say that it did not play until the
+    /// next request or press, as after [`Event::StartTimedOut`].
+    StartFailed {
+        output: ConfigKey,
+        item: ItemId,
+    },
     /// A stop was asked for while the output had not made the item audible yet. The start is over, without a mark:
     /// the output is told to stop, and a report about the request is not recorded any more.
     StartCancelled {
