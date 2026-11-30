@@ -345,3 +345,53 @@ fn an_unplugged_surface_comes_back_with_what_the_node_shows_now() {
     home.press(0, 1);
     assert_eq!(home.key(0, 1), drawn(None, "Radio", Live::Starting));
 }
+
+/// F-CS-6 through a node: a surface that nobody presses dims, and the first press on it only wakes it.
+#[test]
+fn a_surface_left_alone_dims_and_a_press_wakes_it_without_playing() {
+    use std::time::Duration;
+
+    let dimming = HOUSEHOLD.replace(
+        "    default-profile:",
+        "    brightness: 60\n    dim: { after-inactivity: 2m, to: 5 }\n    default-profile:",
+    );
+    assert_ne!(dimming, HOUSEHOLD, "the household has a station to change");
+    let mut home = household(&dimming);
+    let brightness = |home: &Household| home.surface.borrow().brightness("deck");
+    assert_eq!(brightness(&home), Some(60), "told when it attached");
+    home.node.take_events();
+
+    // Time in the small pieces a program hands it over in.
+    for _ in 0..119 {
+        home.node.advance(Duration::from_secs(1));
+    }
+    assert_eq!(brightness(&home), Some(60));
+    for _ in 0..60 {
+        home.node.advance(Duration::from_millis(20));
+    }
+    assert_eq!(brightness(&home), Some(5));
+    let surface = jukelet_core::SurfaceId(1);
+    assert_eq!(home.node.take_events(), [Event::SurfaceDimmed { surface }]);
+
+    // The press wakes the deck. Nothing plays and no tile changes.
+    let sent = home.surface.borrow().received("deck");
+    assert_eq!(home.press(0, 0), [Event::SurfaceWoke { surface }]);
+    assert_eq!(brightness(&home), Some(60));
+    assert_eq!(home.surface.borrow().received("deck"), sent);
+    assert_eq!(
+        home.key(0, 0),
+        drawn(Some("🚒"), "Wielki pożar", Live::Idle)
+    );
+
+    // The next press plays.
+    assert!(matches!(
+        home.press(0, 0)[..],
+        [Event::PlayRequested { .. }]
+    ));
+
+    // A household that says nothing about brightness has its surfaces left alone.
+    let mut plain = household(HOUSEHOLD);
+    plain.node.advance(Duration::from_secs(100_000));
+    assert_eq!(plain.surface.borrow().brightness("deck"), Some(100));
+    assert_eq!(plain.node.take_log().len(), 1, "only the missing item");
+}

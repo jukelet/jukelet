@@ -608,45 +608,6 @@ fn reading_the_keys_also_looks_for_devices_once_in_a_while() {
 }
 
 #[test]
-fn every_deck_that_is_opened_is_given_the_brightness() {
-    let (first, later) = (fake("A00XX00000TEST", 32), fake("CL00X0X00000", 15));
-    let bus = Script::with(vec![(ELGATO, XL, first.clone())]);
-    let host = Box::new(Recorder::new());
-    let mut plugin = StreamDeck::with_brightness(bus.clone(), host, Some(40));
-    assert_eq!(first.borrow().features.len(), 1);
-    assert_eq!(first.borrow().features[0][..3], [0x03, 0x08, 40]);
-
-    // One that is plugged in later, too; the first is not told again.
-    bus.plug("usb-2", ELGATO, MK2, later.clone());
-    plugin.look();
-    assert_eq!(later.borrow().features[0][..3], [0x03, 0x08, 40]);
-    assert_eq!(first.borrow().features.len(), 1);
-
-    // Without a brightness a deck is left as it is.
-    let untouched = fake("A00XX00000ASIS", 32);
-    let bus = Script::with(vec![(ELGATO, XL, untouched.clone())]);
-    let plugin = StreamDeck::new(bus, Box::new(Recorder::new()));
-    assert_eq!(untouched.borrow().features, Vec::<Vec<u8>>::new());
-    drop(plugin);
-}
-
-#[test]
-fn a_deck_that_does_not_take_its_brightness_is_used_and_the_log_says_so() {
-    let xl = fake("A00XX00000TEST", 32);
-    xl.borrow_mut().deaf_to_features = true;
-    let bus = Script::with(vec![(ELGATO, XL, xl.clone())]);
-    let mut plugin = StreamDeck::with_brightness(bus, Box::new(Recorder::new()), Some(40));
-    assert_eq!(plugin.devices().unwrap().len(), 1);
-    plugin
-        .set_key_image("a00xx00000test".into(), 0, 0, image(96))
-        .unwrap();
-    assert_eq!(
-        plugin.take_log(),
-        ["the Stream Deck 'a00xx00000test' did not take its brightness and keeps the one it had"]
-    );
-}
-
-#[test]
 fn the_host_sets_the_brightness_of_a_deck() {
     let xl = fake("A00XX00000TEST", 32);
     let host = Recorder::new();

@@ -44,7 +44,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::mpsc;
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio::sync::{broadcast, oneshot};
 use tokio_util::io::ReaderStream;
@@ -215,6 +215,7 @@ fn run(
     // The changes of the start are the state a first subscription gets as its snapshot.
     node.take_changes();
     let mut position = 0;
+    let mut before = Instant::now();
     loop {
         match inbox.recv_timeout(TICK) {
             Ok(Ask::Press(press, answer)) => drop(answer.send(node.press(&press))),
@@ -253,6 +254,10 @@ fn run(
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => return,
         }
+        // The node's time is this loop's: what the node does after a while, it does when it is told here.
+        let now = Instant::now();
+        node.advance(now - before);
+        before = now;
         tick(&mut node);
         node.pump();
         for event in node.take_changes() {

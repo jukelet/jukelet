@@ -776,7 +776,6 @@ dependencies = [
  "jukelet-plugin-local-files",
  "jukelet-plugin-simulators",
  "jukelet-plugin-streamdeck",
- "serde_json",
 ]
 
 [[package]]
