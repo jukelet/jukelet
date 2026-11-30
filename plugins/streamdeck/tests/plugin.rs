@@ -512,7 +512,7 @@ fn a_deck_that_keeps_failing_is_opened_less_and_less_often() {
     let _ = plugin.set_key_image(id.clone(), 0, 0, image(96));
     xl.borrow_mut().unplugged = false;
     assert!(!plugin.look());
-    assert!(plugin.look(), "after two looks again, not after thirty");
+    assert!(plugin.look(), "after two looks again, not after many");
 }
 
 #[test]
