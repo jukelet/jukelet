@@ -340,13 +340,13 @@ documentation of `Input`, `Event` and `navigation` says the same as this section
   found by the review of B1).
 - A surface that leaves and comes back (S-26) is shown the screen, page and history it left with. This is choice D7 of
   section 1, made on the recommendation given to the session that built B1 and **waiting for the owner's confirmation**;
-  the documents leave it open. How it works: `Input::SurfaceAttached` carries a `name`, which the host takes from the
-  device identifier the plugin reports (the serial number of a Stream Deck). When a surface detaches, the core keeps
-  where it was under that name; a surface that attaches under the name, with whatever handle, gets it back, once. At
-  most eight surfaces that left are remembered (`jukelet_core::REMEMBERED`); the one that left longest ago is forgotten
-  first. A surface that attaches again without having left, with another grid, keeps its place too. The page is kept as
-  a number and is the nearest page the grid has, so a deck that comes back with another grid may show other entries of
-  the same screen.
+  the documents leave it open. How it works: `Input::SurfaceAttached` carries a `name`, which the host makes of the
+  surface's plugin instance and the device identifier the plugin reports (see below). When a surface detaches, the core
+  keeps where it was under that name; a surface that attaches under the name, with whatever handle, gets it back, once.
+  At most eight surfaces that left are remembered (`jukelet_core::REMEMBERED`); the one that left longest ago is
+  forgotten first. A surface that attaches again without having left, with another grid, keeps its place too. The page
+  is kept as a number and is the nearest page the grid has, so a deck that comes back with another grid may show other
+  entries of the same screen.
 - Alternatives that were weighed for D7: (1) start every returning surface at home, as before B1, which is
   simpler and contradicts S-26's "its current screen" as soon as there are several screens; (2) navigation of
   the station, which ADR 0011 names as the default ("navigation belongs to the station"): a surface that comes
@@ -357,8 +357,19 @@ documentation of `Input`, `Event` and `navigation` says the same as this section
   any case. (3) The host keeping a surface's handle the same across unplugging: the core would need no name,
   but the host would hold a second list that has to be bounded too. When stations share navigation, a returning
   surface of a shared station shows the station's screen and D7 only matters for `per-surface`.
-- The name is the device identifier alone, not the plugin with it, as the API names surfaces. Two plugins that
-  report the same identifier share what is remembered under it; no plugin does so yet.
+- The name is the place of the surface's plugin instance in the station and the device identifier:
+  `streamdeck/0/<serial>`, `virtual-surface/1/deck`. The place is the plugin and how many instances of it come before it
+  in the station's `surfaces`. B1 first used the device identifier alone; the review found that every virtual surface
+  reports `deck`, so two of them in one station overwrote each other's remembered place, also when a change replaced
+  both at once (found by the review of B1, fixed with a test in `crates/jukelet-host/tests/screens.rs`). An instance
+  that a change replaces in its place gives its devices the same names and they keep their places. An instance that is
+  kept keeps the place it was created with, also when an instance before it is removed; a new instance may then get the
+  same place, and its devices share what is remembered with the kept one's if their identifiers are the same. An
+  instance that moves to another place loses what its devices had.
+- The API still names a surface by the device identifier alone (`node.overview`, `surface.screen`,
+  `surface.press`), so two instances whose devices have the same identifier are one name there, and the API reaches
+  the first. That is older than B1 and is left: it needs a decision on how the API names surfaces, which goes with
+  the station's `match` of the schema draft.
 - A configuration that changes under a running node (`Input::SetupChanged`): a screen that is gone leaves every
   history, also of surfaces that left; a surface whose screen is gone goes to the newest screen of its history
   that is left, or else to the first page of the (new) home screen, which is a `ScreenShown`; a surface whose

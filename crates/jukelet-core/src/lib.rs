@@ -64,8 +64,8 @@ pub struct SurfaceId(pub u32);
 /// What the core is told: a command to carry out or an event that happened outside it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Input {
-    /// A surface with this key grid is ready to show tiles. `name` is what the surface is called by whatever
-    /// reports it, such as a serial number, and stays the same when it is unplugged and plugged in again,
+    /// A surface with this key grid is ready to show tiles. `name` is what the host calls the surface, such as
+    /// its plugin instance and its serial number, and stays the same when it is unplugged and plugged in again,
     /// whereas the handle need not. A surface that attaches under the name of one that left comes back to the
     /// screen, page and history that one left with (S-26); the last [`REMEMBERED`] surfaces that left are
     /// remembered. Another starts on the first page of the home screen.
