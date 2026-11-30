@@ -41,7 +41,8 @@ test("the page shows the control surface of the demo", async ({ page }) => {
   const keys = page.getByRole("group", { name: "Control surface" }).getByRole("button");
   await expect(keys).toHaveCount(6);
   const names = () => keys.evaluateAll((buttons) => buttons.map((button) => button.getAttribute("aria-label")));
-  await expect.poll(names).toEqual([...tunes, "Empty key", "Empty key"]);
+  // The last key is the template's now-playing widget, which says so also while it shows nothing.
+  await expect.poll(names).toEqual([...tunes, "Empty key", "now playing, nothing"]);
   await expect(page.getByText("Nothing is playing. Press a tile.")).toBeVisible();
   await expect(page.getByRole("status")).toContainText("Connected to the node");
 
@@ -59,7 +60,8 @@ test("a press plays the tune in the page, and the tile says so", async ({ page }
   await page.getByRole("button", { name: "Twinkle, Twinkle" }).click();
 
   await expect(page.getByText("Playing Twinkle, Twinkle")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Twinkle, Twinkle, playing" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Twinkle, Twinkle, playing", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "now playing, Twinkle, Twinkle, playing" })).toBeVisible();
 
   // The sound is a file from the node's file server, and it is running.
   await expect.poll(async () => (await sound(page)).position).toBeGreaterThan(0.2);
@@ -73,12 +75,12 @@ test("a press plays the tune in the page, and the tile says so", async ({ page }
 test("another press replaces what plays", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: "Twinkle, Twinkle" }).click();
-  await expect(page.getByRole("button", { name: "Twinkle, Twinkle, playing" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Twinkle, Twinkle, playing", exact: true })).toBeVisible();
   const first = (await sound(page)).source;
 
   await page.getByRole("button", { name: "Scale" }).click();
   await expect(page.getByText("Playing Scale")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Scale, playing" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Scale, playing", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Twinkle, Twinkle", exact: true })).toBeVisible();
   await expect.poll(async () => (await sound(page)).source).not.toBe(first);
   await expect.poll(async () => (await sound(page)).paused).toBe(false);
@@ -87,7 +89,7 @@ test("another press replaces what plays", async ({ page }) => {
 test("the end of a tune clears the tile", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: "Scale" }).click();
-  await expect(page.getByRole("button", { name: "Scale, playing" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Scale, playing", exact: true })).toBeVisible();
   await expect.poll(async () => (await sound(page)).length).toBeGreaterThan(1);
 
   // Nobody waits for the whole tune: jump to just before its end.
@@ -97,6 +99,7 @@ test("the end of a tune clears the tile", async ({ page }) => {
 
   await expect(page.getByText("Nothing is playing. Press a tile.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Scale", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "now playing, nothing" })).toBeVisible();
   expect((await sound(page)).paused).toBe(true);
 });
 
@@ -107,13 +110,13 @@ test("a second page sees what the first one did", async ({ page, context }) => {
 
   await page.getByRole("button", { name: "Ode to Joy" }).click();
   await expect(other.getByText("Playing Ode to Joy")).toBeVisible();
-  await expect(other.getByRole("button", { name: "Ode to Joy, playing" })).toBeVisible();
+  await expect(other.getByRole("button", { name: "Ode to Joy, playing", exact: true })).toBeVisible();
 });
 
 test("the page has no accessibility problems that a machine can find", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: "Scale" }).click();
-  await expect(page.getByRole("button", { name: "Scale, playing" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Scale, playing", exact: true })).toBeVisible();
 
   const report = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze();
   const found = report.violations.map((violation) => `${violation.id}: ${violation.help} (${violation.nodes.length})`);
