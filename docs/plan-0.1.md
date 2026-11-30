@@ -20,6 +20,7 @@ Only the owner decides these. A stage that depends on an open decision stops at 
 | D4 | Sonos: the crate `sonos-api`, or an own UPnP client | An own thin client (discovery, control, eventing); to be recorded as a new ADR | C | open |
 | D5 | The node's own audio output: a library in the process, or a separate player program | A pure-Rust library in the process; the crates are proposed, with their licences, in a new ADR | C | open |
 | D6 | Where the self-hosted runner runs and which Raspberry Pi 4 measures the budgets | The owner offered a Linux machine for the runner on 2026-11-30; the Raspberry Pi 4 is not named yet | F | partly open |
+| D7 | What a surface shows when it comes back (S-26: "its current screen") | The core remembers where a surface that left was, by the name its plugin reports, and shows it there again; at most eight such surfaces are remembered (section 6) | B1 | built on the recommendation in B1; waits for the owner's confirmation |
 
 ADR 0014 (playback sessions) is still proposed and Sonos touches it (foreign sessions, groups). Stage C builds only
 what does not need it and names the places where it will.
@@ -44,7 +45,7 @@ device; such runs need the owner's permission (`CLAUDE.md`).
 
 | No. | Pull request | Hardware | Done |
 |---|---|---|---|
-| B1 | Several screens and navigation with history | no | |
+| B1 | Several screens and navigation with history | no | yes: placements that open screens, `nav.back`, `nav.home`; a returning surface as D7 recommends; section 6 |
 | B2 | Fixed layouts with a variant per geometry | no | |
 | B3 | Layout templates with fixed slots on anchors | no | |
 | B4 | Icons from the remaining sources (F-TILE-1) and badges | no | |
@@ -144,9 +145,8 @@ to a Mac; nothing was tried on a 15-key device or on a Mini.
 - S-26 on the device with a look four times a second (macOS, the same day, four times): the node listed the
   surface, with its screen drawn, 0.16, 0.29, 0.10 and 0.32 s after the system listed the USB device, and dropped
   it within 1 ms of the system losing it. The owner timed about 1.5 s from the cable going in to the tiles.
-- A surface that comes back starts on the first page of its screen: the core keeps nothing about a surface that
-  left. S-26 says "its current screen"; with one screen there is no difference yet, and row B1 (navigation with
-  history) has to decide what a returning surface shows.
+- Until B1 a surface that came back started on the first page of its screen, because the core kept nothing about
+  a surface that left. Since B1 it comes back to the screen, page and history it left with (section 6, D7).
 - Brightness and dimming (D-5). The owner chose on 2026-11-30: for 0.1 a surface dims after a time without a
   press and the first press only wakes it; dimming at set hours waits for the rules and the time of day in 0.3.
   A station says `brightness` and `dim: { after-inactivity, to }`; the core decides and tells the surface through
@@ -308,3 +308,76 @@ Built in A2 on 2026-11-30; `config-schema.md`, section 10, says what a document 
 - The owner decided on 2026-11-30: a removal marker with other keys beside it replaces the map; a value is typed
   by how it is written, so `label: 123` needs quotes; and the `files` layer looks into the folders inside its
   folder. A4 therefore watches a tree, not one folder.
+
+## 6. What is known about screens and tiles
+
+Built in B1 on 2026-11-30. `config-schema.md`, section 10, says what a document may write; the core's
+documentation of `Input`, `Event` and `navigation` says the same as this section in more detail.
+
+- A configuration has several screens. A placement stands for at most one thing: an `item`, a `screen` that a
+  press opens, or a bare `action`, of which `nav.back` and `nav.home` are read. Validation refuses a placement
+  that opens a screen that is not there and one that names two of the three, with file and line; another action
+  is refused as an unknown value. In the model a placement has a `Target` (`jukelet_domain::screen`): an item, a
+  screen, or an `Action`. B3 can put the same `Action` into the slots of a template.
+- The core is set up with all screens and the key of the home screen (`Setup::screens`, `Setup::home`), the home
+  of the station's default profile. Every surface has its own navigation (`crates/jukelet-core/src/navigation.rs`):
+  the screen and page it shows and a history of screens with their pages. Opening a screen adds the screen and
+  page that were shown to the history; turning a page adds nothing; "back" returns to the newest entry, at its
+  page or the last page the screen now has; "home" goes to the first page of the home screen and forgets the
+  history. The history holds 32 screens (`jukelet_core::HISTORY`); one more forgets the oldest.
+- A key that would lead nowhere is dark, as a paging key without a page is: "back" without a history, "home" on
+  the first page of the home screen without a history. A press on it does nothing. "Back" and "home" show ↩ and
+  🏠 unless the placement gives an icon; a placement without a label is named after the screen it opens, as one
+  with an item is named after the item.
+- Moving to another screen is the event `ScreenShown` (surface, screen, page); `PageTurned` stays for paging within
+  a screen. The effect `ShowTiles` names the screen, and the API's `surface.screen` says the screen's key and
+  name (`screen`, `name`), so `jukelet status` prints them. The WebUI has them in its types and shows neither
+  yet. A surface is sent tiles again when its screen changes, also when the tiles look the same.
+- A surface that leaves and comes back (S-26) is shown the screen, page and history it left with. This is choice D7 of
+  section 1, made on the recommendation given to the session that built B1 and **waiting for the owner's confirmation**;
+  the documents leave it open. How it works: `Input::SurfaceAttached` carries a `name`, which the host takes from the
+  device identifier the plugin reports (the serial number of a Stream Deck). When a surface detaches, the core keeps
+  where it was under that name; a surface that attaches under the name, with whatever handle, gets it back, once. At
+  most eight surfaces that left are remembered (`jukelet_core::REMEMBERED`); the one that left longest ago is forgotten
+  first. A surface that attaches again without having left, with another grid, keeps its place too. The page is kept as
+  a number and is the nearest page the grid has, so a deck that comes back with another grid may show other entries of
+  the same screen.
+- Alternatives that were weighed for D7: (1) start every returning surface at home, as before B1, which is
+  simpler and contradicts S-26's "its current screen" as soon as there are several screens; (2) navigation of
+  the station, which ADR 0011 names as the default ("navigation belongs to the station"): a surface that comes
+  back to a station would show the station's screen without the core remembering anything about the device.
+  Sharing navigation between a station's surfaces is F-CS-3 and configurable (`navigation: shared | per-surface`
+  in the schema draft), and stations with profiles are ADR 0013, which is proposed; so B1 keeps every surface's
+  navigation its own, as M0 had it, and the memory by name is what a surface of `per-surface` navigation needs in
+  any case. (3) The host keeping a surface's handle the same across unplugging: the core would need no name,
+  but the host would hold a second list that has to be bounded too. When stations share navigation, a returning
+  surface of a shared station shows the station's screen and D7 only matters for `per-surface`.
+- The name is the device identifier alone, not the plugin with it, as the API names surfaces. Two plugins that
+  report the same identifier share what is remembered under it; no plugin does so yet.
+- A configuration that changes under a running node (`Input::SetupChanged`): a screen that is gone leaves every
+  history, also of surfaces that left; a surface whose screen is gone goes to the newest screen of its history
+  that is left, or else to the first page of the (new) home screen, which is a `ScreenShown`; a surface whose
+  screen is still there stays on it, on the nearest page there is (`PageTurned` if that moved). A new home
+  screen takes effect at the next "home" and for surfaces that attach, not for surfaces that are elsewhere. A
+  surface plugin instance that a change replaces detaches and attaches its devices again, and they keep their
+  place by name. Tested in `crates/jukelet-core/tests/screens.rs` and, through the node and the renderer, in
+  `crates/jukelet-host/tests/screens.rs`.
+- The core does not refuse a setup in which a placement opens a screen that is not there or the home screen is
+  missing, which validation keeps from a node: such a placement leads nowhere and such a screen is shown as empty
+  keys.
+- S-26 as far as B1 goes: in the core and through the node with the simulated deck, a deck unplugged on another
+  screen than home comes back to it, with its history. It was not tried on a Stream Deck: no hardware was used in
+  B1. The 3 seconds of S-26 are not touched by B1; the core's part is one step.
+- Measured with `press_feedback` on an Apple M3 Pro (release build, 2026-11-30): the screen transition from the
+  key event to the last tile of a full new screen handed to the surface driver, 95th percentile, 0.009, 0.010 and
+  0.028 ms warm and 0.51, 0.74 and 3.5 ms cold on 6, 15 and 32 keys; the budget is 300 ms on a Raspberry Pi 4.
+  Press feedback, command accept and configuration apply were no slower than before B1 by more than a few
+  hundredths of a millisecond. Nothing was measured on a Raspberry Pi.
+- Not built of ADR 0011 and left to later rows: fixed layouts and their variants (B2); templates with fixed slots
+  on anchors, so that "back" and "home" sit at the same place on every screen (B3; until then they are
+  placements and on a paged screen are on one page only); icons from other sources and badges (B4); the
+  now-playing widget (B5); navigation shared by a station and the key `navigation` (F-CS-3, with stations and
+  profiles in 0.2); screens attached to profiles and a profile's own home (F-SCR-1, 0.2); dynamic screens and the
+  cache that makes "back" instant for them (F-EXP-9, 0.4); placement rules (F-SCR-4); `with:` on actions; opening
+  a screen from a card (F-CS-5). The demo still has one screen, so the end-to-end tests in the browser do not
+  navigate.

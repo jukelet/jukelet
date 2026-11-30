@@ -458,7 +458,7 @@ part, in `jukelet-core::config` (the model, its validation, and the merge of lay
 | `sources`, `outputs` | `plugin` and free-form `settings` per instance |
 | `stations` | Exactly one station, with `surfaces` (`plugin` and `settings` each; every device the plugin reports is used), `output` (`<output>/<device>`), `default-profile`, `brightness` (0 to 100 per cent) and `dim: { after-inactivity, to }` (a time as `90s`, `2m` or `1h`, and a brightness no higher than the station's). Without the last two a surface is left as bright as it is. The surface plugin `streamdeck` takes no settings and can be a surface once; `match:` of the draft is not built |
 | `profiles` | `name` and `home` |
-| `screens` | `name` and `placements` with `order`, `item`, `label` and `icon: { emoji: … }` |
+| `screens` | `name` and `placements` with `order`, `label`, `icon: { emoji: … }` and at most one of `item`, `screen` (the key of a screen a press opens) and `action` (`nav.back` or `nav.home`, without `with`) |
 
 Everything else in this document, and every unknown key, is refused with an error. A document never means less
 than it says: one that sets a limit must not load without the limit.
@@ -477,6 +477,12 @@ What the first meeting with a YAML reader (`serde-saphyr` 2.2.0, 2026-11-29) set
   shown at its key, and so is a text in block style; a value under an alias (also one merged in with `<<`), or
   under a key that is not plain text, at what is around it. Columns count characters, as the reader's do.
 - Anchors and aliases are accepted by the reader, although ADR 0005 restricts documents to the JSON data model.
+- A placement has at most one of `item`, `screen` and `action`; one with several is refused, and so is one whose
+  `screen` is not there. Of the actions only `nav.back` and `nav.home` are read (milestone 0.1, row B1); in the
+  draft they appear in the slots of templates, and a placement takes them as its bare action. A placement without
+  a label is named after its item or the screen it opens; `nav.back` and `nav.home` show ↩ and 🏠 unless the
+  placement gives an icon, and are dark where they lead nowhere. What a surface does with them is in
+  `plan-0.1.md`, section 6.
 - The device in `<output>/<device>` is the identifier the output plugin reports, and it must have the form of a
   configuration key. The draft's `outputs.<key>.devices` with `match`, which gives a device a key of the
   household's choosing, and `match` on surfaces are not read yet.
