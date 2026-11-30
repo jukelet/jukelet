@@ -209,7 +209,8 @@ pub enum Event {
     },
     /// The output reported that it plays, or holds paused, a request the core had ended: given up at the timeout, or
     /// stopped on a request while it started. Nothing is recorded as playing: the request stays ended, and the output
-    /// is told to stop again, `stopped`, at most [`STOPS_AFTER_END`] times a request.
+    /// is told to stop again, `stopped`, at most [`STOPS_AFTER_END`] times a request. The report after those is the
+    /// last one said, with `stopped` false; later ones are passed over without an event.
     PlaysAfterEnd {
         output: ConfigKey,
         item: ItemId,

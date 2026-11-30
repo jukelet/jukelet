@@ -949,7 +949,9 @@ this part in more detail.
   that a real output which ignores the stop and becomes audible late can be dealt with: a report that it plays or
   holds the request paused is answered with `Stop` again and the event `PlaysAfterEnd`, which the node logs (`the
   output '…' plays '…', which Jukelet had ended; it was told to stop again`), at most three times a request
-  (`STOPS_AFTER_END`), so that an output that answers a stop by playing makes no loop; and a stop asked for through
+  (`STOPS_AFTER_END`), so that an output that answers a stop by playing makes no loop; the next report is logged once
+  as no longer answered, and later ones are passed over, so that an output that keeps reporting does not fill the
+  log (since the second round of the review of B5); and a stop asked for through
   the API reaches such an output while it stays attached. An output that leaves and comes back starts with nothing
   of Jukelet's, as before B5, so the record goes with it and a stop through the API then sends nothing: sending a
   stop to an output that plays nothing Jukelet knows of could stop what someone else started on it, which needs
