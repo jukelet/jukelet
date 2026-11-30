@@ -125,10 +125,9 @@ impl<'de> Deserialize<'de> for TemplateChoice {
             }
 
             fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<TemplateChoice, E> {
-                value
-                    .parse()
-                    .map(TemplateChoice::Template)
-                    .map_err(E::custom)
+                // Quoted as every other key that is refused is (`jukelet_domain::id`).
+                (value.parse().map(TemplateChoice::Template))
+                    .map_err(|reason| E::custom(format_args!("'{value}': {reason}")))
             }
         }
 
@@ -488,18 +487,19 @@ fn layout(
         let free = keys - held - placed.len();
         if !layout::fits(keys, held, free, flowing) {
             let message = match template {
-                Some((template, _)) if keys - held <= 2 => format!(
+                // With no slot holding a key here, the slots are not what leaves too little room.
+                Some((template, _)) if held > 0 && keys - held <= 2 => format!(
                     "the slots of the template '{template}' leave {left} of the {keys} keys of this grid, which \
                      the {flowing} placements the variant does not position need for paging keys and for \
                      themselves; drop slots on this screen, or remove the variant",
                     left = keys - held
                 ),
-                Some((template, _)) => format!(
+                Some((template, _)) if held > 0 => format!(
                     "the variant leaves {free} of its {keys} keys free beside the {held} slots of the template \
                      '{template}', and the {flowing} placements it does not position need more than that; it has \
                      to leave two keys free for turning the pages"
                 ),
-                None => format!(
+                _ => format!(
                     "the variant leaves {free} of its {keys} keys free, and the {flowing} placements it does not \
                      position need more than that; it has to leave two keys free for turning the pages"
                 ),
