@@ -5,7 +5,7 @@ mod common;
 
 use common::*;
 use jukelet_host::node::Node;
-use jukelet_host::server::{Pages, Server};
+use jukelet_host::server::{Pages, Server, Tick};
 use serde_json::{Value, json};
 use std::net::{SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
@@ -24,9 +24,9 @@ fn serve() -> Server {
             .expect("the output was created");
         Ok((
             node,
-            Box::new(move || {
+            Box::new(move |_: &mut Node| {
                 output.borrow_mut().tick();
-            }) as Box<dyn FnMut()>,
+            }) as Tick,
         ))
     })
     .expect("the server starts")
@@ -534,7 +534,7 @@ fn the_node_serves_the_pages_of_the_webui() {
             let config = jukelet_host::config::parse(HOUSEHOLD, "home.yaml")
                 .expect("the household is valid");
             let node = Node::start(&config, &Simulators::default(), None)?;
-            Ok((node, Box::new(|| {}) as Box<dyn FnMut()>))
+            Ok((node, Box::new(|_: &mut Node| {}) as Tick))
         },
     )
     .expect("the server starts");
@@ -741,7 +741,7 @@ fn a_program_can_carry_its_pages_inside_itself() {
             let config = jukelet_host::config::parse(HOUSEHOLD, "home.yaml")
                 .expect("the household is valid");
             let node = Node::start(&config, &Simulators::default(), None)?;
-            Ok((node, Box::new(|| {}) as Box<dyn FnMut()>))
+            Ok((node, Box::new(|_: &mut Node| {}) as Tick))
         },
     )
     .expect("the server starts");

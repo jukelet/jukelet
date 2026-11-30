@@ -2,7 +2,8 @@
 //! name a configuration calls them.
 
 use jukelet_domain::id::Slug;
-use jukelet_host::node::{Plugins, Settings};
+use jukelet_host::node::{Node, Plugins, Settings};
+use jukelet_host::server::Tick;
 use jukelet_plugin_api::host_events::HostEvents;
 use jukelet_plugin_api::output::{AcceptedForms, Device as OutputDevice, Output, PlayRequest};
 use jukelet_plugin_api::source::Source;
@@ -25,11 +26,12 @@ pub struct Linked {
 }
 
 impl Linked {
-    /// Lets every simulated output take one step of its transport, and reads the keys of every Stream Deck.
-    pub fn ticker(&self) -> impl FnMut() + use<> {
+    /// What the program does each time the node wakes up: every simulated output takes one step of its
+    /// transport, the keys of every Stream Deck are read, and what the plugins and the node logged is printed.
+    pub fn ticker(&self) -> Tick {
         let outputs = self.simulated.borrow().clone();
         let decks = self.decks.borrow().clone();
-        move || {
+        Box::new(move |node: &mut Node| {
             for output in &outputs {
                 output.borrow_mut().tick();
             }
@@ -40,7 +42,10 @@ impl Linked {
                     eprintln!("jukeletd: {line}");
                 }
             }
-        }
+            for line in node.take_log() {
+                eprintln!("jukeletd: {line}");
+            }
+        })
     }
 }
 
@@ -124,6 +129,12 @@ impl Plugins for Linked {
                 };
                 Ok(Box::new(VirtualSurface::new(vec![device], host)))
             }
+            // One instance has every deck of the machine. A second would open the same devices again, and
+            // where the system allows that, every key would be pressed twice.
+            "streamdeck" if !self.decks.borrow().is_empty() => Err(
+                "'streamdeck' is every Stream Deck of this machine and can be a surface only once"
+                    .into(),
+            ),
             "streamdeck" => {
                 let mut plugin = StreamDeck::new(System::new()?, host);
                 for line in plugin.take_log() {

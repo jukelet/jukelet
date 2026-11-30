@@ -20,10 +20,10 @@ pub fn run(file: &Path, port: u16) -> Result<(), Vec<String>> {
     // Whoever started the program may have stopped reading; the node is what matters.
     let _ = std::io::stdout().write_all(banner.as_bytes());
     let _ = std::io::stdout().flush();
-    // The server and the node run on their own threads; this one has nothing left to do.
-    loop {
-        std::thread::park();
-    }
+    // The server and the node run on their own threads; this one waits for the end.
+    crate::until_asked_to_end();
+    server.stop();
+    Ok(())
 }
 
 /// Reads the configuration and starts a server with the node on this machine.
@@ -42,6 +42,6 @@ pub fn start(file: &Path, port: u16) -> Result<Server, Vec<String>> {
         for line in node.take_log() {
             eprintln!("jukeletd: {line}");
         }
-        Ok((node, Box::new(plugins.ticker()) as Box<dyn FnMut()>))
+        Ok((node, plugins.ticker()))
     })
 }

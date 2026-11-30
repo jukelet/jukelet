@@ -12,6 +12,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+ctrlc = { workspace = true }
 jukelet-domain = { workspace = true }
 jukelet-host = { workspace = true }
 jukelet-plugin-api = { workspace = true }
