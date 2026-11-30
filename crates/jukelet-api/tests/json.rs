@@ -21,6 +21,8 @@ fn is_written_as<T: Serialize + DeserializeOwned + PartialEq + std::fmt::Debug>(
 
 fn shown() -> Shown {
     Shown {
+        screen: "stories".parse().unwrap(),
+        name: "Bajki".into(),
         rows: 1,
         columns: 2,
         page: 0,
@@ -95,6 +97,7 @@ fn a_screen() {
     is_written_as(
         &shown(),
         json!({
+            "screen": "stories", "name": "Bajki",
             "rows": 1, "columns": 2, "page": 0, "pages": 1,
             "keys": [
                 { "tile": "9a240d53e21a598c", "label": "Strażak Sam", "live": "playing",

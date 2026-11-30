@@ -6,7 +6,8 @@
 //! is wrong with it. A document is applied whole or not at all.
 //!
 //! This is the walking skeleton's part of `docs/config-schema.md`: sources, outputs, one station, profiles
-//! with a home screen, and library screens with placements. What the schema describes and this model does not
+//! with a home screen, and library screens with placements that play an item, open another screen or go back
+//! or home. What the schema describes and this model does not
 //! know yet is refused with an error instead of being ignored, so a document never means less than it says.
 //!
 //! A configuration is written in several documents in layers; [`layers`] merges them into the one effective
@@ -20,7 +21,7 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use jukelet_domain::id::{ConfigKey, ItemId, Slug};
-use jukelet_domain::screen::{Placement, Screen};
+use jukelet_domain::screen::{Action, Placement, Screen, Target};
 use jukelet_domain::tile::Icon;
 use serde::Deserialize;
 
@@ -98,6 +99,7 @@ pub struct ScreenDocument {
     pub placements: BTreeMap<Slug, PlacementDocument>,
 }
 
+/// A placement stands for at most one thing: an `item`, a `screen` that a press opens, or a bare `action`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct PlacementDocument {
@@ -105,10 +107,25 @@ pub struct PlacementDocument {
     pub order: i32,
     #[serde(default)]
     pub item: Option<ItemReference>,
+    /// The key of the screen a press opens.
+    #[serde(default)]
+    pub screen: Option<ConfigKey>,
+    #[serde(default)]
+    pub action: Option<ActionDocument>,
     #[serde(default)]
     pub label: Option<String>,
     #[serde(default)]
     pub icon: Option<IconDocument>,
+}
+
+/// A bare action of a placement, as written. Only navigation is read so far; the other actions of the schema
+/// come with their features and are refused until then.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub enum ActionDocument {
+    #[serde(rename = "nav.back")]
+    Back,
+    #[serde(rename = "nav.home")]
+    Home,
 }
 
 /// An item, by its Jukelet identifier or by where a source has it.
@@ -254,6 +271,28 @@ pub fn validate(document: &Document) -> Result<Config, Vec<Problem>> {
                     })
                 }
             };
+            if let Some(to) = &placement.screen
+                && !document.screens.contains_key(to)
+            {
+                problem(format!("{at}.screen"), format!("there is no screen '{to}'"));
+            }
+            let targets = [
+                placement.item.is_some(),
+                placement.screen.is_some(),
+                placement.action.is_some(),
+            ];
+            if targets.into_iter().filter(|&target| target).count() > 1 {
+                problem(
+                    at.clone(),
+                    "a placement has an item, a screen or an action, not several".into(),
+                );
+            }
+            let target = match (&placement.screen, placement.action) {
+                (Some(to), _) => Some(Target::Screen(to.clone())),
+                (None, Some(ActionDocument::Back)) => Some(Target::Action(Action::Back)),
+                (None, Some(ActionDocument::Home)) => Some(Target::Action(Action::Home)),
+                (None, None) => item.map(Target::Item),
+            };
             placements.push(Placement {
                 key: placement_key.clone(),
                 order: placement.order,
@@ -262,7 +301,7 @@ pub fn validate(document: &Document) -> Result<Config, Vec<Problem>> {
                     .icon
                     .as_ref()
                     .map(|IconDocument::Emoji(emoji)| Icon::Emoji(emoji.clone())),
-                item,
+                target,
             });
         }
         // Keys of a map are distinct, so a screen cannot have two placements with one key.

@@ -354,7 +354,7 @@ fn status_says_what_a_running_node_has_and_does() {
         (
             "/api/v1/queries/surface.screen?surface=deck",
             "200 OK",
-            r#"{"rows":4,"columns":8,"page":1,"pages":3,"keys":[]}"#,
+            r#"{"screen":"stories","name":"Bajki","rows":4,"columns":8,"page":1,"pages":3,"keys":[]}"#,
         ),
         (
             "/api/v1/queries/playback.now-playing?output=sonos/kitchen",
@@ -374,7 +374,7 @@ fn status_says_what_a_running_node_has_and_does() {
         out,
         format!(
             "A Jukelet node answers at {node}.\n\n\
-             Surfaces:\n  deck: 32 keys in 4 rows, page 2 of 3\n\n\
+             Surfaces:\n  deck: the screen \"Bajki\" (stories), page 2 of 3, on 32 keys in 4 rows\n\n\
              Outputs:\n  sonos/kitchen: paused, \"Kind of Blue\"\n  \
              sonos/salon: the node refused playback.now-playing: there is no output 'sonos/salon'\n\n\
              A press on a surface plays on local/speaker, which is not attached.\n\

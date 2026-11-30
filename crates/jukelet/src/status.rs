@@ -102,11 +102,13 @@ fn describe(node: &str) -> Result<String, String> {
         let _ = match shown {
             Ok(shown) => writeln!(
                 out,
-                "  {surface}: {} keys in {} rows, page {} of {}",
+                "  {surface}: the screen \"{}\" ({}), page {} of {}, on {} keys in {} rows",
+                shown.name,
+                shown.screen,
+                shown.page + 1,
+                shown.pages,
                 u32::from(shown.rows) * u32::from(shown.columns),
                 shown.rows,
-                shown.page + 1,
-                shown.pages
             ),
             Err(problem) => writeln!(out, "  {surface}: {problem}"),
         };

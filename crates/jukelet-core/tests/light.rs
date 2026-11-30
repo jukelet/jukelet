@@ -4,6 +4,7 @@ use jukelet_core::light::{Dim, Light};
 use jukelet_core::{Core, Effect, Event, Input, Output, Setup, SurfaceId};
 use jukelet_domain::layout::Grid;
 use jukelet_domain::screen::{Placement, Screen};
+use std::collections::BTreeMap;
 
 const DECK: SurfaceId = SurfaceId(1);
 const REMOTE: SurfaceId = SurfaceId(2);
@@ -15,10 +16,14 @@ fn core(light: Option<Light>) -> Core {
         order: number,
         label: format!("Story {number}"),
         icon: None,
-        item: None,
+        target: None,
     });
     Core::new(Setup {
-        home: Screen::new("stories".parse().unwrap(), "Stories", placements).unwrap(),
+        screens: BTreeMap::from([(
+            "stories".parse().unwrap(),
+            Screen::new("stories".parse().unwrap(), "Stories", placements).unwrap(),
+        )]),
+        home: "stories".parse().unwrap(),
         items: Vec::new(),
         default_output: "living-room".parse().unwrap(),
         transformers: Vec::new(),
