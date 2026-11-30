@@ -640,14 +640,21 @@ fn a_variant_says_only_what_it_can_mean_and_every_mistake_is_reported_with_its_l
 }
 
 #[test]
-fn only_a_fixed_layout_has_variants_and_it_has_at_least_one() {
+fn a_fixed_layout_has_a_variant_and_an_automatic_one_keeps_its_unused() {
+    use jukelet_domain::screen::Layout;
+
+    // Variants under an automatic layout are kept and not used, so that one value in a higher layer can turn a
+    // fixed layout back to automatic; they are still checked.
+    let unused = stories_laid_out("      variants: { 3x2: { clock: [1, 1] } }\n");
+    let config = parse(&unused, "home.yaml").unwrap();
+    assert_eq!(config.screens[&key("stories")].layout(), &Layout::Automatic);
     assert_eq!(
         problems(&stories_laid_out(
-            "      variants: { 3x2: { clock: [1, 1] } }\n"
+            "      mode: automatic\n      variants: { 3x2: { clock: [1, 4] } }\n"
         )),
         [
-            "home.yaml:27:7: screens.stories.layout.variants: only a fixed layout (mode: fixed) has variants; \
-          this one is automatic"
+            "home.yaml:28:26: screens.stories.layout.variants.3x2.clock: column 4 is outside the grid 3x2, which \
+          has 3 columns"
         ]
     );
     let none = "home.yaml:26:5: screens.stories.layout: a fixed layout has a variant for at least one grid, such \

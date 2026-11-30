@@ -22,7 +22,7 @@ Only the owner decides these. A stage that depends on an open decision stops at 
 | D6 | Where the self-hosted runner runs and which Raspberry Pi 4 measures the budgets | The owner offered a Linux machine for the runner on 2026-11-30; the Raspberry Pi 4 is not named yet | F | partly open |
 | D7 | What a surface shows when it comes back (S-26: "its current screen") | The core remembers where a surface that left was, by the name its plugin reports, and shows it there again; at most eight such surfaces are remembered (section 6) | B1 | built on the recommendation in B1; waits for the owner's confirmation |
 | D8 | Navigation shared by a station's surfaces (ADR 0011's default, F-CS-3) is not built in B1; every surface navigates on its own | Build the shared mode, with the station's `navigation: shared \| per-surface`, together with stations and profiles once ADR 0013 is decided; the roadmap puts stations and profiles in milestone 0.2. Until then every surface keeps per-surface navigation, which ADR 0011 permits and M0 already had for paging (section 6) | 0.2 | waits for the owner |
-| D9 | What a fixed layout's variant does with what it does not position, how it pages, and how a position is written: the schema draft says only that "other placements flow", and ADR 0011 that nothing is lost | Placements a variant does not position flow around it in the screen's order and on to further pages; the paging keys take the last two keys the variant leaves free, on every page; a variant that leaves no room for them is refused; a position is `[row, column]` counted from 1, and a variant is named `<columns>x<rows>` (section 6) | B2 | built on the recommendation in B2; waits for the owner's confirmation |
+| D9 | What a fixed layout's variant does with what it does not position, how it pages, and how a position is written: the schema draft says only that "other placements flow", and ADR 0011 that nothing is lost | Placements a variant does not position flow around it in the screen's order and on to further pages; the paging keys take the last two keys the variant leaves free, on every page; a variant that leaves no room for them is refused; a position is `[row, column]` counted from 1, and a variant is named `<columns>x<rows>`; after the review of B2, an automatic layout keeps its variants checked and unused, so that `mode: automatic` alone in a higher layer switches a screen back (section 6) | B2 | built on the recommendation in B2; waits for the owner's confirmation |
 
 ADR 0014 (playback sessions) is still proposed and Sonos touches it (foreign sessions, groups). Stage C builds only
 what does not need it and names the places where it will.
@@ -447,11 +447,19 @@ Built in B2 on 2026-11-30. `config-schema.md`, section 10, says what a document 
   keys it takes on the first page are keys the entries it positions would have taken), so adding, changing or
   removing a variant leaves every surface on its page; only a change of the placements turns a surface to the last
   page there is.
-- Validation (`jukelet_core::config`) refuses, each with the file and line of the variant or the position: a variant
-  under an automatic layout, a fixed layout without variants, a name that is not a grid, a placement the screen does
+- Validation (`jukelet_core::config`) refuses, each with the file and line of the variant or the position: a fixed
+  layout without variants, a name that is not a grid, a placement the screen does
   not have, a row or a column that is 0 or outside the grid, a key given twice, a variant without room for paging,
   and, from the reader, a position that is not two numbers and the draft's `sort`, `new-placement` and `template`,
   which are not built. All problems of a document are reported at once, as the other contradictions are.
+- An automatic layout keeps the variants it has, checked and unused (changed after the review of B2, part of D9).
+  The review found that a layer above a file with a fixed layout could not turn it back: the managed layer's
+  `mode: automatic` merged with the file's variants, and the configuration was refused at the file's line, which
+  the program never rewrites; only an undocumented `variants: { $remove: true }` beside it worked. Now the mode
+  alone switches the layout, and dropping it brings the variants back (`crates/jukelet-host/tests/screens.rs`,
+  through the layers and a running node). A fixed layout without variants is still refused: a higher layer that
+  removes the last variant is shown its own line, because its document is the highest that writes into the
+  layout, and `mode: automatic` is the one value that says what it means; the panel can write both in one change.
 - A change under a running node (`Input::SetupChanged`, `Node::apply`) lays every surface out by the layout as it
   is now; a surface whose tiles are the same is not drawn again, so a variant for one grid redraws only the surfaces
   of that grid. A surface that left is laid out for the grid it comes back with, on the nearest page there is.

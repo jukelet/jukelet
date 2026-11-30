@@ -483,13 +483,16 @@ What the first meeting with a YAML reader (`serde-saphyr` 2.2.0, 2026-11-29) set
   a label is named after its item or the screen it opens; `nav.back` and `nav.home` show ↩ and 🏠 unless the
   placement gives an icon, and are dark where they lead nowhere. What a surface does with them is in
   `plan-0.1.md`, section 6.
-- A fixed layout (milestone 0.1, row B2) has a variant for at least one grid, and only a fixed layout has variants.
-  A variant is named after its grid as its columns and rows, `8x4` for a Stream Deck XL, `5x3` for a 15-key deck,
-  `3x2` for a Mini; quoting the name, as section 4 does, is allowed and not needed. A name is written only one way
-  (no leading zeros), so that a layout cannot have two variants for one grid. A variant gives placements of its
-  screen, by their keys, a key of the first page as `[row, column]`, both counted from 1 from the top left, as the
-  anchors of templates count rows (ADR 0011: `row 1, last`); the draft did not say where counting starts. A
-  surface uses the variant for exactly its grid and lays the screen out automatically otherwise.
+- A fixed layout (milestone 0.1, row B2) has a variant for at least one grid. An automatic layout may keep variants:
+  they are checked as a fixed layout's are and not used, so that one value in a higher layer, `mode: automatic` as
+  `config.change` writes it, turns a screen arranged by hand in a file back to the automatic layout, and dropping that
+  value brings the variants back (ADR 0005). Until the review of B2 such variants were refused, and an override of the
+  mode alone was refused at the file's line. A variant is named after its grid as its columns and rows, `8x4` for a
+  Stream Deck XL, `5x3` for a 15-key deck, `3x2` for a Mini; quoting the name, as section 4 does, is allowed and not
+  needed. A name is written only one way (no leading zeros), so that a layout cannot have two variants for one grid. A
+  variant gives placements of its screen, by their keys, a key of the first page as `[row, column]`, both counted from 1
+  from the top left, as the anchors of templates count rows (ADR 0011: `row 1, last`); the draft did not say where
+  counting starts. A surface uses the variant for exactly its grid and lays the screen out automatically otherwise.
 - The placements a variant does not position flow around the ones it does, in the screen's order, as the comment
   in section 4 says, and on to further pages; nothing is dropped. The draft did not say how a fixed layout pages.
   As built: when the placements do not fit on the first page, the paging keys take the last two keys the variant
