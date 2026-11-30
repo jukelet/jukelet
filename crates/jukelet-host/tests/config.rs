@@ -228,11 +228,11 @@ fn every_contradiction_is_reported_at_once() {
     assert_eq!(
         problems(&document),
         [
-            "home.yaml: schema: this program reads schema 1, the document says 2",
-            "home.yaml: screens.stories.placements.bookworm.item: an item at a source has either a path or a uri",
-            "home.yaml: screens.stories.placements.fireman-sam.item.source: there is no source 'radio'",
-            "home.yaml: profiles.family.home: there is no screen 'lullabies'",
-            "home.yaml: stations.demo.output: there is no output 'kitchen'",
+            "home.yaml:2:9: schema: this program reads schema 1, the document says 2",
+            "home.yaml:29:9: screens.stories.placements.bookworm.item: an item at a source has either a path or a uri",
+            "home.yaml:34:25: screens.stories.placements.fireman-sam.item.source: there is no source 'radio'",
+            "home.yaml:21:11: profiles.family.home: there is no screen 'lullabies'",
+            "home.yaml:15:13: stations.demo.output: there is no output 'kitchen'",
         ]
     );
 }
@@ -250,21 +250,21 @@ fn a_node_has_one_station_with_an_output_and_a_profile() {
     );
     assert_eq!(
         problems(&two),
-        ["home.yaml: stations: several stations are not supported yet; keep one"]
+        ["home.yaml:13:1: stations: several stations are not supported yet; keep one"]
     );
 
     let no_device = household_with("output: browser/tab", "output: browser");
     assert_eq!(
         problems(&no_device),
         [
-            "home.yaml: stations.demo.output: an output is written as '<output>/<device>'; found 'browser'"
+            "home.yaml:15:13: stations.demo.output: an output is written as '<output>/<device>'; found 'browser'"
         ]
     );
 
     let no_profile = household_with("default-profile: family", "default-profile: mia");
     assert_eq!(
         problems(&no_profile),
-        ["home.yaml: stations.demo.default-profile: there is no profile 'mia'"]
+        ["home.yaml:16:22: stations.demo.default-profile: there is no profile 'mia'"]
     );
 }
 
@@ -294,5 +294,79 @@ fn a_file_is_read_from_disk() {
         missing[0].message.starts_with("the file cannot be read"),
         "{}",
         missing[0]
+    );
+}
+
+/// S-25: a contradiction in what a document says is shown where it is written, as a mistake in writing is.
+#[test]
+fn a_contradiction_is_reported_with_its_line() {
+    // The value itself, where it is one word.
+    let unknown_source = household_with(
+        "item: { source: files, path: \"Strażak Sam/01.mp3\" }",
+        "item:\n          source: radio\n          uri: trojka",
+    );
+    let found = parse(&unknown_source, "home.yaml").unwrap_err();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].position, Some((35, 19)));
+    assert_eq!(
+        unknown_source.lines().nth(34).unwrap(),
+        "          source: radio",
+        "line 35, and the value starts at column 19"
+    );
+    assert_eq!(
+        found[0].to_string(),
+        "home.yaml:35:19: screens.stories.placements.fireman-sam.item.source: there is no source 'radio'"
+    );
+
+    // A map is shown at its key, not at its first entry on the line below.
+    let two = household_with(
+        "profiles:",
+        "  kitchen:\n    output: browser/tab\n    default-profile: family\n\nprofiles:",
+    );
+    assert_eq!(
+        parse(&two, "home.yaml").unwrap_err()[0].position,
+        Some((13, 1))
+    );
+    assert_eq!(two.lines().nth(12).unwrap(), "stations:");
+
+    // What is missing has no place of its own; the problem is shown at what it is missing from, and at
+    // nothing if that is the whole file.
+    let no_profile = household_with(
+        "    default-profile: family\n",
+        "    default-profile: nobody\n",
+    );
+    let found = parse(&no_profile, "home.yaml").unwrap_err();
+    assert_eq!(
+        found[0].path.as_deref(),
+        Some("stations.demo.default-profile")
+    );
+    assert_eq!(found[0].position, Some((16, 22)));
+    assert_eq!(
+        parse("schema: 1\n", "home.yaml").unwrap_err()[0].position,
+        None,
+        "there is no station to point at"
+    );
+}
+
+#[test]
+fn places_are_found_in_every_way_of_writing_yaml() {
+    // Flow style, quoted keys, a comment, a list, and a document marker in front.
+    let document = "---\n# a household\nschema: 3\nsources: { files: { plugin: local-files } }\n\
+                    outputs:\n  \"browser\": {plugin: simulated-output}\n\
+                    stations:\n  demo:\n    surfaces:\n      - plugin: virtual-surface\n    \
+                    output: nowhere/tab\n    default-profile: family\n\
+                    profiles: {family: {name: F, home: gone}}\n";
+    let found: Vec<String> = parse(document, "h.yaml")
+        .unwrap_err()
+        .iter()
+        .map(Diagnostic::to_string)
+        .collect();
+    assert_eq!(
+        found,
+        [
+            "h.yaml:3:9: schema: this program reads schema 1, the document says 3",
+            "h.yaml:13:36: profiles.family.home: there is no screen 'gone'",
+            "h.yaml:11:13: stations.demo.output: there is no output 'nowhere'",
+        ]
     );
 }
