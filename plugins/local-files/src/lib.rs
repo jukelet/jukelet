@@ -1,8 +1,9 @@
 //! The local-files source: audio files in a folder on the node (F-SRC-2).
 //!
 //! The folder is the catalogue. A folder is an item to open and an audio file an item to play, offered as a
-//! local file (ADR 0015). An item's identifier is its path below the root, with `/` between the parts, so it
-//! stays the same for as long as the file is not moved.
+//! local file (ADR 0015). An item's identifier is its path below the root, with `/` between the parts, in Unicode's
+//! composed form (NFC), so it stays the same for as long as the file is not moved; a path as a Mac stores it, with
+//! accents apart, finds the item too, which then answers with the composed identifier.
 //!
 //! A file is audio if its extension says so, which also gives its encoding as far as the extension tells it. Its
 //! title, artist, length and picture come from its tags, read with Symphonia's format readers and read again when the
@@ -79,7 +80,7 @@ impl LocalFiles {
         let mut on_disk = root.clone();
         for part in relative.components() {
             let name = part.as_os_str().to_str().ok_or(Error::NotFound)?;
-            let entry = entry_named(&on_disk, name).ok_or(Error::NotFound)?;
+            let entry = entry_named(&on_disk, name, &root)?.ok_or(Error::NotFound)?;
             on_disk.push(entry);
         }
         let path = on_disk
@@ -103,10 +104,10 @@ impl LocalFiles {
         Ok(self.describe_all(folder, parent, &names))
     }
 
-    /// The names of what a folder offers, in the order people expect. Tags kept of files no longer there are dropped.
-    /// The names of what a folder offers, as stored, in the order people expect; two that are the same name in
-    /// composed form are one, the first.
-    fn names(&self, folder: &Path) -> Result<Vec<String>, Error> {
+    /// What a folder offers, by name in composed form and as stored, in the order people expect. Entries that are
+    /// one name in composed form are one item, the one [`entry_named`] takes too. Tags kept of files no longer there
+    /// are dropped.
+    fn names(&self, folder: &Path) -> Result<Vec<(String, String)>, Error> {
         let root = self
             .root
             .canonicalize()
@@ -118,18 +119,14 @@ impl LocalFiles {
             let Ok(name) = entry.file_name().into_string() else {
                 continue;
             };
-            let path = entry.path();
-            // A link that leads out of the folder is not offered, as `locate` does not find it; its file is not read.
-            let inside = path
-                .canonicalize()
-                .is_ok_and(|path| path.starts_with(&root));
-            if inside && !hidden(Some(&name)) && (path.is_dir() || is_audio(&path)) {
-                names.push(name);
+            if offered(&entry.path(), &name, &root) {
+                names.push((composed(&name), name));
             }
         }
-        names.sort_by(|a, b| natural(&composed(a), &composed(b)));
-        let mut seen = std::collections::HashSet::new();
-        names.retain(|name| seen.insert(composed(name)));
+        names.sort_by(|(a, stored_a), (b, stored_b)| {
+            natural(a, b).then_with(|| standing(stored_a, stored_b))
+        });
+        names.dedup_by(|later, kept| later.0 == kept.0);
         let mut cache = self.tags.borrow_mut();
         cache.retain(|path, _| path.parent() != Some(folder) || path.exists());
         // Files reached only by `get`, or in folders deleted whole, are not dropped above; a bound keeps them few.
@@ -139,13 +136,18 @@ impl LocalFiles {
         Ok(names)
     }
 
-    fn describe_all(&self, folder: &Path, parent: Option<&str>, names: &[String]) -> Vec<Item> {
-        let items = names.iter().map(|name| {
+    fn describe_all(
+        &self,
+        folder: &Path,
+        parent: Option<&str>,
+        names: &[(String, String)],
+    ) -> Vec<Item> {
+        let items = names.iter().map(|(name, stored)| {
             let id = match parent {
-                Some(parent) => format!("{parent}/{}", composed(name)),
-                None => composed(name),
+                Some(parent) => format!("{parent}/{name}"),
+                None => name.clone(),
             };
-            self.describe(id, &folder.join(name))
+            self.describe(id, &folder.join(stored))
         });
         items.collect()
     }
@@ -318,16 +320,38 @@ fn composed(name: &str) -> String {
     name.nfc().collect()
 }
 
-/// The entry of a folder whose name is `name` in composed form, as stored: the one stored so if there is one, else
-/// the first in the folder's order. Case counts: on a file system that ignores it, `stories` does not name `Stories`.
-fn entry_named(folder: &Path, name: &str) -> Option<std::ffi::OsString> {
+/// The entry of a folder that a listing offers under `name` in composed form, as stored; of several, the one the
+/// listing takes ([`standing`]). Case counts: on a file system that ignores it, `stories` does not name `Stories`.
+fn entry_named(folder: &Path, name: &str, root: &Path) -> Result<Option<String>, Error> {
     let wanted = composed(name);
-    let mut found: Vec<String> = (folder.read_dir().ok()?)
-        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
-        .filter(|stored| composed(stored) == wanted)
-        .collect();
-    found.sort_by(|a, b| (a != name).cmp(&(b != name)).then_with(|| natural(a, b)));
-    found.into_iter().next().map(Into::into)
+    let mut found = Vec::new();
+    for entry in folder.read_dir().map_err(|error| failure(folder, &error))? {
+        let entry = entry.map_err(|error| failure(folder, &error))?;
+        let Ok(stored) = entry.file_name().into_string() else {
+            continue;
+        };
+        // Most names are stored as they are asked for; only those that are not are composed to compare.
+        let same = stored == name || stored == wanted || composed(&stored) == wanted;
+        if same && offered(&entry.path(), &stored, root) {
+            found.push(stored);
+        }
+    }
+    found.sort_by(|a, b| standing(a, b));
+    Ok(found.into_iter().next())
+}
+
+/// Whether a folder offers an entry: one not hidden, inside the root, and a folder or an audio file. A link that
+/// leads out of the root is not offered, and its file is not read.
+fn offered(path: &Path, name: &str, root: &Path) -> bool {
+    let inside = path.canonicalize().is_ok_and(|path| path.starts_with(root));
+    inside && !hidden(Some(name)) && (path.is_dir() || is_audio(path))
+}
+
+/// Of entries that are one name in composed form, which stands for it: the one stored composed, then the first as
+/// people order names.
+fn standing(a: &str, b: &str) -> Ordering {
+    let apart = |name: &str| composed(name) != name;
+    apart(a).cmp(&apart(b)).then_with(|| natural(a, b))
 }
 
 fn is_audio(path: &Path) -> bool {
