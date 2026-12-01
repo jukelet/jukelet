@@ -253,12 +253,23 @@ fn identifiers_that_would_change_the_url_are_not_asked_for() {
 
 #[test]
 fn a_directory_that_cannot_be_reached_says_so() {
-    let fetch: Fetch = Box::new(|_| Err("no route to host".into()));
+    let tried = Rc::new(RefCell::new(0));
+    let counted = tried.clone();
+    let fetch: Fetch = Box::new(move |_| {
+        *counted.borrow_mut() += 1;
+        Err("no route to host".into())
+    });
     let mut source = Radio::new(configured(), Some((BASE.into(), fetch)));
     assert_eq!(
         source.get("radio-browser/0001-aa".into()),
         Err(Error::Unreachable("no route to host".into()))
     );
+    // Not asked again at once, so that a node without its network does not wait for each item in turn.
+    assert!(matches!(
+        source.get("radio-browser/0002-bb".into()),
+        Err(Error::Unreachable(_))
+    ));
+    assert_eq!(*tried.borrow(), 1);
     // The stations of the configuration need no directory.
     assert!(source.get("station/trojka".into()).is_ok());
 }
@@ -278,4 +289,62 @@ fn stations_of_the_configuration_are_checked() {
     assert!(good("trojka", " ", "http://a.test/x").is_err());
     assert!(good("trojka", "Trójka", "ftp://a.test/x").is_err());
     assert!(good("trojka", "Trójka", "https://").is_err());
+}
+
+/// An entry of the directory that is left out still takes its place in the directory's pages, so that pages neither
+/// stop early nor repeat (found by the review of C4).
+#[test]
+fn an_entry_left_out_does_not_upset_the_pages() {
+    let all = [
+        station("0001-aa", "A", "PL", "http://s.test/a", "MP3", 0),
+        station("not a uuid", "Bad", "PL", "http://s.test/x", "MP3", 0),
+        station("0002-bb", "B", "PL", "http://s.test/b", "MP3", 0),
+        station("0003-cc", "C", "PL", "http://s.test/c", "MP3", 0),
+        station("0004-dd", "D", "PL", "http://s.test/d", "MP3", 0),
+    ];
+    let fetch: Fetch = Box::new(move |url: &str| {
+        let answer = if url.contains("/json/countries") {
+            json!([{ "name": "Poland", "iso_3166_1": "PL", "stationcount": 5 }])
+        } else {
+            let number = |name: &str| -> usize {
+                let at = url.find(&format!("{name}=")).unwrap() + name.len() + 1;
+                url[at..].split('&').next().unwrap().parse().unwrap()
+            };
+            Value::Array(
+                all.iter()
+                    .skip(number("offset"))
+                    .take(number("limit"))
+                    .cloned()
+                    .collect(),
+            )
+        };
+        Ok(answer.to_string().into_bytes())
+    });
+    let mut source = Radio::new(Vec::new(), Some((BASE.into(), fetch)));
+    for limit in [1, 2, 3, 10] {
+        let mut seen = Vec::new();
+        let mut cursor = None;
+        loop {
+            let page = source
+                .children("country/PL".into(), Page { cursor, limit })
+                .unwrap();
+            seen.extend(page.items.into_iter().map(|item| item.title));
+            match page.next {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+        }
+        assert_eq!(seen, ["A", "B", "C", "D"], "pages of {limit}");
+    }
+    // A page of none is a page of one, so that it moves on.
+    let page = source
+        .children(
+            "directory".into(),
+            Page {
+                cursor: None,
+                limit: 0,
+            },
+        )
+        .unwrap();
+    assert_eq!(page.items.len(), 1);
 }

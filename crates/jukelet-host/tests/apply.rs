@@ -463,3 +463,47 @@ fn a_press_from_before_the_change_plays_what_the_key_showed() {
         "{events:?}"
     );
 }
+
+/// An item whose source could not be reached is asked for again after a while, without a change of the
+/// configuration, as on a node that started before its network did (found by the review of C4).
+#[test]
+fn an_item_whose_source_was_out_of_reach_is_asked_for_again() {
+    let mut home = Running::start();
+    let surface = home.surface();
+    let without = household_with(
+        "      album: { order: 30, item: { source: catalogue, path: album } }\n",
+        "",
+    );
+    assert_eq!(home.apply(&without), Ok(true));
+    home.plugins.offline.set(true);
+    assert_eq!(
+        home.apply(&parse(HOUSEHOLD, "home.yaml").unwrap()),
+        Ok(true)
+    );
+    let said = home.node.take_log();
+    assert!(
+        said.iter()
+            .any(|line| line.contains("asked again every 30 s")),
+        "{said:?}"
+    );
+    assert_eq!(
+        surface.borrow().image("deck", 0, 2).cloned(),
+        unavailable("", Live::Idle)
+    );
+
+    // Still away: nothing changes, and nothing more is said.
+    home.node.advance(jukelet_host::node::DESCRIBE_AGAIN);
+    assert_eq!(home.node.take_log(), Vec::<String>::new());
+    home.plugins.offline.set(false);
+    home.node
+        .advance(jukelet_host::node::DESCRIBE_AGAIN - std::time::Duration::from_secs(1));
+    assert_eq!(
+        surface.borrow().image("deck", 0, 2).cloned(),
+        unavailable("", Live::Idle)
+    );
+    home.node.advance(std::time::Duration::from_secs(1));
+    assert_eq!(
+        surface.borrow().image("deck", 0, 2).cloned(),
+        drawn(None, "Kind of Blue", Live::Idle)
+    );
+}

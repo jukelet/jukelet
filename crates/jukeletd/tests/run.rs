@@ -266,13 +266,31 @@ fn the_radio_source_checks_its_stations() {
             String::from_utf8_lossy(&output.stderr).into_owned(),
         )
     };
-    let (code, said) = with(r#"{ Trojka: { name: Trójka, url: "http://a.test/x" } }"#);
+    let (code, said) = with(r#"[{ key: Trojka, name: Trójka, url: "http://a.test/x" }]"#);
     assert_eq!(code, Some(1), "{said}");
     assert!(said.contains("'Trojka' is not a key"), "{said}");
-    let (code, said) = with(r#"{ trojka: { name: Trójka, url: "ftp://a.test/x" } }"#);
+    let (code, said) = with(r#"[{ key: trojka, name: Trójka, url: "ftp://a.test/x" }]"#);
     assert_eq!(code, Some(1), "{said}");
     assert!(said.contains("no http or https address"), "{said}");
-    let (code, said) = with(r#"{ trojka: { url: "http://a.test/x" } }"#);
+    let (code, said) = with(r#"[{ key: trojka, url: "http://a.test/x" }]"#);
     assert_eq!(code, Some(1), "{said}");
     assert!(said.contains("needs 'name'"), "{said}");
+    let twice = r#"[{ key: a, name: A, url: "http://a.test/a" }, { key: a, name: B, url: "http://a.test/b" }]"#;
+    let (code, said) = with(twice);
+    assert_eq!(code, Some(1), "{said}");
+    assert!(said.contains("given twice"), "{said}");
+    let source =
+        "sources:\n  radio:\n    plugin: radio\n    settings: { directory: \"https://\" }\n";
+    let (_, file) = folder(
+        "run-radio-directory",
+        &CONFIGURATION.replacen("sources:\n", source, 1),
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_jukeletd"))
+        .args(["run", "--port", "0"])
+        .arg(&file)
+        .output()
+        .expect("the program starts");
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{said}");
+    assert!(said.contains("'directory' is true, false"), "{said}");
 }
