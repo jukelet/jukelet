@@ -1,0 +1,152 @@
+//! The node's HTTPS client (ADR 0031): rustls with ring, the certificates of the system's store, and no connection to
+//! a loopback address, at first or after a redirect, so that data from a source cannot make the node fetch its own
+//! API (threat model 4.11). It connects directly, whatever proxy the environment names, so that this check sees every
+//! address it connects to. The stream proxy and the sources that read from the internet use it (A-6).
+
+use std::io::Read;
+use std::sync::Arc;
+use std::sync::OnceLock;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+/// How long the client waits for a connection and for an answer.
+const ANSWER: Duration = Duration::from_secs(15);
+
+/// How long a [`fetch`] may take in all, and how large an answer it takes: it is made on the node's thread.
+const FETCH: Duration = Duration::from_secs(8);
+const LARGEST: u64 = 8 * 1024 * 1024;
+
+/// Fetches a URL with GET and gives its body, or says why it could not: for sources that read a directory or a
+/// feed, on the node's thread, so within [`FETCH`] and up to [`LARGEST`] bytes. An answer other than 2xx is a
+/// failure.
+pub fn fetch(url: &str) -> Result<Vec<u8>, String> {
+    let response = (agent().get(url).config())
+        .timeout_global(Some(FETCH))
+        .build()
+        .call()
+        .map_err(|error| match store_problem() {
+            Some(problem) => format!("{error} ({problem})"),
+            None => error.to_string(),
+        })?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(format!("the server answered HTTP {}", status.as_u16()));
+    }
+    let mut body = Vec::new();
+    response
+        .into_body()
+        .into_with_config()
+        .limit(LARGEST)
+        .reader()
+        .read_to_end(&mut body)
+        .map_err(|error| error.to_string())?;
+    Ok(body)
+}
+
+/// Certificates the tests trust besides the system's, given before the client is first used.
+#[cfg(feature = "test-support")]
+static TRUSTED: std::sync::Mutex<Vec<Vec<u8>>> = std::sync::Mutex::new(Vec::new());
+
+/// Whether the proxy may reach this machine, which only tests allow.
+static THIS_MACHINE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Lets the proxy reach a server of the tests on this machine: trusts its authority, in DER, besides the system's,
+/// and lets the proxy connect to a loopback address, which it otherwise refuses. It must be called before the node
+/// first opens a stream.
+#[cfg(feature = "test-support")]
+pub fn reach_a_test_server(authority: &[u8]) {
+    TRUSTED.lock().unwrap().push(authority.to_vec());
+    THIS_MACHINE.store(true, Ordering::Release);
+}
+
+/// Resolves names as the system does and drops the addresses of this machine; a name that has no other is not
+/// found.
+#[derive(Debug, Default)]
+struct Away(ureq::unversioned::resolver::DefaultResolver);
+
+impl ureq::unversioned::resolver::Resolver for Away {
+    fn resolve(
+        &self,
+        uri: &ureq::http::Uri,
+        config: &ureq::config::Config,
+        timeout: ureq::unversioned::transport::NextTimeout,
+    ) -> Result<ureq::unversioned::resolver::ResolvedSocketAddrs, ureq::Error> {
+        let found = self.0.resolve(uri, config, timeout)?;
+        let mut kept = self.empty();
+        for address in found.iter().filter(|address| away(address.ip())) {
+            kept.push(*address);
+        }
+        if kept.is_empty() {
+            return Err(ureq::Error::HostNotFound);
+        }
+        Ok(kept)
+    }
+}
+
+/// Whether the proxy may connect to an address: not one of this machine, unless a test allowed it.
+pub(crate) fn away(address: std::net::IpAddr) -> bool {
+    let mapped = match address {
+        std::net::IpAddr::V6(address) => address
+            .to_ipv4_mapped()
+            .map_or(std::net::IpAddr::V6(address), std::net::IpAddr::V4),
+        address => address,
+    };
+    !(mapped.is_loopback() || mapped.is_unspecified()) || THIS_MACHINE.load(Ordering::Acquire)
+}
+
+/// What was wrong with the system's store of certificates when the client was made, if anything: no certificates,
+/// or some that could not be read.
+static STORE: OnceLock<Option<String>> = OnceLock::new();
+
+/// What was wrong with the system's store of certificates, once the client has been made; for the node's log.
+pub(crate) fn store_problem() -> Option<&'static str> {
+    STORE.get().and_then(Option::as_deref)
+}
+
+/// The node's HTTPS client (ADR 0031): rustls with ring, and the certificates of the system's store, read once.
+pub(crate) fn agent() -> &'static ureq::Agent {
+    static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+    AGENT.get_or_init(|| {
+        let found = rustls_native_certs::load_native_certs();
+        let problem = match (found.certs.is_empty(), found.errors.first()) {
+            (true, _) => Some(
+                "the system has no trusted certificates, so no stream over HTTPS can be opened; install them \
+                 (on Debian and Raspberry Pi OS, the package ca-certificates)"
+                    .to_owned(),
+            ),
+            (false, Some(error)) => Some(format!(
+                "some of the system's certificates could not be read, so some streams over HTTPS may not open: {error}"
+            )),
+            (false, None) => None,
+        };
+        let _ = STORE.set(problem);
+        #[allow(unused_mut)]
+        let mut roots: Vec<_> = (found.certs.iter())
+            .map(|certificate| ureq::tls::Certificate::from_der(certificate.as_ref()).to_owned())
+            .collect();
+        #[cfg(feature = "test-support")]
+        roots.extend(
+            (TRUSTED.lock().unwrap().iter())
+                .map(|certificate| ureq::tls::Certificate::from_der(certificate).to_owned()),
+        );
+        let tls = ureq::tls::TlsConfig::builder()
+            .provider(ureq::tls::TlsProvider::Rustls)
+            .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .root_certs(ureq::tls::RootCerts::new_with_certs(&roots))
+            .build();
+        let config = ureq::Agent::config_builder()
+            .tls_config(tls)
+            .http_status_as_error(false)
+            .user_agent(concat!("Jukelet/", env!("CARGO_PKG_VERSION")))
+            .timeout_connect(Some(ANSWER))
+            .timeout_recv_response(Some(ANSWER))
+            .timeout_per_read(Some(crate::proxy::SILENCE))
+            .proxy(None)
+            .build();
+        ureq::Agent::with_parts(
+            config,
+            ureq::unversioned::transport::DefaultConnector::new(),
+            Away::default(),
+        )
+    })
+}

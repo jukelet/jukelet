@@ -13,8 +13,6 @@
 use axum::body::Bytes;
 use std::io::Read;
 use std::pin::Pin;
-use std::sync::Arc;
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::task::{Context, Poll};
 use std::time::Duration;
@@ -23,9 +21,8 @@ use tokio::sync::{mpsc, oneshot};
 /// How many streams the proxy serves at once; each holds a thread and a connection to the internet.
 pub(crate) const STREAMS: usize = 8;
 
-/// How long the proxy waits for a server to answer, and for the next bytes of a stream that has started.
-const ANSWER: Duration = Duration::from_secs(15);
-const SILENCE: Duration = Duration::from_secs(30);
+/// How long the proxy waits for the next bytes of a stream that has started, and for an output to take them.
+pub(crate) const SILENCE: Duration = Duration::from_secs(30);
 
 /// The request headers passed on to the server.
 const ASKED: [&str; 2] = ["range", "icy-metadata"];
@@ -43,57 +40,6 @@ const CHUNK: usize = 16 * 1024;
 const HELD: usize = 4;
 
 static OPEN: AtomicUsize = AtomicUsize::new(0);
-
-/// Certificates the tests trust besides the system's, given before the client is first used.
-#[cfg(feature = "test-support")]
-static TRUSTED: std::sync::Mutex<Vec<Vec<u8>>> = std::sync::Mutex::new(Vec::new());
-
-/// Whether the proxy may reach this machine, which only tests allow.
-static THIS_MACHINE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// Lets the proxy reach a server of the tests on this machine: trusts its authority, in DER, besides the system's,
-/// and lets the proxy connect to a loopback address, which it otherwise refuses. It must be called before the node
-/// first opens a stream.
-#[cfg(feature = "test-support")]
-pub fn reach_a_test_server(authority: &[u8]) {
-    TRUSTED.lock().unwrap().push(authority.to_vec());
-    THIS_MACHINE.store(true, Ordering::Release);
-}
-
-/// Resolves names as the system does and drops the addresses of this machine; a name that has no other is not
-/// found.
-#[derive(Debug, Default)]
-struct Away(ureq::unversioned::resolver::DefaultResolver);
-
-impl ureq::unversioned::resolver::Resolver for Away {
-    fn resolve(
-        &self,
-        uri: &ureq::http::Uri,
-        config: &ureq::config::Config,
-        timeout: ureq::unversioned::transport::NextTimeout,
-    ) -> Result<ureq::unversioned::resolver::ResolvedSocketAddrs, ureq::Error> {
-        let found = self.0.resolve(uri, config, timeout)?;
-        let mut kept = self.empty();
-        for address in found.iter().filter(|address| away(address.ip())) {
-            kept.push(*address);
-        }
-        if kept.is_empty() {
-            return Err(ureq::Error::HostNotFound);
-        }
-        Ok(kept)
-    }
-}
-
-/// Whether the proxy may connect to an address: not one of this machine, unless a test allowed it.
-fn away(address: std::net::IpAddr) -> bool {
-    let mapped = match address {
-        std::net::IpAddr::V6(address) => address
-            .to_ipv4_mapped()
-            .map_or(std::net::IpAddr::V6(address), std::net::IpAddr::V4),
-        address => address,
-    };
-    !(mapped.is_loopback() || mapped.is_unspecified()) || THIS_MACHINE.load(Ordering::Acquire)
-}
 
 /// What the server answered: its status and the headers passed on, and the bytes that follow.
 pub(crate) struct Answer {
@@ -153,7 +99,7 @@ fn fetch(
     asked: &[(String, String)],
     head: oneshot::Sender<Result<Answer, Refusal>>,
 ) {
-    let mut request = agent().get(url);
+    let mut request = crate::http::agent().get(url);
     for (name, value) in asked {
         if ASKED.contains(&name.to_ascii_lowercase().as_str()) {
             request = request.header(name.as_str(), value.as_str());
@@ -243,66 +189,10 @@ impl futures_core::Stream for Chunks {
     }
 }
 
-/// What was wrong with the system's store of certificates when the client was made, if anything: no certificates,
-/// or some that could not be read.
-static STORE: OnceLock<Option<String>> = OnceLock::new();
-
-/// What was wrong with the system's store of certificates, once the client has been made; for the node's log.
-pub(crate) fn store_problem() -> Option<&'static str> {
-    STORE.get().and_then(Option::as_deref)
-}
-
-/// The node's HTTPS client (ADR 0031): rustls with ring, and the certificates of the system's store, read once.
-pub(crate) fn agent() -> &'static ureq::Agent {
-    static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
-    AGENT.get_or_init(|| {
-        let found = rustls_native_certs::load_native_certs();
-        let problem = match (found.certs.is_empty(), found.errors.first()) {
-            (true, _) => Some(
-                "the system has no trusted certificates, so no stream over HTTPS can be opened; install them \
-                 (on Debian and Raspberry Pi OS, the package ca-certificates)"
-                    .to_owned(),
-            ),
-            (false, Some(error)) => Some(format!(
-                "some of the system's certificates could not be read, so some streams over HTTPS may not open: {error}"
-            )),
-            (false, None) => None,
-        };
-        let _ = STORE.set(problem);
-        #[allow(unused_mut)]
-        let mut roots: Vec<_> = (found.certs.iter())
-            .map(|certificate| ureq::tls::Certificate::from_der(certificate.as_ref()).to_owned())
-            .collect();
-        #[cfg(feature = "test-support")]
-        roots.extend(
-            (TRUSTED.lock().unwrap().iter())
-                .map(|certificate| ureq::tls::Certificate::from_der(certificate).to_owned()),
-        );
-        let tls = ureq::tls::TlsConfig::builder()
-            .provider(ureq::tls::TlsProvider::Rustls)
-            .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .root_certs(ureq::tls::RootCerts::new_with_certs(&roots))
-            .build();
-        let config = ureq::Agent::config_builder()
-            .tls_config(tls)
-            .http_status_as_error(false)
-            .user_agent(concat!("Jukelet/", env!("CARGO_PKG_VERSION")))
-            .timeout_connect(Some(ANSWER))
-            .timeout_recv_response(Some(ANSWER))
-            .timeout_per_read(Some(SILENCE))
-            .proxy(None)
-            .build();
-        ureq::Agent::with_parts(
-            config,
-            ureq::unversioned::transport::DefaultConnector::new(),
-            Away::default(),
-        )
-    })
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{STREAMS, Slot, away, open};
+    use super::{STREAMS, Slot, open};
+    use crate::http::away;
     use std::sync::Mutex;
 
     /// The tests that open streams take turns, as they count the same streams.
