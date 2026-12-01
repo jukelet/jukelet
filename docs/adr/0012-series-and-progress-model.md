@@ -1,6 +1,6 @@
 # 0012. Series and progress model
 
-- Status: proposed
+- Status: accepted (2026-12-01, by the project owner)
 - Date: 2026-11-29
 - Requirements: F-PRG-1 to F-PRG-9, F-RULE-1, F-NODE-3, NF-REL-2, C-06, C-07, scenarios S-01, S-28
 

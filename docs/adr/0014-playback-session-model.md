@@ -1,6 +1,6 @@
 # 0014. Playback session model
 
-- Status: proposed
+- Status: accepted (2026-12-01, by the project owner)
 - Date: 2026-11-29
 - Requirements: F-SES-1 to F-SES-9, F-PRG-6, F-PRG-9, F-RULE-1, F-OUT-6, F-OUT-7, scenarios S-14, S-15, S-21, S-22
 

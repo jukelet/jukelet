@@ -1,6 +1,6 @@
 # 0013. Profile and user model
 
-- Status: proposed
+- Status: accepted (2026-12-01, by the project owner)
 - Date: 2026-11-29
 - Requirements: F-PRF-1 to F-PRF-13, F-USR-1, F-USR-2, F-CS-5, F-CS-8, F-CS-9, F-WEB-1, NF-PRIV-1; decisions Q-05,
   Q-06, C-04, C-05
