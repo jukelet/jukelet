@@ -639,9 +639,9 @@ read at these places:
   `behaviours` a key without a dot is an item type, whose value is a map of behaviours, as the draft's `album: {
   core.on-enter: play }`. The item types are those of the domain model: `artist`, `album`, `track`, `playlist`,
   `podcast`, `episode`, `station`, `file`, `folder`, `collection` and `series`. A source says the type of its items if
-  it knows it (contract 0.4; the local files source says `folder` and `file`, the radio source `station`), so the rungs
-  of item types apply only where the type is known. A behaviour that applies to some types
-  only has its default for an item of another type, whatever any place sets.
+  it knows it (contract 0.4; the local files source says `folder` and `file`, the radio source `station`, the podcasts
+  source `podcast` and `episode`), so the rungs of item types apply only where the type is known. A behaviour that
+  applies to some types only has its default for an item of another type, whatever any place sets.
 - Within one layer, a behaviour or an item type of the household's `behaviours` is in one document only, as every
   key of a top-level section is (an entity, in the words of "Layers as built"): two files of the layer `files` that
   both write `behaviours.album` are refused, and the values for albums are written in one of them.
@@ -688,7 +688,7 @@ read at these places:
   then and as the place it was entered from says, and every surface that shows it shows that. A source that does not
   list the entries marks the key that was pressed, and the log says why; one that answers that its answer is on its
   way is asked again for 10 seconds. Entries are not cached: a list is asked of its source each time it is entered.
-  Podcasts have a source with the RSS source of row G3.
+  A podcast lists its episodes in the order of its source, the newest first.
 - The API's query `behaviour.explain` gives the value of a behaviour for a profile (the station's active profile,
   unless one is given), a screen, a placement, an item and an item type, and every place that sets one there, from the
   highest rung down to the default, each with its rung and the keys that lead to it, as above. Each is what would
