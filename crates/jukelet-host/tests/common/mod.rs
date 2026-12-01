@@ -4,6 +4,7 @@
 #![allow(dead_code)]
 
 use jukelet_core::Event;
+use jukelet_core::config::Config;
 use jukelet_domain::id::{ItemId, Slug};
 use jukelet_domain::tile::{Badge, BadgeKind, Corner, Icon, Live, Tile};
 use jukelet_host::config::parse;
@@ -388,9 +389,13 @@ pub struct Household {
 }
 
 pub fn household(document: &str) -> Household {
-    let config = parse(document, "home.yaml").expect("the document is valid");
+    household_of(&parse(document, "home.yaml").expect("the document is valid"))
+}
+
+/// A household of a configuration validated by the test itself.
+pub fn household_of(config: &Config) -> Household {
     let plugins = Simulators::default();
-    let node = Node::start(&config, &plugins, None).expect("the node starts");
+    let node = Node::start(config, &plugins, None).expect("the node starts");
     let output = plugins
         .output
         .borrow()

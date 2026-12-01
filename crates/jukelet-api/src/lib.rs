@@ -18,6 +18,7 @@
 
 extern crate alloc;
 
+pub mod behaviour;
 pub mod config;
 pub mod document;
 pub mod error;

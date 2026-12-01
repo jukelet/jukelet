@@ -41,6 +41,7 @@ use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, post};
+use jukelet_api::behaviour::Explain;
 use jukelet_api::config::{Change, Overrides};
 use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::node::Overview;
@@ -93,6 +94,7 @@ enum Ask {
     Overview(oneshot::Sender<Result<serde_json::Value, Error>>),
     ConfigChange(Change, oneshot::Sender<Result<(), Error>>),
     ConfigOverrides(oneshot::Sender<Result<serde_json::Value, Error>>),
+    Explain(Explain, oneshot::Sender<Result<serde_json::Value, Error>>),
     Screen(Screen, oneshot::Sender<Result<serde_json::Value, Error>>),
     NowPlaying(
         NowPlaying,
@@ -345,6 +347,7 @@ fn run(
                 drop(answer.send(node.change_configuration(&change)))
             }
             Ok(Ask::ConfigOverrides(answer)) => drop(answer.send(node.overrides().map(json))),
+            Ok(Ask::Explain(query, answer)) => drop(answer.send(node.explain(&query).map(json))),
             Ok(Ask::Screen(query, answer)) => drop(answer.send(node.screen(&query).map(json))),
             Ok(Ask::NowPlaying(query, answer)) => {
                 drop(answer.send(node.now_playing(&query).map(json)))
@@ -592,6 +595,10 @@ async fn query(State(api): State<Api>, Path(name): Path<String>, uri: Uri) -> Re
         },
         Overrides::NAME => match read::<Overrides>(&uri) {
             Ok(Overrides {}) => answer(&api, Ask::ConfigOverrides).await,
+            Err(error) => Err(error),
+        },
+        Explain::NAME => match read::<Explain>(&uri) {
+            Ok(query) => answer(&api, |reply| Ask::Explain(query, reply)).await,
             Err(error) => Err(error),
         },
         Overview::NAME => match read::<Overview>(&uri) {

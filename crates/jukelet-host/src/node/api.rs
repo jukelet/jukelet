@@ -4,6 +4,7 @@
 //! and is tested here.
 
 use super::Node;
+use jukelet_api::behaviour::{Explain, Explained, Found};
 use jukelet_api::config::{Change, Overridden};
 use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::node::Described;
@@ -11,8 +12,10 @@ use jukelet_api::playback::{Now, NowPlaying, Playing, State, Stop};
 use jukelet_api::station::{Named, Profile, Profiles, SwitchProfile};
 use jukelet_api::stream;
 use jukelet_api::surface::{Key, Live, Press, Screen, Shown};
+use jukelet_core::behaviour::{BehaviourKey, Context};
 use jukelet_core::{Event, Input, SurfaceId, Transport};
 use jukelet_domain::id::ConfigKey;
+use jukelet_domain::item::ItemType;
 use jukelet_domain::tile::{BadgeKind, Icon, Live as TileLive, Tile, Widget};
 use jukelet_plugin_api::surface::{Image, KeyGrid};
 use sha2::{Digest, Sha256};
@@ -86,6 +89,89 @@ impl Node {
         });
         self.pump();
         Ok(())
+    }
+
+    /// `behaviour.explain`: the value of a behaviour in a context, and every place of the cascade that sets one
+    /// there (ADR 0010, F-BEH-1). Without a profile, the context is the station's profile.
+    pub fn explain(&self, query: &Explain) -> Result<Explained, Error> {
+        let invalid = |reason: &str, message: String| Error {
+            kind: ErrorKind::Validation,
+            message,
+            reason: Some(reason.into()),
+        };
+        let behaviours = &self.config.behaviours;
+        let key = (query.behaviour.parse::<BehaviourKey>().ok())
+            .filter(|key| behaviours.definitions().get(key).is_some())
+            .ok_or_else(|| {
+                let message = format!("there is no behaviour '{}'", query.behaviour);
+                invalid("no-such-behaviour", message)
+            })?;
+        let profile = query
+            .profile
+            .as_ref()
+            .unwrap_or(&self.config.station.profile);
+        if !behaviours.has_profile(profile) {
+            return Err(invalid(
+                "no-such-profile",
+                format!("there is no profile '{profile}'"),
+            ));
+        }
+        let screen =
+            match &query.screen {
+                Some(key) => Some(self.config.screens.get(key).ok_or_else(|| {
+                    invalid("no-such-screen", format!("there is no screen '{key}'"))
+                })?),
+                None => None,
+            };
+        let placement = match (&query.placement, screen) {
+            (None, _) => None,
+            (Some(key), None) => {
+                let message = format!("the placement '{key}' is on a screen; name the screen");
+                return Err(invalid("no-screen", message));
+            }
+            (Some(key), Some(screen)) => {
+                let found = (screen.placements().iter()).find(|placement| &placement.key == key);
+                Some(found.ok_or_else(|| {
+                    let message = format!("the screen '{}' has no placement '{key}'", screen.key());
+                    invalid("no-such-placement", message)
+                })?)
+            }
+        };
+        let item_type = match &query.item_type {
+            Some(written) => Some(written.parse::<ItemType>().map_err(|()| {
+                invalid(
+                    "no-such-item-type",
+                    format!("there is no item type '{written}'"),
+                )
+            })?),
+            None => None,
+        };
+        let context = Context {
+            profile: Some(profile),
+            item_type,
+            screen: query.screen.as_ref(),
+            placement: query.placement.as_ref(),
+            item: query
+                .item
+                .or_else(|| placement.and_then(|placement| placement.item())),
+        };
+        let found = behaviours.explain(&key, &context).unwrap_or_default();
+        let found: Vec<Found> = (found.into_iter())
+            .map(|resolved| Found {
+                rung: resolved.place.rung(),
+                value: resolved.value.to_json(),
+                path: resolved.place.path(&key),
+            })
+            .collect();
+        Ok(Explained {
+            behaviour: key.to_string(),
+            profile: Some(profile.clone()),
+            value: found
+                .first()
+                .map(|found| found.value.clone())
+                .unwrap_or_default(),
+            found,
+        })
     }
 
     /// `config.change`: edits the managed layer and applies what results, as a whole or not at all.

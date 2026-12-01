@@ -274,6 +274,113 @@
           }
         ]
       },
+      "Explain": {
+        "additionalProperties": false,
+        "description": "`behaviour.explain`: the value of a behaviour for a profile, an item and the screen and placement it is shown on,\nwith every place of the cascade that sets one. What is left out is not known, and the places that need it are\npassed over: without a placement, no placement's value applies.",
+        "properties": {
+          "behaviour": {
+            "description": "The behaviour's key: `core.next`.",
+            "type": "string"
+          },
+          "item": {
+            "description": "The item, by its Jukelet identifier.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "item-type": {
+            "description": "The item's type, as configuration writes it: `album`, `folder`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "placement": {
+            "description": "A placement of the screen. Its item is the item, unless one is given.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "profile": {
+            "description": "The listener's profile; without it, the station's.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "screen": {
+            "description": "The screen the item is shown on.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "behaviour"
+        ],
+        "type": "object"
+      },
+      "Explained": {
+        "additionalProperties": false,
+        "description": "The value of a behaviour and where it comes from.",
+        "properties": {
+          "behaviour": {
+            "type": "string"
+          },
+          "found": {
+            "description": "Every value that applies here, from the highest rung down, ending with the behaviour's default. Each is what\nwould apply if the places above it were cleared.",
+            "items": {
+              "$ref": "#/components/schemas/Found"
+            },
+            "type": "array"
+          },
+          "profile": {
+            "description": "The profile the value is for, if there is one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "value": {
+            "description": "The value that applies: the first of `found`."
+          }
+        },
+        "required": [
+          "behaviour",
+          "value",
+          "found"
+        ],
+        "type": "object"
+      },
+      "Found": {
+        "additionalProperties": false,
+        "description": "A value of a behaviour at one place of the cascade.",
+        "properties": {
+          "path": {
+            "description": "Where the configuration sets it, as the keys that lead to the value joined with dots\n(`screens.stories.behaviours.core.next`); none for the default.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rung": {
+            "description": "The rung of ADR 0010, from 1 for the behaviour's default to 9; the higher one wins.",
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "value": true
+        },
+        "required": [
+          "rung",
+          "value"
+        ],
+        "type": "object"
+      },
       "Gesture": {
         "description": "How a key was pressed. Long and double presses are added with gestures (F-ACT-7).",
         "enum": [
@@ -951,6 +1058,105 @@
           }
         },
         "summary": "`surface.press`: a key of a surface was pressed"
+      }
+    },
+    "/api/v1/queries/behaviour.explain": {
+      "get": {
+        "operationId": "behaviour.explain",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "behaviour",
+            "required": true,
+            "schema": {
+              "description": "The behaviour's key: `core.next`.",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "item",
+            "required": false,
+            "schema": {
+              "description": "The item, by its Jukelet identifier.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "item-type",
+            "required": false,
+            "schema": {
+              "description": "The item's type, as configuration writes it: `album`, `folder`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "placement",
+            "required": false,
+            "schema": {
+              "description": "A placement of the screen. Its item is the item, unless one is given.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "profile",
+            "required": false,
+            "schema": {
+              "description": "The listener's profile; without it, the station's.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "screen",
+            "required": false,
+            "schema": {
+              "description": "The screen the item is shown on.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Explained"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "summary": "`behaviour.explain`: the value of a behaviour for a profile, an item and the screen and placement it is shown on, with every place of the cascade that sets one"
       }
     },
     "/api/v1/queries/config.overrides": {

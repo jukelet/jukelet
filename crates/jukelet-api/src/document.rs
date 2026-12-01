@@ -8,6 +8,7 @@
 //! The documents in `schemas/` at the root of the repository are these functions' output; a test keeps them in
 //! step.
 
+use crate::behaviour::Explain;
 use crate::config::{Change, Overrides};
 use crate::error::Error;
 use crate::node::Overview;
@@ -47,6 +48,7 @@ fn describe<O: Operation>(schemas: &mut SchemaGenerator) -> Described {
 /// server then insist that it is served.
 pub fn operations(schemas: &mut SchemaGenerator) -> Vec<Described> {
     let mut operations = vec![
+        describe::<Explain>(schemas),
         describe::<Change>(schemas),
         describe::<Overrides>(schemas),
         describe::<Overview>(schemas),
