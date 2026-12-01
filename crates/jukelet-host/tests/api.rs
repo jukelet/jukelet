@@ -310,6 +310,7 @@ fn a_client_learns_what_the_node_has() {
         home.node.overview(),
         Described {
             surfaces: vec![key("deck")],
+            stations: vec![key("demo")],
             outputs: vec![key("browser/tab")],
             default_output: key("browser/tab"),
             keeps_changes: false,

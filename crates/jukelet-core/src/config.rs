@@ -5,9 +5,9 @@
 //! and [`validate`] turns a document into a [`Config`] the node can run, or into the list of everything that
 //! is wrong with it. A document is applied whole or not at all.
 //!
-//! This is the walking skeleton's part of `docs/config-schema.md`: sources, outputs, one station, profiles
-//! with a home screen, and library screens with placements that play an item, open another screen, go back or
-//! home, or show what plays, laid out automatically or with a fixed variant per grid, and layout templates whose
+//! This is the walking skeleton's part of `docs/config-schema.md`: sources, outputs, one station with the profiles
+//! that can be chosen on it, profiles with a home screen, and library screens with placements that play an item, open
+//! another screen, go back or home, or show what plays or the active profile, laid out automatically or with a fixed variant per grid, and layout templates whose
 //! slots the household and each screen choose. What the schema describes and this model does not know yet is
 //! refused with an error instead of being ignored, so a document never means less than it says.
 //!
@@ -17,9 +17,11 @@
 pub mod layers;
 
 use crate::light::{Dim, Light};
+use crate::profile::{Profile, Profiles};
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::{String, ToString};
+use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt;
 use jukelet_domain::id::{ConfigKey, ItemId, Slug};
@@ -213,12 +215,16 @@ pub enum WidgetDocument {
     /// What the station's output plays of Jukelet's.
     #[serde(rename = "now-playing")]
     NowPlaying,
+    /// The station's active profile (F-PRF-7).
+    #[serde(rename = "active-profile")]
+    ActiveProfile,
 }
 
 impl WidgetDocument {
     fn widget(self) -> Widget {
         match self {
             WidgetDocument::NowPlaying => Widget::NowPlaying,
+            WidgetDocument::ActiveProfile => Widget::ActiveProfile,
         }
     }
 }
@@ -300,6 +306,10 @@ pub struct StationDocument {
     /// `<output instance>/<device>`.
     pub output: String,
     pub default_profile: ConfigKey,
+    /// The profiles that can be chosen on the station (F-PRF-9), in the order they are offered; the default profile is
+    /// among them. Without it, only the default profile can.
+    #[serde(default)]
+    pub selectable_profiles: Option<Vec<ConfigKey>>,
     /// How bright the station's surfaces are, in per cent. Without it, and without `dim`, they are left as
     /// they are.
     #[serde(default)]
@@ -342,6 +352,9 @@ pub struct DimDocument {
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct ProfileDocument {
     pub name: String,
+    /// What the active-profile widget shows beside the name.
+    #[serde(default)]
+    pub icon: Option<IconDocument>,
     /// The screen the profile starts on.
     pub home: ConfigKey,
     /// The ceiling of the volume keys of a station that has this profile (F-RULE-3). Without it, they go up to 100.
@@ -472,7 +485,7 @@ pub struct Config {
     pub items: Vec<ItemAtSource>,
 }
 
-/// The one station of the node. Several stations come with profiles (ADR 0013).
+/// The one station of the node. Several stations come with the further rows of stage A of `docs/plan-0.2.md`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Station {
     pub key: ConfigKey,
@@ -480,9 +493,8 @@ pub struct Station {
     /// The output instance and the device of it that the station plays on.
     pub output: ConfigKey,
     pub device: String,
-    pub profile: ConfigKey,
-    /// The home screen of the station's default profile.
-    pub home: ConfigKey,
+    /// The profiles that can be chosen on the station, with its default, each with its home screen and volume ceiling.
+    pub profiles: Profiles,
     /// How bright the station's surfaces are and whether they dim; nothing leaves them as they are.
     pub light: Option<Light>,
     /// How much of each edge of their keys the station's surfaces do not show, in per cent of a key's side, at most
@@ -491,9 +503,6 @@ pub struct Station {
     /// How far the images the devices of the station's surfaces are sent are moved, after the hidden edge. The
     /// rendered tile, and the copy of a surface that clients of the API show, are not moved.
     pub shift: Shift,
-    /// The highest volume a press on the station's volume keys asks for, in per cent, as its default profile says;
-    /// 100 without a ceiling.
-    pub volume_ceiling: u8,
 }
 
 /// How many device pixels the image a device is sent for a key is moved: to the right and down, negative for left and
@@ -522,6 +531,44 @@ pub struct ItemAtSource {
     pub id: ItemId,
     pub source: ConfigKey,
     pub external: String,
+}
+
+/// Reads an icon written at `at`, or says what is wrong with it. A file that cannot be named keeps the name it was
+/// written with, so that the rest of the document is still checked.
+fn icon(
+    at: &str,
+    written: &IconDocument,
+    problem: &mut impl FnMut(String, String),
+) -> Option<Icon> {
+    match written {
+        IconDocument {
+            emoji: Some(emoji),
+            file: None,
+        } => Some(Icon::Emoji(emoji.clone())),
+        IconDocument {
+            emoji,
+            file: Some(file),
+        } => {
+            let file = match picture_file(file) {
+                Ok(file) => file,
+                Err(message) => {
+                    problem(format!("{at}.file"), message);
+                    file.clone()
+                }
+            };
+            Some(Icon::Picture {
+                image: ImageRef::File(file),
+                instead: emoji.clone(),
+            })
+        }
+        IconDocument {
+            emoji: None,
+            file: None,
+        } => {
+            problem(at.into(), "an icon has an emoji, a file, or both".into());
+            None
+        }
+    }
 }
 
 /// A time span as configuration writes it, in seconds: a whole number and `s`, `m` or `h`. Whether spans and
@@ -981,39 +1028,8 @@ pub fn validate(document: &Document) -> Result<Config, Vec<Problem>> {
                         .into(),
                 );
             }
-            let icon = match &placement.icon {
-                None => None,
-                Some(IconDocument {
-                    emoji: Some(emoji),
-                    file: None,
-                }) => Some(Icon::Emoji(emoji.clone())),
-                Some(IconDocument {
-                    emoji,
-                    file: Some(file),
-                }) => {
-                    let file = match picture_file(file) {
-                        Ok(file) => file,
-                        Err(message) => {
-                            problem(format!("{at}.icon.file"), message);
-                            file.clone()
-                        }
-                    };
-                    Some(Icon::Picture {
-                        image: ImageRef::File(file),
-                        instead: emoji.clone(),
-                    })
-                }
-                Some(IconDocument {
-                    emoji: None,
-                    file: None,
-                }) => {
-                    problem(
-                        format!("{at}.icon"),
-                        "an icon has an emoji, a file, or both".into(),
-                    );
-                    None
-                }
-            };
+            let icon = (placement.icon.as_ref())
+                .and_then(|written| self::icon(&format!("{at}.icon"), written, &mut problem));
             placements.push(Placement {
                 key: placement_key.clone(),
                 order: placement.order,
@@ -1074,7 +1090,18 @@ pub fn validate(document: &Document) -> Result<Config, Vec<Problem>> {
         }
     }
 
+    let mut profiles = BTreeMap::new();
     for (key, profile) in &document.profiles {
+        let icon = (profile.icon.as_ref())
+            .and_then(|written| self::icon(&format!("profiles.{key}.icon"), written, &mut problem));
+        let volume_ceiling = match &profile.volume {
+            Some(VolumeDocument { max }) if (0..=100).contains(max) => *max as u8,
+            _ => crate::LOUDEST,
+        };
+        let mut known = Profile::new(key.clone(), profile.name.clone(), profile.home.clone())
+            .with_volume_ceiling(volume_ceiling);
+        known.icon = icon;
+        profiles.insert(key.clone(), known);
         if !document.screens.contains_key(&profile.home) {
             let home = &profile.home;
             problem(
@@ -1180,34 +1207,48 @@ pub fn validate(document: &Document) -> Result<Config, Vec<Problem>> {
                     down: within("down", shift.down),
                 }
             });
-            let profile = document.profiles.get(&station.default_profile);
-            if profile.is_none() {
-                let name = &station.default_profile;
+            let default = &station.default_profile;
+            if !profiles.contains_key(default) {
                 problem(
                     format!("{at}.default-profile"),
-                    format!("there is no profile '{name}'"),
+                    format!("there is no profile '{default}'"),
                 );
             }
-            // The ceiling is the station's default profile's, as the schema draft writes it; profiles of their own on
-            // a station come with ADR 0013.
-            // Out of range is said with every profile above.
-            let volume_ceiling = match profile.and_then(|profile| profile.volume.as_ref()) {
-                Some(VolumeDocument { max }) if (0..=100).contains(max) => *max as u8,
-                _ => 100,
-            };
+            // The profiles that can be chosen on the station: each one there is, once, and the default among them.
+            let written =
+                (station.selectable_profiles.clone()).unwrap_or_else(|| vec![default.clone()]);
+            let mut selectable = Vec::new();
+            for (index, chosen) in written.iter().enumerate() {
+                let at = format!("{at}.selectable-profiles.{index}");
+                if written[..index].contains(chosen) {
+                    problem(at, format!("the profile '{chosen}' is listed twice"));
+                } else if let Some(profile) = profiles.get(chosen) {
+                    selectable.push(profile.clone());
+                } else if station.selectable_profiles.is_some() {
+                    // A default profile that is not there is said once, at `default-profile`.
+                    problem(at, format!("there is no profile '{chosen}'"));
+                }
+            }
+            if profiles.contains_key(default) && !written.contains(default) {
+                problem(
+                    format!("{at}.selectable-profiles"),
+                    format!(
+                        "the station's default profile '{default}' can always be chosen on it; list it too"
+                    ),
+                );
+            }
+            let profiles = Profiles::new(selectable, default);
             output
-                .zip(profile)
-                .map(|((instance, device), profile)| Station {
+                .zip(profiles)
+                .map(|((instance, device), profiles)| Station {
                     key: key.clone(),
                     surfaces: station.surfaces.clone(),
                     output: instance,
                     device: device.to_string(),
-                    profile: station.default_profile.clone(),
-                    home: profile.home.clone(),
+                    profiles,
                     light,
                     hidden_edge,
                     shift,
-                    volume_ceiling,
                 })
         }
         (None, _) => {

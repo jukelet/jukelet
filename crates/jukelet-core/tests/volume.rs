@@ -1,6 +1,7 @@
 //! Core scenarios for the volume keys: presses summed, one call, a ceiling (requirements, section 2; S-15's first
 //! two points).
 
+use jukelet_core::profile::{Profile, Profiles};
 use jukelet_core::{
     Core, Effect, Event, Input, Output, Setup, SurfaceId, VOLUME_ANSWER, VolumeRefusal,
 };
@@ -40,12 +41,14 @@ fn screens() -> BTreeMap<ConfigKey, Screen> {
 fn setup(ceiling: u8) -> Setup {
     Setup {
         screens: screens(),
-        home: "home".parse().unwrap(),
+        profiles: Profiles::one(
+            Profile::new("family".parse().unwrap(), "Family", "home".parse().unwrap())
+                .with_volume_ceiling(ceiling),
+        ),
         items: vec![],
         default_output: speaker(),
         transformers: vec![],
         light: None,
-        volume_ceiling: ceiling,
     }
 }
 

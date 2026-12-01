@@ -1,0 +1,99 @@
+//! Profiles: who listens on the station (ADR 0013).
+//!
+//! A station has the profiles that can be chosen on it (F-PRF-9) and one of them active (F-PRF-5). It starts with its
+//! default profile, and the active one decides the home screen of its surfaces and the ceiling of its volume keys.
+//! Switching to another profile is a new listener at the station: every surface goes to the first page of that
+//! profile's home screen, and forgets where it was before, so that nobody walks back into another listener's screens.
+//! Surfaces that left are remembered at that home too.
+//!
+//! The automatic return to the default profile, switching on the device, PINs and private profiles come with the
+//! further rows of stage A of `docs/plan-0.2.md`.
+
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+use jukelet_domain::id::ConfigKey;
+use jukelet_domain::tile::Icon;
+
+/// A listener profile as a station knows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Profile {
+    pub key: ConfigKey,
+    /// The name people read on the active-profile widget.
+    pub name: String,
+    pub icon: Option<Icon>,
+    /// The screen the profile starts on, and goes to with "home".
+    pub home: ConfigKey,
+    /// The highest volume a press on a volume key asks for while the profile is active, in per cent; 100 for none.
+    pub volume_ceiling: u8,
+}
+
+impl Profile {
+    /// A profile with this home, no icon and no volume ceiling.
+    pub fn new(key: ConfigKey, name: impl Into<String>, home: ConfigKey) -> Self {
+        Self {
+            key,
+            name: name.into(),
+            icon: None,
+            home,
+            volume_ceiling: crate::LOUDEST,
+        }
+    }
+
+    pub fn with_icon(mut self, icon: Icon) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
+    pub fn with_volume_ceiling(mut self, percent: u8) -> Self {
+        self.volume_ceiling = percent;
+        self
+    }
+}
+
+/// The profiles of a station: those that can be chosen on it, in the order the configuration lists them, and the one
+/// it starts with. The default profile is among the selectable ones; [`Profiles::new`] sees to it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Profiles {
+    selectable: Vec<Profile>,
+    default: usize,
+}
+
+impl Profiles {
+    /// A station on which only this profile can be chosen.
+    pub fn one(profile: Profile) -> Self {
+        Self {
+            selectable: vec![profile],
+            default: 0,
+        }
+    }
+
+    /// These selectable profiles, with the one whose key is `default` as the default. Nothing if `default` is not
+    /// among them, or if two have the same key.
+    pub fn new(selectable: Vec<Profile>, default: &ConfigKey) -> Option<Self> {
+        let default = selectable
+            .iter()
+            .position(|profile| profile.key == *default)?;
+        let distinct = (selectable.iter().enumerate()).all(|(at, profile)| {
+            !selectable[..at]
+                .iter()
+                .any(|before| before.key == profile.key)
+        });
+        distinct.then_some(Self {
+            selectable,
+            default,
+        })
+    }
+
+    pub fn selectable(&self) -> &[Profile] {
+        &self.selectable
+    }
+
+    pub fn default_profile(&self) -> &Profile {
+        &self.selectable[self.default]
+    }
+
+    pub fn get(&self, key: &ConfigKey) -> Option<&Profile> {
+        self.selectable.iter().find(|profile| profile.key == *key)
+    }
+}

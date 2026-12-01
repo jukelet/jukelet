@@ -18,6 +18,7 @@ pub mod config;
 pub mod light;
 mod navigation;
 mod playback;
+pub mod profile;
 pub mod storage;
 mod volume;
 
@@ -39,6 +40,7 @@ use jukelet_domain::tile::Tile;
 use light::{Light, Lights};
 use navigation::{Navigation, Pressed};
 use playback::Playback;
+use profile::{Profile, Profiles};
 use volume::Volumes;
 
 /// What a node is set up with. The configuration is read into this by the host. A core is created from one,
@@ -48,19 +50,18 @@ pub struct Setup {
     /// The library screens, by key. Every screen that a placement opens is among them, and so is `home`; the
     /// configuration's validation sees to it. A reference to a screen that is not there leads nowhere.
     pub screens: BTreeMap<ConfigKey, Screen>,
-    /// The screen every surface starts on, and goes to with "home". Profiles, which name a home each, come with
-    /// ADR 0013.
-    pub home: ConfigKey,
+    /// The profiles of the station (ADR 0013). The active one names the screen every surface starts on and goes to
+    /// with "home", and the ceiling of the volume keys. Every screen a profile names as its home is among `screens`;
+    /// the configuration's validation sees to it.
+    pub profiles: Profiles,
     /// The items that placements may refer to.
     pub items: Vec<Item>,
-    /// The output that presses play on. Stations, which choose an output each, come with profiles (ADR 0013).
+    /// The output that presses play on: the station's. Several stations, each with its own, are not built yet.
     pub default_output: ConfigKey,
     /// The transformers this node runs, in its order of preference (ADR 0015).
     pub transformers: Vec<Transformer>,
     /// How bright the surfaces are and whether they dim (F-CS-6). Nothing leaves them as they are.
     pub light: Option<Light>,
-    /// The highest volume a press on a volume key asks for, in per cent; 100 for none.
-    pub volume_ceiling: u8,
 }
 
 /// A control surface attached to the node. The host gives each attached surface a handle and uses it in every
@@ -125,6 +126,11 @@ pub enum Input {
     /// refused press, and is sent tiles only if they, their screen, their page or the number of pages changed.
     /// If the brightness changed, every surface is awake again and is told the new one.
     SetupChanged { setup: Box<Setup> },
+    /// Someone asked for this profile to be the station's active profile (F-PRF-2). If it is one of the station's
+    /// selectable profiles and not the active one, it becomes active and every surface goes to its home
+    /// ([`Event::ProfileSwitched`]); if it is not selectable, nothing changes ([`Event::ProfileSwitchRefused`]). Asking
+    /// for the active profile changes nothing and says nothing.
+    SwitchProfile { profile: ConfigKey },
     /// This much time went by since the last such input, or since the core was created. The core has no
     /// clock of its own; whatever it does after a while, it does when it is told that the while is over: a surface
     /// dims, and a start that is not audible within [`STARTING_TIMEOUT`] is given up.
@@ -239,6 +245,17 @@ pub enum Event {
         output: ConfigKey,
         item: ItemId,
     },
+    /// The station's active profile is now `profile`, in place of `from`: someone switched it, or a change of the
+    /// configuration left `from` no longer selectable and the station went back to its default profile. Every surface
+    /// shows the first page of the new profile's home.
+    ProfileSwitched {
+        profile: ConfigKey,
+        from: ConfigKey,
+    },
+    /// Someone asked for a profile that cannot be chosen on the station, and the active profile stayed.
+    ProfileSwitchRefused {
+        profile: ConfigKey,
+    },
     /// The output was asked for this volume, for one press on a volume key or for several summed.
     VolumeAsked {
         output: ConfigKey,
@@ -324,6 +341,9 @@ pub struct Core {
     playback: Playback,
     lights: Lights,
     volumes: Volumes,
+    profiles: Profiles,
+    /// The key of the station's active profile, always one of `profiles`.
+    active: ConfigKey,
     /// The key of play and pause whose press asked the station's output to pause or go on, and the state asked
     /// for, until the output reports that state, the one it had, or that it stopped.
     toggled: Option<Toggled>,
@@ -348,13 +368,42 @@ pub const TOGGLE_ANSWER: core::time::Duration = core::time::Duration::from_secs(
 
 impl Core {
     pub fn new(setup: Setup) -> Self {
+        let profile = setup.profiles.default_profile().clone();
         Self {
-            navigation: Navigation::new(setup.screens, setup.home),
+            navigation: Navigation::new(setup.screens, profile.home),
             playback: Playback::new(setup.items, setup.default_output, setup.transformers),
             lights: Lights::new(setup.light),
-            volumes: Volumes::new(setup.volume_ceiling),
+            volumes: Volumes::new(profile.volume_ceiling),
+            profiles: setup.profiles,
+            active: profile.key,
             toggled: None,
         }
+    }
+
+    /// The station's profiles: those that can be chosen on it, and its default.
+    pub fn profiles(&self) -> &Profiles {
+        &self.profiles
+    }
+
+    /// The station's active profile.
+    pub fn active_profile(&self) -> &Profile {
+        (self.profiles.get(&self.active)).unwrap_or(self.profiles.default_profile())
+    }
+
+    /// Makes `profile` the active one, if it is selectable and not active already.
+    fn switch_profile(&mut self, profile: ConfigKey) -> Vec<Output> {
+        if profile == self.active {
+            return Vec::new();
+        }
+        let Some(chosen) = self.profiles.get(&profile) else {
+            return vec![Output::Event(Event::ProfileSwitchRefused { profile })];
+        };
+        let (home, ceiling) = (chosen.home.clone(), chosen.volume_ceiling);
+        let from = core::mem::replace(&mut self.active, profile.clone());
+        self.volumes.set_ceiling(ceiling);
+        let mut outputs = vec![Output::Event(Event::ProfileSwitched { profile, from })];
+        outputs.extend(self.navigation.restart(home));
+        outputs
     }
 
     /// Whether anything the core does depends on time going by: a surface that may dim, a start that may time out, a
@@ -485,6 +534,7 @@ impl Core {
                 outputs
             }
             Input::BrightnessNotSet { surface } => self.lights.cannot_dim(surface),
+            Input::SwitchProfile { profile } => self.switch_profile(profile),
             Input::TimePassed { millis } => {
                 let mut outputs = self.lights.pass(millis);
                 outputs.extend(self.playback.pass(millis));
@@ -503,7 +553,14 @@ impl Core {
             }
             Input::SetupChanged { setup } => {
                 let setup = *setup;
-                let keys = self.navigation.differs(&setup.screens, &setup.home);
+                // The active profile stays while it can still be chosen; otherwise the station goes back to its
+                // default, as a switch would.
+                let profile = match setup.profiles.get(&self.active) {
+                    Some(profile) => profile.clone(),
+                    None => setup.profiles.default_profile().clone(),
+                };
+                let switched = profile.key != self.active;
+                let keys = switched || self.navigation.differs(&setup.screens, &profile.home);
                 let output = setup.default_output != *self.playback.default_output();
                 // A press on play and pause waits for its answer while the keys and the output are as they were:
                 // items that only their sources changed, as the node finds every minute (D20), leave it.
@@ -512,11 +569,28 @@ impl Core {
                 }
                 // The mark of a refused press goes when what a key means or plays may be something else now.
                 let marks = !keys && !output && self.playback.has_items(&setup.items);
-                let mut outputs = self.navigation.set(setup.screens, setup.home, marks);
+                let mut outputs = Vec::new();
+                if switched {
+                    let from = core::mem::replace(&mut self.active, profile.key.clone());
+                    outputs.push(Output::Event(Event::ProfileSwitched {
+                        profile: profile.key.clone(),
+                        from,
+                    }));
+                }
+                // Every surface goes home first, so that the new screens find it there: settling it then moves it
+                // nowhere, and it is told once where it is.
+                if switched {
+                    outputs.extend(self.navigation.restart(profile.home.clone()));
+                }
+                outputs.extend(
+                    self.navigation
+                        .set(setup.screens, profile.home.clone(), marks),
+                );
                 self.playback
                     .set(setup.items, setup.default_output, setup.transformers);
                 outputs.extend(self.lights.set(setup.light));
-                self.volumes.set_ceiling(setup.volume_ceiling);
+                self.volumes.set_ceiling(profile.volume_ceiling);
+                self.profiles = setup.profiles;
                 outputs
             }
             Input::OutputAttached { output, accepts } => {
@@ -562,7 +636,8 @@ impl Core {
         let (events, effects): (Vec<Output>, Vec<Output>) = outputs
             .into_iter()
             .partition(|output| matches!(output, Output::Event(_)));
-        let tiles = self.navigation.refresh(&self.playback);
+        let profile = (self.profiles.get(&self.active)).unwrap_or(self.profiles.default_profile());
+        let tiles = self.navigation.refresh(&self.playback, profile);
         events.into_iter().chain(tiles).chain(effects).collect()
     }
 }

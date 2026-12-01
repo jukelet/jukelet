@@ -3,6 +3,7 @@
 //! back, and under a configuration that changes. Only surfaces whose tiles change are sent tiles.
 
 use jukelet_core::light::{Dim, Light};
+use jukelet_core::profile::{Profile, Profiles};
 use jukelet_core::{
     Core, Effect, Event, Input, Output, PlayId, STARTING_TIMEOUT, Setup, SurfaceId, Transport,
 };
@@ -101,12 +102,15 @@ fn screens(sam_icon: Option<Icon>) -> BTreeMap<ConfigKey, Screen> {
 fn setup(screens: BTreeMap<ConfigKey, Screen>, light: Option<Light>) -> Setup {
     Setup {
         screens,
-        home: key("stories"),
+        profiles: Profiles::one(Profile::new(
+            "family".parse().unwrap(),
+            "Family",
+            key("stories"),
+        )),
         items: vec![sam(), jazz()],
         default_output: speaker(),
         transformers: Vec::new(),
         light,
-        volume_ceiling: 100,
     }
 }
 
@@ -574,7 +578,11 @@ fn the_widget_shows_the_placements_look_only_while_it_plays_the_item() {
     let mut music_home = screens(emoji("🚒"));
     music_home.remove(&key("stories"));
     let mut changed = setup(music_home, None);
-    changed.home = key("music");
+    changed.profiles = Profiles::one(Profile::new(
+        "family".parse().unwrap(),
+        "Family",
+        key("music"),
+    ));
     let outputs = core.step(Input::SetupChanged {
         setup: Box::new(changed),
     });

@@ -8,6 +8,7 @@ use jukelet_api::config::{Change, Overridden};
 use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::node::Described;
 use jukelet_api::playback::{Now, NowPlaying, Playing, State, Stop};
+use jukelet_api::station::{Named, Profile, Profiles, SwitchProfile};
 use jukelet_api::stream;
 use jukelet_api::surface::{Key, Live, Press, Screen, Shown};
 use jukelet_core::{Event, Input, SurfaceId, Transport};
@@ -109,6 +110,33 @@ impl Node {
         overridden
     }
 
+    /// `station.profile`: the active profile of a station, and those that can be chosen there.
+    pub fn station_profile(&self, query: &Profile) -> Result<Profiles, Error> {
+        self.station(&query.station)?;
+        Ok(self.profiles())
+    }
+
+    /// `station.switch-profile`: makes a profile the station's active one. What it leads to shows on the surfaces and
+    /// in [`take_changes`](Self::take_changes).
+    pub fn switch_profile(&mut self, switch: &SwitchProfile) -> Result<(), Error> {
+        self.station(&switch.station)?;
+        if self.core.profiles().get(&switch.profile).is_none() {
+            return Err(Error {
+                kind: ErrorKind::Validation,
+                message: format!(
+                    "the profile '{}' cannot be chosen on the station '{}'",
+                    switch.profile, switch.station
+                ),
+                reason: Some("not-selectable".into()),
+            });
+        }
+        self.step(Input::SwitchProfile {
+            profile: switch.profile.clone(),
+        });
+        self.pump();
+        Ok(())
+    }
+
     /// `node.overview`: the surfaces and outputs of the node.
     pub fn overview(&self) -> Described {
         let surfaces = self
@@ -120,6 +148,7 @@ impl Node {
         surfaces.sort();
         Described {
             surfaces,
+            stations: vec![self.config.station.key.clone()],
             outputs: self.playing.keys().cloned().collect(),
             default_output: self.default_output.clone(),
             keeps_changes: self.configuration.is_some(),
@@ -162,6 +191,33 @@ impl Node {
                 message: format!("there is no surface '{name}'"),
                 reason: Some("no-such-surface".into()),
             })
+    }
+
+    /// The node's station, by its key, or the error that it has none of that name.
+    fn station(&self, name: &ConfigKey) -> Result<(), Error> {
+        match *name == self.config.station.key {
+            true => Ok(()),
+            false => Err(Error {
+                kind: ErrorKind::Validation,
+                message: format!("there is no station '{name}'"),
+                reason: Some("no-such-station".into()),
+            }),
+        }
+    }
+
+    /// The station's profiles as the core has them now.
+    pub(super) fn profiles(&self) -> Profiles {
+        let named = |profile: &jukelet_core::profile::Profile| Named {
+            key: profile.key.clone(),
+            name: profile.name.clone(),
+        };
+        let profiles = self.core.profiles();
+        Profiles {
+            station: self.config.station.key.clone(),
+            active: named(self.core.active_profile()),
+            default: profiles.default_profile().key.clone(),
+            selectable: profiles.selectable().iter().map(named).collect(),
+        }
     }
 
     /// Keeps what the API says about playback in step with the core's events.
@@ -226,6 +282,13 @@ impl Node {
             }
         }
         self.published = self.playing.clone();
+        // The station's profiles: another one active, or another list of those that can be chosen.
+        let profiles = self.profiles();
+        if self.published_profiles.as_ref() != Some(&profiles) {
+            self.published_profiles = Some(profiles.clone());
+            self.changes
+                .push(stream::Event::ProfileChanged { profiles });
+        }
     }
 
     fn now(
@@ -356,11 +419,13 @@ pub(super) fn key(tile: &Tile, hash: String) -> Key {
     });
     // A widget says what it is, and what it shows: "now playing, Fireman Sam, playing". While it shows nothing it
     // says so, after the label and icon its placement shows then, which are not what plays: "Cisza, now playing,
-    // nothing" (changed after the review of B5, where that read "now playing, Cisza").
+    // nothing" (changed after the review of B5, where that read "now playing, Cisza"). The active profile says whose
+    // station it is: "profile, Mia".
     let idle = tile.live == TileLive::Idle;
     let words: Vec<&str> = match tile.widget {
         Some(Widget::NowPlaying) if idle => vec![name.as_str(), "now playing", "nothing"],
         Some(Widget::NowPlaying) => vec!["now playing", name.as_str(), state],
+        Some(Widget::ActiveProfile) => vec!["profile", name.as_str()],
         None => vec![name.as_str(), state],
     };
     let words: Vec<&str> = (words.into_iter().chain(badges))

@@ -12,6 +12,7 @@ use crate::config::{Change, Overrides};
 use crate::error::Error;
 use crate::node::Overview;
 use crate::playback::{NowPlaying, Stop};
+use crate::station::{Profile, SwitchProfile};
 use crate::stream::{Message, Subscribe};
 use crate::surface::{Press, Screen};
 use crate::{Kind, Operation, VERSION};
@@ -51,6 +52,8 @@ pub fn operations(schemas: &mut SchemaGenerator) -> Vec<Described> {
         describe::<Overview>(schemas),
         describe::<NowPlaying>(schemas),
         describe::<Stop>(schemas),
+        describe::<Profile>(schemas),
+        describe::<SwitchProfile>(schemas),
         describe::<Press>(schemas),
         describe::<Screen>(schemas),
     ];

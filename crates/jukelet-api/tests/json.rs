@@ -289,6 +289,7 @@ fn the_overview_of_a_node() {
     assert!(serde_json::from_value::<Overview>(json!({ "verbose": true })).is_err());
     let described = Described {
         surfaces: vec!["deck".parse().unwrap()],
+        stations: vec!["living-room".parse().unwrap()],
         outputs: vec!["demo/browser".parse().unwrap()],
         default_output: "demo/browser".parse().unwrap(),
         keeps_changes: true,
@@ -296,17 +297,15 @@ fn the_overview_of_a_node() {
     is_written_as(
         &described,
         json!({
-            "surfaces": ["deck"], "outputs": ["demo/browser"], "default-output": "demo/browser",
-            "keeps-changes": true,
+            "surfaces": ["deck"], "stations": ["living-room"], "outputs": ["demo/browser"],
+            "default-output": "demo/browser", "keeps-changes": true,
         }),
     );
-    // A node of before the field was there keeps none.
+    // A node of before the fields were there keeps none and names no station.
     let older = json!({ "surfaces": [], "outputs": [], "default-output": "demo/browser" });
-    assert!(
-        !serde_json::from_value::<Described>(older)
-            .unwrap()
-            .keeps_changes
-    );
+    let older = serde_json::from_value::<Described>(older).unwrap();
+    assert!(!older.keeps_changes);
+    assert!(older.stations.is_empty());
 }
 
 #[test]
@@ -383,5 +382,55 @@ fn the_configuration_is_changed_by_edits_and_its_overrides_are_listed() {
             },
             { "path": ["screens", "gone"], "effect": "removes-nothing" },
         ] }),
+    );
+}
+
+#[test]
+fn the_profiles_of_a_station_and_a_switch() {
+    use jukelet_api::station::{Named, Profile, Profiles, SwitchProfile};
+    assert_eq!(
+        (Profile::NAME, Profile::KIND),
+        ("station.profile", Kind::Query)
+    );
+    assert_eq!(
+        (SwitchProfile::NAME, SwitchProfile::KIND),
+        ("station.switch-profile", Kind::Command)
+    );
+    is_written_as(
+        &Profile {
+            station: "living-room".parse().unwrap(),
+        },
+        json!({ "station": "living-room" }),
+    );
+    is_written_as(
+        &SwitchProfile {
+            station: "living-room".parse().unwrap(),
+            profile: "mia".parse().unwrap(),
+        },
+        json!({ "station": "living-room", "profile": "mia" }),
+    );
+    let named = |key: &str, name: &str| Named {
+        key: key.parse().unwrap(),
+        name: name.into(),
+    };
+    is_written_as(
+        &Profiles {
+            station: "living-room".parse().unwrap(),
+            active: named("mia", "Mia"),
+            default: "family".parse().unwrap(),
+            selectable: vec![named("family", "Family"), named("mia", "Mia")],
+        },
+        json!({
+            "station": "living-room",
+            "active": { "key": "mia", "name": "Mia" },
+            "default": "family",
+            "selectable": [{ "key": "family", "name": "Family" }, { "key": "mia", "name": "Mia" }],
+        }),
+    );
+    is_written_as(
+        &Topic::Station {
+            station: "living-room".parse().unwrap(),
+        },
+        json!({ "topic": "station", "station": "living-room" }),
     );
 }

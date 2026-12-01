@@ -2,6 +2,7 @@
 //! output plays of Jukelet's, goes on with what it paused, shows which of the two a press does, plays again the item
 //! last asked for when there is neither (D19), and changes nothing while an item still starts.
 
+use jukelet_core::profile::{Profile, Profiles};
 use jukelet_core::{Core, Effect, Event, Input, Output, PlayId, Setup, SurfaceId, Transport};
 use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::item::Item;
@@ -58,12 +59,15 @@ fn setup_with(replay: Replay) -> Setup {
     )]);
     Setup {
         screens,
-        home: "home".parse().unwrap(),
+        profiles: Profiles::one(Profile::new(
+            "family".parse().unwrap(),
+            "Family",
+            "home".parse().unwrap(),
+        )),
         items: vec![radio()],
         default_output: speaker(),
         transformers: vec![],
         light: None,
-        volume_ceiling: 100,
     }
 }
 

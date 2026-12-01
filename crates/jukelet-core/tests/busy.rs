@@ -4,6 +4,7 @@
 //!
 //! The core has no clock: time passes when a test says so, which makes the timeout exact to the millisecond.
 
+use jukelet_core::profile::{Profile, Profiles};
 use jukelet_core::{
     Core, Effect, Event, Input, Output, PlayId, STARTING_TIMEOUT, Setup, SurfaceId, Transport,
 };
@@ -51,12 +52,15 @@ fn node() -> Core {
             "home".parse().unwrap(),
             Screen::new("home".parse().unwrap(), "Start", placements).unwrap(),
         )]),
-        home: "home".parse().unwrap(),
+        profiles: Profiles::one(Profile::new(
+            "family".parse().unwrap(),
+            "Family",
+            "home".parse().unwrap(),
+        )),
         items: vec![radio("trojka"), radio("jazz")],
         default_output: speaker(),
         transformers: Vec::new(),
         light: None,
-        volume_ceiling: 100,
     });
     core.step(Input::SurfaceAttached {
         surface: DECK,

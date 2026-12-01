@@ -25,6 +25,10 @@ pub struct Described {
     /// The attached surfaces that can be named in the API, in the order of their names.
     #[schemars(with = "Vec<String>")]
     pub surfaces: Vec<ConfigKey>,
+    /// The stations of the node, in the order of their names.
+    #[serde(default)]
+    #[schemars(with = "Vec<String>")]
+    pub stations: Vec<ConfigKey>,
     /// The attached outputs, in the order of their names.
     #[schemars(with = "Vec<String>")]
     pub outputs: Vec<ConfigKey>,

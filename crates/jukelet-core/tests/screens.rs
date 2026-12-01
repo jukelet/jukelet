@@ -2,6 +2,7 @@
 //! that comes back where it was (S-26), and screens that change under a running node (ADR 0005, ADR 0011,
 //! F-ACT-1).
 
+use jukelet_core::profile::{Profile, Profiles};
 use jukelet_core::{Core, Effect, Event, HISTORY, Input, Output, REMEMBERED, Setup, SurfaceId};
 use jukelet_domain::id::ConfigKey;
 use jukelet_domain::layout::Grid;
@@ -73,12 +74,11 @@ fn library() -> BTreeMap<ConfigKey, Screen> {
 fn setup(screens: BTreeMap<ConfigKey, Screen>, home: &str) -> Setup {
     Setup {
         screens,
-        home: key(home),
+        profiles: Profiles::one(Profile::new("family".parse().unwrap(), "Family", key(home))),
         items: Vec::new(),
         default_output: key("living-room"),
         transformers: Vec::new(),
         light: None,
-        volume_ceiling: 100,
     }
 }
 

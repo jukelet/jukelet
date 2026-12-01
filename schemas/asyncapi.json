@@ -137,6 +137,24 @@
               "playing"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "The station's profiles are these now: another profile became active, or the configuration changed which can\nbe chosen.",
+            "properties": {
+              "event": {
+                "const": "profile-changed",
+                "type": "string"
+              },
+              "profiles": {
+                "$ref": "#/components/schemas/Profiles"
+              }
+            },
+            "required": [
+              "event",
+              "profiles"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -200,6 +218,23 @@
         ],
         "type": "object"
       },
+      "Named": {
+        "additionalProperties": false,
+        "description": "A profile, by its key and its name as people read it.",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "name"
+        ],
+        "type": "object"
+      },
       "Now": {
         "additionalProperties": false,
         "properties": {
@@ -248,6 +283,37 @@
         },
         "required": [
           "output"
+        ],
+        "type": "object"
+      },
+      "Profiles": {
+        "additionalProperties": false,
+        "description": "The profiles of a station.",
+        "properties": {
+          "active": {
+            "$ref": "#/components/schemas/Named",
+            "description": "The profile that listens on the station now."
+          },
+          "default": {
+            "description": "The profile the station starts with.",
+            "type": "string"
+          },
+          "selectable": {
+            "description": "The profiles that can be chosen on the station, in the order it offers them; the default and the active one\nare among them.",
+            "items": {
+              "$ref": "#/components/schemas/Named"
+            },
+            "type": "array"
+          },
+          "station": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "station",
+          "active",
+          "default",
+          "selectable"
         ],
         "type": "object"
       },
@@ -383,6 +449,24 @@
             "required": [
               "topic",
               "output"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "The active profile of a station.",
+            "properties": {
+              "station": {
+                "type": "string"
+              },
+              "topic": {
+                "const": "station",
+                "type": "string"
+              }
+            },
+            "required": [
+              "topic",
+              "station"
             ],
             "type": "object"
           }

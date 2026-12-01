@@ -1,5 +1,6 @@
 //! Core scenarios for navigation: scripted inputs, assertions on events and effects (test strategy, section 2).
 
+use jukelet_core::profile::{Profile, Profiles};
 use jukelet_core::{Core, Effect, Event, Input, Output, Setup, SurfaceId};
 use jukelet_domain::layout::Grid;
 use jukelet_domain::screen::{Placement, Screen};
@@ -24,12 +25,15 @@ fn home(count: usize) -> Screen {
 fn core(stories: usize) -> Core {
     Core::new(Setup {
         screens: BTreeMap::from([("stories".parse().unwrap(), home(stories))]),
-        home: "stories".parse().unwrap(),
+        profiles: Profiles::one(Profile::new(
+            "family".parse().unwrap(),
+            "Family",
+            "stories".parse().unwrap(),
+        )),
         items: Vec::new(),
         default_output: "living-room".parse().unwrap(),
         transformers: Vec::new(),
         light: None,
-        volume_ceiling: 100,
     })
 }
 

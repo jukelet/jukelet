@@ -80,7 +80,10 @@ fn a_document_becomes_a_configuration() {
         (key("browser"), "tab")
     );
     assert_eq!(
-        (config.station.profile.clone(), config.station.home.clone()),
+        (
+            config.station.profiles.default_profile().key.clone(),
+            config.station.profiles.default_profile().home.clone(),
+        ),
         (key("family"), key("stories"))
     );
     assert_eq!(config.sources[&key("files")].plugin.as_str(), "local-files");
@@ -293,6 +296,85 @@ fn a_node_has_one_station_with_an_output_and_a_profile() {
     assert_eq!(
         problems(&no_profile),
         ["home.yaml:16:22: stations.demo.default-profile: there is no profile 'mia'"]
+    );
+}
+
+/// The household with Mia, whose icon is a picture, and with these profiles selectable on its station.
+fn with_selectable(selectable: &str) -> String {
+    household_with(
+        "    default-profile: family\n",
+        &format!("    default-profile: family\n    selectable-profiles: {selectable}\n"),
+    )
+    .replacen(
+        "profiles:\n",
+        "profiles:\n  mia:\n    name: Mia\n    home: stories\n    icon: { file: mia.png, emoji: \"🦄\" }\n    \
+         volume: { max: 30 }\n",
+        1,
+    )
+}
+
+#[test]
+fn a_station_lists_the_profiles_that_can_be_chosen_on_it() {
+    use jukelet_domain::tile::ImageRef;
+
+    let config = parse(&with_selectable("[mia, family]"), "home.yaml").unwrap();
+    let profiles = &config.station.profiles;
+    let keys: Vec<_> = (profiles.selectable().iter())
+        .map(|profile| profile.key.clone())
+        .collect();
+    assert_eq!(keys, [key("mia"), key("family")]);
+    assert_eq!(profiles.default_profile().key, key("family"));
+    let mia = profiles.get(&key("mia")).unwrap();
+    assert_eq!(
+        (mia.name.as_str(), mia.volume_ceiling, mia.icon.clone()),
+        (
+            "Mia",
+            30,
+            Some(Icon::Picture {
+                image: ImageRef::File("mia.png".into()),
+                instead: Some("🦄".into()),
+            })
+        )
+    );
+
+    // The picture of a profile that can be chosen is one the node reads and watches.
+    assert!(jukelet_host::pictures::in_config(&config).contains(&ImageRef::File("mia.png".into())));
+
+    // Without a list, only the default profile can be chosen.
+    let config = parse(HOUSEHOLD, "home.yaml").unwrap();
+    assert_eq!(config.station.profiles.selectable().len(), 1);
+
+    // Every mistake at once, at its line: a profile that is not there, one listed twice, and a list without the
+    // default.
+    let reported = problems(&with_selectable("[mia, leo, mia]"));
+    let expected = [
+        "stations.demo.selectable-profiles: the station's default profile 'family' can always be chosen on it; \
+         list it too",
+        "stations.demo.selectable-profiles.1: there is no profile 'leo'",
+        "stations.demo.selectable-profiles.2: the profile 'mia' is listed twice",
+    ];
+    assert_eq!(reported.len(), expected.len(), "{reported:?}");
+    for expected in expected {
+        assert!(
+            reported
+                .iter()
+                .any(|problem| problem.starts_with("home.yaml:17:") && problem.ends_with(expected)),
+            "{expected} in {reported:?}"
+        );
+    }
+
+    let blank = with_selectable("[family]").replacen(
+        "icon: { file: mia.png, emoji: \"🦄\" }",
+        "icon: {}",
+        1,
+    );
+    assert!(
+        problems(&blank)
+            .iter()
+            .any(|problem| problem
+                .ends_with("profiles.mia.icon: an icon has an emoji, a file, or both")),
+        "{:?}",
+        problems(&blank)
     );
 }
 

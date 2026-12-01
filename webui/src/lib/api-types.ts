@@ -38,6 +38,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/commands/station.switch-profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** `station.switch-profile`: make a profile the active one of a station (F-PRF-2) */
+        post: operations["station.switch-profile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/commands/surface.press": {
         parameters: {
             query?: never;
@@ -98,6 +115,23 @@ export interface paths {
         };
         /** `playback.now-playing`: what Jukelet is playing on an output */
         get: operations["playback.now-playing"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/queries/station.profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** `station.profile`: which profile is active on a station, and which can be chosen there */
+        get: operations["station.profile"];
         put?: never;
         post?: never;
         delete?: never;
@@ -167,6 +201,11 @@ export interface components {
             "keeps-changes": boolean;
             /** @description The attached outputs, in the order of their names. */
             outputs: string[];
+            /**
+             * @description The stations of the node, in the order of their names.
+             * @default []
+             */
+            stations: string[];
             /** @description The attached surfaces that can be named in the API, in the order of their names. */
             surfaces: string[];
         };
@@ -207,6 +246,10 @@ export interface components {
             /** @constant */
             event: "playback-changed";
             playing: components["schemas"]["Playing"];
+        } | {
+            /** @constant */
+            event: "profile-changed";
+            profiles: components["schemas"]["Profiles"];
         };
         /**
          * @description How a key was pressed. Long and double presses are added with gestures (F-ACT-7).
@@ -240,6 +283,11 @@ export interface components {
              * @description Grows by at least one with every message of the node; never repeats while the node runs.
              */
             position: number;
+        };
+        /** @description A profile, by its key and its name as people read it. */
+        Named: {
+            key: string;
+            name: string;
         };
         Now: {
             item: string;
@@ -309,6 +357,23 @@ export interface components {
             key: number;
             surface: string;
         };
+        /** @description `station.profile`: which profile is active on a station, and which can be chosen there. */
+        Profile: {
+            station: string;
+        };
+        /** @description The profiles of a station. */
+        Profiles: {
+            /** @description The profile that listens on the station now. */
+            active: components["schemas"]["Named"];
+            /** @description The profile the station starts with. */
+            default: string;
+            /**
+             * @description The profiles that can be chosen on the station, in the order it offers them; the default and the active one
+             *     are among them.
+             */
+            selectable: components["schemas"]["Named"][];
+            station: string;
+        };
         /** @description `surface.screen`: what a surface shows now. */
         Screen: {
             surface: string;
@@ -348,6 +413,15 @@ export interface components {
             after?: number | null;
             topics: components["schemas"]["Topic"][];
         };
+        /**
+         * @description `station.switch-profile`: make a profile the active one of a station (F-PRF-2). Every surface of the station goes to
+         *     the first page of that profile's home screen. Switching to the profile that is active already changes nothing and
+         *     succeeds. A profile that cannot be chosen on the station is refused with `not-selectable`.
+         */
+        SwitchProfile: {
+            profile: string;
+            station: string;
+        };
         /** @description Something a client can follow. */
         Topic: {
             surface: string;
@@ -357,6 +431,10 @@ export interface components {
             output: string;
             /** @constant */
             topic: "playback";
+        } | {
+            station: string;
+            /** @constant */
+            topic: "station";
         };
     };
     responses: never;
@@ -410,6 +488,39 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["Stop"];
+            };
+        };
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": null;
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "station.switch-profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SwitchProfile"];
             };
         };
         responses: {
@@ -542,6 +653,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Playing"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "station.profile": {
+        parameters: {
+            query: {
+                station: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Profiles"];
                 };
             };
             /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
