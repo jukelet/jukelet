@@ -23,3 +23,8 @@ storage-suite = []
 [[test]]
 name = "storage"
 required-features = ["storage-suite"]
+
+# Benchmarks print their own table and check the budgets of docs/architecture/performance-budgets.md.
+[[bench]]
+name = "behaviours"
+harness = false
