@@ -15,6 +15,7 @@ use std::process::ExitCode;
 const USAGE: &str = "\
 Usage: jukeletd demo [--port <port>] [--dir <folder>]
        jukeletd run <configuration> [--state <folder>] [--port <port>] [--media <address>:<port>]
+       jukeletd pin <profile> --state <folder> [--clear]
        jukeletd --version
 
   demo           Start a node with simulated devices and generated sound.
@@ -36,6 +37,10 @@ Usage: jukeletd demo [--port <port>] [--dir <folder>]
                  the first private IPv4 address of an interface that is up. Without it, only outputs on this
                  machine can fetch them.
   --dir <folder> Where the demo keeps its sound files (default: a folder in the system's temporary directory).
+  pin            Set the PIN of a profile whose configuration says `switch: { pin: required }`: four
+                 digits, read from the first line of standard input, kept as a hash in identity.json in
+                 the node's state folder. With --clear, take the profile's PIN away. A node that runs
+                 reads PINs when it starts.
 ";
 
 /// What the command line asks for.
@@ -55,6 +60,11 @@ enum Command {
     },
     Version,
     Help,
+    Pin {
+        profile: String,
+        state: PathBuf,
+        clear: bool,
+    },
 }
 
 fn parse(arguments: &[String]) -> Result<Command, String> {
@@ -78,6 +88,29 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
                 }
             }
             Ok(Command::Demo { port, folder })
+        }
+        Some("pin") => {
+            let (mut profile, mut state, mut clear) = (None, None, false);
+            while let Some(option) = arguments.next() {
+                match option {
+                    "--state" => {
+                        let folder = arguments.next().ok_or("--state needs a value")?;
+                        state = Some(PathBuf::from(folder));
+                    }
+                    "--clear" => clear = true,
+                    option if option.starts_with('-') => {
+                        return Err(format!("pin has no option '{option}'"));
+                    }
+                    key if profile.is_none() => profile = Some(key.to_owned()),
+                    extra => return Err(format!("pin takes one profile; '{extra}' is one more")),
+                }
+            }
+            Ok(Command::Pin {
+                profile: profile.ok_or("pin needs the key of a profile")?,
+                state: state
+                    .ok_or("pin needs --state: the node's state folder, where PINs are kept")?,
+                clear,
+            })
         }
         Some("run") => {
             let (mut port, mut file, mut managed, mut state, mut media) =
@@ -193,12 +226,53 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         }
+        Ok(Command::Pin {
+            profile,
+            state,
+            clear,
+        }) => {
+            if let Err(problem) = pin(&profile, &state, clear) {
+                eprintln!("jukeletd: {problem}");
+                return ExitCode::FAILURE;
+            }
+        }
         Err(problem) => {
             eprintln!("jukeletd: {problem}\n\n{USAGE}");
             return ExitCode::from(2);
         }
     }
     ExitCode::SUCCESS
+}
+
+/// Sets or clears the PIN of a profile in the identity data of the state folder `state`; the PIN is the first line
+/// of standard input.
+fn pin(profile: &str, state: &std::path::Path, clear: bool) -> Result<(), String> {
+    use jukelet_host::identity::{Identity, valid_pin, valid_profile};
+    valid_profile(profile)?;
+    let mut identity = Identity::open(state)?;
+    if clear {
+        let had = identity.clear_pin(profile)?;
+        println!(
+            "{}",
+            if had {
+                format!("The profile '{profile}' has no PIN now.")
+            } else {
+                format!("The profile '{profile}' had no PIN.")
+            }
+        );
+        return Ok(());
+    }
+    let mut line = String::new();
+    std::io::stdin()
+        .read_line(&mut line)
+        .map_err(|error| format!("the PIN cannot be read from standard input: {error}"))?;
+    let entered = line.trim_end_matches(['\r', '\n']);
+    valid_pin(entered)?;
+    identity.set_pin(profile, entered)?;
+    println!(
+        "The profile '{profile}' has a new PIN. A node that runs reads it when it starts again."
+    );
+    Ok(())
 }
 
 #[cfg(test)]

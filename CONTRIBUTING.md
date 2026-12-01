@@ -67,9 +67,12 @@ machine. A folder in place of the file is read as every `*.yaml` and `*.yml` fil
 names where the node keeps what it writes itself: `managed.yaml`, the changes made through the API, which override the
 files value by value and never rewrite them (the layers of ADR 0005; `docs/config-schema.md`, section 10), and
 `state.db`, the SQLite database of the state the node keeps (ADR 0006). Without it the node refuses such changes and
-keeps its state in memory. While the node runs, an edit to these files is applied within about a second, without a
-restart; an edit that is not valid is reported on standard error with its file and line, one that the node cannot apply
-with its reason, and neither changes anything. A new document is noticed within about ten seconds. A placement's icon
+keeps its state in memory. `jukeletd pin <profile> --state <folder>` reads a PIN of four digits from standard input
+and keeps its Argon2id hash in `identity.json` in that folder, readable by its owner only, for a profile whose
+configuration says `switch: { pin: required }`; `--clear` takes it away. While the node runs, an edit to these files
+is applied within about a second, without a restart; an edit that is not valid is reported on standard error with its
+file and line, one that the node cannot apply with its reason, and neither changes anything. A new document is noticed
+within about ten seconds. A placement's icon
 may be a PNG or JPEG file, named relative to the folder of the configuration (`icon: { file: tiles/sam.png }`); a
 picture that cannot be shown is reported on standard error, and one that changes on disk is shown within about five
 seconds. A surface with `plugin: streamdeck` is every Stream Deck with 15 or 32 keys that is attached, also one that is
