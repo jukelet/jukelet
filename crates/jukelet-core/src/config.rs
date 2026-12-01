@@ -1484,8 +1484,13 @@ pub fn validate_with(
             let profiles =
                 Profiles::new(selectable, default).map(|profiles| profiles.with_lockout(lockout));
             // Two stations would both press play, pause and the volume of one speaker, each with its own active
-            // profile and ceiling; a station is the place an output plays in (ADR 0013).
+            // profile and ceiling; a station is the place an output plays in (ADR 0013). The devices are compared as
+            // written: a plugin that reads two spellings as one device is not caught here. Only a station that is
+            // built takes its output, so that a refused one names no other (found by the review of A5).
             let output = output.filter(|(instance, device)| {
+                if profiles.is_none() {
+                    return true;
+                }
                 let taken = (instance.clone(), device.to_string());
                 match outputs_taken.get(&taken) {
                     Some(other) => {

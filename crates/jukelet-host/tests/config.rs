@@ -287,6 +287,18 @@ fn a_node_has_one_station_with_an_output_and_a_profile() {
             "home.yaml:13:1: stations: a node runs one station so far; keep one"
         ]
     );
+    // A station refused for another reason takes no output, and names none to another station.
+    let refused = household_with(
+        "profiles:",
+        "  aa:\n    output: browser/tab\n    default-profile: nobody\n\nprofiles:",
+    );
+    assert_eq!(
+        problems(&refused),
+        [
+            "home.yaml:20:22: stations.aa.default-profile: there is no profile 'nobody'",
+            "home.yaml:13:1: stations: a node runs one station so far; keep one"
+        ]
+    );
     let two = household_with(
         "profiles:",
         "  kitchen:\n    output: browser/kitchen\n    default-profile: family\n\nprofiles:",
@@ -351,6 +363,13 @@ fn a_station_lists_the_profiles_that_can_be_chosen_on_it() {
 
     // The picture of a profile that can be chosen is one the node reads and watches.
     assert!(jukelet_host::pictures::in_config(&config).contains(&ImageRef::File("mia.png".into())));
+    // So is that of a profile of another station than the first, as the core's part of row A5 will run them.
+    let mut two = parse(HOUSEHOLD, "home.yaml").unwrap();
+    assert!(!jukelet_host::pictures::in_config(&two).contains(&ImageRef::File("mia.png".into())));
+    let mut kitchen = config.stations[0].clone();
+    kitchen.key = key("kitchen");
+    two.stations.push(kitchen);
+    assert!(jukelet_host::pictures::in_config(&two).contains(&ImageRef::File("mia.png".into())));
 
     // Without a list, only the default profile can be chosen.
     let config = parse(HOUSEHOLD, "home.yaml").unwrap();
