@@ -7,10 +7,16 @@
 //!
 //! `JUKELET_SONOS_HOST` names the speaker's address for a network where a search does not find it. The suite plays
 //! the stream twice on the room's speaker and stops it; the speaker is left stopped.
+//!
+//! With `JUKELET_SONOS_HOST` and `JUKELET_SONOS_OTHER_STREAM`, another plain HTTP stream, the suite also has someone
+//! else play on the speaker: the test hands the speaker that stream as a second UPnP control point, as the Sonos app
+//! or another program does, and stops it at the end. Without them the takeover is not tried.
 
 use jukelet_plugin_api::output::{Device, Output};
 use jukelet_plugin_api::types::{Encoding, HttpStream, PlayableForm};
 use jukelet_plugin_sonos::Sonos;
+use jukelet_plugin_sonos::http::Failed;
+use jukelet_plugin_sonos::speaker;
 use jukelet_sdk::{Recorder, Reported, output};
 use std::time::{Duration, Instant};
 
@@ -19,6 +25,10 @@ struct Real {
     host: Recorder,
     room: String,
     stream: String,
+    /// The speaker's address and a stream someone else plays on it, for the takeover.
+    other: Option<(String, String)>,
+    /// Whether someone else was made to play, so that the test stops it at the end.
+    taken_over: bool,
 }
 
 impl Real {
@@ -110,9 +120,19 @@ impl output::Harness for OneRoom {
         }))
     }
 
-    /// Taking the speaker over needs a person with the Sonos app; the plugin's tests take over a speaker of their own.
+    /// Hands the speaker another stream past the plugin, as another control point does; without the speaker's
+    /// address and another stream the takeover is not tried.
     fn take_over(&mut self, _: &Device) -> bool {
-        false
+        let Some((address, stream)) = self.0.other.clone() else {
+            return false;
+        };
+        let uri = speaker::uri_for(&stream, true);
+        speaker::play_uri(&address, &uri, &speaker::didl("Someone else", true)).unwrap_or_else(
+            |Failed(reason)| panic!("someone else cannot play on the speaker: {reason}"),
+        );
+        println!("someone else plays {uri}");
+        self.0.taken_over = true;
+        true
     }
 }
 
@@ -122,13 +142,16 @@ fn a_real_speaker_passes_the_output_suite() {
     let room = std::env::var("JUKELET_SONOS_ROOM").expect("JUKELET_SONOS_ROOM names the room");
     let stream =
         std::env::var("JUKELET_SONOS_STREAM").expect("JUKELET_SONOS_STREAM is a plain HTTP stream");
-    let hosts = std::env::var("JUKELET_SONOS_HOST").into_iter().collect();
+    let address = std::env::var("JUKELET_SONOS_HOST").ok();
+    let other = (address.clone()).zip(std::env::var("JUKELET_SONOS_OTHER_STREAM").ok());
     let host = Recorder::new();
     let mut real = Real {
-        plugin: Sonos::new(hosts, Box::new(host.clone())),
+        plugin: Sonos::new(address.into_iter().collect(), Box::new(host.clone())),
         host,
         room,
         stream,
+        other,
+        taken_over: false,
     };
     // The first search takes a moment.
     real.wait(Duration::from_secs(4));
@@ -137,7 +160,17 @@ fn a_real_speaker_passes_the_output_suite() {
         found.iter().any(|device| device.id == real.room),
         "the room is found among {found:?}"
     );
-    output::check(&mut OneRoom(real));
+    let mut room = OneRoom(real);
+    let checked =
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| output::check(&mut room)));
+    // What someone else plays is stopped, also when the suite failed, so that the speaker is left silent.
+    if let (true, Some((address, _))) = (room.0.taken_over, &room.0.other) {
+        speaker::stop(address)
+            .unwrap_or_else(|Failed(reason)| panic!("the speaker does not stop: {reason}"));
+    }
+    if let Err(failure) = checked {
+        std::panic::resume_unwind(failure);
+    }
 }
 
 /// The groups of a real household are read: the room's speaker is among them. Silent.
