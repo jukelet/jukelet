@@ -175,11 +175,11 @@ fn a_shift_of_the_wrong_kind_is_refused_at_its_line() {
     let cases = [
         (
             "{ right: one }",
-            "home.yaml:13:21: stations.demo.shift.right: invalid type: string \"one\", expected i16",
+            "home.yaml:13:21: stations.demo.shift.right: invalid type: string \"one\", expected i64",
         ),
         (
             "{ down: 1.5 }",
-            "home.yaml:13:20: stations.demo.shift.down: invalid type: floating point `1.5`, expected i16",
+            "home.yaml:13:20: stations.demo.shift.down: invalid type: floating point `1.5`, expected i64",
         ),
         (
             "1",
@@ -191,7 +191,11 @@ fn a_shift_of_the_wrong_kind_is_refused_at_its_line() {
         ),
         (
             "{ right: 100000 }",
-            "home.yaml:13:21: stations.demo.shift.right: invalid value: integer `100000`, expected i16",
+            "home.yaml:13:21: stations.demo.shift.right: a shift is from -8 to 8 pixels; found 100000",
+        ),
+        (
+            "{ down: -9223372036854775808 }",
+            "home.yaml:13:20: stations.demo.shift.down: a shift is from -8 to 8 pixels; found -9223372036854775808",
         ),
     ];
     for (shift, expected) in cases {
