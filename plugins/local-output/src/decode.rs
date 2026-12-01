@@ -115,7 +115,22 @@ fn decode(origin: &Origin, out: &SyncSender<Decoded>, stop: &AtomicBool) -> Resu
                 let first = !reopened;
                 reopened = true;
                 opened.push(now);
-                let stream = http::open(url, Some(titles_in.clone()))?;
+                let stream = match http::open(url, Some(titles_in.clone())) {
+                    Ok(stream) => stream,
+                    // A station that is busy at first is asked once more, a moment later.
+                    Err(failure) if first && http::busy(&failure) => {
+                        let again = Instant::now() + BUSY;
+                        while Instant::now() < again {
+                            if stop.load(Ordering::Relaxed) {
+                                return Ok(());
+                            }
+                            std::thread::sleep(Duration::from_millis(100));
+                        }
+                        http::open(url, Some(titles_in.clone()))
+                            .map_err(|again| format!("{again}, also when asked again"))?
+                    }
+                    Err(failure) => return Err(failure),
+                };
                 let hint = media_type_of(url).map(str::to_owned).or_else(|| {
                     let named = stream.media_type.as_deref()?;
                     Some(
@@ -143,6 +158,9 @@ fn decode(origin: &Origin, out: &SyncSender<Decoded>, stop: &AtomicBool) -> Resu
         }
     }
 }
+
+/// How long a station whose server is busy at first is waited for before it is asked once more.
+const BUSY: Duration = Duration::from_secs(3);
 
 /// How often a station's stream that ends is opened again within [`REOPENING`] before it counts as failed.
 const REOPENINGS: usize = 3;

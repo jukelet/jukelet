@@ -28,6 +28,14 @@ pub struct Stream {
     pub media_type: Option<String>,
 }
 
+/// Whether a failure to open is a server that is busy for now, which may take the stream a moment later: 403, which
+/// a station's server answers when it has as many listeners from one address as it takes, 429 and 503.
+pub fn busy(failure: &str) -> bool {
+    [" answered 403", " answered 429", " answered 503"]
+        .iter()
+        .any(|code| failure.contains(code))
+}
+
 /// Opens a stream at a URL with the scheme `http`, following redirects to `http` addresses. Titles that the station
 /// names in its ICY metadata are sent to `titles`.
 pub fn open(url: &str, titles: Option<Sender<String>>) -> Result<Stream, String> {
@@ -51,7 +59,11 @@ pub fn open(url: &str, titles: Option<Sender<String>>) -> Result<Stream, String>
         connection.write_all(request.as_bytes()).map_err(fail)?;
         let mut body = BufReader::new(connection);
         let head = read_head(&mut body).map_err(fail)?;
-        let (status, headers) = parse_head(&head)?;
+        let Head {
+            status,
+            reason,
+            headers,
+        } = parse_head(&head)?;
         let header = |name: &str| {
             (headers.iter())
                 .find(|(header, _)| header == name)
@@ -75,7 +87,12 @@ pub fn open(url: &str, titles: Option<Sender<String>>) -> Result<Stream, String>
                     header("location").ok_or_else(|| format!("{url} moved and says not where"))?;
                 url = resolve(&url, &location);
             }
-            status => return Err(format!("{url} answered {status}")),
+            // The words of the status say why, as "Too many clients connected" does.
+            status => {
+                return Err(format!("{url} answered {status} {reason}")
+                    .trim_end()
+                    .to_owned());
+            }
         }
     }
     Err(format!("{url} moved more than {REDIRECTS} times"))
@@ -170,19 +187,34 @@ fn read_head(body: &mut impl BufRead) -> io::Result<String> {
     }
 }
 
-/// The status and the headers, with names in lower case. An Icecast server may answer `ICY 200 OK`.
-fn parse_head(head: &str) -> Result<(u16, Vec<(String, String)>), String> {
+/// The head of an answer: the status, its words, and the headers, with names in lower case.
+struct Head {
+    status: u16,
+    reason: String,
+    headers: Vec<(String, String)>,
+}
+
+/// The head of an answer. An Icecast server may answer `ICY 200 OK`.
+fn parse_head(head: &str) -> Result<Head, String> {
     let mut lines = head.lines();
     let status_line = lines.next().unwrap_or_default();
     let status = (status_line.split_whitespace().nth(1))
         .and_then(|code| code.parse().ok())
         .filter(|_| status_line.starts_with("HTTP/") || status_line.starts_with("ICY "))
         .ok_or_else(|| format!("'{status_line}' is not an HTTP status line"))?;
+    let reason = (status_line.splitn(3, ' ').nth(2))
+        .unwrap_or_default()
+        .trim()
+        .to_owned();
     let headers = lines
         .filter_map(|line| line.split_once(':'))
         .map(|(name, value)| (name.trim().to_ascii_lowercase(), value.trim().to_owned()))
         .collect();
-    Ok((status, headers))
+    Ok(Head {
+        status,
+        reason,
+        headers,
+    })
 }
 
 /// The title a block of ICY metadata names: `StreamTitle='Artist - Title';`. Metadata that is not UTF-8 is read as
