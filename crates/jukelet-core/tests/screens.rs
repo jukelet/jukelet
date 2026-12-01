@@ -6,6 +6,7 @@ use jukelet_core::profile::{Profile, Profiles};
 use jukelet_core::{Core, Effect, Event, HISTORY, Input, Output, REMEMBERED, Setup, SurfaceId};
 use jukelet_domain::id::ConfigKey;
 use jukelet_domain::layout::Grid;
+use jukelet_domain::screen::ScreenId;
 use jukelet_domain::screen::{Action, Placement, Screen, Target};
 use jukelet_domain::tile::{Icon, Tile};
 use std::collections::BTreeMap;
@@ -128,7 +129,7 @@ fn events(outputs: &[Output]) -> Vec<Event> {
 fn shown_event(surface: SurfaceId, screen: &str, page: usize) -> Vec<Event> {
     vec![Event::ScreenShown {
         surface,
-        screen: key(screen),
+        screen: ScreenId::from(key(screen)),
         page,
     }]
 }

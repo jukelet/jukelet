@@ -78,6 +78,9 @@ fn shown_screen(home: &Household) -> ConfigKey {
         })
         .unwrap()
         .screen
+        .library()
+        .expect("a library screen")
+        .clone()
 }
 
 #[test]

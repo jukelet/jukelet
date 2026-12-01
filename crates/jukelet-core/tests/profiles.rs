@@ -6,6 +6,7 @@ use jukelet_core::{Core, Effect, Event, Input, Output, Setup, SurfaceId, Switch,
 use jukelet_domain::id::ConfigKey;
 use jukelet_domain::layout::Grid;
 use jukelet_domain::playback::Accepts;
+use jukelet_domain::screen::ScreenId;
 use jukelet_domain::screen::{Action, Placement, Screen, Target};
 use jukelet_domain::tile::{Badge, BadgeKind, Corner, Icon, Live, Tile, Widget};
 use std::collections::BTreeMap;
@@ -109,7 +110,7 @@ fn events(outputs: &[Output]) -> Vec<&Event> {
 }
 
 /// The screen and the tiles a surface was sent in these outputs.
-fn sent(outputs: &[Output], surface: SurfaceId) -> Option<(ConfigKey, Vec<Tile>)> {
+fn sent(outputs: &[Output], surface: SurfaceId) -> Option<(ScreenId, Vec<Tile>)> {
     outputs.iter().find_map(|output| match output {
         Output::Effect(Effect::ShowTiles {
             surface: to,
@@ -127,7 +128,10 @@ fn a_station_starts_with_its_default_profile_and_its_home() {
     let outputs = core.step(attach(DECK));
 
     assert_eq!(core.active_profile().key, key("family"));
-    assert_eq!(sent(&outputs, DECK).unwrap().0, key("stories"));
+    assert_eq!(
+        sent(&outputs, DECK).unwrap().0,
+        ScreenId::from(key("stories"))
+    );
 }
 
 #[test]
@@ -151,14 +155,14 @@ fn a_switch_takes_every_surface_to_the_new_home_and_forgets_its_history() {
             },
             &Event::ScreenShown {
                 surface: DECK,
-                screen: key("mia"),
+                screen: ScreenId::from(key("mia")),
                 page: 0,
             },
         ]
     );
     assert_eq!(core.active_profile().key, key("mia"));
     let (screen, tiles) = sent(&outputs, DECK).unwrap();
-    assert_eq!(screen, key("mia"));
+    assert_eq!(screen, ScreenId::from(key("mia")));
     // The widget shows the new profile, whatever its placement says.
     assert_eq!(
         tiles[0],
@@ -172,7 +176,10 @@ fn a_switch_takes_every_surface_to_the_new_home_and_forgets_its_history() {
 
     // Switching back takes the surface to the family's home, not to the screen it was on before.
     let outputs = core.step(switch("family"));
-    assert_eq!(sent(&outputs, DECK).unwrap().0, key("stories"));
+    assert_eq!(
+        sent(&outputs, DECK).unwrap().0,
+        ScreenId::from(key("stories"))
+    );
 }
 
 #[test]
@@ -262,12 +269,15 @@ fn a_change_that_takes_the_active_profile_away_goes_back_to_the_default() {
             },
             &Event::ScreenShown {
                 surface: DECK,
-                screen: key("stories"),
+                screen: ScreenId::from(key("stories")),
                 page: 0,
             },
         ]
     );
-    assert_eq!(sent(&outputs, DECK).unwrap().0, key("stories"));
+    assert_eq!(
+        sent(&outputs, DECK).unwrap().0,
+        ScreenId::from(key("stories"))
+    );
     assert_eq!(core.active_profile().key, key("family"));
 }
 
@@ -284,7 +294,10 @@ fn a_surface_that_left_comes_back_to_the_home_of_the_profile_active_now() {
     core.step(switch("mia"));
     let outputs = core.step(attach(REMOTE));
 
-    assert_eq!(sent(&outputs, REMOTE).unwrap().0, key("mia"));
+    assert_eq!(
+        sent(&outputs, REMOTE).unwrap().0,
+        ScreenId::from(key("mia"))
+    );
 }
 
 #[test]
@@ -333,7 +346,7 @@ fn a_key_of_a_profile_switches_to_it_and_one_the_station_does_not_offer_is_refus
             why: Switch::Asked,
         }
     );
-    assert_eq!(sent(&outputs, DECK).unwrap().0, key("mia"));
+    assert_eq!(sent(&outputs, DECK).unwrap().0, ScreenId::from(key("mia")));
 }
 
 #[test]
@@ -364,7 +377,7 @@ fn a_station_left_alone_goes_back_to_its_default_profile() {
             },
             &Event::ScreenShown {
                 surface: DECK,
-                screen: key("stories"),
+                screen: ScreenId::from(key("stories")),
                 page: 0,
             },
         ]

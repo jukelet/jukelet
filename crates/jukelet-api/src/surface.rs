@@ -8,6 +8,7 @@ use crate::{Kind, Operation};
 use alloc::string::String;
 use alloc::vec::Vec;
 use jukelet_domain::id::ConfigKey;
+use jukelet_domain::screen::ScreenId;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -55,9 +56,10 @@ impl Operation for Screen {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct Shown {
-    /// The key of the screen the surface shows.
+    /// The screen the surface shows: a library screen's configuration key. Screens that the node makes itself are
+    /// written so that they can be no key: a list as an item's identifier (`itm_…`), others starting with `@`.
     #[schemars(with = "String")]
-    pub screen: ConfigKey,
+    pub screen: ScreenId,
     /// The screen's name, as people read it.
     pub name: String,
     pub rows: u8,

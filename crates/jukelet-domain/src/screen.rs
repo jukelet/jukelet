@@ -278,6 +278,50 @@ impl Screen {
     }
 }
 
+/// What a surface shows: a screen of the configuration's library. Screens that the core makes itself, such as the
+/// list of a container's entries (row C3 of the plan of 0.2) and the profile switcher and the PIN digits (row A3),
+/// are further variants; code that tells screens apart names every variant, so that a new one is handled where it
+/// must be.
+///
+/// It is written as text, as the API shows it: a library screen as its configuration key (`stories`,
+/// `classic-tales/stories`). Screens that the core makes are written so that they can be no configuration key: a
+/// list as the item's identifier (`itm_…`), the others starting with `@`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ScreenId {
+    Library(ConfigKey),
+}
+
+impl ScreenId {
+    /// The key of the library screen, if this is one.
+    pub fn library(&self) -> Option<&ConfigKey> {
+        match self {
+            ScreenId::Library(key) => Some(key),
+        }
+    }
+}
+
+impl From<ConfigKey> for ScreenId {
+    fn from(key: ConfigKey) -> Self {
+        ScreenId::Library(key)
+    }
+}
+
+impl fmt::Display for ScreenId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ScreenId::Library(key) => key.fmt(f),
+        }
+    }
+}
+
+impl core::str::FromStr for ScreenId {
+    type Err = crate::id::ParseKeyError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        text.parse().map(ScreenId::Library)
+    }
+}
+
 /// Two placements of one screen have the same key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DuplicatePlacement {

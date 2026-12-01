@@ -37,7 +37,7 @@ use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::item::Item;
 use jukelet_domain::layout::Grid;
 use jukelet_domain::playback::{Accepts, NotPlayable, Plan, Transformer};
-use jukelet_domain::screen::{Placement, Screen};
+use jukelet_domain::screen::{Placement, Screen, ScreenId};
 use jukelet_domain::tile::Tile;
 use light::{Light, Lights};
 use navigation::{Navigation, Pressed};
@@ -203,7 +203,7 @@ pub enum Event {
     /// placement opened it, "back" or "home" was pressed, or the screen the surface showed is gone.
     ScreenShown {
         surface: SurfaceId,
-        screen: ConfigKey,
+        screen: ScreenId,
         page: usize,
     },
     OutputAttached {
@@ -341,7 +341,7 @@ pub enum Effect {
     ShowTiles {
         surface: SurfaceId,
         /// The screen the tiles are of.
-        screen: ConfigKey,
+        screen: ScreenId,
         /// The page of the screen the tiles are, counting from 0, and how many pages it has on this surface.
         page: usize,
         pages: usize,
@@ -399,7 +399,7 @@ struct Toggled {
     surface: SurfaceId,
     key: usize,
     /// The screen and page the surface showed, so that a late answer marks the key only while it is the same one.
-    at: Option<(ConfigKey, usize)>,
+    at: Option<(ScreenId, usize)>,
     /// The request the press was about: reports about another do not answer it.
     play: Option<PlayId>,
     wanted: Transport,

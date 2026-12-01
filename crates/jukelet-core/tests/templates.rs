@@ -6,6 +6,7 @@ use jukelet_core::profile::{Profile, Profiles};
 use jukelet_core::{Core, Effect, Event, Input, Output, Setup, SurfaceId};
 use jukelet_domain::id::ConfigKey;
 use jukelet_domain::layout::{Direction, Grid, Position};
+use jukelet_domain::screen::ScreenId;
 use jukelet_domain::screen::{
     Action, Layout, Placement, Screen, Slot, SlotContent, Target, Variant,
 };
@@ -182,7 +183,7 @@ fn shown(outputs: &[Output], on: SurfaceId) -> (usize, usize, Vec<String>) {
 fn opened(surface: SurfaceId, screen: &str) -> Vec<Event> {
     vec![Event::ScreenShown {
         surface,
-        screen: key(screen),
+        screen: ScreenId::from(key(screen)),
         page: 0,
     }]
 }

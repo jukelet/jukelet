@@ -156,7 +156,7 @@ fn a_tile_that_cannot_be_rendered_keeps_its_key_in_what_the_api_says() {
             ..Tile::default()
         })
         .collect();
-    let music: ConfigKey = "music".parse().unwrap();
+    let music: ScreenId = "music".parse().unwrap();
     let surface = SurfaceId(1);
     node.show(surface, &music, 0, 1, tiles.clone());
 
