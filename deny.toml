@@ -18,6 +18,9 @@ allow = [
     # Permissive; the licence of the Independent JPEG Group, whose code `jpeg-encoder` derives from. It asks
     # that the documentation of a product say it is based in part on the work of the Independent JPEG Group.
     "IJG",
+    # Permissive; like MIT in two sentences. Needed by `ring`, `rustls-webpki` and `untrusted`, which the node's
+    # HTTPS client brings in (ADR 0031).
+    "ISC",
     "MIT",
     # Permissive; asks only that the notice travels with the Unicode data tables, as MIT does for code. Needed
     # by `yoke` and `unicode-ident`, which the font libraries of jukelet-render bring in.

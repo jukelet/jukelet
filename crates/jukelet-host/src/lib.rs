@@ -12,5 +12,9 @@ use jukelet_render as _;
 pub mod config;
 pub mod node;
 pub mod pictures;
+mod proxy;
+
+#[cfg(feature = "test-support")]
+pub use proxy::reach_a_test_server;
 pub mod server;
 pub mod storage;

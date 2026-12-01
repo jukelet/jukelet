@@ -141,9 +141,9 @@ impl Node {
         Some(file)
     }
 
-    /// The local file that is served under a name, if the node handed that name to an output.
-    pub fn media(&self, name: &str) -> Option<&Path> {
-        self.media.get(name).map(PathBuf::as_path)
+    /// The local file or the stream that is served under a name, if the node handed that name to an output.
+    pub fn media(&self, name: &str) -> Option<&Media> {
+        self.media.get(name)
     }
 
     /// What changed since the last call, for the event stream: each change carries the new state in full.
@@ -264,6 +264,15 @@ fn no_managed_layer() -> Error {
             .into(),
         reason: Some("no-managed-layer".into()),
     }
+}
+
+/// What the node serves under a name of `/media`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Media {
+    /// A local file, through the file server.
+    File(PathBuf),
+    /// An HTTPS stream, by its URL, through the stream proxy.
+    Stream(String),
 }
 
 /// The name a local file is served under: a hash of the node's secret and the file's path, so that the address says

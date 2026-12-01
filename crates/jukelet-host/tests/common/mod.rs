@@ -296,9 +296,16 @@ impl Plugins for Simulators {
         if plugin.as_str() != "simulated-output" {
             return Err("this program has no such output plugin".into());
         }
-        // A browser tab: it fetches anything over HTTP and has no client of any service.
+        // A browser tab: it fetches anything over HTTP and has no client of any service. With `https: false` it
+        // fetches plain HTTP only, as a network speaker that needs the stream proxy.
+        let https = (settings.get("https")).is_none_or(|https| https.as_bool() != Some(false));
+        let schemes = if https {
+            vec!["http", "https"]
+        } else {
+            vec!["http"]
+        };
         let accepts = AcceptedForms {
-            http_schemes: vec!["http".into(), "https".into()],
+            http_schemes: schemes.into_iter().map(Into::into).collect(),
             ..AcceptedForms::default()
         };
         let device = Speaker {
