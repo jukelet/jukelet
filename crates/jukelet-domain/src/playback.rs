@@ -130,18 +130,23 @@ impl Transformer {
                 Form::HttpStream {
                     scheme: Scheme::Https,
                     encoding,
+                    url,
                     ..
                 },
-            ) if encoding
-                .container
-                .as_ref()
-                .is_none_or(|container| container.as_str() != "hls") =>
-            {
-                Some(Scheme::Http)
-            }
+            ) if !hls(encoding, url) => Some(Scheme::Http),
             _ => None,
         }
     }
+}
+
+/// Whether a stream is HLS: by its container, or by the playlist its address names, when the source does not say.
+fn hls(encoding: &Encoding, url: &str) -> bool {
+    let path = url.split(['?', '#']).next().unwrap_or_default();
+    let named = encoding
+        .container
+        .as_ref()
+        .map(|container| container.as_str());
+    named == Some("hls") || (named.is_none() && path.to_ascii_lowercase().ends_with(".m3u8"))
 }
 
 /// How an item is played on an output: one of its forms, handed over as it is or through a transformer.
@@ -380,6 +385,14 @@ mod tests {
         let mut speaker = network_speaker();
         speaker.containers.push("hls".parse().unwrap());
         assert!(resolve(&[hls], &speaker, &BOTH).is_err());
+        // Nor one whose source does not say, but whose address names a playlist of HLS.
+        let unnamed = Form::HttpStream {
+            scheme: Scheme::Https,
+            url: "//stream.example/live/playlist.M3U8?token=1".into(),
+            encoding: Encoding::default(),
+            live: true,
+        };
+        assert!(resolve(&[unnamed], &network_speaker(), &BOTH).is_err());
     }
 
     #[test]

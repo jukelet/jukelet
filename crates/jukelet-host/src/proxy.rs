@@ -166,6 +166,17 @@ fn fetch(
             return;
         }
     };
+    // A playlist of HLS names segments the proxy does not serve; it is refused rather than passed on to fail later.
+    let playlist = (response.headers().get("content-type"))
+        .and_then(|value| value.to_str().ok())
+        .map(|value| value.to_ascii_lowercase())
+        .is_some_and(|value| value.contains("mpegurl"));
+    if playlist {
+        let _ = head.send(Err(Refusal::Unreachable(
+            "the stream is a playlist of HLS, which the proxy does not serve".into(),
+        )));
+        return;
+    }
     let status = response.status().as_u16();
     let headers = (response.headers().iter())
         .filter(|(name, _)| {
@@ -194,9 +205,29 @@ fn fetch(
             Err(error) => Err(error),
         };
         let failed = chunk.is_err();
-        // The output went away: the stream is closed.
-        if bytes.blocking_send(chunk).is_err() || failed {
+        // The output went away, or has taken nothing for as long as a silent server is waited for, as a paused
+        // player that keeps its connection: the stream is closed and its place given back.
+        if !hand_on(&bytes, chunk) || failed {
             return;
+        }
+    }
+}
+
+/// Hands a chunk to the response; false if the output went away or took nothing for [`SILENCE`].
+fn hand_on(bytes: &mpsc::Sender<std::io::Result<Bytes>>, chunk: std::io::Result<Bytes>) -> bool {
+    let started = std::time::Instant::now();
+    let mut chunk = chunk;
+    loop {
+        match bytes.try_send(chunk) {
+            Ok(()) => return true,
+            Err(mpsc::error::TrySendError::Closed(_)) => return false,
+            Err(mpsc::error::TrySendError::Full(back)) => {
+                if started.elapsed() >= SILENCE {
+                    return false;
+                }
+                chunk = back;
+                std::thread::sleep(Duration::from_millis(20));
+            }
         }
     }
 }
