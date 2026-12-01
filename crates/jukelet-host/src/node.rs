@@ -17,7 +17,7 @@ use crate::pictures::{self as named, Pictures};
 use jukelet_api::playback::Now;
 use jukelet_api::stream;
 use jukelet_api::surface::Shown;
-use jukelet_core::config::{Config, PluginInstance};
+use jukelet_core::config::{Config, PluginInstance, Station};
 use jukelet_core::{
     Core, Effect, Event, Input, Output as CoreOutput, PlayId, Setup, SurfaceId, Transport,
 };
@@ -546,13 +546,13 @@ impl Node {
         // An item that still plays keeps its title, also when no screen shows it any more.
         self.titles.extend(titles);
         self.default_output = default_output.clone();
-        let hidden = self.config.station.hidden_edge != station.hidden_edge;
+        let drawn_elsewhere = (self.config.station.hidden_edge, self.config.station.shift)
+            != (station.hidden_edge, station.shift);
         self.config = config.clone();
-        if hidden {
-            // Tiles drawn for another edge would only take memory.
-            let edge = station.hidden_edge;
+        if drawn_elsewhere {
+            // Tiles drawn for another edge or shift would only take memory.
             (self.rendered)
-                .retain(|(_, profile, _), _| *profile == Profile::hiding(profile.size, edge));
+                .retain(|(_, profile, _), _| *profile == profile_of(station, profile.size));
         }
         // Pictures the configuration no longer names are forgotten, and so is what was drawn with them.
         let in_use = named::in_config(config);
@@ -571,7 +571,7 @@ impl Node {
             }),
         });
         self.rename_screens();
-        if hidden {
+        if drawn_elsewhere {
             // The core's tiles are the same; their images are not.
             self.draw_again();
         }
@@ -1095,8 +1095,9 @@ impl Node {
         // A picture that has not been read is asked for, and the tile is drawn with what stands in for it.
         let picture = picture_of(tile).and_then(|image| self.pictures.get(image));
         let number = picture.as_ref().map(|(_, number)| *number);
-        // The station says how much of a key's edge its surfaces hide; the tile is drawn inside it (ADR 0022).
-        let profile = Profile::hiding(size, self.config.station.hidden_edge);
+        // The station says how much of a key's edge its surfaces hide and how far what is drawn is moved; the tile
+        // is drawn inside the edge and then moved (ADR 0022).
+        let profile = profile_of(&self.config.station, size);
         let key = (tile.clone(), profile, number);
         if let Some(rendered) = self.rendered.get(&key) {
             return rendered.clone();
@@ -1245,6 +1246,11 @@ impl Node {
 }
 
 /// The picture a tile shows as its icon, if it shows one.
+/// The render profile of a key of `size` pixels on a surface of `station`: its hidden edge, then its shift.
+fn profile_of(station: &Station, size: u16) -> Profile {
+    Profile::hiding(size, station.hidden_edge).shifted(station.shift.right, station.shift.down)
+}
+
 fn picture_of(tile: &Tile) -> Option<&ImageRef> {
     match &tile.icon {
         Some(Icon::Picture { image, .. }) => Some(image),

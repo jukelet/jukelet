@@ -187,6 +187,21 @@ pub struct StationDocument {
     /// tiles are drawn inside it. Without it, nothing is hidden.
     #[serde(default)]
     pub hidden_edge: Option<u8>,
+    /// How many device pixels everything drawn on the keys of the station's surfaces is moved, for a device whose
+    /// image is off-centre against its key windows. Without it, nothing is moved.
+    #[serde(default)]
+    pub shift: Option<ShiftDocument>,
+}
+
+/// A shift as it is written: `right` and `down` in pixels, negative for left and up, each 0 without it, so that a
+/// layer above may override either alone.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct ShiftDocument {
+    #[serde(default)]
+    pub right: i16,
+    #[serde(default)]
+    pub down: i16,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -338,7 +353,23 @@ pub struct Station {
     /// How much of each edge of their keys the station's surfaces do not show, in per cent of a key's side, at most
     /// [`HIDDEN_EDGE`].
     pub hidden_edge: u8,
+    /// How far what is drawn on the keys of the station's surfaces is moved, after the hidden edge.
+    pub shift: Shift,
 }
+
+/// How many device pixels what is drawn on a key is moved: to the right and down, negative for left and up, each at
+/// most [`SHIFT`] either way. What moves out of the key is cut, and the strip that opens on the other side is the
+/// tile's background.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct Shift {
+    pub right: i16,
+    pub down: i16,
+}
+
+/// The largest shift a station may write, in pixels each way: a ninth of the side of the smallest key a Stream Deck
+/// has (72 pixels) and a twelfth of the XL's. It is meant for a pixel or two of a device that is off-centre; a larger
+/// value is more likely a mistake than a device.
+pub const SHIFT: i16 = 8;
 
 /// The largest edge of a key, in per cent of its side, that a station may say its surfaces hide. The frame of the
 /// live state is 4 per cent wide and a badge stands 6 per cent in; a fifth of the side on each edge leaves three
@@ -953,6 +984,20 @@ pub fn validate(document: &Document) -> Result<Config, Vec<Problem>> {
                     ),
                 );
             }
+            let shift = station.shift.as_ref().map_or(Shift::default(), |shift| {
+                for (name, value) in [("right", shift.right), ("down", shift.down)] {
+                    if !(-SHIFT..=SHIFT).contains(&value) {
+                        problem(
+                            format!("{at}.shift.{name}"),
+                            format!("a shift is from -{SHIFT} to {SHIFT} pixels; found {value}"),
+                        );
+                    }
+                }
+                Shift {
+                    right: shift.right,
+                    down: shift.down,
+                }
+            });
             let profile = document.profiles.get(&station.default_profile);
             if profile.is_none() {
                 let name = &station.default_profile;
@@ -972,6 +1017,7 @@ pub fn validate(document: &Document) -> Result<Config, Vec<Problem>> {
                     home: profile.home.clone(),
                     light,
                     hidden_edge,
+                    shift,
                 })
         }
         (None, _) => {
