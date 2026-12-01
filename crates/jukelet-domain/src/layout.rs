@@ -1175,8 +1175,8 @@ mod tests {
         assert!(row.takes(3) && !row.takes(1));
     }
 
-    /// Deliberate, and waiting for the owner (D10): the slots give way as a whole when the content overflows a grid
-    /// they leave too few keys of, so the same grid shows them or not by the number of placements.
+    /// Deliberate, and decided by the owner for 0.1 (D10): the slots give way as a whole when the content overflows a
+    /// grid they leave too few keys of, so the same grid shows them or not by the number of placements.
     #[test]
     fn a_template_gives_way_on_a_small_grid_only_when_the_content_overflows() {
         let slots = Slots::on(grid(2, 2), [back_at("top-left"), back_at("row 1, last")]);
