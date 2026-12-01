@@ -69,6 +69,13 @@ fn cases() -> Vec<(&'static str, Tile, Option<Picture>)> {
         ("live-paused", live(Live::Paused)),
         ("live-refused", live(Live::Refused)),
         ("live-failed", live(Live::Failed)),
+        (
+            "live-failed-label",
+            Tile {
+                live: Live::Failed,
+                ..tile(None, "Mała nocna muzyka")
+            },
+        ),
     ];
     let mut cases: Vec<_> = plain
         .into_iter()

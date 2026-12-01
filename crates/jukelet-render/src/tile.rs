@@ -148,7 +148,8 @@ fn draw(
     // busy indicator, has its label where it would be under an icon, so that what is drawn in the top corners never
     // covers it (found by the review of B4: a label of three lines lost the end of its first line under the badge).
     let busy = tile.live == Live::Starting;
-    let low = tile.icon.is_some() || !tile.badges.is_empty() || busy;
+    // The mark of a start that did not play takes the corner the hourglass does: a label keeps clear of both.
+    let low = tile.icon.is_some() || !tile.badges.is_empty() || busy || tile.live == Live::Failed;
     let mut icon_bottom = side - margin;
     if has_label {
         let (size, max_lines) = match low {
@@ -229,10 +230,19 @@ fn draw(
     // badge is, while the item is asked for and not audible yet. It is not animated: the tile changes when the start
     // does, and not with time, so that a starting tile costs the surface no images until it plays or gives up. It
     // covers a badge of the same corner, of which there is none yet.
-    if busy {
-        let mark = Mark {
-            sign: "⏳",
-            colour: theme.foreground,
+    // A start that did not play is marked in the same corner, in the colour of a refusal, so that it is not taken for
+    // a tile that plays, whose frame has the same shape.
+    let failed = tile.live == Live::Failed;
+    if busy || failed {
+        let mark = match failed {
+            true => Mark {
+                sign: "⚠",
+                colour: theme.warning,
+            },
+            false => Mark {
+                sign: "⏳",
+                colour: theme.foreground,
+            },
         };
         draw_mark(
             &mut image,
