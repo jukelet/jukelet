@@ -6,8 +6,9 @@
 //! HTTPS client (ADR 0031), on a thread of its own, and passes on the status, the headers a player needs and the
 //! bytes, without decoding them. What the output asks with `Range` and `Icy-MetaData` is passed on too, so that a
 //! file can be sought in and a radio stream carries its titles. The proxy fetches only the URLs the node handed out,
-//! and never this machine: an address of a stream that names or resolves to a loopback address, at first or after a
-//! redirect, is refused, so that data from a source cannot make the node fetch its own API (threat model 4.11).
+//! and never at a loopback address: an address of a stream that names or resolves to one, at first or after a
+//! redirect, is refused, so that data from a source cannot make the node fetch its own API (threat model 4.11). It
+//! connects directly, whatever proxy the environment names, so that this check sees every address it connects to.
 
 use axum::body::Bytes;
 use std::io::Read;
@@ -97,7 +98,8 @@ fn away(address: std::net::IpAddr) -> bool {
 /// What the server answered: its status and the headers passed on, and the bytes that follow.
 pub(crate) struct Answer {
     pub status: u16,
-    pub headers: Vec<(String, String)>,
+    /// The names, and the values as sent: a station's name may be in UTF-8 or Latin-1.
+    pub headers: Vec<(String, Vec<u8>)>,
     pub body: Chunks,
 }
 
@@ -170,7 +172,7 @@ fn fetch(
             let name = name.as_str();
             ANSWERED.contains(&name) || name.starts_with("icy-")
         })
-        .filter_map(|(name, value)| Some((name.to_string(), value.to_str().ok()?.to_owned())))
+        .map(|(name, value)| (name.to_string(), value.as_bytes().to_vec()))
         .collect();
     let (bytes, chunks) = mpsc::channel(HELD);
     if head
@@ -210,11 +212,32 @@ impl futures_core::Stream for Chunks {
     }
 }
 
+/// What was wrong with the system's store of certificates when the client was made, if anything: no certificates,
+/// or some that could not be read.
+static STORE: OnceLock<Option<String>> = OnceLock::new();
+
+/// What was wrong with the system's store of certificates, once the client has been made; for the node's log.
+pub(crate) fn store_problem() -> Option<&'static str> {
+    STORE.get().and_then(Option::as_deref)
+}
+
 /// The node's HTTPS client (ADR 0031): rustls with ring, and the certificates of the system's store, read once.
 pub(crate) fn agent() -> &'static ureq::Agent {
     static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
     AGENT.get_or_init(|| {
         let found = rustls_native_certs::load_native_certs();
+        let problem = match (found.certs.is_empty(), found.errors.first()) {
+            (true, _) => Some(
+                "the system has no trusted certificates, so no stream over HTTPS can be opened; install them \
+                 (on Debian and Raspberry Pi OS, the package ca-certificates)"
+                    .to_owned(),
+            ),
+            (false, Some(error)) => Some(format!(
+                "some of the system's certificates could not be read, so some streams over HTTPS may not open: {error}"
+            )),
+            (false, None) => None,
+        };
+        let _ = STORE.set(problem);
         #[allow(unused_mut)]
         let mut roots: Vec<_> = (found.certs.iter())
             .map(|certificate| ureq::tls::Certificate::from_der(certificate.as_ref()).to_owned())
@@ -236,6 +259,7 @@ pub(crate) fn agent() -> &'static ureq::Agent {
             .timeout_connect(Some(ANSWER))
             .timeout_recv_response(Some(ANSWER))
             .timeout_per_read(Some(SILENCE))
+            .proxy(None)
             .build();
         ureq::Agent::with_parts(
             config,

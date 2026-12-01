@@ -297,6 +297,29 @@ pub(super) fn media_name(secret: &[u8; 16], path: &str) -> String {
     }
 }
 
+/// The name a stream is served under through the proxy: as a file's, from its whole URL, with the extension of the
+/// URL's path only if it names a kind of audio, so that a host name or a script (`.com`, `.php`) is not taken for one.
+pub(super) fn stream_name(secret: &[u8; 16], url: &str) -> String {
+    let named = media_name(secret, url);
+    let hash = named.split('.').next().unwrap_or(&named).to_owned();
+    let path = url
+        .split_once("://")
+        .map_or(url, |(_, rest)| rest)
+        .split(['?', '#'])
+        .next()
+        .unwrap_or_default();
+    let extension = (path.split_once('/'))
+        .and_then(|(_, path)| Path::new(path).extension())
+        .and_then(|extension| extension.to_str())
+        .map(str::to_lowercase);
+    match extension.as_deref() {
+        Some(extension @ ("aac" | "flac" | "m4a" | "mp3" | "ogg" | "opus" | "wav")) => {
+            format!("{hash}.{extension}")
+        }
+        _ => hash,
+    }
+}
+
 /// The name of an image: the first half of the SHA-256 of its size and pixels, in hexadecimal.
 pub(super) fn hash(image: &Image) -> String {
     let mut hash = Sha256::new();
@@ -358,4 +381,34 @@ pub(super) fn media_secret() -> [u8; 16] {
     let mut secret = [0; 16];
     getrandom::fill(&mut secret).expect("the system gives random bytes");
     secret
+}
+
+#[cfg(test)]
+mod names {
+    use super::stream_name;
+
+    /// A stream's name keeps an extension of audio from the URL's path, and nothing from its host or its query.
+    #[test]
+    fn a_stream_is_named_with_an_extension_of_audio_only() {
+        let secret = [7; 16];
+        let ending = |url: &str| {
+            let name = stream_name(&secret, url);
+            name.split_once('.')
+                .map(|(_, extension)| extension.to_owned())
+        };
+        assert_eq!(ending("https://radio.example.com"), None);
+        assert_eq!(ending("https://radio.example.com/listen.php"), None);
+        assert_eq!(
+            ending("https://radio.example.com/live.MP3?sid=1"),
+            Some("mp3".into())
+        );
+        assert_eq!(
+            ending("https://radio.example.com/a/b.aac#x"),
+            Some("aac".into())
+        );
+        assert_ne!(
+            stream_name(&secret, "https://a.example/x.mp3"),
+            stream_name(&secret, "https://a.example/x.mp3?b")
+        );
+    }
 }

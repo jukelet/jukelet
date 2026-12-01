@@ -114,7 +114,8 @@ impl Accepts {
 pub enum Transformer {
     /// Serves a local file as a plain HTTP stream on the local network.
     FileServer,
-    /// Serves an HTTPS stream again as plain HTTP, without decoding it.
+    /// Serves an HTTPS stream again as plain HTTP, without decoding it. A stream of HLS is not taken: its playlist
+    /// names segments the proxy would have to serve too.
     StreamProxy,
 }
 
@@ -128,9 +129,16 @@ impl Transformer {
                 Self::StreamProxy,
                 Form::HttpStream {
                     scheme: Scheme::Https,
+                    encoding,
                     ..
                 },
-            ) => Some(Scheme::Http),
+            ) if encoding
+                .container
+                .as_ref()
+                .is_none_or(|container| container.as_str() != "hls") =>
+            {
+                Some(Scheme::Http)
+            }
             _ => None,
         }
     }
@@ -357,6 +365,21 @@ mod tests {
                 via: Some(Transformer::FileServer)
             })
         );
+    }
+
+    /// The proxy passes bytes on and serves nothing else, so an HLS playlist, whose segments a speaker would fetch
+    /// next, is not taken (found by the review of C3b).
+    #[test]
+    fn an_https_stream_of_hls_does_not_go_through_the_proxy() {
+        let hls = Form::HttpStream {
+            scheme: Scheme::Https,
+            url: "//stream.example/live.m3u8".into(),
+            encoding: stored("hls", "aac"),
+            live: true,
+        };
+        let mut speaker = network_speaker();
+        speaker.containers.push("hls".parse().unwrap());
+        assert!(resolve(&[hls], &speaker, &BOTH).is_err());
     }
 
     #[test]

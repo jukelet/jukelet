@@ -550,6 +550,8 @@ fn an_https_stream_is_served_again_as_plain_http() {
 /// A stream whose server cannot be reached is answered with a refusal that says so, not with silence.
 #[test]
 fn a_stream_that_cannot_be_opened_is_refused() {
+    // The client is made once for the process, by whichever test opens a stream first.
+    jukelet_host::reach_a_test_server(include_bytes!("fixtures/tls/authority.der"));
     // A port that nothing listens on.
     let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = closed.local_addr().unwrap().port();
@@ -558,6 +560,8 @@ fn a_stream_that_cannot_be_opened_is_refused() {
     let path = play(&server, &handed);
     let reply = get(server.address(), &path);
     assert_eq!(reply.status, 503, "{}", reply.head);
+    // Refused by the server's machine, not by the proxy's check of addresses, which the tests lift.
+    assert!(!String::from_utf8_lossy(&reply.body).contains("host not found"));
     assert!(
         String::from_utf8_lossy(&reply.body).contains("stream-unreachable"),
         "{:?}",
