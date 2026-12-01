@@ -6,7 +6,7 @@ use jukelet_plugin_api::types::{Encoding, Error, HttpStream, LocalFile, Playable
 use jukelet_plugin_sonos::Sonos;
 use jukelet_plugin_sonos::events::{Granted, Notified, Service};
 use jukelet_plugin_sonos::http::Failed;
-use jukelet_plugin_sonos::speaker::{Description, PositionInfo};
+use jukelet_plugin_sonos::speaker::{self, Description, PositionInfo};
 use jukelet_plugin_sonos::topology::Member;
 use jukelet_plugin_sonos::worker::{ASK, Network};
 use jukelet_sdk::{Recorder, Reported, output};
@@ -166,15 +166,29 @@ impl Network for Speakers {
         Ok(())
     }
 
+    /// A track pauses; a radio station stops, keeping its URI, as a speaker does.
     fn pause(&self, host: &str) -> Result<(), Failed> {
         self.answering(host)?;
-        self.with(host, |speaker| speaker.state = "PAUSED_PLAYBACK".into());
+        self.with(host, |speaker| {
+            speaker.state = match speaker.uri.starts_with(speaker::RADIO) {
+                true => "STOPPED",
+                false => "PAUSED_PLAYBACK",
+            }
+            .into()
+        });
         Ok(())
     }
 
+    /// A paused track plays on; a radio station opens its stream again.
     fn resume(&self, host: &str) -> Result<(), Failed> {
         self.answering(host)?;
-        self.with(host, |speaker| speaker.state = "PLAYING".into());
+        self.with(host, |speaker| {
+            speaker.state = match speaker.state.as_str() {
+                "STOPPED" => "TRANSITIONING",
+                _ => "PLAYING",
+            }
+            .into()
+        });
         Ok(())
     }
 
@@ -510,10 +524,11 @@ fn a_request_is_paused_and_goes_on() {
     room.plugin
         .play(
             "salon".into(),
-            request(7, stream("http://stream.example/trojka.mp3", true)),
+            request(7, stream("http://stream.example/story.mp3", false)),
         )
         .unwrap();
-    // Until it plays: a request that still starts has no sound to hold.
+    // Until it plays: a request that still starts has no sound to hold. A track pauses; a radio station, which the
+    // speaker stops, is the next test's.
     for _ in 0..3 {
         room.tick();
     }
@@ -1245,4 +1260,49 @@ fn a_speaker_whose_volume_is_not_told_is_asked_more_rarely() {
         Ok(30),
         "the last volume it said is kept"
     );
+}
+
+#[test]
+fn a_radio_station_a_speaker_stops_when_paused_is_paused_and_goes_on() {
+    let mut room = room(&[]);
+    room.plugin
+        .play(
+            "salon".into(),
+            request(1, stream("http://stream.example/trojka.mp3", true)),
+        )
+        .unwrap();
+    for _ in 0..3 {
+        room.tick();
+    }
+    room.host.take();
+    let transport = |room: &mut Room| -> Vec<Transport> {
+        (room.host.take().into_iter())
+            .filter_map(|report| match report {
+                Reported::TransportChanged { play: 1, state, .. } => Some(state),
+                _ => None,
+            })
+            .collect()
+    };
+    room.plugin.pause("salon".into()).unwrap();
+    for _ in 0..3 {
+        room.tick();
+    }
+    assert_eq!(
+        room.speakers
+            .with("192.168.1.38", |speaker| speaker.state.clone()),
+        "STOPPED",
+        "the speaker stops a station it is told to pause"
+    );
+    assert_eq!(
+        transport(&mut room),
+        [Transport::Paused],
+        "and it is paused for Jukelet"
+    );
+    room.plugin.resume("salon".into()).unwrap();
+    for _ in 0..3 {
+        room.tick();
+    }
+    let states = transport(&mut room);
+    assert_eq!(states.last(), Some(&Transport::Playing), "{states:?}");
+    assert!(!states.contains(&Transport::Stopped), "{states:?}");
 }

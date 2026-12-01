@@ -784,8 +784,12 @@ impl Worker {
             // A speaker that says it stopped before it ever moved may only not have begun: it stopped for good once
             // it moved, or when it has not moved for longer than a stream takes to open.
             let settled = active.moved || now.saturating_duration_since(active.since) >= OPENING;
+            // A speaker told to pause a radio station stops it instead, keeping its URI, and `Play` goes on with
+            // it: a stop of Jukelet's own request that Jukelet paused is still a pause.
+            let paused = own && active.reported == Some(Transport::Paused);
             let transport = match state.as_str() {
                 _ if !own && active.reported.is_some() => Transport::Stopped,
+                "STOPPED" if paused => Transport::Paused,
                 "PLAYING" => Transport::Playing,
                 "PAUSED_PLAYBACK" => Transport::Paused,
                 // A speaker that cannot open a stream stops at once, without having played.
