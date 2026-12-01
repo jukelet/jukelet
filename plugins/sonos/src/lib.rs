@@ -8,6 +8,7 @@
 //! A speaker is named by its room, as a word (see [`device_id`]). It plays HTTP streams with the scheme `http`: a
 //! live one as a radio station, any other as a track.
 
+pub mod events;
 pub mod http;
 pub mod speaker;
 pub mod ssdp;
@@ -19,7 +20,9 @@ use jukelet_plugin_api::host_events::HostEvents;
 use jukelet_plugin_api::output::{AcceptedForms, Device, Output, PlayRequest};
 use jukelet_plugin_api::types::{Encoding, Error, PlayableForm};
 use speaker::Description;
+use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 use worker::{Command, Found, Network, Report, Searcher, Worker};
@@ -126,30 +129,40 @@ fn plays(encoding: &Encoding) -> bool {
 
 /// How the plugin's work gets done: on threads of its own, or, in tests, when the plugin is polled.
 trait Runner {
-    fn send(&mut self, command: Command, now: Instant);
+    fn send(&mut self, message: Message, now: Instant);
     fn take(&mut self, now: Instant) -> Vec<Report>;
 }
 
-enum Message {
+/// What reaches the worker.
+pub enum Message {
     Command(Command),
     Found(Vec<Found>, Vec<String>),
+    /// An event a speaker sent.
+    Notified(events::Notified),
 }
 
-/// One thread looks for speakers, once in [`SEARCH`]; another sends the commands and asks the speakers that play.
+/// Three threads: one looks for speakers, once in [`SEARCH`] and whenever the groups change; one takes the
+/// speakers' events; one sends the commands and asks the speakers that play.
 struct Threads {
     messages: Sender<Message>,
     reports: Receiver<Report>,
-    /// Dropped with the plugin, which ends the search at once.
-    _stop: Sender<()>,
+    /// Wakes the search; with `ended` set it ends the threads.
+    wake: Sender<()>,
+    ended: Arc<AtomicBool>,
 }
+
+/// How often the thread that takes events looks whether the plugin has ended.
+const LISTEN: Duration = Duration::from_millis(100);
 
 impl Threads {
     fn start(network: Arc<dyn Network>, hosts: Vec<String>) -> Self {
         let (messages, inbox) = mpsc::channel();
         let (outbox, reports) = mpsc::channel();
-        let (stop, stopped) = mpsc::channel::<()>();
+        let (wake, woken) = mpsc::channel::<()>();
+        let ended = Arc::new(AtomicBool::new(false));
         let found = messages.clone();
         let searcher = network.clone();
+        let searching_ended = ended.clone();
         std::thread::spawn(move || {
             let mut searching = Searcher::new(hosts);
             loop {
@@ -157,33 +170,72 @@ impl Threads {
                 if found.send(Message::Found(speakers, log)).is_err() {
                     return;
                 }
-                match stopped.recv_timeout(SEARCH) {
-                    Err(RecvTimeoutError::Timeout) => {}
-                    _ => return,
+                // Woken early when the groups changed, or when the plugin ends.
+                let _ = woken.recv_timeout(SEARCH);
+                if searching_ended.load(Ordering::Relaxed) {
+                    return;
                 }
             }
         });
+        // Without a listener the speakers are only asked; the log says so.
+        let listener = events::listen().and_then(|listener| {
+            let port = listener
+                .local_addr()
+                .map_err(|error| error.to_string())?
+                .port();
+            listener
+                .set_nonblocking(true)
+                .map_err(|error| error.to_string())?;
+            Ok((listener, port))
+        });
+        let port = match listener {
+            Ok((listener, port)) => {
+                let notified = messages.clone();
+                let listening_ended = ended.clone();
+                std::thread::spawn(move || {
+                    while !listening_ended.load(Ordering::Relaxed) {
+                        match listener.accept() {
+                            Ok((stream, from)) => {
+                                let _ = stream.set_nonblocking(false);
+                                if let Some(event) = events::receive(stream, from)
+                                    && notified.send(Message::Notified(event)).is_err()
+                                {
+                                    return;
+                                }
+                            }
+                            Err(_) => std::thread::sleep(LISTEN),
+                        }
+                    }
+                });
+                Some(port)
+            }
+            Err(reason) => {
+                let _ = outbox.send(Report::Log(format!(
+                    "{reason}; the speakers are asked instead"
+                )));
+                None
+            }
+        };
+        let waker = wake.clone();
+        let working_ended = ended.clone();
         std::thread::spawn(move || {
-            let mut worker = Worker::new(network);
-            loop {
+            let mut worker = Worker::new(network, port);
+            while !working_ended.load(Ordering::Relaxed) {
                 let now = Instant::now();
                 let wait = (worker.next())
                     .map_or(worker::ASK, |next| next.saturating_duration_since(now))
                     .min(worker::ASK);
                 match inbox.recv_timeout(wait) {
-                    Ok(Message::Command(command)) => worker.handle(command, Instant::now()),
-                    Ok(Message::Found(speakers, log)) => {
-                        for line in log {
-                            if outbox.send(Report::Log(line)).is_err() {
-                                return;
-                            }
-                        }
-                        worker.found(speakers);
-                    }
+                    Ok(message) => deliver(&mut worker, message, Instant::now()),
                     Err(RecvTimeoutError::Timeout) => {}
                     Err(RecvTimeoutError::Disconnected) => return,
                 }
-                worker.ask(Instant::now());
+                let now = Instant::now();
+                worker.ask(now);
+                worker.tend(now);
+                if worker.take_regrouped() {
+                    let _ = waker.send(());
+                }
                 for report in worker.take_reports() {
                     if outbox.send(report).is_err() {
                         return;
@@ -194,15 +246,35 @@ impl Threads {
         Self {
             messages,
             reports,
-            _stop: stop,
+            wake,
+            ended,
         }
     }
 }
 
+impl Drop for Threads {
+    fn drop(&mut self) {
+        self.ended.store(true, Ordering::Relaxed);
+        let _ = self.wake.send(());
+    }
+}
+
+/// Hands the worker what reached it.
+fn deliver(worker: &mut Worker, message: Message, now: Instant) {
+    match message {
+        Message::Command(command) => worker.handle(command, now),
+        Message::Found(speakers, log) => {
+            worker.log(log);
+            worker.found(speakers);
+        }
+        Message::Notified(event) => worker.notified(event, now),
+    }
+}
+
 impl Runner for Threads {
-    fn send(&mut self, command: Command, _: Instant) {
-        // The thread ends only with the plugin.
-        let _ = self.messages.send(Message::Command(command));
+    fn send(&mut self, message: Message, _: Instant) {
+        // The threads end only with the plugin.
+        let _ = self.messages.send(message);
     }
 
     fn take(&mut self, _: Instant) -> Vec<Report> {
@@ -219,21 +291,20 @@ struct Inline {
 }
 
 impl Runner for Inline {
-    fn send(&mut self, command: Command, now: Instant) {
-        self.worker.handle(command, now);
+    fn send(&mut self, message: Message, now: Instant) {
+        deliver(&mut self.worker, message, now);
     }
 
     fn take(&mut self, now: Instant) -> Vec<Report> {
-        let mut reports = Vec::new();
-        if self.next_search.is_none_or(|next| next <= now) {
+        if self.worker.take_regrouped() || self.next_search.is_none_or(|next| next <= now) {
             self.next_search = Some(now + SEARCH);
             let (speakers, log) = self.searcher.search(&*self.network);
-            reports.extend(log.into_iter().map(Report::Log));
+            self.worker.log(log);
             self.worker.found(speakers);
         }
         self.worker.ask(now);
-        reports.extend(self.worker.take_reports());
-        reports
+        self.worker.tend(now);
+        self.worker.take_reports()
     }
 }
 
@@ -242,6 +313,8 @@ pub struct Sonos {
     runner: Box<dyn Runner>,
     host: Box<dyn HostEvents>,
     speakers: Vec<Found>,
+    /// The volume each speaker last said.
+    volumes: BTreeMap<String, u8>,
     log: Vec<String>,
 }
 
@@ -252,9 +325,15 @@ impl Sonos {
         Self::with(Box::new(Threads::start(Arc::new(worker::Lan), hosts)), host)
     }
 
-    /// The plugin on a network of the caller's, worked on only when it is polled: for tests.
-    pub fn on(network: Arc<dyn Network>, hosts: Vec<String>, host: Box<dyn HostEvents>) -> Self {
-        let worker = Worker::new(network.clone());
+    /// The plugin on a network of the caller's, worked on only when it is polled: for tests. Events reach it through
+    /// [`deliver`](Self::deliver), as if a listener at `listener` had taken them.
+    pub fn on(
+        network: Arc<dyn Network>,
+        hosts: Vec<String>,
+        listener: Option<u16>,
+        host: Box<dyn HostEvents>,
+    ) -> Self {
+        let worker = Worker::new(network.clone(), listener);
         let runner = Inline {
             network,
             searcher: Searcher::new(hosts),
@@ -264,9 +343,15 @@ impl Sonos {
         Self::with(Box::new(runner), host)
     }
 
+    /// Hands the plugin an event, as its listener does.
+    pub fn deliver(&mut self, event: events::Notified) {
+        self.runner.send(Message::Notified(event), Instant::now());
+    }
+
     fn with(runner: Box<dyn Runner>, host: Box<dyn HostEvents>) -> Self {
         Self {
             runner,
+            volumes: BTreeMap::new(),
             host,
             speakers: Vec::new(),
             log: Vec::new(),
@@ -312,6 +397,15 @@ impl Sonos {
                     play,
                     position,
                 } => self.host.position_changed(device, play, position),
+                Report::Metadata {
+                    device,
+                    play,
+                    metadata,
+                } => self.host.metadata_changed(device, play, metadata),
+                Report::Volume { device, percent } => {
+                    self.volumes.insert(device.clone(), percent);
+                    self.host.volume_changed(device, percent);
+                }
                 Report::Log(line) => self.log.push(line),
             }
         }
@@ -340,7 +434,7 @@ impl Output for Sonos {
             id: device_id(&found.description),
             name: found.description.room.clone(),
             accepts: accepted(),
-            volume: false,
+            volume: true,
         };
         Ok(self.speakers.iter().map(device).collect())
     }
@@ -358,26 +452,35 @@ impl Output for Sonos {
             play: request.play,
             uri: speaker::uri_for(&stream.url, stream.live),
             metadata: speaker::didl(&request.title, stream.live),
+            title: request.title,
         };
-        self.runner.send(command, Instant::now());
+        self.runner.send(Message::Command(command), Instant::now());
         Ok(())
     }
 
     fn stop(&mut self, device: String) -> Result<(), Error> {
         self.known(&device)?;
-        self.runner.send(Command::Stop { device }, Instant::now());
+        self.runner
+            .send(Message::Command(Command::Stop { device }), Instant::now());
         Ok(())
     }
 
-    /// The volume comes with row C8 of the plan for 0.1; until then a speaker declares none.
+    /// The volume the speaker last said; a speaker found a moment ago may not have said it yet.
     fn volume(&mut self, device: String) -> Result<u8, Error> {
         self.known(&device)?;
-        Err(Error::NotSupported)
+        (self.volumes.get(&device).copied())
+            .ok_or_else(|| Error::Unreachable("the speaker has not said its volume yet".into()))
     }
 
-    fn set_volume(&mut self, device: String, _: u8) -> Result<(), Error> {
+    /// The speaker takes the volume a moment later and says what it took.
+    fn set_volume(&mut self, device: String, percent: u8) -> Result<(), Error> {
         self.known(&device)?;
-        Err(Error::NotSupported)
+        let command = Command::SetVolume {
+            device,
+            percent: percent.min(100),
+        };
+        self.runner.send(Message::Command(command), Instant::now());
+        Ok(())
     }
 }
 

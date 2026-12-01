@@ -133,6 +133,9 @@ pub fn set_volume(host: &str, percent: u8) -> Result<(), Failed> {
     action(host, &RENDERING_CONTROL, "SetVolume", &arguments).map(drop)
 }
 
+/// The scheme of a URI a speaker plays as a radio station.
+pub const RADIO: &str = "x-rincon-mp3radio:";
+
 /// The metadata a URI is handed over with: its title, and whether it is a radio station or a track. The speaker
 /// shows the title in its app until the stream names what it plays.
 pub fn didl(title: &str, live: bool) -> String {
@@ -157,7 +160,7 @@ pub fn didl(title: &str, live: bool) -> String {
 /// and any other as it is.
 pub fn uri_for(url: &str, live: bool) -> String {
     match (live, url.strip_prefix("http:")) {
-        (true, Some(rest)) => format!("x-rincon-mp3radio:{rest}"),
+        (true, Some(rest)) => format!("{RADIO}{rest}"),
         _ => url.to_owned(),
     }
 }
