@@ -57,7 +57,7 @@ impl Operation for Screen {
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct Shown {
     /// The screen the surface shows: a library screen's configuration key. Screens that the node makes itself are
-    /// written so that they can be no key: a list as an item's identifier (`itm_…`), others starting with `@`.
+    /// added to this text with the rows that make them, in a form that can be no configuration key.
     #[schemars(with = "String")]
     pub screen: ScreenId,
     /// The screen's name, as people read it.
