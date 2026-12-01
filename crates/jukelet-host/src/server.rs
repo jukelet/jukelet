@@ -14,14 +14,17 @@
 //! a channel; the server is a thin layer in front of it. A request that the node does not answer in time is
 //! an error for the client, so a plugin that hangs does not hang the server with it.
 //!
-//! **Who may call.** There are no users and no permissions yet (ADR 0023), so the server serves the machine it
-//! runs on and nobody else: it listens on a loopback address only, and it refuses requests that a web page of
-//! another site makes a browser send (NF-SEC-3). Serving the local network (NF-SEC-8) waits for sign-in.
+//! **Who may call.** There are no users and no permissions yet (ADR 0023), so the API serves the machine it runs on
+//! and nobody else: it listens on a loopback address only, and it refuses requests that a web page of another site
+//! makes a browser send (NF-SEC-3). Serving the API to the local network (NF-SEC-8) waits for sign-in; the one thing
+//! the server can serve there is media, as the next paragraph says.
 //!
 //! **Media on the local network** (decision D1 of `plan-0.1.md`): a network speaker cannot fetch from the machine's
 //! loopback address, so the server can listen on a second address, on the local network, that serves
-//! `GET /media/{name}` and nothing else. The names are unguessable: a hash of the file's path with a secret the node
-//! draws when it starts, so that only a file the node handed to an output can be fetched, and only by name.
+//! `GET /media/{name}` and nothing else, to senders on IPv4 loopback, private and link-local addresses and IPv6
+//! unique local and link-local ones; a global IPv6 address is not taken for the local network. The names are
+//! unguessable: a hash of the file's path with a secret the node draws when it starts, so that only a file the node
+//! handed to an output can be fetched, and only by name.
 
 use crate::node::Node;
 use axum::Router;
@@ -231,9 +234,17 @@ impl Server {
                             .expect("the listener is ready");
                         let service = media_router(media_api)
                             .into_make_service_with_connect_info::<SocketAddr>();
-                        let _ = axum::serve(listener, service)
-                            .with_graceful_shutdown(until(ended))
-                            .await;
+                        let serving = axum::serve(listener, service)
+                            .with_graceful_shutdown(until(ended.clone()));
+                        // A speaker that holds a download open, paused, must not keep the node from ending: the
+                        // listener stops taking new ones at once, and those open are cut a moment later.
+                        tokio::select! {
+                            _ = serving => {}
+                            () = async {
+                                until(ended).await;
+                                tokio::time::sleep(MEDIA_GRACE).await;
+                            } => {}
+                        }
                     }
                 };
                 let stop = async {
@@ -372,6 +383,9 @@ fn router(api: Api, address: SocketAddr, pages: Pages) -> Router {
         .with_state(api)
 }
 
+/// How long open downloads of media may go on when the server stops.
+const MEDIA_GRACE: Duration = Duration::from_secs(2);
+
 /// The router of the listener on the local network: local files the node handed to outputs, and nothing else, to
 /// clients of the local network only (threat model 4.10).
 fn media_router(api: Api) -> Router {
@@ -382,7 +396,8 @@ fn media_router(api: Api) -> Router {
 }
 
 /// Refuses a request whose sender is not on this machine or on a local network: a loopback, private or link-local
-/// address. A node whose port is forwarded to the internet still serves no file to it.
+/// address. A sender from the internet is refused as long as its address reaches the node; a router that rewrites the
+/// address of a forwarded port, or a proxy on this machine, makes it look local (threat model 4.10).
 async fn local_only(
     axum::extract::ConnectInfo(from): axum::extract::ConnectInfo<SocketAddr>,
     request: Request,
@@ -413,14 +428,31 @@ fn is_local(address: std::net::IpAddr) -> bool {
     }
 }
 
-/// This machine's address on its route to the network, as the system would choose it to send to a far address. No
-/// packet is sent.
+/// This machine's address on its local network: a private IPv4 address of an interface that is up, the first by the
+/// system's order; or else its address on its route to the network, if that is a local one. A route through a VPN
+/// gives an address the speakers cannot reach, which is why the interfaces are asked first. No packet is sent.
 fn address_on_the_network() -> Option<std::net::IpAddr> {
+    #[cfg(unix)]
+    {
+        use nix::net::if_::InterfaceFlags;
+        if let Ok(interfaces) = nix::ifaddrs::getifaddrs() {
+            for interface in interfaces {
+                let up = interface.flags.contains(InterfaceFlags::IFF_UP)
+                    && !interface.flags.contains(InterfaceFlags::IFF_LOOPBACK);
+                let address = (interface.address.as_ref())
+                    .and_then(|address| address.as_sockaddr_in())
+                    .map(|address| address.ip());
+                if let Some(address) = address.filter(|address| up && address.is_private()) {
+                    return Some(std::net::IpAddr::V4(address));
+                }
+            }
+        }
+    }
     let socket = std::net::UdpSocket::bind(("0.0.0.0", 0)).ok()?;
     // An address of the documentation range: it is routed as any other far address, and never reached.
     socket.connect(("203.0.113.1", 9)).ok()?;
     let address = socket.local_addr().ok()?.ip();
-    (!address.is_unspecified() && !address.is_loopback()).then_some(address)
+    (is_local(address) && !address.is_loopback()).then_some(address)
 }
 
 /// Refuses what a page of another site makes a browser send (NF-SEC-3).
@@ -900,7 +932,29 @@ fn respond(error: &Error) -> Response {
 
 #[cfg(test)]
 mod local {
-    use super::is_local;
+    use super::{Api, Message, is_local, media_router};
+    use axum::extract::ConnectInfo;
+    use axum::http::Request;
+    use std::net::SocketAddr;
+    use tower::ServiceExt;
+
+    /// A sender from far away is refused by the router itself, before any name is looked at.
+    #[test]
+    fn the_media_router_refuses_a_sender_from_far_away() {
+        let (node, _) = std::sync::mpsc::channel();
+        let (changes, _) = tokio::sync::broadcast::channel::<Message>(1);
+        let router = media_router(Api { node, changes });
+        let from: SocketAddr = "8.8.8.8:4000".parse().unwrap();
+        let mut request = Request::get("/media/anything.mp3")
+            .body(axum::body::Body::empty())
+            .unwrap();
+        request.extensions_mut().insert(ConnectInfo(from));
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let response = runtime.block_on(router.oneshot(request)).unwrap();
+        assert_eq!(response.status(), 403);
+    }
 
     #[test]
     fn only_this_machine_and_local_networks_are_local() {

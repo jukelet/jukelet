@@ -346,3 +346,84 @@ fn a_listener_for_media_serves_the_files_handed_out_and_nothing_else() {
         400
     );
 }
+
+/// An address of every interface is named to outputs by an address of this machine on a local network, never by the
+/// unspecified one; a machine without such an address refuses to start, and says why.
+#[test]
+fn a_listener_on_every_interface_is_named_by_a_local_address() {
+    let (file, _) = fixture("every-interface");
+    let pages = jukelet_host::server::Pages::None;
+    let started = Server::start_with_media(
+        "127.0.0.1:0".parse().unwrap(),
+        pages,
+        Some("0.0.0.0:0".parse().unwrap()),
+        move |media| {
+            let config = jukelet_host::config::parse(HOUSEHOLD, "home.yaml").unwrap();
+            let plugins = WithFile {
+                simulators: Simulators::default(),
+                file,
+            };
+            let node = Node::start(&config, &plugins, Some(media))?;
+            Ok((node, Box::new(|_: &mut Node| {}) as Tick))
+        },
+    );
+    match started {
+        Ok(server) => {
+            let named = server.media_address().unwrap();
+            assert!(
+                !named.ip().is_unspecified() && !named.ip().is_loopback(),
+                "{named}"
+            );
+            server.stop();
+        }
+        Err(problems) => assert!(
+            problems
+                .iter()
+                .any(|problem| problem.contains("name an address of its own")),
+            "{problems:?}"
+        ),
+    }
+}
+
+/// A download that a speaker holds open without reading, as a paused one, does not keep the server from stopping.
+#[test]
+fn an_open_download_does_not_hold_the_server_when_it_stops() {
+    use std::io::Write;
+    let (file, _) = fixture("held-open");
+    // A file large enough to fill what the connection holds.
+    std::fs::write(&file, vec![7u8; 8 * 1024 * 1024]).unwrap();
+    let (server, handed) = serve_with(file, Some("127.0.0.1:0".parse().unwrap()));
+    let media = server.media_address().unwrap();
+    let pressed = post(
+        server.address(),
+        "/api/v1/commands/surface.press",
+        json!({ "surface": "deck", "key": 0 }),
+    );
+    assert_eq!(pressed.status, 200);
+    let start = Instant::now();
+    let url = loop {
+        if let Some(url) = handed.lock().unwrap().clone() {
+            break url;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "the output was handed nothing"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let path = url
+        .strip_prefix(&format!("http://{media}"))
+        .unwrap()
+        .to_owned();
+    let mut held = std::net::TcpStream::connect(media).unwrap();
+    write!(held, "GET {path} HTTP/1.1\r\nHost: {media}\r\n\r\n").unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    let stopping = Instant::now();
+    server.stop();
+    assert!(
+        stopping.elapsed() < Duration::from_secs(4),
+        "stopped after {:?}",
+        stopping.elapsed()
+    );
+    drop(held);
+}

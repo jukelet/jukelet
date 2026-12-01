@@ -343,15 +343,10 @@ pub(super) fn key(tile: &Tile, hash: String) -> Key {
     }
 }
 
-/// A secret the node draws when it starts, for the names of the files it serves. It comes from the random keys the
-/// standard library draws from the system for its hash maps, which is enough to keep a name from being guessed.
+/// A secret the node draws from the system when it starts, for the names of the files it serves; the system waits,
+/// if it must, until its generator is seeded.
 pub(super) fn media_secret() -> [u8; 16] {
-    use std::hash::{BuildHasher, Hasher};
     let mut secret = [0; 16];
-    for part in secret.chunks_mut(8) {
-        let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
-        hasher.write_u64(std::process::id().into());
-        part.copy_from_slice(&hasher.finish().to_le_bytes());
-    }
+    getrandom::fill(&mut secret).expect("the system gives random bytes");
     secret
 }
