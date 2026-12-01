@@ -97,7 +97,7 @@ readers, is not in 0.2 (section 2).
 | No. | Pull request | Hardware | Done |
 |---|---|---|---|
 | D1 | Sessions with an owner (F-SES-1, F-SES-9): one session per output, owned by the station's active profile, with its origin and the states of ADR 0014; it replaces `Playback`'s one request per output. A new play replaces the session after writing its progress, without resume (resume is 0.5). The owner as a badge on the now-playing widget (F-SES-6); A2's "stay while playing" | no | yes: `playback::Session` with its owner, the surface whose press started it, and the states starting, playing and paused (`SessionState`); `Core::session`; the owner in the API's `playback.now-playing`; the badge on a station with more than one profile, `config-schema.md`, section 10; `return: { stay-while-own-session-plays }`. Writing progress on replacement comes with D2, which writes progress. When private profiles come (postponed, D23), the owner of a private profile's session must be hidden in three places: the badge, its words and `owner` in `playback.now-playing` (F-SES-6: "another profile") |
-| D2 | Progress per profile and item (F-PRG-1, F-PRG-4, F-PRG-6): the position sampled from the output's events, written on pause, stop, change of item, replacement and shutdown, and otherwise every 30 s; "finished" as configured; starting at a stored position (contract 0.4, D25) in the simulated output, the node's own output and Sonos; progress badges on item tiles (F-PRG-7) | yes | built, not yet tried on the speaker: `jukelet_core::progress` in the collection `progress`, written every 30 s of position, as `config-schema.md`, section 10, "Progress as built" says; `household.finished-rule`; `start-ms` in contract 0.4, which the simulated output and the node's own output honour in tests (a file is moved there, a stream starts from the beginning and says so) and the Sonos plugin with `Seek` against a simulated speaker. The run on a Sonos speaker, a story that goes on where it was left, is recorded in section 4 when the owner allows it |
+| D2 | Progress per profile and item (F-PRG-1, F-PRG-4, F-PRG-6): the position sampled from the output's events, written on pause, stop, change of item, replacement and shutdown, and otherwise every 30 s; "finished" as configured; starting at a stored position (contract 0.4, D25) in the simulated output, the node's own output and Sonos; progress badges on item tiles (F-PRG-7) | yes | built and tried on the speaker (section 4): `jukelet_core::progress` in the collection `progress`, written every 30 s of position, as `config-schema.md`, section 10, "Progress as built" says; `household.finished-rule`; `start-ms` in contract 0.4, which the simulated output and the node's own output honour in tests (a file is moved there, a stream starts from the beginning and says so) and the Sonos plugin with `Seek` against a simulated speaker. On a Sonos speaker a recording asked from 40 s started there (section 4) |
 | D3 | The queue and next and previous (F-ACT-3; added by the owner on 2026-12-01): a session's queue made from a container (an album's tracks, a folder's files, a series' entries), what follows decided by `core.next`; the actions `next` and `previous` for placements and template slots, where `previous` restarts the item after its first seconds, as players do. The gap between items on Sonos is measured for D24 | yes | |
 | D4 | Series (F-PRG-2, F-PRG-3, F-PRG-8): the section `series` with a recipe (a folder, a podcast feed, a container) and an ordering (track number, title pattern, release date), corrections on top of the generated list, refresh; the position derived from progress; modes *resume* and *next* (*unlock* is 0.3); the "continue series" tile with the badge "12/70"; the API's commands to mark an entry finished, step back and restart a series (F-PRG-5). S-01 passes except its limit criterion | no | |
 
@@ -134,5 +134,15 @@ an action or a sequence of E2, and "it's me" is `profile.switch` of A2.
 
 ## 4. Runs on the project's devices
 
-Nothing recorded yet. A row marked "yes" under Hardware records here what was run, on which device, on which date,
-and what was heard or seen.
+A row marked "yes" under Hardware records here what was run, on which device, on which date, and what was heard or
+seen.
+
+- **D2, a request that starts later on, 2026-12-02.** A Sonos SYMFONISK Bookshelf, firmware as it was that day, at
+  3 % volume with the owner's leave; the test `a_real_speaker_starts_a_request_later_on` of
+  `plugins/sonos/tests/speaker.rs`. The recording was a three-minute MP3 served over plain HTTP from the Mac by a server
+  that answers ranges. Asked from 40 s, the speaker reported Transitioning and then Playing. The first position the
+  plugin reported was 40 s of 180 s, and the positions went on a second at a time to 50 s. No position before the start
+  was reported. The speaker asked the server for the file from byte 753664, so it moved within the file rather than
+  playing it from its beginning. It was stopped at 51 s, and its volume was put back to 25, where it was.
+  Not tried on the speaker: a recording from a server without ranges, and the node end to end, a story pressed again
+  after a restart (that path is covered by `crates/jukelet-host/tests/progress.rs` with the simulated output).
