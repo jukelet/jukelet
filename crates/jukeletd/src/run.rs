@@ -18,9 +18,19 @@ use std::time::Duration;
 const LOOK: Duration = Duration::from_millis(500);
 
 /// Reads the configuration, starts the node and serves it until the program is stopped.
-pub fn run(files: &Path, managed: Option<&Path>, port: u16) -> Result<(), Vec<String>> {
-    let server = start(files, managed, port)?;
-    let banner = banner(&server.address().to_string(), files, managed);
+pub fn run(
+    files: &Path,
+    managed: Option<&Path>,
+    port: u16,
+    media: Option<SocketAddr>,
+) -> Result<(), Vec<String>> {
+    let server = start(files, managed, port, media)?;
+    let mut banner = banner(&server.address().to_string(), files, managed);
+    if let Some(media) = server.media_address() {
+        banner.push_str(&format!(
+            "  Speakers on the network fetch its files from http://{media}/media\n"
+        ));
+    }
     // Whoever started the program may have stopped reading; the node is what matters.
     let _ = std::io::stdout().write_all(banner.as_bytes());
     let _ = std::io::stdout().flush();
@@ -51,7 +61,12 @@ fn banner(address: &str, files: &Path, managed: Option<&Path>) -> String {
 
 /// Reads the configuration and starts a server with the node on this machine. The configuration is the
 /// layers of ADR 0005: `files` is a file or the documents of a folder, `managed` a file that need not exist.
-pub fn start(files: &Path, managed: Option<&Path>, port: u16) -> Result<Server, Vec<String>> {
+pub fn start(
+    files: &Path,
+    managed: Option<&Path>,
+    port: u16,
+    media: Option<SocketAddr>,
+) -> Result<Server, Vec<String>> {
     let said = |problems: Vec<_>| problems.iter().map(ToString::to_string).collect::<Vec<_>>();
     let layers = Layers::read(files, managed).map_err(said)?;
     for line in layers.passed_over() {
@@ -68,7 +83,7 @@ pub fn start(files: &Path, managed: Option<&Path>, port: u16) -> Result<Server, 
     let folder = folder_of(files);
 
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
-    Server::start_with_pages(address, pages(), move |media| {
+    Server::start_with_media(address, pages(), media, move |media| {
         let plugins = Rc::new(Linked::default());
         let mut node = Node::start_in(&folder, &config, &*plugins, Some(media))?;
         // What went wrong at the start is worth a line: a device that is not there, a file that is missing.

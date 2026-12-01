@@ -266,10 +266,14 @@ fn no_managed_layer() -> Error {
     }
 }
 
-/// The name a local file is served under: a hash of its path, so that the address says nothing about the
-/// node's folders and cannot be guessed, with the file's extension, which some players go by.
-pub(super) fn media_name(path: &str) -> String {
-    let hash: String = Sha256::digest(path.as_bytes())[..16]
+/// The name a local file is served under: a hash of the node's secret and the file's path, so that the address says
+/// nothing about the node's folders and cannot be guessed by someone who knows them (D1 of `plan-0.1.md`), with the
+/// file's extension, which some players go by.
+pub(super) fn media_name(secret: &[u8; 16], path: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(secret);
+    hasher.update(path.as_bytes());
+    let hash: String = hasher.finalize()[..16]
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect();
@@ -337,4 +341,17 @@ pub(super) fn key(tile: &Tile, hash: String) -> Key {
         live,
         text,
     }
+}
+
+/// A secret the node draws when it starts, for the names of the files it serves. It comes from the random keys the
+/// standard library draws from the system for its hash maps, which is enough to keep a name from being guessed.
+pub(super) fn media_secret() -> [u8; 16] {
+    use std::hash::{BuildHasher, Hasher};
+    let mut secret = [0; 16];
+    for part in secret.chunks_mut(8) {
+        let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+        hasher.write_u64(std::process::id().into());
+        part.copy_from_slice(&hasher.finish().to_le_bytes());
+    }
+    secret
 }

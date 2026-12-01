@@ -233,6 +233,8 @@ pub struct Node {
     renderer: Renderer,
     /// Where the server serves local files, if the node has a server.
     media_base: Option<String>,
+    /// The secret of the names the node serves local files under.
+    media_secret: [u8; 16],
     /// The local files that were handed to an output as a stream, by the name they are served under. Only
     /// these are served: a file is reachable over HTTP once the household has played it, not before.
     media: HashMap<String, PathBuf>,
@@ -396,6 +398,7 @@ impl Node {
             theme: Theme::default(),
             renderer: render,
             media_base: media.map(|base| base.trim_end_matches('/').to_owned()),
+            media_secret: api::media_secret(),
             media: HashMap::new(),
             rendered: HashMap::new(),
             pictures: Pictures::new(folder),
@@ -1319,7 +1322,7 @@ impl Node {
         let form = match (plan.via, &plan.form, &self.media_base) {
             (None, form, _) => Ok(plugin_form(form)),
             (Some(Transformer::FileServer), Form::LocalFile { path, encoding }, Some(base)) => {
-                let name = api::media_name(path);
+                let name = api::media_name(&self.media_secret, path);
                 let url = format!("{base}/{name}");
                 self.media.insert(name, PathBuf::from(path));
                 Ok(PlayableForm::HttpStream(HttpStream {

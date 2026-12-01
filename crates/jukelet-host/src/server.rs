@@ -17,6 +17,11 @@
 //! **Who may call.** There are no users and no permissions yet (ADR 0023), so the server serves the machine it
 //! runs on and nobody else: it listens on a loopback address only, and it refuses requests that a web page of
 //! another site makes a browser send (NF-SEC-3). Serving the local network (NF-SEC-8) waits for sign-in.
+//!
+//! **Media on the local network** (decision D1 of `plan-0.1.md`): a network speaker cannot fetch from the machine's
+//! loopback address, so the server can listen on a second address, on the local network, that serves
+//! `GET /media/{name}` and nothing else. The names are unguessable: a hash of the file's path with a secret the node
+//! draws when it starts, so that only a file the node handed to an output can be fetched, and only by name.
 
 use crate::node::Node;
 use axum::Router;
@@ -100,6 +105,8 @@ struct Api {
 /// A running server with its node.
 pub struct Server {
     address: SocketAddr,
+    /// Where the media listener on the local network is named to outputs, if there is one.
+    media: Option<SocketAddr>,
     stop: Option<oneshot::Sender<()>>,
     threads: Vec<JoinHandle<()>>,
 }
@@ -124,6 +131,19 @@ impl Server {
         pages: Pages,
         start: impl FnOnce(&str) -> Result<(Node, Tick), Vec<String>> + Send + 'static,
     ) -> Result<Self, Vec<String>> {
+        Self::start_with_media(address, pages, None, start)
+    }
+
+    /// As [`start_with_pages`](Self::start_with_pages), and serves local files that the node hands to outputs at
+    /// `media` too, an address on the local network: `GET /media/{name}` only. The node is then given that address
+    /// for the files it hands over, so that a speaker on the network can fetch them. An address of every interface
+    /// (`0.0.0.0`) is named to outputs by this machine's address on its route to the network.
+    pub fn start_with_media(
+        address: SocketAddr,
+        pages: Pages,
+        media: Option<SocketAddr>,
+        start: impl FnOnce(&str) -> Result<(Node, Tick), Vec<String>> + Send + 'static,
+    ) -> Result<Self, Vec<String>> {
         if !address.ip().is_loopback() {
             return Err(vec![format!(
                 "the API listens on this machine only until sign-in exists; {} is not a loopback address",
@@ -136,13 +156,44 @@ impl Server {
         let address = listener
             .local_addr()
             .map_err(|error| vec![error.to_string()])?;
+        let media = match media {
+            None => None,
+            Some(wanted) => {
+                let listener = std::net::TcpListener::bind(wanted)
+                    .and_then(|listener| listener.set_nonblocking(true).map(|()| listener))
+                    .map_err(|error| {
+                        vec![format!("cannot listen for media on {wanted}: {error}")]
+                    })?;
+                let bound = listener
+                    .local_addr()
+                    .map_err(|error| vec![error.to_string()])?;
+                let named = match bound.ip().is_unspecified() {
+                    false => bound,
+                    true => SocketAddr::new(
+                        address_on_the_network().ok_or_else(|| {
+                            vec![format!(
+                                "cannot listen for media on {wanted}: this machine has no route to a network to \
+                                 name it by; name an address of its own"
+                            )]
+                        })?,
+                        bound.port(),
+                    ),
+                };
+                Some((listener, named))
+            }
+        };
+        let media_address = media.as_ref().map(|(_, named)| *named);
+        let media_base = match &media {
+            Some((_, named)) => format!("http://{named}/media"),
+            None => format!("http://{address}/media"),
+        };
 
         let (asks, inbox) = mpsc::channel::<Ask>();
         let (changes, _) = broadcast::channel::<Message>(256);
         let (started, starting) = mpsc::channel::<Result<(), Vec<String>>>();
         let outbox = changes.clone();
         let node = std::thread::spawn(move || {
-            match start(&format!("http://{address}/media")) {
+            match start(&media_base) {
                 Ok((node, tick)) => {
                     let _ = started.send(Ok(()));
                     run(node, tick, &inbox, &outbox);
@@ -167,15 +218,32 @@ impl Server {
             runtime.block_on(async move {
                 let listener =
                     tokio::net::TcpListener::from_std(listener).expect("the listener is ready");
-                let _ = axum::serve(listener, router(api, address, pages))
-                    .with_graceful_shutdown(async {
-                        let _ = stopped.await;
-                    })
-                    .await;
+                let (ending, ended) = tokio::sync::watch::channel(false);
+                let until = |mut ended: tokio::sync::watch::Receiver<bool>| async move {
+                    let _ = ended.wait_for(|ended| *ended).await;
+                };
+                let media_api = api.clone();
+                let api_server = axum::serve(listener, router(api, address, pages))
+                    .with_graceful_shutdown(until(ended.clone()));
+                let media_server = async {
+                    if let Some((listener, _)) = media {
+                        let listener = tokio::net::TcpListener::from_std(listener)
+                            .expect("the listener is ready");
+                        let _ = axum::serve(listener, media_router(media_api))
+                            .with_graceful_shutdown(until(ended))
+                            .await;
+                    }
+                };
+                let stop = async {
+                    let _ = stopped.await;
+                    let _ = ending.send(true);
+                };
+                let _ = tokio::join!(api_server, media_server, stop);
             });
         });
         Ok(Self {
             address,
+            media: media_address,
             stop: Some(stop),
             threads: vec![server, node],
         })
@@ -184,6 +252,11 @@ impl Server {
     /// Where the server listens.
     pub fn address(&self) -> SocketAddr {
         self.address
+    }
+
+    /// Where outputs on the local network fetch the files the node hands them, if the server listens there too.
+    pub fn media_address(&self) -> Option<SocketAddr> {
+        self.media
     }
 
     /// Stops the server and the node and waits for both.
@@ -295,6 +368,23 @@ fn router(api: Api, address: SocketAddr, pages: Pages) -> Router {
             guard(address.port(), request, next)
         }))
         .with_state(api)
+}
+
+/// The router of the listener on the local network: local files the node handed to outputs, and nothing else.
+fn media_router(api: Api) -> Router {
+    Router::new()
+        .route("/media/{name}", get(media))
+        .with_state(api)
+}
+
+/// This machine's address on its route to the network, as the system would choose it to send to a far address. No
+/// packet is sent.
+fn address_on_the_network() -> Option<std::net::IpAddr> {
+    let socket = std::net::UdpSocket::bind(("0.0.0.0", 0)).ok()?;
+    // An address of the documentation range: it is routed as any other far address, and never reached.
+    socket.connect(("203.0.113.1", 9)).ok()?;
+    let address = socket.local_addr().ok()?.ip();
+    (!address.is_unspecified() && !address.is_loopback()).then_some(address)
 }
 
 /// Refuses what a page of another site makes a browser send (NF-SEC-3).
