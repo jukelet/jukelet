@@ -701,12 +701,14 @@ read at these places:
     they are shown with (their `core.label`, or else their title), ignoring case.
   - `core.next` (row D3, 2026-12-01): what plays after an entry pressed in the container's list comes to its end.
     `container` (the default) plays the next entry, in the order the list shows, then the next, to the last; `none`
-    plays nothing more; `shuffle` plays the entry pressed and then the others, each once, in an order drawn at the
-    press; `series` is `container` until the series of row D4. An entry that is itself a container, or that the
-    station's output cannot play, is passed over. The queue is the core's (D24): it hands the output one item at a time,
-    and the next when the output says the last one ended by itself within 10 s of its end (or one of unknown length); an
-    item Jukelet stopped, that failed, or that the speaker stopped midway, for someone else's playback or at its own
-    stop button, is not followed. The next item starts where the session's owner left it (row D2).
+    plays nothing more; `shuffle` plays the entry pressed and then the others, each once, in an order drawn at the press
+    (the core has no source of chance, so the orders drawn after each start of the node are the same); `series` is
+    `container` until the series of row D4. An entry that is itself a container, or that the station's output cannot
+    play, is passed over. The queue is the core's (D24): it hands the output one item at a time, and the next when the
+    output says the last one ended by itself within 10 s of its end; an item Jukelet stopped, that failed, or that the
+    speaker stopped midway, for someone else's playback or at its own stop button, is not followed. An item whose length
+    the output does not say is not followed either: its end cannot be told from someone else's playback. The next item
+    starts where the session's owner left it (row D2).
 
   The keys `playback.next` and `playback.previous`, in a slot or on a placement, move through the same queue whatever
   `core.next` says, for the session's owner: next plays the following entry from where its owner left it, previous plays

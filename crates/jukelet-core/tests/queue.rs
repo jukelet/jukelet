@@ -17,6 +17,7 @@ const ZEBRA: &str = "itm_00000000000000000000000001";
 const APPLE: &str = "itm_00000000000000000000000002";
 const MANGO: &str = "itm_00000000000000000000000003";
 const INNER: &str = "itm_00000000000000000000000004";
+const SECURE: &str = "itm_00000000000000000000000005";
 
 fn id(text: &str) -> ItemId {
     text.parse().unwrap()
@@ -51,11 +52,19 @@ fn item(
     }
 }
 
-/// The entries of the folder, in the source's order: Zebra, Apple, Mango and a folder inside it.
+/// The entries of the folder, in the source's order: Zebra, Apple, one over HTTPS, which the speaker does not play,
+/// Mango and a folder inside it.
 fn entries() -> Vec<Item> {
+    let secure = vec![Form::HttpStream {
+        scheme: Scheme::Https,
+        url: "https://files.example/secure.mp3".into(),
+        encoding: Encoding::default(),
+        live: false,
+    }];
     vec![
         item(ZEBRA, "Zebra", Some(ItemType::File), false, stream("zebra")),
         item(APPLE, "apple", Some(ItemType::File), false, stream("apple")),
+        item(SECURE, "Secure", Some(ItemType::File), false, secure),
         item(MANGO, "Mango", Some(ItemType::File), false, stream("mango")),
         item(INNER, "Inner", Some(ItemType::Folder), true, Vec::new()),
     ]
@@ -254,7 +263,8 @@ fn ends(core: &mut Core, play: PlayId) -> Vec<Output> {
 fn the_next_entry_plays_when_one_comes_to_its_end_and_the_list_ends_with_its_last() {
     let mut core = start(&with_keys(json!({})));
     let (play, _) = play_entry(&mut core, "apple");
-    // After apple comes Mango; the inner folder is no item to play, and Zebra came before.
+    // After apple comes Mango: the entry over HTTPS is one the speaker does not play, the inner folder is no item to
+    // play, and Zebra came before.
     let (play, item, start) = asked(&ends(&mut core, play)).expect("the next entry plays");
     assert_eq!((item, start), (id(MANGO), 0));
     report(&mut core, play, Transport::Playing);
@@ -422,4 +432,29 @@ fn a_refused_skip_marks_its_key() {
         tiles.expect("the key changed")[next].live,
         jukelet_domain::tile::Live::Refused
     );
+}
+
+#[test]
+fn series_follows_as_container_until_series_are_built() {
+    let mut core = start(&with_keys(
+        json!({ "behaviours": { "folder": { "core.next": "series" } } }),
+    ));
+    let (play, _) = play_entry(&mut core, "Zebra");
+    let (_, item, _) = asked(&ends(&mut core, play)).expect("the next entry plays");
+    assert_eq!(item, id(APPLE));
+}
+
+/// Found by the review of D3: an entry whose length the output never says is not followed when it stops, since its
+/// end cannot be told from someone else's playback.
+#[test]
+fn an_entry_of_unknown_length_is_not_followed() {
+    let mut core = start(&with_keys(json!({})));
+    let (play, _) = play_entry(&mut core, "Zebra");
+    core.step(Input::PositionChanged {
+        output: key("speaker"),
+        play,
+        elapsed_ms: 30_000,
+        duration_ms: None,
+    });
+    assert_eq!(asked(&report(&mut core, play, Transport::Stopped)), None);
 }
