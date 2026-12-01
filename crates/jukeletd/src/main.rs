@@ -134,6 +134,11 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
                     option if option.starts_with('-') => {
                         return Err(format!("query has no option '{option}'"));
                     }
+                    parameter if name.is_none() && parameter.contains('=') => {
+                        return Err(format!(
+                            "the name of the query comes first, as station.blocked; found '{parameter}'"
+                        ));
+                    }
                     named if name.is_none() => name = Some(named.to_owned()),
                     parameter if parameter.contains('=') => parameters.push(parameter.to_owned()),
                     other => {
@@ -399,6 +404,11 @@ mod tests {
         assert!(command("query").is_err());
         assert!(command("query station.blocked kitchen").is_err());
         assert!(command("query station.blocked --port 1").is_err());
+        assert!(
+            command("query station=study station.blocked")
+                .unwrap_err()
+                .contains("the name of the query comes first")
+        );
         assert_eq!(
             command("demo"),
             Ok(Command::Demo {
