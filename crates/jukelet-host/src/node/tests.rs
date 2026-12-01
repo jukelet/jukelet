@@ -542,31 +542,66 @@ fn a_store_that_fails_is_said_and_the_core_is_told() {
     assert_eq!(node.take_log().len(), 1);
 }
 
-/// The journal of blocked interactions keeps the last thousand entries, and a query after the oldest that is left
-/// starts with it.
+/// The journal of blocked interactions keeps every entry of the last 90 days, and older ones only while it has no more
+/// than a thousand (D41 of the plan of 0.2); a query gives a hundred at a time.
 #[test]
-fn the_journal_of_blocked_interactions_is_bounded() {
+fn the_journal_of_blocked_interactions_keeps_ninety_days_or_a_thousand() {
+    const DAY: u64 = 24 * 60 * 60 * 1000;
+    let now = 1_800_000_000_000;
     let config = parse(HOUSEHOLD, "home.yaml").unwrap();
     let plugins = Simulated::default();
-    let mut node = Node::start(&config, &plugins, None).unwrap();
-    for seconds in 1..=1002 {
-        node.journal_blocked(Blocking::Locked { seconds }, &mut Vec::new());
-    }
-    let station = config.stations[0].key.clone();
-    let blocked = node
-        .station_blocked(&jukelet_api::station::Blocked {
+    let first = |node: &mut Node| {
+        let station = config.stations[0].key.clone();
+        (node.station_blocked(&jukelet_api::station::Blocked {
             station,
             after: None,
-        })
+        }))
         .unwrap()
-        .blocked;
+        .blocked
+    };
+
+    // A thousand old entries, then two now: past a thousand, the oldest go.
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    for seconds in 1..=1002 {
+        let at = match seconds {
+            1..=1000 => now - 200 * DAY + u64::from(seconds),
+            _ => now,
+        };
+        node.journal_blocked_at(Blocking::Locked { seconds }, at, &mut Vec::new());
+    }
+    let blocked = first(&mut node);
     assert_eq!(blocked.len(), 100);
     assert_eq!(blocked[0].position, 3);
     assert_eq!(blocked[0].what, Blocking::Locked { seconds: 3 });
+
+    // Entries of the last 90 days all stay, however many.
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    for seconds in 1..=1002 {
+        let at = now - 10 * DAY + u64::from(seconds);
+        node.journal_blocked_at(Blocking::Locked { seconds }, at, &mut Vec::new());
+    }
+    assert_eq!(first(&mut node)[0].position, 1);
+
+    // Old ones go only as far as the thousand, and not past the first of the last 90 days.
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    for seconds in 1..=5 {
+        let at = now - 100 * DAY + u64::from(seconds);
+        node.journal_blocked_at(Blocking::Locked { seconds }, at, &mut Vec::new());
+    }
+    for seconds in 6..=1003 {
+        let at = now - DAY + u64::from(seconds);
+        node.journal_blocked_at(Blocking::Locked { seconds }, at, &mut Vec::new());
+    }
+    // 1003 entries: the three oldest go, and the other two old ones stay within the thousand.
+    assert_eq!(first(&mut node)[0].position, 4);
+    for seconds in 1004..=1010 {
+        node.journal_blocked_at(Blocking::Locked { seconds }, now, &mut Vec::new());
+    }
+    // Past them, the recent ones are not dropped.
+    assert_eq!(first(&mut node)[0].position, 6);
     let log = node.take_log();
     assert!(
-        !log.iter()
-            .any(|line| line.contains("could not be journaled")),
+        !log.iter().any(|line| line.contains("journaled")),
         "{log:?}"
     );
 }

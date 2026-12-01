@@ -1559,14 +1559,20 @@ impl Node {
     }
 
     /// Journals an interaction the station blocked, with the time of the node's clock and the station, and keeps the
-    /// journal to [`BLOCKED_KEPT`] entries. An entry the store does not take is lost: it is said in the log and told
-    /// to the core as every state not kept is, through `failed`; older entries that could not be dropped are said
-    /// alone, since nothing is lost. The core has no clock of the day: the time an entry was written is the host's to
-    /// give, as with every journal it keeps.
+    /// journal as D41 of the plan of 0.2 says: every entry of the last [`BLOCKED_DAYS`] days, and older ones only while
+    /// the journal has no more than [`BLOCKED_KEPT`] entries in all. An entry the store does not take is lost: it is
+    /// said in the log and told to the core as every state not kept is, through `failed`; older entries that could not
+    /// be dropped are said alone, since nothing is lost. The core has no clock of the day: the time an entry was
+    /// written is the host's to give, as with every journal it keeps.
     fn journal_blocked(&mut self, what: Blocking, failed: &mut Vec<String>) {
         let at = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |since| since.as_millis() as u64);
+        self.journal_blocked_at(what, at, failed);
+    }
+
+    /// [`Node::journal_blocked`] at the time `at`, in milliseconds since 1970 in UTC.
+    fn journal_blocked_at(&mut self, what: Blocking, at: u64, failed: &mut Vec<String>) {
         let station = core_station(&self.config).key.clone();
         let entry = serde_json::to_vec(&Journaled { at, station, what })
             .expect("an entry is written as JSON");
@@ -1584,19 +1590,51 @@ impl Node {
                 return;
             }
         };
-        let Some(position) = position.filter(|position| *position > BLOCKED_KEPT) else {
+        // Entries before `over` are more than the journal keeps in all; of them, those older than the days kept go.
+        let Some(over) = position.and_then(|position| position.checked_sub(BLOCKED_KEPT - 1))
+        else {
             return;
         };
+        let since = at.saturating_sub(BLOCKED_DAYS * 24 * 60 * 60 * 1000);
         let dropped = self
-            .store
-            .apply(vec![jukelet_core::storage::Write::Truncate {
-                journal: BLOCKED.into(),
-                before: position - BLOCKED_KEPT + 1,
-            }]);
+            .blocked_before(over, since)
+            .and_then(|before| match before {
+                Some(before) => (self.store)
+                    .apply(vec![jukelet_core::storage::Write::Truncate {
+                        journal: BLOCKED.into(),
+                        before,
+                    }])
+                    .map(drop),
+                None => Ok(()),
+            });
         if let Err(error) = dropped {
             self.log.push(format!(
                 "the oldest blocked interactions could not be dropped from the journal: {error}"
             ));
+        }
+    }
+
+    /// The position before which the journal of blocked interactions drops its entries: the oldest entries before
+    /// `over` that were written before `since`, the time in milliseconds since 1970. Entries are journaled in time
+    /// order, so the first that is not that old ends them; one that cannot be read is taken as old. Nothing when no
+    /// entry is to be dropped.
+    fn blocked_before(&self, over: u64, since: u64) -> Result<Option<u64>, StoreError> {
+        let mut from = 1;
+        let mut before = None;
+        loop {
+            let entries = self.store.read(BLOCKED, from, SCAN)?;
+            let Some(last) = entries.last().map(|entry| entry.position) else {
+                return Ok(before);
+            };
+            for entry in entries {
+                let recent = serde_json::from_slice::<Journaled>(&entry.entry)
+                    .is_ok_and(|journaled| journaled.at >= since);
+                if entry.position >= over || recent {
+                    return Ok(before);
+                }
+                before = Some(entry.position + 1);
+            }
+            from = last + 1;
         }
     }
 
@@ -2160,8 +2198,10 @@ pub(crate) fn core_station(config: &Config) -> &jukelet_core::config::Station {
 
 /// The journal of the interactions the station blocked (S-09), each entry a [`Journaled`] written as JSON.
 pub(crate) const BLOCKED: &str = "blocked";
-/// How many entries of [`BLOCKED`] are kept; older ones are dropped.
+/// How many entries of [`BLOCKED`] are kept in all, unless more are of the last [`BLOCKED_DAYS`] days (D41).
 const BLOCKED_KEPT: u64 = 1000;
+/// How many days of entries of [`BLOCKED`] are kept, however many they are (D41).
+const BLOCKED_DAYS: u64 = 90;
 
 /// An entry of [`BLOCKED`]: when, in milliseconds since 1970 in UTC as the node's clock had it, on which station,
 /// and what.
