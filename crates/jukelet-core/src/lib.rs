@@ -290,18 +290,20 @@ pub enum Event {
         why: Switch,
     },
     /// Someone asked for a profile that cannot be chosen on the station, or one with a PIN while wrong PINs lock the
-    /// switching to it, and the active profile stayed.
+    /// switching to it, and the active profile stayed: on `surface`, or through the API when there is none.
     ProfileSwitchRefused {
         profile: ConfigKey,
         why: SwitchRefusal,
+        surface: Option<SurfaceId>,
     },
     /// A press on a key of a profile with a PIN opened the screen of its digits on the surface (F-PRF-10).
     PinAsked {
         surface: SurfaceId,
         profile: ConfigKey,
     },
-    /// The digits entered were not the profile's PIN; this many wrong ones came in a row.
+    /// The digits entered on `surface` were not the profile's PIN; this many wrong ones came in a row.
     PinRefused {
+        surface: SurfaceId,
         profile: ConfigKey,
         failures: u32,
     },
@@ -580,6 +582,7 @@ impl Core {
             return vec![Output::Event(Event::ProfileSwitchRefused {
                 profile,
                 why: SwitchRefusal::Unselectable,
+                surface: None,
             })];
         };
         let (home, ceiling) = (chosen.home.clone(), chosen.volume_ceiling);
@@ -698,6 +701,7 @@ impl Core {
                         vec![Output::Event(Event::ProfileSwitchRefused {
                             profile,
                             why: SwitchRefusal::Locked,
+                            surface: Some(surface),
                         })]
                     }
                     Some(chosen) => {
@@ -713,6 +717,7 @@ impl Core {
                         };
                         self.pin = Some(PinEntry {
                             profile: profile.clone(),
+                            surface,
                             digits: String::new(),
                             checking: None,
                             wrong: false,
@@ -731,10 +736,11 @@ impl Core {
                     }
                     None => self.switch_profile(profile, Switch::Asked),
                 };
-                if matches!(
-                    outputs[..],
-                    [Output::Event(Event::ProfileSwitchRefused { .. })]
-                ) {
+                let mut outputs = outputs;
+                if let [Output::Event(Event::ProfileSwitchRefused { surface: on, .. })] =
+                    &mut outputs[..]
+                {
+                    *on = Some(surface);
                     self.navigation.refuse(surface, key);
                 }
                 outputs
@@ -895,6 +901,7 @@ impl Core {
         }
         let entry = self.pin.get_or_insert_with(|| PinEntry {
             profile: profile.clone(),
+            surface,
             digits: String::new(),
             checking: None,
             wrong: false,
@@ -902,6 +909,7 @@ impl Core {
         if entry.profile != profile {
             *entry = PinEntry {
                 profile: profile.clone(),
+                surface,
                 digits: String::new(),
                 checking: None,
                 wrong: false,
@@ -910,6 +918,7 @@ impl Core {
         if entry.checking.is_some() || digit > 9 {
             return outputs;
         }
+        entry.surface = surface;
         entry.digits.push(char::from(b'0' + digit));
         entry.wrong = false;
         let entered = entry.digits.len();
@@ -939,7 +948,9 @@ impl Core {
         if !checked {
             return Vec::new();
         }
-        self.pin = None;
+        let Some(PinEntry { surface, .. }) = self.pin.take() else {
+            return Vec::new();
+        };
         let id = ScreenId::Pin(profile.clone());
         // Digits that every surface left while they were checked were taken back: their answer switches nothing and
         // counts for nothing (found by the review of A3).
@@ -967,6 +978,7 @@ impl Core {
         }
         self.failures = self.failures.saturating_add(1);
         let mut outputs = vec![Output::Event(Event::PinRefused {
+            surface,
             profile: profile.clone(),
             failures: self.failures,
         })];
@@ -993,6 +1005,7 @@ impl Core {
             self.navigation.remake(&id, Some(screen));
             self.pin = Some(PinEntry {
                 profile,
+                surface,
                 digits: String::new(),
                 checking: None,
                 wrong: true,
@@ -1405,6 +1418,8 @@ impl Core {
 #[derive(Debug, Clone)]
 struct PinEntry {
     profile: ConfigKey,
+    /// The surface the last digit was entered on.
+    surface: SurfaceId,
     digits: String,
     /// The number of the check the host runs on it now, if one runs.
     checking: Option<u32>,

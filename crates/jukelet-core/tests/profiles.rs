@@ -234,6 +234,7 @@ fn a_profile_that_cannot_be_chosen_on_the_station_is_refused() {
         [Output::Event(Event::ProfileSwitchRefused {
             profile: key("leo"),
             why: SwitchRefusal::Unselectable,
+            surface: None,
         })]
     );
     assert_eq!(core.active_profile().key, key("family"));
@@ -334,6 +335,7 @@ fn a_key_of_a_profile_switches_to_it_and_one_the_station_does_not_offer_is_refus
         [&Event::ProfileSwitchRefused {
             profile: key("leo"),
             why: SwitchRefusal::Unselectable,
+            surface: Some(DECK),
         }]
     );
     assert_eq!(sent(&outputs, DECK).unwrap().1[2].live, Live::Refused);
