@@ -194,14 +194,15 @@ pub struct StationDocument {
 }
 
 /// A shift as it is written: `right` and `down` in pixels, negative for left and up, each 0 without it, so that a
-/// layer above may override either alone.
+/// layer above may override either alone. Read as wide numbers, so that any whole number out of range is refused
+/// with the range rather than with the width of a type.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct ShiftDocument {
     #[serde(default)]
-    pub right: i16,
+    pub right: i64,
     #[serde(default)]
-    pub down: i16,
+    pub down: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -986,17 +987,21 @@ pub fn validate(document: &Document) -> Result<Config, Vec<Problem>> {
                 );
             }
             let shift = station.shift.as_ref().map_or(Shift::default(), |shift| {
-                for (name, value) in [("right", shift.right), ("down", shift.down)] {
-                    if !(-SHIFT..=SHIFT).contains(&value) {
+                let mut within = |name: &str, value: i64| {
+                    let fits = i16::try_from(value)
+                        .ok()
+                        .filter(|value| (-SHIFT..=SHIFT).contains(value));
+                    if fits.is_none() {
                         problem(
                             format!("{at}.shift.{name}"),
                             format!("a shift is from -{SHIFT} to {SHIFT} pixels; found {value}"),
                         );
                     }
-                }
+                    fits.unwrap_or(0)
+                };
                 Shift {
-                    right: shift.right,
-                    down: shift.down,
+                    right: within("right", shift.right),
+                    down: within("down", shift.down),
                 }
             });
             let profile = document.profiles.get(&station.default_profile);
