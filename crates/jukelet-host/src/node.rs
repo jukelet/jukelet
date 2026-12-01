@@ -924,12 +924,6 @@ impl Node {
             };
             let changed =
                 (instance.declared.get(&device.id)).is_some_and(|before| *before != device.accepts);
-            if changed {
-                // The core takes what a device accepts when it attaches; one that declares anew attaches anew.
-                inputs.push(Input::OutputDetached {
-                    output: key.clone(),
-                });
-            }
             if changed || !instance.devices.contains_key(&device.id) {
                 let declared = &device.accepts;
                 let mut words = |list: &[String], what: &str| {
@@ -957,9 +951,16 @@ impl Node {
                     containers: words(&declared.containers, "containers"),
                     codecs: words(&declared.codecs, "codecs"),
                 };
-                inputs.push(Input::OutputAttached {
-                    output: key.clone(),
-                    accepts,
+                // A device that declares anew stays attached, with what it plays.
+                inputs.push(match changed {
+                    true => Input::OutputDeclared {
+                        output: key.clone(),
+                        accepts,
+                    },
+                    false => Input::OutputAttached {
+                        output: key.clone(),
+                        accepts,
+                    },
                 });
             }
             declared.insert(device.id.clone(), device.accepts);

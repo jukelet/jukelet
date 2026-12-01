@@ -90,6 +90,9 @@ pub enum Input {
     OutputAttached { output: ConfigKey, accepts: Accepts },
     /// The output is gone.
     OutputDetached { output: ConfigKey },
+    /// The output, still attached, accepts these forms from now on. What it plays goes on and is still Jukelet's,
+    /// so that it can still be stopped; a new press is resolved against what it accepts now.
+    OutputDeclared { output: ConfigKey, accepts: Accepts },
     /// Someone asked for the output to stop what it plays. Stopping always works (invariant 4).
     StopRequested { output: ConfigKey },
     /// The output reports the state of its transport for a play request it was given.
@@ -347,6 +350,7 @@ impl Core {
             }
             Input::OutputAttached { output, accepts } => self.playback.attach(output, accepts),
             Input::OutputDetached { output } => self.playback.detach(&output),
+            Input::OutputDeclared { output, accepts } => self.playback.declare(&output, accepts),
             Input::StopRequested { output } => self.playback.stop(output),
             Input::TransportChanged {
                 output,

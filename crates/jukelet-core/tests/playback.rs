@@ -498,6 +498,43 @@ fn stopping_asks_the_output_and_waits_for_its_report() {
     );
 }
 
+/// An output that declares anew what it accepts while it plays keeps what it plays, which can still be stopped, and a
+/// new press is resolved against what it accepts now (found by the review of C7).
+#[test]
+fn an_output_that_declares_anew_keeps_what_it_plays() {
+    let mut core = with_deck_and_speaker();
+    core.step(press(1));
+    core.step(report(1, Transport::Playing));
+    let nothing = Accepts::default();
+    assert_eq!(
+        core.step(Input::OutputDeclared {
+            output: living_room(),
+            accepts: nothing,
+        }),
+        []
+    );
+    assert_eq!(
+        core.step(Input::StopRequested {
+            output: living_room()
+        }),
+        [Output::Effect(Effect::Stop {
+            output: living_room()
+        })]
+    );
+    core.step(report(1, Transport::Stopped));
+    let pressed = core.step(press(1));
+    assert!(
+        matches!(
+            events(&pressed)[..],
+            [Event::PlayRefused {
+                reason: Refusal::NotPlayable(_),
+                ..
+            }]
+        ),
+        "{pressed:?}"
+    );
+}
+
 /// F-TILE-3: the tile of an item that its source does not have says so with a badge on its top right corner, and
 /// keeps it while its press is refused; the tiles of items the node knows have none.
 #[test]
