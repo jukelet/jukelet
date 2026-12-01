@@ -128,7 +128,7 @@ impl Radio {
     /// A source of these stations, and of the directory at `directory` read with `fetch`, if one is given.
     ///
     /// The directory is asked on threads of the source's own (ADR 0031), so that the node never waits for it: a
-    /// question whose answer has not come yet is answered `unreachable`, and asked again by the host a moment later,
+    /// question whose answer has not come yet is answered `timeout`, and asked again by the host a moment later,
     /// when the answer is there.
     pub fn new(stations: Vec<Station>, directory: Option<(String, Fetch)>) -> Self {
         Self::asking(stations, directory, Asking::Background)
@@ -160,8 +160,8 @@ impl Radio {
 
 impl Directory {
     /// The directory's answer to `path`, if it has come; else the question is asked, once, and the answer is
-    /// `unreachable` until it comes. An answer that is not understood, as a captive portal's page, is `unreachable`
-    /// too, so that it is asked again.
+    /// `timeout` until it comes. A failed answer, or one that is not understood, as a captive portal's page, is
+    /// `unreachable`, and the question is asked again at once.
     fn json<T: for<'de> Deserialize<'de>>(&mut self, path: &str) -> Result<T, Error> {
         let url = format!("{}{path}", self.base);
         let came = self.answers.lock().map_err(|_| broken())?.came.remove(&url);
@@ -170,19 +170,22 @@ impl Directory {
             None => {
                 self.ask(url.clone())?;
                 let came = self.answers.lock().map_err(|_| broken())?.came.remove(&url);
-                came.ok_or_else(|| {
-                    Error::Unreachable(
-                        "the directory was asked; its answer comes in a moment".into(),
-                    )
-                })?
+                // Not come yet: the host asks again in a moment, without taking it for a failure.
+                came.ok_or(Error::Timeout)?
             }
         };
-        let body = body.map_err(Error::Unreachable)?;
-        serde_json::from_slice(&body).map_err(|error| {
-            Error::Unreachable(format!(
-                "the directory answered {path} with what is not understood: {error}"
-            ))
-        })
+        let understood = body.map_err(Error::Unreachable).and_then(|body| {
+            serde_json::from_slice(&body).map_err(|error| {
+                Error::Unreachable(format!(
+                    "the directory answered {path} with what is not understood: {error}"
+                ))
+            })
+        });
+        // A failed answer is asked for again at once, so that the next question finds a fresh one.
+        if understood.is_err() {
+            self.ask(url)?;
+        }
+        understood
     }
 
     /// Asks for `url`, unless it is asked already, on a thread of its own or at once.
@@ -198,7 +201,9 @@ impl Directory {
         }
         let (fetch, answers) = (self.fetch.clone(), self.answers.clone());
         let job = move || {
-            let answer = fetch(&url);
+            // A fetch that panics is a failed one, so that the question is not left asked for ever.
+            let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| fetch(&url)))
+                .unwrap_or_else(|_| Err("the fetch failed".into()));
             if let Ok(mut answers) = answers.lock() {
                 answers.asked.remove(&url);
                 answers.came.insert(url, answer);
@@ -511,6 +516,40 @@ pub fn this_machine(url: &str) -> bool {
     host == "localhost"
         || host.ends_with(".localhost")
         || address.is_some_and(|address| address.is_loopback() || address.is_unspecified())
+        || numeric(&host).is_some_and(|address| address >> 24 == 127 || address == 0)
+}
+
+/// An IPv4 address in any of the forms a system's resolver takes besides the usual one: one to four parts,
+/// each decimal, octal with a leading 0 or hexadecimal with 0x, the last filling the bytes left (`127.1`,
+/// `2130706433`, `0x7f.0.0.1`).
+fn numeric(host: &str) -> Option<u32> {
+    let parts: Vec<u64> = (host.split('.'))
+        .map(|part| {
+            let (digits, radix) = match part {
+                _ if part.starts_with("0x") || part.starts_with("0X") => (&part[2..], 16),
+                _ if part.len() > 1 && part.starts_with('0') => (&part[1..], 8),
+                _ => (part, 10),
+            };
+            match digits.is_empty() {
+                true if radix == 16 => Some(0),
+                true => None,
+                false => u64::from_str_radix(digits, radix).ok(),
+            }
+        })
+        .collect::<Option<_>>()?;
+    let (last, front) = parts.split_last()?;
+    if front.len() > 3 || front.iter().any(|part| *part > 255) {
+        return None;
+    }
+    let room = 8 * (4 - front.len() as u32);
+    if *last >= 1u64 << room {
+        return None;
+    }
+    let mut address = 0u64;
+    for (index, part) in front.iter().enumerate() {
+        address |= part << (24 - 8 * index);
+    }
+    u32::try_from(address | last).ok()
 }
 
 /// The encoding of a station's stream as the directory last found it, in the words of `docs/plugin-api.md` section

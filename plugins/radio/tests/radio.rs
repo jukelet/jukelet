@@ -277,7 +277,7 @@ fn a_directory_that_cannot_be_reached_says_so() {
 }
 
 /// The node never waits for the directory: a question is asked on a thread of the source's own, answered
-/// `unreachable` until its answer comes, and then answered from it (ADR 0031; found by the review of C4).
+/// `timeout` until its answer comes, and then answered from it (ADR 0031; found by the review of C4).
 #[test]
 fn the_directory_is_asked_on_a_thread_of_its_own() {
     let (slow, asked) = directory();
@@ -289,7 +289,7 @@ fn the_directory_is_asked_on_a_thread_of_its_own() {
     let started = std::time::Instant::now();
     assert!(matches!(
         source.get("radio-browser/0001-aa".into()),
-        Err(Error::Unreachable(_))
+        Err(Error::Timeout)
     ));
     assert!(started.elapsed() < std::time::Duration::from_millis(50));
     // Asked once, however often the node asks meanwhile.
@@ -324,6 +324,11 @@ fn a_station_of_the_directory_at_this_machine_is_not_offered() {
         "https://[::1]:7878/",
         "http://user@[::ffff:127.0.0.1]/",
         "http://0.0.0.0/",
+        "http://127.1:7878/",
+        "http://2130706433/",
+        "http://0x7f.0.0.1/",
+        "http://0177.0.0.1/",
+        "http://0/",
     ] {
         assert!(jukelet_plugin_radio::this_machine(url), "{url}");
     }
@@ -331,6 +336,9 @@ fn a_station_of_the_directory_at_this_machine_is_not_offered() {
         "http://stream.test/a",
         "http://192.168.1.10:8000/live",
         "https://[2001:db8::1]/",
+        "http://1.2.3.4/",
+        "http://128.1/",
+        "http://radio357.pl/",
     ] {
         assert!(!jukelet_plugin_radio::this_machine(url), "{url}");
     }

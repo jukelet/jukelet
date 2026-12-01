@@ -216,6 +216,8 @@ pub struct Node {
     unspent: Duration,
     /// How long until the items that sources could not reach are asked for again, while there are any.
     describe_again: Option<Duration>,
+    /// The items whose sources could not reach them, or had not answered yet, when they were last asked for.
+    unreached: BTreeSet<ItemId>,
     queue: Queue,
     /// The configuration the node runs.
     config: Config,
@@ -370,7 +372,7 @@ impl Node {
             return Err(problems);
         };
 
-        let (items, unreached) = describe(&mut sources, config, &BTreeMap::new(), &mut log);
+        let (items, unreached) = describe(&mut sources, config, &BTreeMap::new(), None, &mut log);
         let titles = titles_of(&items);
         let described = by_id(&items);
 
@@ -390,7 +392,8 @@ impl Node {
         let mut node = Self {
             core,
             unspent: Duration::ZERO,
-            describe_again: unreached.then_some(DESCRIBE_SOON),
+            describe_again: (!unreached.is_empty()).then_some(DESCRIBE_SOON),
+            unreached,
             queue,
             config: config.clone(),
             configuration: None,
@@ -543,8 +546,9 @@ impl Node {
             .map(|(id, item)| (*id, item.clone()))
             .collect();
         self.sources.append(&mut new_sources);
-        let (items, unreached) = describe(&mut self.sources, config, &known, &mut self.log);
-        self.describe_again = unreached.then_some(DESCRIBE_SOON);
+        let (items, unreached) = describe(&mut self.sources, config, &known, None, &mut self.log);
+        self.describe_again = (!unreached.is_empty()).then_some(DESCRIBE_SOON);
+        self.unreached = unreached;
         self.items = by_id(&items);
         let titles = titles_of(&items);
 
@@ -686,15 +690,18 @@ impl Node {
         let known = self.items.clone();
         let config = self.config.clone();
         let mut said = Vec::new();
-        let (items, unreached) = describe(&mut self.sources, &config, &known, &mut said);
-        self.describe_again = unreached.then_some(DESCRIBE_AGAIN);
+        let only = std::mem::take(&mut self.unreached);
+        let (items, unreached) =
+            describe(&mut self.sources, &config, &known, Some(&only), &mut said);
+        self.describe_again = (!unreached.is_empty()).then_some(DESCRIBE_AGAIN);
+        self.unreached = unreached;
         // That a source is still out of reach was said when it first was; anything else is said now.
         (self.log).extend(said.into_iter().filter(|line| !line.contains(OUT_OF_REACH)));
         if items.len() == known.len() {
             return;
         }
         self.log.push(format!(
-            "{} items that their sources could not reach before are described now",
+            "items described now that their sources have answered: {}",
             items.len() - known.len()
         ));
         self.items = by_id(&items);
@@ -1621,13 +1628,17 @@ fn describe(
     sources: &mut BTreeMap<ConfigKey, SourceInstance>,
     config: &Config,
     known: &BTreeMap<ItemId, Item>,
+    only: Option<&BTreeSet<ItemId>>,
     log: &mut Vec<String>,
-) -> (Vec<Item>, bool) {
+) -> (Vec<Item>, BTreeSet<ItemId>) {
     let mut items = Vec::new();
-    let mut unreached = false;
+    let mut unreached = BTreeSet::new();
     for item in &config.items {
         if let Some(known) = known.get(&item.id) {
             items.push(known.clone());
+            continue;
+        }
+        if only.is_some_and(|only| !only.contains(&item.id)) {
             continue;
         }
         let source = &mut sources
@@ -1657,8 +1668,16 @@ fn describe(
                 });
             }
             Err(error) => {
-                let far = matches!(error, PluginError::Unreachable(_) | PluginError::Timeout);
-                unreached |= far;
+                // A source that asks on a thread of its own answers `timeout` until its answer comes: not a
+                // failure to say, only a reason to ask again.
+                if error == PluginError::Timeout {
+                    unreached.insert(item.id);
+                    continue;
+                }
+                let far = matches!(error, PluginError::Unreachable(_));
+                if far {
+                    unreached.insert(item.id);
+                }
                 log.push(match far {
                     true => format!(
                         "source '{}' {OUT_OF_REACH} '{}' ({error:?}); it is asked again in a moment, then every {} s",

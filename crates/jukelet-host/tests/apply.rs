@@ -506,4 +506,18 @@ fn an_item_whose_source_was_out_of_reach_is_asked_for_again() {
         surface.borrow().image("deck", 0, 2).cloned(),
         drawn(None, "Kind of Blue", Live::Idle)
     );
+    // An item the source does not have, which it could not say while it was away, is said once and not asked for
+    // again (found by the review of C4).
+    let said = home.node.take_log();
+    assert_eq!(
+        said.iter()
+            .filter(|line| line.contains("does not offer 'deleted'"))
+            .count(),
+        1,
+        "{said:?}"
+    );
+    let asked = home.plugins.asked.get();
+    home.node.advance(jukelet_host::node::DESCRIBE_AGAIN);
+    assert_eq!(home.plugins.asked.get(), asked);
+    assert_eq!(home.node.take_log(), Vec::<String>::new());
 }
