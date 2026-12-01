@@ -82,6 +82,11 @@ image is off-centre against its key windows; it applies after the hidden edge, w
 strip that opens is the tile's background, so a shift larger than the hidden edge cuts the tile on the side it moves
 towards. The browser's copy of a surface is not moved. Close the vendor's Stream Deck program first: it holds the
 device. On Linux the program needs the right to open the device's `hidraw` node.
+An output with `plugin: sonos` is every Sonos speaker on the local network, each named by its room as a word
+(`Pokój Mii` is `pokoj-mii`), so a station plays on it with `output: <output>/<room>`. Speakers are searched for every
+minute; `settings: { hosts: [192.168.1.20] }` adds addresses for a network or a machine where the search finds none.
+A speaker plays plain HTTP streams; a live one as a radio station. The output suite runs on a real speaker by hand,
+as `plugins/sonos/tests/speaker.rs` says; it makes sound.
 
 `cargo run -p jukelet -- config check <file or folder> [--managed <file>]` reads a configuration as a node would
 and says whether it is valid, with the file and line of every problem; `config show` prints what the layers merge

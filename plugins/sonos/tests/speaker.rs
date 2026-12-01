@@ -1,0 +1,130 @@
+//! The output suite on a real Sonos speaker. It makes sound for about twenty seconds, so it runs only by hand:
+//!
+//! ```text
+//! JUKELET_SONOS_ROOM=salon JUKELET_SONOS_STREAM=http://radio.example/stream.mp3 \
+//!     cargo test -p jukelet-plugin-sonos --test speaker -- --ignored --nocapture
+//! ```
+//!
+//! `JUKELET_SONOS_HOST` names the speaker's address for a network where a search does not find it. The suite plays
+//! the stream twice on the room's speaker and stops it; the speaker is left stopped.
+
+use jukelet_plugin_api::output::{Device, Output};
+use jukelet_plugin_api::types::{Encoding, HttpStream, PlayableForm};
+use jukelet_plugin_sonos::Sonos;
+use jukelet_sdk::{Recorder, Reported, output};
+use std::time::{Duration, Instant};
+
+struct Real {
+    plugin: Sonos,
+    host: Recorder,
+    room: String,
+    stream: String,
+}
+
+impl Real {
+    /// Polls the plugin for a while, as the program's ticker does.
+    fn wait(&mut self, time: Duration) {
+        let until = Instant::now() + time;
+        while Instant::now() < until {
+            self.plugin.poll();
+            for line in self.plugin.take_log() {
+                println!("log: {line}");
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+/// Only the room under test: the suite plays on every device it is shown.
+struct OneRoom(Real);
+
+impl Output for OneRoom {
+    fn devices(&mut self) -> Result<Vec<Device>, jukelet_plugin_api::types::Error> {
+        let room = self.0.room.clone();
+        Ok(self
+            .0
+            .plugin
+            .devices()?
+            .into_iter()
+            .filter(|device| device.id == room)
+            .collect())
+    }
+    fn play(
+        &mut self,
+        device: String,
+        request: jukelet_plugin_api::output::PlayRequest,
+    ) -> Result<(), jukelet_plugin_api::types::Error> {
+        self.0.plugin.play(device, request)
+    }
+    fn stop(&mut self, device: String) -> Result<(), jukelet_plugin_api::types::Error> {
+        self.0.plugin.stop(device)
+    }
+    fn volume(&mut self, device: String) -> Result<u8, jukelet_plugin_api::types::Error> {
+        self.0.plugin.volume(device)
+    }
+    fn set_volume(
+        &mut self,
+        device: String,
+        percent: u8,
+    ) -> Result<(), jukelet_plugin_api::types::Error> {
+        self.0.plugin.set_volume(device, percent)
+    }
+}
+
+impl output::Harness for OneRoom {
+    fn output(&mut self) -> &mut dyn Output {
+        self
+    }
+
+    fn reported(&mut self) -> Vec<Reported> {
+        let reported = self.0.host.take();
+        for report in &reported {
+            println!("reported: {report:?}");
+        }
+        reported
+    }
+
+    fn settle(&mut self) {
+        self.0.wait(Duration::from_secs(6));
+    }
+
+    fn playable(&mut self, _: &Device) -> PlayableForm {
+        PlayableForm::HttpStream(HttpStream {
+            url: self.0.stream.clone(),
+            encoding: Encoding::default(),
+            live: true,
+        })
+    }
+
+    fn unacceptable(&mut self, _: &Device) -> Option<PlayableForm> {
+        Some(PlayableForm::HttpStream(HttpStream {
+            url: self.0.stream.replacen("http:", "https:", 1),
+            encoding: Encoding::default(),
+            live: true,
+        }))
+    }
+}
+
+#[test]
+#[ignore = "makes sound on a real speaker; run by hand as the module says"]
+fn a_real_speaker_passes_the_output_suite() {
+    let room = std::env::var("JUKELET_SONOS_ROOM").expect("JUKELET_SONOS_ROOM names the room");
+    let stream =
+        std::env::var("JUKELET_SONOS_STREAM").expect("JUKELET_SONOS_STREAM is a plain HTTP stream");
+    let hosts = std::env::var("JUKELET_SONOS_HOST").into_iter().collect();
+    let host = Recorder::new();
+    let mut real = Real {
+        plugin: Sonos::new(hosts, Box::new(host.clone())),
+        host,
+        room,
+        stream,
+    };
+    // The first search takes a moment.
+    real.wait(Duration::from_secs(4));
+    let found = real.plugin.devices().unwrap();
+    assert!(
+        found.iter().any(|device| device.id == real.room),
+        "the room is found among {found:?}"
+    );
+    output::check(&mut OneRoom(real));
+}
