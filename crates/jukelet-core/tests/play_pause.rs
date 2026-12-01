@@ -415,3 +415,34 @@ fn what_a_key_plays_again_is_set_by_its_replay() {
         assert_eq!(tiles(&refused).unwrap()[PLAY_PAUSE].live, Live::Refused);
     }
 }
+
+/// A report sent before Jukelet's stop arrived does not make the stop the output's own; an output that leaves while
+/// it plays ends the item as by itself.
+#[test]
+fn a_stale_report_keeps_the_stop_jukelet_s_and_a_leave_is_an_end() {
+    let plays = |outputs: Vec<Output>| {
+        outputs
+            .iter()
+            .any(|output| matches!(output, Output::Effect(Effect::Play { .. })))
+    };
+    let mut core = node_with(Replay::AfterStop);
+    core.step(press(RADIO));
+    core.step(reported(Transport::Playing));
+    core.step(Input::StopRequested { output: speaker() });
+    core.step(reported(Transport::Playing));
+    core.step(reported(Transport::Stopped));
+    assert!(plays(core.step(press(PLAY_PAUSE))));
+
+    let mut core = node_with(Replay::AfterStop);
+    core.step(press(RADIO));
+    core.step(reported(Transport::Playing));
+    core.step(Input::OutputDetached { output: speaker() });
+    core.step(Input::OutputAttached {
+        output: speaker(),
+        accepts: Accepts {
+            schemes: vec![Scheme::Http],
+            ..Accepts::default()
+        },
+    });
+    assert!(!plays(core.step(press(PLAY_PAUSE))));
+}
