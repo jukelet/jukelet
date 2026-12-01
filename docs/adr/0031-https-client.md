@@ -46,6 +46,8 @@ not see.
 - The client follows redirects and refuses invalid certificates. Its resolver drops the addresses of this machine, so
   that data from a source cannot make the node fetch its own API (threat model 4.11); this uses ureq's `unversioned`
   interface for resolvers, which may change in a minor release of ureq and is pinned by the lockfile.
+- The client connects directly, whatever proxy the environment names (`HTTPS_PROXY` and the like), so that the check of
+  addresses sees every address it connects to; a household that needs a proxy to reach the internet is not served yet.
 - The client times out a connection after 15 s, an answer after 15 s and a stream that sends nothing for 30 s.
 
 ## Consequences

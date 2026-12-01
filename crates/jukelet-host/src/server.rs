@@ -95,6 +95,8 @@ enum Ask {
     ),
     Tile(String, oneshot::Sender<Option<Vec<u8>>>),
     Media(String, oneshot::Sender<Option<Media>>),
+    /// A line for the node's log, from the server's side.
+    Note(String),
     /// The current state of topics, and the position it is the state at.
     Snapshot(Vec<Topic>, oneshot::Sender<(u64, Vec<Event>)>),
 }
@@ -338,6 +340,7 @@ fn run(
             }
             Ok(Ask::Tile(hash, answer)) => drop(answer.send(node.tile(&hash))),
             Ok(Ask::Media(name, answer)) => drop(answer.send(node.media(&name).cloned())),
+            Ok(Ask::Note(line)) => node.note(line),
             Ok(Ask::Snapshot(topics, answer)) => {
                 let state = topics.iter().filter_map(|topic| match topic {
                     Topic::Surface { surface } => {
@@ -724,7 +727,7 @@ async fn media(State(api): State<Api>, Path(name): Path<String>, headers: Header
     };
     let path = match ask(&api, |reply| Ask::Media(name, reply)).await {
         Ok(Some(Media::File(path))) => path,
-        Ok(Some(Media::Stream(url))) => return proxied(url, &headers).await,
+        Ok(Some(Media::Stream(url))) => return proxied(&api, url, &headers).await,
         Ok(None) => return missing(),
         Err(error) => return respond(&error),
     };
@@ -769,16 +772,38 @@ async fn media(State(api): State<Api>, Path(name): Path<String>, headers: Header
 }
 
 /// A stream the node handed out, served through the stream proxy: what the server answered, passed on.
-async fn proxied(url: String, headers: &HeaderMap) -> Response {
+async fn proxied(api: &Api, url: String, headers: &HeaderMap) -> Response {
     let asked = (headers.iter())
         .filter_map(|(name, value)| Some((name.to_string(), value.to_str().ok()?.to_owned())))
         .collect();
-    match crate::proxy::open(url, asked).await {
+    let opened = crate::proxy::open(url.clone(), asked).await;
+    // What is wrong with the system's certificates is said once; why a stream failed, each time.
+    static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if let Some(problem) = crate::proxy::store_problem()
+        && !SAID.swap(true, std::sync::atomic::Ordering::AcqRel)
+    {
+        let _ = api.node.send(Ask::Note(problem.to_owned()));
+    }
+    match &opened {
+        Err(crate::proxy::Refusal::Unreachable(reason)) => {
+            let _ = (api.node).send(Ask::Note(format!(
+                "the stream {url} could not be opened: {reason}"
+            )));
+        }
+        Err(crate::proxy::Refusal::Busy) => {
+            let _ = (api.node).send(Ask::Note(format!(
+                "the stream {url} was not opened: the proxy serves {} streams already",
+                crate::proxy::STREAMS
+            )));
+        }
+        Ok(_) => {}
+    }
+    match opened {
         Ok(answer) => {
             let mut response = Response::builder()
                 .status(StatusCode::from_u16(answer.status).unwrap_or(StatusCode::BAD_GATEWAY));
             for (name, value) in &answer.headers {
-                response = response.header(name.as_str(), value.as_str());
+                response = response.header(name.as_str(), value.as_slice());
             }
             response
                 .body(axum::body::Body::from_stream(answer.body))

@@ -743,6 +743,11 @@ impl Node {
         std::mem::take(&mut self.events)
     }
 
+    /// Adds a line to the log, for what the server saw go wrong.
+    pub(crate) fn note(&mut self, line: String) {
+        self.log.push(line);
+    }
+
     /// What went wrong since the last call, in words: an item a source does not have, a device that refused
     /// an image. Diagnostics get a proper home with the event log of the panel.
     pub fn take_log(&mut self) -> Vec<String> {
@@ -1345,7 +1350,7 @@ impl Node {
                 },
                 Some(base),
             ) => {
-                let name = api::media_name(&self.media_secret, source);
+                let name = api::stream_name(&self.media_secret, source);
                 let url = format!("{base}/{name}");
                 self.media.insert(name, api::Media::Stream(source.clone()));
                 Ok(PlayableForm::HttpStream(HttpStream {
