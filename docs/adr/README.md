@@ -35,8 +35,10 @@ project owner accepts them.
 | [0028](0028-node-state-folder.md) | The node's state folder | One folder, named with `--state`, for everything the node writes; the managed layer is `managed.yaml` in it – **accepted** 2026-11-30 |
 | [0029](0029-sonos-client.md) | An own client for Sonos speakers | SSDP, SOAP and UPnP eventing over the standard library, on threads of the plugin; speakers named by their rooms |
 | [0030](0030-local-audio-output.md) | The node's own audio output | rodio, cpal and Symphonia in the node's process; one device, files and plain HTTP streams |
+| [0031](0031-https-client.md) | The node's HTTPS client | ureq 3 with rustls and ring, the system's certificates; the stream proxy and the sources that fetch |
 
 ADRs 0002 to 0019 cover the list required by `bootstrap-prompt.md` section 4.6; 0020 to 0026 were added because
 other decisions depend on them. ADR 0027 was added during milestone M0, when the plugin contract first met its tools.
 ADR 0028 was added during milestone 0.1, when the node first wrote a file, and ADR 0029 with the first network
-speaker (D4 of `plan-0.1.md`) and ADR 0030 with the node's own audio output (D5).
+speaker (D4 of `plan-0.1.md`), ADR 0030 with the node's own audio output (D5) and ADR 0031 with the stream proxy
+(D17).
