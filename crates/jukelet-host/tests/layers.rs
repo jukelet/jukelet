@@ -77,10 +77,10 @@ fn placements(layers: &Layers, screen: &str) -> Vec<String> {
 fn the_documents_of_a_layer_are_one_configuration() {
     let config = household("").config().expect("the household is valid");
     assert_eq!(
-        config.station.profiles.default_profile().home,
+        config.stations[0].profiles.default_profile().home,
         key("stories")
     );
-    assert_eq!(config.station.light.map(|light| light.awake), Some(70));
+    assert_eq!(config.stations[0].light.map(|light| light.awake), Some(70));
     assert_eq!(config.screens.len(), 2);
     assert_eq!(config.items.len(), 1);
 }
@@ -109,7 +109,7 @@ screens:
     );
     let config = layers.config().unwrap();
     assert!(!config.screens.contains_key(&key("music")));
-    assert_eq!(config.station.light, None::<Light>);
+    assert_eq!(config.stations[0].light, None::<Light>);
     assert_eq!(
         config.items.len(),
         1,

@@ -399,9 +399,9 @@ impl Node {
             }
         }
         let mut surfaces = BTreeMap::new();
-        for (index, instance) in config.station.surfaces.iter().enumerate() {
-            let station = &config.station.key;
-            let place = place(&config.station.surfaces, index);
+        for (index, instance) in core_station(config).surfaces.iter().enumerate() {
+            let station = &core_station(config).key;
+            let place = place(&core_station(config).surfaces, index);
             match new_surface(
                 plugins,
                 &queue,
@@ -414,7 +414,7 @@ impl Node {
                 Err(problem) => problems.push(problem),
             }
         }
-        let station = &config.station;
+        let station = core_station(config);
         let default_output = output_key(&station.output, &station.device);
         if default_output.is_none() {
             problems.push(format!(
@@ -633,21 +633,21 @@ impl Node {
         // Surfaces have no keys: one that the configuration says the same of as before is the same one.
         let mut gone_surfaces: Vec<usize> = self.surfaces.keys().copied().collect();
         let mut new_surfaces = Vec::new();
-        for (index, instance) in config.station.surfaces.iter().enumerate() {
+        for (index, instance) in core_station(config).surfaces.iter().enumerate() {
             let kept = (gone_surfaces.iter())
                 .position(|number| self.surfaces[number].instance == *instance);
             if let Some(kept) = kept {
                 gone_surfaces.remove(kept);
                 continue;
             }
-            let station = &config.station.key;
-            let place = place(&config.station.surfaces, index);
+            let station = &core_station(config).key;
+            let place = place(&core_station(config).surfaces, index);
             match new_surface(plugins, &self.queue, &mut next, station, instance, place) {
                 Ok(surface) => new_surfaces.push(surface),
                 Err(problem) => problems.push(problem),
             }
         }
-        let station = &config.station;
+        let station = core_station(config);
         let default_output = output_key(&station.output, &station.device);
         if default_output.is_none() {
             problems.push(format!(
@@ -721,9 +721,9 @@ impl Node {
         // An item that still plays keeps its title, also when no screen shows it any more.
         self.titles.extend(titles);
         self.default_output = default_output.clone();
-        let hidden = self.config.station.hidden_edge != station.hidden_edge;
+        let hidden = core_station(&self.config).hidden_edge != station.hidden_edge;
         // The shift changes what the devices are sent, not what is drawn or served.
-        let sent_elsewhere = hidden || self.config.station.shift != station.shift;
+        let sent_elsewhere = hidden || core_station(&self.config).shift != station.shift;
         self.config = config.clone();
         if hidden {
             // Tiles drawn for another edge would only take memory.
@@ -999,7 +999,7 @@ impl Node {
     fn hand_items(&mut self, items: Vec<Item>) {
         self.items = by_id(&items);
         self.titles.extend(titles_of(&items));
-        let station = &self.config.station;
+        let station = core_station(&self.config);
         let setup = Setup {
             screens: self.config.screens.clone(),
             profiles: station.profiles.clone(),
@@ -1171,7 +1171,7 @@ impl Node {
                 (index, image, hash)
             })
             .collect();
-        let (shift, background) = (self.config.station.shift, self.theme.background);
+        let (shift, background) = (core_station(&self.config).shift, self.theme.background);
         let plugin = self.surfaces.values_mut().find_map(|instance| {
             let ours = instance.devices.values().any(|(id, _)| *id == surface);
             ours.then_some(&mut instance.plugin)
@@ -1300,7 +1300,7 @@ impl Node {
                             };
                             self.log.push(format!(
                                 "the station '{}' listens as the profile '{profile}' now, in place of '{from}'{why}",
-                                self.config.station.key
+                                core_station(&self.config).key
                             ))
                         }
                         Event::PinRefused {
@@ -1321,7 +1321,7 @@ impl Node {
                             self.log.push(format!(
                                 "wrong PINs lock the switching of the station '{}' to profiles with a PIN for \
                                  {seconds} s",
-                                self.config.station.key
+                                core_station(&self.config).key
                             ));
                             // A lock kept from before the start was journaled when it was set.
                             if !self.restoring {
@@ -1520,7 +1520,7 @@ impl Node {
         let at = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |since| since.as_millis() as u64);
-        let station = self.config.station.key.clone();
+        let station = core_station(&self.config).key.clone();
         let entry = serde_json::to_vec(&Journaled { at, station, what })
             .expect("an entry is written as JSON");
         let appended = self.store.apply(vec![jukelet_core::storage::Write::Append {
@@ -1779,7 +1779,7 @@ impl Node {
         let drawn: Vec<(Image, String)> = (tiles.iter())
             .map(|tile| self.draw(tile, keys.image_width))
             .collect();
-        let (shift, background) = (self.config.station.shift, self.theme.background);
+        let (shift, background) = (core_station(&self.config).shift, self.theme.background);
         let plugin = self.surfaces.values_mut().find_map(|instance| {
             let ours = instance.devices.values().any(|(id, _)| *id == surface);
             ours.then_some(&mut instance.plugin)
@@ -1841,7 +1841,7 @@ impl Node {
         let number = picture.as_ref().map(|(_, number)| *number);
         // The station says how much of a key's edge its surfaces hide; the tile is drawn inside it (ADR 0022). Its
         // shift is not drawn here: it moves only what the devices are sent.
-        let profile = profile_of(&self.config.station, size);
+        let profile = profile_of(core_station(&self.config), size);
         let key = (tile.clone(), profile, number);
         if let Some(rendered) = self.rendered.get(&key) {
             return rendered.clone();
@@ -2095,6 +2095,12 @@ impl PinJob {
             check: self.check,
         }
     }
+}
+
+/// The station the core runs: the configuration's one, which validation sees to, until the core runs several (the
+/// core's part of row A5 of `docs/plan-0.2.md`).
+pub(crate) fn core_station(config: &Config) -> &jukelet_core::config::Station {
+    &config.stations[0]
 }
 
 /// The journal of the interactions the station blocked (S-09), each entry a [`Journaled`] written as JSON.

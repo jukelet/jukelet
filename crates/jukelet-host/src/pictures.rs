@@ -53,8 +53,9 @@ pub fn in_config(config: &Config) -> BTreeSet<ImageRef> {
     let placements = (config.screens.values())
         .flat_map(|screen| screen.placements())
         .filter_map(|placement| placement.icon.as_ref());
-    let profiles =
-        (config.station.profiles.selectable().iter()).filter_map(|profile| profile.icon.as_ref());
+    let profiles = (config.stations.iter())
+        .flat_map(|station| station.profiles.selectable())
+        .filter_map(|profile| profile.icon.as_ref());
     placements
         .chain(profiles)
         .chain(config.behaviours.icons())

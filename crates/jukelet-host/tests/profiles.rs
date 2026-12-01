@@ -243,7 +243,7 @@ fn a_profile_that_asks_for_a_pin_is_read_and_nothing_else_is_taken() {
         )
     };
     let config = parse(&with("{ pin: required }"), "home.yaml").unwrap();
-    let profiles = &config.station.profiles;
+    let profiles = &config.stations[0].profiles;
     assert!(profiles.get(&key("mia")).unwrap().pin);
     assert!(!profiles.get(&key("family")).unwrap().pin);
 
@@ -411,7 +411,7 @@ fn the_lockout_and_the_switcher_key_are_read() {
     };
     let config = parse(&with("{ failures: 2, for: 1m }"), "home.yaml").unwrap();
     assert_eq!(
-        config.station.profiles.lockout(),
+        config.stations[0].profiles.lockout(),
         Lockout {
             failures: 2,
             seconds: 60
@@ -424,7 +424,7 @@ fn the_lockout_and_the_switcher_key_are_read() {
     );
     // Without it, three wrong PINs lock for five minutes.
     let config = parse(&document(), "home.yaml").unwrap();
-    assert_eq!(config.station.profiles.lockout(), Lockout::default());
+    assert_eq!(config.stations[0].profiles.lockout(), Lockout::default());
 
     for (wrong, at) in [
         ("{ failures: 0, for: 1m }", "pin-lockout.failures"),

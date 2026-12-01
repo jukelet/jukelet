@@ -100,7 +100,7 @@ fn merge(into: &mut Json, from: Json) {
 fn setup(config: &Config) -> Setup {
     Setup {
         screens: config.screens.clone(),
-        profiles: config.station.profiles.clone(),
+        profiles: config.stations[0].profiles.clone(),
         items: vec![
             item(ALBUM, "Album", Some(ItemType::Album), true, stream("album")),
             item(FOLDER, "Folder", Some(ItemType::Folder), true, Vec::new()),
@@ -112,7 +112,7 @@ fn setup(config: &Config) -> Setup {
                 stream("track"),
             ),
         ],
-        default_output: config.station.output.clone(),
+        default_output: config.stations[0].output.clone(),
         transformers: Vec::new(),
         light: None,
         behaviours: config.behaviours.clone(),

@@ -36,12 +36,13 @@ screens:
 #[test]
 fn volume_keys_and_the_ceiling_are_read() {
     let config = parse(HOUSEHOLD, "home.yaml").unwrap();
-    assert_eq!(config.station.profiles.default_profile().volume_ceiling, 45);
+    assert_eq!(
+        config.stations[0].profiles.default_profile().volume_ceiling,
+        45
+    );
     let without = HOUSEHOLD.replace(", volume: { max: 45 }", "");
     assert_eq!(
-        parse(&without, "home.yaml")
-            .unwrap()
-            .station
+        parse(&without, "home.yaml").unwrap().stations[0]
             .profiles
             .default_profile()
             .volume_ceiling,

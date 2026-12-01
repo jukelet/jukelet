@@ -141,22 +141,22 @@ fn sam(live: Live) -> Tile {
 #[test]
 fn a_shift_is_read_and_a_value_that_cannot_be_one_is_refused_at_its_line() {
     assert_eq!(
-        config(HOUSEHOLD).station.shift,
+        config(HOUSEHOLD).stations[0].shift,
         Shift::default(),
         "nothing moved"
     );
     let document = with_station(HOUSEHOLD, "    shift: { right: 1, down: -2 }\n");
     assert_eq!(
-        config(&document).station.shift,
+        config(&document).stations[0].shift,
         Shift { right: 1, down: -2 }
     );
     // Either value alone; the other is 0.
     let down = with_station(HOUSEHOLD, "    shift: { down: 1 }\n");
-    assert_eq!(config(&down).station.shift, Shift { right: 0, down: 1 });
+    assert_eq!(config(&down).stations[0].shift, Shift { right: 0, down: 1 });
     // The extremes are allowed.
     let extremes = with_station(HOUSEHOLD, "    shift: { right: -8, down: 8 }\n");
     assert_eq!(
-        config(&extremes).station.shift,
+        config(&extremes).stations[0].shift,
         Shift { right: -8, down: 8 }
     );
 
@@ -282,7 +282,7 @@ fn a_shift_changed_on_a_running_node_resends_every_key_and_leaves_the_api_alone(
     let overrides = overridden.overrides().unwrap();
     assert_eq!(overrides.len(), 1, "one value: {overrides:?}");
     let config = overridden.config().expect("the override is valid");
-    assert_eq!(config.station.shift, Shift { right: -2, down: 1 });
+    assert_eq!(config.stations[0].shift, Shift { right: -2, down: 1 });
     assert_eq!(node.apply(&config, &plugins), Ok(true));
     check(-2, 1);
     // Every key of both decks of 2 × 3 is sent again: what a key is sent is the rendered image and the shift.
@@ -298,7 +298,7 @@ fn a_shift_changed_on_a_running_node_resends_every_key_and_leaves_the_api_alone(
     // The other value alone overrides the file too.
     let other = "schema: 1\nstations:\n  demo:\n    shift: { down: 0 }\n";
     let config = layers(Some(other)).config().unwrap();
-    assert_eq!(config.station.shift, Shift { right: 1, down: 0 });
+    assert_eq!(config.stations[0].shift, Shift { right: 1, down: 0 });
     assert_eq!(node.apply(&config, &plugins), Ok(true));
     check(1, 0);
 

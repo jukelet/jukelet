@@ -552,7 +552,7 @@ fn the_journal_of_blocked_interactions_is_bounded() {
     for seconds in 1..=1002 {
         node.journal_blocked(Blocking::Locked { seconds }, &mut Vec::new());
     }
-    let station = config.station.key.clone();
+    let station = config.stations[0].key.clone();
     let blocked = node
         .station_blocked(&jukelet_api::station::Blocked {
             station,

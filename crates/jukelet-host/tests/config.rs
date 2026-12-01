@@ -71,18 +71,18 @@ fn household_with(old: &str, new: &str) -> String {
 fn a_document_becomes_a_configuration() {
     let config = parse(HOUSEHOLD, "home.yaml").expect("the household is valid");
 
-    assert_eq!(config.station.key, key("demo"));
+    assert_eq!(config.stations[0].key, key("demo"));
     assert_eq!(
         (
-            config.station.output.clone(),
-            config.station.device.as_str()
+            config.stations[0].output.clone(),
+            config.stations[0].device.as_str()
         ),
         (key("browser"), "tab")
     );
     assert_eq!(
         (
-            config.station.profiles.default_profile().key.clone(),
-            config.station.profiles.default_profile().home.clone(),
+            config.stations[0].profiles.default_profile().key.clone(),
+            config.stations[0].profiles.default_profile().home.clone(),
         ),
         (key("family"), key("stories"))
     );
@@ -275,13 +275,25 @@ fn a_node_has_one_station_with_an_output_and_a_profile() {
         ["home.yaml: stations: a node needs a station"]
     );
 
-    let two = household_with(
+    // Two stations do not share an output (ADR 0013).
+    let shared = household_with(
         "profiles:",
         "  kitchen:\n    output: browser/tab\n    default-profile: family\n\nprofiles:",
     );
     assert_eq!(
+        problems(&shared),
+        [
+            "home.yaml:19:13: stations.kitchen.output: 'browser/tab' is the output of the station 'demo' already",
+            "home.yaml:13:1: stations: a node runs one station so far; keep one"
+        ]
+    );
+    let two = household_with(
+        "profiles:",
+        "  kitchen:\n    output: browser/kitchen\n    default-profile: family\n\nprofiles:",
+    );
+    assert_eq!(
         problems(&two),
-        ["home.yaml:13:1: stations: several stations are not supported yet; keep one"]
+        ["home.yaml:13:1: stations: a node runs one station so far; keep one"]
     );
 
     let no_device = household_with("output: browser/tab", "output: browser");
@@ -318,7 +330,7 @@ fn a_station_lists_the_profiles_that_can_be_chosen_on_it() {
     use jukelet_domain::tile::ImageRef;
 
     let config = parse(&with_selectable("[mia, family]"), "home.yaml").unwrap();
-    let profiles = &config.station.profiles;
+    let profiles = &config.stations[0].profiles;
     let keys: Vec<_> = (profiles.selectable().iter())
         .map(|profile| profile.key.clone())
         .collect();
@@ -342,7 +354,7 @@ fn a_station_lists_the_profiles_that_can_be_chosen_on_it() {
 
     // Without a list, only the default profile can be chosen.
     let config = parse(HOUSEHOLD, "home.yaml").unwrap();
-    assert_eq!(config.station.profiles.selectable().len(), 1);
+    assert_eq!(config.stations[0].profiles.selectable().len(), 1);
 
     // Every mistake at once, at its line: a profile that is not there, one listed twice, and a list without the
     // default.
@@ -465,15 +477,14 @@ fn a_profile_may_return_the_station_to_its_default_after_a_while_alone() {
     };
     let config = parse(&returning("30m"), "home.yaml").unwrap();
     assert_eq!(
-        config
-            .station
+        config.stations[0]
             .profiles
             .get(&key("mia"))
             .unwrap()
             .return_after,
         Some(1800)
     );
-    let mia = config.station.profiles.get(&key("mia")).unwrap();
+    let mia = config.stations[0].profiles.get(&key("mia")).unwrap();
     assert!(!mia.stays_while_playing);
     // Staying while the profile's own session plays (row D1).
     let config = parse(
@@ -481,15 +492,14 @@ fn a_profile_may_return_the_station_to_its_default_after_a_while_alone() {
         "home.yaml",
     )
     .unwrap();
-    let mia = config.station.profiles.get(&key("mia")).unwrap();
+    let mia = config.stations[0].profiles.get(&key("mia")).unwrap();
     assert_eq!(
         (mia.return_after, mia.stays_while_playing),
         (Some(1800), true)
     );
     let config = parse(&with_selectable("[family, mia]"), "home.yaml").unwrap();
     assert_eq!(
-        config
-            .station
+        config.stations[0]
             .profiles
             .get(&key("mia"))
             .unwrap()
@@ -525,7 +535,7 @@ fn a_file_is_read_from_disk() {
     std::fs::create_dir_all(&folder).unwrap();
     let file = folder.join("home.yaml");
     std::fs::write(&file, HOUSEHOLD).unwrap();
-    assert_eq!(read(&file).unwrap().station.key, key("demo"));
+    assert_eq!(read(&file).unwrap().stations[0].key, key("demo"));
 
     let missing = read(folder.join("missing.yaml")).unwrap_err();
     assert_eq!(missing.len(), 1);
@@ -567,7 +577,7 @@ fn a_contradiction_is_reported_with_its_line() {
     // A map is shown at its key, not at its first entry on the line below.
     let two = household_with(
         "profiles:",
-        "  kitchen:\n    output: browser/tab\n    default-profile: family\n\nprofiles:",
+        "  kitchen:\n    output: browser/kitchen\n    default-profile: family\n\nprofiles:",
     );
     assert_eq!(
         parse(&two, "home.yaml").unwrap_err()[0].position,
@@ -623,7 +633,7 @@ fn a_station_says_how_bright_its_surfaces_are_and_when_they_dim() {
 
     let light = |station: &str| {
         let document = household_with("    default-profile: family\n", station);
-        parse(&document, "home.yaml").map(|config| config.station.light)
+        parse(&document, "home.yaml").map(|config| config.stations[0].light)
     };
     let with = |lines: &str| format!("    default-profile: family\n{lines}");
 
