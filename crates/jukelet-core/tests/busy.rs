@@ -161,15 +161,19 @@ fn a_start_that_is_not_audible_in_time_is_given_up_and_says_so() {
     // The tile says that it did not play, and the output is told to stop, so that nothing sounds later unseen.
     assert_eq!(lives(&outputs), Some([Live::Failed, Live::Idle]));
     assert!(outputs.contains(&Output::Effect(Effect::Stop { output: speaker() })));
-    assert!(!core.waits(), "nothing is starting any more");
+    assert!(core.waits(), "the mark goes after a while");
 
     // The output's report that it stopped closes the request; nothing of it is recorded as playing. A late start is
     // in `a_late_start_of_an_ended_request_is_stopped_again_a_few_times`.
     assert_eq!(core.step(report(1, Transport::Stopped)), Vec::new());
     assert_eq!(core.step(report(1, Transport::Playing)), Vec::new());
 
-    // The mark stays until the next press, which may start the item again.
-    assert_eq!(core.step(pass(60_000)), Vec::new());
+    // The mark goes by itself after a while, so that it is not taken for what plays (decided by the owner on
+    // 2026-12-01); a press takes it away sooner, and may start the item again.
+    let shown = jukelet_core::FAILED_SHOWN.as_millis() as u64;
+    assert_eq!(core.step(pass(shown - 1)), Vec::new());
+    assert_eq!(lives(&core.step(pass(1))), Some([Live::Idle, Live::Idle]));
+    assert!(!core.waits());
     let outputs = core.step(press(0));
     assert_eq!(plays(&outputs), 1);
     assert_eq!(lives(&outputs), Some([Live::Starting, Live::Idle]));
@@ -329,7 +333,7 @@ fn a_start_that_stops_before_it_is_audible_failed() {
         ]
     );
     assert_eq!(lives(&outputs), Some([Live::Failed, Live::Idle]));
-    assert!(!core.waits());
+    assert!(core.waits(), "the mark goes after a while");
 
     // Replaced: the end of the first request is not even recorded.
     core.step(press(0));

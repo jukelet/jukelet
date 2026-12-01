@@ -66,7 +66,7 @@ fn a_volume_key_written_wrong_is_refused_at_its_line() {
         "profiles.family.volume.max: a volume is from 0 to 100 per cent; found 120",
         "templates.quiet.slots.down.with: `volume.step` says how far a press goes",
         "screens.start.placements.up.with.by: a volume step is from -100 to 100 points, and not 0; found 0",
-        "screens.start.placements.label.with: only the action `volume.step` takes `with`",
+        "screens.start.placements.label.with: only the actions `volume.step` and `playback.play-pause` take `with`",
     ] {
         assert!(
             found

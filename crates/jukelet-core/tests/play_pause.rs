@@ -1,13 +1,13 @@
 //! Core scenarios for the key of play and pause (F-ACT-3, row C9 of the plan for 0.1): it pauses what the station's
-//! output plays of Jukelet's, goes on with what it paused, shows which of the two a press does, and changes nothing
-//! while there is nothing to pause or to go on with.
+//! output plays of Jukelet's, goes on with what it paused, shows which of the two a press does, plays again the item
+//! last asked for when there is neither (D19), and changes nothing while an item still starts.
 
 use jukelet_core::{Core, Effect, Event, Input, Output, PlayId, Setup, SurfaceId, Transport};
 use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::item::Item;
 use jukelet_domain::layout::Grid;
 use jukelet_domain::playback::{Accepts, Encoding, Form, Scheme};
-use jukelet_domain::screen::{Action, Placement, Screen, Target};
+use jukelet_domain::screen::{Action, Placement, Replay, Screen, Target};
 use jukelet_domain::tile::{Icon, Live, Tile};
 use std::collections::BTreeMap;
 
@@ -33,22 +33,30 @@ fn radio() -> Item {
 }
 
 /// A deck of 1 × 2 keys: the radio and play and pause.
-fn node() -> Core {
-    let placements = [Target::Item(radio().id), Target::Action(Action::PlayPause)]
-        .into_iter()
-        .enumerate()
-        .map(|(index, target)| Placement {
-            key: format!("key-{index}").parse().unwrap(),
-            order: index as i32,
-            label: String::new(),
-            icon: None,
-            target: Some(target),
-        });
+fn setup() -> Setup {
+    setup_with(Replay::Always)
+}
+
+/// The deck, with a key of play and pause that plays again as `replay` says.
+fn setup_with(replay: Replay) -> Setup {
+    let placements = [
+        Target::Item(radio().id),
+        Target::Action(Action::PlayPause { replay }),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, target)| Placement {
+        key: format!("key-{index}").parse().unwrap(),
+        order: index as i32,
+        label: String::new(),
+        icon: None,
+        target: Some(target),
+    });
     let screens = BTreeMap::from([(
         "home".parse().unwrap(),
         Screen::new("home".parse().unwrap(), "Start", placements).unwrap(),
     )]);
-    let mut core = Core::new(Setup {
+    Setup {
         screens,
         home: "home".parse().unwrap(),
         items: vec![radio()],
@@ -56,7 +64,15 @@ fn node() -> Core {
         transformers: vec![],
         light: None,
         volume_ceiling: 100,
-    });
+    }
+}
+
+fn node() -> Core {
+    node_with(Replay::Always)
+}
+
+fn node_with(replay: Replay) -> Core {
+    let mut core = Core::new(setup_with(replay));
     core.step(Input::SurfaceAttached {
         surface: DECK,
         grid: Grid::new(1, 2).unwrap(),
@@ -245,4 +261,157 @@ fn a_transition_answers_going_on_and_another_request_answers_nothing() {
             .iter()
             .any(|output| matches!(output, Output::Event(Event::PlayPauseRefused { .. })))
     );
+}
+
+/// With nothing playing or paused, the key plays again the item last asked for: after it stopped, and after a start
+/// that did not play, as a stream that was busy (decided by the owner on 2026-12-01).
+#[test]
+fn with_nothing_to_pause_the_key_plays_the_last_item_again() {
+    let mut core = node();
+    core.step(press(RADIO));
+    core.step(reported(Transport::Stopped));
+    let again = core.step(press(PLAY_PAUSE));
+    let played = (again.iter()).find_map(|output| match output {
+        Output::Effect(Effect::Play { item, play, .. }) => Some((*item, *play)),
+        _ => None,
+    });
+    assert_eq!(played, Some((radio().id, PlayId(2))));
+    let shown = tiles(&again).unwrap();
+    assert_eq!(shown[RADIO].live, Live::Starting);
+    assert_ne!(shown[PLAY_PAUSE].live, Live::Refused);
+    // A start that did not play is played again too.
+    let timeout = jukelet_core::STARTING_TIMEOUT.as_millis() as u32;
+    core.step(Input::TimePassed { millis: timeout });
+    let again = core.step(press(PLAY_PAUSE));
+    let played = (again.iter()).find_map(|output| match output {
+        Output::Effect(Effect::Play { item, play, .. }) => Some((*item, *play)),
+        _ => None,
+    });
+    assert_eq!(played, Some((radio().id, PlayId(3))));
+    assert_eq!(tiles(&again).unwrap()[RADIO].live, Live::Starting);
+}
+
+/// An item that ended by itself, as a story does, or that Jukelet stopped, is played again too, as the owner decided
+/// (D19): the core does not know what others play on the output, and a press may take it from them.
+#[test]
+fn an_item_that_ended_or_was_stopped_is_played_again() {
+    let mut core = node();
+    core.step(press(RADIO));
+    core.step(reported(Transport::Playing));
+    core.step(reported(Transport::Stopped));
+    let again = core.step(press(PLAY_PAUSE));
+    assert!(
+        again
+            .iter()
+            .any(|output| matches!(output, Output::Effect(Effect::Play { .. })))
+    );
+    core.step(Input::TransportChanged {
+        output: speaker(),
+        play: PlayId(2),
+        state: Transport::Playing,
+    });
+    let stopped = core.step(Input::StopRequested { output: speaker() });
+    assert!(stopped.contains(&Output::Effect(Effect::Stop { output: speaker() })));
+    core.step(Input::TransportChanged {
+        output: speaker(),
+        play: PlayId(2),
+        state: Transport::Stopped,
+    });
+    let again = core.step(press(PLAY_PAUSE));
+    let played = (again.iter()).find_map(|output| match output {
+        Output::Effect(Effect::Play { item, play, .. }) => Some((*item, *play)),
+        _ => None,
+    });
+    assert_eq!(played, Some((radio().id, PlayId(3))));
+}
+
+/// What was asked for on another output is not played on the station's new one.
+#[test]
+fn an_item_of_another_output_is_not_played_again() {
+    let mut core = node();
+    core.step(press(RADIO));
+    core.step(reported(Transport::Playing));
+    core.step(reported(Transport::Stopped));
+    let mut moved = setup();
+    moved.default_output = "kitchen".parse().unwrap();
+    core.step(Input::SetupChanged {
+        setup: Box::new(moved),
+    });
+    core.step(Input::OutputAttached {
+        output: "kitchen".parse().unwrap(),
+        accepts: Accepts {
+            schemes: vec![Scheme::Http],
+            ..Accepts::default()
+        },
+    });
+    let pressed = core.step(press(PLAY_PAUSE));
+    assert!(
+        !pressed
+            .iter()
+            .any(|output| matches!(output, Output::Effect(Effect::Play { .. })))
+    );
+    assert_eq!(tiles(&pressed).unwrap()[PLAY_PAUSE].live, Live::Refused);
+}
+
+#[test]
+fn an_item_gone_from_the_configuration_is_not_played_again() {
+    let mut core = node();
+    core.step(press(RADIO));
+    let timeout = jukelet_core::STARTING_TIMEOUT.as_millis() as u32;
+    core.step(Input::TimePassed { millis: timeout });
+    // The same screens, without the radio among the items.
+    let mut setup = setup();
+    setup.items.clear();
+    core.step(Input::SetupChanged {
+        setup: Box::new(setup),
+    });
+    let pressed = core.step(press(PLAY_PAUSE));
+    assert!(
+        pressed
+            .iter()
+            .any(|output| matches!(output, Output::Event(Event::PlayRefused { .. })))
+    );
+    assert_eq!(tiles(&pressed).unwrap()[PLAY_PAUSE].live, Live::Refused);
+}
+
+/// A key with `replay: after-stop` plays again what did not play or what Jukelet stopped, and not what the output
+/// stopped by itself; one with `replay: never` plays nothing again (the owner asked on 2026-12-01 for this to be set
+/// per household).
+#[test]
+fn what_a_key_plays_again_is_set_by_its_replay() {
+    let ended = |replay| {
+        let mut core = node_with(replay);
+        core.step(press(RADIO));
+        core.step(reported(Transport::Playing));
+        core.step(reported(Transport::Stopped));
+        core.step(press(PLAY_PAUSE))
+    };
+    let stopped = |replay| {
+        let mut core = node_with(replay);
+        core.step(press(RADIO));
+        core.step(reported(Transport::Playing));
+        core.step(Input::StopRequested { output: speaker() });
+        core.step(reported(Transport::Stopped));
+        core.step(press(PLAY_PAUSE))
+    };
+    let failed = |replay| {
+        let mut core = node_with(replay);
+        core.step(press(RADIO));
+        core.step(reported(Transport::Stopped));
+        core.step(press(PLAY_PAUSE))
+    };
+    let plays = |outputs: Vec<Output>| {
+        outputs
+            .iter()
+            .any(|output| matches!(output, Output::Effect(Effect::Play { .. })))
+    };
+    assert!(plays(ended(Replay::Always)));
+    assert!(!plays(ended(Replay::AfterStop)));
+    assert!(plays(stopped(Replay::AfterStop)));
+    assert!(plays(failed(Replay::AfterStop)));
+    for case in [ended, stopped, failed] {
+        let refused = case(Replay::Never);
+        assert!(!plays(refused.clone()));
+        assert_eq!(tiles(&refused).unwrap()[PLAY_PAUSE].live, Live::Refused);
+    }
 }
