@@ -114,6 +114,9 @@ pub struct WithDocument {
     pub by: Option<i64>,
     #[serde(default)]
     pub replay: Option<ReplayDocument>,
+    /// The profile `profile.switch` makes active.
+    #[serde(default)]
+    pub profile: Option<ConfigKey>,
 }
 
 /// What the key of play and pause plays again, as written.
@@ -148,6 +151,13 @@ fn play_pause(
         );
         return None;
     }
+    if with.is_some_and(|with| with.profile.is_some()) {
+        problem(
+            format!("{at}.with.profile"),
+            "`playback.play-pause` takes `replay` in `with`, not `profile`".into(),
+        );
+        return None;
+    }
     let replay = with
         .and_then(|with| with.replay)
         .map_or(Replay::Always, ReplayDocument::replay);
@@ -162,6 +172,12 @@ pub struct VolumeDocument {
     pub max: i64,
 }
 
+/// The actions of a slot that take `with`, as a problem names them.
+const SLOT_ACTIONS_WITH: &str = "`volume.step` and `playback.play-pause`";
+
+/// The actions of a placement that take `with`, as a problem names them.
+const PLACEMENT_ACTIONS_WITH: &str = "`volume.step`, `playback.play-pause` and `profile.switch`";
+
 /// How far one press on a volume key goes at most, in points either way.
 pub const VOLUME_STEP: i64 = 100;
 
@@ -169,15 +185,22 @@ pub const VOLUME_STEP: i64 = 100;
 /// step out of range, is a problem. `at` is where the action is written.
 fn volume_step(
     volume: bool,
+    // The actions that take `with` where this one is written, for the problem of a `with` on another.
+    taking: &str,
     with: Option<&WithDocument>,
     at: &str,
     problem: &mut impl FnMut(String, String),
 ) -> Option<Action> {
     match (volume, with) {
-        (true, Some(with)) if with.replay.is_some() => {
+        (true, Some(with)) if with.replay.is_some() || with.profile.is_some() => {
+            let other = if with.replay.is_some() {
+                "replay"
+            } else {
+                "profile"
+            };
             problem(
-                format!("{at}.with.replay"),
-                "`volume.step` takes `by` in `with`, not `replay`".into(),
+                format!("{at}.with.{other}"),
+                format!("`volume.step` takes `by` in `with`, not `{other}`"),
             );
             None
         }
@@ -213,11 +236,44 @@ fn volume_step(
         (false, Some(_)) => {
             problem(
                 format!("{at}.with"),
-                "only the actions `volume.step` and `playback.play-pause` take `with`".into(),
+                format!("only the actions {taking} take `with`"),
             );
             None
         }
         (false, None) => None,
+    }
+}
+
+/// The profile of a `profile.switch`, from its `with`, which names one and nothing else. `at` is where the action is
+/// written. Whether the profile is there and can be chosen on the station is checked with the station.
+fn profile_switch(
+    with: Option<&WithDocument>,
+    at: &str,
+    problem: &mut impl FnMut(String, String),
+) -> Option<ConfigKey> {
+    match with {
+        Some(WithDocument {
+            by: None,
+            replay: None,
+            profile: Some(profile),
+        }) => Some(profile.clone()),
+        Some(WithDocument {
+            profile: Some(_), ..
+        }) => {
+            problem(
+                format!("{at}.with"),
+                "`profile.switch` takes `profile` in `with`, and nothing else".into(),
+            );
+            None
+        }
+        _ => {
+            problem(
+                format!("{at}.with"),
+                "`profile.switch` names the profile it makes active, as `with: { profile: mia }`"
+                    .into(),
+            );
+            None
+        }
     }
 }
 
@@ -376,6 +432,18 @@ pub struct ProfileDocument {
     /// Behaviour values for this profile, and by item type for it (ADR 0010, rungs 4 and 5).
     #[serde(default)]
     pub behaviours: BehavioursDocument,
+    /// When a station goes back from this profile to its default (F-PRF-8). Without it, the profile stays until
+    /// someone switches.
+    #[serde(default, rename = "return")]
+    pub return_to_default: Option<ReturnDocument>,
+}
+
+/// The return of a station to its default profile, as written.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct ReturnDocument {
+    /// How long nobody touches a surface of the station: a whole number and `s`, `m` or `h`, as in `30m` or `4h`.
+    pub after_inactivity: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -460,6 +528,9 @@ pub enum ActionDocument {
     VolumeStep,
     #[serde(rename = "playback.play-pause")]
     PlayPause,
+    /// Makes the profile of its `with` the station's active one (F-PRF-2).
+    #[serde(rename = "profile.switch")]
+    ProfileSwitch,
 }
 
 /// An item, by its Jukelet identifier or by where a source has it.
@@ -868,7 +939,13 @@ fn template(at: &str, written: &TemplateDocument) -> Result<Vec<Slot>, Vec<Probl
         let pausing = slot.action == Some(SlotActionDocument::PlayPause);
         let stepped = match pausing {
             true => play_pause(slot.with.as_ref(), &at, &mut problem),
-            false => volume_step(volume, slot.with.as_ref(), &at, &mut problem),
+            false => volume_step(
+                volume,
+                SLOT_ACTIONS_WITH,
+                slot.with.as_ref(),
+                &at,
+                &mut problem,
+            ),
         };
         let content = match (slot.action, slot.widget) {
             (Some(SlotActionDocument::Back), None) => SlotContent::Action(Action::Back),
@@ -983,6 +1060,8 @@ pub fn validate_with(
     // Screens, with their items resolved.
     let mut screens = BTreeMap::new();
     let mut items: BTreeMap<ItemId, ItemAtSource> = BTreeMap::new();
+    // Where a placement switches to a profile, and to which, checked with the station.
+    let mut switches: Vec<(String, ConfigKey)> = Vec::new();
     for (key, screen) in &document.screens {
         let mut placements = Vec::new();
         for (placement_key, placement) in &screen.placements {
@@ -1038,13 +1117,24 @@ pub fn validate_with(
                 );
             }
             let volume = placement.action == Some(ActionDocument::VolumeStep);
-            let pausing = placement.action == Some(ActionDocument::PlayPause);
-            let stepped = match pausing {
-                true => play_pause(placement.with.as_ref(), &at, &mut problem),
-                false => volume_step(volume, placement.with.as_ref(), &at, &mut problem),
+            let with = placement.with.as_ref();
+            let (stepped, switched) = match placement.action {
+                Some(ActionDocument::PlayPause) => (play_pause(with, &at, &mut problem), None),
+                Some(ActionDocument::ProfileSwitch) => {
+                    let profile = profile_switch(with, &at, &mut problem);
+                    if let Some(profile) = &profile {
+                        switches.push((format!("{at}.with.profile"), profile.clone()));
+                    }
+                    (None, profile)
+                }
+                _ => (
+                    volume_step(volume, PLACEMENT_ACTIONS_WITH, with, &at, &mut problem),
+                    None,
+                ),
             };
             let target = match (&placement.screen, placement.action, placement.widget) {
                 (Some(to), _, _) => Some(Target::Screen(to.clone())),
+                (None, Some(ActionDocument::ProfileSwitch), _) => switched.map(Target::Profile),
                 (None, Some(ActionDocument::Back), _) => Some(Target::Action(Action::Back)),
                 (None, Some(ActionDocument::Home), _) => Some(Target::Action(Action::Home)),
                 (None, Some(ActionDocument::PlayPause), _) => stepped.map(Target::Action),
@@ -1063,10 +1153,24 @@ pub fn validate_with(
             }
             let icon = (placement.icon.as_ref())
                 .and_then(|written| self::icon(&format!("{at}.icon"), written, &mut problem));
+            // A key of a profile is named and drawn as the profile is, unless the placement says otherwise. A problem
+            // with the profile's icon is said once, where the profile writes it.
+            let mut label = placement.label.clone();
+            let mut icon = icon;
+            if let Some(Target::Profile(profile)) = &target
+                && let Some(written) = document.profiles.get(profile)
+            {
+                label.get_or_insert_with(|| written.name.clone());
+                if icon.is_none() {
+                    let mut quiet = |_: String, _: String| {};
+                    icon = (written.icon.as_ref())
+                        .and_then(|written| self::icon("", written, &mut quiet));
+                }
+            }
             placements.push(Placement {
                 key: placement_key.clone(),
                 order: placement.order,
-                label: placement.label.clone().unwrap_or_default(),
+                label: label.unwrap_or_default(),
                 icon,
                 target,
             });
@@ -1134,6 +1238,21 @@ pub fn validate_with(
         let mut known = Profile::new(key.clone(), profile.name.clone(), profile.home.clone())
             .with_volume_ceiling(volume_ceiling);
         known.icon = icon;
+        if let Some(written) = &profile.return_to_default {
+            match seconds(&written.after_inactivity).filter(|after| *after > 0) {
+                Some(after) => known = known.returning_after(after),
+                None => {
+                    let written = &written.after_inactivity;
+                    problem(
+                        format!("profiles.{key}.return.after-inactivity"),
+                        format!(
+                            "a time is a whole number above 0 and 's', 'm' or 'h', as in '30m' or '4h'; \
+                             found '{written}'"
+                        ),
+                    );
+                }
+            }
+        }
         profiles.insert(key.clone(), known);
         if !document.screens.contains_key(&profile.home) {
             let home = &profile.home;
@@ -1296,6 +1415,14 @@ pub fn validate_with(
             None
         }
     };
+
+    // A key may switch to a profile that a station does not offer, as a screen shared by several stations will: it is
+    // marked unavailable there. A profile that is not there at all is a mistake.
+    for (at, profile) in switches {
+        if !document.profiles.contains_key(&profile) {
+            problem(at, format!("there is no profile '{profile}'"));
+        }
+    }
 
     // Behaviour values (ADR 0010), each read with the definition of its behaviour.
     let profiles: BTreeSet<&ConfigKey> = document.profiles.keys().collect();

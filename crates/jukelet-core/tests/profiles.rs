@@ -2,12 +2,12 @@
 //! default, it can be switched to a selectable profile, and it decides the home screen and the volume ceiling.
 
 use jukelet_core::profile::{Profile, Profiles};
-use jukelet_core::{Core, Effect, Event, Input, Output, Setup, SurfaceId, VolumeRefusal};
+use jukelet_core::{Core, Effect, Event, Input, Output, Setup, SurfaceId, Switch, VolumeRefusal};
 use jukelet_domain::id::ConfigKey;
 use jukelet_domain::layout::Grid;
 use jukelet_domain::playback::Accepts;
 use jukelet_domain::screen::{Action, Placement, Screen, Target};
-use jukelet_domain::tile::{Icon, Tile, Widget};
+use jukelet_domain::tile::{Badge, BadgeKind, Corner, Icon, Live, Tile, Widget};
 use std::collections::BTreeMap;
 
 const DECK: SurfaceId = SurfaceId(1);
@@ -29,7 +29,11 @@ fn placement(key: &str, order: i32, label: &str, target: Target) -> Placement {
 
 /// The family's home "stories" opens "music"; Mia's home "mia" shows the active profile and has a louder key.
 fn screens() -> BTreeMap<ConfigKey, Screen> {
-    let stories = [placement("music", 0, "Music", Target::Screen(key("music")))];
+    let stories = [
+        placement("music", 0, "Music", Target::Screen(key("music"))),
+        placement("to-mia", 1, "Mia", Target::Profile(key("mia"))),
+        placement("to-leo", 2, "Leo", Target::Profile(key("leo"))),
+    ];
     let music = [placement("back", 0, "", Target::Action(Action::Back))];
     let mia = [
         placement("who", 0, "", Target::Widget(Widget::ActiveProfile)),
@@ -56,6 +60,15 @@ fn mia() -> Profile {
     Profile::new(key("mia"), "Mia", key("mia"))
         .with_icon(Icon::Emoji("🦄".into()))
         .with_volume_ceiling(30)
+}
+
+/// Mia, whom the station leaves after a minute alone.
+fn mia_returning() -> Profile {
+    mia().returning_after(60)
+}
+
+fn pass(millis: u32) -> Input {
+    Input::TimePassed { millis }
 }
 
 /// A station whose default is the family and on which these profiles can be chosen.
@@ -133,6 +146,7 @@ fn a_switch_takes_every_surface_to_the_new_home_and_forgets_its_history() {
             &Event::ProfileSwitched {
                 profile: key("mia"),
                 from: key("family"),
+                why: Switch::Asked,
             },
             &Event::ScreenShown {
                 surface: DECK,
@@ -243,6 +257,7 @@ fn a_change_that_takes_the_active_profile_away_goes_back_to_the_default() {
             &Event::ProfileSwitched {
                 profile: key("family"),
                 from: key("mia"),
+                why: Switch::Unselectable,
             },
             &Event::ScreenShown {
                 surface: DECK,
@@ -275,4 +290,95 @@ fn a_surface_that_left_comes_back_to_the_home_of_the_profile_active_now() {
 fn profiles_are_refused_without_their_default_or_with_a_key_twice() {
     assert!(Profiles::new(vec![mia()], &key("family")).is_none());
     assert!(Profiles::new(vec![family(), family()], &key("family")).is_none());
+}
+
+#[test]
+fn a_key_of_a_profile_switches_to_it_and_one_the_station_does_not_offer_is_refused() {
+    let mut core = Core::new(setup(vec![family(), mia()]));
+    let outputs = core.step(attach(DECK));
+    let (_, tiles) = sent(&outputs, DECK).unwrap();
+    assert_eq!(tiles[1].label, "Mia");
+    assert!(tiles[1].badges.is_empty());
+    assert_eq!(
+        tiles[2].badges,
+        [Badge {
+            kind: BadgeKind::Unavailable,
+            corner: Corner::TopRight,
+        }]
+    );
+
+    let outputs = core.step(Input::KeyPressed {
+        surface: DECK,
+        key: 2,
+    });
+    assert_eq!(
+        events(&outputs),
+        [&Event::ProfileSwitchRefused {
+            profile: key("leo")
+        }]
+    );
+    assert_eq!(sent(&outputs, DECK).unwrap().1[2].live, Live::Refused);
+
+    let outputs = core.step(Input::KeyPressed {
+        surface: DECK,
+        key: 1,
+    });
+
+    assert_eq!(
+        events(&outputs)[0],
+        &Event::ProfileSwitched {
+            profile: key("mia"),
+            from: key("family"),
+            why: Switch::Asked,
+        }
+    );
+    assert_eq!(sent(&outputs, DECK).unwrap().0, key("mia"));
+}
+
+#[test]
+fn a_station_left_alone_goes_back_to_its_default_profile() {
+    let mut core = Core::new(setup(vec![family(), mia_returning()]));
+    core.step(attach(DECK));
+    assert!(!core.waits(), "the default profile does not return");
+    core.step(switch("mia"));
+    assert!(core.waits());
+
+    // A press keeps the station Mia's: the minute starts again.
+    core.step(pass(50_000));
+    core.step(Input::KeyPressed {
+        surface: DECK,
+        key: 0,
+    });
+    assert_eq!(core.step(pass(50_000)), []);
+
+    let outputs = core.step(pass(10_000));
+
+    assert_eq!(
+        events(&outputs),
+        [
+            &Event::ProfileSwitched {
+                profile: key("family"),
+                from: key("mia"),
+                why: Switch::Returned,
+            },
+            &Event::ScreenShown {
+                surface: DECK,
+                screen: key("stories"),
+                page: 0,
+            },
+        ]
+    );
+    assert_eq!(core.active_profile().key, key("family"));
+    assert!(!core.waits());
+}
+
+#[test]
+fn a_profile_without_a_return_stays() {
+    let mut core = Core::new(setup(vec![family(), mia()]));
+    core.step(attach(DECK));
+    core.step(switch("mia"));
+
+    assert!(!core.waits());
+    assert_eq!(core.step(pass(u32::MAX)), []);
+    assert_eq!(core.active_profile().key, key("mia"));
 }

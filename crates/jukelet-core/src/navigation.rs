@@ -13,7 +13,7 @@
 //! surface that shows it goes back to the newest screen of its history that is left, or home.
 
 use crate::playback::{Origin, Playback};
-use crate::profile::Profile;
+use crate::profile::{Profile, Profiles};
 use crate::{Effect, Event, Output, SurfaceId};
 use alloc::collections::BTreeMap;
 use alloc::string::String;
@@ -121,6 +121,8 @@ pub(crate) enum Pressed {
     Volume { by: i8 },
     /// The key pauses what the station's output plays, or goes on with what it paused, or plays an item again.
     PlayPause { replay: Replay },
+    /// The key makes this profile the station's active one.
+    Profile { profile: ConfigKey },
     /// The key shows this item, from this placement.
     Item {
         item: ItemId,
@@ -306,6 +308,7 @@ impl Navigation {
         let trail = &mut shown.trail;
         let to = match target {
             Some(Target::Item(item)) => return Pressed::Item { item, origin },
+            Some(Target::Profile(profile)) => return Pressed::Profile { profile },
             Some(Target::Action(Action::Volume { by })) => return Pressed::Volume { by },
             Some(Target::Action(Action::PlayPause { replay })) => {
                 return Pressed::PlayPause { replay };
@@ -362,9 +365,14 @@ impl Navigation {
     /// Composes the tiles of every surface from the screens and from what is playing, and returns an effect
     /// for each surface whose tiles differ from what it was last sent. A surface whose screen is not there,
     /// which only a setup that did not pass validation can cause, is shown empty keys.
-    /// The tiles of every surface that changed since it was last sent them, with what plays now and the station's
-    /// active profile.
-    pub(crate) fn refresh(&mut self, playback: &Playback, profile: &Profile) -> Vec<Output> {
+    /// The tiles of every surface that changed since it was last sent them, with what plays now, the station's
+    /// profiles and its active one.
+    pub(crate) fn refresh(
+        &mut self,
+        playback: &Playback,
+        profiles: &Profiles,
+        profile: &Profile,
+    ) -> Vec<Output> {
         let mut effects = Vec::new();
         for (&surface, shown) in &mut self.surfaces {
             let trail = &shown.trail;
@@ -374,6 +382,7 @@ impl Navigation {
                         screens: &self.screens,
                         back: !trail.history.is_empty(),
                         home: !at_home(trail, &self.home),
+                        profiles,
                         profile,
                     };
                     let tiles = (page.cells.iter().enumerate())
@@ -414,6 +423,8 @@ struct Lead<'a> {
     back: bool,
     /// Whether "home" leads anywhere.
     home: bool,
+    /// The station's profiles, which keys that switch to one show.
+    profiles: &'a Profiles,
     /// The station's active profile, which its widget shows.
     profile: &'a Profile,
 }
@@ -536,6 +547,8 @@ fn tile(
         // A placement without a label of its own is named after its item or its screen.
         Some(Target::Item(item)) => (playback.title(*item), None),
         Some(Target::Screen(to)) => (lead.screens.get(to).map(Screen::name), None),
+        // The configuration names a key of a profile after the profile, and gives it the profile's icon.
+        Some(Target::Profile(_)) => (None, None),
         Some(Target::Action(Action::Back)) => (None, Some("↩")),
         Some(Target::Action(Action::Home)) => (None, Some("🏠")),
         Some(Target::Action(Action::Volume { by })) if *by < 0 => (None, Some("🔉")),
@@ -566,6 +579,11 @@ fn tile(
     // An item the core was not given is one its source does not have, or not now.
     let badges = match target {
         Some(Target::Item(item)) if playback.title(*item).is_none() => vec![Badge {
+            kind: BadgeKind::Unavailable,
+            corner: Corner::TopRight,
+        }],
+        // A profile the station does not offer: a press is refused.
+        Some(Target::Profile(profile)) if lead.profiles.get(profile).is_none() => vec![Badge {
             kind: BadgeKind::Unavailable,
             corner: Corner::TopRight,
         }],

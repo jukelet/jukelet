@@ -7,21 +7,23 @@ use common::*;
 use jukelet_api::error::ErrorKind;
 use jukelet_api::station::{Named, Profile, Profiles, SwitchProfile};
 use jukelet_api::stream::Event;
-use jukelet_api::surface::Screen;
+use jukelet_api::surface::{Gesture, Press, Screen};
 use jukelet_domain::id::ConfigKey;
 use jukelet_host::config::parse;
 use jukelet_host::node::Node;
+use std::time::Duration;
 
 fn key(text: &str) -> ConfigKey {
     text.parse().unwrap()
 }
 
-/// The household of the other tests, with Mia, whose home shows the active profile, selectable on its station.
+/// The household of the other tests, with Mia, whose home shows the active profile, selectable on its station with a key
+/// on the stories, and left for the family after two minutes alone.
 fn document() -> String {
     let profiles = HOUSEHOLD.replacen(
         "  family: { name: Rodzina, home: stories }\n",
         "  family: { name: Rodzina, home: stories }\n  \
-           mia: { name: Mia, home: mia, icon: { emoji: \"🦄\" } }\n  \
+           mia: { name: Mia, home: mia, icon: { emoji: \"🦄\" }, return: { after-inactivity: 2m } }\n  \
            leo: { name: Leo, home: stories }\n",
         1,
     );
@@ -30,8 +32,13 @@ fn document() -> String {
         "    default-profile: family\n    selectable-profiles: [family, mia]\n",
         1,
     );
+    let key = station.replacen(
+        "      gone: {",
+        "      to-mia: { order: 50, action: profile.switch, with: { profile: mia } }\n      gone: {",
+        1,
+    );
     format!(
-        "{station}  mia:\n    name: Mia\n    placements:\n      who: {{ order: 10, widget: active-profile }}\n"
+        "{key}  mia:\n    name: Mia\n    placements:\n      who: {{ order: 10, widget: active-profile }}\n"
     )
 }
 
@@ -177,4 +184,46 @@ fn a_change_that_takes_the_active_profile_away_goes_back_to_the_default() {
     assert!(node.take_changes().contains(&Event::ProfileChanged {
         profiles: only_family
     }));
+}
+
+#[test]
+fn a_key_of_a_profile_switches_and_the_station_returns_when_left_alone() {
+    let mut home = household(&document());
+    let keys = home
+        .node
+        .screen(&Screen {
+            surface: key("deck"),
+        })
+        .unwrap()
+        .keys;
+    let to_mia = keys
+        .iter()
+        .position(|key| key.text == "Mia")
+        .expect("a key shows Mia");
+
+    home.node
+        .press(&Press {
+            surface: key("deck"),
+            key: to_mia as u32,
+            gesture: Gesture::Press,
+        })
+        .unwrap();
+    assert_eq!(shown_screen(&home), key("mia"));
+    home.node.take_log();
+
+    // A minute and a half alone is not enough; two minutes are.
+    home.node.advance(Duration::from_secs(90));
+    assert_eq!(shown_screen(&home), key("mia"));
+    home.node.advance(Duration::from_secs(30));
+
+    assert_eq!(shown_screen(&home), key("stories"));
+    assert_eq!(
+        home.node.station_profile(&query()).unwrap().active,
+        named("family", "Rodzina")
+    );
+    assert!(
+        (home.node.take_log().iter())
+            .any(|line| line.contains("because nobody touched the station")),
+        "a return is logged"
+    );
 }
