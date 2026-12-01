@@ -495,9 +495,150 @@ fn a_hidden_edge_moves_the_whole_tile_inside() {
     // Nothing hidden is the key as it was, and an edge larger than half the key leaves a pixel.
     assert_eq!(Profile::hiding(96, 0), Profile::new(96));
     let all = Profile {
-        size: 16,
         hidden: 40,
+        ..Profile::new(16)
     };
     let drawn = render(&cases[0], None, &all, &theme, &fonts()).unwrap();
+    assert_eq!((drawn.width(), drawn.height()), (16, 16));
+}
+
+/// A shifted profile draws the tile as without the shift and moves it on the key: what moves out of the key is cut,
+/// and the strip that opens on the other side is the background. With a hidden edge, the edge is drawn first and the
+/// shift moves the whole of it. The extremes of what a station may write (8 pixels each way, with an edge of 20 per
+/// cent) stay inside the tile at every size.
+#[test]
+fn a_shift_moves_the_drawn_tile_and_opens_a_strip_of_background() {
+    let theme = Theme::default();
+    let cases = [
+        Tile {
+            live: Live::Playing,
+            ..tile(Some("🚒"), "Strażak Sam")
+        },
+        Tile {
+            live: Live::Starting,
+            badges: vec![Badge {
+                kind: BadgeKind::Unavailable,
+                corner: Corner::TopRight,
+            }],
+            ..tile(None, "Wielki pożar w kuchni strażaka")
+        },
+    ];
+    let shifts: [(u8, i16, i16); 8] = [
+        (0, 1, 1),
+        (0, -1, 0),
+        (2, 1, 1),
+        (4, -3, 2),
+        (0, 8, -8),
+        (0, -8, 8),
+        (20, 8, 8),
+        (20, -8, -8),
+    ];
+    for size in SIZES {
+        for (percent, right, down) in shifts {
+            let unshifted = Profile::hiding(size, percent);
+            let profile = unshifted.shifted(right, down);
+            for case in &cases {
+                let drawn = render(case, None, &profile, &theme, &fonts()).unwrap();
+                let still = render(case, None, &unshifted, &theme, &fonts()).unwrap();
+                assert_eq!((drawn.width(), drawn.height()), (size, size));
+                assert_eq!(
+                    drawn.as_rgb().len(),
+                    usize::from(size) * usize::from(size) * 3
+                );
+                for y in 0..size {
+                    for x in 0..size {
+                        let from = (
+                            i32::from(x) - i32::from(right),
+                            i32::from(y) - i32::from(down),
+                        );
+                        let expected = match (u16::try_from(from.0), u16::try_from(from.1)) {
+                            (Ok(x), Ok(y)) if x < size && y < size => still.pixel(x, y),
+                            _ => Some(theme.background),
+                        };
+                        assert_eq!(
+                            drawn.pixel(x, y),
+                            expected,
+                            "{size}, {percent} %, {right} right, {down} down: ({x}, {y})"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// No shift is the profile and the image as they were, with a hidden edge or without.
+#[test]
+fn no_shift_changes_nothing() {
+    let theme = Theme::default();
+    let playing = Tile {
+        live: Live::Playing,
+        ..tile(Some("🚒"), "Strażak Sam")
+    };
+    for size in SIZES {
+        for percent in [0, 3] {
+            let profile = Profile::hiding(size, percent);
+            assert_eq!(profile.shifted(0, 0), profile);
+            assert_eq!((profile.right, profile.down), (0, 0));
+        }
+    }
+    assert_eq!(
+        render(
+            &playing,
+            None,
+            &Profile::new(96).shifted(0, 0),
+            &theme,
+            &fonts()
+        )
+        .unwrap(),
+        draw(&playing, 96)
+    );
+}
+
+/// The owner's trial on the Stream Deck XL: an edge of 2 per cent and a shift of one pixel right and down leave a band
+/// of three pixels at the left and the top and of one at the right and the bottom, and the frame of what plays is
+/// whole on all four sides.
+#[test]
+fn a_hidden_edge_and_a_shift_together_keep_the_frame_whole() {
+    let theme = Theme::default();
+    let playing = Tile {
+        live: Live::Playing,
+        ..tile(Some("🚒"), "Strażak Sam")
+    };
+    let profile = Profile::hiding(96, 2).shifted(1, 1);
+    let drawn = render(&playing, None, &profile, &theme, &fonts()).unwrap();
+    assert_eq!(ink(&drawn), Some((3, 3, 94, 94)));
+    for along in [3, 48, 94] {
+        for (x, y) in [(3, along), (94, along), (along, 3), (along, 94)] {
+            assert_eq!(drawn.pixel(x, y), Some(theme.accent), "({x}, {y})");
+        }
+    }
+}
+
+/// A shift larger than the key, which a station cannot write but a profile can hold, leaves the key empty.
+#[test]
+fn a_shift_larger_than_the_key_leaves_the_background() {
+    let theme = Theme::default();
+    let playing = Tile {
+        live: Live::Playing,
+        ..tile(Some("🚒"), "Strażak Sam")
+    };
+    for (right, down) in [
+        (72, 0),
+        (0, -72),
+        (i16::MAX, i16::MIN),
+        (i16::MIN, i16::MAX),
+    ] {
+        let profile = Profile::new(72).shifted(right, down);
+        let drawn = render(&playing, None, &profile, &theme, &fonts()).unwrap();
+        assert_eq!((drawn.width(), drawn.height()), (72, 72));
+        assert_eq!(ink(&drawn), None, "{right}, {down}");
+    }
+    let tiny = Profile {
+        hidden: 40,
+        ..Profile::new(16)
+    }
+    .shifted(8, -8);
+    let drawn = render(&playing, None, &tiny, &theme, &fonts()).unwrap();
     assert_eq!((drawn.width(), drawn.height()), (16, 16));
 }
