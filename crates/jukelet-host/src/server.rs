@@ -392,7 +392,11 @@ fn run(
                 drop(answer.send((position, state.collect())));
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
-            Err(mpsc::RecvTimeoutError::Disconnected) => return,
+            // The server stopped: where every session is in its item is kept before the node ends (ADR 0012).
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                node.shut_down();
+                return;
+            }
         }
         // The node's time is this loop's: what the node does after a while, it does when it is told here.
         let now = Instant::now();

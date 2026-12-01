@@ -20,6 +20,7 @@ pub mod light;
 mod navigation;
 mod playback;
 pub mod profile;
+pub mod progress;
 pub mod storage;
 mod volume;
 
@@ -72,6 +73,8 @@ pub struct Setup {
     /// The slots of the household's layout template, which the screens the core makes have: the list of a container's
     /// entries. Without them, such a list has "back" as its first key.
     pub household_slots: Vec<Slot>,
+    /// When an item counts as finished (F-PRG-4).
+    pub finished_rule: progress::FinishedRule,
 }
 
 /// A control surface attached to the node. The host gives each attached surface a handle and uses it in every
@@ -136,6 +139,16 @@ pub enum Input {
         play: PlayId,
         state: Transport,
     },
+    /// The output says how far a request has played, and how long its item is if it knows. The first report of a
+    /// request says where it really began.
+    PositionChanged {
+        output: ConfigKey,
+        play: PlayId,
+        elapsed_ms: u64,
+        duration_ms: Option<u64>,
+    },
+    /// The node is about to stop: where every session is in its item is kept, as a pause would keep it (ADR 0012).
+    ShuttingDown,
     /// The configuration changed, and this is what the node is set up with from now on (ADR 0005). It takes
     /// the place of the old setup as a whole, in this one step. Surfaces and outputs stay attached, and what
     /// plays goes on playing, also an item that no screen shows any more. A screen that is gone leaves the
@@ -358,6 +371,11 @@ pub enum Event {
     StateNotKept {
         reason: String,
     },
+    /// A record the store kept could not be read, and was passed over: the state it held is lost.
+    StateNotRead {
+        collection: String,
+        key: String,
+    },
     /// A press entered a container whose source did not list its entries.
     EntriesNotListed {
         surface: SurfaceId,
@@ -438,6 +456,8 @@ pub enum Effect {
         play: PlayId,
         item: ItemId,
         plan: Plan,
+        /// Where to start, in milliseconds: where the session's owner left the item, or 0 (F-PRG-1, D25).
+        start_ms: u64,
     },
     /// Tell the output to stop what it plays. The output reports `Stopped` for the request it was playing.
     Stop { output: ConfigKey },
@@ -488,6 +508,8 @@ pub struct Core {
     toggled: Option<Toggled>,
     /// What the core asked to keep in this step, given to the host as one [`Effect::Store`] at its end.
     pending: Vec<storage::Write>,
+    /// How far each profile got in each item (ADR 0012).
+    progresses: progress::Progresses,
     /// The entries of the containers whose lists a surface shows or may come back to, and where each was entered
     /// from, so that a list is made again when the behaviours change.
     lists: BTreeMap<ItemId, List>,
@@ -552,6 +574,7 @@ impl Core {
             idle: 0,
             toggled: None,
             pending: Vec::new(),
+            progresses: progress::Progresses::new(setup.finished_rule),
             lists: BTreeMap::new(),
             entering: BTreeMap::new(),
             household_slots: setup.household_slots,
@@ -572,6 +595,11 @@ impl Core {
     /// come back to, or that an output plays or may play again.
     pub fn knows(&self, item: ItemId) -> bool {
         self.playback.item(item).is_some()
+    }
+
+    /// How far `profile` got in `item` (F-PRG-1), if it began it.
+    pub fn progress(&self, profile: &ConfigKey, item: ItemId) -> Option<progress::Progress> {
+        self.progresses.get(profile, item).copied()
     }
 
     /// The station's profiles: those that can be chosen on it, and its default.
@@ -691,7 +719,11 @@ impl Core {
                         surface,
                         output: self.playback.default_output().clone(),
                     })],
-                    None => self.playback.play_pause(surface, replay, &self.active),
+                    None => {
+                        let (progresses, active) = (&self.progresses, &self.active);
+                        let start_of = |item| progresses.start(active, item);
+                        self.playback.play_pause(surface, replay, active, start_of)
+                    }
                 };
                 let wanted = outputs.iter().find_map(|output| match output {
                     Output::Effect(Effect::Pause { .. }) => Some(Transport::Paused),
@@ -808,7 +840,8 @@ impl Core {
                     );
                     return vec![Output::Effect(Effect::ListEntries { surface, item })];
                 }
-                let outputs = self.playback.play(surface, item, origin, &self.active);
+                let start_ms = self.progresses.start(&self.active, item);
+                let outputs = (self.playback).play(surface, item, origin, &self.active, start_ms);
                 if matches!(outputs[..], [Output::Event(Event::PlayRefused { .. })]) {
                     self.navigation.refuse(surface, key);
                 }
@@ -1274,8 +1307,32 @@ impl Core {
                 records,
             } => match collection.as_str() {
                 PIN => self.restore_lockout(&records),
+                progress::COLLECTION => {
+                    let unread = self.progresses.restore(records);
+                    (unread.into_iter())
+                        .map(|key| {
+                            Output::Event(Event::StateNotRead {
+                                collection: collection.clone(),
+                                key,
+                            })
+                        })
+                        .collect()
+                }
                 _ => Vec::new(),
             },
+            Input::PositionChanged {
+                output,
+                play,
+                elapsed_ms,
+                duration_ms,
+            } => {
+                (self.playback).position_changed(&output, play, elapsed_ms, duration_ms);
+                Vec::new()
+            }
+            Input::ShuttingDown => {
+                self.playback.shut_down();
+                Vec::new()
+            }
             Input::StoreFailed { reason } => vec![Output::Event(Event::StateNotKept { reason })],
             Input::PinChecked {
                 profile,
@@ -1367,6 +1424,7 @@ impl Core {
                 // container is gone is left as a screen that is gone.
                 self.behaviours = setup.behaviours;
                 self.household_slots = setup.household_slots;
+                self.progresses.rule = setup.finished_rule;
                 self.playback
                     .set(setup.items, setup.default_output, setup.transformers);
                 self.remake_lists();
@@ -1428,10 +1486,27 @@ impl Core {
         let (events, effects): (Vec<Output>, Vec<Output>) = outputs
             .into_iter()
             .partition(|output| matches!(output, Output::Event(_)));
+        // Where sessions are in their items goes to their owners' progress, and is kept with the step.
+        for note in self.playback.take_notes() {
+            let written = self.progresses.record(
+                &note.owner,
+                note.item,
+                note.position_ms,
+                note.duration_ms,
+                note.left,
+            );
+            if let Some(write) = written {
+                self.keep(write);
+            }
+        }
         let profile = (self.profiles.get(&self.active)).unwrap_or(self.profiles.default_profile());
-        let tiles =
-            self.navigation
-                .refresh(&self.playback, &self.profiles, profile, &self.behaviours);
+        let tiles = self.navigation.refresh(
+            &self.playback,
+            &self.profiles,
+            profile,
+            &self.behaviours,
+            &self.progresses,
+        );
         // What the step asked to keep goes last, as one batch, after what anyone sees or hears.
         let kept = (!self.pending.is_empty()).then(|| {
             Output::Effect(Effect::Store {
@@ -1549,7 +1624,7 @@ fn pin_screen(profile: &Profile, shown: PinShown, slots: &[Slot]) -> Screen {
 
 /// The collections the core keeps across a restart: the host reads each one whole when the core is created and gives
 /// it with [`Input::Restored`]. Journals are not read at the start; history is read where it is shown.
-pub const RESTORED: &[&str] = &[PIN];
+pub const RESTORED: &[&str] = &[PIN, progress::COLLECTION];
 
 /// The collection of what wrong PINs did: the record [`LOCKOUT`], the count of wrong PINs in a row and the time the
 /// lock they set still has, in milliseconds, as `2:` or `0:300000`.
@@ -1605,6 +1680,7 @@ mod tests {
             light: None,
             behaviours: Default::default(),
             household_slots: Vec::new(),
+            finished_rule: Default::default(),
         })
     }
 

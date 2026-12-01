@@ -1,0 +1,150 @@
+//! Listening progress (ADR 0012; F-PRG-1, F-PRG-4, F-PRG-6): how far each profile got in each item, and whether it
+//! finished it.
+//!
+//! A record is kept per profile and item: the last position, the item's length if the output said it, and the mark of
+//! a finished item. Only what Jukelet started counts: the position comes from the output's reports about the request
+//! the core gave it, and a request the output stopped for someone else is left where it was last seen (F-PRG-6). A live
+//! stream has no progress. A record is written when its session pauses, ends or is replaced, when the node shuts
+//! down, and otherwise each time the position has moved [`WRITE_EVERY`] since it was last written, so that a power
+//! cut loses at most that much (NF-REL-2).
+//!
+//! Finished is decided when playback of the item ends or is left: by the household's rule, a share of the item
+//! listened to, or all but its last seconds. An item whose length is unknown is never finished by the rule. Once
+//! finished, an item stays finished, also when it is played again (a parent steps back with the commands of row D4).
+//! The time and node of an update and the reset generation of ADR 0012 come with what needs them (merging between
+//! nodes, the restart of a series).
+
+use alloc::collections::BTreeMap;
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+use jukelet_domain::id::{ConfigKey, ItemId};
+use serde::{Deserialize, Serialize};
+
+use crate::storage::{Record, Write};
+
+/// The collection that keeps progress records, under the key `<profile>/<item>`.
+pub const COLLECTION: &str = "progress";
+
+/// How far the position moves between two writes while an item plays (ADR 0012: "at most once per configured
+/// interval (default 30 s)"). The interval is not configured yet.
+pub const WRITE_EVERY: u64 = 30_000;
+
+/// How far a profile got in an item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct Progress {
+    /// Where the listener left it, in milliseconds from its start.
+    pub position_ms: u64,
+    /// How long it is, if the output said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
+    pub finished: bool,
+}
+
+/// When an item counts as finished (F-PRG-4): the household's `finished-rule`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FinishedRule {
+    /// At least this many thousandths of it were listened to.
+    ListenedShare { permille: u16 },
+    /// At most this many milliseconds of it are left.
+    Remaining { ms: u64 },
+}
+
+impl Default for FinishedRule {
+    /// Nine tenths listened to, as the draft's example has it.
+    fn default() -> Self {
+        FinishedRule::ListenedShare { permille: 900 }
+    }
+}
+
+impl FinishedRule {
+    /// Whether an item left at `position_ms` of `duration_ms` is finished; one of unknown length is not.
+    pub fn finished(&self, position_ms: u64, duration_ms: Option<u64>) -> bool {
+        let Some(duration) = duration_ms.filter(|duration| *duration > 0) else {
+            return false;
+        };
+        match *self {
+            FinishedRule::ListenedShare { permille } => {
+                u128::from(position_ms) * 1000 >= u128::from(duration) * u128::from(permille)
+            }
+            FinishedRule::Remaining { ms } => position_ms.saturating_add(ms) >= duration,
+        }
+    }
+}
+
+/// The progress records the node keeps, for every profile and item.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Progresses {
+    records: BTreeMap<(ConfigKey, ItemId), Progress>,
+    pub(crate) rule: FinishedRule,
+}
+
+impl Progresses {
+    pub(crate) fn new(rule: FinishedRule) -> Self {
+        Self {
+            records: BTreeMap::new(),
+            rule,
+        }
+    }
+
+    pub(crate) fn get(&self, profile: &ConfigKey, item: ItemId) -> Option<&Progress> {
+        self.records.get(&(profile.clone(), item))
+    }
+
+    /// Where a play of `item` for `profile` starts: where the profile left it, unless it finished it or never began.
+    pub(crate) fn start(&self, profile: &ConfigKey, item: ItemId) -> u64 {
+        match self.get(profile, item) {
+            Some(progress) if !progress.finished => progress.position_ms,
+            _ => 0,
+        }
+    }
+
+    /// Records where `profile` is in `item`; `left` when playback ends or is left there, which is when the rule
+    /// decides whether it is finished. Returns the write that keeps it, if it changed.
+    pub(crate) fn record(
+        &mut self,
+        profile: &ConfigKey,
+        item: ItemId,
+        position_ms: u64,
+        duration_ms: Option<u64>,
+        left: bool,
+    ) -> Option<Write> {
+        let rule = self.rule;
+        let entry = self.records.entry((profile.clone(), item)).or_default();
+        let before = *entry;
+        entry.position_ms = position_ms;
+        entry.duration_ms = duration_ms.or(entry.duration_ms);
+        entry.finished |= left && rule.finished(position_ms, entry.duration_ms);
+        (*entry != before).then(|| Write::Put {
+            collection: COLLECTION.into(),
+            key: key(profile, item),
+            value: serde_json::to_vec(entry).expect("a progress record is written as JSON"),
+        })
+    }
+
+    /// Takes the records the store kept. A record whose key or value cannot be read is passed over and named in the
+    /// result, so that one damaged record does not cost the others.
+    pub(crate) fn restore(&mut self, records: Vec<Record>) -> Vec<String> {
+        let mut unread = Vec::new();
+        for record in records {
+            let read = parse_key(&record.key).zip(serde_json::from_slice(&record.value).ok());
+            match read {
+                Some(((profile, item), progress)) => {
+                    self.records.insert((profile, item), progress);
+                }
+                None => unread.push(record.key),
+            }
+        }
+        unread
+    }
+}
+
+fn key(profile: &ConfigKey, item: ItemId) -> String {
+    format!("{profile}/{item}")
+}
+
+fn parse_key(key: &str) -> Option<(ConfigKey, ItemId)> {
+    let (profile, item) = key.rsplit_once('/')?;
+    Some((profile.parse().ok()?, item.parse().ok()?))
+}

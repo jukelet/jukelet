@@ -51,6 +51,10 @@ pub enum BadgeKind {
     Unavailable,
     /// The profile that owns the session the tile shows (F-SES-6), by its name for words and by a mark to draw.
     Owner { name: String, mark: OwnerMark },
+    /// The active profile finished the item (F-PRG-7).
+    Finished,
+    /// The active profile began the item and has not finished it (F-PRG-7).
+    InProgress,
 }
 
 /// How an owner badge draws its profile: the profile's emoji, or, for a profile without one, the first letter of its

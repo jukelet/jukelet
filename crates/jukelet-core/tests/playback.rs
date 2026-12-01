@@ -98,6 +98,7 @@ fn node() -> Core {
         light: None,
         behaviours: Default::default(),
         household_slots: Vec::new(),
+        finished_rule: Default::default(),
     })
 }
 
@@ -211,6 +212,7 @@ fn a_press_on_a_tile_plays_its_item_and_the_tile_follows_the_output() {
                 form: radio().forms[0].clone(),
                 via: None
             },
+            start_ms: 0,
         })
     );
     assert_eq!(outputs.len(), 3);

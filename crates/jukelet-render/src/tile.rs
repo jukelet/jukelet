@@ -225,6 +225,17 @@ fn draw(
                     colour: theme.warning,
                     text: false,
                 },
+                BadgeKind::Finished => Mark {
+                    sign: "✔",
+                    colour: theme.foreground,
+                    text: false,
+                },
+                // A bookmark: where the listener left it.
+                BadgeKind::InProgress => Mark {
+                    sign: "🔖",
+                    colour: theme.foreground,
+                    text: false,
+                },
                 BadgeKind::Owner { mark, .. } => match mark {
                     OwnerMark::Emoji(emoji) => Mark {
                         sign: emoji,

@@ -30,7 +30,7 @@ use alloc::vec::Vec;
 use core::time::Duration;
 use jukelet_domain::id::{ConfigKey, ItemId, Slug};
 use jukelet_domain::item::Item;
-use jukelet_domain::playback::{Accepts, Transformer, resolve};
+use jukelet_domain::playback::{Accepts, Form, Transformer, resolve};
 use jukelet_domain::screen::{Replay, ScreenId};
 use jukelet_domain::tile::Live;
 
@@ -58,6 +58,20 @@ pub(crate) struct Playback {
     /// The item last asked for, on which output and by which placement: what a press on play and pause plays again
     /// when nothing of Jukelet's plays or is paused (D19).
     last: Option<Last>,
+    /// Where sessions are in their items, for the progress of their owners, since the core last took them.
+    notes: Vec<Note>,
+}
+
+/// Where a session's owner is in its item, for its progress (ADR 0012): sampled while it plays, or where it was left
+/// when it paused, ended or was replaced (`left`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Note {
+    pub(crate) owner: ConfigKey,
+    pub(crate) item: ItemId,
+    pub(crate) position_ms: u64,
+    pub(crate) duration_ms: Option<u64>,
+    /// Whether playback ended or was left there, which is when finished is decided.
+    pub(crate) left: bool,
 }
 
 /// An attached output.
@@ -151,6 +165,13 @@ pub(crate) struct Session {
     pub(crate) owner: ConfigKey,
     /// The surface of the station whose press started it.
     pub(crate) surface: SurfaceId,
+    /// Whether it plays a live stream, which has no progress.
+    live: bool,
+    /// Where the output last said it is, and how long the item is, if it said.
+    position_ms: Option<u64>,
+    duration_ms: Option<u64>,
+    /// The position last noted for progress: where it started, until it is noted again.
+    noted_ms: u64,
     /// The last transport the output reported for the request; nothing before its first report.
     transport: Option<Transport>,
     /// The last of playing and paused that the output reported for the request: nothing while it has never been
@@ -177,6 +198,18 @@ impl Session {
     /// The item it plays.
     pub(crate) fn item(&self) -> ItemId {
         self.asked.item
+    }
+
+    /// Where its owner is in the item, if the output has said and it is no live stream.
+    fn note(&self, left: bool) -> Option<Note> {
+        let position_ms = self.position_ms.filter(|_| !self.live)?;
+        Some(Note {
+            owner: self.owner.clone(),
+            item: self.asked.item,
+            position_ms,
+            duration_ms: self.duration_ms,
+            left,
+        })
     }
 
     /// Whether the output has never made the request audible: before its first report, and while it transitions.
@@ -217,6 +250,7 @@ impl Playback {
             outputs: BTreeMap::new(),
             next_play: 1,
             last: None,
+            notes: Vec::new(),
         }
     }
 
@@ -283,13 +317,13 @@ impl Playback {
         Vec::new()
     }
 
-    /// An output that leaves ends what it played as by itself: it is played again as an end is ([`Replay`]).
+    /// An output that leaves ends what it played as by itself: it is played again as an end is ([`Replay`]), and its
+    /// owner's progress is where it was last seen.
     pub(crate) fn detach(&mut self, output: &ConfigKey) -> Vec<Output> {
-        if self
-            .outputs
-            .get(output)
-            .is_some_and(|attached| attached.playing.is_some())
+        if let Some(session) =
+            (self.outputs.get(output)).and_then(|attached| attached.playing.as_ref())
         {
+            self.notes.extend(session.note(true));
             Self::ended(&mut self.last, output, Ending::Ended);
         }
         match self.outputs.remove(output) {
@@ -302,15 +336,17 @@ impl Playback {
 
     /// A press on `surface` asked for `item`, from the placement `origin` if a placement showed it, while `owner` was
     /// the station's active profile. Either the output is told to play it in a new session of `owner`, which
-    /// replaces the one it had, or the press is refused with the reason, or, when the output is still starting that
-    /// item, the press is dropped and nothing is returned (flow 1: "a second press on a tile whose play command is
-    /// still starting is dropped").
+    /// replaces the one it had, from `start_ms` unless it is a live stream, or the press is refused with the reason,
+    /// or, when the output is still starting that item, the press is dropped and nothing is returned (flow 1: "a
+    /// second press on a tile whose play command is still starting is dropped"). The progress of a replaced session
+    /// is noted where it was left.
     pub(crate) fn play(
         &mut self,
         surface: SurfaceId,
         item: ItemId,
         origin: Option<Origin>,
         owner: &ConfigKey,
+        start_ms: u64,
     ) -> Vec<Output> {
         let refuse = |reason| {
             vec![Output::Event(Event::PlayRefused {
@@ -346,6 +382,11 @@ impl Playback {
         });
         // The output plays this request in the place of whatever it had: an ended one is over.
         attached.ended = None;
+        let live = matches!(plan.form, Form::HttpStream { live: true, .. });
+        let start_ms = if live { 0 } else { start_ms };
+        if let Some(replaced) = &attached.playing {
+            self.notes.extend(replaced.note(true));
+        }
         attached.playing = Some(Session {
             play,
             asked: Asked {
@@ -355,6 +396,10 @@ impl Playback {
             },
             owner: owner.clone(),
             surface,
+            live,
+            position_ms: None,
+            duration_ms: None,
+            noted_ms: start_ms,
             transport: None,
             audible: None,
             waited: 0,
@@ -371,6 +416,7 @@ impl Playback {
                 play,
                 item,
                 plan,
+                start_ms,
             }),
         ]
     }
@@ -464,6 +510,10 @@ impl Playback {
         let item = current.asked.item;
         let changed = current.transport != Some(state);
         current.transport = Some(state);
+        // A pause leaves the item where it is, for its progress.
+        if state == Transport::Paused && changed {
+            self.notes.extend(current.note(false));
+        }
         if matches!(state, Transport::Playing | Transport::Paused) {
             current.audible = Some(state);
             // It plays on after all: an end that comes later is the output's own. A report that says again what the
@@ -483,6 +533,9 @@ impl Playback {
             let Some(current) = attached.playing.take() else {
                 return outputs;
             };
+            // Ended by itself, stopped, or taken over by someone else: its progress is where it was last seen
+            // (F-PRG-6).
+            self.notes.extend(current.note(true));
             let ending = match (current.audible, current.stopping) {
                 (None, _) => Ending::Failed,
                 (Some(_), true) => Ending::Stopped,
@@ -496,6 +549,45 @@ impl Playback {
             }
         }
         outputs
+    }
+
+    /// The output says how far a request has played. A report about the output's current request is kept; each time
+    /// the position has moved [`WRITE_EVERY`](crate::progress::WRITE_EVERY) since it was last noted, it is noted for the
+    /// owner's progress. One about a request that was replaced is passed over.
+    pub(crate) fn position_changed(
+        &mut self,
+        output: &ConfigKey,
+        play: PlayId,
+        elapsed_ms: u64,
+        duration_ms: Option<u64>,
+    ) {
+        let Some(session) = (self.outputs.get_mut(output))
+            .and_then(|attached| attached.playing.as_mut())
+            .filter(|session| session.play == play)
+        else {
+            return;
+        };
+        session.position_ms = Some(elapsed_ms);
+        session.duration_ms = duration_ms.or(session.duration_ms);
+        if elapsed_ms.abs_diff(session.noted_ms) >= crate::progress::WRITE_EVERY {
+            session.noted_ms = elapsed_ms;
+            self.notes.extend(session.note(false));
+        }
+    }
+
+    /// Notes where every session is, as the node shuts down.
+    pub(crate) fn shut_down(&mut self) {
+        let sessions = self
+            .outputs
+            .values()
+            .filter_map(|attached| attached.playing.as_ref());
+        let notes: Vec<Note> = sessions.filter_map(|session| session.note(false)).collect();
+        self.notes.extend(notes);
+    }
+
+    /// Where sessions are in their items since this was last asked.
+    pub(crate) fn take_notes(&mut self) -> Vec<Note> {
+        core::mem::take(&mut self.notes)
     }
 
     /// The title of an item the node knows.
@@ -580,6 +672,7 @@ impl Playback {
         surface: SurfaceId,
         replay: Replay,
         owner: &ConfigKey,
+        start_of: impl FnOnce(ItemId) -> u64,
     ) -> Vec<Output> {
         let output = self.default_output.clone();
         match self.now().map(|now| now.live) {
@@ -604,7 +697,8 @@ impl Playback {
             // them, which the owner accepted; `after-stop` does not play again what the output stopped by itself.
             _ => match self.last.clone() {
                 Some(last) if last.output == output && replays(replay, last.ending) => {
-                    self.play(surface, last.item, last.origin, owner)
+                    let start_ms = start_of(last.item);
+                    self.play(surface, last.item, last.origin, owner, start_ms)
                 }
                 _ => vec![Output::Event(Event::PlayPauseRefused { surface, output })],
             },
