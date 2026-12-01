@@ -2,6 +2,7 @@
 //! for one of them and the automatic layout for the others (S-18), and layouts that change under a running node
 //! (ADR 0005).
 
+use jukelet_core::profile::{Profile, Profiles};
 use jukelet_core::{Core, Effect, Event, Input, Output, Setup, SurfaceId};
 use jukelet_domain::id::ConfigKey;
 use jukelet_domain::layout::{Grid, Position};
@@ -90,12 +91,15 @@ fn library(stories: usize, layout: Layout) -> BTreeMap<ConfigKey, Screen> {
 fn setup(screens: BTreeMap<ConfigKey, Screen>) -> Setup {
     Setup {
         screens,
-        home: key("start"),
+        profiles: Profiles::one(Profile::new(
+            "family".parse().unwrap(),
+            "Family",
+            key("start"),
+        )),
         items: Vec::new(),
         default_output: key("living-room"),
         transformers: Vec::new(),
         light: None,
-        volume_ceiling: 100,
     }
 }
 

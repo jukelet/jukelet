@@ -1,5 +1,6 @@
 //! Core scenarios for playback: flow 1, from a key press to the output playing (`docs/architecture/flows.md`).
 
+use jukelet_core::profile::{Profile, Profiles};
 use jukelet_core::{
     Core, Effect, Event, Input, Output, PlayId, Refusal, Setup, SurfaceId, Transport,
 };
@@ -84,12 +85,15 @@ fn node() -> Core {
             "home".parse().unwrap(),
             Screen::new("home".parse().unwrap(), "Start", placements).unwrap(),
         )]),
-        home: "home".parse().unwrap(),
+        profiles: Profiles::one(Profile::new(
+            "family".parse().unwrap(),
+            "Family",
+            "home".parse().unwrap(),
+        )),
         items: vec![bookworm(), radio(), album()],
         default_output: living_room(),
         transformers: vec![Transformer::FileServer, Transformer::StreamProxy],
         light: None,
-        volume_ceiling: 100,
     })
 }
 

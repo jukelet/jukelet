@@ -25,12 +25,14 @@ pub struct Tile {
 }
 
 /// A tile whose content changes by itself (F-ACT-6). Others of F-ACT-6 (clock, timer, remaining limit, series
-/// progress, active profile) and widgets of plugins come with their features.
+/// progress) and widgets of plugins come with their features.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Widget {
     /// What the station's output plays of Jukelet's and its state, with the icon and the label of the placement
     /// whose press started it. Nothing when nothing plays.
     NowPlaying,
+    /// The station's active profile, with its name and icon (F-PRF-7).
+    ActiveProfile,
 }
 
 /// A small mark of state on a corner of a tile (F-TILE-3): one mechanism for every kind, which the core sets from

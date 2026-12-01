@@ -275,6 +275,8 @@ pub struct Node {
     playing: BTreeMap<ConfigKey, Option<Now>>,
     /// What the clients of the stream were last told about each output's playback.
     published: BTreeMap<ConfigKey, Option<Now>>,
+    /// The station's profiles as clients of the stream were last told them.
+    published_profiles: Option<jukelet_api::station::Profiles>,
     /// The address of the stream each output was last handed, for outputs that are played by a client.
     streams: BTreeMap<ConfigKey, String>,
     /// The output that presses play on.
@@ -389,12 +391,11 @@ impl Node {
             .collect();
         let core = Core::new(Setup {
             screens: config.screens.clone(),
-            home: station.home.clone(),
+            profiles: station.profiles.clone(),
             items,
             default_output: default_output.clone(),
             transformers: transformers.clone(),
             light: station.light,
-            volume_ceiling: station.volume_ceiling,
         });
         let mut node = Self {
             core,
@@ -430,6 +431,7 @@ impl Node {
             screens: BTreeMap::new(),
             playing: BTreeMap::new(),
             published: BTreeMap::new(),
+            published_profiles: None,
             streams: BTreeMap::new(),
             default_output: default_output.clone(),
             changes: Vec::new(),
@@ -618,12 +620,11 @@ impl Node {
         self.step(Input::SetupChanged {
             setup: Box::new(Setup {
                 screens: config.screens.clone(),
-                home: station.home.clone(),
+                profiles: station.profiles.clone(),
                 items,
                 default_output,
                 transformers: self.transformers.clone(),
                 light: station.light,
-                volume_ceiling: station.volume_ceiling,
             }),
         });
         self.rename_screens();
@@ -813,12 +814,11 @@ impl Node {
         let station = &self.config.station;
         let setup = Setup {
             screens: self.config.screens.clone(),
-            home: station.home.clone(),
+            profiles: station.profiles.clone(),
             items,
             default_output: self.default_output.clone(),
             transformers: self.transformers.clone(),
             light: station.light,
-            volume_ceiling: station.volume_ceiling,
         };
         self.step(Input::SetupChanged {
             setup: Box::new(setup),
@@ -1085,6 +1085,10 @@ impl Node {
                                 "the output '{output}' plays '{title}', which Jukelet had ended; {then}"
                             ));
                         }
+                        Event::ProfileSwitched { profile, from } => self.log.push(format!(
+                            "the station '{}' listens as the profile '{profile}' now, in place of '{from}'",
+                            self.config.station.key
+                        )),
                         _ => {}
                     }
                     self.follow(&event);

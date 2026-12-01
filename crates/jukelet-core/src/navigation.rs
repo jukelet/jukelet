@@ -3,7 +3,7 @@
 //!
 //! Every surface has its own navigation: the screen and page it shows, and the history of the screens it came
 //! from, which [`Action::Back`] walks and [`Action::Home`] forgets. Opening a screen adds to the history; turning
-//! a page does not. Stations, which share navigation between their surfaces (F-CS-3), come with profiles.
+//! a page does not. Navigation shared between the surfaces of a station (F-CS-3) is not built yet.
 //!
 //! A screen's page is resolved for each surface's grid with the screen's layout and the slots of its layout
 //! template ([`Screen::page`]); a slot's key behaves as a placement with the slot's action would.
@@ -13,6 +13,7 @@
 //! surface that shows it goes back to the newest screen of its history that is left, or home.
 
 use crate::playback::{Origin, Playback};
+use crate::profile::Profile;
 use crate::{Effect, Event, Output, SurfaceId};
 use alloc::collections::BTreeMap;
 use alloc::string::String;
@@ -199,6 +200,30 @@ impl Navigation {
         self.screens != *screens || self.home != *home
     }
 
+    /// Another listener takes the station: every surface goes to the first page of `home` and forgets its history,
+    /// and so does every surface that left, for when it comes back. The mark of a refused press goes. A surface that
+    /// already shows the first page of `home` without a history stays, without an event.
+    pub(crate) fn restart(&mut self, home: ConfigKey) -> Vec<Output> {
+        self.home = home;
+        for (_, trail) in &mut self.departed {
+            *trail = Trail::home(&self.home);
+        }
+        let mut events = Vec::new();
+        for (&surface, shown) in &mut self.surfaces {
+            shown.refused = None;
+            if at_home(&shown.trail, &self.home) {
+                continue;
+            }
+            shown.trail = Trail::home(&self.home);
+            events.push(Output::Event(Event::ScreenShown {
+                surface,
+                screen: self.home.clone(),
+                page: 0,
+            }));
+        }
+        events
+    }
+
     /// A surface attaches. One that was here under the same name comes back to the screen, page and history it
     /// left with, as far as they are still there; another starts on the first page of the home screen. One
     /// that attaches again without having left, with another grid, keeps where it is. The page is the nearest
@@ -337,7 +362,9 @@ impl Navigation {
     /// Composes the tiles of every surface from the screens and from what is playing, and returns an effect
     /// for each surface whose tiles differ from what it was last sent. A surface whose screen is not there,
     /// which only a setup that did not pass validation can cause, is shown empty keys.
-    pub(crate) fn refresh(&mut self, playback: &Playback) -> Vec<Output> {
+    /// The tiles of every surface that changed since it was last sent them, with what plays now and the station's
+    /// active profile.
+    pub(crate) fn refresh(&mut self, playback: &Playback, profile: &Profile) -> Vec<Output> {
         let mut effects = Vec::new();
         for (&surface, shown) in &mut self.surfaces {
             let trail = &shown.trail;
@@ -347,6 +374,7 @@ impl Navigation {
                         screens: &self.screens,
                         back: !trail.history.is_empty(),
                         home: !at_home(trail, &self.home),
+                        profile,
                     };
                     let tiles = (page.cells.iter().enumerate())
                         .map(|(key, cell)| {
@@ -386,6 +414,8 @@ struct Lead<'a> {
     back: bool,
     /// Whether "home" leads anywhere.
     home: bool,
+    /// The station's active profile, which its widget shows.
+    profile: &'a Profile,
 }
 
 /// The tile composer: what a cell of a resolved page looks like now. A slot of the template looks as a
@@ -432,6 +462,9 @@ fn compose(screen: &Screen, cell: &Cell, refused: bool, lead: &Lead, playback: &
 /// What a widget shows now. `label` and `icon` are what it shows while it has nothing to show: those its placement
 /// gives, or none in a slot, which leaves the key dark.
 ///
+/// The active-profile widget shows the name and the icon of the station's active profile, whatever its placement
+/// gives: a profile is always active, so it always has something to show (F-PRF-7).
+///
 /// The now-playing widget shows what the station's output plays of Jukelet's, or the start that timed out on it, as
 /// the placement whose press started it shows it, with the configuration as it is now: its icon, and its label or
 /// else the item's title; and its live state, with the busy indicator while it starts. When that placement is gone,
@@ -446,6 +479,12 @@ fn shows(
     playback: &Playback,
 ) -> Tile {
     match widget {
+        Widget::ActiveProfile => Tile {
+            icon: lead.profile.icon.clone(),
+            label: lead.profile.name.clone(),
+            widget: Some(widget),
+            ..Tile::default()
+        },
         Widget::NowPlaying => match playback.now() {
             None => Tile {
                 icon: icon.cloned(),

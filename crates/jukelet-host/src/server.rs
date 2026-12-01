@@ -45,6 +45,7 @@ use jukelet_api::config::{Change, Overrides};
 use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::node::Overview;
 use jukelet_api::playback::{NowPlaying, Stop};
+use jukelet_api::station::{Profile, SwitchProfile};
 use jukelet_api::stream::{Event, Message, Subscribe, Topic};
 use jukelet_api::surface::{Press, Screen};
 use jukelet_api::{Operation, VERSION};
@@ -87,6 +88,8 @@ pub enum Pages {
 enum Ask {
     Press(Press, oneshot::Sender<Result<(), Error>>),
     Stop(Stop, oneshot::Sender<Result<(), Error>>),
+    SwitchProfile(SwitchProfile, oneshot::Sender<Result<(), Error>>),
+    Profile(Profile, oneshot::Sender<Result<serde_json::Value, Error>>),
     Overview(oneshot::Sender<Result<serde_json::Value, Error>>),
     ConfigChange(Change, oneshot::Sender<Result<(), Error>>),
     ConfigOverrides(oneshot::Sender<Result<serde_json::Value, Error>>),
@@ -331,6 +334,12 @@ fn run(
         match inbox.recv_timeout(TICK) {
             Ok(Ask::Press(press, answer)) => drop(answer.send(node.press(&press))),
             Ok(Ask::Stop(stop, answer)) => drop(answer.send(node.stop(&stop))),
+            Ok(Ask::SwitchProfile(switch, answer)) => {
+                drop(answer.send(node.switch_profile(&switch)))
+            }
+            Ok(Ask::Profile(query, answer)) => {
+                drop(answer.send(node.station_profile(&query).map(json)))
+            }
             Ok(Ask::Overview(answer)) => drop(answer.send(Ok(json(node.overview())))),
             Ok(Ask::ConfigChange(change, answer)) => {
                 drop(answer.send(node.change_configuration(&change)))
@@ -363,6 +372,14 @@ fn run(
                             })
                             .ok()?;
                         Some(Event::PlaybackChanged { playing })
+                    }
+                    Topic::Station { station } => {
+                        let profiles = node
+                            .station_profile(&Profile {
+                                station: station.clone(),
+                            })
+                            .ok()?;
+                        Some(Event::ProfileChanged { profiles })
                     }
                 });
                 drop(answer.send((position, state.collect())));
@@ -535,6 +552,13 @@ async fn command(State(api): State<Api>, Path(name): Path<String>, body: Bytes) 
                 .into_response_or_error(),
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
+        SwitchProfile::NAME => match serde_json::from_slice::<SwitchProfile>(&body) {
+            Ok(switch) => answer(&api, |reply| Ask::SwitchProfile(switch, reply))
+                .await
+                .map(json)
+                .into_response_or_error(),
+            Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
+        },
         _ => failure(
             ErrorKind::Validation,
             "no-such-operation",
@@ -560,6 +584,10 @@ async fn query(State(api): State<Api>, Path(name): Path<String>, uri: Uri) -> Re
         },
         NowPlaying::NAME => match read::<NowPlaying>(&uri) {
             Ok(query) => answer(&api, |reply| Ask::NowPlaying(query, reply)).await,
+            Err(error) => Err(error),
+        },
+        Profile::NAME => match read::<Profile>(&uri) {
+            Ok(query) => answer(&api, |reply| Ask::Profile(query, reply)).await,
             Err(error) => Err(error),
         },
         Overrides::NAME => match read::<Overrides>(&uri) {
@@ -979,6 +1007,9 @@ fn wanted(topics: &[Topic], event: &Event) -> bool {
         ) => surface == changed,
         (Topic::Playback { output }, Event::PlaybackChanged { playing }) => {
             *output == playing.output
+        }
+        (Topic::Station { station }, Event::ProfileChanged { profiles }) => {
+            *station == profiles.station
         }
         _ => false,
     })

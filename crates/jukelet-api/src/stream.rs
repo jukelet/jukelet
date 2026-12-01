@@ -6,6 +6,7 @@
 //! current state again.
 
 use crate::playback::Playing;
+use crate::station::Profiles;
 use crate::surface::Shown;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -37,6 +38,11 @@ pub enum Topic {
         #[schemars(with = "String")]
         output: ConfigKey,
     },
+    /// The active profile of a station.
+    Station {
+        #[schemars(with = "String")]
+        station: ConfigKey,
+    },
 }
 
 /// From the server: something the client follows has changed.
@@ -60,4 +66,7 @@ pub enum Event {
     },
     /// The output's playback is this now.
     PlaybackChanged { playing: Playing },
+    /// The station's profiles are these now: another profile became active, or the configuration changed which can
+    /// be chosen.
+    ProfileChanged { profiles: Profiles },
 }

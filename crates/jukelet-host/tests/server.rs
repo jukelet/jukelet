@@ -645,6 +645,32 @@ fn a_node_without_its_pages_says_how_to_build_them() {
 }
 
 #[test]
+fn a_client_reads_and_switches_the_profile_of_a_station() {
+    let server = serve();
+    let at = server.address();
+    let profile = get(at, "/api/v1/queries/station.profile?station=demo");
+    assert_eq!(
+        (profile.status, profile.json()["active"]["key"].as_str()),
+        (200, Some("family"))
+    );
+    let same = post(
+        at,
+        "/api/v1/commands/station.switch-profile",
+        json!({ "station": "demo", "profile": "family" }),
+    );
+    assert_eq!((same.status, same.json()), (200, Value::Null));
+    let other = post(
+        at,
+        "/api/v1/commands/station.switch-profile",
+        json!({ "station": "demo", "profile": "mia" }),
+    );
+    assert_eq!(
+        (other.status, other.json()["reason"].as_str()),
+        (400, Some("not-selectable"))
+    );
+}
+
+#[test]
 fn a_client_learns_what_the_node_has_and_where_a_stream_is() {
     let server = serve();
     let at = server.address();
@@ -653,8 +679,8 @@ fn a_client_learns_what_the_node_has_and_where_a_stream_is() {
     assert_eq!(
         overview.json(),
         json!({
-            "surfaces": ["deck"], "outputs": ["browser/tab"], "default-output": "browser/tab",
-            "keeps-changes": false,
+            "surfaces": ["deck"], "stations": ["demo"], "outputs": ["browser/tab"],
+            "default-output": "browser/tab", "keeps-changes": false,
         })
     );
     assert_eq!(

@@ -54,6 +54,8 @@ fn every_operation_has_its_path_and_its_method() {
             "node.overview",
             "playback.now-playing",
             "playback.stop",
+            "station.profile",
+            "station.switch-profile",
             "surface.press",
             "surface.screen"
         ]

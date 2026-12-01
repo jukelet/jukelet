@@ -38,6 +38,14 @@
             },
             "type": "array"
           },
+          "stations": {
+            "default": [],
+            "description": "The stations of the node, in the order of their names.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "surfaces": {
             "description": "The attached surfaces that can be named in the API, in the order of their names.",
             "items": {
@@ -245,6 +253,24 @@
               "playing"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "The station's profiles are these now: another profile became active, or the configuration changed which can\nbe chosen.",
+            "properties": {
+              "event": {
+                "const": "profile-changed",
+                "type": "string"
+              },
+              "profiles": {
+                "$ref": "#/components/schemas/Profiles"
+              }
+            },
+            "required": [
+              "event",
+              "profiles"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -312,6 +338,23 @@
         "required": [
           "position",
           "event"
+        ],
+        "type": "object"
+      },
+      "Named": {
+        "additionalProperties": false,
+        "description": "A profile, by its key and its name as people read it.",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "name"
         ],
         "type": "object"
       },
@@ -503,6 +546,50 @@
         ],
         "type": "object"
       },
+      "Profile": {
+        "additionalProperties": false,
+        "description": "`station.profile`: which profile is active on a station, and which can be chosen there.",
+        "properties": {
+          "station": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "station"
+        ],
+        "type": "object"
+      },
+      "Profiles": {
+        "additionalProperties": false,
+        "description": "The profiles of a station.",
+        "properties": {
+          "active": {
+            "$ref": "#/components/schemas/Named",
+            "description": "The profile that listens on the station now."
+          },
+          "default": {
+            "description": "The profile the station starts with.",
+            "type": "string"
+          },
+          "selectable": {
+            "description": "The profiles that can be chosen on the station, in the order it offers them; the default and the active one\nare among them.",
+            "items": {
+              "$ref": "#/components/schemas/Named"
+            },
+            "type": "array"
+          },
+          "station": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "station",
+          "active",
+          "default",
+          "selectable"
+        ],
+        "type": "object"
+      },
       "Screen": {
         "additionalProperties": false,
         "description": "`surface.screen`: what a surface shows now.",
@@ -625,6 +712,23 @@
         ],
         "type": "object"
       },
+      "SwitchProfile": {
+        "additionalProperties": false,
+        "description": "`station.switch-profile`: make a profile the active one of a station (F-PRF-2). Every surface of the station goes to\nthe first page of that profile's home screen. Switching to the profile that is active already changes nothing and\nsucceeds. A profile that cannot be chosen on the station is refused with `not-selectable`.",
+        "properties": {
+          "profile": {
+            "type": "string"
+          },
+          "station": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "station",
+          "profile"
+        ],
+        "type": "object"
+      },
       "Topic": {
         "description": "Something a client can follow.",
         "oneOf": [
@@ -661,6 +765,24 @@
             "required": [
               "topic",
               "output"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "The active profile of a station.",
+            "properties": {
+              "station": {
+                "type": "string"
+              },
+              "topic": {
+                "const": "station",
+                "type": "string"
+              }
+            },
+            "required": [
+              "topic",
+              "station"
             ],
             "type": "object"
           }
@@ -753,6 +875,44 @@
           }
         },
         "summary": "`playback.stop`: stop what Jukelet plays on an output"
+      }
+    },
+    "/api/v1/commands/station.switch-profile": {
+      "post": {
+        "operationId": "station.switch-profile",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SwitchProfile"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "null"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "summary": "`station.switch-profile`: make a profile the active one of a station (F-PRF-2)"
       }
     },
     "/api/v1/commands/surface.press": {
@@ -887,6 +1047,44 @@
           }
         },
         "summary": "`playback.now-playing`: what Jukelet is playing on an output"
+      }
+    },
+    "/api/v1/queries/station.profile": {
+      "get": {
+        "operationId": "station.profile",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "station",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Profiles"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "summary": "`station.profile`: which profile is active on a station, and which can be chosen there"
       }
     },
     "/api/v1/queries/surface.screen": {

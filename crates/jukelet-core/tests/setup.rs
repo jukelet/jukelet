@@ -2,6 +2,7 @@
 //! the place of the old one in one step, and only what it changes shows.
 
 use jukelet_core::light::{Dim, Light};
+use jukelet_core::profile::{Profile, Profiles};
 use jukelet_core::{Core, Effect, Event, Input, Output, PlayId, Setup, SurfaceId, Transport};
 use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::item::Item;
@@ -55,12 +56,15 @@ fn setup(
             key("stories"),
             Screen::new(key("stories"), "Stories", placements).unwrap(),
         )]),
-        home: key("stories"),
+        profiles: Profiles::one(Profile::new(
+            "family".parse().unwrap(),
+            "Family",
+            key("stories"),
+        )),
         items: stories.iter().map(|&number| story(number)).collect(),
         default_output: key(output),
         transformers: Vec::new(),
         light,
-        volume_ceiling: 100,
     }
 }
 
@@ -372,10 +376,14 @@ fn the_mark_of_a_refused_press_goes_only_with_what_the_keys_play() {
     });
     // Only the ceiling of the volume changes: nothing is redrawn.
     let mut ceiling = setup(&[1, 2], &[], "living-room", None);
-    ceiling.volume_ceiling = 80;
+    ceiling.profiles = Profiles::one(
+        Profile::new("family".parse().unwrap(), "Family", key("stories")).with_volume_ceiling(80),
+    );
     assert!(shown(&core.step(changed(ceiling))).is_empty());
     let mut removed = setup(&[1, 2], &[], "living-room", None);
-    removed.volume_ceiling = 80;
+    removed.profiles = Profiles::one(
+        Profile::new("family".parse().unwrap(), "Family", key("stories")).with_volume_ceiling(80),
+    );
     removed.items.remove(1);
     let outputs = core.step(changed(removed));
     assert_eq!(shown(&outputs).len(), 1);
