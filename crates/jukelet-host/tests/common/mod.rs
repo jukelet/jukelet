@@ -211,20 +211,26 @@ impl Output for Fickle {
     }
 }
 
+/// The catalogue a source has from the next time it is asked, when the test set one.
+pub type Changed = Rc<std::cell::Cell<Option<fn() -> SimulatedSource>>>;
+
 /// The catalogue as a service that can be out of reach, and that counts what it is asked.
 struct Remote {
     catalogue: SimulatedSource,
     offline: Rc<std::cell::Cell<bool>>,
     asked: Rc<std::cell::Cell<usize>>,
+    changed: Changed,
 }
 
 impl Remote {
     fn reach(&mut self) -> Result<&mut SimulatedSource, Error> {
         if self.offline.get() {
-            Err(Error::Unreachable("the catalogue does not answer".into()))
-        } else {
-            Ok(&mut self.catalogue)
+            return Err(Error::Unreachable("the catalogue does not answer".into()));
         }
+        if let Some(changed) = self.changed.take() {
+            self.catalogue = changed();
+        }
+        Ok(&mut self.catalogue)
     }
 }
 
@@ -268,6 +274,8 @@ pub struct Simulators {
     /// How many sources were created, and how often any of them was asked for an item.
     pub sources: std::cell::Cell<usize>,
     pub asked: Rc<std::cell::Cell<usize>>,
+    /// When set, the catalogue the source has from the next time it is asked, as a folder whose files changed.
+    pub changed: Changed,
     pub fickle: RefCell<Option<Rc<RefCell<FickleState>>>>,
     pub output: RefCell<Option<Rc<RefCell<SimulatedOutput>>>>,
     pub surface: RefCell<Option<Rc<RefCell<VirtualSurface>>>>,
@@ -284,6 +292,7 @@ impl Plugins for Simulators {
                     catalogue: catalogue(),
                     offline: self.offline.clone(),
                     asked: self.asked.clone(),
+                    changed: self.changed.clone(),
                 }))
             }
             _ => Err("this program has no such source plugin".into()),

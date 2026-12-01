@@ -12,7 +12,7 @@ use jukelet_domain::id::ConfigKey;
 use jukelet_domain::tile::Live;
 use jukelet_host::config::{Layers, parse};
 use jukelet_host::node::Node;
-use jukelet_plugin_simulators::{SimulatedOutput, VirtualSurface};
+use jukelet_plugin_simulators::{Node as Entry, SimulatedOutput, SimulatedSource, VirtualSurface};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -520,4 +520,88 @@ fn an_item_whose_source_was_out_of_reach_is_asked_for_again() {
     home.node.advance(jukelet_host::node::DESCRIBE_AGAIN);
     assert_eq!(home.plugins.asked.get(), asked);
     assert_eq!(home.node.take_log(), Vec::<String>::new());
+}
+
+/// The catalogue after a household changed its files: the album was retagged, the radio station removed, and the
+/// item a tile was missing added.
+fn changed_catalogue() -> SimulatedSource {
+    SimulatedSource::new(vec![
+        Entry::folder(
+            "sam",
+            "Strażak Sam",
+            vec![Entry::track(
+                "sam/1",
+                "Wielki pożar",
+                stream("http://files/sam-1.mp3"),
+            )],
+        ),
+        Entry::track(
+            "album",
+            "Kind of Blue (Legacy)",
+            stream("http://files/album.flac"),
+        ),
+        Entry::track("deleted", "Found again", stream("http://files/found.mp3")),
+    ])
+}
+
+/// Items that changed at their source are seen within a minute without a change of the configuration (D20): a
+/// retagged item shows its new title, a removed one is marked unavailable and an added one plays. Only what
+/// changed is said, and a source out of reach takes away no tile that works.
+#[test]
+fn items_that_changed_at_their_source_are_seen_within_a_minute() {
+    use jukelet_host::node::DESCRIBE_EVERY;
+    use std::time::Duration;
+
+    let mut home = Running::start();
+    let surface = home.surface();
+    let shown = |surface: &Rc<RefCell<VirtualSurface>>| {
+        let surface = surface.borrow();
+        [(0, 1), (0, 2), (1, 0)].map(|(row, column)| surface.image("deck", row, column).cloned())
+    };
+    let before = [
+        drawn(None, "Radio", Live::Idle),
+        drawn(None, "Kind of Blue", Live::Idle),
+        unavailable("Missing", Live::Idle),
+    ];
+    assert_eq!(shown(&surface), before);
+
+    home.plugins.changed.set(Some(changed_catalogue));
+    home.node.advance(DESCRIBE_EVERY - Duration::from_secs(1));
+    assert_eq!(shown(&surface), before, "not asked yet");
+    home.node.advance(Duration::from_secs(1));
+    let after = [
+        unavailable("Radio", Live::Idle),
+        drawn(None, "Kind of Blue (Legacy)", Live::Idle),
+        drawn(None, "Missing", Live::Idle),
+    ];
+    assert_eq!(shown(&surface), after);
+    let said = home.node.take_log();
+    assert!(
+        said.iter()
+            .any(|line| line.contains("does not offer 'trojka'"))
+            && said
+                .iter()
+                .any(|line| line == "items that changed at their sources: 3"),
+        "{said:?}"
+    );
+
+    // Nothing changed since: the sources are asked again, and nothing is said or drawn.
+    let (asked, sent) = (home.plugins.asked.get(), surface.borrow().received("deck"));
+    home.node.advance(DESCRIBE_EVERY);
+    assert!(home.plugins.asked.get() > asked);
+    assert_eq!(home.node.take_log(), Vec::<String>::new());
+    assert_eq!(surface.borrow().received("deck"), sent);
+
+    // The source does not answer: its items stay as they were last described, and that it is away is not said.
+    home.plugins.offline.set(true);
+    home.node.advance(DESCRIBE_EVERY);
+    assert_eq!(shown(&surface), after);
+    assert_eq!(home.node.take_log(), Vec::<String>::new());
+
+    // A press on the added item plays it.
+    home.plugins.offline.set(false);
+    assert!(matches!(
+        home.press(1, 0)[..],
+        [Event::PlayRequested { .. }]
+    ));
 }
