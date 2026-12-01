@@ -10,25 +10,33 @@ use jukelet_plugin_api::host_events::HostEvents;
 use jukelet_plugin_api::output::Output;
 use jukelet_plugin_api::source::Source;
 use jukelet_plugin_api::surface::Surface;
-use jukelet_plugin_api::types::{LocalFile, PlayableForm};
+use jukelet_plugin_api::types::{HttpStream, LocalFile, PlayableForm};
 use jukelet_plugin_simulators::{Node as Entry, SimulatedSource};
 use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// The simulators, with a source whose one item is a file on disk.
+/// The simulators, with a source whose one item is a file on disk, or a stream if one is named.
 struct WithFile {
     simulators: Simulators,
     file: PathBuf,
+    stream: Option<String>,
 }
 
 impl Plugins for WithFile {
     fn source(&self, _: &Slug, _: &Settings) -> Result<Box<dyn Source>, String> {
-        let form = PlayableForm::LocalFile(LocalFile {
-            path: self.file.to_str().unwrap().into(),
-            encoding: Default::default(),
-        });
+        let form = match &self.stream {
+            Some(url) => PlayableForm::HttpStream(HttpStream {
+                url: url.clone(),
+                encoding: Default::default(),
+                live: true,
+            }),
+            None => PlayableForm::LocalFile(LocalFile {
+                path: self.file.to_str().unwrap().into(),
+                encoding: Default::default(),
+            }),
+        };
         Ok(Box::new(SimulatedSource::new(vec![Entry::track(
             "sam/1",
             "Wielki pożar",
@@ -77,16 +85,36 @@ fn serve_with(
     file: PathBuf,
     media: Option<std::net::SocketAddr>,
 ) -> (Server, Arc<Mutex<Option<String>>>) {
+    serve_any(file, None, media)
+}
+
+/// As [`serve`], with a stream at `url` for the source's one item.
+fn serve_stream(url: String) -> (Server, Arc<Mutex<Option<String>>>) {
+    serve_any(PathBuf::new(), Some(url), None)
+}
+
+fn serve_any(
+    file: PathBuf,
+    stream: Option<String>,
+    media: Option<std::net::SocketAddr>,
+) -> (Server, Arc<Mutex<Option<String>>>) {
     let handed = Arc::new(Mutex::new(None));
     let seen = handed.clone();
     let pages = jukelet_host::server::Pages::None;
     let server =
         Server::start_with_media("127.0.0.1:0".parse().unwrap(), pages, media, move |media| {
-            let config = jukelet_host::config::parse(HOUSEHOLD, "home.yaml")
+            // An output that fetches plain HTTP only, so that a stream of HTTPS goes through the proxy.
+            let household = HOUSEHOLD.replace(
+                "browser: { plugin: simulated-output }",
+                "browser: { plugin: simulated-output, settings: { https: false } }",
+            );
+            assert_ne!(household, HOUSEHOLD);
+            let config = jukelet_host::config::parse(&household, "home.yaml")
                 .expect("the household is valid");
             let plugins = WithFile {
                 simulators: Simulators::default(),
                 file,
+                stream,
             };
             let node = Node::start(&config, &plugins, Some(media))?;
             let output = plugins
@@ -285,6 +313,7 @@ fn a_node_without_a_server_cannot_serve_a_file() {
     let plugins = WithFile {
         simulators: Simulators::default(),
         file,
+        stream: None,
     };
     let mut node = Node::start(&config, &plugins, None).unwrap();
     let surface = plugins.simulators.surface.borrow().clone().unwrap();
@@ -362,6 +391,7 @@ fn a_listener_on_every_interface_is_named_by_a_local_address() {
             let plugins = WithFile {
                 simulators: Simulators::default(),
                 file,
+                stream: None,
             };
             let node = Node::start(&config, &plugins, Some(media))?;
             Ok((node, Box::new(|_: &mut Node| {}) as Tick))
@@ -426,4 +456,112 @@ fn an_open_download_does_not_hold_the_server_when_it_stops() {
         stopping.elapsed()
     );
     drop(held);
+}
+
+/// A server of HTTPS on this machine, with the certificate of the tests, that answers every request with `body` as a
+/// radio station would, and keeps the head of each request it was sent, in lower case.
+fn https_station(body: Vec<u8>) -> (u16, Arc<Mutex<Vec<String>>>) {
+    use std::io::{Read, Write};
+    let certificate =
+        rustls::pki_types::CertificateDer::from(include_bytes!("fixtures/tls/server.der").to_vec());
+    let key = rustls::pki_types::PrivateKeyDer::Pkcs8(
+        include_bytes!("fixtures/tls/server-key.der")
+            .to_vec()
+            .into(),
+    );
+    let config = rustls::ServerConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .unwrap()
+    .with_no_client_auth()
+    .with_single_cert(vec![certificate], key)
+    .unwrap();
+    let config = Arc::new(config);
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let heads = Arc::new(Mutex::new(Vec::new()));
+    let kept = heads.clone();
+    std::thread::spawn(move || {
+        for connection in listener.incoming() {
+            let Ok(connection) = connection else { continue };
+            let session = rustls::ServerConnection::new(config.clone()).unwrap();
+            let mut stream = rustls::StreamOwned::new(session, connection);
+            let mut head = Vec::new();
+            let mut byte = [0];
+            while !head.ends_with(b"\r\n\r\n") && stream.read(&mut byte).unwrap_or(0) == 1 {
+                head.push(byte[0]);
+            }
+            kept.lock()
+                .unwrap()
+                .push(String::from_utf8_lossy(&head).to_lowercase());
+            let answer = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: audio/mpeg\r\nContent-Length: {}\r\nicy-name: Radio Test\r\n\
+                 icy-metaint: 8192\r\nX-Other: hidden\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(answer.as_bytes());
+            let _ = stream.write_all(&body);
+            stream.conn.send_close_notify();
+            let _ = stream.flush();
+        }
+    });
+    (port, heads)
+}
+
+/// An HTTPS stream is handed to an output that fetches plain HTTP only as an address of this server, which opens the
+/// stream and passes on its status, the headers a player needs and its bytes (ADR 0015, row C3b of the plan).
+#[test]
+fn an_https_stream_is_served_again_as_plain_http() {
+    jukelet_host::reach_a_test_server(include_bytes!("fixtures/tls/authority.der"));
+    let bytes: Vec<u8> = (0..50_000u32).map(|index| (index % 253) as u8).collect();
+    let (port, heads) = https_station(bytes.clone());
+    let (server, handed) = serve_stream(format!("https://127.0.0.1:{port}/live.mp3"));
+    let path = play(&server, &handed);
+    assert!(path.starts_with("/media/"), "{path}");
+
+    let reply = request(server.address(), "GET", &path, &["Icy-MetaData: 1"], "");
+    assert_eq!(reply.status, 200, "{}", reply.head);
+    assert_eq!(reply.body, bytes);
+    assert!(
+        reply.head.contains("content-type: audio/mpeg"),
+        "{}",
+        reply.head
+    );
+    assert!(
+        reply.head.contains("icy-name: radio test"),
+        "{}",
+        reply.head
+    );
+    assert!(reply.head.contains("icy-metaint: 8192"), "{}", reply.head);
+    assert!(!reply.head.contains("x-other"), "{}", reply.head);
+    let asked = heads.lock().unwrap().clone();
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert!(
+        asked[0].starts_with("get /live.mp3 http/1.1"),
+        "{}",
+        asked[0]
+    );
+    assert!(asked[0].contains("icy-metadata: 1"), "{}", asked[0]);
+    assert!(asked[0].contains("user-agent: jukelet/"), "{}", asked[0]);
+    server.stop();
+}
+
+/// A stream whose server cannot be reached is answered with a refusal that says so, not with silence.
+#[test]
+fn a_stream_that_cannot_be_opened_is_refused() {
+    // A port that nothing listens on.
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = closed.local_addr().unwrap().port();
+    drop(closed);
+    let (server, handed) = serve_stream(format!("https://127.0.0.1:{port}/live.mp3"));
+    let path = play(&server, &handed);
+    let reply = get(server.address(), &path);
+    assert_eq!(reply.status, 503, "{}", reply.head);
+    assert!(
+        String::from_utf8_lossy(&reply.body).contains("stream-unreachable"),
+        "{:?}",
+        String::from_utf8_lossy(&reply.body)
+    );
+    server.stop();
 }

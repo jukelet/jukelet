@@ -143,7 +143,9 @@ forgery from the node) or to track.
 *Mitigation*: all outbound requests go through the host HTTP client (A-6) with per-purpose policies: media and
 icon fetches are size- and type-limited and cannot reach loopback or the node's own API; HTTP actions to private
 addresses are allowed (that is how local integrations work) but only when created by a user with the permission,
-never by a pack without review.
+never by a pack without review. *As built in 0.1*: the stream proxy (ADR 0015, ADR 0031) fetches only the URLs the
+node handed to an output, and its client drops every loopback address a name resolves to, at first and after each
+redirect; private addresses are reached, as a radio server on the local network is.
 
 ### 4.12 Updates and supply chain
 *Threat*: a tampered release, plugin or dependency.

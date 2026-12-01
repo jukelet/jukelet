@@ -10,6 +10,7 @@
 //! asynchronous runtime, in front of the same `pump`.
 
 mod api;
+pub use api::Media;
 #[cfg(test)]
 mod tests;
 
@@ -235,9 +236,10 @@ pub struct Node {
     media_base: Option<String>,
     /// The secret of the names the node serves local files under.
     media_secret: [u8; 16],
-    /// The local files that were handed to an output as a stream, by the name they are served under. Only
-    /// these are served: a file is reachable over HTTP once the household has played it, not before.
-    media: HashMap<String, PathBuf>,
+    /// The local files and the HTTPS streams that were handed to an output as a plain HTTP stream, by the name they
+    /// are served under. Only these are served: a file or a stream is reachable through the node once the household
+    /// has played it, not before.
+    media: HashMap<String, api::Media>,
     /// Rendered tiles by description, render profile and the number of the picture they show, if any, so that a
     /// tile is drawn once, with the hash of their pixels.
     rendered: HashMap<(Tile, Profile, Option<u64>), (Image, String)>,
@@ -370,9 +372,10 @@ impl Node {
         let titles = titles_of(&items);
         let described = by_id(&items);
 
-        // The stream proxy, the other transformer of ADR 0015, is not built yet.
-        let transformers: Vec<Transformer> =
-            media.iter().map(|_| Transformer::FileServer).collect();
+        // Both transformers of ADR 0015 serve what they hand out at the media address.
+        let transformers: Vec<Transformer> = (media.iter())
+            .flat_map(|_| [Transformer::FileServer, Transformer::StreamProxy])
+            .collect();
         let core = Core::new(Setup {
             screens: config.screens.clone(),
             home: station.home.clone(),
@@ -1324,11 +1327,31 @@ impl Node {
             (Some(Transformer::FileServer), Form::LocalFile { path, encoding }, Some(base)) => {
                 let name = api::media_name(&self.media_secret, path);
                 let url = format!("{base}/{name}");
-                self.media.insert(name, PathBuf::from(path));
+                self.media
+                    .insert(name, api::Media::File(PathBuf::from(path)));
                 Ok(PlayableForm::HttpStream(HttpStream {
                     url,
                     encoding: plugin_encoding(encoding),
                     live: false,
+                }))
+            }
+            (
+                Some(Transformer::StreamProxy),
+                Form::HttpStream {
+                    url: source,
+                    encoding,
+                    live,
+                    ..
+                },
+                Some(base),
+            ) => {
+                let name = api::media_name(&self.media_secret, source);
+                let url = format!("{base}/{name}");
+                self.media.insert(name, api::Media::Stream(source.clone()));
+                Ok(PlayableForm::HttpStream(HttpStream {
+                    url,
+                    encoding: plugin_encoding(encoding),
+                    live: *live,
                 }))
             }
             (Some(transformer), _, _) => {

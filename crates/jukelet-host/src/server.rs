@@ -26,7 +26,7 @@
 //! unguessable: a hash of the file's path with a secret the node draws when it starts, so that only a file the node
 //! handed to an output can be fetched, and only by name.
 
-use crate::node::Node;
+use crate::node::{Media, Node};
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::ws::{Message as Frame, WebSocket, WebSocketUpgrade};
@@ -94,7 +94,7 @@ enum Ask {
         oneshot::Sender<Result<serde_json::Value, Error>>,
     ),
     Tile(String, oneshot::Sender<Option<Vec<u8>>>),
-    Media(String, oneshot::Sender<Option<PathBuf>>),
+    Media(String, oneshot::Sender<Option<Media>>),
     /// The current state of topics, and the position it is the state at.
     Snapshot(Vec<Topic>, oneshot::Sender<(u64, Vec<Event>)>),
 }
@@ -337,7 +337,7 @@ fn run(
                 drop(answer.send(node.now_playing(&query).map(json)))
             }
             Ok(Ask::Tile(hash, answer)) => drop(answer.send(node.tile(&hash))),
-            Ok(Ask::Media(name, answer)) => drop(answer.send(node.media(&name).map(PathBuf::from))),
+            Ok(Ask::Media(name, answer)) => drop(answer.send(node.media(&name).cloned())),
             Ok(Ask::Snapshot(topics, answer)) => {
                 let state = topics.iter().filter_map(|topic| match topic {
                     Topic::Surface { surface } => {
@@ -723,7 +723,8 @@ async fn media(State(api): State<Api>, Path(name): Path<String>, headers: Header
         )
     };
     let path = match ask(&api, |reply| Ask::Media(name, reply)).await {
-        Ok(Some(path)) => path,
+        Ok(Some(Media::File(path))) => path,
+        Ok(Some(Media::Stream(url))) => return proxied(url, &headers).await,
         Ok(None) => return missing(),
         Err(error) => return respond(&error),
     };
@@ -765,6 +766,41 @@ async fn media(State(api): State<Api>, Path(name): Path<String>, headers: Header
             file.take(count),
         )))
         .expect("the headers are valid")
+}
+
+/// A stream the node handed out, served through the stream proxy: what the server answered, passed on.
+async fn proxied(url: String, headers: &HeaderMap) -> Response {
+    let asked = (headers.iter())
+        .filter_map(|(name, value)| Some((name.to_string(), value.to_str().ok()?.to_owned())))
+        .collect();
+    match crate::proxy::open(url, asked).await {
+        Ok(answer) => {
+            let mut response = Response::builder()
+                .status(StatusCode::from_u16(answer.status).unwrap_or(StatusCode::BAD_GATEWAY));
+            for (name, value) in &answer.headers {
+                response = response.header(name.as_str(), value.as_str());
+            }
+            response
+                .body(axum::body::Body::from_stream(answer.body))
+                .unwrap_or_else(|_| {
+                    failure(
+                        ErrorKind::Unavailable,
+                        "stream-unreadable",
+                        "the stream's server answered with headers that cannot be passed on",
+                    )
+                })
+        }
+        Err(crate::proxy::Refusal::Busy) => failure(
+            ErrorKind::Unavailable,
+            "proxy-busy",
+            "the node serves as many streams as it can",
+        ),
+        Err(crate::proxy::Refusal::Unreachable(reason)) => failure(
+            ErrorKind::Unavailable,
+            "stream-unreachable",
+            &format!("the stream could not be opened: {reason}"),
+        ),
+    }
 }
 
 /// The first and last byte a `Range` header asks for in a file of `length` bytes; nothing if it asks for what

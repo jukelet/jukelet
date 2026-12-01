@@ -69,6 +69,14 @@ sha2 = { version = "0.11.2", default-features = false }
 syn = { version = "2", default-features = false, features = ["full", "parsing"] }
 tokio = { version = "1.54.1", default-features = false, features = ["fs", "io-util", "macros", "net", "rt", "sync", "time"] }
 tokio-util = { version = "0.7.20", default-features = false, features = ["io"] }
+# The node's client for HTTPS (ADR 0031): the stream proxy, and the sources that fetch from the internet. TLS through
+# rustls with ring, named here because ureq takes no provider without its bundled roots; the system's certificates
+# through rustls-native-certs.
+ureq = { version = "3.5.2", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "0.8.5"
+# The trait of the body the stream proxy hands axum. Already in the build through axum.
+futures-core = { version = "0.3.34", default-features = false }
 # The version axum's WebSocket support uses, so that the tests add no second copy.
 tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
 wit-parser = { version = "0.263.0", default-features = false, features = ["std"] }
