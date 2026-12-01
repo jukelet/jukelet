@@ -1762,8 +1762,7 @@ pub const DESCRIBE_AGAIN: Duration = Duration::from_secs(30);
 pub const DESCRIBE_EVERY: Duration = Duration::from_secs(60);
 
 /// How many items the node asks for again at one tick of [`DESCRIBE_EVERY`]'s round, so that a press waits for no more
-/// than these: on 2026-12-01 a source of local files on a MacBook described 184 items in 25 to 35 ms, about 0.15 ms
-/// each, and a slower machine needs several times that. With the server's tick of 20 ms, 200 items take half a
+/// than these few descriptions, whatever the number of items; with the server's tick of 20 ms, 200 items take half a
 /// second.
 pub const DESCRIBE_AT_ONCE: usize = 8;
 
