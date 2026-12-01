@@ -53,18 +53,25 @@ pub fn device_id(description: &Description) -> String {
                 }
                 'đ' | 'ð' => Some('d'),
                 'ı' => Some('i'),
-                'ą' | 'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => Some('a'),
-                'ć' | 'ç' | 'č' => Some('c'),
-                'ę' | 'è' | 'é' | 'ê' | 'ë' | 'ě' => Some('e'),
-                'ì' | 'í' | 'î' | 'ï' => Some('i'),
-                'ł' => Some('l'),
-                'ń' | 'ñ' | 'ň' => Some('n'),
-                'ó' | 'ò' | 'ô' | 'õ' | 'ö' | 'ø' => Some('o'),
-                'ś' | 'š' | 'ß' => Some('s'),
-                'ù' | 'ú' | 'û' | 'ü' | 'ů' => Some('u'),
-                'ý' | 'ÿ' => Some('y'),
+                'à'..='å' | 'ā' | 'ă' | 'ą' => Some('a'),
+                'ç' | 'ć' | 'ĉ' | 'ċ' | 'č' => Some('c'),
+                'ď' => Some('d'),
+                'è'..='ë' | 'ē' | 'ĕ' | 'ė' | 'ę' | 'ě' => Some('e'),
+                'ĝ' | 'ğ' | 'ġ' | 'ģ' => Some('g'),
+                'ĥ' | 'ħ' => Some('h'),
+                'ì'..='ï' | 'ĩ' | 'ī' | 'ĭ' | 'į' => Some('i'),
+                'ĵ' => Some('j'),
+                'ķ' => Some('k'),
+                'ĺ' | 'ļ' | 'ľ' | 'ŀ' | 'ł' => Some('l'),
+                'ñ' | 'ń' | 'ņ' | 'ň' => Some('n'),
+                'ò'..='ö' | 'ø' | 'ō' | 'ŏ' | 'ő' => Some('o'),
+                'ŕ' | 'ŗ' | 'ř' => Some('r'),
+                'ß' | 'ś' | 'ŝ' | 'ş' | 'š' | 'ș' => Some('s'),
+                'ţ' | 'ť' | 'ŧ' | 'ț' => Some('t'),
+                'ù'..='ü' | 'ũ' | 'ū' | 'ŭ' | 'ů' | 'ű' | 'ų' => Some('u'),
+                'ŵ' => Some('w'),
+                'ý' | 'ÿ' | 'ŷ' => Some('y'),
                 'ź' | 'ż' | 'ž' => Some('z'),
-                'ř' => Some('r'),
                 _ => None,
             };
             match plain {
@@ -401,6 +408,9 @@ mod tests {
             "decomposed"
         );
         assert_eq!(device_id(&named("Kæreste İda")), "kaereste-ida");
+        assert_eq!(device_id(&named("Dormitorul Ştefan")), "dormitorul-stefan");
+        assert_eq!(device_id(&named("Gyerekszoba Ő")), "gyerekszoba-o");
+        assert_eq!(device_id(&named("Źródło Żółwia")), "zrodlo-zolwia");
         assert_eq!(device_id(&named("寝室")), "rincon-000e58a0b1c201400");
     }
 }

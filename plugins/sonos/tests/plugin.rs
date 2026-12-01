@@ -518,8 +518,10 @@ fn only_plain_http_streams_in_an_encoding_a_speaker_plays_are_taken() {
     assert_eq!(room.plugin.volume("salon".into()), Err(Error::NotSupported));
 }
 
+/// A speaker that says it stopped before it began may only be slow to begin; one that has not begun after
+/// `OPENING` cannot play the stream, and the request ends well before the core's own timeout.
 #[test]
-fn a_stream_the_speaker_cannot_open_ends_without_waiting() {
+fn a_stream_the_speaker_cannot_open_ends_after_a_while() {
     let mut room = room(&[]);
     room.host.take();
     room.speakers
@@ -530,8 +532,9 @@ fn a_stream_the_speaker_cannot_open_ends_without_waiting() {
             request(4, stream("http://stream.example/gone.mp3", true)),
         )
         .unwrap();
-    room.tick();
-    room.tick();
+    for _ in 0..6 {
+        room.tick();
+    }
     assert_eq!(
         room.host.take(),
         [
@@ -553,16 +556,27 @@ fn a_stream_the_speaker_cannot_open_ends_without_waiting() {
 fn a_room_with_a_stereo_pair_is_one_speaker() {
     let speakers = Arc::new(Speakers::default());
     speakers.add("192.168.1.38", "Salon");
-    speakers.add("192.168.1.39", "Salon");
-    speakers.with("192.168.1.39", |speaker| {
+    speakers.add("192.168.1.37", "Salon");
+    speakers.with("192.168.1.37", |speaker| {
         speaker.invisible = true;
         speaker.coordinator = Some("192.168.1.38".into());
     });
-    let mut plugin = Sonos::on(speakers, vec![], Box::new(Recorder::new()));
+    let mut plugin = Sonos::on(speakers.clone(), vec![], Box::new(Recorder::new()));
     plugin.poll_at(Instant::now());
     let devices = plugin.devices().unwrap();
     assert_eq!(devices.len(), 1);
     assert_eq!(devices[0].id, "salon");
+    // The part of the pair sorts first by its UDN, and is still not the one played on.
+    plugin
+        .play(
+            "salon".into(),
+            request(1, stream("http://stream.example/a.mp3", true)),
+        )
+        .unwrap();
+    speakers.with("192.168.1.38", |speaker| {
+        assert_eq!(speaker.uri, "x-rincon-mp3radio://stream.example/a.mp3");
+    });
+    speakers.with("192.168.1.37", |speaker| assert_eq!(speaker.uri, ""));
 }
 
 #[test]
@@ -628,4 +642,34 @@ fn a_speaker_that_does_not_answer_is_asked_more_rarely() {
         ["the speaker 'salon' does not say how it plays: 192.168.1.38:1400: connection refused"],
         "said once"
     );
+}
+
+#[test]
+fn two_rooms_of_one_name_are_said_and_one_is_used() {
+    let speakers = Arc::new(Speakers::default());
+    speakers.add("192.168.1.38", "Pokój");
+    speakers.add("192.168.1.39", "Pokoj");
+    let mut plugin = Sonos::on(speakers, vec![], Box::new(Recorder::new()));
+    plugin.poll_at(Instant::now());
+    assert_eq!(plugin.devices().unwrap().len(), 1);
+    assert!(
+        plugin
+            .take_log()
+            .contains(&"the Sonos rooms 'Pokój' and 'Pokoj' have the same name, 'pokoj'; only 'Pokój' is used".into())
+    );
+}
+
+#[test]
+fn an_address_that_does_not_answer_is_said_once() {
+    let mut room = room(&["192.168.1.99"]);
+    let said = |room: &mut Room| {
+        (room.plugin.take_log().iter())
+            .filter(|line| line.starts_with("no Sonos speaker answers at 192.168.1.99"))
+            .count()
+    };
+    assert_eq!(said(&mut room), 1);
+    for _ in 0..180 {
+        room.tick();
+    }
+    assert_eq!(said(&mut room), 0, "not again at each search");
 }
