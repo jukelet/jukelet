@@ -17,6 +17,7 @@ mod tests;
 use crate::identity::Identity;
 use crate::pictures::{self as named, Pictures};
 use jukelet_api::playback::Now;
+use jukelet_api::station::Blocking;
 use jukelet_api::stream;
 use jukelet_api::surface::Shown;
 use jukelet_core::config::{Config, PluginInstance, Shift, Station};
@@ -226,6 +227,8 @@ pub struct Node {
     pins: (mpsc::Sender<Input>, mpsc::Receiver<Input>),
     checking: bool,
     waiting: Option<PinJob>,
+    /// Whether the node gives the core what it kept before, when a lock that comes back is not a new one.
+    restoring: bool,
     /// Time that went by and has not been handed to the core yet.
     unspent: Duration,
     /// How long until the items that sources could not reach are asked for again, while there are any.
@@ -449,6 +452,7 @@ impl Node {
             pins: mpsc::channel(),
             checking: false,
             waiting: None,
+            restoring: false,
             unspent: Duration::ZERO,
             describe_again: (!unreached.is_empty()).then_some(DESCRIBE_SOON),
             unreached,
@@ -1214,6 +1218,7 @@ impl Node {
     fn carry_out(&mut self, outputs: Vec<CoreOutput>, tell: bool) {
         let mut failed = Vec::new();
         let mut checked = Vec::new();
+        let mut blocked = Vec::new();
         for output in outputs {
             match output {
                 CoreOutput::Event(event) => {
@@ -1294,13 +1299,39 @@ impl Node {
                                 self.config.station.key
                             ))
                         }
-                        Event::PinRefused { profile, failures } => self.log.push(format!(
-                            "a wrong PIN for the profile '{profile}': {failures} in a row"
-                        )),
-                        Event::SwitchingLocked { seconds } => self.log.push(format!(
-                            "wrong PINs lock the switching of the station '{}' to profiles with a PIN for {seconds} s",
-                            self.config.station.key
-                        )),
+                        Event::PinRefused {
+                            surface,
+                            profile,
+                            failures,
+                        } => {
+                            self.log.push(format!(
+                                "a wrong PIN for the profile '{profile}': {failures} in a row"
+                            ));
+                            blocked.push(Blocking::WrongPin {
+                                profile: profile.clone(),
+                                surface: self.surface_name(*surface),
+                                failures: *failures,
+                            });
+                        }
+                        Event::SwitchingLocked { seconds } => {
+                            self.log.push(format!(
+                                "wrong PINs lock the switching of the station '{}' to profiles with a PIN for \
+                                 {seconds} s",
+                                self.config.station.key
+                            ));
+                            // A lock kept from before the start was journaled when it was set.
+                            if !self.restoring {
+                                blocked.push(Blocking::Locked { seconds: *seconds });
+                            }
+                        }
+                        Event::ProfileSwitchRefused {
+                            profile,
+                            why: jukelet_core::SwitchRefusal::Locked,
+                            surface,
+                        } => blocked.push(Blocking::Refused {
+                            profile: profile.clone(),
+                            surface: surface.and_then(|surface| self.surface_name(surface)),
+                        }),
                         _ => {}
                     }
                     self.follow(&event);
@@ -1345,6 +1376,9 @@ impl Node {
                     self.list_entries(surface, item, Duration::ZERO);
                 }
             }
+        }
+        for what in blocked {
+            self.journal_blocked(what);
         }
         self.publish();
         // What came of a PIN is a step of its own, as the answer of a device is.
@@ -1454,6 +1488,7 @@ impl Node {
 
     /// Gives the core the records of each collection it keeps, as the store has them now.
     fn restore(&mut self, collections: &[&str]) {
+        self.restoring = true;
         for collection in collections {
             match read_whole(&*self.store, collection) {
                 Ok(records) => self.step(Input::Restored {
@@ -1465,6 +1500,46 @@ impl Node {
                 )),
             }
         }
+        self.restoring = false;
+    }
+
+    /// Journals an interaction the station blocked, with the time of the node's clock, and keeps the journal to
+    /// [`BLOCKED_KEPT`] entries; a store that does not take it is said in the log. The core has no clock of the day:
+    /// the time an entry was written is the host's to give, as with every journal it keeps.
+    fn journal_blocked(&mut self, what: jukelet_api::station::Blocking) {
+        let at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_millis() as u64);
+        let entry =
+            serde_json::to_vec(&Journaled { at, what }).expect("an entry is written as JSON");
+        let appended = self.store.apply(vec![jukelet_core::storage::Write::Append {
+            journal: BLOCKED.into(),
+            entry,
+        }]);
+        let result = appended.and_then(|positions| match positions.first() {
+            Some(&position) if position > BLOCKED_KEPT => {
+                (self
+                    .store
+                    .apply(vec![jukelet_core::storage::Write::Truncate {
+                        journal: BLOCKED.into(),
+                        before: position - BLOCKED_KEPT + 1,
+                    }]))
+                .map(drop)
+            }
+            _ => Ok(()),
+        });
+        if let Err(error) = result {
+            self.log.push(format!(
+                "a blocked interaction could not be journaled: {error}"
+            ));
+        }
+    }
+
+    /// The name of the device a surface is, as the API names it, while it is attached.
+    pub(crate) fn surface_name(&self, surface: SurfaceId) -> Option<String> {
+        (self.surfaces.values())
+            .flat_map(|instance| instance.devices.iter())
+            .find_map(|(name, (id, _))| (*id == surface).then(|| name.clone()))
     }
 
     /// Asks an output plugin for its devices and tells the core which came and which went.
@@ -2002,6 +2077,18 @@ impl PinJob {
             check: self.check,
         }
     }
+}
+
+/// The journal of the interactions the station blocked (S-09), each entry a [`Journaled`] written as JSON.
+pub(crate) const BLOCKED: &str = "blocked";
+/// How many entries of [`BLOCKED`] are kept; older ones are dropped.
+const BLOCKED_KEPT: u64 = 1000;
+
+/// An entry of [`BLOCKED`]: when, in milliseconds since 1970 in UTC as the node's clock had it, and what.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct Journaled {
+    pub(crate) at: u64,
+    pub(crate) what: Blocking,
 }
 
 /// How many records a scan of the store asks for at once while a collection is read whole.

@@ -9,7 +9,9 @@ use jukelet_api::config::{Change, Overridden};
 use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::node::Described;
 use jukelet_api::playback::{Now, NowPlaying, Playing, State, Stop};
-use jukelet_api::station::{Named, Profile, Profiles, SwitchProfile};
+use jukelet_api::station::{
+    Blocked, Interaction, Interactions, Named, Profile, Profiles, SwitchProfile,
+};
 use jukelet_api::stream;
 use jukelet_api::surface::{Key, Live, Press, Screen, Shown};
 use jukelet_core::behaviour::{BehaviourKey, Context};
@@ -200,6 +202,37 @@ impl Node {
     pub fn station_profile(&self, query: &Profile) -> Result<Profiles, Error> {
         self.station(&query.station)?;
         Ok(self.profiles())
+    }
+
+    /// `station.blocked`: the interactions the station blocked, as the node journaled them, oldest first, at most
+    /// [`BLOCKED_AT_ONCE`] of them. An entry the node cannot read is passed over and said in the log.
+    pub fn station_blocked(&mut self, query: &Blocked) -> Result<Interactions, Error> {
+        self.station(&query.station)?;
+        let from = query.after.map_or(1, |after| after.saturating_add(1));
+        let entries =
+            (self.store.read(super::BLOCKED, from, BLOCKED_AT_ONCE)).map_err(|error| Error {
+                kind: ErrorKind::Unavailable,
+                message: format!("the journal of blocked interactions cannot be read: {error}"),
+                reason: None,
+            })?;
+        let mut blocked = Vec::new();
+        for entry in entries {
+            match serde_json::from_slice::<super::Journaled>(&entry.entry) {
+                Ok(journaled) => blocked.push(Interaction {
+                    position: entry.position,
+                    at: utc(journaled.at),
+                    what: journaled.what,
+                }),
+                Err(error) => self.log.push(format!(
+                    "the entry {} of the journal of blocked interactions cannot be read: {error}",
+                    entry.position
+                )),
+            }
+        }
+        Ok(Interactions {
+            station: query.station.clone(),
+            blocked,
+        })
     }
 
     /// `station.switch-profile`: makes a profile the station's active one. What it leads to shows on the surfaces and
@@ -540,6 +573,35 @@ pub(super) fn media_secret() -> [u8; 16] {
     secret
 }
 
+/// How many blocked interactions one answer of `station.blocked` gives at most.
+const BLOCKED_AT_ONCE: usize = 100;
+
+/// A moment, in milliseconds since 1970 in UTC, as RFC 3339 writes it in UTC, to the second.
+fn utc(millis: u64) -> String {
+    let seconds = millis / 1000;
+    let (days, of_day) = ((seconds / 86_400) as i64, seconds % 86_400);
+    // The civil date of a count of days since 1970-01-01, after Howard Hinnant's `civil_from_days`.
+    let shifted = days + 719_468;
+    let era = shifted.div_euclid(146_097);
+    let of_era = shifted.rem_euclid(146_097);
+    let year_of_era = (of_era - of_era / 1460 + of_era / 36_524 - of_era / 146_096) / 365;
+    let of_year = of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_index = (5 * of_year + 2) / 153;
+    let day = of_year - (153 * month_index + 2) / 5 + 1;
+    let month = if month_index < 10 {
+        month_index + 3
+    } else {
+        month_index - 9
+    };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        of_day / 3600,
+        of_day / 60 % 60,
+        of_day % 60
+    )
+}
+
 #[cfg(test)]
 mod names {
     use super::stream_name;
@@ -567,5 +629,18 @@ mod names {
             stream_name(&secret, "https://a.example/x.mp3"),
             stream_name(&secret, "https://a.example/x.mp3?b")
         );
+    }
+}
+
+#[cfg(test)]
+mod moments {
+    use super::utc;
+
+    #[test]
+    fn a_moment_is_written_as_rfc_3339_in_utc() {
+        assert_eq!(utc(0), "1970-01-01T00:00:00Z");
+        assert_eq!(utc(951_782_400_000), "2000-02-29T00:00:00Z");
+        assert_eq!(utc(1_796_150_045_999), "2026-12-01T18:34:05Z");
+        assert_eq!(utc(4_107_542_399_000), "2100-02-28T23:59:59Z");
     }
 }

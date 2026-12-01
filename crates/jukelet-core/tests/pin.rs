@@ -213,6 +213,7 @@ fn wrong_pins_are_said_and_enough_of_them_lock_the_switching_for_a_while() {
     assert_eq!(
         events(&outputs),
         [&Event::PinRefused {
+            surface: DECK,
             profile: key("mia"),
             failures: 1,
         }]
@@ -227,6 +228,7 @@ fn wrong_pins_are_said_and_enough_of_them_lock_the_switching_for_a_while() {
         events(&outputs)[..2],
         [
             &Event::PinRefused {
+                surface: DECK,
                 profile: key("mia"),
                 failures: 2,
             },
@@ -243,6 +245,7 @@ fn wrong_pins_are_said_and_enough_of_them_lock_the_switching_for_a_while() {
         [&Event::ProfileSwitchRefused {
             profile: key("mia"),
             why: SwitchRefusal::Locked,
+            surface: Some(DECK),
         }]
     );
     assert_eq!(sent(&outputs).unwrap().1[1].live, Live::Refused);

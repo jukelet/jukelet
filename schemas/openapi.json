@@ -1,6 +1,106 @@
 {
   "components": {
     "schemas": {
+      "Blocked": {
+        "additionalProperties": false,
+        "description": "`station.blocked`: the interactions a station blocked (S-09, F-RULE-5, D31 of the plan of 0.2): wrong PINs, the\nlocks they set and the presses refused while switching was locked, oldest first, as the node journals them with\nthe time it had. A node keeps the last thousand, and keeps them only with a state folder. `after` gives only those\nafter a position an earlier answer gave; at most a hundred come in one answer.",
+        "properties": {
+          "after": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "station": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "station"
+        ],
+        "type": "object"
+      },
+      "Blocking": {
+        "description": "What was blocked. A surface is named as the node names its devices; it is missing when the device has left.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "Digits entered for a profile were not its PIN; `failures` wrong ones came in a row.",
+            "properties": {
+              "failures": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "kind": {
+                "const": "wrong-pin",
+                "type": "string"
+              },
+              "profile": {
+                "type": "string"
+              },
+              "surface": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "profile",
+              "failures"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Wrong PINs locked the switching to profiles with a PIN for this many seconds.",
+            "properties": {
+              "kind": {
+                "const": "locked",
+                "type": "string"
+              },
+              "seconds": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "kind",
+              "seconds"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A press asked for a profile with a PIN while the switching to it was locked.",
+            "properties": {
+              "kind": {
+                "const": "refused",
+                "type": "string"
+              },
+              "profile": {
+                "type": "string"
+              },
+              "surface": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "profile"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "Change": {
         "additionalProperties": false,
         "description": "`config.change`: change the managed layer. All edits are made together; the configuration that results is\nvalidated as a whole and applied without a restart, or nothing is changed and the error says what is wrong.",
@@ -387,6 +487,49 @@
           "press"
         ],
         "type": "string"
+      },
+      "Interaction": {
+        "additionalProperties": false,
+        "description": "An interaction the station blocked: its position in the journal, when, as the node's clock had it, in UTC as RFC\n3339 writes it, and what it was.",
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "position": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "what": {
+            "$ref": "#/components/schemas/Blocking"
+          }
+        },
+        "required": [
+          "position",
+          "at",
+          "what"
+        ],
+        "type": "object"
+      },
+      "Interactions": {
+        "additionalProperties": false,
+        "description": "The interactions a station blocked.",
+        "properties": {
+          "blocked": {
+            "items": {
+              "$ref": "#/components/schemas/Interaction"
+            },
+            "type": "array"
+          },
+          "station": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "station",
+          "blocked"
+        ],
+        "type": "object"
       },
       "Key": {
         "additionalProperties": false,
@@ -1260,6 +1403,57 @@
           }
         },
         "summary": "`playback.now-playing`: what Jukelet is playing on an output"
+      }
+    },
+    "/api/v1/queries/station.blocked": {
+      "get": {
+        "operationId": "station.blocked",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "station",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Interactions"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "summary": "`station.blocked`: the interactions a station blocked (S-09, F-RULE-5, D31 of the plan of 0.2): wrong PINs, the locks they set and the presses refused while switching was locked, oldest first, as the node journals them with the time it had"
       }
     },
     "/api/v1/queries/station.profile": {

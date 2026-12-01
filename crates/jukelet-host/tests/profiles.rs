@@ -442,3 +442,110 @@ fn the_lockout_and_the_switcher_key_are_read() {
         );
     }
 }
+
+/// Wrong PINs, the lock they set and a press refused while it holds are journaled with the time, and
+/// `station.blocked` gives them, oldest first and after a position (S-09, D31).
+#[test]
+fn the_blocked_interactions_are_journaled_and_given() {
+    use jukelet_api::station::{Blocked, Blocking};
+    let document = document()
+        .replacen(
+            "return: { after-inactivity: 2m } }",
+            "return: { after-inactivity: 2m }, switch: { pin: required } }",
+            1,
+        )
+        .replacen(
+            "    selectable-profiles: [family, mia]\n",
+            "    selectable-profiles: [family, mia]\n    pin-lockout: { failures: 2, for: 1m }\n",
+            1,
+        );
+    let mut home = household(&document);
+    let folder = std::env::temp_dir().join(format!("jukelet-blocked-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    let mut identity = jukelet_host::identity::Identity::open(&folder).unwrap();
+    identity.set_pin("mia", "2468").unwrap();
+    home.node.use_identity(identity);
+    let blocked = |home: &mut Household, after: Option<u64>| {
+        (home.node)
+            .station_blocked(&Blocked {
+                station: key("demo"),
+                after,
+            })
+            .unwrap()
+            .blocked
+    };
+    assert!(blocked(&mut home, None).is_empty());
+
+    press_shown(&mut home, "Mia");
+    for pin in ["1111", "3333"] {
+        for digit in pin.split("").filter(|digit| !digit.is_empty()) {
+            press_shown(&mut home, digit);
+        }
+        home.node.wait_for_pins(Duration::from_secs(10));
+    }
+    // Locked: a press on her key is refused.
+    assert_eq!(shown_id(&home), "stories");
+    press_shown(&mut home, "Mia");
+
+    let all = blocked(&mut home, None);
+    let what: Vec<&Blocking> = all.iter().map(|interaction| &interaction.what).collect();
+    let deck = Some("deck".to_owned());
+    assert_eq!(
+        what,
+        [
+            &Blocking::WrongPin {
+                profile: key("mia"),
+                surface: deck.clone(),
+                failures: 1
+            },
+            &Blocking::WrongPin {
+                profile: key("mia"),
+                surface: deck.clone(),
+                failures: 2
+            },
+            &Blocking::Locked { seconds: 60 },
+            &Blocking::Refused {
+                profile: key("mia"),
+                surface: deck
+            },
+        ]
+    );
+    let positions: Vec<u64> = all.iter().map(|interaction| interaction.position).collect();
+    assert_eq!(positions, [1, 2, 3, 4]);
+    assert!(
+        all.iter()
+            .all(|interaction| interaction.at.len() == 20 && interaction.at.ends_with('Z')),
+        "{all:?}"
+    );
+    assert_eq!(blocked(&mut home, Some(3)).len(), 1);
+    assert!(blocked(&mut home, Some(4)).is_empty());
+    let refused = home.node.station_blocked(&Blocked {
+        station: key("elsewhere"),
+        after: None,
+    });
+    assert_eq!(refused.unwrap_err().kind, ErrorKind::Validation);
+
+    // A lock kept from before a restart holds again, and is not journaled a second time.
+    use jukelet_core::storage::{MemoryStore, Store, Write};
+    let mut store = MemoryStore::default();
+    store
+        .apply(vec![Write::Put {
+            collection: "pin".into(),
+            key: "lockout".into(),
+            value: b"0:60000".to_vec(),
+        }])
+        .unwrap();
+    let config = parse(&document, "home.yaml").unwrap();
+    let plugins = Simulators::default();
+    let mut node = Node::start_keeping(&folder, Box::new(store), &config, &plugins, None).unwrap();
+    assert!(
+        (node.take_log().iter()).any(|line| line.contains("lock the switching")),
+        "the lock holds again"
+    );
+    let after = node.station_blocked(&Blocked {
+        station: key("demo"),
+        after: None,
+    });
+    assert!(after.unwrap().blocked.is_empty());
+    let _ = std::fs::remove_dir_all(&folder);
+}

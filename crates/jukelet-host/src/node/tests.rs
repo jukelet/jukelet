@@ -541,3 +541,32 @@ fn a_store_that_fails_is_said_and_the_core_is_told() {
     assert!(node.take_events().is_empty());
     assert_eq!(node.take_log().len(), 1);
 }
+
+/// The journal of blocked interactions keeps the last thousand entries, and a query after the oldest that is left
+/// starts with it.
+#[test]
+fn the_journal_of_blocked_interactions_is_bounded() {
+    let config = parse(HOUSEHOLD, "home.yaml").unwrap();
+    let plugins = Simulated::default();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    for seconds in 1..=1002 {
+        node.journal_blocked(Blocking::Locked { seconds });
+    }
+    let station = config.station.key.clone();
+    let blocked = node
+        .station_blocked(&jukelet_api::station::Blocked {
+            station,
+            after: None,
+        })
+        .unwrap()
+        .blocked;
+    assert_eq!(blocked.len(), 100);
+    assert_eq!(blocked[0].position, 3);
+    assert_eq!(blocked[0].what, Blocking::Locked { seconds: 3 });
+    let log = node.take_log();
+    assert!(
+        !log.iter()
+            .any(|line| line.contains("could not be journaled")),
+        "{log:?}"
+    );
+}

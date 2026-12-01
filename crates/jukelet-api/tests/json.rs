@@ -438,3 +438,63 @@ fn the_profiles_of_a_station_and_a_switch() {
         json!({ "topic": "station", "station": "living-room" }),
     );
 }
+
+#[test]
+fn the_blocked_interactions_of_a_station() {
+    use jukelet_api::station::{Blocked, Blocking, Interaction, Interactions};
+    assert_eq!(
+        (Blocked::NAME, Blocked::KIND),
+        ("station.blocked", Kind::Query)
+    );
+    is_written_as(
+        &Blocked {
+            station: "living-room".parse().unwrap(),
+            after: None,
+        },
+        json!({ "station": "living-room" }),
+    );
+    is_written_as(
+        &Blocked {
+            station: "living-room".parse().unwrap(),
+            after: Some(7),
+        },
+        json!({ "station": "living-room", "after": 7 }),
+    );
+    let at = |position: u64, what: Blocking| Interaction {
+        position,
+        at: "2026-12-01T19:04:05Z".into(),
+        what,
+    };
+    is_written_as(
+        &Interactions {
+            station: "living-room".parse().unwrap(),
+            blocked: vec![
+                at(
+                    1,
+                    Blocking::WrongPin {
+                        profile: "leo".parse().unwrap(),
+                        surface: Some("desk".into()),
+                        failures: 3,
+                    },
+                ),
+                at(2, Blocking::Locked { seconds: 300 }),
+                at(
+                    3,
+                    Blocking::Refused {
+                        profile: "leo".parse().unwrap(),
+                        surface: None,
+                    },
+                ),
+            ],
+        },
+        json!({
+            "station": "living-room",
+            "blocked": [
+                { "position": 1, "at": "2026-12-01T19:04:05Z",
+                  "what": { "kind": "wrong-pin", "profile": "leo", "surface": "desk", "failures": 3 } },
+                { "position": 2, "at": "2026-12-01T19:04:05Z", "what": { "kind": "locked", "seconds": 300 } },
+                { "position": 3, "at": "2026-12-01T19:04:05Z", "what": { "kind": "refused", "profile": "leo" } },
+            ],
+        }),
+    );
+}

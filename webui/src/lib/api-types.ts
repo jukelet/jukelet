@@ -140,6 +140,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/queries/station.blocked": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** `station.blocked`: the interactions a station blocked (S-09, F-RULE-5, D31 of the plan of 0.2): wrong PINs, the locks they set and the presses refused while switching was locked, oldest first, as the node journals them with the time it had */
+        get: operations["station.blocked"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/queries/station.profile": {
         parameters: {
             query?: never;
@@ -198,6 +215,36 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * @description `station.blocked`: the interactions a station blocked (S-09, F-RULE-5, D31 of the plan of 0.2): wrong PINs, the
+         *     locks they set and the presses refused while switching was locked, oldest first, as the node journals them with
+         *     the time it had. A node keeps the last thousand, and keeps them only with a state folder. `after` gives only those
+         *     after a position an earlier answer gave; at most a hundred come in one answer.
+         */
+        Blocked: {
+            /** Format: uint64 */
+            after?: number | null;
+            station: string;
+        };
+        /** @description What was blocked. A surface is named as the node names its devices; it is missing when the device has left. */
+        Blocking: {
+            /** Format: uint32 */
+            failures: number;
+            /** @constant */
+            kind: "wrong-pin";
+            profile: string;
+            surface?: string | null;
+        } | {
+            /** @constant */
+            kind: "locked";
+            /** Format: uint32 */
+            seconds: number;
+        } | {
+            /** @constant */
+            kind: "refused";
+            profile: string;
+            surface?: string | null;
+        };
         /**
          * @description `config.change`: change the managed layer. All edits are made together; the configuration that results is
          *     validated as a whole and applied without a restart, or nothing is changed and the error says what is wrong.
@@ -322,6 +369,21 @@ export interface components {
          * @enum {string}
          */
         Gesture: "press";
+        /**
+         * @description An interaction the station blocked: its position in the journal, when, as the node's clock had it, in UTC as RFC
+         *     3339 writes it, and what it was.
+         */
+        Interaction: {
+            at: string;
+            /** Format: uint64 */
+            position: number;
+            what: components["schemas"]["Blocking"];
+        };
+        /** @description The interactions a station blocked. */
+        Interactions: {
+            blocked: components["schemas"]["Interaction"][];
+            station: string;
+        };
         /** @description What one key shows. */
         Key: {
             /** @description The label on the tile; empty if it has none. */
@@ -762,6 +824,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Playing"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "station.blocked": {
+        parameters: {
+            query: {
+                after?: number | null;
+                station: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Interactions"];
                 };
             };
             /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */

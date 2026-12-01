@@ -63,3 +63,64 @@ impl Operation for SwitchProfile {
     const KIND: Kind = Kind::Command;
     type Output = ();
 }
+
+/// `station.blocked`: the interactions a station blocked (S-09, F-RULE-5, D31 of the plan of 0.2): wrong PINs, the
+/// locks they set and the presses refused while switching was locked, oldest first, as the node journals them with
+/// the time it had. A node keeps the last thousand, and keeps them only with a state folder. `after` gives only those
+/// after a position an earlier answer gave; at most a hundred come in one answer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct Blocked {
+    #[schemars(with = "String")]
+    pub station: ConfigKey,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<u64>,
+}
+
+impl Operation for Blocked {
+    const NAME: &'static str = "station.blocked";
+    const KIND: Kind = Kind::Query;
+    type Output = Interactions;
+}
+
+/// The interactions a station blocked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct Interactions {
+    #[schemars(with = "String")]
+    pub station: ConfigKey,
+    pub blocked: Vec<Interaction>,
+}
+
+/// An interaction the station blocked: its position in the journal, when, as the node's clock had it, in UTC as RFC
+/// 3339 writes it, and what it was.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct Interaction {
+    pub position: u64,
+    pub at: String,
+    pub what: Blocking,
+}
+
+/// What was blocked. A surface is named as the node names its devices; it is missing when the device has left.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum Blocking {
+    /// Digits entered for a profile were not its PIN; `failures` wrong ones came in a row.
+    WrongPin {
+        #[schemars(with = "String")]
+        profile: ConfigKey,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        surface: Option<String>,
+        failures: u32,
+    },
+    /// Wrong PINs locked the switching to profiles with a PIN for this many seconds.
+    Locked { seconds: u32 },
+    /// A press asked for a profile with a PIN while the switching to it was locked.
+    Refused {
+        #[schemars(with = "String")]
+        profile: ConfigKey,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        surface: Option<String>,
+    },
+}
