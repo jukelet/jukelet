@@ -333,8 +333,8 @@ mod tests {
         }
     }
 
-    /// The node's own audio output: files and any stream, also Opus in Ogg, but not HLS.
-    fn local_output() -> Accepts {
+    /// An output that plays files and any stream, also Opus in Ogg, but not HLS, as a player on the node does.
+    fn file_player() -> Accepts {
         Accepts {
             services: vec![],
             schemes: vec![Scheme::Http, Scheme::Https],
@@ -347,7 +347,7 @@ mod tests {
     #[test]
     fn an_accepted_form_is_handed_over_as_it_is() {
         assert_eq!(
-            resolve(&[file()], &local_output(), &BOTH),
+            resolve(&[file()], &file_player(), &BOTH),
             Ok(Plan {
                 form: file(),
                 via: None
@@ -408,7 +408,7 @@ mod tests {
     fn the_source_s_preference_decides_between_accepted_forms() {
         let forms = [stream(Scheme::Https), stream(Scheme::Http)];
         assert_eq!(
-            resolve(&forms, &local_output(), &BOTH).unwrap().form,
+            resolve(&forms, &file_player(), &BOTH).unwrap().form,
             stream(Scheme::Https)
         );
     }
@@ -448,7 +448,7 @@ mod tests {
 
     #[test]
     fn service_content_needs_the_service_s_client() {
-        let error = resolve(&[spotify_track()], &local_output(), &BOTH).unwrap_err();
+        let error = resolve(&[spotify_track()], &file_player(), &BOTH).unwrap_err();
         assert_eq!(
             error,
             NotPlayable::ServiceNotSupported {
@@ -464,7 +464,7 @@ mod tests {
     #[test]
     fn an_item_without_forms_is_not_playable_anywhere() {
         assert_eq!(
-            resolve(&[], &local_output(), &BOTH),
+            resolve(&[], &file_player(), &BOTH),
             Err(NotPlayable::NoForms)
         );
     }
@@ -473,7 +473,7 @@ mod tests {
     fn a_known_encoding_must_be_one_the_output_plays() {
         let opus = as_stored(file(), stored("ogg", "opus"));
         assert_eq!(
-            resolve(core::slice::from_ref(&opus), &local_output(), &BOTH)
+            resolve(core::slice::from_ref(&opus), &file_player(), &BOTH)
                 .unwrap()
                 .via,
             None
@@ -494,7 +494,7 @@ mod tests {
         assert_eq!(
             resolve(
                 &[as_stored(stream(Scheme::Http), hls)],
-                &local_output(),
+                &file_player(),
                 &BOTH
             ),
             Err(NotPlayable::EncodingNotSupported {
@@ -560,7 +560,7 @@ mod tests {
                 .map(|form| resolve(&[form], accepts, &BOTH).is_ok())
         };
         assert_eq!(playable(&network_speaker()), [true, true, true, true]);
-        assert_eq!(playable(&local_output()), [true, true, true, false]);
+        assert_eq!(playable(&file_player()), [true, true, true, false]);
         assert_eq!(playable(&Accepts::default()), [false, false, false, false]);
     }
 }

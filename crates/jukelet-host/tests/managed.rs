@@ -170,7 +170,10 @@ fn a_change_that_is_not_valid_or_cannot_be_applied_changes_nothing() {
 
     // A configuration that is valid and that the node cannot apply: the program has no such plugin.
     let refused = home
-        .change(&[set(&["outputs", "kitchen"], json!({ "plugin": "sonos" }))])
+        .change(&[set(
+            &["outputs", "kitchen"],
+            json!({ "plugin": "no-such-plugin" }),
+        )])
         .unwrap_err();
     assert_eq!(
         (refused.kind, refused.reason.as_deref()),
@@ -179,7 +182,7 @@ fn a_change_that_is_not_valid_or_cannot_be_applied_changes_nothing() {
     assert!(
         refused
             .message
-            .contains("the plugin 'sonos' is not available"),
+            .contains("the plugin 'no-such-plugin' is not available"),
         "{}",
         refused.message
     );

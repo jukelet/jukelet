@@ -1,6 +1,10 @@
 //! Runs the boundary check of ADR 0003 on this repository's workspace.
 
-use jukelet_boundary_check::{Package, declares_no_std, layer, packages, violations};
+use jukelet_boundary_check::{
+    Package, core_code, declares_no_std, implements_output, layer, mentions, packages, plugin_name,
+    text_files, violations,
+};
+use std::path::Path;
 use std::process::Command;
 
 fn workspace() -> Vec<Package> {
@@ -60,4 +64,50 @@ fn portable_crates_declare_no_std() {
     }
     // The five portable crates, the firmware placeholder and the protocol part of the Stream Deck plugin.
     assert_eq!(checked, 7);
+}
+
+/// The exit criterion of milestone 0.1 (`roadmap.md`): two output types exist, Sonos and the node's own output, and
+/// no core code names either. An output is a first-party plugin whose source implements the output contract; core
+/// code is every crate `core_code` names, every text file of it, tests and comments included.
+#[test]
+fn no_core_code_names_an_output() {
+    let workspace = workspace();
+    let folder = |package: &Package| Path::new(&package.manifest).parent().unwrap().to_path_buf();
+    let outputs: Vec<String> = workspace
+        .iter()
+        .filter_map(|package| {
+            let name = plugin_name(&package.name)?;
+            let files = text_files(&folder(package).join("src")).unwrap();
+            files
+                .iter()
+                .any(|(_, text)| implements_output(text))
+                .then(|| name.to_owned())
+        })
+        .collect();
+    assert_eq!(
+        outputs,
+        ["local-output", "sonos"],
+        "the outputs of the workspace"
+    );
+
+    let mut found = Vec::new();
+    let mut checked = 0;
+    for package in workspace.iter().filter(|package| core_code(&package.name)) {
+        checked += 1;
+        for (path, text) in text_files(&folder(package)).unwrap() {
+            for (line, name) in mentions(&text, &outputs) {
+                found.push(format!(
+                    "{}:{line}: names the output `{name}`",
+                    path.display()
+                ));
+            }
+        }
+    }
+    // The portable crates, the host, the command line, the SDK, its simulators and the firmware.
+    assert_eq!(checked, 10);
+    assert!(
+        found.is_empty(),
+        "core code must work the same with any output and name none:\n{}",
+        found.join("\n")
+    );
 }
