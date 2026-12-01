@@ -41,7 +41,7 @@ Option 1, as the owner decided for a library in the process.
   `speaker`, the machine's default sound device. The device is there once the sound device could be opened; the
   plugin tries again every ten seconds until it can. A sound device that fails, as a USB sound card that is unplugged
   does, ends what played on it, and the device is gone until it opens again.
-- **What it plays**: local files, and streams over plain HTTP (HTTPS through the stream proxy of ADR 0015, row C3),
+- **What it plays**: local files, and streams over plain HTTP (HTTPS through the stream proxy of ADR 0015, row C3b),
   in the containers `adts`, `flac`, `mp3`, `mp4`, `ogg`, `wav` and the codecs `aac`, `flac`, `mp3`, `pcm`, `vorbis`.
   Opus and ALAC are not decoded.
 - **Streams**: fetched by a small HTTP/1.0 client of the crate, which tries every address a name resolves to, follows

@@ -139,8 +139,10 @@ impl Server {
 
     /// As [`start_with_pages`](Self::start_with_pages), and serves local files that the node hands to outputs at
     /// `media` too, an address on the local network: `GET /media/{name}` only. The node is then given that address
-    /// for the files it hands over, so that a speaker on the network can fetch them. An address of every interface
-    /// (`0.0.0.0`) is named to outputs by this machine's address on its route to the network.
+    /// for the files it hands over, so that a speaker on the network can fetch them. An address of every IPv4 interface
+    /// (`0.0.0.0`) is named to outputs by the first private IPv4 address of an interface that is up and running, or by
+    /// the address on the route to the network if that is local; `[::]` is refused, as a listener of every IPv6
+    /// interface may not take IPv4.
     pub fn start_with_media(
         address: SocketAddr,
         pages: Pages,
@@ -161,6 +163,11 @@ impl Server {
             .map_err(|error| vec![error.to_string()])?;
         let media = match media {
             None => None,
+            Some(wanted) if wanted.ip().is_unspecified() && wanted.is_ipv6() => {
+                return Err(vec![format!(
+                    "cannot listen for media on {wanted}: name 0.0.0.0 for every interface, or an address of its own"
+                )]);
+            }
             Some(wanted) => {
                 let listener = std::net::TcpListener::bind(wanted)
                     .and_then(|listener| listener.set_nonblocking(true).map(|()| listener))
@@ -226,8 +233,19 @@ impl Server {
                     let _ = ended.wait_for(|ended| *ended).await;
                 };
                 let media_api = api.clone();
-                let api_server = axum::serve(listener, router(api, address, pages))
+                let api_serving = axum::serve(listener, router(api, address, pages))
                     .with_graceful_shutdown(until(ended.clone()));
+                // The same for the API's own `/media` and its streams to clients: a moment, then cut.
+                let grace = ended.clone();
+                let api_server = async move {
+                    tokio::select! {
+                        _ = api_serving => {}
+                        () = async {
+                            until(grace).await;
+                            tokio::time::sleep(MEDIA_GRACE).await;
+                        } => {}
+                    }
+                };
                 let media_server = async {
                     if let Some((listener, _)) = media {
                         let listener = tokio::net::TcpListener::from_std(listener)
@@ -437,7 +455,10 @@ fn address_on_the_network() -> Option<std::net::IpAddr> {
         use nix::net::if_::InterfaceFlags;
         if let Ok(interfaces) = nix::ifaddrs::getifaddrs() {
             for interface in interfaces {
+                // Up and running: an interface without a carrier, as an unplugged cable or a bridge without members,
+                // names an address nobody reaches.
                 let up = interface.flags.contains(InterfaceFlags::IFF_UP)
+                    && interface.flags.contains(InterfaceFlags::IFF_RUNNING)
                     && !interface.flags.contains(InterfaceFlags::IFF_LOOPBACK);
                 let address = (interface.address.as_ref())
                     .and_then(|address| address.as_sockaddr_in())

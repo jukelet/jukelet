@@ -25,12 +25,13 @@ pub fn run(
     media: Option<SocketAddr>,
 ) -> Result<(), Vec<String>> {
     let server = start(files, managed, port, media)?;
-    let mut banner = banner(&server.address().to_string(), files, managed);
-    if let Some(media) = server.media_address() {
-        banner.push_str(&format!(
-            "  Speakers on the network fetch its files from http://{media}/media\n"
-        ));
-    }
+    let media = server.media_address().map(|media| media.to_string());
+    let banner = banner(
+        &server.address().to_string(),
+        files,
+        managed,
+        media.as_deref(),
+    );
     // Whoever started the program may have stopped reading; the node is what matters.
     let _ = std::io::stdout().write_all(banner.as_bytes());
     let _ = std::io::stdout().flush();
@@ -42,7 +43,7 @@ pub fn run(
 
 /// What the program says when it runs. It names the managed file and says when it is not there: a mistyped
 /// path must not pass for a household that changed nothing yet.
-fn banner(address: &str, files: &Path, managed: Option<&Path>) -> String {
+fn banner(address: &str, files: &Path, managed: Option<&Path>, media: Option<&str>) -> String {
     let changes = match managed {
         Some(path) if path.exists() => {
             format!("  Changes made through it are in {}\n", path.display())
@@ -53,8 +54,11 @@ fn banner(address: &str, files: &Path, managed: Option<&Path>) -> String {
         ),
         None => "  Changes cannot be made through it: it was started without --state\n".into(),
     };
+    let speakers = media.map_or(String::new(), |media| {
+        format!("  Speakers on the network fetch its files from http://{media}/media\n")
+    });
     format!(
-        "Jukelet is running at http://{address}\n\n  Its configuration is {}\n{changes}  Stop it with Ctrl-C.\n",
+        "Jukelet is running at http://{address}\n\n  Its configuration is {}\n{changes}{speakers}  Stop it with Ctrl-C.\n",
         files.display()
     )
 }
@@ -111,18 +115,33 @@ mod tests {
     #[test]
     fn the_banner_says_whether_the_managed_file_is_there() {
         let here = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let said = banner("127.0.0.1:7878", Path::new("home.d"), None);
+        let said = banner("127.0.0.1:7878", Path::new("home.d"), None, None);
         assert!(said.starts_with("Jukelet is running at http://127.0.0.1:7878\n"));
         assert!(
             said.contains("Its configuration is home.d\n")
                 && said.contains("Changes cannot be made through it")
         );
 
-        let said = banner("a", Path::new("home.d"), Some(&here.join("Cargo.toml")));
+        let said = banner(
+            "a",
+            Path::new("home.d"),
+            Some(&here.join("Cargo.toml")),
+            None,
+        );
         assert!(said.contains("Cargo.toml\n"), "{said}");
-        let said = banner("a", Path::new("home.d"), Some(&here.join("mangaed.yaml")));
+        let said = banner(
+            "a",
+            Path::new("home.d"),
+            Some(&here.join("mangaed.yaml")),
+            None,
+        );
         assert!(
             said.contains("mangaed.yaml, which is not there yet\n"),
+            "{said}"
+        );
+        let said = banner("a", Path::new("home.d"), None, Some("192.168.1.10:7879"));
+        assert!(
+            said.ends_with("from http://192.168.1.10:7879/media\n  Stop it with Ctrl-C.\n"),
             "{said}"
         );
     }

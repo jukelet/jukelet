@@ -32,7 +32,7 @@ Usage: jukeletd demo [--port <port>] [--dir <folder>]
   --media <address>:<port>
                  Serve the local files the node hands to network speakers at this address of the local
                  network too, and nothing else there; 0.0.0.0 is every interface, named to the speakers by
-                 this machine's address on its route to the network. Without it, only outputs on this
+                 the first private IPv4 address of an interface that is up. Without it, only outputs on this
                  machine can fetch them.
   --dir <folder> Where the demo keeps its sound files (default: a folder in the system's temporary directory).
 ";
