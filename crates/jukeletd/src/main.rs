@@ -175,24 +175,47 @@ fn say(line: &str) {
 }
 
 /// Listens from now on for the program being asked to end: Ctrl-C, or the signal a service manager sends. It is
-/// called before the program says it runs, so that a request that follows that line at once is heard and not taken
-/// by the signal's default, which ends the program without stopping its node. A node that is stopped after
-/// [`Ending::wait`] hands its devices back; one that is killed cannot.
+/// called before the program starts its node, so that a request that follows the line saying it runs at once is
+/// heard and not taken by the signal's default, which ends the program without stopping its node. Until
+/// [`Ending::serving`], while the node starts, such a request ends the program at once, as the default did, so that
+/// a start that hangs on a device can still be stopped. A node that is stopped after [`Ending::wait`] hands its
+/// devices back; one that is killed cannot.
 fn listen_for_the_end() -> Ending {
+    use std::sync::atomic::Ordering;
+    let serving = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let (asked, waiting) = std::sync::mpsc::channel();
+    let started = serving.clone();
     let listening = ctrlc::set_handler(move || {
-        let _ = asked.send(());
+        if started.load(Ordering::Acquire) {
+            let _ = asked.send(());
+        } else {
+            say("asked to end while starting; stopped before serving");
+            std::process::exit(1);
+        }
     });
-    Ending(listening.is_ok().then_some(waiting))
+    Ending {
+        serving,
+        waiting: listening.is_ok().then_some(waiting),
+    }
 }
 
 /// What tells the program to end, if anything can.
-struct Ending(Option<std::sync::mpsc::Receiver<()>>);
+struct Ending {
+    serving: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    waiting: Option<std::sync::mpsc::Receiver<()>>,
+}
 
 impl Ending {
+    /// The node runs: from now on a request to end stops it, through [`Ending::wait`]. Called before the program says
+    /// it runs.
+    fn serving(&self) {
+        self.serving
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+
     /// Waits until the program is asked to end.
     fn wait(self) {
-        match self.0 {
+        match self.waiting {
             Some(waiting) => drop(waiting.recv()),
             // Nothing tells this program to end; it runs until it is killed.
             None => loop {

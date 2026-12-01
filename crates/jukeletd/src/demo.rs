@@ -104,6 +104,7 @@ pub fn run(port: u16, folder: Option<PathBuf>) -> Result<(), Vec<String>> {
     let pages = pages();
     let ending = crate::listen_for_the_end();
     let server = start(port, &folder, pages.clone())?;
+    ending.serving();
     let address = server.address();
     let media = folder.join("media");
     let page = match pages {
