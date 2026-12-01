@@ -626,6 +626,17 @@ impl Core {
         active.return_after.map(|seconds| u64::from(seconds) * 1000)
     }
 
+    /// Whether the active profile stays while its own session plays, and it starts or plays on the station's output.
+    fn held(&self) -> bool {
+        let stays =
+            (self.profiles.get(&self.active)).is_some_and(|profile| profile.stays_while_playing);
+        let output = self.playback.default_output();
+        stays
+            && self.playback.session(output).is_some_and(|session| {
+                session.owner == self.active && session.state() != SessionState::Paused
+            })
+    }
+
     /// The session of an output: its owner, what it plays and its state (ADR 0014, F-SES-1); nothing when the output
     /// plays nothing of Jukelet's.
     pub fn session(&self, output: &ConfigKey) -> Option<SessionInfo> {
@@ -1265,7 +1276,11 @@ impl Core {
             } => self.listed(surface, item, entries),
             Input::EntriesNotListed { surface, item } => self.not_listed(surface, item),
             Input::TimePassed { millis } => {
-                self.idle = self.idle.saturating_add(u64::from(millis));
+                // A profile that stays while its own session plays does not count that time (F-PRF-12).
+                match self.held() {
+                    true => self.idle = 0,
+                    false => self.idle = self.idle.saturating_add(u64::from(millis)),
+                }
                 let mut outputs = match self.returns_after() {
                     Some(after) if self.idle >= after => {
                         let default = self.profiles.default_profile().key.clone();

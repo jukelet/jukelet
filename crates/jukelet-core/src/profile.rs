@@ -35,6 +35,9 @@ pub struct Profile {
     /// Whether switching to this profile on a device asks for its PIN (F-PRF-4, D26). A switch through the API does
     /// not.
     pub pin: bool,
+    /// Whether the station stays in this profile, without counting the time, while the profile's own session on the
+    /// station's output starts or plays (F-PRF-12, ADR 0013): the return counts from when it stops or pauses.
+    pub stays_while_playing: bool,
 }
 
 impl Profile {
@@ -48,6 +51,7 @@ impl Profile {
             volume_ceiling: crate::LOUDEST,
             return_after: None,
             pin: false,
+            stays_while_playing: false,
         }
     }
 
@@ -70,6 +74,12 @@ impl Profile {
     /// A profile that asks for its PIN when it is chosen on a device.
     pub fn with_pin(mut self) -> Self {
         self.pin = true;
+        self
+    }
+
+    /// A profile that the station does not leave while the profile's own session starts or plays.
+    pub fn staying_while_playing(mut self) -> Self {
+        self.stays_while_playing = true;
         self
     }
 }
