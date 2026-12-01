@@ -13,7 +13,7 @@
 //! to, hands it that stream as a second UPnP control point, as the Sonos app or another program does, and stops it at
 //! the end. Without them the takeover is not tried.
 
-use jukelet_plugin_api::output::{Device, Output};
+use jukelet_plugin_api::output::{Device, Output, Transport};
 use jukelet_plugin_api::types::{Encoding, HttpStream, PlayableForm};
 use jukelet_plugin_sonos::Sonos;
 use jukelet_plugin_sonos::http::Failed;
@@ -333,6 +333,108 @@ fn a_real_speaker_starts_a_request_later_on() {
     stopped
         .or_else(|Failed(reason)| match reason.contains("701") {
             // A speaker that stopped already answers that the transition is not available.
+            true => Ok(()),
+            false => Err(Failed(reason)),
+        })
+        .unwrap();
+    restored.expect("the volume is put back");
+}
+
+/// How long a real speaker is silent between two recordings that Jukelet plays one after another (row D3, D24: the
+/// core's queue hands the output one item at a time, and the next only when the output says the last one ended). It
+/// plays two short recordings three times, at 3 % volume, and prints for each time how long after the end of the
+/// first the plugin said it stopped, and how long after that the second was said to play. It makes sound for about
+/// a minute, so it runs only by hand:
+///
+/// ```text
+/// JUKELET_SONOS_HOST=192.0.2.38 JUKELET_SONOS_ROOM=salon JUKELET_SONOS_FILE=http://192.0.2.10:8765/one.mp3 \
+///     JUKELET_SONOS_NEXT_FILE=http://192.0.2.10:8765/two.mp3 \
+///     cargo test -p jukelet-plugin-sonos --test speaker a_real_speaker_plays -- --ignored --nocapture
+/// ```
+///
+/// Both are plain HTTP recordings of a few seconds. The volume is put back afterwards, and the speaker is left stopped.
+#[test]
+#[ignore = "makes sound on a real speaker; run by hand as its comment says"]
+fn a_real_speaker_plays_one_recording_after_another() {
+    let address =
+        std::env::var("JUKELET_SONOS_HOST").expect("JUKELET_SONOS_HOST is the speaker's address");
+    let room = std::env::var("JUKELET_SONOS_ROOM").expect("JUKELET_SONOS_ROOM names the room");
+    let first = std::env::var("JUKELET_SONOS_FILE").expect("JUKELET_SONOS_FILE is a recording");
+    let second =
+        std::env::var("JUKELET_SONOS_NEXT_FILE").expect("JUKELET_SONOS_NEXT_FILE is a recording");
+    let before = speaker::volume(&address).expect("the speaker says its volume");
+    speaker::set_volume(&address, 3).expect("the speaker takes a volume");
+    let host = Recorder::new();
+    let mut plugin = Sonos::new(vec![address.clone()], Box::new(host.clone()));
+    let request = |play: u64, url: &str| jukelet_plugin_api::output::PlayRequest {
+        play,
+        form: PlayableForm::HttpStream(HttpStream {
+            url: url.into(),
+            encoding: Encoding::default(),
+            live: false,
+        }),
+        title: format!("Recording {play}"),
+        start_ms: 0,
+    };
+    // Polls until a report says `state` for `play`, and returns when it came, with the item's length if it was said.
+    let until = |plugin: &mut Sonos, play: u64, state: Transport| -> (Instant, Option<u64>) {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let mut length = None;
+        while Instant::now() < deadline {
+            plugin.poll();
+            for report in host.take() {
+                match report {
+                    Reported::PositionChanged {
+                        play: of, position, ..
+                    } if of == play => length = position.duration_ms.or(length),
+                    Reported::TransportChanged {
+                        play: of,
+                        state: now,
+                        ..
+                    } if of == play && now == state => return (Instant::now(), length),
+                    _ => {}
+                }
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        panic!("the speaker did not say {state:?} for {play}");
+    };
+    let started = Instant::now();
+    while Instant::now() < started + Duration::from_secs(4) {
+        plugin.poll();
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    host.take();
+    let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        for round in 0..3 {
+            let play = 10 + 2 * round;
+            plugin.play(room.clone(), request(play, &first)).unwrap();
+            let (playing, _) = until(&mut plugin, play, Transport::Playing);
+            let (ended, length) = until(&mut plugin, play, Transport::Stopped);
+            plugin
+                .play(room.clone(), request(play + 1, &second))
+                .unwrap();
+            let (next, _) = until(&mut plugin, play + 1, Transport::Playing);
+            let length = Duration::from_millis(length.expect("the speaker said how long it is"));
+            let heard = ended.duration_since(playing);
+            println!(
+                "round {round}: the first said playing for {:?} of {length:?}; its end was said {:?} after its \
+                 length; the second was said to play {:?} after that, {:?} from the first's end in all",
+                heard,
+                heard.saturating_sub(length),
+                next.duration_since(ended),
+                next.duration_since(playing).saturating_sub(length),
+            );
+            until(&mut plugin, play + 1, Transport::Stopped);
+        }
+    }));
+    let stopped = speaker::stop(&address);
+    let restored = speaker::set_volume(&address, before);
+    if let Err(failure) = checked {
+        std::panic::resume_unwind(failure);
+    }
+    stopped
+        .or_else(|Failed(reason)| match reason.contains("701") {
             true => Ok(()),
             false => Err(Failed(reason)),
         })
