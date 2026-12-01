@@ -28,6 +28,7 @@ pub use volume::{LOUDEST, VOLUME_ANSWER, VolumeRefusal};
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
+use alloc::vec;
 use alloc::vec::Vec;
 use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::item::Item;
@@ -317,9 +318,23 @@ pub struct Core {
     playback: Playback,
     lights: Lights,
     volumes: Volumes,
-    /// The key of play and pause whose press last asked an output to pause or go on, until the output does.
-    toggled: Option<(SurfaceId, usize)>,
+    /// The key of play and pause whose press asked the station's output to pause or go on, and the state asked
+    /// for, until the output reports that state, the one it had, or that it stopped.
+    toggled: Option<Toggled>,
 }
+
+#[derive(Debug, Clone, Copy)]
+struct Toggled {
+    surface: SurfaceId,
+    key: usize,
+    wanted: Transport,
+    /// Milliseconds since the press.
+    waited: u64,
+}
+
+/// How long an output may take to say what came of a press on play and pause before the press is taken for
+/// refused, so that a key is never held by an output that does not answer.
+pub const TOGGLE_ANSWER: core::time::Duration = core::time::Duration::from_secs(5);
 
 impl Core {
     pub fn new(setup: Setup) -> Self {
@@ -335,7 +350,10 @@ impl Core {
     /// Whether anything the core does depends on time going by: a surface that may dim, or a start that may time
     /// out. A host need not tell a core that waits for nothing how much time went by.
     pub fn waits(&self) -> bool {
-        self.lights.wait() || self.playback.waits() || self.volumes.waits()
+        self.lights.wait()
+            || self.playback.waits()
+            || self.volumes.waits()
+            || self.toggled.is_some()
     }
 
     /// What a press on a key of an awake surface leads to. Every such press takes away the mark of a start that
@@ -353,11 +371,30 @@ impl Core {
                 outputs
             }
             Pressed::PlayPause => {
-                let outputs = self.playback.play_pause(surface);
-                if matches!(outputs[..], [Output::Event(Event::PlayPauseRefused { .. })]) {
-                    self.navigation.refuse(surface, key);
-                } else {
-                    self.toggled = Some((surface, key));
+                // While the output has not said what came of a press, another would ask the same again: it is
+                // refused, as a press that changes nothing.
+                let outputs = match self.toggled {
+                    Some(_) => vec![Output::Event(Event::PlayPauseRefused {
+                        surface,
+                        output: self.playback.default_output().clone(),
+                    })],
+                    None => self.playback.play_pause(surface),
+                };
+                let wanted = outputs.iter().find_map(|output| match output {
+                    Output::Effect(Effect::Pause { .. }) => Some(Transport::Paused),
+                    Output::Effect(Effect::Resume { .. }) => Some(Transport::Playing),
+                    _ => None,
+                });
+                match wanted {
+                    Some(wanted) => {
+                        self.toggled = Some(Toggled {
+                            surface,
+                            key,
+                            wanted,
+                            waited: 0,
+                        });
+                    }
+                    None => self.navigation.refuse(surface, key),
                 }
                 outputs
             }
@@ -368,6 +405,17 @@ impl Core {
                 }
                 outputs
             }
+        }
+    }
+
+    /// The output did not pause or go on as a press asked: the key is marked as refused.
+    fn not_toggled(&mut self, output: ConfigKey) -> Vec<Output> {
+        match self.toggled.take() {
+            Some(Toggled { surface, key, .. }) => {
+                self.navigation.refuse(surface, key);
+                vec![Output::Event(Event::PlayPauseRefused { surface, output })]
+            }
+            None => Vec::new(),
         }
     }
 
@@ -385,6 +433,12 @@ impl Core {
                 outputs
             }
             Input::SurfaceDetached { surface } => {
+                if self
+                    .toggled
+                    .is_some_and(|toggled| toggled.surface == surface)
+                {
+                    self.toggled = None;
+                }
                 self.lights.detach(surface);
                 self.navigation.detach(surface)
             }
@@ -404,6 +458,13 @@ impl Core {
                 let mut outputs = self.lights.pass(millis);
                 outputs.extend(self.playback.pass(millis));
                 outputs.extend(self.volumes.pass(millis));
+                if let Some(toggled) = self.toggled.as_mut() {
+                    toggled.waited = toggled.waited.saturating_add(u64::from(millis));
+                    if toggled.waited >= TOGGLE_ANSWER.as_millis() as u64 {
+                        let output = self.playback.default_output().clone();
+                        outputs.extend(self.not_toggled(output));
+                    }
+                }
                 outputs
             }
             Input::SetupChanged { setup } => {
@@ -425,20 +486,30 @@ impl Core {
             }
             Input::VolumeChanged { output, percent } => self.volumes.reported(&output, percent),
             Input::VolumeNotSet { output } => self.volumes.not_set(&output),
-            Input::PlayPauseNotDone { output } => match self.toggled.take() {
-                Some((surface, key)) => {
-                    self.navigation.refuse(surface, key);
-                    alloc::vec![Output::Event(Event::PlayPauseRefused { surface, output })]
-                }
-                None => Vec::new(),
-            },
+            Input::PlayPauseNotDone { output } => self.not_toggled(output),
             Input::OutputDeclared { output, accepts } => self.playback.declare(&output, accepts),
             Input::StopRequested { output } => self.playback.stop(output),
             Input::TransportChanged {
                 output,
                 play,
                 state,
-            } => self.playback.transport_changed(output, play, state),
+            } => {
+                // What came of a press on play and pause: the state asked for, the one it had, which is a refusal
+                // the output could only say this way, or the end of what played.
+                let mut outputs = Vec::new();
+                if let Some(toggled) = self.toggled
+                    && output == *self.playback.default_output()
+                {
+                    match state {
+                        Transport::Transitioning => {}
+                        state if state == toggled.wanted => self.toggled = None,
+                        Transport::Stopped => self.toggled = None,
+                        _ => outputs = self.not_toggled(output.clone()),
+                    }
+                }
+                outputs.extend(self.playback.transport_changed(output, play, state));
+                outputs
+            }
         };
         let (events, effects): (Vec<Output>, Vec<Output>) = outputs
             .into_iter()

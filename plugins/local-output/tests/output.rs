@@ -526,8 +526,20 @@ fn a_paused_station_is_opened_again_when_it_goes_on() {
         "not opened again while paused"
     );
     machine.output.resume(DEVICE.into()).unwrap();
-    assert_eq!(transport(&machine.settle()), [(6, Transport::Playing)]);
     connections
         .recv_timeout(Duration::from_secs(5))
         .expect("opened again when it goes on");
+    // It transitions while it opens, and plays once sound comes.
+    let mut reported = machine.settle();
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while !transport(&reported).contains(&(6, Transport::Playing))
+        && std::time::Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(50));
+        reported.extend(machine.settle());
+    }
+    assert_eq!(
+        transport(&reported),
+        [(6, Transport::Transitioning), (6, Transport::Playing)]
+    );
 }

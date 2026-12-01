@@ -171,3 +171,44 @@ fn a_pause_the_output_did_not_make_marks_the_key() {
     // Said once: a second report finds no press to mark.
     assert_eq!(core.step(Input::PlayPauseNotDone { output: speaker() }), []);
 }
+
+/// A second press before the output said what came of the first is refused, rather than asking the same again; an
+/// output that says it still plays has refused the pause; one that says nothing has, after a while (found by the
+/// second review of C9).
+#[test]
+fn a_press_waits_for_the_output_to_say_what_came_of_the_last() {
+    let mut core = node();
+    core.step(press(RADIO));
+    core.step(reported(Transport::Playing));
+    assert_eq!(
+        effects(&core.step(press(PLAY_PAUSE))),
+        [Effect::Pause { output: speaker() }]
+    );
+    let again = core.step(press(PLAY_PAUSE));
+    assert_eq!(effects(&again), []);
+    assert_eq!(tiles(&again).unwrap()[PLAY_PAUSE].live, Live::Refused);
+
+    // The output says it still plays: the pause was refused, and the key says so.
+    let still = core.step(reported(Transport::Playing));
+    assert!(still.contains(&Output::Event(Event::PlayPauseRefused {
+        surface: DECK,
+        output: speaker(),
+    })));
+
+    // An output that says nothing: refused after a while, and the key is free again.
+    assert_eq!(
+        effects(&core.step(press(PLAY_PAUSE))),
+        [Effect::Pause { output: speaker() }]
+    );
+    assert!(core.waits());
+    let millis = jukelet_core::TOGGLE_ANSWER.as_millis() as u32;
+    let late = core.step(Input::TimePassed { millis });
+    assert!(late.contains(&Output::Event(Event::PlayPauseRefused {
+        surface: DECK,
+        output: speaker(),
+    })));
+    assert_eq!(
+        effects(&core.step(press(PLAY_PAUSE))),
+        [Effect::Pause { output: speaker() }]
+    );
+}

@@ -905,6 +905,15 @@ pub fn validate(document: &Document) -> Result<Config, Vec<Problem>> {
                 (None, None, Some(widget)) => Some(Target::Widget(widget.widget())),
                 (None, None, None) => item.map(Target::Item),
             };
+            // The key shows what a press does; an icon of its own would never be seen, and a document never means
+            // less than it says.
+            if placement.action == Some(ActionDocument::PlayPause) && placement.icon.is_some() {
+                problem(
+                    format!("{at}.icon"),
+                    "the key of `playback.play-pause` shows what a press does, and takes no icon"
+                        .into(),
+                );
+            }
             let icon = match &placement.icon {
                 None => None,
                 Some(IconDocument {

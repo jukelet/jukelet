@@ -71,3 +71,40 @@ fn the_key_pauses_the_output_and_goes_on() {
     let log = node.take_log();
     assert!(log.is_empty(), "{log:?}");
 }
+
+/// An output that refuses to pause leaves the key marked as refused, and the log says why (found by the review of
+/// C9).
+#[test]
+fn a_pause_the_output_refuses_marks_the_key() {
+    let household = HOUSEHOLD.replace("plugin: simulated-output", "plugin: fickle-output");
+    let config = parse(&household, "home.yaml").unwrap();
+    let plugins = Simulators::default();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    node.pump();
+    node.take_log();
+    let surface = plugins.surface.borrow().clone().unwrap();
+    let state = plugins.fickle.borrow().clone().unwrap();
+
+    press(&mut node, &surface, 0);
+    let play = *state
+        .borrow()
+        .played
+        .last()
+        .expect("the radio was asked for");
+    state
+        .borrow_mut()
+        .report(play, jukelet_plugin_api::output::Transport::Playing);
+    node.pump();
+    press(&mut node, &surface, 1);
+    let shown = node
+        .screen(&jukelet_api::surface::Screen {
+            surface: "deck".parse().unwrap(),
+        })
+        .unwrap();
+    assert_eq!(shown.keys[1].live, jukelet_api::surface::Live::Refused);
+    let log = node.take_log();
+    assert!(
+        log.iter().any(|line| line.contains("did not pause")),
+        "{log:?}"
+    );
+}

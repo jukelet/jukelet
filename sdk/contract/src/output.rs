@@ -196,7 +196,8 @@ fn check_pause(harness: &mut dyn Harness, device: &Device) {
     );
     assert_eq!(harness.output().pause(id.clone()), Ok(()), "'{id}' pauses");
     harness.settle();
-    let states = transport_of(&harness.reported(), id, 2, &[]);
+    // A device may transition on the way, as a speaker that buffers does.
+    let states = settled(transport_of(&harness.reported(), id, 2, &[]));
     assert_eq!(states, [Transport::Paused], "'{id}' reports that it paused");
     assert!(
         matches!(
@@ -211,12 +212,26 @@ fn check_pause(harness: &mut dyn Harness, device: &Device) {
         "'{id}' goes on"
     );
     harness.settle();
-    let states = transport_of(&harness.reported(), id, 2, &[]);
+    let states = settled(transport_of(&harness.reported(), id, 2, &[]));
     assert_eq!(
         states,
         [Transport::Playing],
         "'{id}' reports that it plays again"
     );
+}
+
+/// The states other than transitioning, each once in a row.
+fn settled(states: Vec<Transport>) -> Vec<Transport> {
+    let mut kept: Vec<Transport> = Vec::new();
+    for state in states
+        .into_iter()
+        .filter(|state| *state != Transport::Transitioning)
+    {
+        if kept.last() != Some(&state) {
+            kept.push(state);
+        }
+    }
+    kept
 }
 
 /// The device's volume, while request 2 plays: told, set to another value and back, each change reported.

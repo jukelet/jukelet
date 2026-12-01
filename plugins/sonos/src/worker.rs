@@ -866,9 +866,21 @@ impl Worker {
                     state,
                 });
             }
-            Err(Failed(reason)) => self.reports.push(Report::Log(format!(
-                "the speaker '{device}' did not {verb}: {reason}"
-            ))),
+            // What it still does is said again: the host learns that the press changed nothing.
+            Err(Failed(reason)) => {
+                self.reports.push(Report::Log(format!(
+                    "the speaker '{device}' did not {verb}: {reason}"
+                )));
+                let had = match pause {
+                    true => Transport::Playing,
+                    false => Transport::Paused,
+                };
+                self.reports.push(Report::Transport {
+                    device: device.into(),
+                    play,
+                    state: had,
+                });
+            }
         }
     }
 

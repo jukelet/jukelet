@@ -551,8 +551,9 @@ What the first meeting with a YAML reader (`serde-saphyr` 2.2.0, 2026-11-29) set
   action of a placement. `volume.step`, with `with: { by: <points> }` (from -100 to 100, not 0), steps the volume of
   the station's output, in a slot as on a placement (row C2 of `plan-0.1.md`). `playback.play-pause` pauses what the
   station's output plays of Jukelet's and goes on with what it paused; its key shows ⏸ while a press would pause and
-  ▶️ otherwise, whatever icon the placement gives, and a press with nothing to pause or go on with, or while an item still starts, changes nothing and
-  marks the key as refused (row C9). `say.now-playing` is refused until it is built.
+  ▶️ otherwise, and takes no icon of its own. A press with nothing to pause or go on with, while an item still starts,
+  or before the output said what came of the last press, changes nothing and marks the key as refused, and so does a
+  press the output refused or did not answer within 5 s (row C9). `say.now-playing` is refused until it is built.
 - A slot holds its key on every page of every screen that has its template, on every grid, and the placements flow
   around it. An anchor that counts past the edge of a small grid is not on that grid. Of two slots on one key of a
   small grid, a slot with `nav.back` or `nav.home` has it before a paging slot, which only says where a paging key
