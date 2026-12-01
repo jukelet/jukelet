@@ -16,7 +16,8 @@ pub trait HostEvents {
     fn position_changed(&mut self, device: String, play: u64, position: Position);
     /// What the device says it plays within the request with this number, whenever that changes.
     fn metadata_changed(&mut self, device: String, play: u64, metadata: NowPlaying);
-    /// The device's volume changed, in per cent of its loudest, by the host's
-    /// [`set_volume`](crate::output::Output::set_volume) or in any other way, such as the device's own buttons.
+    /// The device's volume, in per cent of its loudest: after every
+    /// [`set_volume`](crate::output::Output::set_volume), and whenever it changed in another way, such as by the
+    /// device's own buttons.
     fn volume_changed(&mut self, device: String, percent: u8);
 }

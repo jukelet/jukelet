@@ -733,8 +733,9 @@ What the contract changed with respect to the draft above, in 0.1 (the walking s
 
 ### Containers and codecs
 
-An `encoding` names the container and the codec of a stream or a file in lower-case words. Sources and outputs use
-these words; another word is allowed and matches only itself, so a new one is added here when a plugin first needs
+An `encoding` names the container and the codec of a stream or a file in words of ASCII letters in lower case,
+digits and hyphens, not starting with a hyphen; the contract suites refuse others. Sources and outputs use these
+words; another word is allowed and matches only itself, so a new one is added here when a plugin first needs
 it. A source that does not know one leaves it out: an output takes a stream or a file whose container or codec is
 unknown and may fail when it plays it (ADR 0015, consequences), whereas one whose container or codec is known must
 be in the output's lists.

@@ -83,7 +83,8 @@ interface types {
     }
 
     /// How the sound of a stream or a file is stored, in the words of `docs/plugin-api.md`, section 14: the
-    /// container, such as `mp4` or `hls`, and the codec, such as `aac`. None where the source does not know.
+    /// container, such as `mp4` or `hls`, and the codec, such as `aac`. None where the source does not know. A word
+    /// is ASCII letters in lower case, digits and hyphens, and does not start with a hyphen.
     record encoding {
         container: option<string>,
         codec: option<string>,
@@ -189,7 +190,7 @@ interface output {
     /// The device's volume, in per cent of its loudest.
     volume: func(device: string) -> result<u8, error>;
     /// Sets the device's volume, in per cent of its loudest; the host sends no more than 100. The device reports
-    /// the volume it took with `volume-changed`.
+    /// the volume it took with `volume-changed`, also when that is the volume it had.
     set-volume: func(device: string, percent: u8) -> result<_, error>;
 }
 
@@ -247,8 +248,8 @@ interface host-events {
     position-changed: func(device: string, play: u64, position: position);
     /// What the device says it plays within the request with this number, whenever that changes.
     metadata-changed: func(device: string, play: u64, metadata: now-playing);
-    /// The device's volume changed, in per cent of its loudest, by the host's `set-volume` or in any other way,
-    /// such as the device's own buttons.
+    /// The device's volume, in per cent of its loudest: after every `set-volume`, and whenever it changed in
+    /// another way, such as by the device's own buttons.
     volume-changed: func(device: string, percent: u8);
 }
 

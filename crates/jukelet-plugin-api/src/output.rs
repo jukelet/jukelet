@@ -78,6 +78,7 @@ pub trait Output {
     /// The device's volume, in per cent of its loudest.
     fn volume(&mut self, device: String) -> Result<u8, Error>;
     /// Sets the device's volume, in per cent of its loudest; the host sends no more than 100. The device reports
-    /// the volume it took with [`volume_changed`](crate::host_events::HostEvents::volume_changed).
+    /// the volume it took with [`volume_changed`](crate::host_events::HostEvents::volume_changed), also when that
+    /// is the volume it had.
     fn set_volume(&mut self, device: String, percent: u8) -> Result<(), Error>;
 }

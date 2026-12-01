@@ -5,7 +5,7 @@ use jukelet_plugin_api::output::{
 };
 use jukelet_plugin_api::surface::{Device as SurfaceDevice, Image, KeyGrid, Surface};
 use jukelet_plugin_api::types::{
-    Encoding, HttpStream, LocalFile, Picture, PlayableForm, ServiceUri,
+    Encoding, Error, HttpStream, LocalFile, Picture, PlayableForm, ServiceUri,
 };
 use jukelet_plugin_simulators::{
     Node, START_VOLUME, SimulatedOutput, SimulatedSource, VirtualSurface,
@@ -203,6 +203,64 @@ impl output::Harness for Speakers {
 #[test]
 fn the_simulated_output_passes_the_output_suite() {
     output::check(&mut speakers());
+}
+
+/// The speakers, telling the position of what plays just before each request, as a real device that reports once
+/// a second may: a report of the request that is replaced, sent while it was current (found by the review of C1).
+struct Chatty(Speakers);
+
+impl Output for Chatty {
+    fn devices(&mut self) -> Result<Vec<OutputDevice>, Error> {
+        self.0.output.devices()
+    }
+    fn play(&mut self, device: String, request: PlayRequest) -> Result<(), Error> {
+        if let Some(current) = self.0.output.taken(&device).map(|taken| taken.play) {
+            let mut host = self.0.host.clone();
+            let position = Position {
+                elapsed_ms: 1000,
+                duration_ms: None,
+            };
+            jukelet_plugin_api::host_events::HostEvents::position_changed(
+                &mut host,
+                device.clone(),
+                current,
+                position,
+            );
+        }
+        self.0.output.play(device, request)
+    }
+    fn stop(&mut self, device: String) -> Result<(), Error> {
+        self.0.output.stop(device)
+    }
+    fn volume(&mut self, device: String) -> Result<u8, Error> {
+        self.0.output.volume(device)
+    }
+    fn set_volume(&mut self, device: String, percent: u8) -> Result<(), Error> {
+        self.0.output.set_volume(device, percent)
+    }
+}
+
+impl output::Harness for Chatty {
+    fn output(&mut self) -> &mut dyn Output {
+        self
+    }
+    fn reported(&mut self) -> Vec<Reported> {
+        self.0.reported()
+    }
+    fn settle(&mut self) {
+        self.0.settle();
+    }
+    fn playable(&mut self, device: &OutputDevice) -> PlayableForm {
+        self.0.playable(device)
+    }
+    fn unacceptable(&mut self, device: &OutputDevice) -> Option<PlayableForm> {
+        self.0.unacceptable(device)
+    }
+}
+
+#[test]
+fn an_output_may_report_the_position_of_a_request_just_before_it_is_replaced() {
+    output::check(&mut Chatty(speakers()));
 }
 
 #[test]

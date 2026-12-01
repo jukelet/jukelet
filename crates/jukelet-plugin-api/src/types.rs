@@ -84,7 +84,8 @@ pub struct LocalFile {
 }
 
 /// How the sound of a stream or a file is stored, in the words of `docs/plugin-api.md`, section 14: the
-/// container, such as `mp4` or `hls`, and the codec, such as `aac`. None where the source does not know.
+/// container, such as `mp4` or `hls`, and the codec, such as `aac`. None where the source does not know. A word
+/// is ASCII letters in lower case, digits and hyphens, and does not start with a hyphen.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Encoding {
     pub container: Option<String>,
