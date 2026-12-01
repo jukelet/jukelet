@@ -520,7 +520,7 @@ fn the_behaviours_of_this_program_are_the_overrides_of_items() {
         ),
         (
             item("core.icon"),
-            "an icon has an emoji, a file, or both; 'colour' is neither".into(),
+            "the icon 'core.icon' has an emoji, a file, or both; 'colour' is neither".into(),
         ),
         (item("core.label"), "'core.label' is a text; found 1".into()),
         (
@@ -543,7 +543,7 @@ fn the_behaviours_of_this_program_are_the_overrides_of_items() {
             STORY: {
                 "core.label": "Sezon 1",
                 "core.icon": { "file": "./tiles/one.png", "emoji": "1️⃣" },
-                "profiles": { "mia": { "core.hidden": true } }
+                "profiles": { "mia": { "core.hidden": true, "core.icon": { "file": "a.png", "emoji": null } } }
             },
             SONG: {}
         },
