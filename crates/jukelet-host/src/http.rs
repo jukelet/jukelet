@@ -12,7 +12,8 @@ use std::time::Duration;
 /// How long the client waits for a connection and for an answer.
 const ANSWER: Duration = Duration::from_secs(15);
 
-/// How long a [`fetch`] may take in all, and how large an answer it takes: it is made on the node's thread.
+/// How long a [`fetch`] may take in all, and how large an answer it takes, so that a source's thread and its memory
+/// stay bounded.
 const FETCH: Duration = Duration::from_secs(8);
 const LARGEST: u64 = 8 * 1024 * 1024;
 
