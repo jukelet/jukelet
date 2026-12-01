@@ -240,6 +240,12 @@ fn cases() -> Vec<(&'static str, Tile, Option<Picture>)> {
         ),
     ]);
 
+    // The keys of next and previous (row D3): the navigation gives them their sign and no name.
+    cases.extend([
+        ("key-next", tile(Some("⏭"), ""), None),
+        ("key-previous", tile(Some("⏮"), ""), None),
+    ]);
+
     // Progress on an item's tile (F-PRG-7): finished, and begun, in the top left corner, beside a badge of the top
     // right one.
     let progressed = |kind: BadgeKind| Tile {

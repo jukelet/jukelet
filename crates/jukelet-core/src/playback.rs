@@ -60,7 +60,46 @@ pub(crate) struct Playback {
     last: Option<Last>,
     /// Where sessions are in their items, for the progress of their owners, since the core last took them.
     notes: Vec<Note>,
+    /// The next item of a session's queue, when its item came to its end, for the core to play.
+    following: Option<Following>,
 }
+
+/// What plays after a session's item, in order (D24: the queue is the core's, which hands the output one item at a
+/// time): the playable entries of the container a press started it from, in the order of its list or as `shuffle`
+/// drew them, and where the session is among them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Queue {
+    pub(crate) items: Vec<ItemId>,
+    pub(crate) at: usize,
+    /// Whether the next plays by itself when an item comes to its end (`core.next` other than `none`).
+    pub(crate) goes_on: bool,
+}
+
+impl Queue {
+    fn moved(&self, by: isize) -> Option<Queue> {
+        let at = self
+            .at
+            .checked_add_signed(by)
+            .filter(|at| *at < self.items.len())?;
+        Some(Queue { at, ..self.clone() })
+    }
+
+    pub(crate) fn item(&self) -> ItemId {
+        self.items[self.at]
+    }
+}
+
+/// The item that follows in a session's queue, to play for its owner.
+#[derive(Debug, Clone)]
+pub(crate) struct Following {
+    pub(crate) surface: SurfaceId,
+    pub(crate) owner: ConfigKey,
+    pub(crate) queue: Queue,
+}
+
+/// How far into an item `playback.previous` plays it again from its start rather than the item before it, as players
+/// do.
+pub const PREVIOUS_RESTARTS: u64 = 5_000;
 
 /// Where a session's owner is in its item, for its progress (ADR 0012): sampled while it plays, or where it was left
 /// when it paused, ended or was replaced (`left`).
@@ -102,6 +141,7 @@ struct Last {
     output: ConfigKey,
     item: ItemId,
     origin: Option<Origin>,
+    queue: Option<Queue>,
     /// How it ended; nothing while it is current.
     ending: Option<Ending>,
 }
@@ -178,6 +218,8 @@ pub(crate) struct Session {
     noted_ms: u64,
     /// Where it was asked to start in the item.
     from_ms: u64,
+    /// The queue it plays from, if a press started it from a container.
+    queue: Option<Queue>,
     /// The last transport the output reported for the request; nothing before its first report.
     transport: Option<Transport>,
     /// The last of playing and paused that the output reported for the request: nothing while it has never been
@@ -259,6 +301,7 @@ impl Playback {
             next_play: 1,
             last: None,
             notes: Vec::new(),
+            following: None,
         }
     }
 
@@ -348,6 +391,7 @@ impl Playback {
     /// or, when the output is still starting that item, the press is dropped and nothing is returned (flow 1: "a
     /// second press on a tile whose play command is still starting is dropped"). The progress of a replaced session
     /// is noted where it was left.
+    /// `queue` is what plays after it.
     pub(crate) fn play(
         &mut self,
         surface: SurfaceId,
@@ -355,6 +399,7 @@ impl Playback {
         origin: Option<Origin>,
         owner: &ConfigKey,
         start_ms: u64,
+        queue: Option<Queue>,
     ) -> Vec<Output> {
         let refuse = |reason| {
             vec![Output::Event(Event::PlayRefused {
@@ -386,20 +431,13 @@ impl Playback {
             output: output.clone(),
             item,
             origin: origin.clone(),
+            queue: queue.clone(),
             ending: None,
         });
         // The output plays this request in the place of whatever it had: an ended one is over.
         attached.ended = None;
         let live = matches!(plan.form, Form::HttpStream { live: true, .. });
-        // The item that plays now, asked for again by its owner, goes on from where it is: what is stored of it may
-        // be up to half a minute old (found by the review of D2).
-        let here = (attached.playing.as_ref())
-            .filter(|playing| playing.asked.item == item && playing.owner == *owner)
-            .and_then(|playing| playing.position_ms);
-        let start_ms = match live {
-            true => 0,
-            false => here.unwrap_or(start_ms),
-        };
+        let start_ms = if live { 0 } else { start_ms };
         if let Some(replaced) = &attached.playing {
             self.notes.extend(replaced.note(true));
         }
@@ -417,6 +455,7 @@ impl Playback {
             duration_ms: None,
             noted_ms: start_ms,
             from_ms: start_ms,
+            queue,
             transport: None,
             audible: None,
             waited: 0,
@@ -559,6 +598,18 @@ impl Playback {
             // (F-PRG-6), and one that ended by itself may have come to its end.
             let ended = ending == Ending::Ended;
             (self.notes).extend(current.note(true).map(|note| Note { ended, ..note }));
+            // An item that came to its end is followed by the next of its queue, for the session's owner.
+            if ended
+                && let Some(queue) = (current.queue.as_ref())
+                    .filter(|queue| queue.goes_on)
+                    .and_then(|queue| queue.moved(1))
+            {
+                self.following = Some(Following {
+                    surface: current.surface,
+                    owner: current.owner.clone(),
+                    queue,
+                });
+            }
             Self::ended(&mut self.last, &output, ending);
             if current.audible.is_none() {
                 attached.failed = Some(current.asked);
@@ -603,6 +654,33 @@ impl Playback {
         self.notes.extend(notes);
     }
 
+    /// Where `owner`'s session on the station's output is in `item`, if it plays that item: what is stored of it
+    /// may be up to half a minute old (found by the review of D2).
+    pub(crate) fn here(&self, item: ItemId, owner: &ConfigKey) -> Option<u64> {
+        let session = self.session(&self.default_output)?;
+        (session.asked.item == item && session.owner == *owner)
+            .then_some(session.position_ms)
+            .flatten()
+    }
+
+    /// The item that follows one that came to its end, once, for the core to play.
+    pub(crate) fn take_following(&mut self) -> Option<Following> {
+        self.following.take()
+    }
+
+    /// Where the station's session is in its queue, moved by `by` items, with where it is in its item: for the keys
+    /// of next and previous. Nothing without a session or a queue, or past either end of the queue.
+    pub(crate) fn step_queue(&self, by: isize) -> Option<(Following, Option<u64>)> {
+        let session = self.session(&self.default_output)?;
+        let queue = session.queue.as_ref()?.moved(by)?;
+        let following = Following {
+            surface: session.surface,
+            owner: session.owner.clone(),
+            queue,
+        };
+        Some((following, session.position_ms))
+    }
+
     /// Where sessions are in their items since this was last asked.
     pub(crate) fn take_notes(&mut self) -> Vec<Note> {
         core::mem::take(&mut self.notes)
@@ -629,6 +707,18 @@ impl Playback {
     /// last asked for, so that what the station shows and plays again stays known while lists come and go.
     pub(crate) fn forget_listed(&mut self, kept: impl Fn(ItemId) -> bool) {
         let mut used: Vec<ItemId> = (self.last.iter()).map(|last| last.item).collect();
+        // What a queue plays next must stay known, also when the list it came from is gone.
+        let queues = (self.last.iter().filter_map(|last| last.queue.as_ref()))
+            .chain(self.outputs.values().filter_map(|attached| {
+                attached
+                    .playing
+                    .as_ref()
+                    .and_then(|session| session.queue.as_ref())
+            }))
+            .chain(self.following.iter().map(|following| &following.queue));
+        for queue in queues {
+            used.extend(queue.items.iter().copied());
+        }
         for attached in self.outputs.values() {
             used.extend(attached.playing.iter().map(|current| current.asked.item));
             used.extend(attached.failed.iter().map(|failed| failed.item));
@@ -716,7 +806,7 @@ impl Playback {
             _ => match self.last.clone() {
                 Some(last) if last.output == output && replays(replay, last.ending) => {
                     let start_ms = start_of(last.item);
-                    self.play(surface, last.item, last.origin, owner, start_ms)
+                    self.play(surface, last.item, last.origin, owner, start_ms, last.queue)
                 }
                 _ => vec![Output::Event(Event::PlayPauseRefused { surface, output })],
             },

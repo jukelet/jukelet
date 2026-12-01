@@ -34,7 +34,9 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
-use behaviour::{BY_TITLE, Behaviours, Context, HIDDEN, LABEL, ON_ENTER, PLAY, SORT, Value};
+use behaviour::{
+    BY_TITLE, Behaviours, Context, HIDDEN, LABEL, NEXT, NONE, ON_ENTER, PLAY, SHUFFLE, SORT, Value,
+};
 use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::item::Item;
 use jukelet_domain::layout::Grid;
@@ -43,7 +45,7 @@ use jukelet_domain::screen::{Action, Placement, Screen, ScreenId, Slot, SlotCont
 use jukelet_domain::tile::Tile;
 use light::{Light, Lights};
 use navigation::{Navigation, Pressed};
-use playback::{Origin, Playback};
+use playback::{Origin, PREVIOUS_RESTARTS, Playback, Queue};
 use profile::{Profile, Profiles};
 use volume::Volumes;
 
@@ -366,6 +368,12 @@ pub enum Event {
         surface: SurfaceId,
         output: ConfigKey,
     },
+    /// A press on next or previous changed nothing: the station's output plays nothing of Jukelet's that a press
+    /// started from a container, or it is at that end of the container. The key is marked as refused.
+    SkipRefused {
+        surface: SurfaceId,
+        output: ConfigKey,
+    },
     /// The store did not take what the core asked it to keep, for this reason; that state is lost if the node stops
     /// before it is written again.
     StateNotKept {
@@ -524,6 +532,9 @@ pub struct Core {
     checks: u32,
     /// How long wrong PINs still lock the switching to profiles with a PIN, in milliseconds.
     locked: Option<u64>,
+    /// The state of the generator that draws the order of a shuffled queue. The core has no clock and no source of
+    /// chance: the order differs from one press to the next, not from one start of the node to the next.
+    draws: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -582,6 +593,7 @@ impl Core {
             failures: 0,
             checks: 0,
             locked: None,
+            draws: 0x9E37_79B9_7F4A_7C15,
         }
     }
 
@@ -840,13 +852,19 @@ impl Core {
                     );
                     return vec![Output::Effect(Effect::ListEntries { surface, item })];
                 }
-                let start_ms = self.progresses.start(&self.active, item);
-                let outputs = (self.playback).play(surface, item, origin, &self.active, start_ms);
+                // The item that plays now, pressed again by its owner, goes on from where it is.
+                let start_ms = (self.playback.here(item, &self.active))
+                    .unwrap_or_else(|| self.progresses.start(&self.active, item));
+                let queue = self.queue(item, origin.as_ref());
+                let active = self.active.clone();
+                let outputs = (self.playback).play(surface, item, origin, &active, start_ms, queue);
                 if matches!(outputs[..], [Output::Event(Event::PlayRefused { .. })]) {
                     self.navigation.refuse(surface, key);
                 }
                 outputs
             }
+            Pressed::Next => self.skip(surface, key, 1),
+            Pressed::Previous => self.skip(surface, key, -1),
         }
     }
 
@@ -877,12 +895,85 @@ impl Core {
     /// The list of a container's entries as the active profile sees it: the entries the source listed in the order
     /// `core.sort` says for the container where it was entered, without those `core.hidden` hides, each a key that
     /// plays or enters it, under the container's name; with the household's template, or else with "back" first.
-    fn list_screen(&self, container: ItemId) -> Option<Screen> {
+    /// A press on next (`by` 1) or previous (-1): the item next to the station's session in its queue, for the
+    /// session's owner, from where the owner left it. Previous plays the item that plays again from its start once it
+    /// played [`PREVIOUS_RESTARTS`], or when it is the first.
+    fn skip(&mut self, surface: SurfaceId, key: usize, by: isize) -> Vec<Output> {
+        let restart = |at: Option<u64>, first: bool| at.unwrap_or(0) >= PREVIOUS_RESTARTS || first;
+        let step = match self.playback.step_queue(0) {
+            Some((here, at)) if by < 0 && restart(at, here.queue.at == 0) => Some(here),
+            Some(_) => self.playback.step_queue(by).map(|(following, _)| following),
+            None => None,
+        };
+        let Some(following) = step else {
+            self.navigation.refuse(surface, key);
+            return vec![Output::Event(Event::SkipRefused {
+                surface,
+                output: self.playback.default_output().clone(),
+            })];
+        };
+        let item = following.queue.item();
+        // The next goes on where its owner left it; previous starts its item from the beginning, as players do.
+        let start_ms = match by < 0 {
+            true => 0,
+            false => self.progresses.start(&following.owner, item),
+        };
+        (self.playback).play(
+            surface,
+            item,
+            None,
+            &following.owner,
+            start_ms,
+            Some(following.queue),
+        )
+    }
+
+    /// What plays after `item` pressed at `from`: the playable entries of the list it is an entry of, in the order
+    /// the list shows them, or as `core.next` draws them (D24, D32). None for a press elsewhere.
+    fn queue(&mut self, item: ItemId, from: Option<&Origin>) -> Option<Queue> {
+        let ScreenId::Children(container) = from?.screen else {
+            return None;
+        };
         let list = self.lists.get(&container)?;
         let known = self.playback.item(container)?;
-        let profile = Some(&self.active);
+        let next = self
+            .behaviours
+            .value(NEXT, &self.context(known, list.from.as_ref()));
+        let next = match next {
+            Some(Value::Text(word)) => word.as_str(),
+            _ => "",
+        };
+        let mut items: Vec<ItemId> = (self.list_order(container)?.into_iter())
+            .map(|(_, entry)| entry)
+            .filter(|entry| !entry.has_children && self.playback.playable(entry))
+            .map(|entry| entry.id)
+            .collect();
+        let mut at = items.iter().position(|entry| *entry == item)?;
+        if next == SHUFFLE {
+            // The pressed item first, the others after it in an order drawn now.
+            items.swap(0, at);
+            at = 0;
+            for last in (2..items.len()).rev() {
+                self.draws ^= self.draws << 13;
+                self.draws ^= self.draws >> 7;
+                self.draws ^= self.draws << 17;
+                let other = 1 + (self.draws % last as u64) as usize;
+                items.swap(last, other);
+            }
+        }
+        Some(Queue {
+            items,
+            at,
+            goes_on: next != NONE,
+        })
+    }
+
+    /// The entries of a container's list that the active profile sees, in the order the list shows them.
+    fn list_order(&self, container: ItemId) -> Option<Vec<(usize, &Item)>> {
+        let list = self.lists.get(&container)?;
+        let known = self.playback.item(container)?;
         let of = |entry: &Item| Context {
-            profile,
+            profile: Some(&self.active),
             item_type: entry.item_type,
             item: Some(entry.id),
             ..Context::default()
@@ -903,6 +994,18 @@ impl Core {
         if matches!(sort, Some(Value::Text(word)) if word == BY_TITLE) {
             entries.sort_by(|a, b| (&a.2, a.0).cmp(&(&b.2, b.0)));
         }
+        Some(
+            entries
+                .into_iter()
+                .map(|(index, entry, _)| (index, entry))
+                .collect(),
+        )
+    }
+
+    fn list_screen(&self, container: ItemId) -> Option<Screen> {
+        let list = self.lists.get(&container)?;
+        let known = self.playback.item(container)?;
+        let entries = self.list_order(container)?;
         let back = (self.household_slots.iter())
             .any(|slot| slot.content == SlotContent::Action(Action::Back));
         let placement = |key: String, order: usize, target: Target| Placement {
@@ -916,11 +1019,17 @@ impl Core {
         let placements = back
             .into_iter()
             .chain(
-                (entries.into_iter().enumerate()).map(|(order, (index, entry, _))| {
+                (entries.into_iter().enumerate()).map(|(order, (index, entry))| {
                     placement(format!("entry-{index}"), order + 1, Target::Item(entry.id))
                 }),
             );
-        let title = name(known, &self.context(known, list.from.as_ref()));
+        let title = match self
+            .behaviours
+            .value(LABEL, &self.context(known, list.from.as_ref()))
+        {
+            Some(Value::Text(label)) if !label.is_empty() => label.clone(),
+            _ => known.title.clone(),
+        };
         let key = "entries".parse().expect("a valid key");
         let screen = Screen::new(key, title, placements).ok()?;
         Some(screen.with_slots(self.household_slots.iter().cloned()))
@@ -1499,6 +1608,26 @@ impl Core {
             );
             if let Some(write) = written {
                 self.keep(write);
+            }
+        }
+        // An item that came to its end is followed by the next of its queue, from where its owner left that one.
+        let (mut events, mut effects) = (events, effects);
+        if let Some(following) = self.playback.take_following() {
+            let item = following.queue.item();
+            let start_ms = self.progresses.start(&following.owner, item);
+            let played = (self.playback).play(
+                following.surface,
+                item,
+                None,
+                &following.owner,
+                start_ms,
+                Some(following.queue),
+            );
+            for output in played {
+                match output {
+                    Output::Event(_) => events.push(output),
+                    _ => effects.push(output),
+                }
             }
         }
         let profile = (self.profiles.get(&self.active)).unwrap_or(self.profiles.default_profile());
