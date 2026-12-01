@@ -839,7 +839,8 @@ impl Worker {
             .map(|found| found.coordinator.clone())
     }
 
-    /// The request on the speaker is over.
+    /// Pauses a request of Jukelet's on the speaker, or goes on with it, and says so at once; what the speaker
+    /// says next is compared with that, so that an answer from before the change is not taken for news.
     fn pause_or_resume(&mut self, device: &str, pause: bool) {
         let (Some(host), Some(play)) = (
             self.host(device),
@@ -855,17 +856,23 @@ impl Worker {
             false => (self.network.resume(&host), Transport::Playing, "go on"),
         };
         match done {
-            Ok(()) => self.reports.push(Report::Transport {
-                device: device.into(),
-                play,
-                state,
-            }),
+            Ok(()) => {
+                if let Some(active) = self.active.get_mut(device) {
+                    active.reported = Some(state);
+                }
+                self.reports.push(Report::Transport {
+                    device: device.into(),
+                    play,
+                    state,
+                });
+            }
             Err(Failed(reason)) => self.reports.push(Report::Log(format!(
                 "the speaker '{device}' did not {verb}: {reason}"
             ))),
         }
     }
 
+    /// The request on the speaker is over.
     fn end(&mut self, device: &str, state: Transport) {
         if let Some(active) = self.active.remove(device) {
             self.reports.push(Report::Transport {

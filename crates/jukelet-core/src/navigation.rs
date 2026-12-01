@@ -500,10 +500,14 @@ fn tile(
         true => named.unwrap_or_default().into(),
         false => label.into(),
     };
-    // "Back", "home" and the volume have an icon of their own unless the placement gives one.
-    let icon = icon
-        .cloned()
-        .or_else(|| own.map(|icon| Icon::Emoji(icon.into())));
+    // "Back", "home" and the volume have an icon of their own unless the placement gives one. Play and pause shows
+    // what a press does, whatever the placement gives.
+    let icon = match target {
+        Some(Target::Action(Action::PlayPause)) => own.map(|icon| Icon::Emoji(icon.into())),
+        _ => icon
+            .cloned()
+            .or_else(|| own.map(|icon| Icon::Emoji(icon.into()))),
+    };
     // An item the core was not given is one its source does not have, or not now.
     let badges = match target {
         Some(Target::Item(item)) if playback.title(*item).is_none() => vec![Badge {

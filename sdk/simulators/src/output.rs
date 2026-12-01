@@ -150,10 +150,14 @@ impl Output for SimulatedOutput {
         Ok(())
     }
 
-    /// Pauses at once and reports it, also a request still starting.
+    /// Pauses at once and reports it; a request still starting has nothing to pause.
     fn pause(&mut self, device: String) -> Result<(), Error> {
         let simulated = self.find(&device)?;
-        let (Some(play), false) = (simulated.current, simulated.paused) else {
+        let (Some(play), false, true) = (
+            simulated.current,
+            simulated.paused,
+            simulated.pending.is_empty(),
+        ) else {
             return Err(Error::NotPlayable("nothing plays".into()));
         };
         simulated.paused = true;

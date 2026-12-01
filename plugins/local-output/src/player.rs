@@ -62,7 +62,10 @@ pub enum Report {
 /// The request that plays.
 struct Current {
     play: u64,
-    decoding: Decoding,
+    /// Where the sound comes from, for a stream that is opened again when it goes on after a pause.
+    origin: Origin,
+    /// The decoder at work; none while a stream is paused, so that its connection is not held open unread.
+    decoding: Option<Decoding>,
     /// How much sound was handed to the speaker.
     appended: Duration,
     /// How long the item is, as its container says; none for a stream.
@@ -133,7 +136,8 @@ impl Player {
                 self.speaker.begin();
                 self.current = Some(Current {
                     play,
-                    decoding: decode::start(origin),
+                    decoding: Some(decode::start(origin.clone())),
+                    origin,
                     appended: Duration::ZERO,
                     length: None,
                     decoded: false,
@@ -158,6 +162,24 @@ impl Player {
                         current.paused = pause;
                         // Its position is told again from when it goes on.
                         current.reported = None;
+                        if let Origin::Stream(_) = current.origin {
+                            // A live stream is not held: a server drops a listener that does not read, and what
+                            // was held would be old. It is closed, and opened again when it goes on.
+                            match pause {
+                                true => {
+                                    current.decoding = None;
+                                    self.speaker.silence();
+                                }
+                                false => {
+                                    self.speaker.begin();
+                                    current.decoding = Some(decode::start(current.origin.clone()));
+                                    current.appended = Duration::ZERO;
+                                    current.decoded = false;
+                                    current.titles.clear();
+                                    current.drained = None;
+                                }
+                            }
+                        }
                         self.speaker.hold(pause);
                         self.reports.push(Report::Transport {
                             play: current.play,
@@ -198,7 +220,10 @@ impl Player {
         let current = self.current.as_mut()?;
         let play = current.play;
         while !current.decoded && current.appended.saturating_sub(self.speaker.heard()) < LEAD {
-            match current.decoding.chunks.try_recv() {
+            let Some(decoding) = &current.decoding else {
+                break;
+            };
+            match decoding.chunks.try_recv() {
                 Ok(Decoded::Length(length)) => current.length = length,
                 Ok(Decoded::Chunk(chunk)) => {
                     current.appended += chunk.duration();

@@ -36,6 +36,8 @@ pub trait Harness {
 /// - Report position and metadata only for the request that is current.
 /// - Tell and set the volume of a device that declares one, reporting the volume it took, which it then tells;
 ///   answer `not-supported` for a device that declares none. The suite puts the volume back as it found it.
+/// - Pause what plays and report `paused`, and go on and report `playing`, for the request; answer `not-playable`
+///   to a pause with nothing playing and to going on with nothing paused (contract 0.3).
 /// - Answer `device-gone` for a device it does not have.
 pub fn check(harness: &mut dyn Harness) {
     let devices = harness.output().devices().expect("devices succeeds");
@@ -121,6 +123,7 @@ pub fn check(harness: &mut dyn Harness) {
         }
 
         check_volume(harness, device);
+        check_pause(harness, device);
 
         // Stop.
         assert_eq!(harness.output().stop(id.clone()), Ok(()));
@@ -166,6 +169,11 @@ pub fn check(harness: &mut dyn Harness) {
         );
     }
     assert_eq!(harness.output().stop(gone.clone()), Err(Error::DeviceGone));
+    assert_eq!(harness.output().pause(gone.clone()), Err(Error::DeviceGone));
+    assert_eq!(
+        harness.output().resume(gone.clone()),
+        Err(Error::DeviceGone)
+    );
     assert_eq!(
         harness.output().volume(gone.clone()),
         Err(Error::DeviceGone)
@@ -173,6 +181,41 @@ pub fn check(harness: &mut dyn Harness) {
     assert_eq!(
         harness.output().set_volume(gone, 10),
         Err(Error::DeviceGone)
+    );
+}
+
+/// Pause and going on, while request 2 plays; it plays again at the end.
+fn check_pause(harness: &mut dyn Harness, device: &Device) {
+    let id = &device.id;
+    assert!(
+        matches!(
+            harness.output().resume(id.clone()),
+            Err(Error::NotPlayable(_))
+        ),
+        "'{id}' has nothing paused to go on with"
+    );
+    assert_eq!(harness.output().pause(id.clone()), Ok(()), "'{id}' pauses");
+    harness.settle();
+    let states = transport_of(&harness.reported(), id, 2, &[]);
+    assert_eq!(states, [Transport::Paused], "'{id}' reports that it paused");
+    assert!(
+        matches!(
+            harness.output().pause(id.clone()),
+            Err(Error::NotPlayable(_))
+        ),
+        "'{id}' has nothing playing to pause"
+    );
+    assert_eq!(
+        harness.output().resume(id.clone()),
+        Ok(()),
+        "'{id}' goes on"
+    );
+    harness.settle();
+    let states = transport_of(&harness.reported(), id, 2, &[]);
+    assert_eq!(
+        states,
+        [Transport::Playing],
+        "'{id}' reports that it plays again"
     );
 }
 
