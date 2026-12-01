@@ -11,8 +11,12 @@ use std::time::Duration;
 /// How long a subscription is asked for. It is renewed when half of it is over.
 pub const LEASE: Duration = Duration::from_secs(30 * 60);
 
-/// The longest event read; a `LastChange` with the metadata of a track is a few kilobytes.
-const LARGEST_EVENT: usize = 64 * 1024;
+/// The longest event read: an event of the groups carries the household's whole zone group state, escaped once more,
+/// which is some tens of kilobytes in a large household.
+const LARGEST_EVENT: usize = http::LARGEST_REPLY;
+
+/// How long an event may take to arrive as a whole.
+const RECEIVING: Duration = Duration::from_secs(5);
 
 /// A service a speaker sends events of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -126,40 +130,44 @@ pub fn listen() -> Result<TcpListener, String> {
 pub fn receive(mut stream: TcpStream, from: SocketAddr) -> Option<Notified> {
     let _ = stream.set_read_timeout(Some(http::PATIENCE));
     let _ = stream.set_write_timeout(Some(http::PATIENCE));
+    let until = std::time::Instant::now() + RECEIVING;
     let mut received = Vec::new();
-    let mut buffer = [0; 4096];
-    let mut length = None;
-    loop {
-        if received.len() > LARGEST_EVENT {
-            break;
-        }
+    let mut buffer = [0; 8192];
+    while !http::complete(&received)
+        && received.len() <= LARGEST_EVENT
+        && std::time::Instant::now() < until
+    {
         match stream.read(&mut buffer) {
             Ok(0) | Err(_) => break,
             Ok(read) => received.extend_from_slice(&buffer[..read]),
         }
-        if length.is_none()
-            && let Some(end) = received.windows(4).position(|window| window == b"\r\n\r\n")
-        {
-            let head = String::from_utf8_lossy(&received[..end]).to_ascii_lowercase();
-            let declared = (head.lines())
-                .find_map(|line| line.strip_prefix("content-length:"))
-                .and_then(|value| value.trim().parse::<usize>().ok())
-                .unwrap_or(0);
-            length = Some(end + 4 + declared);
-        }
-        if length.is_some_and(|length| received.len() >= length) {
-            break;
-        }
     }
     let notified = parse_notify(&received, from.ip());
+    // A request that is not a whole event is a bad request; whether its subscription is known is the worker's to say.
     let answer: &[u8] = match notified {
         Some(_) => b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-        None => {
-            b"HTTP/1.1 412 Precondition Failed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-        }
+        None => b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
     };
     let _ = stream.write_all(answer);
     notified
+}
+
+/// Whether an event of the groups says the groups themselves, rather than another of the household's variables, such as
+/// an announcement of new software.
+pub fn regroups(body: &str) -> bool {
+    body.contains("ZoneGroupState")
+}
+
+/// The address a host names: itself, if it is an address, or the first its name resolves to.
+pub fn address_of(host: &str) -> Option<IpAddr> {
+    host.parse().ok().or_else(|| {
+        use std::net::ToSocketAddrs;
+        (host, PORT)
+            .to_socket_addrs()
+            .ok()?
+            .next()
+            .map(|address| address.ip())
+    })
 }
 
 /// A `NOTIFY` request as it came over a connection.
@@ -235,6 +243,7 @@ pub fn change_of(body: &str) -> Change {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::net::TcpListener;
 
     const TRANSPORT_EVENT: &str = r#"<e:propertyset xmlns:e="urn:schemas-upnp-org:event-1-0"><e:property><LastChange>&lt;Event xmlns=&quot;urn:schemas-upnp-org:metadata-1-0/AVT/&quot;&gt;&lt;InstanceID val=&quot;0&quot;&gt;&lt;TransportState val=&quot;PLAYING&quot;/&gt;&lt;AVTransportURI val=&quot;x-rincon-mp3radio://radio.example/stream.mp3&quot;/&gt;&lt;CurrentTrackMetaData val=&quot;&amp;lt;DIDL-Lite&amp;gt;&amp;lt;item&amp;gt;&amp;lt;r:streamContent&amp;gt;Kult - Arahja&amp;lt;/r:streamContent&amp;gt;&amp;lt;/item&amp;gt;&amp;lt;/DIDL-Lite&amp;gt;&quot;/&gt;&lt;/InstanceID&gt;&lt;/Event&gt;</LastChange></e:property></e:propertyset>"#;
 
@@ -262,6 +271,41 @@ mod tests {
         let event = r#"<e:propertyset><e:property><LastChange>&lt;Event&gt;&lt;InstanceID val="0"&gt;&lt;Volume channel="LF" val="100"/&gt;&lt;Volume channel="Master" val="27"/&gt;&lt;/InstanceID&gt;&lt;/Event&gt;</LastChange></e:property></e:propertyset>"#;
         assert_eq!(change_of(event).volume, Some(27));
         assert_eq!(change_of("<nothing/>"), Change::default());
+    }
+
+    #[test]
+    fn an_event_is_read_whole_and_answered() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let sender = std::thread::spawn(move || {
+            let mut stream = TcpStream::connect(address).unwrap();
+            // The headers and the body come apart, as they may over the network.
+            stream
+                .write_all(b"NOTIFY /sonos HTTP/1.1\r\nSID: uuid:x\r\nContent-Length: 6\r\n\r\n")
+                .unwrap();
+            std::thread::sleep(Duration::from_millis(50));
+            stream.write_all(b"<a/>bc").unwrap();
+            let mut answer = String::new();
+            stream.read_to_string(&mut answer).unwrap();
+            answer
+        });
+        let (stream, from) = listener.accept().unwrap();
+        let notified = receive(stream, from).unwrap();
+        assert_eq!(
+            (notified.sid.as_str(), notified.body.as_str()),
+            ("uuid:x", "<a/>bc")
+        );
+        assert!(sender.join().unwrap().starts_with("HTTP/1.1 200 OK"));
+    }
+
+    #[test]
+    fn only_the_groups_themselves_regroup() {
+        assert!(regroups(
+            "<e:property><ZoneGroupState>&lt;ZoneGroups/&gt;</ZoneGroupState></e:property>"
+        ));
+        assert!(!regroups(
+            "<e:property><AvailableSoftwareUpdate>x</AvailableSoftwareUpdate></e:property>"
+        ));
     }
 
     #[test]

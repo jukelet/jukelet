@@ -313,8 +313,9 @@ struct Active {
 struct Subscription {
     device: String,
     service: Service,
-    /// The speaker's address: events come from it, and the subscription is renewed there.
+    /// The speaker's host, where the subscription is renewed, and its address, from which its events come.
     host: String,
+    address: Option<IpAddr>,
     renew: Instant,
 }
 
@@ -326,12 +327,14 @@ pub struct Worker {
     reports: Vec<Report>,
     /// The port of the plugin's listener for events; without one, the speakers are only asked.
     listener: Option<u16>,
-    /// The volume each speaker last said, and when it is next asked.
-    volumes: BTreeMap<String, (u8, Instant)>,
+    /// The volume each speaker last said.
+    volumes: BTreeMap<String, u8>,
+    /// When each speaker's volume is next asked, and how often in a row it went unanswered.
+    volume_asked: BTreeMap<String, (Instant, u32)>,
     /// The subscriptions, by their identifiers.
     subscriptions: BTreeMap<String, Subscription>,
-    /// When to subscribe again to a service a speaker refused, by speaker and service.
-    refused: BTreeMap<(String, Service), Instant>,
+    /// When to subscribe again to a speaker that refused, or did not answer, and how often in a row it did.
+    refused: BTreeMap<String, (Instant, u32)>,
     /// Whether the groups changed since the last search.
     regrouped: bool,
 }
@@ -346,6 +349,7 @@ impl Worker {
             reports: Vec::new(),
             listener,
             volumes: BTreeMap::new(),
+            volume_asked: BTreeMap::new(),
             subscriptions: BTreeMap::new(),
             refused: BTreeMap::new(),
             regrouped: false,
@@ -385,10 +389,20 @@ impl Worker {
         }
         self.volumes
             .retain(|device, _| speakers.contains_key(device));
+        self.volume_asked
+            .retain(|device, _| speakers.contains_key(device));
         self.refused
-            .retain(|(device, _), _| speakers.contains_key(device));
+            .retain(|device, _| speakers.contains_key(device));
         self.speakers = speakers;
         self.reports.push(Report::Speakers(found));
+    }
+
+    /// Ends every subscription, as the plugin ends, so that no speaker goes on sending events to a closed port.
+    pub fn unsubscribe_all(&mut self) {
+        for (sid, subscription) in std::mem::take(&mut self.subscriptions) {
+            self.network
+                .unsubscribe(&subscription.host, subscription.service, &sid);
+        }
     }
 
     /// Lines for the log from elsewhere, said with the worker's reports.
@@ -475,27 +489,27 @@ impl Worker {
     }
 
     /// Keeps the speakers' subscriptions and volumes: subscribes where it has not, renews what runs out, and asks
-    /// each speaker's volume once in [`VOLUME_ASK`].
+    /// each speaker's volume once in [`VOLUME_ASK`]. A speaker that does not answer is asked, and subscribed to, more
+    /// and more rarely, so that it does not keep the plugin from its other speakers.
     pub fn tend(&mut self, now: Instant) {
         let speakers: Vec<(String, String)> = (self.speakers.iter())
             .map(|(device, found)| (device.clone(), found.host.clone()))
             .collect();
         for (device, host) in &speakers {
-            let due = self
-                .volumes
-                .get(device)
-                .is_none_or(|(_, next)| *next <= now);
-            if due {
-                match self.network.volume(host) {
-                    Ok(volume) => self.heard_volume(device, volume, false, now),
-                    // Asked again at the next turn, and said by the speaker's other troubles.
-                    Err(_) => {
-                        let known = self.volumes.get(device).map(|(volume, _)| *volume);
-                        if let Some(volume) = known {
-                            self.volumes
-                                .insert(device.clone(), (volume, now + VOLUME_ASK));
-                        }
-                    }
+            let due = (self.volume_asked.get(device)).is_none_or(|(next, _)| *next <= now);
+            if !due {
+                continue;
+            }
+            match self.network.volume(host) {
+                Ok(volume) => self.heard_volume(device, volume, false, now),
+                Err(_) => {
+                    let failures = self
+                        .volume_asked
+                        .get(device)
+                        .map_or(0, |(_, failures)| *failures)
+                        + 1;
+                    let next = now + ASK * 2u32.pow(failures.min(5));
+                    self.volume_asked.insert(device.clone(), (next, failures));
                 }
             }
         }
@@ -525,40 +539,47 @@ impl Worker {
         }
         // Subscribe where there is none.
         for (device, host) in speakers {
+            if (self.refused.get(&device)).is_some_and(|(after, _)| *after > now) {
+                continue;
+            }
             for service in Service::ALL {
                 let held = (self.subscriptions.values()).any(|subscription| {
                     subscription.device == device && subscription.service == service
                 });
-                let waiting = (self.refused.get(&(device.clone(), service)))
-                    .is_some_and(|after| *after > now);
-                if held || waiting {
+                if held {
                     continue;
                 }
-                let Some(address) = self.network.own_address(&host) else {
+                let Some(own) = self.network.own_address(&host) else {
                     continue;
                 };
-                let callback = format!("http://{}/sonos", std::net::SocketAddr::new(address, port));
+                let callback = format!("http://{}/sonos", std::net::SocketAddr::new(own, port));
                 match self.network.subscribe(&host, service, &callback, None) {
                     Ok(granted) => {
-                        self.refused.remove(&(device.clone(), service));
+                        self.refused.remove(&device);
                         let subscription = Subscription {
                             device: device.clone(),
                             service,
+                            address: events::address_of(&host),
                             host: host.clone(),
                             renew: now + granted.lease / 2,
                         };
                         self.subscriptions.insert(granted.sid, subscription);
                     }
+                    // The speaker's other services are tried with it, later.
                     Err(Failed(reason)) => {
-                        let first = self
+                        let failures = self
                             .refused
-                            .insert((device.clone(), service), now + SUBSCRIBE_AGAIN)
-                            .is_none();
-                        if first {
+                            .get(&device)
+                            .map_or(0, |(_, failures)| *failures)
+                            + 1;
+                        let after = now + SUBSCRIBE_AGAIN * 2u32.pow((failures - 1).min(4));
+                        self.refused.insert(device.clone(), (after, failures));
+                        if failures == 1 {
                             self.reports.push(Report::Log(format!(
-                                "the speaker '{device}' sends no events of {service:?}, and is asked instead: {reason}"
+                                "the speaker '{device}' sends no events, and is asked instead: {reason}"
                             )));
                         }
+                        break;
                     }
                 }
             }
@@ -571,92 +592,103 @@ impl Worker {
         let Some(subscription) = self.subscriptions.get(&notified.sid).cloned() else {
             return;
         };
-        if notified.from.to_string() != subscription.host {
+        if Some(notified.from) != subscription.address {
             return;
         }
-        let device = subscription.device;
         let change = events::change_of(&notified.body);
         match subscription.service {
             Service::Rendering => {
                 if let Some(volume) = change.volume {
-                    self.heard_volume(&device, volume, false, now);
+                    self.heard_volume(&subscription.device, volume, false, now);
                 }
             }
-            Service::Topology => self.regrouped = true,
+            Service::Topology => self.regrouped |= events::regroups(&notified.body),
+            // What a coordinator says is what its group plays: it is news of every speaker of the group that plays a
+            // request of Jukelet's.
             Service::Transport => {
-                // What the coordinator of the group says is what the group plays.
-                let coordinator = self
-                    .speakers
-                    .get(&device)
-                    .is_some_and(|found| found.coordinator == subscription.host);
-                let Some(active) = self.active.get_mut(&device).filter(|_| coordinator) else {
-                    return;
-                };
-                if change.state.is_some() {
-                    // Asked at once, rather than at the next second.
-                    active.next = now;
-                }
-                if change.uri.as_ref().is_some_and(|uri| *uri != active.uri) {
-                    if active.reported.is_some() {
-                        self.end(&device, Transport::Stopped);
-                    }
-                    return;
-                }
-                // A radio station says what it plays in its stream; the fields of its track are the speaker's own,
-                // which name the station's address. A track's fields are what it is, the item's title said back
-                // being no news.
-                let metadata = match active.uri.starts_with(speaker::RADIO) {
-                    true => change
-                        .stream_content
-                        .map(|content| match content.split_once(" - ") {
-                            Some((artist, title)) => NowPlaying {
-                                title: Some(title.trim().to_owned()),
-                                artist: Some(artist.trim().to_owned()),
-                                album: None,
-                            },
-                            None => NowPlaying {
-                                title: Some(content),
-                                artist: None,
-                                album: None,
-                            },
-                        }),
-                    false => Some(NowPlaying {
-                        title: change.title,
-                        artist: change.artist,
-                        album: change.album,
+                let playing: Vec<String> = (self.active.keys())
+                    .filter(|device| {
+                        (self.speakers.get(*device)).is_some_and(|found| {
+                            events::address_of(&found.coordinator) == Some(notified.from)
+                        })
                     })
-                    .filter(|metadata| {
-                        metadata.artist.is_some()
-                            || metadata.album.is_some()
-                            || metadata
-                                .title
-                                .as_ref()
-                                .is_some_and(|title| *title != active.title)
-                    }),
-                };
-                let Some(metadata) = metadata else {
-                    return;
-                };
-                if active.metadata.as_ref() == Some(&metadata) {
-                    return;
+                    .cloned()
+                    .collect();
+                for device in playing {
+                    self.transport_event(device, change.clone(), now);
                 }
-                active.metadata = Some(metadata.clone());
-                let play = active.play;
-                self.reports.push(Report::Metadata {
-                    device,
-                    play,
-                    metadata,
-                });
             }
         }
     }
 
+    /// What the coordinator of a speaker's group says of the request the speaker plays.
+    fn transport_event(&mut self, device: String, change: events::Change, now: Instant) {
+        let Some(active) = self.active.get_mut(&device) else {
+            return;
+        };
+        if change.state.is_some() {
+            // Asked at once, rather than at the next second.
+            active.next = now;
+        }
+        if change.uri.as_ref().is_some_and(|uri| *uri != active.uri) {
+            if active.reported.is_some() {
+                self.end(&device, Transport::Stopped);
+            }
+            return;
+        }
+        // A radio station says what it plays in its stream; the fields of its track are the speaker's own,
+        // which name the station's address. A track's fields are what it is, the item's title said back
+        // being no news.
+        let metadata = match active.uri.starts_with(speaker::RADIO) {
+            true => change
+                .stream_content
+                .map(|content| match content.split_once(" - ") {
+                    Some((artist, title)) => NowPlaying {
+                        title: Some(title.trim().to_owned()),
+                        artist: Some(artist.trim().to_owned()),
+                        album: None,
+                    },
+                    None => NowPlaying {
+                        title: Some(content),
+                        artist: None,
+                        album: None,
+                    },
+                }),
+            false => Some(NowPlaying {
+                title: change.title,
+                artist: change.artist,
+                album: change.album,
+            })
+            .filter(|metadata| {
+                metadata.artist.is_some()
+                    || metadata.album.is_some()
+                    || metadata
+                        .title
+                        .as_ref()
+                        .is_some_and(|title| *title != active.title)
+            }),
+        };
+        let Some(metadata) = metadata else {
+            return;
+        };
+        if active.metadata.as_ref() == Some(&metadata) {
+            return;
+        }
+        active.metadata = Some(metadata.clone());
+        let play = active.play;
+        self.reports.push(Report::Metadata {
+            device,
+            play,
+            metadata,
+        });
+    }
+
     /// A speaker said its volume: it is reported when it changed, or always when the host set it.
     fn heard_volume(&mut self, device: &str, volume: u8, always: bool, now: Instant) {
-        let before = self
-            .volumes
-            .insert(device.into(), (volume, now + VOLUME_ASK));
-        if always || before.is_none_or(|(before, _)| before != volume) {
+        let before = self.volumes.insert(device.into(), volume);
+        self.volume_asked
+            .insert(device.into(), (now + VOLUME_ASK, 0));
+        if always || before != Some(volume) {
             self.reports.push(Report::Volume {
                 device: device.into(),
                 percent: volume,
