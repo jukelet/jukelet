@@ -88,6 +88,8 @@ pub struct Package {
     pub library: Option<String>,
     /// The crate's `Cargo.toml`.
     pub manifest: String,
+    /// The crate's description; a first-party plugin says its kind in its first words (`Jukelet output plugin:`).
+    pub description: String,
 }
 
 /// Reads the workspace crates from the JSON printed by `cargo metadata --format-version 1 --no-deps`.
@@ -123,11 +125,16 @@ pub fn packages(metadata: &Value) -> Result<Vec<Package>, String> {
                 .as_str()
                 .ok_or_else(|| format!("cargo metadata: `{name}` has no manifest path"))?
                 .to_owned();
+            let description = package["description"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned();
             Ok(Package {
                 name: name.to_owned(),
                 dependencies,
                 library,
                 manifest,
+                description,
             })
         })
         .collect()
@@ -223,13 +230,11 @@ pub fn core_code(crate_name: &str) -> bool {
         && crate_name != "jukelet-boundary-check"
 }
 
-/// Whether a source file implements the output contract: a line `impl … Output for …`.
-pub fn implements_output(source: &str) -> bool {
-    source.lines().any(|line| {
-        let line = line.trim_start();
-        line.starts_with("impl")
-            && (line.contains(" Output for ") || line.contains("::Output for "))
-    })
+/// Whether a first-party plugin is an output, as the first words of its description say. The description is the
+/// plugin's own statement of its kind, which a test double in its sources cannot change.
+pub fn is_output(package: &Package) -> bool {
+    plugin_name(&package.name).is_some()
+        && package.description.starts_with("Jukelet output plugin:")
 }
 
 /// The spellings of a plugin's name: as written, with underscores, with spaces, and joined, as in an identifier
@@ -246,31 +251,66 @@ fn spellings(name: &str) -> Vec<String> {
     spellings
 }
 
-/// The lines of a text that name one of `names`, as `(line number from 1, name)`, in any of their [`spellings`] and
-/// whatever the case. Comments count: a comment that explains the core by one output is what the check is for.
-pub fn mentions<'a>(text: &str, names: &'a [String]) -> Vec<(usize, &'a str)> {
-    let names: Vec<(Vec<String>, &str)> = names
-        .iter()
-        .map(|name| (spellings(name), name.as_str()))
-        .collect();
-    text.lines()
-        .enumerate()
-        .flat_map(|(index, line)| {
-            let line = line.to_lowercase();
-            names
-                .iter()
-                .filter(move |(spellings, _)| {
-                    spellings
-                        .iter()
-                        .any(|spelling| line.contains(spelling.as_str()))
-                })
-                .map(move |(_, name)| (index + 1, *name))
-        })
-        .collect()
+/// Whether `spelling` (in lower case) stands at `at` in `line` as a word of its own: the characters around it are
+/// no letters or digits, or the case changes there, as between the words of `SonosSpeaker`. So `global_output`
+/// does not name `local_output`.
+fn stands_at(line: &[char], at: usize, spelling: &[char]) -> bool {
+    let end = at + spelling.len();
+    let fits = line.get(at..end).is_some_and(|part| {
+        part.iter()
+            .zip(spelling)
+            .all(|(c, s)| c.to_ascii_lowercase() == *s)
+    });
+    if !fits {
+        return false;
+    }
+    let left = at.checked_sub(1).map(|i| line[i]);
+    let right = line.get(end).copied();
+    let left_free =
+        left.is_none_or(|l| !l.is_alphanumeric() || (!l.is_uppercase() && line[at].is_uppercase()));
+    let right_free = right.is_none_or(|r| {
+        !r.is_alphanumeric() || (r.is_uppercase() && !line[end - 1].is_uppercase())
+    });
+    left_free && right_free
 }
 
-/// Every text file under a crate's folder, with its contents, leaving out build output (`target`) and hidden
-/// folders; a file that is not UTF-8 is no text.
+/// The lines of a text that name one of `names`, as `(line number from 1, name)`, in any of their [`spellings`] and
+/// whatever the case, as a word of its own ([`stands_at`]). Comments count: a comment that explains the core by one
+/// output is what the check is for.
+pub fn mentions<'a>(text: &str, names: &'a [String]) -> Vec<(usize, &'a str)> {
+    let names: Vec<(Vec<Vec<char>>, &str)> = names
+        .iter()
+        .map(|name| {
+            let spellings = spellings(name)
+                .iter()
+                .map(|s| s.chars().collect())
+                .collect();
+            (spellings, name.as_str())
+        })
+        .collect();
+    let mut found = Vec::new();
+    for (index, line) in text.lines().enumerate() {
+        let line: Vec<char> = line.chars().collect();
+        for (spellings, name) in &names {
+            let named = (0..line.len()).any(|at| {
+                spellings
+                    .iter()
+                    .any(|spelling| stands_at(&line, at, spelling))
+            });
+            if named {
+                found.push((index + 1, *name));
+            }
+        }
+    }
+    found
+}
+
+/// Files that are not text and are known not to be: pictures, fonts and certificates. Any other file that is not
+/// UTF-8 is an error, so that no text escapes the check by its encoding.
+const BINARY: &[&str] = &["png", "jpg", "jpeg", "ttf", "otf", "der"];
+
+/// Every text file under a crate's folder, with its contents, leaving out build output (`target`) and the
+/// [`BINARY`] files. A link, or another file that is not UTF-8, is an error: the check would not see what it holds.
 pub fn text_files(folder: &Path) -> Result<Vec<(PathBuf, String)>, String> {
     let mut found = Vec::new();
     let mut folders = vec![folder.to_path_buf()];
@@ -283,22 +323,39 @@ pub fn text_files(folder: &Path) -> Result<Vec<(PathBuf, String)>, String> {
             let kind = entry
                 .file_type()
                 .map_err(|error| format!("{}: {error}", path.display()))?;
-            let hidden = entry.file_name().to_string_lossy().starts_with('.');
             if kind.is_dir() {
-                if !hidden && entry.file_name() != "target" {
+                if entry.file_name() != "target" {
                     folders.push(path);
                 }
             } else if kind.is_file() {
                 let bytes =
                     std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
-                if let Ok(text) = String::from_utf8(bytes) {
-                    found.push((path, text));
+                match String::from_utf8(bytes) {
+                    Ok(text) => found.push((path, text)),
+                    Err(_) if binary(&path) => {}
+                    Err(_) => {
+                        return Err(format!(
+                            "{}: is neither UTF-8 nor a known binary file",
+                            path.display()
+                        ));
+                    }
                 }
+            } else {
+                return Err(format!(
+                    "{}: is a link, which the check does not follow",
+                    path.display()
+                ));
             }
         }
     }
     found.sort();
     Ok(found)
+}
+
+fn binary(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| BINARY.contains(&extension.to_ascii_lowercase().as_str()))
 }
 
 /// Whether a crate root declares `#![no_std]` unconditionally.
@@ -317,6 +374,7 @@ mod tests {
             dependencies: dependencies.iter().map(|&d| d.to_owned()).collect(),
             library: None,
             manifest: format!("/w/{name}/Cargo.toml"),
+            description: String::new(),
         }
     }
 
@@ -447,6 +505,7 @@ mod tests {
             ],
             "targets": [{ "kind": ["lib"], "src_path": "/w/crates/jukelet-core/src/lib.rs" }],
             "manifest_path": "/w/crates/jukelet-core/Cargo.toml",
+            "description": "Jukelet application core",
         }]});
         let packages = packages(&metadata).unwrap();
         assert_eq!(
@@ -456,6 +515,7 @@ mod tests {
                 dependencies: ["cc", "jukelet-domain"].map(str::to_owned).into(),
                 library: Some("/w/crates/jukelet-core/src/lib.rs".to_owned()),
                 manifest: "/w/crates/jukelet-core/Cargo.toml".to_owned(),
+                description: "Jukelet application core".to_owned(),
             }]
         );
     }
@@ -508,14 +568,22 @@ mod tests {
     }
 
     #[test]
-    fn an_output_is_known_by_its_implementation() {
-        assert!(implements_output("impl Output for Sonos {\n"));
-        assert!(implements_output(
-            "    impl jukelet_plugin_api::output::Output for Speaker {"
-        ));
-        assert!(implements_output("impl<T: Network> Output for Sonos<T> {"));
-        assert!(!implements_output("impl Source for Radio {"));
-        assert!(!implements_output("// An Output for every room."));
+    fn an_output_is_known_by_its_description() {
+        let described = |name: &str, description: &str| Package {
+            description: description.to_owned(),
+            ..package(name, &[])
+        };
+        let sonos = "Jukelet output plugin: Sonos speakers on the local network";
+        assert!(is_output(&described("jukelet-plugin-sonos", sonos)));
+        assert!(!is_output(&described(
+            "jukelet-plugin-radio",
+            "Jukelet source plugin: radio stations"
+        )));
+        assert!(!is_output(&described(
+            SIMULATORS,
+            "Jukelet output plugin: a simulated one"
+        )));
+        assert!(!is_output(&described("jukelet-host", sonos)));
     }
 
     #[test]
@@ -527,7 +595,9 @@ mod tests {
                     the node's local output\n\
                     use jukelet_plugin_local_output::LocalOutput;\n\
                     an output of the node, a vocal output, it is on OS X\n\
-                    \"plugin: sonos\" for the local-output";
+                    \"plugin: sonos\" for the local-output\n\
+                    global_output, GlobalOutput, the global output, sonoset, personos\n\
+                    SonosSpeaker, SONOS_HOSTS, a fooSonos, sonos2";
         assert_eq!(
             mentions(text, &names),
             [
@@ -537,15 +607,16 @@ mod tests {
                 (5, "local-output"),
                 (7, "sonos"),
                 (7, "local-output"),
+                (9, "sonos"),
             ]
         );
     }
 
     #[test]
-    fn text_files_leave_out_build_output_and_what_is_not_text() {
+    fn text_files_leave_out_build_output_and_known_binaries() {
         let root = std::env::temp_dir().join(format!("boundary-check-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        for folder in ["src", "target/debug", ".git"] {
+        for folder in ["src", "target/debug", ".cargo"] {
             std::fs::create_dir_all(root.join(folder)).unwrap();
         }
         std::fs::write(root.join("Cargo.toml"), "[package]\n").unwrap();
@@ -556,16 +627,41 @@ mod tests {
         )
         .unwrap();
         std::fs::write(root.join("target/debug/out.rs"), "sonos").unwrap();
-        std::fs::write(root.join(".git/HEAD"), "sonos").unwrap();
+        std::fs::write(root.join(".cargo/config.toml"), "sonos").unwrap();
         let found: Vec<PathBuf> = text_files(&root)
             .unwrap()
             .into_iter()
             .map(|(path, _)| path.strip_prefix(&root).unwrap().to_path_buf())
             .collect();
-        std::fs::remove_dir_all(&root).unwrap();
         assert_eq!(
             found,
-            [PathBuf::from("Cargo.toml"), PathBuf::from("src/lib.rs")]
+            [
+                PathBuf::from(".cargo/config.toml"),
+                PathBuf::from("Cargo.toml"),
+                PathBuf::from("src/lib.rs")
+            ]
         );
+
+        // Text in another encoding is not passed over.
+        std::fs::write(root.join("src/fixture.yaml"), b"plugin: \xff sonos").unwrap();
+        let error = text_files(&root).unwrap_err();
+        assert!(
+            error.ends_with("fixture.yaml: is neither UTF-8 nor a known binary file"),
+            "{error}"
+        );
+        std::fs::remove_file(root.join("src/fixture.yaml")).unwrap();
+
+        // Nor is a link.
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.join("Cargo.toml"), root.join("src/linked.toml"))
+                .unwrap();
+            let error = text_files(&root).unwrap_err();
+            assert!(
+                error.ends_with("linked.toml: is a link, which the check does not follow"),
+                "{error}"
+            );
+        }
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }
