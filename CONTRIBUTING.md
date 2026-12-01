@@ -82,6 +82,10 @@ image is off-centre against its key windows; it applies after the hidden edge, w
 strip that opens is the tile's background, so a shift larger than the hidden edge cuts the tile on the side it moves
 towards. The browser's copy of a surface is not moved. Close the vendor's Stream Deck program first: it holds the
 device. On Linux the program needs the right to open the device's `hidraw` node.
+An output with `plugin: local-output` plays on this machine's default sound device: one device, `speaker`, so a
+station plays on it with `output: <output>/speaker`; `settings: { volume: 25 }` sets the volume it starts at (30
+without it). It plays local files and plain HTTP streams, and says what a radio station names in its stream. On Linux
+the build needs the ALSA headers (`sudo apt-get install libasound2-dev` on Debian and Ubuntu).
 An output with `plugin: sonos` is every Sonos speaker on the local network, each named by its room as a word
 (`Pokój Mii` is `pokoj-mii`), so a station plays on it with `output: <output>/<room>`. Speakers are searched for every
 minute; `settings: { hosts: [192.168.1.20] }` adds addresses for a network or a machine where the search finds none.

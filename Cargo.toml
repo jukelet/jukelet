@@ -21,6 +21,7 @@ jukelet-domain = { path = "crates/jukelet-domain", version = "0.0.0" }
 jukelet-host = { path = "crates/jukelet-host", version = "0.0.0" }
 jukelet-plugin-api = { path = "crates/jukelet-plugin-api", version = "0.0.0" }
 jukelet-plugin-local-files = { path = "plugins/local-files", version = "0.0.0" }
+jukelet-plugin-local-output = { path = "plugins/local-output", version = "0.0.0" }
 jukelet-plugin-simulators = { path = "sdk/simulators", version = "0.0.0" }
 jukelet-plugin-sonos = { path = "plugins/sonos", version = "0.0.0" }
 jukelet-plugin-streamdeck = { path = "plugins/streamdeck", version = "0.0.0" }
@@ -42,6 +43,8 @@ jpeg-encoder = { version = "0.7.1", default-features = false }
 # through `ctrlc`; the feature `fs` is added.
 nix = { version = "0.30.1", default-features = false, features = ["fs"] }
 png = "0.18.1"
+# Plays sound on the node's own output (F-OUT-4, ADR 0030): cpal for the device, Symphonia for the decoders.
+rodio = { version = "0.23.0", default-features = false, features = ["playback", "flac", "mp3", "mp4", "vorbis", "wav"] }
 # Decodes the JPEG pictures of icons on the host (F-TILE-1).
 zune-jpeg = "0.5.15"
 rusqlite = { version = "0.43.0", default-features = false, features = ["bundled", "cache"] }
