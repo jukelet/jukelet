@@ -218,6 +218,8 @@ pub struct Node {
     describe_again: Option<Duration>,
     /// The items whose sources could not reach them, or had not answered yet, when they were last asked for.
     unreached: BTreeSet<ItemId>,
+    /// How long until every item of the screens is asked for again (D20).
+    describe_all: Duration,
     queue: Queue,
     /// The configuration the node runs.
     config: Config,
@@ -372,7 +374,9 @@ impl Node {
             return Err(problems);
         };
 
-        let (items, unreached) = describe(&mut sources, config, &BTreeMap::new(), None, &mut log);
+        let mut said = Vec::new();
+        let (items, unreached) = describe(&mut sources, config, &BTreeMap::new(), None, &mut said);
+        log.extend(said.into_iter().map(|(_, line)| line));
         let titles = titles_of(&items);
         let described = by_id(&items);
 
@@ -394,6 +398,7 @@ impl Node {
             unspent: Duration::ZERO,
             describe_again: (!unreached.is_empty()).then_some(DESCRIBE_SOON),
             unreached,
+            describe_all: DESCRIBE_EVERY,
             queue,
             config: config.clone(),
             configuration: None,
@@ -460,8 +465,8 @@ impl Node {
     /// taken away, an output of theirs that plays is told to stop and a surface of theirs is cleared, the
     /// core is given the new setup, and the new instances attach their devices. As at the start, an item that
     /// a source does not have is no reason to refuse: its tile refuses to play and the log says why. It is
-    /// asked for again at the next change; one whose source could not be reached, or did not answer yet, is asked
-    /// for again a moment later and then every [`DESCRIBE_AGAIN`].
+    /// asked for again at the next change and with every item every [`DESCRIBE_EVERY`]; one whose source could not
+    /// be reached, or did not answer yet, is asked for again a moment later and then every [`DESCRIBE_AGAIN`].
     ///
     /// A changed instance is created while the one it replaces still exists, so a plugin that holds a device
     /// only one instance can hold refuses the change. An instance that was created for a change which is
@@ -546,7 +551,9 @@ impl Node {
             .map(|(id, item)| (*id, item.clone()))
             .collect();
         self.sources.append(&mut new_sources);
-        let (items, unreached) = describe(&mut self.sources, config, &known, None, &mut self.log);
+        let mut said = Vec::new();
+        let (items, unreached) = describe(&mut self.sources, config, &known, None, &mut said);
+        (self.log).extend(said.into_iter().map(|(_, line)| line));
         self.describe_again = (!unreached.is_empty()).then_some(DESCRIBE_SOON);
         self.unreached = unreached;
         self.items = by_id(&items);
@@ -647,6 +654,13 @@ impl Node {
                 _ => self.describe_unreached(),
             }
         }
+        match self.describe_all.checked_sub(elapsed) {
+            Some(left) if !left.is_zero() => self.describe_all = left,
+            _ => {
+                self.describe_all = DESCRIBE_EVERY;
+                self.describe_everything();
+            }
+        }
         if !self.core.waits() {
             // Nothing is waiting: time that went by before something waits does not count for it.
             self.unspent = Duration::ZERO;
@@ -696,7 +710,11 @@ impl Node {
         self.describe_again = (!unreached.is_empty()).then_some(DESCRIBE_AGAIN);
         self.unreached = unreached;
         // That a source is still out of reach was said when it first was; anything else is said now.
-        (self.log).extend(said.into_iter().filter(|line| !line.contains(OUT_OF_REACH)));
+        (self.log).extend(
+            (said.into_iter())
+                .map(|(_, line)| line)
+                .filter(|line| !line.contains(OUT_OF_REACH)),
+        );
         if items.len() == known.len() {
             return;
         }
@@ -704,19 +722,84 @@ impl Node {
             "items described now that their sources have answered: {}",
             items.len() - known.len()
         ));
+        self.hand_items(items);
+    }
+
+    /// Asks the sources again for every item of the screens, as a source has no way yet to say that its items
+    /// changed (D20): a tile follows a file that was retagged, removed or added within [`DESCRIBE_EVERY`]. An item
+    /// whose source does not answer just now keeps what it was last described as, so that a source out of reach
+    /// takes away no tile that works, and is not said again; of the rest only what changed is said, and handed to
+    /// the core.
+    fn describe_everything(&mut self) {
+        let config = self.config.clone();
+        let mut said = Vec::new();
+        let (items, unreached) = describe(
+            &mut self.sources,
+            &config,
+            &BTreeMap::new(),
+            None,
+            &mut said,
+        );
+        let mut described = by_id(&items);
+        for id in &unreached {
+            if let Some(item) = self.items.get(id) {
+                described.insert(*id, item.clone());
+            }
+        }
+        // An item never described stays among those asked for again soon; one that was keeps its description.
+        self.unreached = (unreached.into_iter())
+            .filter(|id| !described.contains_key(id))
+            .collect();
+        if self.unreached.is_empty() {
+            self.describe_again = None;
+        } else if self.describe_again.is_none() {
+            self.describe_again = Some(DESCRIBE_AGAIN);
+        }
+        let changed: BTreeSet<ItemId> = (described.keys())
+            .chain(self.items.keys())
+            .filter(|id| described.get(id) != self.items.get(id))
+            .copied()
+            .collect();
+        if changed.is_empty() {
+            return;
+        }
+        (self.log).extend(
+            (said.into_iter())
+                .filter(|(id, line)| changed.contains(id) && !line.contains(OUT_OF_REACH))
+                .map(|(_, line)| line),
+        );
+        self.log.push(format!(
+            "items that changed at their sources: {}",
+            changed.len()
+        ));
+        // In the configuration's order, as at the start.
+        let mut items: Vec<Item> = Vec::new();
+        for item in &config.items {
+            if let Some(found) = described.get(&item.id)
+                && !items.iter().any(|known| known.id == item.id)
+            {
+                items.push(found.clone());
+            }
+        }
+        self.hand_items(items);
+    }
+
+    /// Hands the core the items of the screens as they are described now, with the rest of the setup as it is.
+    fn hand_items(&mut self, items: Vec<Item>) {
         self.items = by_id(&items);
         self.titles.extend(titles_of(&items));
-        let station = &config.station;
+        let station = &self.config.station;
+        let setup = Setup {
+            screens: self.config.screens.clone(),
+            home: station.home.clone(),
+            items,
+            default_output: self.default_output.clone(),
+            transformers: self.transformers.clone(),
+            light: station.light,
+            volume_ceiling: station.volume_ceiling,
+        };
         self.step(Input::SetupChanged {
-            setup: Box::new(Setup {
-                screens: config.screens.clone(),
-                home: station.home.clone(),
-                items,
-                default_output: self.default_output.clone(),
-                transformers: self.transformers.clone(),
-                light: station.light,
-                volume_ceiling: station.volume_ceiling,
-            }),
+            setup: Box::new(setup),
         });
         self.pump();
     }
@@ -1651,19 +1734,24 @@ fn titles_of(items: &[Item]) -> BTreeMap<ItemId, String> {
 pub const DESCRIBE_SOON: Duration = Duration::from_secs(2);
 pub const DESCRIBE_AGAIN: Duration = Duration::from_secs(30);
 
+/// How often the node asks its sources again for every item of its screens, so that a tile follows a file that was
+/// retagged, removed or added (D20). A source cannot say yet that its items changed; the draft's
+/// `source.changes-since` waits for 1.0, and would change only when the node asks.
+pub const DESCRIBE_EVERY: Duration = Duration::from_secs(60);
+
 /// The words of the log for a source out of reach, which are not said again at each retry.
 const OUT_OF_REACH: &str = "could not be reached for";
 
 /// The items the screens of a configuration show. One that is `known` is taken as it is; the others are asked
 /// of their sources, as the sources describe them now. An item that a source does not have is left out and
-/// the log says why; whether some were left out because their source could not be reached, or did not answer in
-/// time, is returned too, so that they are asked for again.
+/// what is said is said of the item it is about; whether some were left out because their source could not be
+/// reached, or did not answer in time, is returned too, so that they are asked for again.
 fn describe(
     sources: &mut BTreeMap<ConfigKey, SourceInstance>,
     config: &Config,
     known: &BTreeMap<ItemId, Item>,
     only: Option<&BTreeSet<ItemId>>,
-    log: &mut Vec<String>,
+    log: &mut Vec<(ItemId, String)>,
 ) -> (Vec<Item>, BTreeSet<ItemId>) {
     let mut items = Vec::new();
     let mut unreached = BTreeSet::new();
@@ -1688,9 +1776,12 @@ fn describe(
                 let forms = forms.iter().filter_map(|form| match domain_form(form) {
                     Ok(form) => Some(form),
                     Err(reason) => {
-                        log.push(format!(
-                            "source '{}', item '{}': {reason}",
-                            item.source, item.external
+                        log.push((
+                            item.id,
+                            format!(
+                                "source '{}', item '{}': {reason}",
+                                item.source, item.external
+                            ),
                         ));
                         None
                     }
@@ -1712,7 +1803,7 @@ fn describe(
                 if far {
                     unreached.insert(item.id);
                 }
-                log.push(match far {
+                log.push((item.id, match far {
                     true => format!(
                         "source '{}' {OUT_OF_REACH} '{}' ({error:?}); it is asked again in a moment, then every {} s",
                         item.source,
@@ -1723,7 +1814,7 @@ fn describe(
                         "source '{}' does not offer '{}' ({error:?}); its tiles will not play",
                         item.source, item.external
                     ),
-                });
+                }));
             }
         }
     }
