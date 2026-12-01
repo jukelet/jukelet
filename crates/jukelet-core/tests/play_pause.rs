@@ -68,6 +68,7 @@ fn setup_with(replay: Replay) -> Setup {
         default_output: speaker(),
         transformers: vec![],
         light: None,
+        behaviours: Default::default(),
     }
 }
 

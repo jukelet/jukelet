@@ -101,7 +101,7 @@ impl Node {
         };
         let behaviours = &self.config.behaviours;
         let key = (query.behaviour.parse::<BehaviourKey>().ok())
-            .filter(|key| behaviours.definitions().get(key).is_some())
+            .filter(|key| behaviours.definitions().get(key.as_str()).is_some())
             .ok_or_else(|| {
                 let message = format!("there is no behaviour '{}'", query.behaviour);
                 invalid("no-such-behaviour", message)

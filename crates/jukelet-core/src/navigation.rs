@@ -12,6 +12,7 @@
 //! screen, page and history. A configuration change that removes a screen takes it out of every history, and a
 //! surface that shows it goes back to the newest screen of its history that is left, or home.
 
+use crate::behaviour::{Behaviours, Context, ICON, LABEL, Value};
 use crate::playback::{Origin, Playback};
 use crate::profile::{Profile, Profiles};
 use crate::{Effect, Event, Output, SurfaceId};
@@ -21,7 +22,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::layout::{Cell, Direction, Grid, Page, Turn};
-use jukelet_domain::screen::{Action, Replay, Screen, SlotContent, Target};
+use jukelet_domain::screen::{Action, Placement, Replay, Screen, SlotContent, Target};
 use jukelet_domain::tile::{Badge, BadgeKind, Corner, Icon, Live, Tile, Widget};
 
 /// How many screens a history holds. Opening one more forgets the oldest, so a loop of screens that lead to
@@ -366,12 +367,13 @@ impl Navigation {
     /// for each surface whose tiles differ from what it was last sent. A surface whose screen is not there,
     /// which only a setup that did not pass validation can cause, is shown empty keys.
     /// The tiles of every surface that changed since it was last sent them, with what plays now, the station's
-    /// profiles and its active one.
+    /// profiles and its active one, who sees items with the names and icons the behaviours give them.
     pub(crate) fn refresh(
         &mut self,
         playback: &Playback,
         profiles: &Profiles,
         profile: &Profile,
+        behaviours: &Behaviours,
     ) -> Vec<Output> {
         let mut effects = Vec::new();
         for (&surface, shown) in &mut self.surfaces {
@@ -384,6 +386,7 @@ impl Navigation {
                         home: !at_home(trail, &self.home),
                         profiles,
                         profile,
+                        behaviours,
                     };
                     let tiles = (page.cells.iter().enumerate())
                         .map(|(key, cell)| {
@@ -427,6 +430,54 @@ struct Lead<'a> {
     profiles: &'a Profiles,
     /// The station's active profile, which its widget shows.
     profile: &'a Profile,
+    /// The behaviours, which give an item the name and icon the active profile sees it with.
+    behaviours: &'a Behaviours,
+}
+
+impl Lead<'_> {
+    /// The label and the icon of a placement: its own, or else, for an item, those that the behaviours `core.label`
+    /// and `core.icon` give it for the active profile there (F-SRC-6). An empty label is none, and leaves the tile
+    /// to be named after its item.
+    fn look<'p>(
+        &'p self,
+        screen: &ConfigKey,
+        placement: &'p Placement,
+    ) -> (&'p str, Option<&'p Icon>) {
+        let own = (placement.label.as_str(), placement.icon.as_ref());
+        match placement.item() {
+            Some(item) => {
+                let context = Context {
+                    profile: Some(&self.profile.key),
+                    item_type: None,
+                    screen: Some(screen),
+                    placement: Some(&placement.key),
+                    item: Some(item),
+                };
+                self.overridden(own, &context)
+            }
+            None => own,
+        }
+    }
+
+    /// `own` where it says something, and else what the behaviours give in the context.
+    fn overridden<'p>(
+        &'p self,
+        (label, icon): (&'p str, Option<&'p Icon>),
+        context: &Context,
+    ) -> (&'p str, Option<&'p Icon>) {
+        let label = match label.is_empty() {
+            false => label,
+            true => match self.behaviours.value(LABEL, context) {
+                Some(Value::Text(label)) => label.as_str(),
+                _ => "",
+            },
+        };
+        let icon = icon.or_else(|| match self.behaviours.value(ICON, context) {
+            Some(Value::Icon(icon)) => icon.as_ref(),
+            _ => None,
+        });
+        (label, icon)
+    }
 }
 
 /// The tile composer: what a cell of a resolved page looks like now. A slot of the template looks as a
@@ -445,18 +496,12 @@ fn compose(screen: &Screen, cell: &Cell, refused: bool, lead: &Lead, playback: &
         },
         Cell::Entry(index) => {
             let placement = &screen.placements()[*index];
-            let (target, label) = (placement.target.as_ref(), &placement.label);
+            let target = placement.target.as_ref();
+            let (label, icon) = lead.look(screen.key(), placement);
             if let Some(Target::Widget(widget)) = target {
-                return shows(*widget, label, placement.icon.as_ref(), lead, playback);
+                return shows(*widget, label, icon, lead, playback);
             }
-            tile(
-                target,
-                label,
-                placement.icon.as_ref(),
-                refused,
-                lead,
-                playback,
-            )
+            tile(target, label, icon, refused, lead, playback)
         }
         // A paging key that leads nowhere keeps its place and stays dark.
         Cell::Turn(Turn { to: None, .. }) => Tile::default(),
@@ -479,9 +524,10 @@ fn compose(screen: &Screen, cell: &Cell, refused: bool, lead: &Lead, playback: &
 /// The now-playing widget shows what the station's output plays of Jukelet's, or the start that timed out on it, as
 /// the placement whose press started it shows it, with the configuration as it is now: its icon, and its label or
 /// else the item's title; and its live state, with the busy indicator while it starts. When that placement is gone,
-/// its screen is gone, or it now plays another item, the widget shows the item's title alone and no icon: an item
-/// has no icon of its own until artwork comes (D12). Position, progress and the artwork of what plays come
-/// with stage C, which brings them from the outputs and sources.
+/// its screen is gone, or it now plays another item, the widget shows the item as such: its title and no icon, as an
+/// item has no artwork yet (D12). In both cases the name and the icon that `core.label` and `core.icon` give the item
+/// for the active profile stand in for a label and an icon the placement does not give (F-SRC-6). Position, progress
+/// and the artwork of what plays come with stage C, which brings them from the outputs and sources.
 fn shows(
     widget: Widget,
     label: &str,
@@ -514,13 +560,28 @@ fn shows(
                     placements.find(|placement| placement.key == origin.placement)
                 });
                 let placement = placement.filter(|placement| placement.target == plays);
-                let icon = placement.and_then(|placement| placement.icon.clone());
-                let label = match placement {
-                    Some(placement) if !placement.label.is_empty() => placement.label.clone(),
-                    _ => now.asked.title.clone(),
+                let own = match placement {
+                    Some(placement) => (placement.label.as_str(), placement.icon.as_ref()),
+                    None => ("", None),
+                };
+                // The item's own name and icon for the active profile, there where it was pressed if that is still
+                // the placement that plays it.
+                let context = Context {
+                    profile: Some(&lead.profile.key),
+                    item_type: None,
+                    screen: origin
+                        .filter(|_| placement.is_some())
+                        .map(|origin| &origin.screen),
+                    placement: placement.map(|placement| &placement.key),
+                    item: Some(now.asked.item),
+                };
+                let (label, icon) = lead.overridden(own, &context);
+                let label = match label.is_empty() {
+                    true => now.asked.title.clone(),
+                    false => label.into(),
                 };
                 Tile {
-                    icon,
+                    icon: icon.cloned(),
                     label,
                     live: now.live,
                     badges: Vec::new(),

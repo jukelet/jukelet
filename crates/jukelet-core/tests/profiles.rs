@@ -80,6 +80,7 @@ fn setup(selectable: Vec<Profile>) -> Setup {
         default_output: key("living-room"),
         transformers: Vec::new(),
         light: None,
+        behaviours: Default::default(),
     }
 }
 

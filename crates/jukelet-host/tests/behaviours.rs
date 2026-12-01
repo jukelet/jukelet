@@ -8,10 +8,12 @@ use common::*;
 use jukelet_api::behaviour::{Explain, Explained, Found};
 use jukelet_api::error::ErrorKind;
 use jukelet_api::station::SwitchProfile;
+use jukelet_api::surface::Screen;
 use jukelet_core::behaviour::{BehaviourKey, Definition, Definitions, Kind, Places, Value};
 use jukelet_core::config::{Document, validate_with};
-use jukelet_domain::id::ConfigKey;
+use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::item::ItemType;
+use jukelet_domain::tile::ImageRef;
 use jukelet_host::config::{Diagnostic, parse};
 use serde_json::json;
 
@@ -202,7 +204,7 @@ fn explain_refuses_what_is_not_there() {
 fn a_behaviour_this_program_does_not_have_is_refused_at_its_line() {
     let document = format!(
         "{HOUSEHOLD}behaviours:\n  album:\n    core.on-enter: play\nitems:\n  itm_0000000000000000000000000a:\n    \
-         core.label: Sezon 1\n"
+         core.label: 1\n"
     );
     let problems: Vec<String> = (parse(&document, "home.yaml").expect_err("not valid").iter())
         .map(Diagnostic::to_string)
@@ -212,15 +214,45 @@ fn a_behaviour_this_program_does_not_have_is_refused_at_its_line() {
         problems,
         [
             format!(
-                "home.yaml:{}:20: behaviours.album.core.on-enter: there is no behaviour 'core.on-enter'; this \
-                 program has none to set yet",
+                "home.yaml:{}:20: behaviours.album.core.on-enter: there is no behaviour 'core.on-enter'; there \
+                 are core.hidden, core.icon and core.label",
                 lines + 3
             ),
             format!(
-                "home.yaml:{}:17: items.itm_0000000000000000000000000a.core.label: there is no behaviour \
-                 'core.label'; this program has none to set yet",
+                "home.yaml:{}:17: items.itm_0000000000000000000000000a.core.label: 'core.label' is a text; \
+                 found 1",
                 lines + 6
             ),
         ]
     );
+}
+
+#[test]
+fn a_node_shows_items_with_their_overrides_and_reads_their_pictures() {
+    let id = |external: &str| ItemId::derive(&"simulated-source".parse().unwrap(), external);
+    let document = format!(
+        "{HOUSEHOLD}items:\n  {sam}:\n    core.label: Strażak\n    core.icon: {{ file: tiles/sam.png, emoji: \"🚒\" }}\n  \
+         {radio}:\n    core.hidden: true\n",
+        sam = id("sam/1"),
+        radio = id("trojka"),
+    );
+    let config = parse(&document, "home.yaml").expect("the document is valid");
+    assert!(
+        jukelet_host::pictures::in_config(&config)
+            .contains(&ImageRef::File("tiles/sam.png".into())),
+        "the picture of an item's icon is read"
+    );
+    let home = household_of(&config);
+    let shown = home
+        .node
+        .screen(&Screen {
+            surface: key("deck"),
+        })
+        .expect("the deck shows a screen");
+    let labels: Vec<&str> = (shown.keys.iter())
+        .map(|key| key.label.as_str())
+        .filter(|label| !label.is_empty())
+        .collect();
+    // The radio is hidden for everyone; the placement of Sam has no label of its own, so the item's is shown.
+    assert_eq!(labels, ["Strażak", "Kind of Blue", "Missing"]);
 }

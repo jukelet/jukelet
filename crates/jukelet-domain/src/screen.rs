@@ -203,6 +203,16 @@ impl Screen {
         self
     }
 
+    /// The screen without the placements `hidden` names, as if they had never been on it: the others close up in
+    /// the screen's order, and what a variant says of a hidden one is passed over, as of any placement the screen
+    /// does not have. Its layout, slots and the variants' other positions stay.
+    pub fn without(&self, hidden: impl Fn(&Placement) -> bool) -> Self {
+        let mut screen = self.clone();
+        screen.placements.retain(|placement| !hidden(placement));
+        screen.pin();
+        screen
+    }
+
     /// Resolves the variants of a fixed layout against the placements and the slots.
     fn pin(&mut self) {
         self.pinned = match &self.layout {

@@ -208,7 +208,7 @@ fn every_rung_is_found_from_the_highest_down_with_its_place() {
         }
     );
     assert_eq!(
-        config.behaviours.value(&mood, &context),
+        config.behaviours.value(mood.as_str(), &context),
         Some(resolved.value)
     );
 }
@@ -235,7 +235,12 @@ fn a_behaviour_that_is_not_defined_has_no_value() {
         config.behaviours.resolve(&unknown, &Context::default()),
         None
     );
-    assert_eq!(config.behaviours.value(&unknown, &Context::default()), None);
+    assert_eq!(
+        config
+            .behaviours
+            .value(unknown.as_str(), &Context::default()),
+        None
+    );
     assert_eq!(
         config.behaviours.explain(&unknown, &Context::default()),
         None
@@ -356,7 +361,7 @@ fn a_behaviour_has_its_default_for_an_item_of_a_type_it_does_not_apply_to() {
         };
         let found = config.behaviours.explain(&play, &context).unwrap();
         let rungs: Vec<u8> = found.iter().map(|found| found.place.rung()).collect();
-        let value = config.behaviours.value(&play, &context).cloned();
+        let value = config.behaviours.value(play.as_str(), &context).cloned();
         (value, rungs)
     };
     assert_eq!(
@@ -481,23 +486,89 @@ fn validation_says_what_is_wrong_and_where() {
 }
 
 #[test]
-fn this_program_has_no_behaviour_to_set_yet() {
-    let problems = validate(&document(json!({ "behaviours": { "core.next": "none" } })))
-        .expect_err("the document is not valid");
-    assert_eq!(
-        problems,
-        [Problem {
-            path: "behaviours.core.next".into(),
-            message: "there is no behaviour 'core.next'; this program has none to set yet".into(),
-        }]
-    );
-    // Empty maps are no values, and are valid.
-    let empty = json!({
+fn the_behaviours_of_this_program_are_the_overrides_of_items() {
+    let problems = validate(&document(json!({
+        "behaviours": { "core.next": "none", "core.label": "All" },
+        "screens": { "stories": { "behaviours": { "core.hidden": true } } },
+        "items": { STORY: {
+            "core.label": 1,
+            "core.icon": { "emoji": "📖", "colour": "red" },
+            "profiles": { "mia": {
+                "core.icon": { "file": "../outside.png" },
+                "core.hidden": "yes"
+            } }
+        } }
+    })))
+    .expect_err("the document is not valid");
+    let mut found: Vec<(String, String)> = (problems.into_iter())
+        .map(|Problem { path, message }| (path, message))
+        .collect();
+    found.sort();
+    let item = |rest: &str| format!("items.{STORY}.{rest}");
+    let mut expected = vec![
+        (
+            "behaviours.core.label".to_string(),
+            "the behaviour 'core.label' is not set on the household; it is set on items".to_string(),
+        ),
+        (
+            "behaviours.core.next".into(),
+            "there is no behaviour 'core.next'; there are core.hidden, core.icon and core.label".into(),
+        ),
+        (
+            "screens.stories.behaviours.core.hidden".into(),
+            "the behaviour 'core.hidden' is not set on screens; it is set on items".into(),
+        ),
+        (
+            item("core.icon"),
+            "an icon has an emoji, a file, or both; 'colour' is neither".into(),
+        ),
+        (item("core.label"), "'core.label' is a text; found 1".into()),
+        (
+            item("profiles.mia.core.hidden"),
+            "'core.hidden' is true or false; found \"yes\"".into(),
+        ),
+        (
+            item("profiles.mia.core.icon"),
+            "a picture file is named by its path relative to the folder of the configuration, with `/` between \
+             folders, and stays inside it: no `..` and no empty folder names"
+                .into(),
+        ),
+    ];
+    expected.sort();
+    assert_eq!(found, expected);
+    // Valid values, and empty maps, which are no values.
+    let valid = json!({
         "behaviours": {},
-        "items": { STORY: {} },
+        "items": {
+            STORY: {
+                "core.label": "Sezon 1",
+                "core.icon": { "file": "./tiles/one.png", "emoji": "1️⃣" },
+                "profiles": { "mia": { "core.hidden": true } }
+            },
+            SONG: {}
+        },
         "screens": { "stories": { "behaviours": { "profiles": { "mia": {} } } } }
     });
-    assert!(validate(&document(empty)).is_ok());
+    let config = validate(&document(valid)).expect("the document is valid");
+    let context = Context {
+        item: Some(story()),
+        ..Context::default()
+    };
+    assert_eq!(
+        config.behaviours.value("core.icon", &context),
+        Some(&Value::Icon(Some(jukelet_domain::tile::Icon::Picture {
+            image: jukelet_domain::tile::ImageRef::File("tiles/one.png".into()),
+            instead: Some("1️⃣".into()),
+        })))
+    );
+    assert_eq!(
+        config.behaviours.value("core.label", &context),
+        Some(&Value::Text("Sezon 1".into()))
+    );
+    assert_eq!(
+        config.behaviours.value("core.hidden", &context),
+        Some(&Value::Boolean(false))
+    );
 }
 
 #[test]

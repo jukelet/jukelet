@@ -79,6 +79,7 @@ fn setup(screens: BTreeMap<ConfigKey, Screen>, home: &str) -> Setup {
         default_output: key("living-room"),
         transformers: Vec::new(),
         light: None,
+        behaviours: Default::default(),
     }
 }
 
