@@ -345,6 +345,21 @@ impl output::Harness for Room {
     fn unacceptable(&mut self, _: &Device) -> Option<PlayableForm> {
         Some(stream("https://stream.example/trojka.mp3", true))
     }
+
+    /// Someone plays from the Sonos app on the speaker of the room.
+    fn take_over(&mut self, device: &Device) -> bool {
+        let speakers = self.speakers.0.lock().unwrap();
+        let (host, _) = (speakers.iter())
+            .find(|(_, speaker)| speaker.description.room == device.name)
+            .expect("the device is a room of the test's");
+        let host = host.clone();
+        drop(speakers);
+        self.speakers.with(&host, |speaker| {
+            speaker.uri = "x-sonos-spotify:track".into();
+            speaker.state = "PLAYING".into();
+        });
+        true
+    }
 }
 
 #[test]

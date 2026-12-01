@@ -109,6 +109,11 @@ impl output::Harness for OneRoom {
             live: true,
         }))
     }
+
+    /// Taking the speaker over needs a person with the Sonos app; the plugin's tests take over a speaker of their own.
+    fn take_over(&mut self, _: &Device) -> bool {
+        false
+    }
 }
 
 #[test]

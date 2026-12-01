@@ -212,6 +212,11 @@ impl output::Harness for Machine {
             live: true,
         }))
     }
+
+    /// Nobody but Jukelet plays on the node's own output.
+    fn take_over(&mut self, _: &Device) -> bool {
+        false
+    }
 }
 
 #[test]

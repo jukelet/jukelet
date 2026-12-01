@@ -166,6 +166,8 @@ enum OutputFault {
     KeepsSilentAboutStopping,
     KeepsSilentAboutTheVolume,
     PositionsTheWrongRequest,
+    TagsWhatOthersPlay,
+    KeepsSilentWhenTakenOver,
 }
 
 /// A host in front of the recorder that lets a broken output misreport.
@@ -303,6 +305,21 @@ impl output::Harness for BrokenOutput {
 
     fn unacceptable(&mut self, _: &OutputDevice) -> Option<PlayableForm> {
         Some(file("a.mp3"))
+    }
+
+    fn take_over(&mut self, device: &OutputDevice) -> bool {
+        match self.fault {
+            // It takes what the other plays for the last request it was handed.
+            OutputFault::TagsWhatOthersPlay => {
+                let play = self.inner.taken(&device.id).unwrap().play;
+                let mut host = self.host.clone();
+                host.transport_changed(device.id.clone(), play, Transport::Transitioning);
+                host.transport_changed(device.id.clone(), play, Transport::Playing);
+            }
+            OutputFault::KeepsSilentWhenTakenOver => {}
+            _ => self.inner.take_over(&device.id).unwrap(),
+        }
+        true
     }
 }
 
@@ -454,4 +471,20 @@ fn a_surface_that_reports_half_a_press() {
 #[should_panic(expected = "'deck' takes every brightness or none")]
 fn a_surface_that_takes_some_brightness_and_refuses_another() {
     surface::check(&mut broken_surface(SurfaceFault::CannotGoDark));
+}
+
+#[test]
+#[should_panic(
+    expected = "'speaker' reports that someone else ended request 4, and nothing else of it"
+)]
+fn an_output_that_takes_what_others_play_for_its_request() {
+    output::check(&mut broken_output(OutputFault::TagsWhatOthersPlay));
+}
+
+#[test]
+#[should_panic(
+    expected = "'speaker' reports that someone else ended request 4, and nothing else of it"
+)]
+fn an_output_that_does_not_say_its_request_was_taken_over() {
+    output::check(&mut broken_output(OutputFault::KeepsSilentWhenTakenOver));
 }
