@@ -7,6 +7,7 @@ use jukelet_host::config::watch::Watcher;
 use jukelet_host::config::{Layers, folder_of};
 use jukelet_host::node::Node;
 use jukelet_host::server::Server;
+use jukelet_host::storage::{MemoryStore, SqliteStore, Store};
 use std::io::Write;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::Path;
@@ -20,11 +21,12 @@ const LOOK: Duration = Duration::from_millis(500);
 /// Reads the configuration, starts the node and serves it until the program is stopped.
 pub fn run(
     files: &Path,
+    state: Option<&Path>,
     managed: Option<&Path>,
     port: u16,
     media: Option<SocketAddr>,
 ) -> Result<(), Vec<String>> {
-    let server = start(files, managed, port, media)?;
+    let server = start(files, state, managed, port, media)?;
     let media = server.media_address().map(|media| media.to_string());
     let banner = banner(
         &server.address().to_string(),
@@ -65,8 +67,11 @@ fn banner(address: &str, files: &Path, managed: Option<&Path>, media: Option<&st
 
 /// Reads the configuration and starts a server with the node on this machine. The configuration is the
 /// layers of ADR 0005: `files` is a file or the documents of a folder, `managed` a file that need not exist.
+/// With `state`, the node keeps its state in the database `state.db` in that folder (ADR 0006, ADR 0028), which is
+/// created with the folder when there is none; without it, the node keeps its state in memory.
 pub fn start(
     files: &Path,
+    state: Option<&Path>,
     managed: Option<&Path>,
     port: u16,
     media: Option<SocketAddr>,
@@ -86,10 +91,15 @@ pub fn start(
     // Picture files are named relative to the folder of the configuration.
     let folder = folder_of(files);
 
+    let database = state.map(|folder| folder.join(STATE_DATABASE));
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     Server::start_with_media(address, pages(), media, move |media| {
         let plugins = Rc::new(Linked::default());
-        let mut node = Node::start_in(&folder, &config, &*plugins, Some(media))?;
+        let store: Box<dyn Store> = match &database {
+            Some(path) => Box::new(open_state(path)?),
+            None => Box::new(MemoryStore::default()),
+        };
+        let mut node = Node::start_keeping(&folder, store, &config, &*plugins, Some(media))?;
         // What went wrong at the start is worth a line: a device that is not there, a file that is missing.
         for line in node.take_log() {
             crate::say(&line);
@@ -105,6 +115,23 @@ pub fn start(
         }
         Ok((node, plugins.ticker(Some(watcher))))
     })
+}
+
+/// The name of the state database in the node's state folder.
+pub const STATE_DATABASE: &str = "state.db";
+
+/// Opens the state database at `path`, creating its folder and the file when there are none.
+fn open_state(path: &Path) -> Result<SqliteStore, Vec<String>> {
+    let cannot = |reason: String| {
+        vec![format!(
+            "the state database '{}' cannot be opened: {reason}",
+            path.display()
+        )]
+    };
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder).map_err(|error| cannot(error.to_string()))?;
+    }
+    SqliteStore::open(path).map_err(|error| cannot(error.to_string()))
 }
 
 #[cfg(test)]

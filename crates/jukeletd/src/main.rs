@@ -22,9 +22,10 @@ Usage: jukeletd demo [--port <port>] [--dir <folder>]
                  a file, or a folder with every *.yaml and *.yml file in and below it. An edit to it is
                  applied while the node runs, or reported and left out if it is not valid.
   --state <folder>
-                 Where the node keeps what it writes itself: for now managed.yaml, the changes made
-                 through the panel and the API, which override the configuration value by value.
-                 Without it the node keeps no such change and refuses them. Keep it outside the
+                 Where the node keeps what it writes itself: managed.yaml, the changes made through
+                 the panel and the API, which override the configuration value by value, and
+                 state.db, the state of the household. Without it the node keeps no such change and
+                 refuses them, and keeps its state in memory only. Keep it outside the
                  configuration folder, or below a folder there whose name starts with a dot.
   --managed <file>
                  That one file by its own path, in place of managed.yaml in --state.
@@ -46,6 +47,8 @@ enum Command {
     },
     Run {
         files: PathBuf,
+        /// The node's state folder (ADR 0028), where it keeps its state database.
+        state: Option<PathBuf>,
         managed: Option<PathBuf>,
         port: u16,
         media: Option<std::net::SocketAddr>,
@@ -114,9 +117,12 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
             }
             let files = file.ok_or("run needs a configuration: a file or a folder")?;
             // The managed layer is a file in the node's folder, unless it is named by itself.
-            let managed = managed.or(state.map(|folder: PathBuf| folder.join("managed.yaml")));
+            let managed = managed.or(state
+                .as_ref()
+                .map(|folder: &PathBuf| folder.join("managed.yaml")));
             Ok(Command::Run {
                 files,
+                state,
                 managed,
                 port,
                 media,
@@ -173,11 +179,14 @@ fn main() -> ExitCode {
         }
         Ok(Command::Run {
             files,
+            state,
             managed,
             port,
             media,
         }) => {
-            if let Err(problems) = run::run(&files, managed.as_deref(), port, media) {
+            if let Err(problems) =
+                run::run(&files, state.as_deref(), managed.as_deref(), port, media)
+            {
                 for problem in problems {
                     eprintln!("jukeletd: {problem}");
                 }
@@ -242,6 +251,7 @@ mod tests {
             command("run home.yaml"),
             Ok(Command::Run {
                 files: "home.yaml".into(),
+                state: None,
                 managed: None,
                 port: 7878,
                 media: None
@@ -251,6 +261,7 @@ mod tests {
             command("run --port 0 home.d --managed state/managed.yaml"),
             Ok(Command::Run {
                 files: "home.d".into(),
+                state: None,
                 managed: Some("state/managed.yaml".into()),
                 port: 0,
                 media: None
@@ -260,6 +271,7 @@ mod tests {
             command("run home.yaml --media 0.0.0.0:7879"),
             Ok(Command::Run {
                 files: "home.yaml".into(),
+                state: None,
                 managed: None,
                 port: 7878,
                 media: Some("0.0.0.0:7879".parse().unwrap()),
@@ -277,6 +289,7 @@ mod tests {
             command("run home.d --state /var/lib/jukelet"),
             Ok(Command::Run {
                 files: "home.d".into(),
+                state: Some("/var/lib/jukelet".into()),
                 managed: Some("/var/lib/jukelet/managed.yaml".into()),
                 port: 7878,
                 media: None
@@ -286,6 +299,7 @@ mod tests {
             command("run home.d --state state --managed elsewhere.yaml"),
             Ok(Command::Run {
                 files: "home.d".into(),
+                state: Some("state".into()),
                 managed: Some("elsewhere.yaml".into()),
                 port: 7878,
                 media: None
