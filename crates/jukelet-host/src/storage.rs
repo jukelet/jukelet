@@ -3,7 +3,9 @@
 //! The database runs in write-ahead mode with synchronous commits, so a batch that `apply` has returned for
 //! survives a loss of power, and one that was cut off half-way is not there at all (NF-REL-2).
 
-use jukelet_core::storage::{Entry, Record, Store, StoreError, Write, validate};
+use jukelet_core::storage::{Entry, Record, StoreError, Write, validate};
+/// The port and the store of tests and of a node that keeps nothing, for programs that start a node.
+pub use jukelet_core::storage::{MemoryStore, Store};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use std::path::Path;
 

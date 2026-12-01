@@ -19,6 +19,7 @@ use jukelet_api::playback::Now;
 use jukelet_api::stream;
 use jukelet_api::surface::Shown;
 use jukelet_core::config::{Config, PluginInstance, Shift, Station};
+use jukelet_core::storage::{MemoryStore, Record, Store, StoreError};
 use jukelet_core::{
     Core, Effect, Event, Input, Output as CoreOutput, PlayId, Setup, SurfaceId, Transport,
 };
@@ -212,6 +213,8 @@ struct SurfaceInstance {
 /// A running node.
 pub struct Node {
     core: Core,
+    /// Where the core's state is kept (ADR 0006): the state database in the node's state folder, or memory.
+    store: Box<dyn Store>,
     /// Time that went by and has not been handed to the core yet.
     unspent: Duration,
     /// How long until the items that sources could not reach are asked for again, while there are any.
@@ -301,12 +304,20 @@ impl Node {
     ///
     /// A node started this way reads no picture files: a tile whose icon is one shows what stands in for it. See
     /// [`Node::start_in`].
+    ///
+    /// Its state is kept in memory: it is gone when the node stops. See [`Node::start_keeping`].
     pub fn start(
         config: &Config,
         plugins: &dyn Plugins,
         media: Option<&str>,
     ) -> Result<Self, Vec<String>> {
-        Self::start_with(None, config, plugins, media)
+        Self::start_with(
+            None,
+            Box::new(MemoryStore::default()),
+            config,
+            plugins,
+            media,
+        )
     }
 
     /// Starts a node as [`Node::start`] does, for a configuration whose picture files are below `folder`: the
@@ -318,11 +329,26 @@ impl Node {
         plugins: &dyn Plugins,
         media: Option<&str>,
     ) -> Result<Self, Vec<String>> {
-        Self::start_with(Some(folder.to_path_buf()), config, plugins, media)
+        let memory = Box::new(MemoryStore::default());
+        Self::start_with(Some(folder.to_path_buf()), memory, config, plugins, media)
+    }
+
+    /// Starts a node as [`Node::start_in`] does, keeping the core's state in `store` (ADR 0006): what the core kept
+    /// before is read from it before any surface shows a screen, and what the core keeps from now on is written to it.
+    /// A collection that cannot be read is said in the log, and the node starts without it.
+    pub fn start_keeping(
+        folder: &Path,
+        store: Box<dyn Store>,
+        config: &Config,
+        plugins: &dyn Plugins,
+        media: Option<&str>,
+    ) -> Result<Self, Vec<String>> {
+        Self::start_with(Some(folder.to_path_buf()), store, config, plugins, media)
     }
 
     fn start_with(
         folder: Option<PathBuf>,
+        store: Box<dyn Store>,
         config: &Config,
         plugins: &dyn Plugins,
         media: Option<&str>,
@@ -400,6 +426,7 @@ impl Node {
         });
         let mut node = Self {
             core,
+            store,
             unspent: Duration::ZERO,
             describe_again: (!unreached.is_empty()).then_some(DESCRIBE_SOON),
             unreached,
@@ -440,6 +467,8 @@ impl Node {
             log,
         };
         node.pictures.use_only(named::in_config(config));
+        // What the core kept before, before anything shows or plays.
+        node.restore(jukelet_core::RESTORED);
         for output in node.outputs.keys().copied().collect::<Vec<_>>() {
             node.refresh_output(output);
         }
@@ -1023,6 +1052,9 @@ impl Node {
     }
 
     fn step(&mut self, input: Input) {
+        // A store that did not take a batch is told to the core after the step, so that its answer is a step of its
+        // own.
+        let mut failed = Vec::new();
         for output in self.core.step(input) {
             match output {
                 CoreOutput::Event(event) => {
@@ -1133,9 +1165,39 @@ impl Node {
                 CoreOutput::Effect(Effect::SetBrightness { surface, percent }) => {
                     self.set_brightness(surface, percent);
                 }
+                CoreOutput::Effect(Effect::Store { batch }) => self.keep(batch, &mut failed),
             }
         }
         self.publish();
+        for reason in failed {
+            self.step(Input::StoreFailed { reason });
+        }
+    }
+
+    /// Applies the core's writes to the store; a store that does not take them is said in the log, and its reason is
+    /// added to `failed` for the core.
+    fn keep(&mut self, batch: Vec<jukelet_core::storage::Write>, failed: &mut Vec<String>) {
+        if let Err(error) = self.store.apply(batch) {
+            self.log.push(format!(
+                "the node's state was not kept: {error}; what the step changed is lost if the node stops"
+            ));
+            failed.push(error.to_string());
+        }
+    }
+
+    /// Gives the core the records of each collection it keeps, as the store has them now.
+    fn restore(&mut self, collections: &[&str]) {
+        for collection in collections {
+            match read_whole(&*self.store, collection) {
+                Ok(records) => self.step(Input::Restored {
+                    collection: (*collection).into(),
+                    records,
+                }),
+                Err(error) => self.log.push(format!(
+                    "the node's state '{collection}' could not be read: {error}; the node starts without it"
+                )),
+            }
+        }
     }
 
     /// Asks an output plugin for its devices and tells the core which came and which went.
@@ -1648,6 +1710,26 @@ impl Node {
 
 /// The render profile of a key of `size` pixels on a surface of `station`: its hidden edge. The station's shift is
 /// not part of it; it moves only what a device is sent (see [`for_device`]).
+/// How many records a scan of the store asks for at once while a collection is read whole.
+const SCAN: usize = 256;
+
+/// Every record of a collection, in key order, scanned in pieces of [`SCAN`].
+fn read_whole(store: &dyn Store, collection: &str) -> Result<Vec<Record>, StoreError> {
+    let mut records: Vec<Record> = Vec::new();
+    loop {
+        // Just after the last key read: the smallest key greater than it.
+        let from = records
+            .last()
+            .map_or_else(String::new, |last| format!("{}\0", last.key));
+        let piece = store.scan(collection, &from, SCAN)?;
+        let done = piece.len() < SCAN;
+        records.extend(piece);
+        if done {
+            return Ok(records);
+        }
+    }
+}
+
 fn profile_of(station: &Station, size: u16) -> Profile {
     Profile::hiding(size, station.hidden_edge)
 }
