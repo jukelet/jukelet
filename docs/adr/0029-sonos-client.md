@@ -60,17 +60,20 @@ Option 2, as the owner decided.
 - **Transport**: a speaker that plays Jukelet's request is asked once a second for its transport, the URI it was handed
   and its position (C7). UPnP eventing (C8): the plugin subscribes to `AVTransport`, `RenderingControl` and
   `ZoneGroupTopology` of every speaker, with a listener it opens on the machine for the speakers' `NOTIFY`, renews the
-  subscriptions at half their lease, and passes over an event that does not come from the speaker of a subscription
-  it holds. A transport event makes the speaker be asked at once.
+  subscriptions at half their lease and ends them when it ends. It passes over an event that does not come from the
+  address of the speaker of a subscription it holds; the address is resolved when a speaker named by its host name is
+  subscribed to. A transport event of a coordinator is news of every speaker of its group that plays a request, and
+  makes it be asked at once. A speaker that refuses a subscription or does not answer is subscribed to again after a
+  minute, then more and more rarely.
 - **Volume** (C8): a speaker's own (`RenderingControl`, also in a group), read when the speaker is found, set and read
   back for the host, reported from events, and asked once in 30 seconds besides, so that a lost event or a refused
-  subscription is not a lost volume.
+  subscription is not a lost volume; a speaker that does not answer is asked more and more rarely.
 - **What plays** (C8): of a radio station, what its stream says in `streamContent` (`Artist - Title` is split), but not
   the speaker's own words of state (`ZPSTR_…`) nor the track's fields, which name the station's address; of a track,
   its title, creator and album, unless they are only the item's title said back.
 - **Groups**: `ZoneGroupTopology` is read at each search to know each speaker's coordinator and the speakers that
   play only as a part of another (C7); transport commands for a speaker in a group go to its coordinator. An event of
-  the topology starts a search at once (C8). Jukelet does not group or ungroup speakers in 0.1.
+  the topology that names the groups starts a search at once (C8). Jukelet does not group or ungroup speakers in 0.1.
 - **XML**: the few elements read (device description, SOAP replies, `LastChange` events, the zone group state) are
   read by a small reader in the crate that unescapes entities and ignores everything else; values written into SOAP
   and DIDL are escaped. No XML library is linked.
