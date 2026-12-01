@@ -585,7 +585,7 @@ What the first meeting with a YAML reader (`serde-saphyr` 2.2.0, 2026-11-29) set
   with its state: the busy indicator while it starts, and the mark of a start that timed out. While nothing plays a
   slot's key is dark, and a placement shows its own `label` and `icon`. A press on it does nothing. Of the widgets of
   F-ACT-6 only `now-playing` is read; another name is refused. These choices were decided by the owner on 2026-12-01
-  (`plan-0.1.md`, section 1, D13).
+  (`plan-0.1.md`, section 1, D13), apart from the words a key gives assistive technology, which the owner left open.
 - The device in `<output>/<device>` is the identifier the output plugin reports, and it must have the form of a
   configuration key. The draft's `outputs.<key>.devices` with `match`, which gives a device a key of the
   household's choosing, and `match` on surfaces are not read yet.

@@ -595,9 +595,9 @@ fn no_shift_changes_nothing() {
     }
 }
 
-/// An edge of 2 per cent and a shift of one pixel right and down, the values the owner settled on for the Stream
-/// Deck XL, leave a band of three pixels at the left and the top and of one at the right and the bottom, and the
-/// frame of what plays is whole on all four sides.
+/// An edge of 2 per cent and a shift of one pixel right and down, the values the owner found fine on the Stream Deck XL
+/// on 2026-12-01 ("jest ok"), leave a band of three pixels at the left and the top and of one at the right and the
+/// bottom, and the frame of what plays is whole on all four sides.
 #[test]
 fn a_hidden_edge_and_a_shift_together_keep_the_frame_whole() {
     let theme = Theme::default();
