@@ -249,15 +249,49 @@ fn a_late_report_is_not_taken_for_the_answer() {
     assert_eq!(asked(&core.step(reported(36))), [46]);
 }
 
-/// An output that does not take a volume ends the call and what was pressed with it.
+/// A press while a call waits counts as far as it goes: what the ceiling cut off does not come back with a later press
+/// (found by the second review of C2).
 #[test]
-fn a_volume_the_output_did_not_take_ends_the_call() {
+fn what_a_ceiling_cut_off_does_not_come_back() {
+    let mut core = node(45);
+    core.step(reported(30));
+    assert_eq!(asked(&core.step(press(LOUDER))), [40]);
+    // +10 goes to 45 only; another +10 is refused; -5 then leads to 40.
+    core.step(press(LOUDER));
+    assert_eq!(
+        refused(&core.step(press(LOUDER))),
+        Some(VolumeRefusal::Ceiling)
+    );
+    core.step(press(QUIETER));
+    assert_eq!(
+        asked(&core.step(reported(40))),
+        Vec::<u8>::new(),
+        "40 is where the presses lead"
+    );
+}
+
+/// An output that holds a limit of its own reports a volume short of the one asked for, on the way to it: that answers
+/// the call, so that the next presses are not held back (found by the second review of C2).
+#[test]
+fn a_volume_on_the_way_to_the_one_asked_for_answers_the_call() {
+    let mut core = node(100);
+    core.step(reported(35));
+    assert_eq!(asked(&core.step(press(LOUDER))), [45]);
+    core.step(press(LOUDER));
+    // The speaker stops at 40, its own limit.
+    assert_eq!(asked(&core.step(reported(40))), [50]);
+    assert!(core.waits());
+}
+
+/// What was pressed while a call that the output refused waited is asked for from the volume known.
+#[test]
+fn presses_while_a_refused_call_waited_are_asked_for_again() {
     let mut core = node(100);
     core.step(reported(30));
     assert_eq!(asked(&core.step(press(LOUDER))), [40]);
     core.step(press(LOUDER));
-    core.step(Input::VolumeNotSet { output: speaker() });
-    assert!(!core.waits());
-    // The next press asks from the volume known.
-    assert_eq!(asked(&core.step(press(LOUDER))), [40]);
+    assert_eq!(
+        asked(&core.step(Input::VolumeNotSet { output: speaker() })),
+        [40]
+    );
 }
