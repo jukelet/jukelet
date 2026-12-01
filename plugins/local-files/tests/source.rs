@@ -277,3 +277,44 @@ fn a_name_stored_with_its_accents_apart_is_found_by_its_composed_form() {
     assert_eq!(source.get(apart).unwrap().external, composed);
     jukelet_sdk::source::check(&mut source, "Madżid/nowhere.mp3");
 }
+
+/// Two entries that are one name in composed form, as Linux can store side by side, are one item, the one stored
+/// composed, and the listing and `get` take the same one; on a file system that keeps only one of them, as macOS
+/// does, there is nothing to choose (found by the review of the Unicode fix).
+#[test]
+fn twins_in_composed_form_are_one_item_and_the_same_file() {
+    let root = folder("twins");
+    let apart = "Mo\u{301}l.mp3";
+    fs::write(root.join(apart), b"apart").unwrap();
+    fs::write(root.join("Mól.mp3"), b"composed").unwrap();
+    let mut source = LocalFiles::new(&root);
+    let roots = source.roots().unwrap();
+    assert_eq!(roots.len(), 1, "{roots:?}");
+    assert_eq!(roots[0].external, "Mól.mp3");
+    let forms = source.forms("Mól.mp3".into()).unwrap();
+    let Some(PlayableForm::LocalFile(file)) = forms.first() else {
+        panic!("{forms:?}");
+    };
+    if fs::read_dir(&root).unwrap().count() == 2 {
+        assert_eq!(fs::read(&file.path).unwrap(), b"composed");
+    }
+    jukelet_sdk::source::check(&mut source, "nowhere.mp3");
+}
+
+/// A folder that cannot be read is an error that says so, not an item that is not there.
+#[cfg(unix)]
+#[test]
+fn a_folder_that_cannot_be_read_says_why() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = folder("unreadable");
+    touch(&root, &["Locked/story.mp3"]);
+    let locked = root.join("Locked");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+    let answer = LocalFiles::new(&root).get("Locked/story.mp3".into());
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+    // A user that reads every folder, as root does, finds it.
+    if answer.is_ok() {
+        return;
+    }
+    assert!(matches!(answer, Err(Error::Other(_))), "{answer:?}");
+}
