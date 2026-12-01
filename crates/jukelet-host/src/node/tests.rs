@@ -442,3 +442,14 @@ fn many_shifts_keep_nothing_more() {
         ))
     );
 }
+
+/// A container or a codec that an output declares and that is no name is passed over and named, so that the log can
+/// say why items in that encoding are not played (found by the review of C1).
+#[test]
+fn words_an_output_declares_that_are_no_names_are_told_apart() {
+    let declared = ["aac".to_owned(), "AAC".to_owned(), "mp3".to_owned()];
+    let (known, unknown) = words(&declared);
+    let known: Vec<String> = known.iter().map(ToString::to_string).collect();
+    assert_eq!(known, ["aac", "mp3"]);
+    assert_eq!(unknown, ["AAC"]);
+}

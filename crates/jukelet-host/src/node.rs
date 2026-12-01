@@ -920,8 +920,22 @@ impl Node {
                 continue;
             };
             if !instance.devices.contains_key(&device.id) {
+                let declared = &device.accepts;
+                let mut words = |list: &[String], what: &str| {
+                    let (known, unknown) = words(list);
+                    if !unknown.is_empty() {
+                        self.log.push(format!(
+                            "output '{}': the device '{}' declares {what} that are not names and are passed over: \
+                             {}",
+                            instance.key,
+                            device.id,
+                            unknown.join(", ")
+                        ));
+                    }
+                    known
+                };
                 let accepts = Accepts {
-                    services: words(&device.accepts.services),
+                    services: words(&declared.services, "services"),
                     schemes: device
                         .accepts
                         .http_schemes
@@ -929,8 +943,8 @@ impl Node {
                         .filter_map(|scheme| scheme_of(scheme))
                         .collect(),
                     local_files: device.accepts.local_files,
-                    containers: words(&device.accepts.containers),
-                    codecs: words(&device.accepts.codecs),
+                    containers: words(&declared.containers, "containers"),
+                    codecs: words(&declared.codecs, "codecs"),
                 };
                 inputs.push(Input::OutputAttached {
                     output: key.clone(),
@@ -1528,10 +1542,18 @@ fn plugin_encoding(encoding: &Encoding) -> PluginEncoding {
     }
 }
 
-/// The words of a list an output declares, in the core's vocabulary; one that is no word is passed over, as an
-/// unknown service is.
-fn words(list: &[String]) -> Vec<jukelet_domain::id::Slug> {
-    list.iter().filter_map(|word| word.parse().ok()).collect()
+/// The words of a list an output declares, in the core's vocabulary, and those that are no such word, which the
+/// node passes over and names in its log.
+fn words(list: &[String]) -> (Vec<jukelet_domain::id::Slug>, Vec<&str>) {
+    let mut known = Vec::new();
+    let mut unknown = Vec::new();
+    for word in list {
+        match word.parse() {
+            Ok(word) => known.push(word),
+            Err(_) => unknown.push(word.as_str()),
+        }
+    }
+    (known, unknown)
 }
 
 fn plugin_form(form: &Form) -> PlayableForm {

@@ -187,10 +187,13 @@ impl output::Harness for Speakers {
         candidates.into_iter().find(|form| match form {
             PlayableForm::LocalFile(_) => !accepts.local_files,
             PlayableForm::HttpStream(stream) => {
-                let codec = stream.encoding.codec.as_ref();
+                let unlisted = |known: Option<&String>, list: &[String]| {
+                    known.is_some_and(|known| !list.contains(known))
+                };
                 let https = stream.url.starts_with("https:");
                 (https && !accepts.http_schemes.contains(&"https".into()))
-                    || codec.is_some_and(|codec| !accepts.codecs.contains(codec))
+                    || unlisted(stream.encoding.container.as_ref(), &accepts.containers)
+                    || unlisted(stream.encoding.codec.as_ref(), &accepts.codecs)
             }
             PlayableForm::ServiceUri(uri) => !accepts.services.contains(&uri.service),
         })
