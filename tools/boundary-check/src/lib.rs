@@ -5,7 +5,9 @@
 //! on the host, and a new crate that nobody placed in a layer.
 //!
 //! It also checks the exit criterion of milestone 0.1 that no core code names an output (`roadmap.md`): the
-//! outputs are plugins, and the core, the host and the tools around them must work the same with any of them.
+//! outputs are plugins, and the core, the host and the tools around them must work the same with any of them. And
+//! it checks that every plugin runs the contract suite of its kind on every change (`test-strategy.md`, the layer
+//! "Contract"), so that a new plugin cannot skip it.
 //!
 //! The input is the output of `cargo metadata --no-deps`; `tests/workspace.rs` runs it on this repository.
 
@@ -305,9 +307,11 @@ pub fn mentions<'a>(text: &str, names: &'a [String]) -> Vec<(usize, &'a str)> {
     found
 }
 
-/// Files that are not text and are known not to be: pictures, fonts and certificates. Any other file that is not
-/// UTF-8 is an error, so that no text escapes the check by its encoding.
-const BINARY: &[&str] = &["png", "jpg", "jpeg", "ttf", "otf", "der"];
+/// Files that are not text and are known not to be: pictures, fonts, certificates and sound. Any other file that is
+/// not UTF-8 is an error, so that no text escapes the check by its encoding.
+const BINARY: &[&str] = &[
+    "png", "jpg", "jpeg", "ttf", "otf", "der", "mp3", "ogg", "opus", "flac", "wav", "m4a", "aac",
+];
 
 /// Every text file under a crate's folder, with its contents, leaving out build output (`target`) and the
 /// [`BINARY`] files. A link, or another file that is not UTF-8, is an error: the check would not see what it holds.
@@ -356,6 +360,87 @@ fn binary(path: &Path) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())
         .is_some_and(|extension| BINARY.contains(&extension.to_ascii_lowercase().as_str()))
+}
+
+/// The kinds of plugin, each with its contract suite in the SDK (`jukelet_sdk::<kind>::check`).
+pub const KINDS: &[&str] = &["source", "output", "surface"];
+
+/// The kinds a first-party plugin says it is in the first words of its description (`Jukelet output plugin:`);
+/// the simulators are one of each. Empty for a crate that is no plugin, and for a plugin that names no kind, which
+/// [`suites_run`] reports.
+pub fn kinds(package: &Package) -> Vec<&'static str> {
+    if package.name == SIMULATORS {
+        return KINDS.to_vec();
+    }
+    if plugin_name(&package.name).is_none() {
+        return Vec::new();
+    }
+    KINDS
+        .iter()
+        .copied()
+        .filter(|kind| {
+            package
+                .description
+                .starts_with(&format!("Jukelet {kind} plugin:"))
+        })
+        .collect()
+}
+
+/// Whether a test file runs the contract suite of a kind in a test that runs on every change: a line that calls
+/// `<kind>::check(` inside a function marked `#[test]` and not `#[ignore]`. A suite that runs only on a real
+/// device, by hand, does not count.
+pub fn runs_suite(source: &str, kind: &str) -> bool {
+    let call = format!("{kind}::check(");
+    let lines: Vec<&str> = source.lines().collect();
+    lines.iter().enumerate().any(|(index, line)| {
+        if !line.contains(&call) {
+            return false;
+        }
+        // The function the call is in, and the attributes right above it.
+        let Some(start) = (0..index).rev().find(|&i| {
+            let line = lines[i].trim_start();
+            line.starts_with("fn ") || line.starts_with("pub fn ") || line.starts_with("async fn ")
+        }) else {
+            return false;
+        };
+        let attributes: Vec<&str> = (0..start)
+            .rev()
+            .map(|i| lines[i].trim())
+            .take_while(|line| line.starts_with("#[") || line.starts_with("//"))
+            .collect();
+        attributes.contains(&"#[test]")
+            && !attributes.iter().any(|line| line.starts_with("#[ignore"))
+    })
+}
+
+/// One message for every plugin that names no kind, and for every kind of a plugin whose suite none of the plugin's
+/// tests runs. `tests` gives the text files of a crate's `tests` folder.
+pub fn suites_run(packages: &[Package], tests: impl Fn(&Package) -> Vec<String>) -> Vec<String> {
+    let mut found = Vec::new();
+    for package in packages {
+        let plugin = plugin_name(&package.name).is_some() || package.name == SIMULATORS;
+        if !plugin {
+            continue;
+        }
+        let kinds = kinds(package);
+        if kinds.is_empty() {
+            found.push(format!(
+                "`{}` names no kind: its description must begin `Jukelet <source|output|surface> plugin:`",
+                package.name
+            ));
+            continue;
+        }
+        let files = tests(package);
+        for kind in kinds {
+            if !files.iter().any(|text| runs_suite(text, kind)) {
+                found.push(format!(
+                    "`{}` must run `{kind}::check` in a test that runs on every change, and none of its tests does",
+                    package.name
+                ));
+            }
+        }
+    }
+    found
 }
 
 /// Whether a crate root declares `#![no_std]` unconditionally.
@@ -663,5 +748,75 @@ mod tests {
             );
         }
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_plugin_has_the_kinds_its_description_names() {
+        let described = |name: &str, description: &str| Package {
+            description: description.to_owned(),
+            ..package(name, &[])
+        };
+        let radio = described(
+            "jukelet-plugin-radio",
+            "Jukelet source plugin: radio stations",
+        );
+        assert_eq!(kinds(&radio), ["source"]);
+        assert_eq!(kinds(&described(SIMULATORS, "Jukelet simulators")), KINDS);
+        assert_eq!(
+            kinds(&described("jukelet-plugin-new", "A plugin")),
+            Vec::<&str>::new()
+        );
+        assert_eq!(
+            kinds(&described("jukelet-host", "Jukelet output plugin: no")),
+            Vec::<&str>::new()
+        );
+    }
+
+    #[test]
+    fn a_suite_counts_in_a_test_that_runs_on_every_change() {
+        let direct = "#[test]\nfn it_passes() {\n    output::check(&mut room());\n}\n";
+        assert!(runs_suite(direct, "output"));
+        assert!(!runs_suite(direct, "source"));
+        let full_path = "#[test]\n// The suite.\nfn it_passes() {\n    jukelet_sdk::source::check(&mut s, \"x\");\n}\n";
+        assert!(runs_suite(full_path, "source"));
+        let ignored = "#[test]\n#[ignore = \"needs a speaker\"]\nfn on_a_speaker() {\n    output::check(&mut s);\n}\n";
+        assert!(!runs_suite(ignored, "output"));
+        let helper = "fn helper() {\n    output::check(&mut s);\n}\n";
+        assert!(!runs_suite(helper, "output"));
+        let named_only = "#[test]\nfn it_passes() {\n    // output::check is run elsewhere\n}\n";
+        assert!(!runs_suite(named_only, "output"));
+    }
+
+    #[test]
+    fn a_plugin_without_its_suite_is_reported() {
+        let described = |name: &str, description: &str| Package {
+            description: description.to_owned(),
+            ..package(name, &[])
+        };
+        let packages = [
+            described("jukelet-plugin-radio", "Jukelet source plugin: radio"),
+            described("jukelet-plugin-sonos", "Jukelet output plugin: Sonos"),
+            described("jukelet-plugin-new", "Something"),
+            described(
+                "jukelet-plugin-streamdeck-protocol",
+                "Jukelet Stream Deck plugin, portable part",
+            ),
+            described("jukelet-host", "Jukelet host"),
+        ];
+        let tests = |package: &Package| match package.name.as_str() {
+            "jukelet-plugin-radio" => {
+                vec!["#[test]\nfn s() {\n    source::check(&mut r, \"x\");\n}\n".to_owned()]
+            }
+            _ => vec!["#[test]\n#[ignore]\nfn s() {\n    output::check(&mut r);\n}\n".to_owned()],
+        };
+        assert_eq!(
+            suites_run(&packages, tests),
+            [
+                "`jukelet-plugin-sonos` must run `output::check` in a test that runs on every change, and none \
+                 of its tests does",
+                "`jukelet-plugin-new` names no kind: its description must begin `Jukelet <source|output|surface> \
+                 plugin:`",
+            ]
+        );
     }
 }

@@ -100,7 +100,7 @@ device; such runs need the owner's permission (`CLAUDE.md`).
 | No. | Pull request | Hardware | Done |
 |---|---|---|---|
 | E1 | The boundary test: no core code names Sonos or the local output (exit criterion) | no | yes: `no_core_code_names_an_output` in `tools/boundary-check`: the outputs are the first-party plugins whose description begins `Jukelet output plugin:` (today `local-output` and `sonos`, which the test requires); no text file of a crate of the core, the host, the command line, the SDK, its simulators or the firmware names one as a word of its own, as written, with underscores or spaces, or joined as in `LocalOutput`, tests and comments included; a link or a file that is neither UTF-8 nor a picture, font or certificate fails the check; `jukeletd`, which links the plugins, may name them. A name that spans two lines and the WebUI are not checked |
-| E2 | The contract suites run against every new plugin | no | |
+| E2 | The contract suites run against every new plugin | no | yes: `every_plugin_runs_the_suite_of_its_kind` in `tools/boundary-check`: a plugin names its kind in its crate's description (`Jukelet output plugin:`; the simulators are one of each), and a test of its own marked `#[test]` and not `#[ignore]` calls `<kind>::check`; a plugin that names no kind fails. Today the radio and local-files sources, the Sonos and local outputs, the Stream Deck and the three simulators pass. The output suite checks the requirement found by the review of B5 (section 6): a report names a play number only for the request the device was handed, so a device that someone else plays on reports its request `stopped`, once, and nothing of what the other plays; stated in contract 0.3 (`plugin-api.md`, section 14) without a change of the interface. The harness of the node's own output and of a real speaker cannot be taken over and say so; the Sonos plugin's test network takes a speaker over as the Sonos app does |
 
 ### F. Hardware pipeline
 
@@ -1069,7 +1069,7 @@ this part in more detail.
   requests. A plugin that tagged what someone else started on the device (a Sonos speaker playing from a phone, C7
   and C8) with the last play number it was given would have that person's playing stopped, up to three times. C1
   must state in the contract that a report names a play number only for the request it was handed, and the
-  contract suite of E2 must test it.
+  contract suite of E2 must test it. Done with E2: the contract states it and the output suite tests it.
 - Reference images and the hidden edge: ADR 0022 says "Reference images exist per profile"; with `hidden-edge` from 0 to
   20 per cent there are 21 profiles for each size of key, and reference images exist for 0, 4 and 8 per cent. The
   property test `a_hidden_edge_moves_the_whole_tile_inside` holds for 1, 3 and 10 per cent at every size, and the
