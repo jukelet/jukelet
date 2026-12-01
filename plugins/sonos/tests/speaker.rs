@@ -264,3 +264,78 @@ fn a_real_speaker_sends_its_events_to_the_listener() {
     );
     assert!(events::change_of(&notified.body).volume.is_some());
 }
+
+/// A recording asked from later on starts there on a real speaker (contract 0.4, D25), at a low volume, as the owner
+/// allows: the speaker is moved once it plays, and no position before the start is reported. It makes sound for
+/// about fifteen seconds, so it runs only by hand:
+///
+/// ```text
+/// JUKELET_SONOS_HOST=192.0.2.38 JUKELET_SONOS_ROOM=salon JUKELET_SONOS_FILE=http://192.0.2.10:8765/story.mp3 \
+///     cargo test -p jukelet-plugin-sonos --test speaker a_real_speaker_starts -- --ignored --nocapture
+/// ```
+///
+/// `JUKELET_SONOS_FILE` is a plain HTTP recording, not a stream, of at least a minute, from a server that answers
+/// requests for ranges. The volume is set to 3 % for the test and put back afterwards, and the speaker is left stopped.
+#[test]
+#[ignore = "makes sound on a real speaker; run by hand as its comment says"]
+fn a_real_speaker_starts_a_request_later_on() {
+    let address =
+        std::env::var("JUKELET_SONOS_HOST").expect("JUKELET_SONOS_HOST is the speaker's address");
+    let room = std::env::var("JUKELET_SONOS_ROOM").expect("JUKELET_SONOS_ROOM names the room");
+    let file = std::env::var("JUKELET_SONOS_FILE").expect("JUKELET_SONOS_FILE is a recording");
+    let before = speaker::volume(&address).expect("the speaker says its volume");
+    speaker::set_volume(&address, 3).expect("the speaker takes a volume");
+    let host = Recorder::new();
+    let mut real = Real {
+        plugin: Sonos::new(vec![address.clone()], Box::new(host.clone())),
+        host,
+        room: room.clone(),
+        stream: file.clone(),
+        other: None,
+        taken_over: false,
+    };
+    real.wait(Duration::from_secs(4));
+    let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let request = jukelet_plugin_api::output::PlayRequest {
+            play: 7,
+            form: PlayableForm::HttpStream(HttpStream {
+                url: file.clone(),
+                encoding: Encoding::default(),
+                live: false,
+            }),
+            title: "A story from later on".into(),
+            start_ms: 40_000,
+        };
+        real.plugin.play(room.clone(), request).unwrap();
+        real.wait(Duration::from_secs(12));
+        let positions: Vec<u64> = (real.host.take().into_iter())
+            .inspect(|report| println!("reported: {report:?}"))
+            .filter_map(|report| match report {
+                Reported::PositionChanged { position, .. } => Some(position.elapsed_ms),
+                _ => None,
+            })
+            .collect();
+        assert!(!positions.is_empty(), "the speaker reports where it is");
+        assert!(
+            positions.iter().all(|at| *at >= 40_000),
+            "no position before the start is reported: {positions:?}"
+        );
+        let info = speaker::position_info(&address).unwrap();
+        println!("the speaker says: {info:?}");
+        real.plugin.stop(room.clone()).unwrap();
+        real.wait(Duration::from_secs(2));
+    }));
+    let stopped = speaker::stop(&address);
+    let restored = speaker::set_volume(&address, before);
+    if let Err(failure) = checked {
+        std::panic::resume_unwind(failure);
+    }
+    stopped
+        .or_else(|Failed(reason)| match reason.contains("701") {
+            // A speaker that stopped already answers that the transition is not available.
+            true => Ok(()),
+            false => Err(Failed(reason)),
+        })
+        .unwrap();
+    restored.expect("the volume is put back");
+}
