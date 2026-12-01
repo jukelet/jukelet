@@ -2,7 +2,9 @@
 //! default, it can be switched to a selectable profile, and it decides the home screen and the volume ceiling.
 
 use jukelet_core::profile::{Profile, Profiles};
-use jukelet_core::{Core, Effect, Event, Input, Output, Setup, SurfaceId, Switch, VolumeRefusal};
+use jukelet_core::{
+    Core, Effect, Event, Input, Output, Setup, SurfaceId, Switch, SwitchRefusal, VolumeRefusal,
+};
 use jukelet_domain::id::ConfigKey;
 use jukelet_domain::layout::Grid;
 use jukelet_domain::playback::Accepts;
@@ -231,6 +233,7 @@ fn a_profile_that_cannot_be_chosen_on_the_station_is_refused() {
         outputs,
         [Output::Event(Event::ProfileSwitchRefused {
             profile: key("leo"),
+            why: SwitchRefusal::Unselectable,
         })]
     );
     assert_eq!(core.active_profile().key, key("family"));
@@ -329,7 +332,8 @@ fn a_key_of_a_profile_switches_to_it_and_one_the_station_does_not_offer_is_refus
     assert_eq!(
         events(&outputs),
         [&Event::ProfileSwitchRefused {
-            profile: key("leo")
+            profile: key("leo"),
+            why: SwitchRefusal::Unselectable,
         }]
     );
     assert_eq!(sent(&outputs, DECK).unwrap().1[2].live, Live::Refused);
@@ -348,6 +352,36 @@ fn a_key_of_a_profile_switches_to_it_and_one_the_station_does_not_offer_is_refus
         }
     );
     assert_eq!(sent(&outputs, DECK).unwrap().0, ScreenId::from(key("mia")));
+}
+
+/// Until a device can ask for a PIN, it cannot switch to a profile that has one; the API can (F-PRF-4).
+#[test]
+fn a_key_of_a_profile_with_a_pin_is_refused_and_the_api_switches_to_it() {
+    let mut core = Core::new(setup(vec![family(), mia().with_pin()]));
+    core.step(attach(DECK));
+
+    let outputs = core.step(Input::KeyPressed {
+        surface: DECK,
+        key: 1,
+    });
+    assert_eq!(
+        events(&outputs),
+        [&Event::ProfileSwitchRefused {
+            profile: key("mia"),
+            why: SwitchRefusal::PinNeeded,
+        }]
+    );
+    assert_eq!(sent(&outputs, DECK).unwrap().1[1].live, Live::Refused);
+
+    let outputs = core.step(switch("mia"));
+    assert_eq!(
+        events(&outputs)[0],
+        &Event::ProfileSwitched {
+            profile: key("mia"),
+            from: key("family"),
+            why: Switch::Asked,
+        }
+    );
 }
 
 #[test]

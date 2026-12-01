@@ -32,6 +32,9 @@ pub struct Profile {
     /// After how many seconds without input on a surface of the station the station goes back to its default profile
     /// while this one is active (F-PRF-8, F-PRF-12); nothing for never. The default profile itself does not return.
     pub return_after: Option<u32>,
+    /// Whether switching to this profile on a device asks for its PIN (F-PRF-4, D26). A switch through the API does
+    /// not.
+    pub pin: bool,
 }
 
 impl Profile {
@@ -44,6 +47,7 @@ impl Profile {
             home,
             volume_ceiling: crate::LOUDEST,
             return_after: None,
+            pin: false,
         }
     }
 
@@ -60,6 +64,12 @@ impl Profile {
     /// A profile that the station leaves for its default after this many seconds without input.
     pub fn returning_after(mut self, seconds: u32) -> Self {
         self.return_after = Some(seconds);
+        self
+    }
+
+    /// A profile that asks for its PIN when it is chosen on a device.
+    pub fn with_pin(mut self) -> Self {
+        self.pin = true;
         self
     }
 }

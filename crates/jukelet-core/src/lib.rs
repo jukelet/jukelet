@@ -283,9 +283,11 @@ pub enum Event {
         from: ConfigKey,
         why: Switch,
     },
-    /// Someone asked for a profile that cannot be chosen on the station, and the active profile stayed.
+    /// Someone asked for a profile that cannot be chosen on the station, or that a device cannot switch to without
+    /// its PIN, and the active profile stayed.
     ProfileSwitchRefused {
         profile: ConfigKey,
+        why: SwitchRefusal,
     },
     /// The output was asked for this volume, for one press on a volume key or for several summed.
     VolumeAsked {
@@ -328,6 +330,15 @@ pub enum Event {
         output: ConfigKey,
         reason: VolumeRefusal,
     },
+}
+
+/// Why a switch of the station's active profile was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SwitchRefusal {
+    /// The profile is not one of the station's selectable profiles.
+    Unselectable,
+    /// The profile asks for a PIN when it is chosen on a device (F-PRF-4).
+    PinNeeded,
 }
 
 /// Why the station's active profile changed.
@@ -506,7 +517,10 @@ impl Core {
             return Vec::new();
         }
         let Some(chosen) = self.profiles.get(&profile) else {
-            return vec![Output::Event(Event::ProfileSwitchRefused { profile })];
+            return vec![Output::Event(Event::ProfileSwitchRefused {
+                profile,
+                why: SwitchRefusal::Unselectable,
+            })];
         };
         let (home, ceiling) = (chosen.home.clone(), chosen.volume_ceiling);
         let from = core::mem::replace(&mut self.active, profile.clone());
@@ -612,7 +626,18 @@ impl Core {
                 outputs
             }
             Pressed::Profile { profile } => {
-                let outputs = self.switch_profile(profile, Switch::Asked);
+                // A profile with a PIN is not switched to on a device until the device can ask for the PIN; the
+                // screen of its digits comes with the rest of row A3 of `docs/plan-0.2.md`.
+                let outputs = if (self.profiles.get(&profile)).is_some_and(|chosen| chosen.pin)
+                    && profile != self.active
+                {
+                    vec![Output::Event(Event::ProfileSwitchRefused {
+                        profile,
+                        why: SwitchRefusal::PinNeeded,
+                    })]
+                } else {
+                    self.switch_profile(profile, Switch::Asked)
+                };
                 if matches!(
                     outputs[..],
                     [Output::Event(Event::ProfileSwitchRefused { .. })]
