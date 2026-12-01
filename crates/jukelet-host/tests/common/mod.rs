@@ -130,6 +130,8 @@ pub struct FickleState {
     pub unplugged: bool,
     /// Set by the test to make the plugin tell the host that its devices changed.
     pub announce: bool,
+    /// The codecs its device declares it plays; none until a test says.
+    pub codecs: Vec<String>,
     /// The requests it took, by number, and how often it was told to stop.
     pub played: Vec<u64>,
     pub stops: usize,
@@ -137,6 +139,16 @@ pub struct FickleState {
 }
 
 impl FickleState {
+    /// Makes the device declare these codecs and tell the host that its devices changed, as a speaker after an
+    /// update of its software might.
+    pub fn declare(&mut self, codecs: &[&str]) {
+        self.codecs = codecs.iter().map(|codec| String::from(*codec)).collect();
+        self.host
+            .as_mut()
+            .expect("the plugin was created")
+            .devices_changed();
+    }
+
     /// Makes the device report the transport of a request, as a speaker's events would.
     pub fn report(&mut self, play: u64, state: jukelet_plugin_api::output::Transport) {
         let host = self.host.as_mut().expect("the plugin was created");
@@ -148,6 +160,7 @@ impl Output for Fickle {
     fn devices(&mut self) -> Result<Vec<Speaker>, Error> {
         let accepts = AcceptedForms {
             http_schemes: vec!["http".into(), "https".into()],
+            codecs: self.state.borrow().codecs.clone(),
             ..AcceptedForms::default()
         };
         let device = Speaker {

@@ -28,7 +28,7 @@ use jukelet_domain::playback::{Accepts, Encoding, Form, Plan, Scheme, Transforme
 use jukelet_domain::tile::{Icon, ImageRef, Tile};
 use jukelet_plugin_api::host_events::HostEvents;
 use jukelet_plugin_api::output::{
-    NowPlaying, Output, PlayRequest, Position, Transport as Reported,
+    AcceptedForms, NowPlaying, Output, PlayRequest, Position, Transport as Reported,
 };
 use jukelet_plugin_api::source::Source;
 use jukelet_plugin_api::surface::{Image, KeyGrid, Surface};
@@ -181,6 +181,8 @@ struct OutputInstance {
     plugin: Box<dyn Output>,
     /// The attached devices: the plugin's identifier and the key the core knows the device by.
     devices: BTreeMap<String, ConfigKey>,
+    /// What each attached device declared it accepts, so that a change of it is seen.
+    declared: BTreeMap<String, AcceptedForms>,
 }
 
 struct SurfaceInstance {
@@ -910,6 +912,7 @@ impl Node {
         };
         let mut inputs = Vec::new();
         let mut present = BTreeMap::new();
+        let mut declared = BTreeMap::new();
         for device in devices {
             let Some(key) = output_key(&instance.key, &device.id) else {
                 self.log.push(format!(
@@ -919,7 +922,15 @@ impl Node {
                 ));
                 continue;
             };
-            if !instance.devices.contains_key(&device.id) {
+            let changed =
+                (instance.declared.get(&device.id)).is_some_and(|before| *before != device.accepts);
+            if changed {
+                // The core takes what a device accepts when it attaches; one that declares anew attaches anew.
+                inputs.push(Input::OutputDetached {
+                    output: key.clone(),
+                });
+            }
+            if changed || !instance.devices.contains_key(&device.id) {
                 let declared = &device.accepts;
                 let mut words = |list: &[String], what: &str| {
                     let (known, unknown) = words(list);
@@ -951,6 +962,7 @@ impl Node {
                     accepts,
                 });
             }
+            declared.insert(device.id.clone(), device.accepts);
             present.insert(device.id, key);
         }
         for (id, key) in &instance.devices {
@@ -961,6 +973,7 @@ impl Node {
             }
         }
         instance.devices = present;
+        instance.declared = declared;
         inputs.into_iter().for_each(|input| self.step(input));
     }
 
@@ -1369,6 +1382,7 @@ fn new_output(
                 instance: instance.clone(),
                 plugin,
                 devices: BTreeMap::new(),
+                declared: BTreeMap::new(),
             },
         )),
         Err(reason) => Err(unavailable("output", key, instance, &reason)),

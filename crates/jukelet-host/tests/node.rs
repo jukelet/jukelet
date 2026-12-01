@@ -687,3 +687,37 @@ fn a_late_start_after_the_timeout_is_stopped_again_and_logged() {
     assert_eq!(log.len(), 3, "{log:#?}");
     assert!(log[2].contains("is no longer told to stop"), "{log:#?}");
 }
+
+/// A device that declares anew what it accepts is attached anew, so that the core resolves against what it declares
+/// now; one that declares the same is left as it is (found by the review of C1).
+#[test]
+fn an_output_that_declares_anew_is_attached_anew() {
+    use jukelet_core::Event;
+    let config = parse(
+        &HOUSEHOLD.replacen("plugin: simulated-output", "plugin: fickle-output", 1),
+        "home.yaml",
+    )
+    .unwrap();
+    let plugins = Simulators::default();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    let state = plugins.fickle.borrow().clone().unwrap();
+    node.pump();
+    node.take_events();
+    let output: jukelet_domain::id::ConfigKey = "browser/tab".parse().unwrap();
+
+    state.borrow_mut().declare(&[]);
+    node.pump();
+    assert_eq!(node.take_events(), [], "nothing changed");
+
+    state.borrow_mut().declare(&["aac", "mp3"]);
+    node.pump();
+    assert_eq!(
+        node.take_events(),
+        [
+            Event::OutputDetached {
+                output: output.clone()
+            },
+            Event::OutputAttached { output }
+        ]
+    );
+}
