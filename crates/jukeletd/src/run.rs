@@ -26,6 +26,7 @@ pub fn run(
     port: u16,
     media: Option<SocketAddr>,
 ) -> Result<(), Vec<String>> {
+    let ending = crate::listen_for_the_end();
     let server = start(files, state, managed, port, media)?;
     let media = server.media_address().map(|media| media.to_string());
     let banner = banner(
@@ -38,7 +39,7 @@ pub fn run(
     let _ = std::io::stdout().write_all(banner.as_bytes());
     let _ = std::io::stdout().flush();
     // The server and the node run on their own threads; this one waits for the end.
-    crate::until_asked_to_end();
+    ending.wait();
     server.stop();
     Ok(())
 }
