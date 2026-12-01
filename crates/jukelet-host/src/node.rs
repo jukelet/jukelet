@@ -220,6 +220,9 @@ pub struct Node {
     unspent: Duration,
     /// How long until the items that sources could not reach are asked for again, while there are any.
     describe_again: Option<Duration>,
+    /// The containers whose sources have not answered yet whether they have entries, by the surface whose press entered
+    /// them, with how long the node has waited; they are asked again as time goes by.
+    listing: BTreeMap<SurfaceId, (ItemId, Duration)>,
     /// The items whose sources could not reach them, or had not answered yet, when they were last asked for.
     unreached: BTreeSet<ItemId>,
     /// How long until every item of the screens is asked for again (D20).
@@ -462,6 +465,7 @@ impl Node {
             items: described,
             titles,
             entries_at: BTreeMap::new(),
+            listing: BTreeMap::new(),
             screens: BTreeMap::new(),
             playing: BTreeMap::new(),
             published: BTreeMap::new(),
@@ -704,6 +708,9 @@ impl Node {
                 let ids = self.config.items.iter().map(|item| item.id);
                 self.sweep = ids.collect::<BTreeSet<_>>().into_iter().collect();
             }
+        }
+        for (surface, (item, waited)) in std::mem::take(&mut self.listing) {
+            self.list_entries(surface, item, waited + elapsed);
         }
         if !self.sweep.is_empty() {
             let count = self.sweep.len().min(DESCRIBE_AT_ONCE);
@@ -1182,7 +1189,7 @@ impl Node {
                 }
                 CoreOutput::Effect(Effect::Store { batch }) => self.keep(batch, &mut failed),
                 CoreOutput::Effect(Effect::ListEntries { surface, item }) => {
-                    self.list_entries(surface, item);
+                    self.list_entries(surface, item, Duration::ZERO);
                 }
             }
         }
@@ -1198,20 +1205,42 @@ impl Node {
     /// Asks the source of a container for its entries, at most [`ENTRIES`] of them, each with the forms its source
     /// offers it in, and gives the core what it says. A source that cannot list them is said in the log, and the core
     /// marks the key that was pressed.
-    fn list_entries(&mut self, surface: SurfaceId, item: ItemId) {
+    ///
+    /// A source that asks on a thread of its own answers `timeout` until its answer comes: it is asked again as time
+    /// goes by, for [`LISTING_WAIT`] since the press. A press elsewhere meanwhile leaves the answer unused by the core.
+    fn list_entries(&mut self, surface: SurfaceId, item: ItemId, waited: Duration) {
+        self.listing.remove(&surface);
+        self.forget_entries();
         let at = (self.config.items.iter())
             .find(|known| known.id == item)
             .map(|known| (known.source.clone(), known.external.clone()))
             .or_else(|| self.entries_at.get(&item).cloned());
+        let title = self.titles.get(&item).cloned().unwrap_or_default();
         let Some((source, external)) = at else {
+            self.log.push(format!(
+                "the node does not know where '{title}' is listed any more; its entries were not shown"
+            ));
             self.step(Input::EntriesNotListed { surface, item });
             return;
         };
-        let title = self.titles.get(&item).cloned().unwrap_or_default();
         let mut said = Vec::new();
         let listed = match self.sources.get_mut(&source) {
             Some(instance) => entries(instance, &external, &mut said),
-            None => Err(format!("there is no source '{source}' any more")),
+            None => Err(Listing::Failed(format!(
+                "there is no source '{source}' any more"
+            ))),
+        };
+        let listed = match listed {
+            Err(Listing::Wait) if waited < LISTING_WAIT => {
+                self.listing.insert(surface, (item, waited));
+                return;
+            }
+            Err(Listing::Wait) => Err(format!(
+                "it did not answer within {} s",
+                LISTING_WAIT.as_secs()
+            )),
+            Err(Listing::Failed(reason)) => Err(reason),
+            Ok(listed) => Ok(listed),
         };
         (self.log).extend(
             said.into_iter()
@@ -1234,6 +1263,22 @@ impl Node {
                     "source '{source}' did not list the entries of '{title}': {reason}"
                 ));
                 self.step(Input::EntriesNotListed { surface, item });
+            }
+        }
+    }
+
+    /// Forgets where the entries are that the core no longer knows, as it forgets the lists no surface comes back to,
+    /// and their titles, unless they are items of the configuration too.
+    fn forget_entries(&mut self) {
+        let core = &self.core;
+        let gone: Vec<ItemId> = (self.entries_at.keys())
+            .filter(|item| !core.knows(**item))
+            .copied()
+            .collect();
+        for item in gone {
+            self.entries_at.remove(&item);
+            if !self.config.items.iter().any(|known| known.id == item) {
+                self.titles.remove(&item);
             }
         }
     }
@@ -2149,6 +2194,17 @@ fn item_type(kind: ItemKind) -> ItemType {
 /// stations may have tens of thousands, which no surface pages through.
 pub const ENTRIES: usize = 500;
 
+/// How long the node asks a source that answers `timeout` again for the entries of a container a press entered,
+/// before it gives up and marks the key.
+pub const LISTING_WAIT: Duration = Duration::from_secs(10);
+
+/// Why a source did not list the entries of a container.
+enum Listing {
+    /// It answered `timeout`: its answer is on its way.
+    Wait,
+    Failed(String),
+}
+
 /// How many entries are asked of a source at once.
 const ENTRIES_AT_ONCE: u32 = 100;
 
@@ -2156,11 +2212,19 @@ const ENTRIES_AT_ONCE: u32 = 100;
 /// the source; or why the source could not list them. An entry whose forms the source cannot give is listed without
 /// them, so that its key says that it cannot be played, as an item of the configuration's would; why is added to
 /// `said`.
+///
+/// The forms of every playable entry are asked as they are listed, one call each: a source answers them from what it
+/// has just listed or from its own disk (the radio source keeps the stations of the pages it listed, the local files
+/// source reads the file's name), not by asking a service again for each.
 fn entries(
     instance: &mut SourceInstance,
     external: &str,
     said: &mut Vec<String>,
-) -> Result<(Vec<Item>, Vec<String>), String> {
+) -> Result<(Vec<Item>, Vec<String>), Listing> {
+    let failed = |error: PluginError| match error {
+        PluginError::Timeout => Listing::Wait,
+        error => Listing::Failed(format!("{error:?}")),
+    };
     let kind = &instance.instance.plugin;
     let source = &mut instance.plugin;
     let mut found = Vec::new();
@@ -2170,8 +2234,7 @@ fn entries(
             cursor: cursor.take(),
             limit: ENTRIES_AT_ONCE,
         };
-        let listed =
-            (source.children(external.to_owned(), page)).map_err(|error| format!("{error:?}"))?;
+        let listed = (source.children(external.to_owned(), page)).map_err(failed)?;
         let empty = listed.items.is_empty();
         found.extend(listed.items);
         match listed.next {
@@ -2184,10 +2247,14 @@ fn entries(
     let mut at = Vec::with_capacity(found.len());
     for entry in found {
         let forms = match entry.playable {
-            true => (source.forms(entry.external.clone())).unwrap_or_else(|error| {
-                said.push(format!("entry '{}': {error:?}", entry.external));
-                Vec::new()
-            }),
+            true => match source.forms(entry.external.clone()) {
+                Ok(forms) => forms,
+                Err(PluginError::Timeout) => return Err(Listing::Wait),
+                Err(error) => {
+                    said.push(format!("entry '{}': {error:?}", entry.external));
+                    Vec::new()
+                }
+            },
             false => Vec::new(),
         };
         let forms = (forms.iter()).filter_map(|form| match domain_form(form) {
