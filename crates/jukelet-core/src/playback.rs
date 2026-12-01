@@ -392,6 +392,33 @@ impl Playback {
         })
     }
 
+    /// Whether the station's output plays a request of Jukelet's, which a press on play and pause would pause.
+    pub(crate) fn plays(&self) -> bool {
+        self.now().is_some_and(|now| now.live == Live::Playing)
+    }
+
+    /// A press on play and pause: the station's output is told to pause what it plays of Jukelet's, or to go on
+    /// with what it paused. While nothing of Jukelet's plays or is paused there, or a request is still starting, the
+    /// press changes nothing and says so (F-RULE-5).
+    pub(crate) fn play_pause(&mut self, surface: SurfaceId) -> Vec<Output> {
+        let output = self.default_output.clone();
+        match self.now().map(|now| now.live) {
+            Some(Live::Playing) => vec![
+                Output::Event(Event::PauseAsked {
+                    output: output.clone(),
+                }),
+                Output::Effect(Effect::Pause { output }),
+            ],
+            Some(Live::Paused) => vec![
+                Output::Event(Event::ResumeAsked {
+                    output: output.clone(),
+                }),
+                Output::Effect(Effect::Resume { output }),
+            ],
+            _ => vec![Output::Event(Event::PlayPauseRefused { surface, output })],
+        }
+    }
+
     /// Whether a request is starting on some output, so that time going by matters.
     pub(crate) fn waits(&self) -> bool {
         (self.outputs.values())

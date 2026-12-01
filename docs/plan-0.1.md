@@ -79,7 +79,7 @@ device; such runs need the owner's permission (`CLAUDE.md`).
 | C6 | The node's own audio output (F-OUT-4, D5) | yes | yes: `plugins/local-output` with ADR 0030 (proposed): rodio, cpal and Symphonia in the node's process, one device `speaker`, local files and plain HTTP streams with their ICY titles, volume, position and the end of an item; heard by the owner on 2026-12-01 through `jukeletd run` on the MacBook's own output (section 8) |
 | C7 | Sonos: discovery and transport (D4) | yes | yes: `plugins/sonos` with ADR 0029 (proposed): speakers found by SSDP and by `hosts`, named by their rooms, one device for a room with several speakers (stereo pairs, home theatre satellites; bridges are no devices), commands to the coordinator of a group, a live stream played as radio with the item's title, transport and position asked once a second; the output suite passed on the owner's SYMFONISK Bookshelf on 2026-12-01 (section 7); volume, events and changes of the groups as they happen are C8. Order of the stage changed on 2026-12-01: C7 and C8 come before C2 to C6, while the owner's speaker was at hand |
 | C8 | Sonos: events, volume, groups read-only | yes | yes: UPnP eventing of transport, volume and groups with a listener of the plugin, volume told, set and reported (asked every 30 s besides), what a radio station says it plays and a track's fields as metadata, a change of the groups searched at once; the output suite with volume passed on the owner's speaker on 2026-12-01 (section 7); the host takes up volume and metadata with C2 and C4 |
-| C9 | Play and pause (F-ACT-3): `pause` and `resume` in the output contract, in the Sonos plugin and the node's own output, and an action for placements and template slots whose tile shows which of the two a press does; added by the owner on 2026-12-01, because the PoC has the key and 0.4 replaces the PoC; a press on the now-playing widget still does nothing (D13) | yes | |
+| C9 | Play and pause (F-ACT-3): `pause` and `resume` in the output contract, in the Sonos plugin and the node's own output, and an action for placements and template slots whose tile shows which of the two a press does; added by the owner on 2026-12-01, because the PoC has the key and 0.4 replaces the PoC; a press on the now-playing widget still does nothing (D13) | yes | yes: contract 0.3 with `output.pause` and `output.resume` (`plugin-api.md`, section 14), in the simulated output, the Sonos plugin (`Pause`, and `Play` to go on) and the node's own output (the sound device holds what it was handed); `action: playback.play-pause` on placements and in template slots, whose key shows ⏸ while a press would pause and ▶️ otherwise, and is marked as refused when there is nothing to pause or go on with or an item still starts. Tried on 2026-12-01 on the speaker "Salon" and on the MacBook's own output (sections 7 and 8). Not built: a press on the now-playing widget (D13); whether a device can pause at all is not declared, as every output so far can; the ▶️ of the key and the ▶ of a paging key are drawn alike |
 
 ### D. Stream Deck (S-26)
 
@@ -1171,6 +1171,9 @@ from a MacBook on the same network, while building row C7:
   node's address under `/media/` and reported playing 2 s after the press; Radio Paradise, a station of the
   configuration over plain HTTP, was handed to it directly and played 2 s after its press. The speaker was stopped
   and left at the volume it had, 26. Whether it was heard was not asked.
+- On 2026-12-01, with a key of `playback.play-pause` (C9), a story from the PoC's folder served by the media listener
+  on the speaker "Salon" was paused with `Pause` and went on with `Play`, each reported within half a second of the
+  press; a press with nothing playing was refused. The speaker was stopped and left at its volume, 26.
 - The SSDP search sent by the test program failed with "No route to host" on that Mac, which also has a VPN interface
   with a route for 239.255.255.250, while the same search from Python found the speaker. With `hosts` the speaker was
   found. Why the program's search fails there (the route, or macOS's permission for the local network) is not known.
@@ -1198,3 +1201,6 @@ from a MacBook on the same network, while building row C7:
   folder of stories and the output `local-output` at 25 per cent played an MP3 story on the MacBook's own output from
   a press sent through the API (`surface.press`); the API said it played, and the owner heard it. A key pressed on the
   deck itself was offered to the owner and not reported back. Nothing was tried on Linux or a Raspberry Pi.
+- On 2026-12-01, a key of `playback.play-pause` (C9) paused a story on the MacBook's own output at 20 per cent and
+  went on with it, each reported at once: the sound device holds what it was handed. Whether it was heard was not
+  asked.

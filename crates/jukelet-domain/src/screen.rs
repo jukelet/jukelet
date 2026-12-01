@@ -66,6 +66,9 @@ pub enum Action {
     /// `volume.step`: the volume of the station's output up or down by this many points, within the station's
     /// ceiling.
     Volume { by: i8 },
+    /// `playback.play-pause`: pauses what the station's output plays of Jukelet's, or goes on with what it paused
+    /// (F-ACT-3).
+    PlayPause,
 }
 
 /// How a screen puts its placements on keys (ADR 0011, F-SCR-2).

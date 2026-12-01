@@ -166,6 +166,18 @@ impl Network for Speakers {
         Ok(())
     }
 
+    fn pause(&self, host: &str) -> Result<(), Failed> {
+        self.answering(host)?;
+        self.with(host, |speaker| speaker.state = "PAUSED_PLAYBACK".into());
+        Ok(())
+    }
+
+    fn resume(&self, host: &str) -> Result<(), Failed> {
+        self.answering(host)?;
+        self.with(host, |speaker| speaker.state = "PLAYING".into());
+        Ok(())
+    }
+
     fn transport_state(&self, host: &str) -> Result<String, Failed> {
         *self.1.lock().unwrap().entry(host.into()).or_default() += 1;
         self.answering(host)?;
@@ -468,6 +480,48 @@ fn the_transport_and_the_position_are_reported_for_the_request() {
             at(1000),
             at(2000)
         ]
+    );
+}
+
+/// A request of Jukelet's is paused and goes on; the plugin says so at once, and nothing is paused that Jukelet did
+/// not start (row C9).
+#[test]
+fn a_request_is_paused_and_goes_on() {
+    let mut room = room(&[]);
+    assert!(matches!(
+        room.plugin.pause("salon".into()),
+        Err(jukelet_plugin_api::types::Error::NotPlayable(_))
+    ));
+    room.plugin
+        .play(
+            "salon".into(),
+            request(7, stream("http://stream.example/trojka.mp3", true)),
+        )
+        .unwrap();
+    room.tick();
+    room.host.take();
+    let changed = |state| Reported::TransportChanged {
+        device: "salon".into(),
+        play: 7,
+        state,
+    };
+    room.plugin.pause("salon".into()).unwrap();
+    room.tick();
+    assert!(room.host.take().contains(&changed(Transport::Paused)));
+    assert!(
+        room.speakers
+            .with("192.168.1.38", |speaker| speaker.state == "PAUSED_PLAYBACK")
+    );
+    assert!(matches!(
+        room.plugin.pause("salon".into()),
+        Err(jukelet_plugin_api::types::Error::NotPlayable(_))
+    ));
+    room.plugin.resume("salon".into()).unwrap();
+    room.tick();
+    assert!(room.host.take().contains(&changed(Transport::Playing)));
+    assert!(
+        room.speakers
+            .with("192.168.1.38", |speaker| speaker.state == "PLAYING")
     );
 }
 

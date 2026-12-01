@@ -75,6 +75,14 @@ pub trait Output {
     /// [`transport_changed`](crate::host_events::HostEvents::transport_changed).
     fn play(&mut self, device: String, request: PlayRequest) -> Result<(), Error>;
     fn stop(&mut self, device: String) -> Result<(), Error>;
+    /// Pauses what the device plays, so that [`resume`](Self::resume) goes on from where it was. The device reports
+    /// `paused` for the request with
+    /// [`transport_changed`](crate::host_events::HostEvents::transport_changed); a device that plays nothing
+    /// answers `not-playable`.
+    fn pause(&mut self, device: String) -> Result<(), Error>;
+    /// Goes on playing what the device paused, and reports `playing` for the request; a device that has nothing
+    /// paused answers `not-playable`.
+    fn resume(&mut self, device: String) -> Result<(), Error>;
     /// The device's volume, in per cent of its loudest.
     fn volume(&mut self, device: String) -> Result<u8, Error>;
     /// Sets the device's volume, in per cent of its loudest; the host sends no more than 100. The device reports

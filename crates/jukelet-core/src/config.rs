@@ -181,6 +181,8 @@ pub enum SlotActionDocument {
     NextPage,
     #[serde(rename = "volume.step")]
     VolumeStep,
+    #[serde(rename = "playback.play-pause")]
+    PlayPause,
 }
 
 /// The template a screen chooses: a template's key, or `false` for none at all.
@@ -363,6 +365,8 @@ pub enum ActionDocument {
     Home,
     #[serde(rename = "volume.step")]
     VolumeStep,
+    #[serde(rename = "playback.play-pause")]
+    PlayPause,
 }
 
 /// An item, by its Jukelet identifier or by where a source has it.
@@ -736,6 +740,7 @@ fn template(at: &str, written: &TemplateDocument) -> Result<Vec<Slot>, Vec<Probl
         let content = match (slot.action, slot.widget) {
             (Some(SlotActionDocument::Back), None) => SlotContent::Action(Action::Back),
             (Some(SlotActionDocument::Home), None) => SlotContent::Action(Action::Home),
+            (Some(SlotActionDocument::PlayPause), None) => SlotContent::Action(Action::PlayPause),
             (Some(SlotActionDocument::VolumeStep), None) => match stepped {
                 Some(action) => SlotContent::Action(action),
                 None => continue,
@@ -893,6 +898,9 @@ pub fn validate(document: &Document) -> Result<Config, Vec<Problem>> {
                 (Some(to), _, _) => Some(Target::Screen(to.clone())),
                 (None, Some(ActionDocument::Back), _) => Some(Target::Action(Action::Back)),
                 (None, Some(ActionDocument::Home), _) => Some(Target::Action(Action::Home)),
+                (None, Some(ActionDocument::PlayPause), _) => {
+                    Some(Target::Action(Action::PlayPause))
+                }
                 (None, Some(ActionDocument::VolumeStep), _) => stepped.map(Target::Action),
                 (None, None, Some(widget)) => Some(Target::Widget(widget.widget())),
                 (None, None, None) => item.map(Target::Item),

@@ -31,6 +31,8 @@ pub trait Speaker {
     fn set_amplitude(&mut self, amplitude: f32);
     /// Silence: what was queued is dropped.
     fn silence(&mut self);
+    /// Holds what is queued, or lets it go on; nothing is dropped.
+    fn hold(&mut self, held: bool);
     /// Why the device stopped working, if it did, as one that was unplugged does.
     fn broken(&mut self) -> Option<String> {
         None
@@ -42,6 +44,8 @@ pub trait Speaker {
 pub enum Command {
     Play { play: u64, origin: Origin },
     Stop,
+    Pause,
+    Resume,
     SetVolume(u8),
 }
 
@@ -74,6 +78,8 @@ struct Current {
     titles: VecDeque<(Duration, String)>,
     /// When everything handed over was heard: the item ends a moment later.
     drained: Option<Instant>,
+    /// Whether the request is paused: the speaker holds what it was handed, and the decoder waits for room.
+    paused: bool,
 }
 
 pub struct Player {
@@ -135,6 +141,7 @@ impl Player {
                     reported: None,
                     titles: VecDeque::new(),
                     drained: None,
+                    paused: false,
                 });
                 self.reports.push(Report::Transport {
                     play,
@@ -142,6 +149,30 @@ impl Player {
                 });
             }
             Command::Stop => self.end(Transport::Stopped),
+            Command::Pause | Command::Resume => {
+                let pause = command == Command::Pause;
+                match self.current.as_mut() {
+                    // Only what plays is paused, and only what is paused goes on; a request still starting has no
+                    // sound to hold.
+                    Some(current) if current.playing && current.paused != pause => {
+                        current.paused = pause;
+                        // Its position is told again from when it goes on.
+                        current.reported = None;
+                        self.speaker.hold(pause);
+                        self.reports.push(Report::Transport {
+                            play: current.play,
+                            state: match pause {
+                                true => Transport::Paused,
+                                false => Transport::Playing,
+                            },
+                        });
+                    }
+                    _ => self.reports.push(Report::Log(format!(
+                        "the audio output has nothing to {}",
+                        if pause { "pause" } else { "go on with" }
+                    ))),
+                }
+            }
             Command::SetVolume(percent) => {
                 self.volume = percent.min(100);
                 self.speaker.set_amplitude(amplitude(self.volume));
@@ -226,6 +257,7 @@ impl Player {
             return None;
         }
         if current.playing
+            && !current.paused
             && current
                 .reported
                 .is_none_or(|reported| now.duration_since(reported) >= POSITION)

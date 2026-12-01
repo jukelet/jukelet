@@ -31,6 +31,8 @@ pub trait Network: Send + Sync + 'static {
     fn describe(&self, host: &str) -> Result<Description, Failed>;
     fn play_uri(&self, host: &str, uri: &str, metadata: &str) -> Result<(), Failed>;
     fn stop(&self, host: &str) -> Result<(), Failed>;
+    fn pause(&self, host: &str) -> Result<(), Failed>;
+    fn resume(&self, host: &str) -> Result<(), Failed>;
     fn transport_state(&self, host: &str) -> Result<String, Failed>;
     fn current_uri(&self, host: &str) -> Result<String, Failed>;
     fn position_info(&self, host: &str) -> Result<PositionInfo, Failed>;
@@ -66,6 +68,12 @@ impl Network for Lan {
     }
     fn stop(&self, host: &str) -> Result<(), Failed> {
         speaker::stop(host)
+    }
+    fn pause(&self, host: &str) -> Result<(), Failed> {
+        speaker::pause(host)
+    }
+    fn resume(&self, host: &str) -> Result<(), Failed> {
+        speaker::resume(host)
     }
     fn transport_state(&self, host: &str) -> Result<String, Failed> {
         speaker::transport_state(host)
@@ -253,6 +261,12 @@ pub enum Command {
         title: String,
     },
     Stop {
+        device: String,
+    },
+    Pause {
+        device: String,
+    },
+    Resume {
         device: String,
     },
     SetVolume {
@@ -469,6 +483,9 @@ impl Worker {
                     }
                 }
             }
+            // A request of Jukelet's is paused or goes on; it is said at once, and the speaker's events say it again.
+            Command::Pause { device } => self.pause_or_resume(&device, true),
+            Command::Resume { device } => self.pause_or_resume(&device, false),
             // The volume is a speaker's own, also in a group; it is said as the speaker took it, also when it did
             // not change.
             Command::SetVolume { device, percent } => {
@@ -823,6 +840,32 @@ impl Worker {
     }
 
     /// The request on the speaker is over.
+    fn pause_or_resume(&mut self, device: &str, pause: bool) {
+        let (Some(host), Some(play)) = (
+            self.host(device),
+            self.active.get(device).map(|active| active.play),
+        ) else {
+            self.reports.push(Report::Log(format!(
+                "the speaker '{device}' plays nothing of Jukelet's to pause or to go on with"
+            )));
+            return;
+        };
+        let (done, state, verb) = match pause {
+            true => (self.network.pause(&host), Transport::Paused, "pause"),
+            false => (self.network.resume(&host), Transport::Playing, "go on"),
+        };
+        match done {
+            Ok(()) => self.reports.push(Report::Transport {
+                device: device.into(),
+                play,
+                state,
+            }),
+            Err(Failed(reason)) => self.reports.push(Report::Log(format!(
+                "the speaker '{device}' did not {verb}: {reason}"
+            ))),
+        }
+    }
+
     fn end(&mut self, device: &str, state: Transport) {
         if let Some(active) = self.active.remove(device) {
             self.reports.push(Report::Transport {

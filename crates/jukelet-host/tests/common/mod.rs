@@ -87,6 +87,12 @@ impl Output for Shared<SimulatedOutput> {
     fn stop(&mut self, device: String) -> Result<(), Error> {
         self.0.borrow_mut().stop(device)
     }
+    fn pause(&mut self, device: String) -> Result<(), Error> {
+        self.0.borrow_mut().pause(device)
+    }
+    fn resume(&mut self, device: String) -> Result<(), Error> {
+        self.0.borrow_mut().resume(device)
+    }
     fn volume(&mut self, device: String) -> Result<u8, Error> {
         self.0.borrow_mut().volume(device)
     }
@@ -190,6 +196,12 @@ impl Output for Fickle {
     fn stop(&mut self, _: String) -> Result<(), Error> {
         self.state.borrow_mut().stops += 1;
         Ok(())
+    }
+    fn pause(&mut self, _: String) -> Result<(), Error> {
+        Err(Error::NotSupported)
+    }
+    fn resume(&mut self, _: String) -> Result<(), Error> {
+        Err(Error::NotSupported)
     }
     fn volume(&mut self, _: String) -> Result<u8, Error> {
         Err(Error::NotSupported)

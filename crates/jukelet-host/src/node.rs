@@ -995,6 +995,8 @@ impl Node {
                     self.play(&output, play, &plan, title);
                 }
                 CoreOutput::Effect(Effect::Stop { output }) => self.stop_output(&output),
+                CoreOutput::Effect(Effect::Pause { output }) => self.pause_output(&output, true),
+                CoreOutput::Effect(Effect::Resume { output }) => self.pause_output(&output, false),
                 CoreOutput::Effect(Effect::SetVolume { output, percent }) => {
                     self.set_volume(&output, percent);
                 }
@@ -1485,6 +1487,26 @@ impl Node {
         {
             self.log
                 .push(format!("the output '{output}' refused to stop: {error:?}"));
+        }
+    }
+
+    /// Tells the output to pause, or to go on. One that refuses keeps playing or stays paused, as it reports, and the
+    /// log says why.
+    fn pause_output(&mut self, output: &ConfigKey, pause: bool) {
+        let found = self.outputs.values_mut().find_map(|instance| {
+            let device = instance.devices.iter().find(|(_, key)| *key == output);
+            device.map(|(device, _)| (device.clone(), &mut instance.plugin))
+        });
+        let Some((device, plugin)) = found else {
+            return;
+        };
+        let (done, verb) = match pause {
+            true => (plugin.pause(device), "pause"),
+            false => (plugin.resume(device), "go on"),
+        };
+        if let Err(error) = done {
+            self.log
+                .push(format!("the output '{output}' did not {verb}: {error:?}"));
         }
     }
 }

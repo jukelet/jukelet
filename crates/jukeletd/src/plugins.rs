@@ -344,6 +344,14 @@ impl Output for Shared {
         self.0.borrow_mut().stop(device)
     }
 
+    fn pause(&mut self, device: String) -> Result<(), Error> {
+        self.0.borrow_mut().pause(device)
+    }
+
+    fn resume(&mut self, device: String) -> Result<(), Error> {
+        self.0.borrow_mut().resume(device)
+    }
+
     fn volume(&mut self, device: String) -> Result<u8, Error> {
         self.0.borrow_mut().volume(device)
     }
@@ -369,6 +377,14 @@ impl Output for Speakers {
         self.0.borrow_mut().stop(device)
     }
 
+    fn pause(&mut self, device: String) -> Result<(), Error> {
+        self.0.borrow_mut().pause(device)
+    }
+
+    fn resume(&mut self, device: String) -> Result<(), Error> {
+        self.0.borrow_mut().resume(device)
+    }
+
     fn volume(&mut self, device: String) -> Result<u8, Error> {
         self.0.borrow_mut().volume(device)
     }
@@ -392,6 +408,14 @@ impl Output for Sound {
 
     fn stop(&mut self, device: String) -> Result<(), Error> {
         self.0.borrow_mut().stop(device)
+    }
+
+    fn pause(&mut self, device: String) -> Result<(), Error> {
+        self.0.borrow_mut().pause(device)
+    }
+
+    fn resume(&mut self, device: String) -> Result<(), Error> {
+        self.0.borrow_mut().resume(device)
     }
 
     fn volume(&mut self, device: String) -> Result<u8, Error> {

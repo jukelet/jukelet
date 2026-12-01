@@ -1,0 +1,155 @@
+//! Core scenarios for the key of play and pause (F-ACT-3, row C9 of the plan for 0.1): it pauses what the station's
+//! output plays of Jukelet's, goes on with what it paused, shows which of the two a press does, and changes nothing
+//! while there is nothing to pause or to go on with.
+
+use jukelet_core::{Core, Effect, Event, Input, Output, PlayId, Setup, SurfaceId, Transport};
+use jukelet_domain::id::{ConfigKey, ItemId};
+use jukelet_domain::item::Item;
+use jukelet_domain::layout::Grid;
+use jukelet_domain::playback::{Accepts, Encoding, Form, Scheme};
+use jukelet_domain::screen::{Action, Placement, Screen, Target};
+use jukelet_domain::tile::{Icon, Live, Tile};
+use std::collections::BTreeMap;
+
+const DECK: SurfaceId = SurfaceId(1);
+const RADIO: usize = 0;
+const PLAY_PAUSE: usize = 1;
+
+fn speaker() -> ConfigKey {
+    "living-room".parse().unwrap()
+}
+
+fn radio() -> Item {
+    Item {
+        id: ItemId::derive(&"radio".parse().unwrap(), "trojka"),
+        title: "Trójka".into(),
+        forms: vec![Form::HttpStream {
+            scheme: Scheme::Http,
+            url: "//stream.example/trojka.aac".into(),
+            encoding: Encoding::default(),
+            live: true,
+        }],
+    }
+}
+
+/// A deck of 1 × 2 keys: the radio and play and pause.
+fn node() -> Core {
+    let placements = [Target::Item(radio().id), Target::Action(Action::PlayPause)]
+        .into_iter()
+        .enumerate()
+        .map(|(index, target)| Placement {
+            key: format!("key-{index}").parse().unwrap(),
+            order: index as i32,
+            label: String::new(),
+            icon: None,
+            target: Some(target),
+        });
+    let screens = BTreeMap::from([(
+        "home".parse().unwrap(),
+        Screen::new("home".parse().unwrap(), "Start", placements).unwrap(),
+    )]);
+    let mut core = Core::new(Setup {
+        screens,
+        home: "home".parse().unwrap(),
+        items: vec![radio()],
+        default_output: speaker(),
+        transformers: vec![],
+        light: None,
+        volume_ceiling: 100,
+    });
+    core.step(Input::SurfaceAttached {
+        surface: DECK,
+        grid: Grid::new(1, 2).unwrap(),
+        name: "deck".into(),
+    });
+    core.step(Input::OutputAttached {
+        output: speaker(),
+        accepts: Accepts {
+            schemes: vec![Scheme::Http],
+            ..Accepts::default()
+        },
+    });
+    core
+}
+
+fn press(key: usize) -> Input {
+    Input::KeyPressed { surface: DECK, key }
+}
+
+fn reported(state: Transport) -> Input {
+    Input::TransportChanged {
+        output: speaker(),
+        play: PlayId(1),
+        state,
+    }
+}
+
+fn tiles(outputs: &[Output]) -> Option<Vec<Tile>> {
+    outputs.iter().find_map(|output| match output {
+        Output::Effect(Effect::ShowTiles { tiles, .. }) => Some(tiles.clone()),
+        _ => None,
+    })
+}
+
+fn icon(tile: &Tile) -> Option<&str> {
+    match &tile.icon {
+        Some(Icon::Emoji(emoji)) => Some(emoji.as_str()),
+        _ => None,
+    }
+}
+
+fn effects(outputs: &[Output]) -> Vec<Effect> {
+    (outputs.iter())
+        .filter_map(|output| match output {
+            Output::Effect(effect @ (Effect::Pause { .. } | Effect::Resume { .. })) => {
+                Some(effect.clone())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn the_key_pauses_what_plays_and_goes_on_with_what_was_paused() {
+    let mut core = node();
+    core.step(press(RADIO));
+    core.step(reported(Transport::Transitioning));
+    let playing = core.step(reported(Transport::Playing));
+    // A press now pauses: the key says so.
+    assert_eq!(icon(&tiles(&playing).unwrap()[PLAY_PAUSE]), Some("⏸"));
+
+    let pressed = core.step(press(PLAY_PAUSE));
+    assert!(pressed.contains(&Output::Event(Event::PauseAsked { output: speaker() })));
+    assert_eq!(effects(&pressed), [Effect::Pause { output: speaker() }]);
+    let paused = core.step(reported(Transport::Paused));
+    let shown = tiles(&paused).unwrap();
+    assert_eq!(icon(&shown[PLAY_PAUSE]), Some("▶️"), "a press now goes on");
+    assert_eq!(shown[RADIO].live, Live::Paused);
+
+    let pressed = core.step(press(PLAY_PAUSE));
+    assert!(pressed.contains(&Output::Event(Event::ResumeAsked { output: speaker() })));
+    assert_eq!(effects(&pressed), [Effect::Resume { output: speaker() }]);
+    let going_on = core.step(reported(Transport::Playing));
+    assert_eq!(icon(&tiles(&going_on).unwrap()[PLAY_PAUSE]), Some("⏸"));
+}
+
+#[test]
+fn with_nothing_to_pause_the_key_changes_nothing_and_says_so() {
+    let mut core = node();
+    let pressed = core.step(press(PLAY_PAUSE));
+    assert!(pressed.contains(&Output::Event(Event::PlayPauseRefused {
+        surface: DECK,
+        output: speaker(),
+    })));
+    assert_eq!(effects(&pressed), []);
+    assert_eq!(tiles(&pressed).unwrap()[PLAY_PAUSE].live, Live::Refused);
+    // Nor while what was asked for still starts: there is no sound to hold yet.
+    core.step(press(RADIO));
+    let pressed = core.step(press(PLAY_PAUSE));
+    assert_eq!(effects(&pressed), []);
+    assert!(
+        pressed
+            .iter()
+            .any(|output| matches!(output, Output::Event(Event::PlayPauseRefused { .. })))
+    );
+}

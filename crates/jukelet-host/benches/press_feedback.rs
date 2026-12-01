@@ -136,6 +136,14 @@ impl Output for TimedOutput {
         self.inner.borrow_mut().stop(device)
     }
 
+    fn pause(&mut self, device: String) -> Result<(), Error> {
+        self.inner.borrow_mut().pause(device)
+    }
+
+    fn resume(&mut self, device: String) -> Result<(), Error> {
+        self.inner.borrow_mut().resume(device)
+    }
+
     fn volume(&mut self, device: String) -> Result<u8, Error> {
         self.inner.borrow_mut().volume(device)
     }

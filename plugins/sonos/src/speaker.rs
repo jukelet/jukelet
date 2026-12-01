@@ -113,6 +113,16 @@ pub fn stop(host: &str) -> Result<(), Failed> {
     action(host, &AV_TRANSPORT, "Stop", &[]).map(drop)
 }
 
+/// Pauses what the speaker plays; `Play` goes on from there.
+pub fn pause(host: &str) -> Result<(), Failed> {
+    action(host, &AV_TRANSPORT, "Pause", &[]).map(drop)
+}
+
+/// Goes on with what the speaker paused.
+pub fn resume(host: &str) -> Result<(), Failed> {
+    action(host, &AV_TRANSPORT, "Play", &[("Speed", "1")]).map(drop)
+}
+
 /// The speaker's volume, in per cent.
 pub fn volume(host: &str) -> Result<u8, Failed> {
     let reply = action(
