@@ -33,9 +33,9 @@ project owner accepts them.
 | [0026](0026-licence.md) | Licence | MIT or Apache-2.0 for code, CC BY 4.0 for documentation – **accepted** 2026-11-29 |
 | [0027](0027-rust-form-of-the-plugin-contract.md) | Rust form of the plugin contract | Traits written by hand next to the WIT, compared with it by a test – **accepted** 2026-11-29 |
 | [0028](0028-node-state-folder.md) | The node's state folder | One folder, named with `--state`, for everything the node writes; the managed layer is `managed.yaml` in it – **accepted** 2026-11-30 |
-| [0029](0029-sonos-client.md) | An own client for Sonos speakers | SSDP, SOAP and UPnP eventing over the standard library, on threads of the plugin; speakers named by their rooms |
-| [0030](0030-local-audio-output.md) | The node's own audio output | rodio, cpal and Symphonia in the node's process; one device, files and plain HTTP streams |
-| [0031](0031-https-client.md) | The node's HTTPS client | ureq 3 with rustls and ring, the system's certificates; the stream proxy and the sources that fetch |
+| [0029](0029-sonos-client.md) | An own client for Sonos speakers | SSDP, SOAP and UPnP eventing over the standard library, on threads of the plugin; speakers named by their rooms – **accepted** 2026-12-01 |
+| [0030](0030-local-audio-output.md) | The node's own audio output | rodio, cpal and Symphonia in the node's process; one device, files and plain HTTP streams – **accepted** 2026-12-01 |
+| [0031](0031-https-client.md) | The node's HTTPS client | ureq 3 with rustls and ring, the system's certificates; the stream proxy and the sources that fetch – **accepted** 2026-12-01 |
 
 ADRs 0002 to 0019 cover the list required by `bootstrap-prompt.md` section 4.6; 0020 to 0026 were added because
 other decisions depend on them. ADR 0027 was added during milestone M0, when the plugin contract first met its tools.

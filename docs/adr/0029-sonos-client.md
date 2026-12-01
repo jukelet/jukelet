@@ -1,6 +1,6 @@
 # 0029. An own client for Sonos speakers
 
-- Status: proposed
+- Status: accepted (2026-12-01, by the project owner)
 - Date: 2026-12-01
 - Requirements: F-OUT-0, F-OUT-1, F-OUT-5, F-SES-8, NF-SEC-8; decision D4 of `plan-0.1.md`
 
