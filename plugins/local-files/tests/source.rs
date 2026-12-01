@@ -1,7 +1,7 @@
 //! The local-files source over a real folder.
 
 use jukelet_plugin_api::source::Source;
-use jukelet_plugin_api::types::{Error, Item, LocalFile, Page, PlayableForm};
+use jukelet_plugin_api::types::{Encoding, Error, Item, LocalFile, Page, PlayableForm};
 use jukelet_plugin_local_files::LocalFiles;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -82,6 +82,9 @@ fn folders_open_and_audio_files_play() {
         Item {
             external: "Stories".into(),
             title: "Stories".into(),
+            subtitle: None,
+            duration_ms: None,
+            artwork: None,
             playable: false,
             has_children: true
         }
@@ -91,6 +94,9 @@ fn folders_open_and_audio_files_play() {
         Item {
             external: "kołysanka.ogg".into(),
             title: "kołysanka".into(),
+            subtitle: None,
+            duration_ms: None,
+            artwork: None,
             playable: true,
             has_children: false
         }
@@ -127,9 +133,17 @@ fn a_file_is_offered_as_a_local_file_with_its_full_path() {
     let root = library("forms");
     let mut source = LocalFiles::new(&root);
     let forms = source.forms("Stories/Mól książkowy.m4a".into()).unwrap();
-    let [PlayableForm::LocalFile(LocalFile { path })] = forms.as_slice() else {
+    let [PlayableForm::LocalFile(LocalFile { path, encoding })] = forms.as_slice() else {
         panic!("one local file: {forms:?}")
     };
+    // An MP4 file may hold AAC or ALAC, which its extension does not tell.
+    assert_eq!(
+        encoding,
+        &Encoding {
+            container: Some("mp4".into()),
+            codec: None
+        }
+    );
     assert!(Path::new(path).is_absolute());
     assert_eq!(
         fs::canonicalize(path).unwrap(),

@@ -24,14 +24,17 @@ use jukelet_core::{
 use jukelet_domain::id::{ConfigKey, ItemId, Slug};
 use jukelet_domain::item::Item;
 use jukelet_domain::layout::Grid;
-use jukelet_domain::playback::{Accepts, Form, Plan, Scheme, Transformer};
+use jukelet_domain::playback::{Accepts, Encoding, Form, Plan, Scheme, Transformer};
 use jukelet_domain::tile::{Icon, ImageRef, Tile};
 use jukelet_plugin_api::host_events::HostEvents;
-use jukelet_plugin_api::output::{Output, PlayRequest, Transport as Reported};
+use jukelet_plugin_api::output::{
+    NowPlaying, Output, PlayRequest, Position, Transport as Reported,
+};
 use jukelet_plugin_api::source::Source;
 use jukelet_plugin_api::surface::{Image, KeyGrid, Surface};
 use jukelet_plugin_api::types::{
-    Error as PluginError, HttpStream, LocalFile, PlayableForm, ServiceUri,
+    Encoding as PluginEncoding, Error as PluginError, HttpStream, LocalFile, PlayableForm,
+    ServiceUri,
 };
 use jukelet_render::{FontSet, Picture, Profile, Theme, render};
 use std::cell::RefCell;
@@ -155,6 +158,15 @@ impl HostEvents for Sink {
             });
         }
     }
+
+    // What an output says of a request's position and of what it plays, and of its volume, is not used yet: the
+    // node takes up the volume with row C2 of the plan for 0.1, and what plays with the now-playing metadata of rows
+    // C4 and C6.
+    fn position_changed(&mut self, _device: String, _play: u64, _position: Position) {}
+
+    fn metadata_changed(&mut self, _device: String, _play: u64, _metadata: NowPlaying) {}
+
+    fn volume_changed(&mut self, _device: String, _percent: u8) {}
 }
 
 struct SourceInstance {
@@ -903,12 +915,7 @@ impl Node {
             };
             if !instance.devices.contains_key(&device.id) {
                 let accepts = Accepts {
-                    services: device
-                        .accepts
-                        .services
-                        .iter()
-                        .filter_map(|service| service.parse().ok())
-                        .collect(),
+                    services: words(&device.accepts.services),
                     schemes: device
                         .accepts
                         .http_schemes
@@ -916,6 +923,8 @@ impl Node {
                         .filter_map(|scheme| scheme_of(scheme))
                         .collect(),
                     local_files: device.accepts.local_files,
+                    containers: words(&device.accepts.containers),
+                    codecs: words(&device.accepts.codecs),
                 };
                 inputs.push(Input::OutputAttached {
                     output: key.clone(),
@@ -1199,11 +1208,14 @@ impl Node {
         // What the output is handed: the form itself, or the address a transformer serves it at.
         let form = match (plan.via, &plan.form, &self.media_base) {
             (None, form, _) => Ok(plugin_form(form)),
-            (Some(Transformer::FileServer), Form::LocalFile { path }, Some(base)) => {
+            (Some(Transformer::FileServer), Form::LocalFile { path, encoding }, Some(base)) => {
                 let name = api::media_name(path);
                 let url = format!("{base}/{name}");
                 self.media.insert(name, PathBuf::from(path));
-                Ok(PlayableForm::HttpStream(HttpStream { url }))
+                Ok(PlayableForm::HttpStream(HttpStream {
+                    url,
+                    encoding: plugin_encoding(encoding),
+                }))
             }
             (Some(transformer), _, _) => {
                 Err(format!("this node has no {transformer:?} for this item"))
@@ -1454,7 +1466,7 @@ fn domain_form(form: &PlayableForm) -> Result<Form, String> {
             }),
             Err(_) => Err(format!("'{service}' is not the name of a service")),
         },
-        PlayableForm::HttpStream(HttpStream { url }) => {
+        PlayableForm::HttpStream(HttpStream { url, encoding }) => {
             let scheme = url
                 .split_once("://")
                 .and_then(|(scheme, _)| scheme_of(scheme));
@@ -1462,12 +1474,45 @@ fn domain_form(form: &PlayableForm) -> Result<Form, String> {
                 Some(scheme) => Ok(Form::HttpStream {
                     scheme,
                     url: url.clone(),
+                    encoding: domain_encoding(encoding)?,
                 }),
                 None => Err(format!("'{url}' is not an http or https address")),
             }
         }
-        PlayableForm::LocalFile(LocalFile { path }) => Ok(Form::LocalFile { path: path.clone() }),
+        PlayableForm::LocalFile(LocalFile { path, encoding }) => Ok(Form::LocalFile {
+            path: path.clone(),
+            encoding: domain_encoding(encoding)?,
+        }),
     }
+}
+
+/// An encoding as a plugin reports it. A container or a codec is a word of `docs/plugin-api.md`, section 14, or
+/// another lower-case word; one that is no such word makes the form unusable rather than unknown, so that a form an
+/// output would not play is not taken for one it might.
+fn domain_encoding(encoding: &PluginEncoding) -> Result<Encoding, String> {
+    let word = |word: &Option<String>, what: &str| match word {
+        None => Ok(None),
+        Some(text) => {
+            (text.parse().map(Some)).map_err(|_| format!("'{text}' is not the name of a {what}"))
+        }
+    };
+    Ok(Encoding {
+        container: word(&encoding.container, "container")?,
+        codec: word(&encoding.codec, "codec")?,
+    })
+}
+
+fn plugin_encoding(encoding: &Encoding) -> PluginEncoding {
+    PluginEncoding {
+        container: encoding.container.as_ref().map(ToString::to_string),
+        codec: encoding.codec.as_ref().map(ToString::to_string),
+    }
+}
+
+/// The words of a list an output declares, in the core's vocabulary; one that is no word is passed over, as an
+/// unknown service is.
+fn words(list: &[String]) -> Vec<jukelet_domain::id::Slug> {
+    list.iter().filter_map(|word| word.parse().ok()).collect()
 }
 
 fn plugin_form(form: &Form) -> PlayableForm {
@@ -1476,7 +1521,13 @@ fn plugin_form(form: &Form) -> PlayableForm {
             service: service.to_string(),
             uri: uri.clone(),
         }),
-        Form::HttpStream { url, .. } => PlayableForm::HttpStream(HttpStream { url: url.clone() }),
-        Form::LocalFile { path } => PlayableForm::LocalFile(LocalFile { path: path.clone() }),
+        Form::HttpStream { url, encoding, .. } => PlayableForm::HttpStream(HttpStream {
+            url: url.clone(),
+            encoding: plugin_encoding(encoding),
+        }),
+        Form::LocalFile { path, encoding } => PlayableForm::LocalFile(LocalFile {
+            path: path.clone(),
+            encoding: plugin_encoding(encoding),
+        }),
     }
 }

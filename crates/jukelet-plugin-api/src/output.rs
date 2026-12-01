@@ -1,7 +1,8 @@
 //! An output: something that plays sound (`interface output`).
 //!
-//! A device the output does not have is answered with [`Error::DeviceGone`], and a form the device does not
-//! accept with [`Error::NotSupported`]. The output suite of `jukelet-sdk` checks these rules.
+//! A device the output does not have is answered with [`Error::DeviceGone`], a form the device does not accept
+//! with [`Error::NotSupported`], and so is a volume asked of a device that has none. The output suite of
+//! `jukelet-sdk` checks these rules.
 
 use crate::types::{Error, PlayableForm};
 use alloc::string::String;
@@ -15,6 +16,11 @@ pub struct AcceptedForms {
     /// Schemes of HTTP streams the device fetches itself: `http`, `https`.
     pub http_schemes: Vec<String>,
     pub local_files: bool,
+    /// The containers and the codecs the device plays, in the words of
+    /// [`Encoding`](crate::types::Encoding). A stream or a file whose encoding names a container or a codec
+    /// that is not listed is not accepted; one that does not say is accepted and may fail when it is played.
+    pub containers: Vec<String>,
+    pub codecs: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,6 +28,8 @@ pub struct Device {
     pub id: String,
     pub name: String,
     pub accepts: AcceptedForms,
+    /// Whether the device's volume can be read and set.
+    pub volume: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -34,11 +42,28 @@ pub enum Transport {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlayRequest {
-    /// The core's number for this request. Every `transport_changed` about it names the number, so that the
-    /// end of an item that was replaced is not taken for the end of its replacement.
+    /// The core's number for this request. Every report about it names the number, so that the end of an item
+    /// that was replaced is not taken for the end of its replacement.
     pub play: u64,
     /// A form the device accepts, after any transformer.
     pub form: PlayableForm,
+}
+
+/// How far a request has played.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Position {
+    /// From the start of the item; for a live stream, from when the device started it.
+    pub elapsed_ms: u64,
+    /// How long the item is; none for a live stream and when the device does not know.
+    pub duration_ms: Option<u64>,
+}
+
+/// What a device says it plays within a request, such as the song a radio station names in its stream.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct NowPlaying {
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub album: Option<String>,
 }
 
 pub trait Output {
@@ -48,4 +73,9 @@ pub trait Output {
     /// [`transport_changed`](crate::host_events::HostEvents::transport_changed).
     fn play(&mut self, device: String, request: PlayRequest) -> Result<(), Error>;
     fn stop(&mut self, device: String) -> Result<(), Error>;
+    /// The device's volume, in per cent of its loudest.
+    fn volume(&mut self, device: String) -> Result<u8, Error>;
+    /// Sets the device's volume, in per cent of its loudest; the host sends no more than 100. The device reports
+    /// the volume it took with [`volume_changed`](crate::host_events::HostEvents::volume_changed).
+    fn set_volume(&mut self, device: String, percent: u8) -> Result<(), Error>;
 }

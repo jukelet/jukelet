@@ -4,10 +4,11 @@
 /// implement the Rust traits of the crate `jukelet-plugin-api`, which a test keeps in step with this file
 /// (ADR 0027).
 ///
-/// Version 0.1 holds what the walking skeleton uses: a source that lists and offers items, an output that plays
-/// one item, a control surface with a key grid, and the events a plugin reports to the host. It is a subset of
-/// the draft in `docs/plugin-api.md` and grows towards it.
-package jukelet:plugin@0.1.0;
+/// Version 0.2 holds what milestone 0.1 uses: a source that lists and offers items with their artwork, an output
+/// that plays one item and reports its position, what it plays and its volume, a control surface with a key grid,
+/// and the events a plugin reports to the host. It is a subset of the draft in `docs/plugin-api.md` and grows
+/// towards it.
+package jukelet:plugin@0.2.0;
 
 interface types {
     /// Identifier at the provider, opaque to the core.
@@ -16,9 +17,30 @@ interface types {
     record item {
         external: external-id,
         title: string,
+        /// A second line, such as the artist of a track or the city of a radio station.
+        subtitle: option<string>,
+        /// How long the item plays; none for a live stream and when the source does not know.
+        duration-ms: option<u64>,
+        /// The item's picture, if it has one.
+        artwork: option<artwork>,
         /// Whether the item itself can be played, as opposed to only opened.
         playable: bool,
         has-children: bool,
+    }
+
+    /// Where the picture of an item is (F-TILE-1).
+    variant artwork {
+        /// At an absolute URL with the scheme `http` or `https`, which the host fetches itself.
+        url(string),
+        /// Handed over by the source when the host asks with `source.artwork`, as a picture embedded in a file is.
+        from-source,
+    }
+
+    /// A picture's bytes as a file holds them.
+    record picture {
+        /// The type of the bytes: `image/png` or `image/jpeg`.
+        media-type: string,
+        bytes: list<u8>,
     }
 
     record page {
@@ -49,11 +71,20 @@ interface types {
     record http-stream {
         /// An absolute URL with the scheme `http` or `https`.
         url: string,
+        encoding: encoding,
     }
 
     record local-file {
         /// A path on the node.
         path: string,
+        encoding: encoding,
+    }
+
+    /// How the sound of a stream or a file is stored, in the words of `docs/plugin-api.md`, section 14: the
+    /// container, such as `mp4` or `hls`, and the codec, such as `aac`. None where the source does not know.
+    record encoding {
+        container: option<string>,
+        codec: option<string>,
     }
 
     variant error {
@@ -80,7 +111,7 @@ interface types {
 /// it appears. An identifier the source does not have is answered with `not-found`. An item is `playable`
 /// exactly if `forms` returns at least one form, and an item without children has an empty first page.
 interface source {
-    use types.{item, item-page, page, external-id, playable-form, error};
+    use types.{item, item-page, page, external-id, playable-form, picture, error};
 
     /// The top of what the source offers.
     roots: func() -> result<list<item>, error>;
@@ -88,12 +119,14 @@ interface source {
     children: func(id: external-id, page: page) -> result<item-page, error>;
     /// The forms the item can be played in, in the source's order of preference.
     forms: func(id: external-id) -> result<list<playable-form>, error>;
+    /// The picture of an item whose artwork is `from-source`; `not-found` for any other.
+    artwork: func(id: external-id) -> result<picture, error>;
 }
 
 /// An output: something that plays sound.
 ///
-/// A device the output does not have is answered with `device-gone`, and a form the device does not accept with
-/// `not-supported`.
+/// A device the output does not have is answered with `device-gone`, a form the device does not accept with
+/// `not-supported`, and so is a volume asked of a device that has none.
 interface output {
     use types.{playable-form, error};
 
@@ -104,22 +137,44 @@ interface output {
         /// Schemes of HTTP streams the device fetches itself: `http`, `https`.
         http-schemes: list<string>,
         local-files: bool,
+        /// The containers and the codecs the device plays, in the words of `types.encoding`. A stream or a file
+        /// whose encoding names a container or a codec that is not listed is not accepted; one that does not say
+        /// is accepted and may fail when it is played.
+        containers: list<string>,
+        codecs: list<string>,
     }
 
     record device {
         id: string,
         name: string,
         accepts: accepted-forms,
+        /// Whether the device's volume can be read and set.
+        volume: bool,
     }
 
     enum transport { transitioning, playing, paused, stopped }
 
     record play-request {
-        /// The core's number for this request. Every `transport-changed` about it names the number, so that the
-        /// end of an item that was replaced is not taken for the end of its replacement.
+        /// The core's number for this request. Every report about it names the number, so that the end of an item
+        /// that was replaced is not taken for the end of its replacement.
         play: u64,
         /// A form the device accepts, after any transformer.
         form: playable-form,
+    }
+
+    /// How far a request has played.
+    record position {
+        /// From the start of the item; for a live stream, from when the device started it.
+        elapsed-ms: u64,
+        /// How long the item is; none for a live stream and when the device does not know.
+        duration-ms: option<u64>,
+    }
+
+    /// What a device says it plays within a request, such as the song a radio station names in its stream.
+    record now-playing {
+        title: option<string>,
+        artist: option<string>,
+        album: option<string>,
     }
 
     devices: func() -> result<list<device>, error>;
@@ -127,6 +182,11 @@ interface output {
     /// when sound comes out; progress is reported with `transport-changed`.
     play: func(device: string, request: play-request) -> result<_, error>;
     stop: func(device: string) -> result<_, error>;
+    /// The device's volume, in per cent of its loudest.
+    volume: func(device: string) -> result<u8, error>;
+    /// Sets the device's volume, in per cent of its loudest; the host sends no more than 100. The device reports
+    /// the volume it took with `volume-changed`.
+    set-volume: func(device: string, percent: u8) -> result<_, error>;
 }
 
 /// A control surface: keys with displays.
@@ -170,7 +230,7 @@ interface surface {
 
 /// What a plugin reports to the host. These calls return at once; the core handles them later.
 interface host-events {
-    use output.{transport};
+    use output.{transport, position, now-playing};
 
     /// The answer of `devices` has changed: a device arrived, left or changed what it declares.
     devices-changed: func();
@@ -178,6 +238,14 @@ interface host-events {
     key-up: func(device: string, row: u8, column: u8);
     /// The device's transport for the play request with this number.
     transport-changed: func(device: string, play: u64, state: transport);
+    /// How far the request with this number has played: when it starts to play, when its position jumps, and
+    /// otherwise no more than once a second while it plays.
+    position-changed: func(device: string, play: u64, position: position);
+    /// What the device says it plays within the request with this number, whenever that changes.
+    metadata-changed: func(device: string, play: u64, metadata: now-playing);
+    /// The device's volume changed, in per cent of its loudest, by the host's `set-volume` or in any other way,
+    /// such as the device's own buttons.
+    volume-changed: func(device: string, percent: u8);
 }
 
 world source-plugin {

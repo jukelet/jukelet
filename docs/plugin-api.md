@@ -703,25 +703,51 @@ external-programs: []
 - **Linked plugins** implement Rust traits that a test keeps in step with the same WIT (ADR 0027) and run the
   same suites.
 
-## 14. Contract 0.1 as built
+## 14. Contract 0.2 as built
 
 The WIT in this document is a draft of the whole contract. The part that exists is
-`crates/jukelet-plugin-api/wit/plugin.wit`, version 0.1.0: the interfaces `types`, `source`, `output`, `surface`
-and `host-events`, each cut down to what the walking skeleton uses. When the draft first met `wasm-tools` 1.252.0
+`crates/jukelet-plugin-api/wit/plugin.wit`, version 0.2.0: the interfaces `types`, `source`, `output`, `surface`
+and `host-events`, each cut down to what milestone 0.1 uses. When the draft first met `wasm-tools` 1.252.0
 on 2026-11-29 it did not parse as one package: the worlds import host interfaces (`host-log`, `host-store` and
-others) that section 10 shows only as a selection. Contract 0.1 therefore imports `host-events` alone.
+others) that section 10 shows only as a selection. The contract therefore imports `host-events` alone.
 
-What 0.1 changed with respect to the draft above:
+What the contract changed with respect to the draft above, in 0.1 (the walking skeleton) and in 0.2 (row C1 of
+[`plan-0.1.md`](plan-0.1.md), 2026-12-01):
 
-| Draft | Contract 0.1 | Why |
+| Draft | Contract as built | Why |
 |---|---|---|
-| `output.transport`: stopped, starting, playing, paused, buffering, unknown | transitioning, playing, paused, stopped | The states the core tells apart today; "starting" and "buffering" are one state to it |
-| `output.play-request` with a list of forms, queue index, position, metadata | `play` (the core's request number) and one `form` | The core resolves the plan and hands over one form (ADR 0015); the number ties the device's reports to the request |
-| Events described in prose | `host-events` with `devices-changed`, `key-down`, `key-up`, `transport-changed(device, play, state)` | The draft had no WIT for them |
-| `source.library-roots(account)` | `source.roots()` | No accounts yet |
-| `surface.device.keys` optional, with `has-display` | `keys` required | Only key grids with displays exist so far |
-| `surface.set-brightness(device, percent)` | The same, added on 2026-11-30 without a new version number | The first contract change after M0; 0.1 is not frozen and has no plugin outside this repository. Row C1 of the plan for 0.1 makes it 0.2 |
-| Accounts, paging totals, capabilities flags, artwork, content policy, containers and codecs | Left out | Added with the first plugin that needs each |
+| `output.transport`: stopped, starting, playing, paused, buffering, unknown | transitioning, playing, paused, stopped (0.1) | The states the core tells apart today; "starting" and "buffering" are one state to it |
+| `output.play-request` with a list of forms, queue index, position, metadata | `play` (the core's request number) and one `form` (0.1) | The core resolves the plan and hands over one form (ADR 0015); the number ties the device's reports to the request |
+| Events described in prose | `host-events` with `devices-changed`, `key-down`, `key-up`, `transport-changed(device, play, state)` (0.1); `position-changed(device, play, position)`, `metadata-changed(device, play, now-playing)` and `volume-changed(device, percent)` (0.2) | The draft had no WIT for them. Position and metadata name the request, as the transport does, so that a report about an item that was replaced is not taken for its replacement; a volume belongs to the device, not to a request |
+| `output.get-state` with position, volume, metadata | Reported by the device as events; `volume(device)` asks for the volume once (0.2) | The core never waits for a plugin (ADR 0003); a host can ask for the volume when a device attaches and learns of every change from the device |
+| `output.set-volume(device, volume)`, `volume-max` | `set-volume(device, percent)`, in per cent of the device's loudest, and `device.volume: bool` (0.2) | One scale for every device; the ceiling of F-RULE-3 is the core's, not the device's |
+| `output-capabilities` flags | `device.volume` only (0.2) | The one capability the core acts on in 0.1; queue, seek, grouping and the others come with the plugin that has them |
+| `source.library-roots(account)` | `source.roots()` (0.1) | No accounts yet |
+| `item` with kind, sort title, language, explicit, numbers, policy, cache time | `subtitle`, `duration-ms` and `artwork` added (0.2) | What a tile and the now-playing widget show (F-TILE-1, requirements section 2: "title, progress, cover art") |
+| `image-ref { uri, width, height }` | `artwork`: `url(string)` or `from-source`, and `source.artwork(id)` returning a `picture` (media type and bytes) (0.2) | A URL is fetched by the host with the limits of threat model 4.11 (D12); a picture embedded in a file has no address, so the source hands it over when asked |
+| `http-stream` with container, codec, bitrate, live, seekable, inline metadata; `local-file` with container, codec | `encoding { container, codec }` on both (0.2) | What resolution matches (ADR 0015); bitrate, live and seekable are added with the first part of the core that acts on them |
+| `accepted-forms` with `http-live`, `hls`, containers, codecs, services with accounts | `containers` and `codecs` (0.2); HLS is the container `hls` | One way to say what a device plays; accounts come with the first service |
+| `surface.device.keys` optional, with `has-display` | `keys` required (0.1) | Only key grids with displays exist so far |
+| `surface.set-brightness(device, percent)` | The same, added on 2026-11-30 within 0.1 | The first contract change after M0 |
+| Accounts, paging totals, content policy | Left out | Added with the first plugin that needs each |
+
+### Containers and codecs
+
+An `encoding` names the container and the codec of a stream or a file in lower-case words. Sources and outputs use
+these words; another word is allowed and matches only itself, so a new one is added here when a plugin first needs
+it. A source that does not know one leaves it out: an output takes a stream or a file whose container or codec is
+unknown and may fail when it plays it (ADR 0015, consequences), whereas one whose container or codec is known must
+be in the output's lists.
+
+| Containers | | Codecs | |
+|---|---|---|---|
+| `adts` | AAC frames without a container (`.aac`) | `aac` | Advanced Audio Coding, also HE-AAC |
+| `flac` | A FLAC file or stream | `alac` | Apple Lossless |
+| `hls` | HTTP Live Streaming: a playlist of segments | `flac` | FLAC |
+| `mp3` | MPEG audio frames, with or without ID3 tags | `mp3` | MPEG-1 or MPEG-2 Layer III |
+| `mp4` | MPEG-4 Part 14 and Part 12 (`.m4a`, `.m4b`, `.mp4`) | `opus` | Opus |
+| `ogg` | Ogg | `pcm` | Uncompressed samples |
+| `wav` | RIFF WAVE | `vorbis` | Vorbis |
 
 Sections 3 to 11 keep the draft as the direction; they are corrected as each part is built.
 

@@ -152,7 +152,8 @@ impl Plugins for Linked {
         }
     }
 
-    /// `simulated-output`: one device, `browser`, that takes any HTTP stream, as a browser tab does.
+    /// `simulated-output`: one device, `browser`, that takes any HTTP stream in an encoding that current browsers
+    /// play, as a browser tab does. Its volume is the browser's, not the node's.
     fn output(
         &self,
         plugin: &Slug,
@@ -161,14 +162,18 @@ impl Plugins for Linked {
     ) -> Result<Box<dyn Output>, String> {
         match plugin.as_str() {
             "simulated-output" => {
+                let words = |list: &[&str]| list.iter().map(|word| String::from(*word)).collect();
                 let accepts = AcceptedForms {
                     http_schemes: vec!["http".into(), "https".into()],
+                    containers: words(&["adts", "flac", "mp3", "mp4", "ogg", "wav"]),
+                    codecs: words(&["aac", "flac", "mp3", "opus", "pcm", "vorbis"]),
                     ..AcceptedForms::default()
                 };
                 let device = OutputDevice {
                     id: "browser".into(),
                     name: "Browser".into(),
                     accepts,
+                    volume: false,
                 };
                 let output = Rc::new(RefCell::new(SimulatedOutput::new(vec![device], host)));
                 self.simulated.borrow_mut().push(Rc::downgrade(&output));
@@ -250,6 +255,14 @@ impl Output for Shared {
 
     fn stop(&mut self, device: String) -> Result<(), Error> {
         self.0.borrow_mut().stop(device)
+    }
+
+    fn volume(&mut self, device: String) -> Result<u8, Error> {
+        self.0.borrow_mut().volume(device)
+    }
+
+    fn set_volume(&mut self, device: String, percent: u8) -> Result<(), Error> {
+        self.0.borrow_mut().set_volume(device, percent)
     }
 }
 

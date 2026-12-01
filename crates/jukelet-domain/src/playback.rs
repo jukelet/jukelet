@@ -5,9 +5,9 @@
 //! (A-10), and the same function that plans a play command answers, without playing, whether a tile can work on
 //! an output at all (F-OUT-5).
 //!
-//! This is the first part of the vocabulary: service URIs, HTTP streams by scheme and local files, with the
-//! file server and the stream proxy. Containers, codecs, accounts, speech, content policy and connectivity are
-//! added with the first source or output that needs them.
+//! This is the vocabulary of plugin contract 0.2: service URIs, HTTP streams by scheme and local files, each
+//! stream and file with the container and the codec it is stored in, and the file server and the stream proxy.
+//! Accounts, speech, content policy and connectivity are added with the first source or output that needs them.
 
 use crate::id::Slug;
 use alloc::string::String;
@@ -20,9 +20,13 @@ pub enum Form {
     /// An identifier that only a client of the named service can play, such as a Spotify track URI.
     ServiceUri { service: Slug, uri: String },
     /// A stream at a URL, such as a radio station or a podcast enclosure.
-    HttpStream { scheme: Scheme, url: String },
+    HttpStream {
+        scheme: Scheme,
+        url: String,
+        encoding: Encoding,
+    },
     /// A file on the node.
-    LocalFile { path: String },
+    LocalFile { path: String, encoding: Encoding },
 }
 
 /// The scheme of an HTTP stream. Many network speakers fetch plain HTTP only.
@@ -30,6 +34,25 @@ pub enum Form {
 pub enum Scheme {
     Http,
     Https,
+}
+
+/// How the sound of a stream or a file is stored: its container, such as `mp4` or `hls`, and its codec, such as
+/// `aac`, in the words of `docs/plugin-api.md`, section 14. Either is unknown where the source does not say.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
+pub struct Encoding {
+    pub container: Option<Slug>,
+    pub codec: Option<Slug>,
+}
+
+impl fmt::Display for Encoding {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match (&self.container, &self.codec) {
+            (Some(container), Some(codec)) => write!(f, "{codec} in {container}"),
+            (Some(container), None) => write!(f, "the container {container}"),
+            (None, Some(codec)) => write!(f, "the codec {codec}"),
+            (None, None) => f.write_str("an unknown encoding"),
+        }
+    }
 }
 
 /// The forms an output can play.
@@ -41,15 +64,46 @@ pub struct Accepts {
     pub schemes: Vec<Scheme>,
     /// Whether the output reads files on the node, as the node's own audio output does.
     pub local_files: bool,
+    /// The containers and the codecs the output plays. A stream or a file that names one the output does not
+    /// list is not accepted; one whose encoding is unknown is accepted, and may fail when it is played (ADR 0015,
+    /// consequences).
+    pub containers: Vec<Slug>,
+    pub codecs: Vec<Slug>,
 }
 
 impl Accepts {
     fn accepts(&self, form: &Form) -> bool {
         match form {
             Form::ServiceUri { service, .. } => self.services.contains(service),
-            Form::HttpStream { scheme, .. } => self.schemes.contains(scheme),
-            Form::LocalFile { .. } => self.local_files,
+            Form::HttpStream {
+                scheme, encoding, ..
+            } => self.schemes.contains(scheme) && self.plays(encoding),
+            Form::LocalFile { encoding, .. } => self.local_files && self.plays(encoding),
         }
+    }
+
+    /// Whether the output plays sound stored in this way, as far as the encoding is known.
+    pub fn plays(&self, encoding: &Encoding) -> bool {
+        let listed = |known: &Option<Slug>, list: &[Slug]| {
+            known.as_ref().is_none_or(|known| list.contains(known))
+        };
+        listed(&encoding.container, &self.containers) && listed(&encoding.codec, &self.codecs)
+    }
+
+    /// Whether the output would take the form, or a transformer's stream of it, if it played its encoding.
+    fn reaches(&self, form: &Form, transformers: &[Transformer]) -> bool {
+        let scheme = |scheme: &Scheme| self.schemes.contains(scheme);
+        let directly = match form {
+            Form::ServiceUri { .. } => false,
+            Form::HttpStream { scheme: own, .. } => scheme(own),
+            Form::LocalFile { .. } => self.local_files,
+        };
+        directly
+            || transformers.iter().any(|transformer| {
+                transformer
+                    .output_for(form)
+                    .is_some_and(|offered| scheme(&offered))
+            })
     }
 }
 
@@ -63,7 +117,8 @@ pub enum Transformer {
 }
 
 impl Transformer {
-    /// Whether the transformer takes this form, and the scheme of the stream it then offers.
+    /// Whether the transformer takes this form, and the scheme of the stream it then offers. Neither decodes, so
+    /// the stream is stored as the form is.
     fn output_for(self, form: &Form) -> Option<Scheme> {
         match (self, form) {
             (Self::FileServer, Form::LocalFile { .. }) => Some(Scheme::Http),
@@ -95,6 +150,9 @@ pub enum NotPlayable {
     NoForms,
     /// The item exists only at a service whose client the output does not have.
     ServiceNotSupported { service: Slug },
+    /// The output would fetch the stream or read the file, directly or through a transformer, but does not play
+    /// the way its sound is stored: the first such form's encoding.
+    EncodingNotSupported { encoding: Encoding },
     /// The output accepts none of the forms, also not through a transformer.
     NoAcceptedForm,
 }
@@ -109,6 +167,9 @@ impl fmt::Display for NotPlayable {
                     "the output cannot play content of the service '{service}'"
                 )
             }
+            Self::EncodingNotSupported { encoding } => {
+                write!(f, "the output does not play {encoding}")
+            }
             Self::NoAcceptedForm => {
                 f.write_str("the output accepts none of the forms this item is offered in")
             }
@@ -117,6 +178,16 @@ impl fmt::Display for NotPlayable {
 }
 
 impl core::error::Error for NotPlayable {}
+
+impl Form {
+    /// How the stream or the file is stored; nothing for a service URI, which the service's client plays.
+    pub fn encoding(&self) -> Option<&Encoding> {
+        match self {
+            Self::ServiceUri { .. } => None,
+            Self::HttpStream { encoding, .. } | Self::LocalFile { encoding, .. } => Some(encoding),
+        }
+    }
+}
 
 /// Picks how to play an item on an output.
 ///
@@ -136,9 +207,12 @@ pub fn resolve(
     }
     for form in forms {
         let through = transformers.iter().find(|transformer| {
-            transformer
-                .output_for(form)
-                .is_some_and(|scheme| accepts.schemes.contains(&scheme))
+            transformer.output_for(form).is_some_and(|scheme| {
+                accepts.schemes.contains(&scheme)
+                    && form
+                        .encoding()
+                        .is_none_or(|encoding| accepts.plays(encoding))
+            })
         });
         if let Some(&transformer) = through {
             return Ok(Plan {
@@ -146,6 +220,15 @@ pub fn resolve(
                 via: Some(transformer),
             });
         }
+    }
+    // A form that the output would fetch or read was not taken for the way its sound is stored.
+    let undecoded = (forms.iter())
+        .find(|form| accepts.reaches(form, transformers))
+        .and_then(Form::encoding);
+    if let Some(encoding) = undecoded {
+        return Err(NotPlayable::EncodingNotSupported {
+            encoding: encoding.clone(),
+        });
     }
     Err(match forms {
         [] => NotPlayable::NoForms,
@@ -177,6 +260,7 @@ mod tests {
     fn file() -> Form {
         Form::LocalFile {
             path: "stories/bookworm.mp3".into(),
+            encoding: Encoding::default(),
         }
     }
 
@@ -184,6 +268,27 @@ mod tests {
         Form::HttpStream {
             scheme,
             url: "//stream.example/radio.aac".into(),
+            encoding: Encoding::default(),
+        }
+    }
+
+    fn stored(container: &str, codec: &str) -> Encoding {
+        Encoding {
+            container: Some(container.parse().unwrap()),
+            codec: Some(codec.parse().unwrap()),
+        }
+    }
+
+    /// The same form, stored as `encoding` says.
+    fn as_stored(form: Form, encoding: Encoding) -> Form {
+        match form {
+            Form::HttpStream { scheme, url, .. } => Form::HttpStream {
+                scheme,
+                url,
+                encoding,
+            },
+            Form::LocalFile { path, .. } => Form::LocalFile { path, encoding },
+            other => other,
         }
     }
 
@@ -194,21 +299,29 @@ mod tests {
         }
     }
 
-    /// A network speaker: plain HTTP and its own Spotify client.
+    fn words(list: &[&str]) -> Vec<Slug> {
+        list.iter().map(|word| word.parse().unwrap()).collect()
+    }
+
+    /// A network speaker: plain HTTP and its own Spotify client; MP3 and AAC, not Opus.
     fn network_speaker() -> Accepts {
         Accepts {
             services: vec![service("spotify")],
             schemes: vec![Scheme::Http],
             local_files: false,
+            containers: words(&["adts", "mp3", "mp4"]),
+            codecs: words(&["aac", "mp3"]),
         }
     }
 
-    /// The node's own audio output: files and any stream.
+    /// The node's own audio output: files and any stream, also Opus in Ogg, but not HLS.
     fn local_output() -> Accepts {
         Accepts {
             services: vec![],
             schemes: vec![Scheme::Http, Scheme::Https],
             local_files: true,
+            containers: words(&["mp3", "ogg"]),
+            codecs: words(&["mp3", "opus"]),
         }
     }
 
@@ -311,6 +424,82 @@ mod tests {
         assert_eq!(
             resolve(&[], &local_output(), &BOTH),
             Err(NotPlayable::NoForms)
+        );
+    }
+
+    #[test]
+    fn a_known_encoding_must_be_one_the_output_plays() {
+        let opus = as_stored(file(), stored("ogg", "opus"));
+        assert_eq!(
+            resolve(core::slice::from_ref(&opus), &local_output(), &BOTH)
+                .unwrap()
+                .via,
+            None
+        );
+        let error = resolve(&[opus], &network_speaker(), &BOTH).unwrap_err();
+        assert_eq!(
+            error,
+            NotPlayable::EncodingNotSupported {
+                encoding: stored("ogg", "opus")
+            }
+        );
+        assert_eq!(error.to_string(), "the output does not play opus in ogg");
+        // An unknown codec in a known container is judged by the container alone.
+        let hls = Encoding {
+            container: Some("hls".parse().unwrap()),
+            codec: None,
+        };
+        assert_eq!(
+            resolve(
+                &[as_stored(stream(Scheme::Http), hls)],
+                &local_output(),
+                &BOTH
+            ),
+            Err(NotPlayable::EncodingNotSupported {
+                encoding: Encoding {
+                    container: Some("hls".parse().unwrap()),
+                    codec: None
+                }
+            })
+        );
+    }
+
+    #[test]
+    fn a_transformer_keeps_the_encoding_and_the_output_must_play_it() {
+        let mp3 = as_stored(file(), stored("mp3", "mp3"));
+        assert_eq!(
+            resolve(core::slice::from_ref(&mp3), &network_speaker(), &BOTH),
+            Ok(Plan {
+                form: mp3,
+                via: Some(Transformer::FileServer)
+            })
+        );
+        let opus = as_stored(stream(Scheme::Https), stored("ogg", "opus"));
+        assert!(matches!(
+            resolve(&[opus], &network_speaker(), &BOTH),
+            Err(NotPlayable::EncodingNotSupported { .. })
+        ));
+    }
+
+    #[test]
+    fn a_later_form_in_an_encoding_the_output_plays_is_taken() {
+        let forms = [
+            as_stored(stream(Scheme::Http), stored("ogg", "opus")),
+            as_stored(stream(Scheme::Http), stored("mp3", "mp3")),
+        ];
+        assert_eq!(
+            resolve(&forms, &network_speaker(), &BOTH).unwrap().form,
+            forms[1]
+        );
+    }
+
+    #[test]
+    fn a_form_the_output_cannot_fetch_is_not_blamed_on_its_encoding() {
+        // The speaker takes no files and the node has no file server: the encoding is not the reason.
+        let opus = as_stored(file(), stored("ogg", "opus"));
+        assert_eq!(
+            resolve(&[opus], &network_speaker(), &[]),
+            Err(NotPlayable::NoAcceptedForm)
         );
     }
 

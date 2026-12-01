@@ -1,10 +1,11 @@
 use jukelet_plugin_api::host_events::HostEvents;
-use jukelet_plugin_api::output::{Device, Output, PlayRequest, Transport};
-use jukelet_plugin_api::types::{Error, PlayableForm};
+use jukelet_plugin_api::output::{Device, Output, PlayRequest, Position, Transport};
+use jukelet_plugin_api::types::{Encoding, Error, PlayableForm};
 use std::collections::VecDeque;
 
 /// An output with devices that play nothing audible. Its transport moves one step per [`tick`](Self::tick),
-/// so a test or a demo decides when time passes.
+/// so a test or a demo decides when time passes. A device that declares a volume keeps it, starting at
+/// [`START_VOLUME`].
 pub struct SimulatedOutput {
     devices: Vec<Simulated>,
     host: Box<dyn HostEvents>,
@@ -18,7 +19,12 @@ struct Simulated {
     taken: Option<PlayRequest>,
     /// The reports still to come for the current request.
     pending: VecDeque<Transport>,
+    /// The volume, in per cent.
+    volume: u8,
 }
+
+/// The volume of a simulated device when it is created, in per cent.
+pub const START_VOLUME: u8 = 30;
 
 impl SimulatedOutput {
     /// An output with these devices, each accepting what it declares. Identifiers must be distinct.
@@ -30,6 +36,7 @@ impl SimulatedOutput {
                 current: None,
                 taken: None,
                 pending: VecDeque::new(),
+                volume: START_VOLUME,
             })
             .collect();
         Self { devices, host }
@@ -40,8 +47,16 @@ impl SimulatedOutput {
         let mut reported = false;
         for simulated in &mut self.devices {
             if let (Some(play), Some(state)) = (simulated.current, simulated.pending.pop_front()) {
-                self.host
-                    .transport_changed(simulated.device.id.clone(), play, state);
+                let device = simulated.device.id.clone();
+                self.host.transport_changed(device.clone(), play, state);
+                // Time does not pass on a simulated device: it is at the start when it begins to play.
+                if state == Transport::Playing {
+                    let start = Position {
+                        elapsed_ms: 0,
+                        duration_ms: None,
+                    };
+                    self.host.position_changed(device, play, start);
+                }
                 reported = true;
             }
         }
@@ -70,17 +85,28 @@ impl SimulatedOutput {
     }
 }
 
+/// Whether the device takes the form: by its kind, and for a stream or a file also by its encoding, as far as
+/// that is known.
 fn accepts(device: &Device, form: &PlayableForm) -> bool {
     let accepts = &device.accepts;
+    let plays = |encoding: &Encoding| {
+        let listed = |known: &Option<String>, list: &[String]| {
+            known.as_ref().is_none_or(|known| list.contains(known))
+        };
+        listed(&encoding.container, &accepts.containers) && listed(&encoding.codec, &accepts.codecs)
+    };
     match form {
         PlayableForm::ServiceUri(uri) => accepts.services.contains(&uri.service),
-        PlayableForm::HttpStream(stream) => accepts.http_schemes.iter().any(|scheme| {
-            stream
-                .url
-                .strip_prefix(scheme.as_str())
-                .is_some_and(|rest| rest.starts_with("://"))
-        }),
-        PlayableForm::LocalFile(_) => accepts.local_files,
+        PlayableForm::HttpStream(stream) => {
+            let fetched = accepts.http_schemes.iter().any(|scheme| {
+                stream
+                    .url
+                    .strip_prefix(scheme.as_str())
+                    .is_some_and(|rest| rest.starts_with("://"))
+            });
+            fetched && plays(&stream.encoding)
+        }
+        PlayableForm::LocalFile(file) => accepts.local_files && plays(&file.encoding),
     }
 }
 
@@ -93,8 +119,8 @@ impl Output for SimulatedOutput {
             .collect())
     }
 
-    /// The request is taken at once; `transitioning` and `playing` follow on the next two ticks. What played
-    /// before is reported as stopped first.
+    /// The request is taken at once; `transitioning` and `playing`, with the position at the start, follow on
+    /// the next two ticks. What played before is reported as stopped first.
     fn play(&mut self, device: String, request: PlayRequest) -> Result<(), Error> {
         let simulated = self.find(&device)?;
         if !accepts(&simulated.device, &request.form) {
@@ -117,6 +143,26 @@ impl Output for SimulatedOutput {
             self.host
                 .transport_changed(device, play, Transport::Stopped);
         }
+        Ok(())
+    }
+
+    fn volume(&mut self, device: String) -> Result<u8, Error> {
+        let simulated = self.find(&device)?;
+        match simulated.device.volume {
+            true => Ok(simulated.volume),
+            false => Err(Error::NotSupported),
+        }
+    }
+
+    /// The volume is taken at once and reported.
+    fn set_volume(&mut self, device: String, percent: u8) -> Result<(), Error> {
+        let simulated = self.find(&device)?;
+        if !simulated.device.volume {
+            return Err(Error::NotSupported);
+        }
+        simulated.volume = percent.min(100);
+        let volume = simulated.volume;
+        self.host.volume_changed(device, volume);
         Ok(())
     }
 }

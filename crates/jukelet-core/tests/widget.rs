@@ -9,7 +9,7 @@ use jukelet_core::{
 use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::item::Item;
 use jukelet_domain::layout::Grid;
-use jukelet_domain::playback::{Accepts, Form, Scheme};
+use jukelet_domain::playback::{Accepts, Encoding, Form, Scheme};
 use jukelet_domain::screen::{Action, Placement, Screen, Slot, SlotContent, Target};
 use jukelet_domain::tile::{Icon, Live, Tile, Widget};
 use std::collections::BTreeMap;
@@ -32,6 +32,7 @@ fn radio(name: &str, title: &str) -> Item {
         forms: vec![Form::HttpStream {
             scheme: Scheme::Http,
             url: format!("http://stream.example/{name}.aac"),
+            encoding: Encoding::default(),
         }],
     }
 }

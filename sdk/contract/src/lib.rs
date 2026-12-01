@@ -15,7 +15,7 @@ pub mod source;
 pub mod surface;
 
 use jukelet_plugin_api::host_events::HostEvents;
-use jukelet_plugin_api::output::Transport;
+use jukelet_plugin_api::output::{NowPlaying, Position, Transport};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -37,6 +37,20 @@ pub enum Reported {
         device: String,
         play: u64,
         state: Transport,
+    },
+    PositionChanged {
+        device: String,
+        play: u64,
+        position: Position,
+    },
+    MetadataChanged {
+        device: String,
+        play: u64,
+        metadata: NowPlaying,
+    },
+    VolumeChanged {
+        device: String,
+        percent: u8,
     },
 }
 
@@ -84,6 +98,28 @@ impl HostEvents for Recorder {
             play,
             state,
         });
+    }
+
+    fn position_changed(&mut self, device: String, play: u64, position: Position) {
+        self.reported.borrow_mut().push(Reported::PositionChanged {
+            device,
+            play,
+            position,
+        });
+    }
+
+    fn metadata_changed(&mut self, device: String, play: u64, metadata: NowPlaying) {
+        self.reported.borrow_mut().push(Reported::MetadataChanged {
+            device,
+            play,
+            metadata,
+        });
+    }
+
+    fn volume_changed(&mut self, device: String, percent: u8) {
+        self.reported
+            .borrow_mut()
+            .push(Reported::VolumeChanged { device, percent });
     }
 }
 

@@ -27,6 +27,7 @@ impl Plugins for WithFile {
     fn source(&self, _: &Slug, _: &Settings) -> Result<Box<dyn Source>, String> {
         let form = PlayableForm::LocalFile(LocalFile {
             path: self.file.to_str().unwrap().into(),
+            encoding: Default::default(),
         });
         Ok(Box::new(SimulatedSource::new(vec![Entry::track(
             "sam/1",

@@ -1,7 +1,7 @@
 //! The contract suite for sources.
 
 use jukelet_plugin_api::source::Source;
-use jukelet_plugin_api::types::{Error, Item, Page};
+use jukelet_plugin_api::types::{Artwork, Error, Item, Page};
 use std::collections::BTreeSet;
 
 /// How many items the suite visits at most, so that it ends on a source with a large or endless catalogue.
@@ -17,6 +17,8 @@ const VISIT_LIMIT: usize = 200;
 ///   whatever the page size.
 /// - Offer at least one form for an item it calls playable, and none for one it does not.
 /// - Return no children for an item it says has none.
+/// - Hand over a PNG or JPEG picture for an item whose artwork is `from-source`, the same twice, and answer
+///   `not-found` for any other item; name artwork at a URL by an absolute `http` or `https` address.
 /// - Answer `not-found` for an identifier it does not have.
 pub fn check(source: &mut dyn Source, unknown: &str) {
     let roots = source.roots().expect("roots succeeds");
@@ -54,6 +56,8 @@ pub fn check(source: &mut dyn Source, unknown: &str) {
             "'{id}' is playable exactly if it has a form"
         );
 
+        check_artwork(source, &item);
+
         let children = all_children(source, id, 50);
         assert_distinct(&children, &format!("the children of '{id}'"));
         if !item.has_children {
@@ -82,6 +86,11 @@ pub fn check(source: &mut dyn Source, unknown: &str) {
         Err(Error::NotFound),
         "`forms` of an unknown identifier"
     );
+    assert_eq!(
+        source.artwork(unknown.into()),
+        Err(Error::NotFound),
+        "`artwork` of an unknown identifier"
+    );
     let page = Page {
         cursor: None,
         limit: 10,
@@ -91,6 +100,50 @@ pub fn check(source: &mut dyn Source, unknown: &str) {
         Err(Error::NotFound),
         "`children` of an unknown identifier"
     );
+}
+
+/// The item's artwork is where it says.
+fn check_artwork(source: &mut dyn Source, item: &Item) {
+    let id = &item.external;
+    let picture = source.artwork(id.clone());
+    match &item.artwork {
+        Some(Artwork::FromSource) => {
+            let picture = picture.unwrap_or_else(|error| {
+                panic!("the artwork of '{id}' is from the source: {error:?}")
+            });
+            assert!(
+                ["image/png", "image/jpeg"].contains(&picture.media_type.as_str()),
+                "the artwork of '{id}' is a PNG or a JPEG picture, not '{}'",
+                picture.media_type
+            );
+            assert!(!picture.bytes.is_empty(), "the artwork of '{id}' is empty");
+            assert_eq!(
+                source.artwork(id.clone()),
+                Ok(picture),
+                "the artwork of '{id}' is stable"
+            );
+        }
+        Some(Artwork::Url(url)) => {
+            let absolute = ["http://", "https://"].iter().any(|scheme| {
+                url.strip_prefix(scheme)
+                    .is_some_and(|rest| !rest.is_empty())
+            });
+            assert!(
+                absolute,
+                "the artwork of '{id}' is at an http or https address, not '{url}'"
+            );
+            assert_eq!(
+                picture,
+                Err(Error::NotFound),
+                "'{id}' has no artwork to hand over"
+            );
+        }
+        None => assert_eq!(
+            picture,
+            Err(Error::NotFound),
+            "'{id}' has no artwork to hand over"
+        ),
+    }
 }
 
 /// Every child of `id`, fetched in pages of `limit`.
