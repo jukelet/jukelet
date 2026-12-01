@@ -28,6 +28,7 @@ pub fn run(
 ) -> Result<(), Vec<String>> {
     let ending = crate::listen_for_the_end();
     let server = start(files, state, managed, port, media)?;
+    ending.serving();
     let media = server.media_address().map(|media| media.to_string());
     let banner = banner(
         &server.address().to_string(),
