@@ -244,3 +244,36 @@ fn a_folder_that_is_missing_is_reported_not_guessed() {
     let mut source = LocalFiles::new(folder("missing").join("not-there"));
     assert_eq!(source.roots(), Err(Error::NotFound));
 }
+
+/// A name stored with its accents apart, as macOS stores "ó" as "o" and an accent, is the same name as the one a
+/// configuration writes with "ó" as one letter: the identifier is in composed form, and either form finds the file
+/// (found on the owner's Mac, where a story's tile would not play).
+#[test]
+fn a_name_stored_with_its_accents_apart_is_found_by_its_composed_form() {
+    let root = folder("unicode");
+    let stored = "Mo\u{301}l ksia\u{328}z\u{307}kowy.mp3";
+    touch(&root, &[&format!("Madz\u{307}id/{stored}")]);
+    let mut source = LocalFiles::new(&root);
+
+    let roots = source.roots().unwrap();
+    assert_eq!(roots[0].external, "Madżid");
+    let composed = "Madżid/Mól książkowy.mp3";
+    let item = source.get(composed.into()).unwrap();
+    assert_eq!(
+        (item.external.as_str(), item.title.as_str()),
+        (composed, "Mól książkowy")
+    );
+    let forms = source.forms(composed.into()).unwrap();
+    let Some(PlayableForm::LocalFile(file)) = forms.first() else {
+        panic!("{forms:?}");
+    };
+    assert!(
+        file.path.ends_with(stored),
+        "the file as stored: {}",
+        file.path
+    );
+    // The form a Mac stores is taken too, and described by the composed identifier.
+    let apart = format!("Madz\u{307}id/{stored}");
+    assert_eq!(source.get(apart).unwrap().external, composed);
+    jukelet_sdk::source::check(&mut source, "Madżid/nowhere.mp3");
+}

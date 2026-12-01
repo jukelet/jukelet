@@ -59,6 +59,10 @@ impl LocalFiles {
     /// The place on disk that an identifier names. Nothing outside the root has an identifier: not a path with
     /// `..`, not an absolute path, and not a link that leads out of the root. And a file has one identifier
     /// only: on a file system that ignores case, `stories` opens `Stories`, but it is not its identifier.
+    ///
+    /// An identifier is in Unicode's composed form (NFC), and each of its parts names the entry of its folder whose
+    /// name is the same in that form: macOS stores "ó" as "o" and an accent, and a configuration names it as one
+    /// letter, and both are the same name.
     fn locate(&self, id: &str) -> Result<PathBuf, Error> {
         let relative = Path::new(id);
         let plain = !id.is_empty()
@@ -72,15 +76,20 @@ impl LocalFiles {
             .root
             .canonicalize()
             .map_err(|error| failure(&self.root, &error))?;
-        let path = root
-            .join(relative)
+        let mut on_disk = root.clone();
+        for part in relative.components() {
+            let name = part.as_os_str().to_str().ok_or(Error::NotFound)?;
+            let entry = entry_named(&on_disk, name).ok_or(Error::NotFound)?;
+            on_disk.push(entry);
+        }
+        let path = on_disk
             .canonicalize()
             .map_err(|error| failure(relative, &error))?;
         let visible = relative
             .components()
             .all(|part| !hidden(part.as_os_str().to_str()));
         let offered = path.is_dir() || is_audio(&path);
-        if path.starts_with(&root) && visible && offered && spelled_as_on_disk(&root, relative) {
+        if path.starts_with(&root) && visible && offered {
             Ok(path)
         } else {
             Err(Error::NotFound)
@@ -95,6 +104,8 @@ impl LocalFiles {
     }
 
     /// The names of what a folder offers, in the order people expect. Tags kept of files no longer there are dropped.
+    /// The names of what a folder offers, as stored, in the order people expect; two that are the same name in
+    /// composed form are one, the first.
     fn names(&self, folder: &Path) -> Result<Vec<String>, Error> {
         let root = self
             .root
@@ -116,7 +127,9 @@ impl LocalFiles {
                 names.push(name);
             }
         }
-        names.sort_by(|a, b| natural(a, b));
+        names.sort_by(|a, b| natural(&composed(a), &composed(b)));
+        let mut seen = std::collections::HashSet::new();
+        names.retain(|name| seen.insert(composed(name)));
         let mut cache = self.tags.borrow_mut();
         cache.retain(|path, _| path.parent() != Some(folder) || path.exists());
         // Files reached only by `get`, or in folders deleted whole, are not dropped above; a bound keeps them few.
@@ -129,8 +142,8 @@ impl LocalFiles {
     fn describe_all(&self, folder: &Path, parent: Option<&str>, names: &[String]) -> Vec<Item> {
         let items = names.iter().map(|name| {
             let id = match parent {
-                Some(parent) => format!("{parent}/{name}"),
-                None => name.clone(),
+                Some(parent) => format!("{parent}/{}", composed(name)),
+                None => composed(name),
             };
             self.describe(id, &folder.join(name))
         });
@@ -149,10 +162,7 @@ impl LocalFiles {
         } else {
             path.file_stem()
         };
-        let named = name
-            .and_then(|name| name.to_str())
-            .unwrap_or(&id)
-            .to_owned();
+        let named = composed(name.and_then(|name| name.to_str()).unwrap_or(&id));
         let tags = tags.unwrap_or_default();
         Item {
             title: tags.title.unwrap_or(named),
@@ -209,7 +219,7 @@ impl Source for LocalFiles {
 
     fn get(&mut self, id: ExternalId) -> Result<Item, Error> {
         let path = self.locate(&id)?;
-        Ok(self.describe(id, &path))
+        Ok(self.describe(composed(&id), &path))
     }
 
     /// The cursor is the index of the first item of the page.
@@ -235,7 +245,7 @@ impl Source for LocalFiles {
             .len()
             .min(start.saturating_add(page.limit as usize));
         Ok(ItemPage {
-            items: self.describe_all(&path, Some(&id), &children[start..end]),
+            items: self.describe_all(&path, Some(&composed(&id)), &children[start..end]),
             next: (end < children.len()).then(|| end.to_string()),
         })
     }
@@ -302,20 +312,22 @@ fn has_entries(folder: &Path) -> bool {
     })
 }
 
-/// Whether every part of the path is the name of an entry exactly as its folder lists it.
-fn spelled_as_on_disk(root: &Path, relative: &Path) -> bool {
-    let mut folder = root.to_path_buf();
-    for part in relative.components() {
-        let name = part.as_os_str();
-        let listed = folder.read_dir().is_ok_and(|mut entries| {
-            entries.any(|entry| entry.is_ok_and(|entry| entry.file_name() == name))
-        });
-        if !listed {
-            return false;
-        }
-        folder.push(name);
-    }
-    true
+/// A name in Unicode's composed form (NFC), in which identifiers are.
+fn composed(name: &str) -> String {
+    use unicode_normalization::UnicodeNormalization;
+    name.nfc().collect()
+}
+
+/// The entry of a folder whose name is `name` in composed form, as stored: the one stored so if there is one, else
+/// the first in the folder's order. Case counts: on a file system that ignores it, `stories` does not name `Stories`.
+fn entry_named(folder: &Path, name: &str) -> Option<std::ffi::OsString> {
+    let wanted = composed(name);
+    let mut found: Vec<String> = (folder.read_dir().ok()?)
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .filter(|stored| composed(stored) == wanted)
+        .collect();
+    found.sort_by(|a, b| (a != name).cmp(&(b != name)).then_with(|| natural(a, b)));
+    found.into_iter().next().map(Into::into)
 }
 
 fn is_audio(path: &Path) -> bool {
