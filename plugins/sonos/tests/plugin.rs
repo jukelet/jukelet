@@ -6,6 +6,7 @@ use jukelet_plugin_api::types::{Encoding, Error, HttpStream, LocalFile, Playable
 use jukelet_plugin_sonos::Sonos;
 use jukelet_plugin_sonos::http::Failed;
 use jukelet_plugin_sonos::speaker::{Description, PositionInfo};
+use jukelet_plugin_sonos::topology::Member;
 use jukelet_plugin_sonos::worker::{ASK, Network};
 use jukelet_sdk::{Recorder, Reported, output};
 use std::collections::{BTreeMap, BTreeSet};
@@ -28,10 +29,20 @@ struct Speaker {
     elapsed_ms: u64,
     /// Whether it reports `TRANSITIONING` once more before it plays.
     starting: bool,
+    /// The address of the coordinator of its group, if it is in another's group.
+    coordinator: Option<String>,
+    /// Whether it plays only as a part of another, as the second of a stereo pair.
+    invisible: bool,
+    /// How often it was told to stop.
+    stops: usize,
 }
 
+/// The speakers, and how often each was asked how it plays.
 #[derive(Default)]
-struct Speakers(Mutex<BTreeMap<String, Speaker>>);
+struct Speakers(
+    Mutex<BTreeMap<String, Speaker>>,
+    Mutex<BTreeMap<String, usize>>,
+);
 
 impl Speakers {
     fn add(&self, host: &str, room: &str) {
@@ -51,6 +62,9 @@ impl Speakers {
             metadata: String::new(),
             elapsed_ms: 0,
             starting: false,
+            coordinator: None,
+            invisible: false,
+            stops: 0,
         };
         self.0.lock().unwrap().insert(host.into(), speaker);
     }
@@ -63,6 +77,10 @@ impl Speakers {
                 .get_mut(host)
                 .expect("the test made the speaker"),
         )
+    }
+
+    fn asked(&self, host: &str) -> usize {
+        self.1.lock().unwrap().get(host).copied().unwrap_or(0)
     }
 
     fn answering(&self, host: &str) -> Result<Speaker, Failed> {
@@ -110,11 +128,15 @@ impl Network for Speakers {
 
     fn stop(&self, host: &str) -> Result<(), Failed> {
         self.answering(host)?;
-        self.with(host, |speaker| speaker.state = "STOPPED".into());
+        self.with(host, |speaker| {
+            speaker.state = "STOPPED".into();
+            speaker.stops += 1;
+        });
         Ok(())
     }
 
     fn transport_state(&self, host: &str) -> Result<String, Failed> {
+        *self.1.lock().unwrap().entry(host.into()).or_default() += 1;
         self.answering(host)?;
         Ok(self.with(host, |speaker| {
             let state = speaker.state.clone();
@@ -130,6 +152,21 @@ impl Network for Speakers {
 
     fn current_uri(&self, host: &str) -> Result<String, Failed> {
         Ok(self.answering(host)?.uri)
+    }
+
+    fn topology(&self, host: &str) -> Result<Vec<Member>, Failed> {
+        self.answering(host)?;
+        let speakers = self.0.lock().unwrap();
+        let udn_of = |host: &str| speakers[host].description.udn.clone();
+        Ok((speakers.iter())
+            .map(|(host, speaker)| Member {
+                udn: speaker.description.udn.clone(),
+                coordinator: udn_of(speaker.coordinator.as_deref().unwrap_or(host)),
+                host: Some(host.clone()),
+                room: speaker.description.room.clone(),
+                invisible: speaker.invisible,
+            })
+            .collect())
     }
 
     fn position_info(&self, host: &str) -> Result<PositionInfo, Failed> {
@@ -421,7 +458,15 @@ fn a_speaker_that_goes_away_ends_its_request_and_leaves() {
         room.plugin.take_log(),
         ["the speaker 'salon' does not say how it plays: 192.168.1.38:1400: connection refused"]
     );
-    // At the next search it does not describe itself either.
+    // It is gone when three searches in a row miss it, a minute apart.
+    for _ in 0..120 {
+        room.tick();
+    }
+    assert_eq!(
+        room.host.take(),
+        [],
+        "two searches that miss it are not enough"
+    );
     for _ in 0..60 {
         room.tick();
     }
@@ -501,5 +546,86 @@ fn a_stream_the_speaker_cannot_open_ends_without_waiting() {
                 state: Transport::Stopped
             }
         ]
+    );
+}
+
+#[test]
+fn a_room_with_a_stereo_pair_is_one_speaker() {
+    let speakers = Arc::new(Speakers::default());
+    speakers.add("192.168.1.38", "Salon");
+    speakers.add("192.168.1.39", "Salon");
+    speakers.with("192.168.1.39", |speaker| {
+        speaker.invisible = true;
+        speaker.coordinator = Some("192.168.1.38".into());
+    });
+    let mut plugin = Sonos::on(speakers, vec![], Box::new(Recorder::new()));
+    plugin.poll_at(Instant::now());
+    let devices = plugin.devices().unwrap();
+    assert_eq!(devices.len(), 1);
+    assert_eq!(devices[0].id, "salon");
+}
+
+#[test]
+fn a_speaker_in_a_group_plays_through_its_coordinator() {
+    let mut room = room(&[]);
+    room.speakers.with("192.168.1.40", |speaker| {
+        speaker.coordinator = Some("192.168.1.38".into())
+    });
+    // The groups are read at the next search.
+    for _ in 0..60 {
+        room.tick();
+    }
+    room.plugin
+        .play(
+            "pokoj-mii".into(),
+            request(1, stream("http://stream.example/trojka.mp3", true)),
+        )
+        .unwrap();
+    room.speakers.with("192.168.1.38", |speaker| {
+        assert_eq!(speaker.uri, "x-rincon-mp3radio://stream.example/trojka.mp3");
+    });
+    room.speakers
+        .with("192.168.1.40", |speaker| assert_eq!(speaker.uri, ""));
+}
+
+#[test]
+fn a_speaker_is_told_to_stop_also_without_a_request_of_jukelet_s() {
+    let mut room = room(&[]);
+    room.plugin.stop("salon".into()).unwrap();
+    room.tick();
+    assert_eq!(
+        room.speakers.with("192.168.1.38", |speaker| speaker.stops),
+        1
+    );
+    assert_eq!(
+        room.host.take(),
+        [Reported::DevicesChanged],
+        "and nothing is said of a request"
+    );
+}
+
+#[test]
+fn a_speaker_that_does_not_answer_is_asked_more_rarely() {
+    let mut room = room(&[]);
+    room.plugin
+        .play(
+            "salon".into(),
+            request(1, stream("http://stream.example/trojka.mp3", true)),
+        )
+        .unwrap();
+    room.tick();
+    room.speakers
+        .with("192.168.1.38", |speaker| speaker.answers = false);
+    room.plugin.take_log();
+    let before = room.speakers.asked("192.168.1.38");
+    // Thirty seconds: once a second would be thirty questions; doubling the wait from two seconds is four.
+    for _ in 0..30 {
+        room.tick();
+    }
+    assert_eq!(room.speakers.asked("192.168.1.38") - before, 4);
+    assert_eq!(
+        room.plugin.take_log(),
+        ["the speaker 'salon' does not say how it plays: 192.168.1.38:1400: connection refused"],
+        "said once"
     );
 }

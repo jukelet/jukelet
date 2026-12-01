@@ -128,3 +128,26 @@ fn a_real_speaker_passes_the_output_suite() {
     );
     output::check(&mut OneRoom(real));
 }
+
+/// The groups of a real household are read: the room's speaker is among them. Silent.
+#[test]
+#[ignore = "needs a real speaker; run by hand with JUKELET_SONOS_HOST and JUKELET_SONOS_ROOM"]
+fn a_real_household_tells_its_groups() {
+    let host =
+        std::env::var("JUKELET_SONOS_HOST").expect("JUKELET_SONOS_HOST is the speaker's address");
+    let room = std::env::var("JUKELET_SONOS_ROOM").expect("JUKELET_SONOS_ROOM names the room");
+    let members = jukelet_plugin_sonos::topology::read(&host).unwrap();
+    println!("{members:#?}");
+    assert!(
+        members.iter().any(|member| {
+            let description = jukelet_plugin_sonos::speaker::Description {
+                udn: member.udn.clone(),
+                room: member.room.clone(),
+                model: String::new(),
+            };
+            jukelet_plugin_sonos::device_id(&description) == room
+                && member.host.as_deref() == Some(host.as_str())
+        }),
+        "the room's speaker is a member at its address"
+    );
+}

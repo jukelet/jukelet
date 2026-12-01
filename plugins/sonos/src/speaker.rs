@@ -16,6 +16,11 @@ const RENDERING_CONTROL: Service = Service {
     control: "/MediaRenderer/RenderingControl/Control",
 };
 
+const ZONE_GROUP_TOPOLOGY: Service = Service {
+    urn: "urn:schemas-upnp-org:service:ZoneGroupTopology:1",
+    control: "/ZoneGroupTopology/Control",
+};
+
 struct Service {
     urn: &'static str,
     control: &'static str,
@@ -94,6 +99,14 @@ pub fn current_uri(host: &str) -> Result<String, Failed> {
     Ok(xml::find(&reply, "CurrentURI")
         .map(|element| element.text())
         .unwrap_or_default())
+}
+
+/// The groups of the household the speaker belongs to, as the text of its zone group state.
+pub fn zone_group_state(host: &str) -> Result<String, Failed> {
+    let reply = action(host, &ZONE_GROUP_TOPOLOGY, "GetZoneGroupState", &[])?;
+    (xml::find(&reply, "ZoneGroupState"))
+        .map(|element| element.text())
+        .ok_or_else(|| Failed(format!("{host}: GetZoneGroupState names no groups")))
 }
 
 pub fn stop(host: &str) -> Result<(), Failed> {
@@ -180,7 +193,13 @@ fn action(
     name: &str,
     arguments: &[(&str, &str)],
 ) -> Result<String, Failed> {
-    let mut body = String::from("<InstanceID>0</InstanceID>");
+    // The services of a renderer name the instance; the household's topology has none.
+    let mut body = match service.control {
+        control if control.starts_with("/MediaRenderer/") => {
+            String::from("<InstanceID>0</InstanceID>")
+        }
+        _ => String::new(),
+    };
     for (argument, value) in arguments {
         body.push_str(&format!("<{argument}>{}</{argument}>", xml::escape(value)));
     }
