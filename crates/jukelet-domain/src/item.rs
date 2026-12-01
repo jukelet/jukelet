@@ -7,21 +7,25 @@ use alloc::vec::Vec;
 
 /// An album, a track, a station, a file, an episode: one thing a source offers.
 ///
-/// For now an item is what playing it needs. Its type, artwork, children, content policy and its binding to
-/// source references, which lets it keep its identifier when a source renumbers it, are added as they are used.
+/// For now an item is what playing and opening it needs. Its artwork, content policy and its binding to source
+/// references, which lets it keep its identifier when a source renumbers it, are added as they are used.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Item {
     pub id: ItemId,
     pub title: String,
     /// The playable forms the source offers, in the source's order of preference (ADR 0015).
     pub forms: Vec<Form>,
+    /// What kind of item it is, if its source says.
+    pub item_type: Option<ItemType>,
+    /// Whether it has entries to list, as an album or a folder has.
+    pub has_children: bool,
 }
 
 /// What kind of thing an item is (`docs/domain-model.md`, section 2). Behaviours are set by item type (ADR 0010,
 /// rungs 3 and 5), so that "entering an album plays it" needs no setting on every album.
 ///
-/// Sources do not say yet what type their items are; until they do, an item has no type and the rungs of item
-/// types do not apply to it.
+/// A source says the type of its items if it knows it (contract 0.4); an item without one is passed over by the rungs
+/// of item types.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ItemType {
     Artist,

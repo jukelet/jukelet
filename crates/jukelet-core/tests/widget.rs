@@ -36,6 +36,8 @@ fn radio(name: &str, title: &str) -> Item {
             encoding: Encoding::default(),
             live: true,
         }],
+        item_type: None,
+        has_children: false,
     }
 }
 

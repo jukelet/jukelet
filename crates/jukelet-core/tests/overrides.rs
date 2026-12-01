@@ -24,6 +24,8 @@ fn item(id: &str, title: &str) -> Item {
         id: id.parse::<ItemId>().unwrap(),
         title: title.into(),
         forms: Vec::new(),
+        item_type: None,
+        has_children: false,
     }
 }
 
