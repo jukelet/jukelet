@@ -1253,7 +1253,7 @@ impl Node {
 }
 
 /// The render profile of a key of `size` pixels on a surface of `station`: its hidden edge. The station's shift is
-/// not part of it; it moves only what a device is sent (see [`Node::for_device`]).
+/// not part of it; it moves only what a device is sent (see [`for_device`]).
 fn profile_of(station: &Station, size: u16) -> Profile {
     Profile::hiding(size, station.hidden_edge)
 }
