@@ -214,6 +214,13 @@ impl Playback {
         &self.default_output
     }
 
+    /// Whether the default output is attached and takes one of the item's forms, directly or through a transformer.
+    pub(crate) fn playable(&self, item: &Item) -> bool {
+        (self.outputs.get(&self.default_output)).is_some_and(|attached| {
+            resolve(&item.forms, &attached.accepts, &self.transformers).is_ok()
+        })
+    }
+
     /// An output that attaches again starts with nothing playing: what it did meanwhile was not Jukelet's.
     pub(crate) fn attach(&mut self, output: ConfigKey, accepts: Accepts) -> Vec<Output> {
         self.outputs.insert(
