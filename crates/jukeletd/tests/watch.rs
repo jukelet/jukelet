@@ -192,12 +192,12 @@ fn an_edited_file_is_applied_without_a_restart_and_a_broken_one_is_not() {
     // A valid document that names a plugin this program does not have: the node refuses it, with the
     // instance and the reason, and what the node shows stays.
     let unknown = renamed
-        .replace("plugin: simulated-output", "plugin: sonos")
+        .replace("plugin: simulated-output", "plugin: chromecast")
         .replace("label: Second", "label: Never");
     std::fs::write(&file, &unknown).unwrap();
     until("the refused change is reported", || {
         node.log()
-            .contains("output 'demo': the plugin 'sonos' is not available")
+            .contains("output 'demo': the plugin 'chromecast' is not available")
     });
     assert!(
         node.log().contains("the node could not apply it"),

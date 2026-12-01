@@ -747,6 +747,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "jukelet-plugin-sonos"
+version = "0.0.0"
+dependencies = [
+ "jukelet-plugin-api",
+ "jukelet-sdk",
+]
+
+[[package]]
 name = "jukelet-plugin-streamdeck"
 version = "0.0.0"
 dependencies = [
@@ -793,6 +801,7 @@ dependencies = [
  "jukelet-plugin-api",
  "jukelet-plugin-local-files",
  "jukelet-plugin-simulators",
+ "jukelet-plugin-sonos",
  "jukelet-plugin-streamdeck",
 ]
 

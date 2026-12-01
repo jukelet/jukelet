@@ -16,12 +16,13 @@ use jukelet_plugin_api::surface::{Device as SurfaceDevice, Image, KeyGrid, Surfa
 use jukelet_plugin_api::types::Error;
 use jukelet_plugin_local_files::LocalFiles;
 use jukelet_plugin_simulators::{SimulatedOutput, VirtualSurface};
+use jukelet_plugin_sonos::Sonos;
 use jukelet_plugin_streamdeck::StreamDeck;
 use jukelet_plugin_streamdeck::hid::System;
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
-/// The linked plugins: `local-files`, `simulated-output`, `virtual-surface` and `streamdeck`.
+/// The linked plugins: `local-files`, `simulated-output`, `sonos`, `virtual-surface` and `streamdeck`.
 ///
 /// The node owns the instances. This list only knows them, so that an instance which a changed configuration
 /// drops is gone, and its device with it.
@@ -31,6 +32,8 @@ pub struct Linked {
     simulated: RefCell<Vec<Weak<RefCell<SimulatedOutput>>>>,
     /// The Stream Deck plugins that exist, so that the program can have their keys read.
     decks: RefCell<Vec<Weak<RefCell<StreamDeck<System>>>>>,
+    /// The Sonos plugins that exist, so that what their speakers did reaches the node.
+    speakers: RefCell<Vec<Weak<RefCell<Sonos>>>>,
 }
 
 /// The instances of a list that still exist; those that are gone leave the list.
@@ -42,8 +45,8 @@ fn alive<T>(list: &RefCell<Vec<Weak<RefCell<T>>>>) -> Vec<Rc<RefCell<T>>> {
 
 impl Linked {
     /// What the program does each time the node wakes up: every simulated output takes one step of its
-    /// transport, the keys of every Stream Deck are read, a configuration that changed on disk is applied,
-    /// and what the plugins and the node logged is printed.
+    /// transport, the keys of every Stream Deck are read, what Sonos speakers did is handed over, a configuration
+    /// that changed on disk is applied, and what the plugins and the node logged is printed.
     ///
     /// The plugins go with it: a changed configuration may need new instances of them, and they are created
     /// on the node's thread, where this runs.
@@ -56,6 +59,13 @@ impl Linked {
                 let mut deck = deck.borrow_mut();
                 deck.poll();
                 for line in deck.take_log() {
+                    crate::say(&line);
+                }
+            }
+            for speakers in alive(&self.speakers) {
+                let mut speakers = speakers.borrow_mut();
+                speakers.poll();
+                for line in speakers.take_log() {
                     crate::say(&line);
                 }
             }
@@ -153,14 +163,31 @@ impl Plugins for Linked {
     }
 
     /// `simulated-output`: one device, `browser`, that takes any HTTP stream in an encoding that current browsers
-    /// play, as a browser tab does. Its volume is the browser's, not the node's.
+    /// play, as a browser tab does. Its volume is the browser's, not the node's. `sonos`, with the optional setting
+    /// `hosts: [<address>, …]` for speakers that a search on this network does not find: every Sonos speaker, each
+    /// named by its room as a word (ADR 0029).
     fn output(
         &self,
         plugin: &Slug,
-        _: &Settings,
+        settings: &Settings,
         host: Box<dyn HostEvents>,
     ) -> Result<Box<dyn Output>, String> {
         match plugin.as_str() {
+            "sonos" => {
+                let hosts = match settings.get("hosts") {
+                    None => Vec::new(),
+                    Some(list) => (list.as_array())
+                        .and_then(|list| {
+                            list.iter()
+                                .map(|host| host.as_str().map(String::from))
+                                .collect::<Option<Vec<_>>>()
+                        })
+                        .ok_or("'hosts' is a list of addresses, as text")?,
+                };
+                let speakers = Rc::new(RefCell::new(Sonos::new(hosts, host)));
+                self.speakers.borrow_mut().push(Rc::downgrade(&speakers));
+                Ok(Box::new(Speakers(speakers)))
+            }
             "simulated-output" => {
                 let words = |list: &[&str]| list.iter().map(|word| String::from(*word)).collect();
                 let accepts = AcceptedForms {
@@ -245,6 +272,31 @@ impl Plugins for Linked {
 struct Shared(Rc<RefCell<SimulatedOutput>>);
 
 impl Output for Shared {
+    fn devices(&mut self) -> Result<Vec<OutputDevice>, Error> {
+        self.0.borrow_mut().devices()
+    }
+
+    fn play(&mut self, device: String, request: PlayRequest) -> Result<(), Error> {
+        self.0.borrow_mut().play(device, request)
+    }
+
+    fn stop(&mut self, device: String) -> Result<(), Error> {
+        self.0.borrow_mut().stop(device)
+    }
+
+    fn volume(&mut self, device: String) -> Result<u8, Error> {
+        self.0.borrow_mut().volume(device)
+    }
+
+    fn set_volume(&mut self, device: String, percent: u8) -> Result<(), Error> {
+        self.0.borrow_mut().set_volume(device, percent)
+    }
+}
+
+/// The Sonos speakers, which the node plays on and the program polls.
+struct Speakers(Rc<RefCell<Sonos>>);
+
+impl Output for Speakers {
     fn devices(&mut self) -> Result<Vec<OutputDevice>, Error> {
         self.0.borrow_mut().devices()
     }
