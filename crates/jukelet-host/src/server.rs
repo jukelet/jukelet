@@ -6,7 +6,8 @@
 //! - Every other path: the WebUI, static files that the node serves itself, so that the page works without the
 //!   internet (NF-OFF-7).
 //! - `GET /media/{name}`: a local file that the node handed to an output as a stream (the file server of
-//!   ADR 0015), whole or in byte ranges.
+//!   ADR 0015), whole or in byte ranges, or an HTTPS stream it handed to one, fetched and passed on (the stream
+//!   proxy, `proxy.rs`).
 //! - `GET /api/v1/stream`: a WebSocket. The client sends a subscription, gets the current state of what it
 //!   follows, and then every change.
 //!
@@ -23,8 +24,9 @@
 //! loopback address, so the server can listen on a second address, on the local network, that serves
 //! `GET /media/{name}` and nothing else, to senders on IPv4 loopback, private and link-local addresses and IPv6
 //! unique local and link-local ones; a global IPv6 address is not taken for the local network. The names are
-//! unguessable: a hash of the file's path with a secret the node draws when it starts, so that only a file the node
-//! handed to an output can be fetched, and only by name.
+//! unguessable: a hash of the file's path, or the stream's URL, with a secret the node draws when it starts, so that
+//! only a file or a stream the node handed to an output can be fetched, and only by name. A stream's name makes the
+//! node fetch from the internet, so the names are as much a secret as the files'.
 
 use crate::node::{Media, Node};
 use axum::Router;
@@ -407,8 +409,8 @@ fn router(api: Api, address: SocketAddr, pages: Pages) -> Router {
 /// How long open downloads of media may go on when the server stops.
 const MEDIA_GRACE: Duration = Duration::from_secs(2);
 
-/// The router of the listener on the local network: local files the node handed to outputs, and nothing else, to
-/// clients of the local network only (threat model 4.10).
+/// The router of the listener on the local network: local files and streams the node handed to outputs, and nothing
+/// else, to clients of the local network only (threat model 4.10).
 fn media_router(api: Api) -> Router {
     Router::new()
         .route("/media/{name}", get(media))
@@ -716,7 +718,7 @@ fn content_security_policy(host: &str) -> String {
 }
 
 /// Serves a local file that the node handed to an output, whole or the byte range asked for, so that a player
-/// can seek in it.
+/// can seek in it; or a stream it handed to one, through the proxy.
 async fn media(State(api): State<Api>, Path(name): Path<String>, headers: HeaderMap) -> Response {
     let missing = || {
         failure(
@@ -727,6 +729,15 @@ async fn media(State(api): State<Api>, Path(name): Path<String>, headers: Header
     };
     let path = match ask(&api, |reply| Ask::Media(name, reply)).await {
         Ok(Some(Media::File(path))) => path,
+        // The proxy fetching from this node, as a redirect to its own address would make it, would take every place
+        // of the proxy in turn.
+        Ok(Some(Media::Stream(_))) if from_the_proxy(&headers) => {
+            return failure(
+                ErrorKind::Validation,
+                "proxy-loop",
+                "the proxy does not fetch from its own node",
+            );
+        }
         Ok(Some(Media::Stream(url))) => return proxied(&api, url, &headers).await,
         Ok(None) => return missing(),
         Err(error) => return respond(&error),
@@ -771,6 +782,18 @@ async fn media(State(api): State<Api>, Path(name): Path<String>, headers: Header
         .expect("the headers are valid")
 }
 
+/// Whether a request comes from a stream proxy of Jukelet, by the name its client sends.
+fn from_the_proxy(headers: &HeaderMap) -> bool {
+    (headers.get(axum::http::header::USER_AGENT))
+        .and_then(|agent| agent.to_str().ok())
+        .is_some_and(|agent| agent.starts_with("Jukelet/"))
+}
+
+/// A stream's address as the log shows it: without its query, where a service may put a token (threat model 4.9).
+fn shown(url: &str) -> &str {
+    url.split(['?', '#']).next().unwrap_or_default()
+}
+
 /// A stream the node handed out, served through the stream proxy: what the server answered, passed on.
 async fn proxied(api: &Api, url: String, headers: &HeaderMap) -> Response {
     let asked = (headers.iter())
@@ -787,13 +810,22 @@ async fn proxied(api: &Api, url: String, headers: &HeaderMap) -> Response {
     match &opened {
         Err(crate::proxy::Refusal::Unreachable(reason)) => {
             let _ = (api.node).send(Ask::Note(format!(
-                "the stream {url} could not be opened: {reason}"
+                "the stream {} could not be opened: {reason}",
+                shown(&url)
             )));
         }
         Err(crate::proxy::Refusal::Busy) => {
             let _ = (api.node).send(Ask::Note(format!(
-                "the stream {url} was not opened: the proxy serves {} streams already",
+                "the stream {} was not opened: the proxy serves {} streams already",
+                shown(&url),
                 crate::proxy::STREAMS
+            )));
+        }
+        Ok(answer) if answer.status >= 400 => {
+            let _ = (api.node).send(Ask::Note(format!(
+                "the stream {} was refused by its server: HTTP {}",
+                shown(&url),
+                answer.status
             )));
         }
         Ok(_) => {}

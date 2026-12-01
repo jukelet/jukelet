@@ -461,6 +461,11 @@ fn an_open_download_does_not_hold_the_server_when_it_stops() {
 /// A server of HTTPS on this machine, with the certificate of the tests, that answers every request with `body` as a
 /// radio station would, and keeps the head of each request it was sent, in lower case.
 fn https_station(body: Vec<u8>) -> (u16, Arc<Mutex<Vec<String>>>) {
+    https_station_of("audio/mpeg", body)
+}
+
+/// As [`https_station`], with this type of content.
+fn https_station_of(kind: &'static str, body: Vec<u8>) -> (u16, Arc<Mutex<Vec<String>>>) {
     use std::io::{Read, Write};
     let certificate =
         rustls::pki_types::CertificateDer::from(include_bytes!("fixtures/tls/server.der").to_vec());
@@ -496,7 +501,7 @@ fn https_station(body: Vec<u8>) -> (u16, Arc<Mutex<Vec<String>>>) {
                 .unwrap()
                 .push(String::from_utf8_lossy(&head).to_lowercase());
             let answer = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: audio/mpeg\r\nContent-Length: {}\r\nicy-name: Radio Test\r\n\
+                "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nicy-name: Radio Test\r\n\
                  icy-metaint: 8192\r\nX-Other: hidden\r\nConnection: close\r\n\r\n",
                 body.len()
             );
@@ -567,5 +572,28 @@ fn a_stream_that_cannot_be_opened_is_refused() {
         "{:?}",
         String::from_utf8_lossy(&reply.body)
     );
+    server.stop();
+}
+
+/// A stream that turns out to be a playlist of HLS is refused, not passed on, and a request from a proxy of Jukelet,
+/// as a redirect to the node's own address would make, is not fetched again (found by the review of C3b).
+#[test]
+fn a_playlist_and_a_loop_are_refused() {
+    jukelet_host::reach_a_test_server(include_bytes!("fixtures/tls/authority.der"));
+    let (port, _) = https_station_of("application/vnd.apple.mpegurl", b"#EXTM3U\n".to_vec());
+    let (server, handed) = serve_stream(format!("https://127.0.0.1:{port}/live"));
+    let path = play(&server, &handed);
+    let playlist = get(server.address(), &path);
+    assert_eq!(playlist.status, 503, "{}", playlist.head);
+    assert!(String::from_utf8_lossy(&playlist.body).contains("HLS"));
+    let looped = request(
+        server.address(),
+        "GET",
+        &path,
+        &["User-Agent: Jukelet/0.0.0"],
+        "",
+    );
+    assert_eq!(looped.status, 400, "{}", looped.head);
+    assert!(String::from_utf8_lossy(&looped.body).contains("proxy-loop"));
     server.stop();
 }
