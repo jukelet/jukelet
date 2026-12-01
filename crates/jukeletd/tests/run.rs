@@ -294,3 +294,40 @@ fn the_radio_source_checks_its_stations() {
     assert_eq!(output.status.code(), Some(1), "{said}");
     assert!(said.contains("'directory' is true, false"), "{said}");
 }
+
+/// The state database of ADR 0006 in the node's state folder (ADR 0028): created with the folder when there is none,
+/// and refused, with a reason, when the file is not a database.
+#[test]
+fn a_node_keeps_its_state_in_a_database_in_its_state_folder() {
+    let (folder, file) = folder("run-state", CONFIGURATION);
+    let state = folder.join(".state/node");
+
+    let (program, _) = start_with(&[file.as_os_str(), "--state".as_ref(), state.as_os_str()]);
+    assert!(state.join("state.db").is_file(), "the database is created");
+    drop(program);
+    // Started again on the database it made.
+    let (program, _) = start_with(&[file.as_os_str(), "--state".as_ref(), state.as_os_str()]);
+    drop(program);
+
+    std::fs::write(
+        state.join("state.db"),
+        "not a database, but a file of the same name",
+    )
+    .unwrap();
+    for leftover in ["state.db-wal", "state.db-shm"] {
+        let _ = std::fs::remove_file(state.join(leftover));
+    }
+    let refused = Command::new(env!("CARGO_BIN_EXE_jukeletd"))
+        .args(["run", "--port", "0"])
+        .arg(&file)
+        .arg("--state")
+        .arg(&state)
+        .output()
+        .expect("the program runs");
+    assert!(!refused.status.success());
+    let said = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        said.contains("the state database") && said.contains("cannot be opened"),
+        "{said}"
+    );
+}

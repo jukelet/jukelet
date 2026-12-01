@@ -65,8 +65,9 @@ its API; it is the quickest way to see a change at work.
 `cargo run -p jukeletd -- run <file>` starts a node with the configuration in a file and the devices attached to this
 machine. A folder in place of the file is read as every `*.yaml` and `*.yml` file in and below it. `--state <folder>`
 names where the node keeps what it writes itself: `managed.yaml`, the changes made through the API, which override the
-files value by value and never rewrite them (the layers of ADR 0005; `docs/config-schema.md`, section 10). Without it
-the node refuses such changes. While the node runs, an edit to these files is applied within about a second, without a
+files value by value and never rewrite them (the layers of ADR 0005; `docs/config-schema.md`, section 10), and
+`state.db`, the SQLite database of the state the node keeps (ADR 0006). Without it the node refuses such changes and
+keeps its state in memory. While the node runs, an edit to these files is applied within about a second, without a
 restart; an edit that is not valid is reported on standard error with its file and line, one that the node cannot apply
 with its reason, and neither changes anything. A new document is noticed within about ten seconds. A placement's icon
 may be a PNG or JPEG file, named relative to the folder of the configuration (`icon: { file: tiles/sam.png }`); a
