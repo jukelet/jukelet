@@ -5,7 +5,7 @@
 > it, and a pull request that changes the order says why.
 
 Milestone 0.1 is done in **stages**. A stage is worked on in one session of a coding agent, which starts from this
-document and from `CLAUDE.md` and knows nothing else of earlier sessions. Whatever a later stage needs to know is
+document and from `AGENTS.md` and knows nothing else of earlier sessions. Whatever a later stage needs to know is
 therefore written here or in the documents this one points to, not left in a conversation.
 
 ## 1. Decisions the plan waits for
@@ -48,7 +48,7 @@ what does not need it and names the places where it will.
 ## 2. Stages
 
 A row is one pull request unless the work shows it must be split. "Hardware" says whether the work needs a real
-device; such runs need the owner's permission (`CLAUDE.md`).
+device; such runs need the owner's permission (`AGENTS.md`).
 
 ### A. Configuration (S-25)
 
