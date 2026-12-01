@@ -1,0 +1,218 @@
+//! The identity data of a node (F-PRF-4, D26): the PINs of its profiles, which are not configuration (ADR 0005,
+//! ADR 0006). They are kept as Argon2id hashes in the file [`IDENTITY`] of the node's state folder (ADR 0028), which
+//! is written whole and readable by the service's user only, and they are set with `jukeletd pin`.
+
+use argon2::{Argon2, PasswordHasher, PasswordVerifier};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+/// The name of the file of identity data in the node's state folder.
+pub const IDENTITY: &str = "identity.json";
+
+/// How many digits a PIN has. The screen of its digits takes it when the last one is pressed, so that a surface of
+/// six keys needs no key to confirm it.
+pub const PIN_DIGITS: usize = 4;
+
+/// The file as written.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Document {
+    schema: u32,
+    /// The hash of each profile's PIN, by the key of the profile, in the form of the PHC string format.
+    #[serde(default)]
+    pins: BTreeMap<String, String>,
+}
+
+/// The identity data of a node, as its file has them.
+#[derive(Debug)]
+pub struct Identity {
+    path: PathBuf,
+    pins: BTreeMap<String, String>,
+}
+
+impl Identity {
+    /// Reads the identity data in the state folder `folder`; a folder without the file has none yet.
+    pub fn open(folder: &Path) -> Result<Self, String> {
+        let path = folder.join(IDENTITY);
+        let cannot = |reason: String| {
+            format!(
+                "the identity data '{}' cannot be read: {reason}",
+                path.display()
+            )
+        };
+        let pins = match std::fs::read(&path) {
+            Ok(bytes) => {
+                let document: Document =
+                    serde_json::from_slice(&bytes).map_err(|error| cannot(error.to_string()))?;
+                if document.schema != 1 {
+                    return Err(cannot(format!(
+                        "it is of schema {}, and this program reads 1",
+                        document.schema
+                    )));
+                }
+                document.pins
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
+            Err(error) => return Err(cannot(error.to_string())),
+        };
+        Ok(Self { path, pins })
+    }
+
+    /// Whether the profile has a PIN.
+    pub fn has_pin(&self, profile: &str) -> bool {
+        self.pins.contains_key(profile)
+    }
+
+    /// Whether `pin` is the profile's PIN; never for a profile without one. It takes as long as the hash is meant to
+    /// take: tens of milliseconds on a desktop, more on a small board.
+    pub fn check_pin(&self, profile: &str, pin: &str) -> bool {
+        (self.pins.get(profile)).is_some_and(|hash| {
+            Argon2::default()
+                .verify_password(pin.as_bytes(), hash.as_str())
+                .is_ok()
+        })
+    }
+
+    /// Gives the profile this PIN, of [`PIN_DIGITS`] digits, and writes the file.
+    pub fn set_pin(&mut self, profile: &str, pin: &str) -> Result<(), String> {
+        valid_pin(pin)?;
+        let hash = Argon2::default()
+            .hash_password(pin.as_bytes())
+            .map_err(|error| format!("the PIN cannot be hashed: {error}"))?;
+        let before = self.pins.insert(profile.to_owned(), hash.to_string());
+        self.write().inspect_err(|_| match before {
+            Some(before) => drop(self.pins.insert(profile.to_owned(), before)),
+            None => drop(self.pins.remove(profile)),
+        })
+    }
+
+    /// Takes the profile's PIN away and writes the file; says whether it had one.
+    pub fn clear_pin(&mut self, profile: &str) -> Result<bool, String> {
+        let Some(before) = self.pins.remove(profile) else {
+            return Ok(false);
+        };
+        self.write()
+            .inspect_err(|_| drop(self.pins.insert(profile.to_owned(), before)))?;
+        Ok(true)
+    }
+
+    /// Writes the file whole: beside itself first, readable by its owner only and made durable, and then in its
+    /// place, so that a power cut leaves the old file or the new one.
+    fn write(&self) -> Result<(), String> {
+        let cannot = |error: std::io::Error| {
+            format!(
+                "the identity data cannot be written to '{}': {error}",
+                self.path.display()
+            )
+        };
+        let document = Document {
+            schema: 1,
+            pins: self.pins.clone(),
+        };
+        let text = serde_json::to_vec_pretty(&document).map_err(|error| error.to_string())?;
+        if let Some(folder) = self.path.parent() {
+            std::fs::create_dir_all(folder).map_err(cannot)?;
+        }
+        let mut beside = self.path.clone().into_os_string();
+        beside.push(".new");
+        let beside = PathBuf::from(beside);
+        let written = (|| {
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true).create(true).truncate(true);
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+            let mut file = options.open(&beside)?;
+            file.write_all(&text)?;
+            file.sync_all()?;
+            std::fs::rename(&beside, &self.path)
+        })();
+        if written.is_err() {
+            let _ = std::fs::remove_file(&beside);
+        }
+        written.map_err(cannot)
+    }
+}
+
+/// Checks that `profile` can be the key of a profile, as the configuration writes keys.
+pub fn valid_profile(profile: &str) -> Result<(), String> {
+    (profile.parse::<jukelet_domain::id::ConfigKey>())
+        .map(drop)
+        .map_err(|error| format!("'{profile}' is not the key of a profile: {error}"))
+}
+
+/// Checks that a PIN is [`PIN_DIGITS`] digits.
+pub fn valid_pin(pin: &str) -> Result<(), String> {
+    if pin.len() == PIN_DIGITS && pin.bytes().all(|byte| byte.is_ascii_digit()) {
+        Ok(())
+    } else {
+        Err(format!("a PIN is {PIN_DIGITS} digits"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn folder(name: &str) -> PathBuf {
+        let folder =
+            std::env::temp_dir().join(format!("jukelet-identity-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        folder
+    }
+
+    #[test]
+    fn a_pin_is_kept_as_a_hash_and_checked() {
+        let folder = folder("kept");
+        let mut identity = Identity::open(&folder).unwrap();
+        assert!(!identity.has_pin("leo"));
+        assert!(!identity.check_pin("leo", "1234"));
+
+        identity.set_pin("leo", "1234").unwrap();
+        let written = std::fs::read_to_string(folder.join(IDENTITY)).unwrap();
+        assert!(written.contains("$argon2id$"), "{written}");
+        assert!(!written.contains("1234"), "{written}");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(folder.join(IDENTITY))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+
+        // Read again, as a node that starts.
+        let identity = Identity::open(&folder).unwrap();
+        assert!(identity.has_pin("leo"));
+        assert!(identity.check_pin("leo", "1234"));
+        assert!(!identity.check_pin("leo", "4321"));
+        assert!(!identity.check_pin("mia", "1234"));
+
+        let mut identity = identity;
+        assert_eq!(identity.clear_pin("leo"), Ok(true));
+        assert_eq!(identity.clear_pin("leo"), Ok(false));
+        assert!(!Identity::open(&folder).unwrap().has_pin("leo"));
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_pin_is_four_digits_and_a_file_not_understood_is_refused() {
+        for wrong in ["123", "12345", "12a4", "", "١٢٣٤"] {
+            assert!(valid_pin(wrong).is_err(), "{wrong}");
+        }
+        let folder = folder("refused");
+        let mut identity = Identity::open(&folder).unwrap();
+        assert!(identity.set_pin("leo", "12").is_err());
+        assert!(!folder.join(IDENTITY).exists());
+
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join(IDENTITY), "{ \"schema\": 2 }").unwrap();
+        let refused = Identity::open(&folder).unwrap_err();
+        assert!(refused.contains("schema 2"), "{refused}");
+        std::fs::write(folder.join(IDENTITY), "not json").unwrap();
+        assert!(Identity::open(&folder).is_err());
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+}
