@@ -802,7 +802,7 @@ async fn proxied(api: &Api, url: String, headers: &HeaderMap) -> Response {
     let opened = crate::proxy::open(url.clone(), asked).await;
     // What is wrong with the system's certificates is said once; why a stream failed, each time.
     static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    if let Some(problem) = crate::proxy::store_problem()
+    if let Some(problem) = crate::http::store_problem()
         && !SAID.swap(true, std::sync::atomic::Ordering::AcqRel)
     {
         let _ = api.node.send(Ask::Note(problem.to_owned()));

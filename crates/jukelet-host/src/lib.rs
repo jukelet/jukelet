@@ -10,11 +10,12 @@ use jukelet_plugin_api as _;
 use jukelet_render as _;
 
 pub mod config;
+pub mod http;
 pub mod node;
 pub mod pictures;
 mod proxy;
 
 #[cfg(feature = "test-support")]
-pub use proxy::reach_a_test_server;
+pub use http::reach_a_test_server;
 pub mod server;
 pub mod storage;
