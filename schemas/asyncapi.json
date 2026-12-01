@@ -241,6 +241,13 @@
           "item": {
             "type": "string"
           },
+          "owner": {
+            "description": "The profile that owns the session: the one that was active on the station when it started (F-SES-1).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "state": {
             "$ref": "#/components/schemas/State"
           },

@@ -38,6 +38,10 @@ pub struct Now {
     pub item: ItemId,
     pub title: String,
     pub state: State,
+    /// The profile that owns the session: the one that was active on the station when it started (F-SES-1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<String>")]
+    pub owner: Option<ConfigKey>,
     /// The address of the stream the output was handed, if it was handed one. An output that is a browser
     /// plays this address itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]

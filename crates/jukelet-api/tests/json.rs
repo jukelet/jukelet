@@ -52,6 +52,7 @@ fn playing() -> Playing {
             title: "Trójka".into(),
             state: State::Starting,
             stream: None,
+            owner: Some("mia".parse().unwrap()),
         }),
     }
 }
@@ -120,7 +121,9 @@ fn now_playing() {
         &playing(),
         json!({
             "output": "living-room",
-            "now": { "item": "itm_72x8ws9vs0ytzn5rbpe61m8ngr", "title": "Trójka", "state": "starting" },
+            "now": {
+                "item": "itm_72x8ws9vs0ytzn5rbpe61m8ngr", "title": "Trójka", "state": "starting", "owner": "mia",
+            },
         }),
     );
     let silent = Playing {
@@ -263,12 +266,13 @@ fn stopping_and_the_stream_of_a_browser_output() {
         title: "Scale".into(),
         state: State::Playing,
         stream: Some("http://127.0.0.1:7878/media/0123456789abcdef0123456789abcdef.wav".into()),
+        owner: Some("mia".parse().unwrap()),
     };
     is_written_as(
         &with_stream,
         json!({
             "item": "itm_72x8ws9vs0ytzn5rbpe61m8ngr", "title": "Scale", "state": "playing",
-            "stream": "http://127.0.0.1:7878/media/0123456789abcdef0123456789abcdef.wav",
+            "stream": "http://127.0.0.1:7878/media/0123456789abcdef0123456789abcdef.wav", "owner": "mia",
         }),
     );
     let without = serde_json::to_value(Now {

@@ -46,6 +46,8 @@ fn now(external: &str, title: &str, state: State) -> Option<Now> {
         title: title.into(),
         state,
         stream,
+        // The station's only profile started it.
+        owner: Some(key("family")),
     })
 }
 

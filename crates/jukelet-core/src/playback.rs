@@ -1,8 +1,13 @@
 //! Playback: which output plays what, and how a play request becomes an effect (ADR 0015).
 //!
-//! The core records only what it started itself (invariant 10). Sessions with an owner, queues, progress and
-//! takeover arrive with profiles and ADR 0014; for now an output plays at most one item and a new request
-//! replaces it.
+//! The core records only what it started itself (invariant 10). What an output plays of Jukelet's is a **session**
+//! (ADR 0014, F-SES-1): one per output, owned by the profile that was active on the station when it started, which
+//! stays its owner whoever pauses it or turns the volume, with the surface whose press started it and its state:
+//! starting, playing or paused ([`SessionState`]), until it ends and the output has none. Progress, history and
+//! limits go to the owner as they are built (milestone 0.2, row D2, and 0.3). A new play replaces the session; a
+//! replaced session is not remembered to be resumed, which comes with 0.5, nor is a session of an output group, an
+//! announcement or a session someone else started on the output (ADR 0014's groups, interruptions and foreign
+//! sessions). Every session of 0.2 is started by the node's one station.
 //!
 //! A request is **starting** from the press until the output reports that it plays (or pauses) it: the busy
 //! indicator of its tiles. A start that is not audible within [`STARTING_TIMEOUT`] is given up: the output is told
@@ -59,8 +64,9 @@ pub(crate) struct Playback {
 #[derive(Debug, Clone)]
 struct Attached {
     accepts: Accepts,
-    /// The request Jukelet last gave this output, until the output reports that it stopped or the start times out.
-    playing: Option<Current>,
+    /// The session of this output: the request Jukelet last gave it, until the output reports that it stopped or the
+    /// start times out.
+    playing: Option<Session>,
     /// The request whose start timed out or ended before it was audible: its tiles say that it did not play, for
     /// [`FAILED_SHOWN`] or until the next request or press.
     failed: Option<Asked>,
@@ -135,10 +141,16 @@ pub(crate) struct Origin {
     pub(crate) placement: Slug,
 }
 
+/// What an output plays of Jukelet's (ADR 0014).
 #[derive(Debug, Clone)]
-struct Current {
+pub(crate) struct Session {
     play: PlayId,
     asked: Asked,
+    /// The profile that was active on the station when the session started. Pausing, going on and the volume do not
+    /// change it (F-SES-1).
+    pub(crate) owner: ConfigKey,
+    /// The surface of the station whose press started it.
+    pub(crate) surface: SurfaceId,
     /// The last transport the output reported for the request; nothing before its first report.
     transport: Option<Transport>,
     /// The last of playing and paused that the output reported for the request: nothing while it has never been
@@ -151,10 +163,37 @@ struct Current {
     stopping: bool,
 }
 
-impl Current {
+/// The state of a session as ADR 0014 names it. Interrupted and suspended are not built; an ended session is no
+/// session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionState {
+    /// Asked for, and not yet audible.
+    Starting,
+    Playing,
+    Paused,
+}
+
+impl Session {
+    /// The item it plays.
+    pub(crate) fn item(&self) -> ItemId {
+        self.asked.item
+    }
+
     /// Whether the output has never made the request audible: before its first report, and while it transitions.
     fn starting(&self) -> bool {
         self.audible.is_none() && matches!(self.transport, None | Some(Transport::Transitioning))
+    }
+
+    /// Its state. An output that transitions after it made the item audible keeps the state it had (found by the
+    /// review of B5); one that reports it stopped has ended the session, which is gone by then.
+    pub(crate) fn state(&self) -> SessionState {
+        match (self.transport, self.audible) {
+            (Some(Transport::Playing), _) => SessionState::Playing,
+            (Some(Transport::Paused), _) => SessionState::Paused,
+            (_, Some(Transport::Paused)) => SessionState::Paused,
+            (_, Some(_)) => SessionState::Playing,
+            (_, None) => SessionState::Starting,
+        }
     }
 }
 
@@ -261,15 +300,17 @@ impl Playback {
         }
     }
 
-    /// A press on `surface` asked for `item`, from the placement `origin` if a placement showed it. Either the
-    /// output is told to play it, or the press is refused with the reason, or, when the output is still starting
-    /// that item, the press is dropped and nothing is returned (flow 1: "a second press on a tile whose play
-    /// command is still starting is dropped").
+    /// A press on `surface` asked for `item`, from the placement `origin` if a placement showed it, while `owner` was
+    /// the station's active profile. Either the output is told to play it in a new session of `owner`, which
+    /// replaces the one it had, or the press is refused with the reason, or, when the output is still starting that
+    /// item, the press is dropped and nothing is returned (flow 1: "a second press on a tile whose play command is
+    /// still starting is dropped").
     pub(crate) fn play(
         &mut self,
         surface: SurfaceId,
         item: ItemId,
         origin: Option<Origin>,
+        owner: &ConfigKey,
     ) -> Vec<Output> {
         let refuse = |reason| {
             vec![Output::Event(Event::PlayRefused {
@@ -305,13 +346,15 @@ impl Playback {
         });
         // The output plays this request in the place of whatever it had: an ended one is over.
         attached.ended = None;
-        attached.playing = Some(Current {
+        attached.playing = Some(Session {
             play,
             asked: Asked {
                 item,
                 title: known.title.clone(),
                 origin,
             },
+            owner: owner.clone(),
+            surface,
             transport: None,
             audible: None,
             waited: 0,
@@ -496,14 +539,10 @@ impl Playback {
     pub(crate) fn now(&self) -> Option<Now<'_>> {
         let attached = self.outputs.get(&self.default_output)?;
         if let Some(current) = &attached.playing {
-            let live = match (current.transport, current.audible) {
-                // Transitioning after it was audible: as it was (found by the review of B5).
-                (None | Some(Transport::Transitioning), Some(Transport::Paused)) => Live::Paused,
-                (None | Some(Transport::Transitioning), Some(_)) => Live::Playing,
-                (None | Some(Transport::Transitioning), None) => Live::Starting,
-                (Some(Transport::Playing), _) => Live::Playing,
-                (Some(Transport::Paused), _) => Live::Paused,
-                (Some(Transport::Stopped), _) => Live::Idle,
+            let live = match current.state() {
+                SessionState::Starting => Live::Starting,
+                SessionState::Playing => Live::Playing,
+                SessionState::Paused => Live::Paused,
             };
             return Some(Now {
                 asked: &current.asked,
@@ -514,6 +553,11 @@ impl Playback {
             asked,
             live: Live::Failed,
         })
+    }
+
+    /// The session of an output, if it has one.
+    pub(crate) fn session(&self, output: &ConfigKey) -> Option<&Session> {
+        self.outputs.get(output)?.playing.as_ref()
     }
 
     /// The request of Jukelet's the station's output plays or has paused, if any.
@@ -528,9 +572,15 @@ impl Playback {
     }
 
     /// A press on play and pause: the station's output is told to pause what it plays of Jukelet's, or to go on
-    /// with what it paused; with neither, the item last asked for plays again (D19). While a request is still
-    /// starting, or nothing was asked for yet, the press changes nothing and says so (F-RULE-5).
-    pub(crate) fn play_pause(&mut self, surface: SurfaceId, replay: Replay) -> Vec<Output> {
+    /// with what it paused, whoever owns the session; with neither, the item last asked for plays again (D19), in a
+    /// new session of `owner`, the active profile. While a request is still starting, or nothing was asked for yet,
+    /// the press changes nothing and says so (F-RULE-5).
+    pub(crate) fn play_pause(
+        &mut self,
+        surface: SurfaceId,
+        replay: Replay,
+        owner: &ConfigKey,
+    ) -> Vec<Output> {
         let output = self.default_output.clone();
         match self.now().map(|now| now.live) {
             Some(Live::Playing) => vec![
@@ -554,7 +604,7 @@ impl Playback {
             // them, which the owner accepted; `after-stop` does not play again what the output stopped by itself.
             _ => match self.last.clone() {
                 Some(last) if last.output == output && replays(replay, last.ending) => {
-                    self.play(surface, last.item, last.origin)
+                    self.play(surface, last.item, last.origin, owner)
                 }
                 _ => vec![Output::Event(Event::PlayPauseRefused { surface, output })],
             },
@@ -565,7 +615,7 @@ impl Playback {
     /// matters.
     pub(crate) fn waits(&self) -> bool {
         (self.outputs.values()).any(|attached| {
-            attached.playing.as_ref().is_some_and(Current::starting) || attached.failed.is_some()
+            attached.playing.as_ref().is_some_and(Session::starting) || attached.failed.is_some()
         })
     }
 

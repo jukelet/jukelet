@@ -385,11 +385,13 @@ impl Node {
     ) -> Option<Now> {
         let title = self.titles.get(&item).cloned().unwrap_or_default();
         let stream = self.streams.get(output).cloned();
+        let owner = self.core.session(output).map(|session| session.owner);
         Some(Now {
             item,
             title,
             state,
             stream,
+            owner,
         })
     }
 
@@ -500,9 +502,13 @@ pub(super) fn key(tile: &Tile, hash: String) -> Key {
         TileLive::Refused => "cannot be played",
         TileLive::Failed => "did not play",
     };
-    let badges = tile.badges.iter().map(|badge| match badge.kind {
-        BadgeKind::Unavailable => "unavailable",
-    });
+    // An owner badge says whose session it is: "now playing, Fireman Sam, playing, for Mia" (F-SES-6).
+    let badges: Vec<String> = (tile.badges.iter())
+        .map(|badge| match &badge.kind {
+            BadgeKind::Unavailable => "unavailable".to_owned(),
+            BadgeKind::Owner { name, .. } => format!("for {name}"),
+        })
+        .collect();
     // A widget says what it is, and what it shows: "now playing, Fireman Sam, playing". While it shows nothing it
     // says so, after the label and icon its placement shows then, which are not what plays: "Cisza, now playing,
     // nothing" (changed after the review of B5, where that read "now playing, Cisza"). The active profile says whose
@@ -514,7 +520,7 @@ pub(super) fn key(tile: &Tile, hash: String) -> Key {
         Some(Widget::ActiveProfile) => vec!["profile", name.as_str()],
         None => vec![name.as_str(), state],
     };
-    let words: Vec<&str> = (words.into_iter().chain(badges))
+    let words: Vec<&str> = (words.into_iter().chain(badges.iter().map(String::as_str)))
         .filter(|word| !word.is_empty())
         .collect();
     let text = words.join(", ");

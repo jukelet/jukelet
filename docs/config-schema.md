@@ -593,10 +593,13 @@ What the first meeting with a YAML reader (`serde-saphyr` 2.2.0, 2026-11-29) set
   slot with the widget, or dropping it on a screen, is one value. The widget shows what the station's output plays of
   Jukelet's, as the placement whose press started it shows it now (its icon, and its label or else the item's title),
   with its state: the busy indicator while it starts, and the mark of a start that timed out. While nothing plays a
-  slot's key is dark, and a placement shows its own `label` and `icon`. A press on it does nothing. Of the widgets of
-  F-ACT-6 `now-playing` and `active-profile` are read; another name is refused. These choices were decided by the
-  owner on 2026-12-01 (`plan-0.1.md`, section 1, D13), apart from the words a key gives assistive technology, which
-  the owner left open.
+  slot's key is dark, and a placement shows its own `label` and `icon`. A press on it does nothing. On a station that
+  offers more than one profile it says whose session plays (F-SES-6; milestone 0.2, row D1): a badge in its top right
+  corner with the emoji of the profile that was active when the session started, or the first letter of its name for
+  a profile without an emoji, and the words "for <name>" for assistive technology; the owner stays when another
+  profile pauses it or turns the volume. Of the widgets of F-ACT-6 `now-playing` and `active-profile` are read;
+  another name is refused. These choices were decided by the owner on 2026-12-01 (`plan-0.1.md`, section 1, D13),
+  apart from the words a key gives assistive technology, which the owner left open, and the badge of row D1.
 - The active-profile widget (milestone 0.2, row A1; F-PRF-7) is written `widget: active-profile`, where
   `now-playing` may be written. It shows the name and the icon of the station's active profile, whatever its placement
   gives, since a station always has a profile; a press on it does nothing. Its words for assistive technology are
