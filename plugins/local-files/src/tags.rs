@@ -37,17 +37,31 @@ pub fn picture_type(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
-/// Reads the tags of the file at `path`; nothing if it cannot be read as audio.
+/// The largest picture handed over, as a picture file may be at most (D11 of `plan-0.1.md`).
+pub const LARGEST_PICTURE: usize = 8 * 1024 * 1024;
+
+/// Reads the tags of the file at `path`; nothing if it cannot be read as audio. A file that makes the reader panic,
+/// as a broken one might, has no tags: it must not take the node down.
 pub fn read(path: &Path) -> Option<Tags> {
-    let mut tags = Tags::default();
-    let mut duration = None;
-    each_revision(path, |revision| take(&mut tags, revision), &mut duration)?;
-    tags.duration = duration;
-    Some(tags)
+    std::panic::catch_unwind(|| {
+        let mut tags = Tags::default();
+        let mut duration = None;
+        each_revision(path, |revision| take(&mut tags, revision), &mut duration)?;
+        tags.duration = duration;
+        Some(tags)
+    })
+    .ok()
+    .flatten()
 }
 
 /// The first picture the file carries in PNG or JPEG.
 pub fn picture(path: &Path) -> Option<Picture> {
+    std::panic::catch_unwind(|| found_picture(path))
+        .ok()
+        .flatten()
+}
+
+fn found_picture(path: &Path) -> Option<Picture> {
     let mut found = None;
     each_revision(
         path,
@@ -106,7 +120,7 @@ fn each_revision(
         let parameters = &track.codec_params;
         let frames = parameters.n_frames?;
         let rate = parameters.sample_rate.filter(|rate| *rate > 0)?;
-        Some(Duration::from_secs_f64(frames as f64 / f64::from(rate)))
+        Duration::try_from_secs_f64(frames as f64 / f64::from(rate)).ok()
     });
     Some(())
 }

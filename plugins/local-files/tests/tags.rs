@@ -84,6 +84,13 @@ fn a_file_is_described_by_its_tags_and_hands_over_its_picture() {
     assert_eq!(item.title, "Wielki pożar");
     assert_eq!(item.subtitle.as_deref(), Some("Strażak Sam"));
     assert_eq!(item.artwork, Some(Artwork::FromSource));
+    // 40 frames of 1152 samples at 44.1 kHz.
+    assert!(
+        item.duration_ms
+            .is_some_and(|ms| (1000..=1100).contains(&ms)),
+        "{:?}",
+        item.duration_ms
+    );
     let picture = source.artwork("01.mp3".into()).unwrap();
     assert_eq!(
         (picture.media_type.as_str(), picture.bytes.as_slice()),
