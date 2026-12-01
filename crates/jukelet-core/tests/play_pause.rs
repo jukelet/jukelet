@@ -482,3 +482,29 @@ fn paging_keys_do_not_look_like_play_and_pause() {
     assert_eq!(signs.len(), 3, "{signs:?}");
     assert!(signs.contains("➡") && signs.contains("⬅"), "{signs:?}");
 }
+
+/// A press on play and pause waits for its answer through items that only their sources changed (D20), and not
+/// through a change of the station's output, which was not asked (found by the review of C5).
+#[test]
+fn a_press_waits_for_its_answer_while_its_output_stays() {
+    let unanswered = |change: fn(&mut Setup)| {
+        let mut core = node();
+        core.step(press(RADIO));
+        core.step(reported(Transport::Playing));
+        core.step(press(PLAY_PAUSE));
+        let mut changed = setup();
+        change(&mut changed);
+        core.step(Input::SetupChanged {
+            setup: Box::new(changed),
+        });
+        let waited = jukelet_core::TOGGLE_ANSWER.as_millis() as u32;
+        let outputs = core.step(Input::TimePassed { millis: waited });
+        outputs
+            .iter()
+            .any(|output| matches!(output, Output::Event(Event::PlayPauseUnanswered { .. })))
+    };
+    assert!(unanswered(|setup| setup.items[0].title = "Retagged".into()));
+    assert!(!unanswered(|setup| {
+        setup.default_output = "kitchen".parse().unwrap()
+    }));
+}

@@ -503,12 +503,16 @@ impl Core {
             }
             Input::SetupChanged { setup } => {
                 let setup = *setup;
-                // What a key meant may be something else now, unless only the items changed, as their sources
-                // describe them every minute (D20).
-                if self.navigation.differs(&setup.screens, &setup.home) {
+                let keys = self.navigation.differs(&setup.screens, &setup.home);
+                let output = setup.default_output != *self.playback.default_output();
+                // A press on play and pause waits for its answer while the keys and the output are as they were:
+                // items that only their sources changed, as the node finds every minute (D20), leave it.
+                if keys || output {
                     self.toggled = None;
                 }
-                let mut outputs = self.navigation.set(setup.screens, setup.home);
+                // The mark of a refused press goes when what a key means or plays may be something else now.
+                let marks = !keys && !output && self.playback.has_items(&setup.items);
+                let mut outputs = self.navigation.set(setup.screens, setup.home, marks);
                 self.playback
                     .set(setup.items, setup.default_output, setup.transformers);
                 outputs.extend(self.lights.set(setup.light));

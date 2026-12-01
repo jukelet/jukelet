@@ -199,6 +199,12 @@ impl Playback {
         self.transformers = transformers;
     }
 
+    /// Whether these are the items the core knows, as they are described.
+    pub(crate) fn has_items(&self, items: &[Item]) -> bool {
+        items.len() == self.items.len()
+            && (items.iter()).all(|item| self.items.get(&item.id) == Some(item))
+    }
+
     /// The output that presses play on, and whose volume they set.
     pub(crate) fn default_output(&self) -> &ConfigKey {
         &self.default_output
