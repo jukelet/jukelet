@@ -69,13 +69,13 @@ device; such runs need the owner's permission (`CLAUDE.md`).
 
 | No. | Pull request | Hardware | Done |
 |---|---|---|---|
-| C1 | Plugin contract 0.2: volume, position, metadata, containers and codecs | no | yes: contract 0.2 (`plugin-api.md`, section 14, with the words for containers and codecs); resolution matches a form's container and codec against what an output plays, and says so when that is why an item cannot be played; the host takes up the volume with C2 and position and metadata with C4 and C6, and until then passes them over; a device that changes what it declares is still not seen until it leaves and comes back, which the review found before C1 and which C7, with the first output whose declaration can change, takes up |
+| C1 | Plugin contract 0.2: volume, position, metadata, containers and codecs | no | yes: contract 0.2 (`plugin-api.md`, section 14, with the words for containers and codecs); resolution matches a form's container and codec against what an output plays, and says so when that is why an item cannot be played; the host takes up the volume with C2 and position and metadata with C4 and C6, and until then passes them over; a device that changes what it declares is still not seen until it leaves and comes back, which the review found before C1 and which C7, with the first output whose declaration can change, takes up (done in C7) |
 | C2 | Volume as in the PoC: presses summed, one call, a ceiling | no | |
 | C3 | The stream proxy (ADR 0015) and the listener for media on the local network (D1) | no | |
 | C4 | The radio source: a directory of stations and ICY metadata (F-SRC-3) | no | |
 | C5 | Local files: tags, embedded artwork, change watching (F-SRC-2) | no | |
 | C6 | The node's own audio output (F-OUT-4, D5) | yes | |
-| C7 | Sonos: discovery and transport (D4) | yes | |
+| C7 | Sonos: discovery and transport (D4) | yes | yes: `plugins/sonos` with ADR 0029 (proposed): speakers found by SSDP and by `hosts`, named by their rooms, a live stream played as radio with the item's title, transport and position asked once a second; the output suite passed on the owner's SYMFONISK Bookshelf on 2026-12-01 (section 7); volume, events and groups are C8. Order of the stage changed on 2026-12-01: C7 and C8 come before C2 to C6, while the owner's speaker was at hand |
 | C8 | Sonos: events, volume, groups read-only | yes | |
 
 ### D. Stream Deck (S-26)
@@ -1150,3 +1150,22 @@ this part in more detail.
   over 72 characters, "feat(plugin-streamdeck): add the protocol of the 15-key and 32-key devices" (80e7121, 74),
   "feat(plugin-streamdeck): add the surface plugin on the system's HID layer" (fe28ff9, 73) and "fix(plugin-streamdeck):
   retry devices with patience and trust no failed listing" (90e3ed6, 79).
+
+## 7. What is known about Sonos speakers
+
+Observed on 2026-12-01 on the owner's IKEA SYMFONISK Bookshelf (model S33, software 98.0-82170) in the room "Salon",
+from a MacBook on the same network, while building row C7:
+
+- `GetPositionInfo` names a radio station's track as `x-rincon-mp3radio://http://…`, not as the URI it was handed
+  (`x-rincon-mp3radio://…`); `GetMediaInfo` gives that URI back. The plugin therefore tells its own request from
+  another by `GetMediaInfo`.
+- A speaker that cannot open a stream answers `Play` with UPnP error 701, or takes `Play` and stays `STOPPED`. Radio
+  Paradise's `aac-320` answered with HTTP 403 "Too many clients connected" that day and its `mp3-128` did not start;
+  Radio 357 (`http://stream.rcs.revma.com/an1ugyygzk8uv`) was transitioning for about two seconds and then played.
+- A plain HTTP URL of a live stream given as a track is refused with UPnP error 714; as `x-rincon-mp3radio:` it plays.
+- The SSDP search sent by the test program failed with "No route to host" on that Mac, which also has a VPN interface
+  with a route for 239.255.255.250, while the same search from Python found the speaker. With `hosts` the speaker was
+  found. Why the program's search fails there (the route, or macOS's permission for the local network) is not known.
+- The output suite (`plugins/sonos/tests/speaker.rs`) passed with Radio 357. The speaker was left stopped. Its volume
+  was 22 before the runs and 26 after them; the plugin of C7 does not set the volume, and the speaker had been playing
+  through AirPlay before.
