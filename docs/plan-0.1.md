@@ -1204,7 +1204,8 @@ from a MacBook on the same network, while building row C7:
   opens the stream again (seen from Python: `STOPPED` within half a second and for six seconds after, then
   `TRANSITIONING` for two seconds and `PLAYING`). The plugin took that for the end of the request, so the key of
   play and pause (C9, tried on a file) could not go on with a station. The plugin now keeps such a stop of a
-  request it paused as a pause, and the test network stops a station on `Pause` as the speaker does. With that, and
+  station that has played and that it paused as a pause, also when one or two answers after the change still say the
+  old state, and the test network stops a station on `Pause` as the speaker does. With that, and
   with `JUKELET_SONOS_OTHER_STREAM` (FIP, `http://icecast.radiofrance.fr/fip-midfi.mp3`) handed to the speaker by the
   test as a second control point, the whole suite passed, the takeover included: request 4 was reported `stopped`
   once and nothing of FIP. Radio Paradise's `mp3-192` could not stand in for someone else: the speaker answered

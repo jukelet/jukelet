@@ -9,8 +9,9 @@
 //! the stream twice on the room's speaker and stops it; the speaker is left stopped.
 //!
 //! With `JUKELET_SONOS_HOST` and `JUKELET_SONOS_OTHER_STREAM`, another plain HTTP stream, the suite also has someone
-//! else play on the speaker: the test hands the speaker that stream as a second UPnP control point, as the Sonos app
-//! or another program does, and stops it at the end. Without them the takeover is not tried.
+//! else play on the room: the test finds the coordinator of the room's group in the household that speaker belongs
+//! to, hands it that stream as a second UPnP control point, as the Sonos app or another program does, and stops it at
+//! the end. Without them the takeover is not tried.
 
 use jukelet_plugin_api::output::{Device, Output};
 use jukelet_plugin_api::types::{Encoding, HttpStream, PlayableForm};
@@ -25,7 +26,7 @@ struct Real {
     host: Recorder,
     room: String,
     stream: String,
-    /// The speaker's address and a stream someone else plays on it, for the takeover.
+    /// The address of the coordinator of the room's group and a stream someone else plays on it, for the takeover.
     other: Option<(String, String)>,
     /// Whether someone else was made to play, so that the test stops it at the end.
     taken_over: bool,
@@ -143,7 +144,9 @@ fn a_real_speaker_passes_the_output_suite() {
     let stream =
         std::env::var("JUKELET_SONOS_STREAM").expect("JUKELET_SONOS_STREAM is a plain HTTP stream");
     let address = std::env::var("JUKELET_SONOS_HOST").ok();
-    let other = (address.clone()).zip(std::env::var("JUKELET_SONOS_OTHER_STREAM").ok());
+    let other = (address.as_deref())
+        .zip(std::env::var("JUKELET_SONOS_OTHER_STREAM").ok())
+        .map(|(address, stream)| (coordinator(address, &room), stream));
     let host = Recorder::new();
     let mut real = Real {
         plugin: Sonos::new(address.into_iter().collect(), Box::new(host.clone())),
@@ -163,14 +166,41 @@ fn a_real_speaker_passes_the_output_suite() {
     let mut room = OneRoom(real);
     let checked =
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| output::check(&mut room)));
-    // What someone else plays is stopped, also when the suite failed, so that the speaker is left silent.
-    if let (true, Some((address, _))) = (room.0.taken_over, &room.0.other) {
-        speaker::stop(address)
-            .unwrap_or_else(|Failed(reason)| panic!("the speaker does not stop: {reason}"));
-    }
+    // What someone else plays is stopped, also when the suite failed, so that the speaker is left silent. A speaker
+    // that does not stop is told, and does not hide why the suite failed.
+    let stopped = match (room.0.taken_over, &room.0.other) {
+        (true, Some((address, _))) => speaker::stop(address),
+        _ => Ok(()),
+    };
     if let Err(failure) = checked {
+        if let Err(Failed(reason)) = stopped {
+            eprintln!("the speaker does not stop: {reason}");
+        }
         std::panic::resume_unwind(failure);
     }
+    if let Err(Failed(reason)) = stopped {
+        panic!("the speaker does not stop: {reason}");
+    }
+}
+
+/// The address of the coordinator of the room's group, read from the household of the speaker at `address`.
+fn coordinator(address: &str, room: &str) -> String {
+    let members = jukelet_plugin_sonos::topology::read(address)
+        .unwrap_or_else(|Failed(reason)| panic!("the household's groups cannot be read: {reason}"));
+    let id = |member: &jukelet_plugin_sonos::topology::Member| {
+        jukelet_plugin_sonos::device_id(&speaker::Description {
+            udn: member.udn.clone(),
+            room: member.room.clone(),
+            model: String::new(),
+        })
+    };
+    let member = (members.iter())
+        .find(|member| !member.invisible && id(member) == room)
+        .unwrap_or_else(|| panic!("the room '{room}' is not in the household"));
+    (members.iter())
+        .find(|other| other.udn == member.coordinator)
+        .and_then(|coordinator| coordinator.host.clone())
+        .unwrap_or_else(|| panic!("the coordinator of the room '{room}' has no address"))
 }
 
 /// The groups of a real household are read: the room's speaker is among them. Silent.
