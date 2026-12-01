@@ -648,8 +648,8 @@ read at these places:
   allowed. The core's behaviours come with their features: `core.label`, `core.icon` and `core.hidden` with row C2,
   `core.on-enter` and `core.next` with row C3. Collections, which share rungs 6 and 7 with screens, come with
   collections (row G2); rung 10, a mode, with modes (milestone 0.3).
-- The API's query `behaviour.explain` gives the value of a behaviour for a profile (the station's, unless one is
-  given), a screen, a placement, an item and an item type, and every place that sets one there, from the highest
+- The API's query `behaviour.explain` gives the value of a behaviour for a profile (the station's active profile,
+  unless one is given), a screen, a placement, an item and an item type, and every place that sets one there, from the highest
   rung down to the default, each with its rung and the keys that lead to it, as above. Each is what would apply if
   the places above it were cleared. A placement's item is the item unless one is given.
 

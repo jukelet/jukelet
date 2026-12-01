@@ -92,7 +92,7 @@ impl Node {
     }
 
     /// `behaviour.explain`: the value of a behaviour in a context, and every place of the cascade that sets one
-    /// there (ADR 0010, F-BEH-1). Without a profile, the context is the station's profile.
+    /// there (ADR 0010, F-BEH-1). Without a profile, the context is the station's active profile.
     pub fn explain(&self, query: &Explain) -> Result<Explained, Error> {
         let invalid = |reason: &str, message: String| Error {
             kind: ErrorKind::Validation,
@@ -109,7 +109,7 @@ impl Node {
         let profile = query
             .profile
             .as_ref()
-            .unwrap_or(&self.config.station.profile);
+            .unwrap_or(&self.core.active_profile().key);
         if !behaviours.has_profile(profile) {
             return Err(invalid(
                 "no-such-profile",

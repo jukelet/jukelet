@@ -16,7 +16,7 @@ use serde_json::Value;
 pub struct Explain {
     /// The behaviour's key: `core.next`.
     pub behaviour: String,
-    /// The listener's profile; without it, the station's.
+    /// The listener's profile; without it, the station's active profile.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Option<String>")]
     pub profile: Option<ConfigKey>,
