@@ -33,6 +33,9 @@ pub struct LocalFiles {
     tags: RefCell<HashMap<PathBuf, Read>>,
 }
 
+/// How many files' tags are kept before all are dropped and read again as they are needed.
+const KEPT: usize = 4096;
+
 /// The tags of one file, as read.
 #[derive(Debug, Clone)]
 struct Read {
@@ -93,6 +96,10 @@ impl LocalFiles {
 
     /// The names of what a folder offers, in the order people expect. Tags kept of files no longer there are dropped.
     fn names(&self, folder: &Path) -> Result<Vec<String>, Error> {
+        let root = self
+            .root
+            .canonicalize()
+            .map_err(|error| failure(&self.root, &error))?;
         let mut names = Vec::new();
         for entry in folder.read_dir().map_err(|error| failure(folder, &error))? {
             let entry = entry.map_err(|error| failure(folder, &error))?;
@@ -101,14 +108,21 @@ impl LocalFiles {
                 continue;
             };
             let path = entry.path();
-            if !hidden(Some(&name)) && (path.is_dir() || is_audio(&path)) {
+            // A link that leads out of the folder is not offered, as `locate` does not find it; its file is not read.
+            let inside = path
+                .canonicalize()
+                .is_ok_and(|path| path.starts_with(&root));
+            if inside && !hidden(Some(&name)) && (path.is_dir() || is_audio(&path)) {
                 names.push(name);
             }
         }
         names.sort_by(|a, b| natural(a, b));
-        self.tags
-            .borrow_mut()
-            .retain(|path, _| path.parent() != Some(folder) || path.exists());
+        let mut cache = self.tags.borrow_mut();
+        cache.retain(|path, _| path.parent() != Some(folder) || path.exists());
+        // Files reached only by `get`, or in folders deleted whole, are not dropped above; a bound keeps them few.
+        if cache.len() > KEPT {
+            cache.clear();
+        }
         Ok(names)
     }
 
@@ -249,10 +263,6 @@ impl Source for LocalFiles {
         }
         // Read again from the file: pictures are not kept, as they may be large.
         let picture = tags::picture(&path).ok_or(Error::NotFound)?;
-        // As large as a picture file may be (D11 of `plan-0.1.md`).
-        if picture.bytes.len() > tags::LARGEST_PICTURE {
-            return Err(Error::NotFound);
-        }
         Ok(Picture {
             media_type: picture.media_type.into(),
             bytes: picture.bytes,
