@@ -62,15 +62,46 @@ pub fn send(request: &Request) -> Result<Reply, Failed> {
     stream.set_write_timeout(Some(PATIENCE)).map_err(fail)?;
     stream.write_all(&head(request)).map_err(fail)?;
     stream.write_all(request.body).map_err(fail)?;
+    // Read until the reply is whole, which a speaker that keeps the connection open never says by closing it.
     let mut received = Vec::new();
-    (&mut stream)
-        .take(LARGEST_REPLY as u64 + 1)
-        .read_to_end(&mut received)
-        .map_err(fail)?;
-    if received.len() > LARGEST_REPLY {
-        return Err(Failed(format!("{}: the reply is too long", request.host)));
+    let mut buffer = [0; 8192];
+    loop {
+        if complete(&received) {
+            break;
+        }
+        match stream.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => received.extend_from_slice(&buffer[..read]),
+            Err(error) => return Err(fail(error)),
+        }
+        if received.len() > LARGEST_REPLY {
+            return Err(Failed(format!("{}: the reply is too long", request.host)));
+        }
     }
     parse(&received).map_err(|reason| Failed(format!("{}: {reason}", request.host)))
+}
+
+/// Whether what came so far is a whole reply: its headers and as much of its body as they announce, or the last
+/// chunk. A reply that announces neither lasts until the connection ends.
+fn complete(received: &[u8]) -> bool {
+    let Some(end) = find(received, b"\r\n\r\n") else {
+        return false;
+    };
+    let head = String::from_utf8_lossy(&received[..end]).to_ascii_lowercase();
+    let header = |name: &str| {
+        (head.split("\r\n").skip(1))
+            .filter_map(|line| line.split_once(':'))
+            .find(|(header, _)| header.trim() == name)
+            .map(|(_, value)| value.trim().to_owned())
+    };
+    let body = &received[end + 4..];
+    if header("transfer-encoding").is_some_and(|value| value == "chunked") {
+        return body.ends_with(b"0\r\n\r\n") && unchunk(body).is_ok();
+    }
+    match header("content-length").and_then(|length| length.parse::<usize>().ok()) {
+        Some(length) => body.len() >= length,
+        None => false,
+    }
 }
 
 fn resolve(host: &str) -> Result<SocketAddr, Failed> {
@@ -187,6 +218,53 @@ mod tests {
             (reply.status, reply.body.as_slice()),
             (500, &b"<fault/>"[..])
         );
+    }
+
+    #[test]
+    fn a_reply_is_whole_once_its_body_or_its_last_chunk_is_there() {
+        assert!(!complete(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n"));
+        assert!(!complete(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhel"
+        ));
+        assert!(complete(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello"
+        ));
+        assert!(!complete(
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n"
+        ));
+        assert!(complete(
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n"
+        ));
+        assert!(!complete(b"HTTP/1.0 200 OK\r\n\r\nuntil the end"));
+    }
+
+    /// A server that answers and keeps the connection open: the reply is taken without waiting for the end.
+    #[test]
+    fn a_whole_reply_is_taken_although_the_connection_stays_open() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let host = listener.local_addr().unwrap().to_string();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0; 1024];
+            let _ = stream.read(&mut request);
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                .unwrap();
+            // Held open for longer than a request may wait.
+            std::thread::sleep(PATIENCE + std::time::Duration::from_secs(1));
+        });
+        let started = std::time::Instant::now();
+        let reply = send(&Request {
+            method: "GET",
+            host: &host,
+            path: "/",
+            headers: &[],
+            body: &[],
+        })
+        .unwrap();
+        assert_eq!(reply.body, b"ok");
+        assert!(started.elapsed() < PATIENCE);
+        drop(server);
     }
 
     #[test]

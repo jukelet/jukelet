@@ -11,6 +11,7 @@
 pub mod http;
 pub mod speaker;
 pub mod ssdp;
+pub mod topology;
 pub mod worker;
 pub mod xml;
 
@@ -21,7 +22,7 @@ use speaker::Description;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
-use worker::{Command, Found, Network, Report, Worker, discover};
+use worker::{Command, Found, Network, Report, Searcher, Worker};
 
 /// How often the plugin looks for speakers that came or went.
 pub const SEARCH: Duration = Duration::from_secs(60);
@@ -35,9 +36,23 @@ pub const CODECS: [&str; 6] = ["aac", "alac", "flac", "mp3", "pcm", "vorbis"];
 pub fn device_id(description: &Description) -> String {
     let word = |text: &str| {
         let mut word = String::new();
-        for character in text.chars().flat_map(char::to_lowercase) {
+        // Marks written after a letter, as a name in decomposed form has them, are left out with the letter kept.
+        let letters = (text.chars())
+            .flat_map(char::to_lowercase)
+            .filter(|character| !('\u{300}'..='\u{36f}').contains(character));
+        for character in letters {
             let plain = match character {
                 'a'..='z' | '0'..='9' => Some(character),
+                'æ' => {
+                    word.push('a');
+                    Some('e')
+                }
+                'œ' => {
+                    word.push('o');
+                    Some('e')
+                }
+                'đ' | 'ð' => Some('d'),
+                'ı' => Some('i'),
                 'ą' | 'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => Some('a'),
                 'ć' | 'ç' | 'č' => Some('c'),
                 'ę' | 'è' | 'é' | 'ê' | 'ë' | 'ě' => Some('e'),
@@ -65,6 +80,21 @@ pub fn device_id(description: &Description) -> String {
         word(&description.udn)
     } else {
         room
+    }
+}
+
+/// An address of the setting `hosts`, as the plugin takes it: an IPv4 address or a host name, without a port, as a
+/// speaker serves on port 1400 only.
+pub fn check_host(text: &str) -> Result<(), String> {
+    let name = !text.is_empty()
+        && (text.chars())
+            .all(|character| character.is_ascii_alphanumeric() || matches!(character, '.' | '-'));
+    match name {
+        true => Ok(()),
+        false => Err(format!(
+            "'{text}' is not an IPv4 address or a host name without a port; a speaker is always at port {}",
+            speaker::PORT
+        )),
     }
 }
 
@@ -114,10 +144,9 @@ impl Threads {
         let found = messages.clone();
         let searcher = network.clone();
         std::thread::spawn(move || {
-            let mut known = Vec::new();
+            let mut searching = Searcher::new(hosts);
             loop {
-                let (speakers, log) = discover(&*searcher, &hosts, &known);
-                known = speakers.clone();
+                let (speakers, log) = searching.search(&*searcher);
                 if found.send(Message::Found(speakers, log)).is_err() {
                     return;
                 }
@@ -177,8 +206,7 @@ impl Runner for Threads {
 /// The work done when the plugin is polled, at the time the test names.
 struct Inline {
     network: Arc<dyn Network>,
-    hosts: Vec<String>,
-    known: Vec<Found>,
+    searcher: Searcher,
     worker: Worker,
     next_search: Option<Instant>,
 }
@@ -192,8 +220,7 @@ impl Runner for Inline {
         let mut reports = Vec::new();
         if self.next_search.is_none_or(|next| next <= now) {
             self.next_search = Some(now + SEARCH);
-            let (speakers, log) = discover(&*self.network, &self.hosts, &self.known);
-            self.known = speakers.clone();
+            let (speakers, log) = self.searcher.search(&*self.network);
             reports.extend(log.into_iter().map(Report::Log));
             self.worker.found(speakers);
         }
@@ -223,8 +250,7 @@ impl Sonos {
         let worker = Worker::new(network.clone());
         let runner = Inline {
             network,
-            hosts,
-            known: Vec::new(),
+            searcher: Searcher::new(hosts),
             worker,
             next_search: None,
         };
@@ -365,6 +391,16 @@ mod tests {
         assert_eq!(device_id(&named("Salon")), "salon");
         assert_eq!(device_id(&named("Pokój Mii")), "pokoj-mii");
         assert_eq!(device_id(&named("  Łazienka (góra) ")), "lazienka-gora");
+        assert!(check_host("192.168.1.20").is_ok() && check_host("salon.lan").is_ok());
+        for wrong in ["192.168.1.20:1400", "fe80::1", "", "http://salon"] {
+            assert!(check_host(wrong).is_err(), "{wrong}");
+        }
+        assert_eq!(
+            device_id(&named("Poko\u{301}j Mii")),
+            "pokoj-mii",
+            "decomposed"
+        );
+        assert_eq!(device_id(&named("Kæreste İda")), "kaereste-ida");
         assert_eq!(device_id(&named("寝室")), "rincon-000e58a0b1c201400");
     }
 }

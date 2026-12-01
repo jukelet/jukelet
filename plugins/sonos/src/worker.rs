@@ -3,6 +3,7 @@
 
 use crate::http::Failed;
 use crate::speaker::{self, Description, PositionInfo};
+use crate::topology::Member;
 use jukelet_plugin_api::output::{Position, Transport};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -21,6 +22,8 @@ pub trait Network: Send + Sync + 'static {
     fn transport_state(&self, host: &str) -> Result<String, Failed>;
     fn current_uri(&self, host: &str) -> Result<String, Failed>;
     fn position_info(&self, host: &str) -> Result<PositionInfo, Failed>;
+    /// The speakers of the household the speaker at `host` belongs to, with their groups.
+    fn topology(&self, host: &str) -> Result<Vec<Member>, Failed>;
 }
 
 /// The local network, as it is.
@@ -48,50 +51,123 @@ impl Network for Lan {
     fn position_info(&self, host: &str) -> Result<PositionInfo, Failed> {
         speaker::position_info(host)
     }
+    fn topology(&self, host: &str) -> Result<Vec<Member>, Failed> {
+        crate::topology::read(host)
+    }
 }
 
-/// A speaker that was found: its address and its description.
+/// A speaker that was found: its address, its description, and the address of the coordinator of its group, which
+/// takes the transport commands for it (its own when it plays alone).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Found {
     pub host: String,
     pub description: Description,
+    pub coordinator: String,
 }
 
-/// Looks for speakers: those that answer a search, those named in the settings, and those found before. A
-/// speaker is found if it describes itself; one found under two addresses is kept under the first.
-pub fn discover(
-    network: &dyn Network,
-    hosts: &[String],
-    known: &[Found],
-) -> (Vec<Found>, Vec<String>) {
-    let mut log = Vec::new();
-    let mut candidates: BTreeSet<String> = hosts.iter().cloned().collect();
-    candidates.extend(known.iter().map(|found| found.host.clone()));
-    match network.search() {
-        Ok(answered) => candidates.extend(answered),
-        Err(reason) => log.push(format!("the search for Sonos speakers failed: {reason}")),
-    }
-    let mut found: Vec<Found> = Vec::new();
-    for host in candidates {
-        match network.describe(&host) {
-            Ok(description) => {
-                if !found
-                    .iter()
-                    .any(|other| other.description.udn == description.udn)
-                {
-                    found.push(Found { host, description });
-                }
-            }
-            // A speaker named in the settings that does not answer is worth a line; one that was found before
-            // and is gone now is said by its leaving.
-            Err(Failed(reason)) if hosts.contains(&host) => {
-                log.push(format!("no Sonos speaker answers at {reason}"))
-            }
-            Err(_) => {}
+/// How many searches in a row a speaker found before may miss before it is taken for gone: a speaker that is busy
+/// or a network that drops a packet is not a speaker that left.
+pub const MISSES: u8 = 3;
+
+/// Looks for the speakers of the network, a search at a time, and remembers what it found.
+pub struct Searcher {
+    hosts: Vec<String>,
+    /// The speakers found before, by UDN, with how many searches in a row missed them.
+    known: BTreeMap<String, (Found, u8)>,
+}
+
+impl Searcher {
+    /// A searcher that also tries `hosts`, addresses of speakers that a search on the network may not find.
+    pub fn new(hosts: Vec<String>) -> Self {
+        Self {
+            hosts,
+            known: BTreeMap::new(),
         }
     }
-    found.sort_by(|a, b| a.description.udn.cmp(&b.description.udn));
-    (found, log)
+
+    /// Looks for speakers: those that answer a search, those named in the settings and those found before; a
+    /// speaker is found if it describes itself. Their zone group state says which speaker coordinates each group and
+    /// which play only as a part of another: a room with several speakers, as a stereo pair or a home theatre is, is
+    /// one speaker, the one the household shows. Of two speakers that would have one name, the first by UDN is
+    /// kept. Returns the speakers and lines for the log.
+    pub fn search(&mut self, network: &dyn Network) -> (Vec<Found>, Vec<String>) {
+        let mut log = Vec::new();
+        let mut candidates: BTreeSet<String> = self.hosts.iter().cloned().collect();
+        candidates.extend(self.known.values().map(|(found, _)| found.host.clone()));
+        match network.search() {
+            Ok(answered) => candidates.extend(answered),
+            Err(reason) => log.push(format!("the search for Sonos speakers failed: {reason}")),
+        }
+        let mut described: BTreeMap<String, (String, Description)> = BTreeMap::new();
+        for host in candidates {
+            match network.describe(&host) {
+                Ok(description) => {
+                    described
+                        .entry(description.udn.clone())
+                        .or_insert((host, description));
+                }
+                // A speaker named in the settings that does not answer is worth a line; one that was found before
+                // and is gone now is said by its leaving.
+                Err(Failed(reason)) if self.hosts.contains(&host) => {
+                    log.push(format!("no Sonos speaker answers at {reason}"));
+                }
+                Err(_) => {}
+            }
+        }
+        let members = (described.values()).find_map(|(host, _)| network.topology(host).ok());
+        let mut found: Vec<Found> = match members {
+            Some(members) => {
+                let host_of = |udn: &str| {
+                    (members.iter())
+                        .find(|member| member.udn == udn)
+                        .and_then(|member| member.host.clone())
+                };
+                let invisible = |udn: &str| {
+                    (members.iter()).any(|member| member.udn == udn && member.invisible)
+                };
+                let coordinator_of = |udn: &str| {
+                    (members.iter())
+                        .find(|member| member.udn == udn)
+                        .and_then(|member| host_of(&member.coordinator))
+                };
+                (described.into_values())
+                    .filter(|(_, description)| !invisible(&description.udn))
+                    .map(|(host, description)| Found {
+                        coordinator: coordinator_of(&description.udn)
+                            .unwrap_or_else(|| host.clone()),
+                        host,
+                        description,
+                    })
+                    .collect()
+            }
+            // Without the groups, each speaker that described itself plays alone.
+            None => (described.into_values())
+                .map(|(host, description)| Found {
+                    coordinator: host.clone(),
+                    host,
+                    description,
+                })
+                .collect(),
+        };
+        found.sort_by(|a, b| a.description.udn.cmp(&b.description.udn));
+        let mut names = BTreeSet::new();
+        found.retain(|speaker| names.insert(crate::device_id(&speaker.description)));
+        // A speaker found before stays for a few searches that miss it.
+        let mut known = BTreeMap::new();
+        for speaker in &found {
+            known.insert(speaker.description.udn.clone(), (speaker.clone(), 0));
+        }
+        for (udn, (speaker, missed)) in std::mem::take(&mut self.known) {
+            let name = crate::device_id(&speaker.description);
+            if !known.contains_key(&udn) && missed + 1 < MISSES && names.insert(name) {
+                found.push(speaker.clone());
+                known.insert(udn, (speaker, missed + 1));
+            }
+        }
+        self.known = known;
+        found.sort_by(|a, b| a.description.udn.cmp(&b.description.udn));
+        (found, log)
+    }
 }
 
 /// What the plugin is asked to do.
@@ -136,8 +212,9 @@ struct Active {
     asked: u32,
     /// When the speaker is next asked about it.
     next: Instant,
-    /// Whether the last question went unanswered, so that a speaker that does not answer is said once.
-    unanswered: bool,
+    /// How many questions in a row went unanswered: a speaker that does not answer is said once, and asked more
+    /// rarely, so that it does not keep the plugin from its other speakers.
+    unanswered: u32,
 }
 
 /// The speakers and Jukelet's requests on them.
@@ -206,17 +283,16 @@ impl Worker {
                             reported: None,
                             asked: 0,
                             next: now,
-                            unanswered: false,
+                            unanswered: 0,
                         };
                         self.active.insert(device, active);
                     }
                     Err(Failed(reason)) => self.ended(device, play, reason),
                 }
             }
+            // A speaker is told to stop also when no request of Jukelet's is known to play on it: one that took a
+            // request after its answer came too late plays it all the same.
             Command::Stop { device } => {
-                if !self.active.contains_key(&device) {
-                    return;
-                }
                 let Some(host) = self.host(&device) else {
                     return self.end(&device, Transport::Stopped);
                 };
@@ -250,14 +326,16 @@ impl Worker {
             let Some(active) = self.active.get_mut(&device) else {
                 continue;
             };
-            active.next = now + ASK;
             let (state, uri, position) = match answer {
                 Ok(answer) => {
-                    active.unanswered = false;
+                    active.unanswered = 0;
+                    active.next = now + ASK;
                     answer
                 }
                 Err(Failed(reason)) => {
-                    if !std::mem::replace(&mut active.unanswered, true) {
+                    active.unanswered += 1;
+                    active.next = now + ASK * 2u32.pow(active.unanswered.min(5));
+                    if active.unanswered == 1 {
                         self.reports.push(Report::Log(format!(
                             "the speaker '{device}' does not say how it plays: {reason}"
                         )));
@@ -319,8 +397,11 @@ impl Worker {
         std::mem::take(&mut self.reports)
     }
 
+    /// Where the transport of a speaker is: the coordinator of its group.
     fn host(&self, device: &str) -> Option<String> {
-        self.speakers.get(device).map(|found| found.host.clone())
+        self.speakers
+            .get(device)
+            .map(|found| found.coordinator.clone())
     }
 
     /// The request on the speaker is over.

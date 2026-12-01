@@ -184,6 +184,10 @@ impl Plugins for Linked {
                         })
                         .ok_or("'hosts' is a list of addresses, as text")?,
                 };
+                for host in &hosts {
+                    jukelet_plugin_sonos::check_host(host)
+                        .map_err(|reason| format!("'hosts': {reason}"))?;
+                }
                 let speakers = Rc::new(RefCell::new(Sonos::new(hosts, host)));
                 self.speakers.borrow_mut().push(Rc::downgrade(&speakers));
                 Ok(Box::new(Speakers(speakers)))
