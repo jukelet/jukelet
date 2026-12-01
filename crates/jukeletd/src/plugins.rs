@@ -16,6 +16,7 @@ use jukelet_plugin_api::surface::{Device as SurfaceDevice, Image, KeyGrid, Surfa
 use jukelet_plugin_api::types::Error;
 use jukelet_plugin_local_files::LocalFiles;
 use jukelet_plugin_local_output::{LocalOutput, START_VOLUME};
+use jukelet_plugin_radio::{RADIO_BROWSER, Radio, Station};
 use jukelet_plugin_simulators::{SimulatedOutput, VirtualSurface};
 use jukelet_plugin_sonos::Sonos;
 use jukelet_plugin_streamdeck::StreamDeck;
@@ -153,9 +154,34 @@ fn changed(
 }
 
 impl Plugins for Linked {
-    /// `local-files` with `settings: { roots: [<folder>] }`. One folder for now.
+    /// `local-files` with `settings: { roots: [<folder>] }`. One folder for now. `radio`, with the optional settings
+    /// `stations: { <key>: { name, url } }` and `directory`: `true` (without it), `false`, or the address of a
+    /// radio-browser server; the directory is read with the node's HTTPS client (ADR 0031).
     fn source(&self, plugin: &Slug, settings: &Settings) -> Result<Box<dyn Source>, String> {
         match plugin.as_str() {
+            "radio" => {
+                let stations = radio_stations(settings)?;
+                let directory = match settings.get("directory") {
+                    None => Some(RADIO_BROWSER.to_owned()),
+                    Some(value) => match (value.as_bool(), value.as_str()) {
+                        (Some(true), _) => Some(RADIO_BROWSER.to_owned()),
+                        (Some(false), _) => None,
+                        (_, Some(address)) if address.starts_with("https://") => {
+                            Some(address.to_owned())
+                        }
+                        _ => {
+                            return Err("'directory' is true, false, or the https address of a radio-browser \
+                                        server"
+                                .into());
+                        }
+                    },
+                };
+                let fetch: jukelet_plugin_radio::Fetch = Box::new(jukelet_host::http::fetch);
+                Ok(Box::new(Radio::new(
+                    stations,
+                    directory.map(|base| (base, fetch)),
+                )))
+            }
             "local-files" => {
                 let roots = settings.get("roots").and_then(|roots| roots.as_array());
                 match roots.map(Vec::as_slice) {
@@ -398,4 +424,33 @@ impl Surface for Decks {
     fn set_brightness(&mut self, device: String, percent: u8) -> Result<(), Error> {
         self.0.borrow_mut().set_brightness(device, percent)
     }
+}
+
+/// The stations of the setting `stations` of the radio source, in the order written.
+fn radio_stations(settings: &Settings) -> Result<Vec<Station>, String> {
+    let Some(stations) = settings.get("stations") else {
+        return Ok(Vec::new());
+    };
+    let stations = stations
+        .as_object()
+        .ok_or("'stations' is a map from a key to { name, url }")?;
+    let mut found = Vec::new();
+    for (key, station) in stations {
+        let text = |field: &str| {
+            (station.get(field))
+                .and_then(|value| value.as_str())
+                .map(str::to_owned)
+                .ok_or(format!("the station '{key}' needs '{field}', as text"))
+        };
+        let station = Station {
+            key: key.clone(),
+            name: text("name")?,
+            url: text("url")?,
+        };
+        station
+            .check()
+            .map_err(|reason| format!("'stations': {reason}"))?;
+        found.push(station);
+    }
+    Ok(found)
 }

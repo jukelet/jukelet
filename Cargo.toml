@@ -22,6 +22,7 @@ jukelet-host = { path = "crates/jukelet-host", version = "0.0.0" }
 jukelet-plugin-api = { path = "crates/jukelet-plugin-api", version = "0.0.0" }
 jukelet-plugin-local-files = { path = "plugins/local-files", version = "0.0.0" }
 jukelet-plugin-local-output = { path = "plugins/local-output", version = "0.0.0" }
+jukelet-plugin-radio = { path = "plugins/radio", version = "0.0.0" }
 jukelet-plugin-simulators = { path = "sdk/simulators", version = "0.0.0" }
 jukelet-plugin-sonos = { path = "plugins/sonos", version = "0.0.0" }
 jukelet-plugin-streamdeck = { path = "plugins/streamdeck", version = "0.0.0" }

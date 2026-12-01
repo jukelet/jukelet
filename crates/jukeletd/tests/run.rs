@@ -246,3 +246,33 @@ fn the_stream_deck_plugin_takes_no_settings() {
         "{said}"
     );
 }
+
+/// The radio source checks the stations of its settings when the node starts, and says which is wrong.
+#[test]
+fn the_radio_source_checks_its_stations() {
+    let with = |stations: &str| {
+        let source = format!(
+            "sources:\n  radio:\n    plugin: radio\n    settings: {{ directory: false, stations: {stations} }}\n"
+        );
+        let configuration = CONFIGURATION.replacen("sources:\n", &source, 1);
+        let (_, file) = folder("run-radio", &configuration);
+        let output = Command::new(env!("CARGO_BIN_EXE_jukeletd"))
+            .args(["run", "--port", "0"])
+            .arg(&file)
+            .output()
+            .expect("the program starts");
+        (
+            output.status.code(),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        )
+    };
+    let (code, said) = with(r#"{ Trojka: { name: Trójka, url: "http://a.test/x" } }"#);
+    assert_eq!(code, Some(1), "{said}");
+    assert!(said.contains("'Trojka' is not a key"), "{said}");
+    let (code, said) = with(r#"{ trojka: { name: Trójka, url: "ftp://a.test/x" } }"#);
+    assert_eq!(code, Some(1), "{said}");
+    assert!(said.contains("no http or https address"), "{said}");
+    let (code, said) = with(r#"{ trojka: { url: "http://a.test/x" } }"#);
+    assert_eq!(code, Some(1), "{said}");
+    assert!(said.contains("needs 'name'"), "{said}");
+}
