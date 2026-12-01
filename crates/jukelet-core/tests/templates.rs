@@ -193,7 +193,7 @@ fn every_page(
 ) -> Vec<Vec<String>> {
     let mut seen = vec![first];
     for page in 1..pages {
-        assert_eq!(seen.last().unwrap()[next], "▶");
+        assert_eq!(seen.last().unwrap()[next], "➡");
         let turned = core.step(press(surface, next));
         assert_eq!(events(&turned), [Event::PageTurned { surface, page }]);
         let (number, count, keys) = shown(&turned, surface);
@@ -248,23 +248,23 @@ fn s_18_one_screen_two_devices_with_fixed_slots_for_back_and_paging() {
     assert_eq!((page, pages), (0, 2));
     assert_eq!(keys[..3], strings(&["↩", "Story 34", "Story 1"]));
     assert_eq!(keys[7], "🏠");
-    assert_eq!(keys[30..], strings(&["", "▶"]));
+    assert_eq!(keys[30..], strings(&["", "➡"]));
     let xl_pages = every_page(&mut core, XL, keys, pages, 31);
     for keys in &xl_pages {
         assert_eq!((keys[0].as_str(), keys[7].as_str()), ("↩", "🏠"));
     }
-    assert_eq!(xl_pages[1][30..], strings(&["◀", ""]));
+    assert_eq!(xl_pages[1][30..], strings(&["⬅", ""]));
     assert_eq!(stories_on(&xl_pages), all_stories(34));
 
     // The Mini has no variant: the same slots, at the same anchors, and two stories a page between them.
     let (page, pages, keys) = shown(&mini_first, MINI);
     assert_eq!((page, pages), (0, 17));
-    assert_eq!(keys, ["↩", "Story 1", "🏠", "Story 2", "", "▶"]);
+    assert_eq!(keys, ["↩", "Story 1", "🏠", "Story 2", "", "➡"]);
     let mini_pages = every_page(&mut core, MINI, keys, pages, 5);
     for keys in &mini_pages[1..] {
         assert_eq!(
             (keys[0].as_str(), keys[2].as_str(), keys[4].as_str()),
-            ("↩", "🏠", "◀")
+            ("↩", "🏠", "⬅")
         );
     }
     assert_eq!(stories_on(&mini_pages), all_stories(34));
@@ -314,7 +314,7 @@ fn a_paging_slot_turns_the_pages_and_holds_a_story_when_there_are_none_to_turn()
     let more = core.step(changed(templated(5, Layout::Automatic)));
     assert_eq!(
         shown(&more, MINI),
-        (0, 3, strings(&["↩", "Story 1", "🏠", "Story 2", "", "▶"]))
+        (0, 3, strings(&["↩", "Story 1", "🏠", "Story 2", "", "➡"]))
     );
     // A press on the dark paging key does nothing.
     assert_eq!(core.step(press(MINI, 4)), []);
@@ -451,7 +451,7 @@ fn a_setup_that_validation_would_refuse_shows_every_story() {
     assert_eq!(events(&stories), opened(row, "stories"));
     let (page, pages, keys) = shown(&stories, row);
     assert_eq!((page, pages), (0, 5));
-    assert_eq!(keys, ["Story 1", "", "▶"]);
+    assert_eq!(keys, ["Story 1", "", "➡"]);
     let pages = every_page(&mut core, row, keys, 5, 2);
     assert_eq!(stories_on(&pages), all_stories(5));
 }

@@ -13,7 +13,7 @@ const shown: Shown = {
   keys: [
     { tile: "aaaa", label: "Twinkle, Twinkle", live: "playing", text: "Twinkle, Twinkle, playing" },
     { tile: "bbbb", label: "Scale", live: "idle", text: "Scale" },
-    { tile: "cccc", label: "", live: "idle", text: "▶" },
+    { tile: "cccc", label: "", live: "idle", text: "➡" },
     { tile: "dddd", label: "", live: "idle", text: "" },
   ],
 };
@@ -31,7 +31,7 @@ describe("a control surface in the browser", () => {
   it("shows every key as a button named by the tile's text", () => {
     render(Surface, { shown, onpress: () => {} });
     const names = screen.getAllByRole("button").map((button) => button.getAttribute("aria-label"));
-    expect(names).toEqual(["Twinkle, Twinkle, playing", "Scale", "▶", "Empty key"]);
+    expect(names).toEqual(["Twinkle, Twinkle, playing", "Scale", "➡", "Empty key"]);
     expect(screen.getByRole("group", { name: "Control surface" })).toBeTruthy();
   });
 

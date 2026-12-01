@@ -255,7 +255,7 @@ fn paging_shows_in_the_screen() {
     let mut home = household(&format!("{HOUSEHOLD}{more}"));
     let first = screen(&home);
     assert_eq!((first.page, first.pages), (0, 2));
-    assert_eq!(first.keys[5].text, "▶", "a paging key has no words yet");
+    assert_eq!(first.keys[5].text, "➡", "a paging key has no words yet");
 
     home.node.press(&press(5)).unwrap();
     let second = screen(&home);
