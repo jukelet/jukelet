@@ -38,25 +38,30 @@ Option 2, as the owner decided.
   starts and every minute after, and the addresses in the setting `hosts`, for networks that filter multicast. A
   speaker is described by `http://<address>:1400/xml/device_description.xml`. Its device identifier is the name of
   its room as a word, as a station names its output: lower case, letters without their diacritics, anything else a
-  hyphen (`Pokój Mii` is `pokoj-mii`); Sonos keeps room names distinct. A speaker whose room is renamed is a new
-  device, and a room whose name gives no word is named by its UDN (`rincon-…`).
+  hyphen, with the marks of a decomposed name left out (`Pokój Mii` is `pokoj-mii`). A room with several speakers, as a
+  stereo pair or a home theatre is, is one device: the speaker the household shows, while the speakers that play only
+  as a part of it are not devices. A speaker whose room is renamed is a new device, and a room whose name gives no word
+  is named by its UDN (`rincon-…`). A speaker found before is gone when three searches in a row miss it.
 - **Control**: SOAP over HTTP/1.1 to port 1400: `AVTransport` (`SetAVTransportURI`, `Play`, `Stop`,
-  `GetTransportInfo`, `GetPositionInfo`) and `RenderingControl` (`GetVolume`, `SetVolume`). A live stream is handed
+  `GetTransportInfo`, `GetMediaInfo`, `GetPositionInfo`) and `RenderingControl` (`GetVolume`, `SetVolume`). A live stream is handed
   over as `x-rincon-mp3radio://…`, the speaker's radio mode, and any other stream as its plain URL; both with
   DIDL-Lite metadata that carries the item's title.
 - **What a speaker accepts**: HTTP streams with the scheme `http` (HTTPS through the stream proxy, ADR 0015), in the
   containers `adts`, `flac`, `hls`, `mp3`, `mp4`, `ogg`, `wav` and the codecs `aac`, `alac`, `flac`, `mp3`, `pcm`,
   `vorbis`, as Sonos lists its supported formats (support article 79 and the developer page "Supported audio
   formats", read on 2026-12-01; HLS from the developer documentation); no service URIs and no local files in 0.1.
-- **Concurrency**: the plugin keeps one thread of its own for the network. A call from the host queues a command and
-  returns; the thread sends it with a timeout of a few seconds. What the speaker answers and reports is queued for
+- **Concurrency**: the plugin keeps two threads of its own for the network: one searches, once a minute, and one sends
+  the commands and asks the speakers that play. A call from the host queues a command and returns; the thread sends
+  it with a timeout of a few seconds, and asks a speaker that does not answer more and more rarely, so that it does not
+  keep the others waiting. What the speaker answers and reports is queued for
   the host and handed over when the program calls the plugin's `poll` on the node's thread, as the Stream Deck plugin
   does.
 - **Transport**: row C7 asks the speaker for its transport while a request is starting or playing; row C8 adds UPnP
   eventing (`SUBSCRIBE` to `AVTransport` and `RenderingControl`), with a listener the plugin opens on the local
   network for the speaker's `NOTIFY` only, and keeps asking, more rarely, so that a lost event is not a lost state.
-- **Groups (C8)**: `ZoneGroupTopology` is read to name a speaker's group and coordinator; transport commands for a
-  speaker in a group go to its coordinator. Jukelet does not group or ungroup speakers in 0.1.
+- **Groups**: `ZoneGroupTopology` is read at each search to know each speaker's coordinator and the speakers that
+  play only as a part of another (C7); transport commands for a speaker in a group go to its coordinator. Row C8
+  reports a change of the groups as it happens. Jukelet does not group or ungroup speakers in 0.1.
 - **XML**: the few elements read (device description, SOAP replies, `LastChange` events, the zone group state) are
   read by a small reader in the crate that unescapes entities and ignores everything else; values written into SOAP
   and DIDL are escaped. No XML library is linked.
