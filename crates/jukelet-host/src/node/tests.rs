@@ -76,6 +76,7 @@ impl Plugins for Simulated {
             id: "speaker".into(),
             name: "Speaker".into(),
             accepts: Default::default(),
+            volume: false,
         };
         Ok(Box::new(SimulatedOutput::new(vec![speaker], host)))
     }

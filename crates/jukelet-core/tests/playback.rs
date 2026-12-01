@@ -6,7 +6,7 @@ use jukelet_core::{
 use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::item::Item;
 use jukelet_domain::layout::Grid;
-use jukelet_domain::playback::{Accepts, Form, NotPlayable, Plan, Scheme, Transformer};
+use jukelet_domain::playback::{Accepts, Encoding, Form, NotPlayable, Plan, Scheme, Transformer};
 use jukelet_domain::screen::{Placement, Screen, Target};
 use jukelet_domain::tile::Live;
 use std::collections::BTreeMap;
@@ -31,7 +31,10 @@ fn bookworm() -> Item {
         "local-files",
         path,
         "Mól książkowy",
-        vec![Form::LocalFile { path: path.into() }],
+        vec![Form::LocalFile {
+            path: path.into(),
+            encoding: Encoding::default(),
+        }],
     )
 }
 
@@ -44,6 +47,7 @@ fn radio() -> Item {
         vec![Form::HttpStream {
             scheme: Scheme::Http,
             url: url.into(),
+            encoding: Encoding::default(),
         }],
     )
 }

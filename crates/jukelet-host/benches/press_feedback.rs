@@ -135,6 +135,14 @@ impl Output for TimedOutput {
     fn stop(&mut self, device: String) -> Result<(), Error> {
         self.inner.borrow_mut().stop(device)
     }
+
+    fn volume(&mut self, device: String) -> Result<u8, Error> {
+        self.inner.borrow_mut().volume(device)
+    }
+
+    fn set_volume(&mut self, device: String, percent: u8) -> Result<(), Error> {
+        self.inner.borrow_mut().set_volume(device, percent)
+    }
 }
 
 /// The plugins of the benchmark, and the hands it keeps on the devices.
@@ -151,6 +159,7 @@ impl Plugins for Bench {
         let tracks = (0..self.keys).map(|index| {
             let stream = PlayableForm::HttpStream(HttpStream {
                 url: format!("http://stream.example/{index}.mp3"),
+                encoding: Default::default(),
             });
             Entry::track(
                 &format!("track-{index}"),
@@ -175,6 +184,7 @@ impl Plugins for Bench {
             id: "speaker".into(),
             name: "Speaker".into(),
             accepts,
+            volume: false,
         };
         let inner = Rc::new(RefCell::new(SimulatedOutput::new(vec![device], host)));
         *self.output.borrow_mut() = Some(inner.clone());

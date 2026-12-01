@@ -6,7 +6,7 @@ use jukelet_core::{Core, Effect, Event, Input, Output, PlayId, Setup, SurfaceId,
 use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::item::Item;
 use jukelet_domain::layout::Grid;
-use jukelet_domain::playback::{Accepts, Form, Scheme};
+use jukelet_domain::playback::{Accepts, Encoding, Form, Scheme};
 use jukelet_domain::screen::{Placement, Screen, Target};
 use jukelet_domain::tile::Live;
 use std::collections::BTreeMap;
@@ -27,6 +27,7 @@ fn story(number: usize) -> Item {
         forms: vec![Form::HttpStream {
             scheme: Scheme::Https,
             url: format!("https://stream.example/{external}"),
+            encoding: Encoding::default(),
         }],
     }
 }

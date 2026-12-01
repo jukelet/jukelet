@@ -13,6 +13,6 @@ mod output;
 mod source;
 mod surface;
 
-pub use output::SimulatedOutput;
+pub use output::{START_VOLUME, SimulatedOutput};
 pub use source::{Node, SimulatedSource};
 pub use surface::VirtualSurface;

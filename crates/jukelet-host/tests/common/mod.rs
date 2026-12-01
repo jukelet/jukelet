@@ -43,7 +43,10 @@ screens:
 "#;
 
 pub fn stream(url: &str) -> PlayableForm {
-    PlayableForm::HttpStream(HttpStream { url: url.into() })
+    PlayableForm::HttpStream(HttpStream {
+        url: url.into(),
+        encoding: Default::default(),
+    })
 }
 
 pub fn catalogue() -> SimulatedSource {
@@ -82,6 +85,12 @@ impl Output for Shared<SimulatedOutput> {
     }
     fn stop(&mut self, device: String) -> Result<(), Error> {
         self.0.borrow_mut().stop(device)
+    }
+    fn volume(&mut self, device: String) -> Result<u8, Error> {
+        self.0.borrow_mut().volume(device)
+    }
+    fn set_volume(&mut self, device: String, percent: u8) -> Result<(), Error> {
+        self.0.borrow_mut().set_volume(device, percent)
     }
 }
 
@@ -144,6 +153,7 @@ impl Output for Fickle {
             id: "tab".into(),
             name: "Fickle".into(),
             accepts,
+            volume: false,
         };
         Ok(if self.state.borrow().unplugged {
             vec![]
@@ -166,6 +176,12 @@ impl Output for Fickle {
     fn stop(&mut self, _: String) -> Result<(), Error> {
         self.state.borrow_mut().stops += 1;
         Ok(())
+    }
+    fn volume(&mut self, _: String) -> Result<u8, Error> {
+        Err(Error::NotSupported)
+    }
+    fn set_volume(&mut self, _: String, _: u8) -> Result<(), Error> {
+        Err(Error::NotSupported)
     }
 }
 
@@ -209,6 +225,12 @@ impl Source for Remote {
         id: jukelet_plugin_api::types::ExternalId,
     ) -> Result<Vec<PlayableForm>, Error> {
         self.reach()?.forms(id)
+    }
+    fn artwork(
+        &mut self,
+        id: jukelet_plugin_api::types::ExternalId,
+    ) -> Result<jukelet_plugin_api::types::Picture, Error> {
+        self.reach()?.artwork(id)
     }
 }
 
@@ -268,6 +290,7 @@ impl Plugins for Simulators {
             id: "tab".into(),
             name: "Browser tab".into(),
             accepts,
+            volume: false,
         };
         let output = Rc::new(RefCell::new(SimulatedOutput::new(vec![device], host)));
         *self.output.borrow_mut() = Some(output.clone());

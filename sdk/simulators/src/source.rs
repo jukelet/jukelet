@@ -1,5 +1,7 @@
 use jukelet_plugin_api::source::Source;
-use jukelet_plugin_api::types::{Error, ExternalId, Item, ItemPage, Page, PlayableForm};
+use jukelet_plugin_api::types::{
+    Artwork, Error, ExternalId, Item, ItemPage, Page, Picture, PlayableForm,
+};
 
 /// One entry of a simulated catalogue: an item with the forms it can be played in and what is inside it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -9,6 +11,8 @@ pub struct Node {
     /// The playable forms, in order of preference; empty for something that can only be opened.
     pub forms: Vec<PlayableForm>,
     pub children: Vec<Node>,
+    /// The picture the source hands over as the item's artwork, if it has one.
+    pub picture: Option<Picture>,
 }
 
 impl Node {
@@ -19,6 +23,7 @@ impl Node {
             title: title.into(),
             forms: Vec::new(),
             children,
+            picture: None,
         }
     }
 
@@ -29,6 +34,15 @@ impl Node {
             title: title.into(),
             forms: vec![form],
             children: Vec::new(),
+            picture: None,
+        }
+    }
+
+    /// The same entry, with this picture as its artwork.
+    pub fn with_picture(self, picture: Picture) -> Self {
+        Self {
+            picture: Some(picture),
+            ..self
         }
     }
 
@@ -36,6 +50,9 @@ impl Node {
         Item {
             external: self.id.clone(),
             title: self.title.clone(),
+            subtitle: None,
+            duration_ms: None,
+            artwork: self.picture.as_ref().map(|_| Artwork::FromSource),
             playable: !self.forms.is_empty(),
             has_children: !self.children.is_empty(),
         }
@@ -103,5 +120,9 @@ impl Source for SimulatedSource {
 
     fn forms(&mut self, id: ExternalId) -> Result<Vec<PlayableForm>, Error> {
         self.find(&id).map(|node| node.forms.clone())
+    }
+
+    fn artwork(&mut self, id: ExternalId) -> Result<Picture, Error> {
+        self.find(&id)?.picture.clone().ok_or(Error::NotFound)
     }
 }

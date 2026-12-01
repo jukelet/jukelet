@@ -5,10 +5,13 @@
 //! stays the same for as long as the file is not moved.
 //!
 //! This is the walking skeleton's version: names come from file names, and a file is audio if its extension
-//! says so. Tags, embedded artwork and watching the folder for changes come with milestone 0.1.
+//! says so, which also gives its encoding as far as the extension tells it. Tags, embedded artwork and watching
+//! the folder for changes come with row C5 of the plan for milestone 0.1.
 
 use jukelet_plugin_api::source::Source;
-use jukelet_plugin_api::types::{Error, ExternalId, Item, ItemPage, LocalFile, Page, PlayableForm};
+use jukelet_plugin_api::types::{
+    Encoding, Error, ExternalId, Item, ItemPage, LocalFile, Page, Picture, PlayableForm,
+};
 use std::cmp::Ordering;
 use std::io;
 use std::path::{Component, Path, PathBuf};
@@ -132,13 +135,41 @@ impl Source for LocalFiles {
         if path.is_dir() {
             return Ok(Vec::new());
         }
+        let encoding = encoding_of(&path);
         match path.into_os_string().into_string() {
-            Ok(path) => Ok(vec![PlayableForm::LocalFile(LocalFile { path })]),
+            Ok(path) => Ok(vec![PlayableForm::LocalFile(LocalFile { path, encoding })]),
             // The root itself is not Unicode, so the file cannot be named to an output.
             Err(_) => Err(Error::InvalidConfiguration(
                 "the path of the media folder is not Unicode".into(),
             )),
         }
+    }
+
+    /// No item has artwork yet: embedded pictures come with tags.
+    fn artwork(&mut self, id: ExternalId) -> Result<Picture, Error> {
+        self.locate(&id)?;
+        Err(Error::NotFound)
+    }
+}
+
+/// How a file is stored, as far as its extension tells (`docs/plugin-api.md`, section 14). An Ogg file holds
+/// Vorbis or Opus and an MP4 file AAC or ALAC, and a WAV file may hold more than plain samples, so their codec is
+/// not named.
+fn encoding_of(path: &Path) -> Encoding {
+    let extension = path.extension().and_then(|extension| extension.to_str());
+    let (container, codec) = match extension.map(str::to_lowercase).as_deref() {
+        Some("aac") => ("adts", Some("aac")),
+        Some("flac") => ("flac", Some("flac")),
+        Some("m4a" | "m4b") => ("mp4", None),
+        Some("mp3") => ("mp3", Some("mp3")),
+        Some("ogg") => ("ogg", None),
+        Some("opus") => ("ogg", Some("opus")),
+        Some("wav") => ("wav", None),
+        _ => return Encoding::default(),
+    };
+    Encoding {
+        container: Some(container.into()),
+        codec: codec.map(Into::into),
     }
 }
 
@@ -156,6 +187,9 @@ fn describe(id: String, path: &Path) -> Item {
             .unwrap_or(&id)
             .to_owned(),
         external: id,
+        subtitle: None,
+        duration_ms: None,
+        artwork: None,
         playable: !folder,
         has_children: folder && has_entries(path),
     }

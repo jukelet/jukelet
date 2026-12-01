@@ -10,9 +10,33 @@ pub type ExternalId = String;
 pub struct Item {
     pub external: ExternalId,
     pub title: String,
+    /// A second line, such as the artist of a track or the city of a radio station.
+    pub subtitle: Option<String>,
+    /// How long the item plays; none for a live stream and when the source does not know.
+    pub duration_ms: Option<u64>,
+    /// The item's picture, if it has one.
+    pub artwork: Option<Artwork>,
     /// Whether the item itself can be played, as opposed to only opened.
     pub playable: bool,
     pub has_children: bool,
+}
+
+/// Where the picture of an item is (F-TILE-1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Artwork {
+    /// At an absolute URL with the scheme `http` or `https`, which the host fetches itself.
+    Url(String),
+    /// Handed over by the source when the host asks with
+    /// [`Source::artwork`](crate::source::Source::artwork), as a picture embedded in a file is.
+    FromSource,
+}
+
+/// A picture's bytes as a file holds them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Picture {
+    /// The type of the bytes: `image/png` or `image/jpeg`.
+    pub media_type: String,
+    pub bytes: Vec<u8>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,12 +71,22 @@ pub struct ServiceUri {
 pub struct HttpStream {
     /// An absolute URL with the scheme `http` or `https`.
     pub url: String,
+    pub encoding: Encoding,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalFile {
     /// A path on the node.
     pub path: String,
+    pub encoding: Encoding,
+}
+
+/// How the sound of a stream or a file is stored, in the words of `docs/plugin-api.md`, section 14: the
+/// container, such as `mp4` or `hls`, and the codec, such as `aac`. None where the source does not know.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Encoding {
+    pub container: Option<String>,
+    pub codec: Option<String>,
 }
 
 /// Why a call failed. Errors are values of one type, so that the core can turn them into feedback.

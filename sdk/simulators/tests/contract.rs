@@ -1,19 +1,40 @@
 //! The simulators pass the contract suites of their kinds, as every plugin must (NF-TEST-1).
 
 use jukelet_plugin_api::output::{
-    AcceptedForms, Device as OutputDevice, Output, PlayRequest, Transport,
+    AcceptedForms, Device as OutputDevice, Output, PlayRequest, Position, Transport,
 };
 use jukelet_plugin_api::surface::{Device as SurfaceDevice, Image, KeyGrid, Surface};
-use jukelet_plugin_api::types::{HttpStream, LocalFile, PlayableForm, ServiceUri};
-use jukelet_plugin_simulators::{Node, SimulatedOutput, SimulatedSource, VirtualSurface};
+use jukelet_plugin_api::types::{
+    Encoding, HttpStream, LocalFile, Picture, PlayableForm, ServiceUri,
+};
+use jukelet_plugin_simulators::{
+    Node, START_VOLUME, SimulatedOutput, SimulatedSource, VirtualSurface,
+};
 use jukelet_sdk::{Recorder, Reported, output, source, surface};
 
 fn file(path: &str) -> PlayableForm {
-    PlayableForm::LocalFile(LocalFile { path: path.into() })
+    PlayableForm::LocalFile(LocalFile {
+        path: path.into(),
+        encoding: Encoding::default(),
+    })
 }
 
 fn stream(url: &str) -> PlayableForm {
-    PlayableForm::HttpStream(HttpStream { url: url.into() })
+    PlayableForm::HttpStream(HttpStream {
+        url: url.into(),
+        encoding: Encoding::default(),
+    })
+}
+
+/// A FLAC stream, which no simulated speaker plays.
+fn flac(url: &str) -> PlayableForm {
+    PlayableForm::HttpStream(HttpStream {
+        url: url.into(),
+        encoding: Encoding {
+            container: Some("flac".into()),
+            codec: Some("flac".into()),
+        },
+    })
 }
 
 fn track(service: &str) -> PlayableForm {
@@ -59,7 +80,12 @@ fn catalogue() -> Vec<Node> {
                 stream("http://example.org/kind-of-blue.m3u"),
             ],
             children: vec![Node::track("album/1", "So What", track("spotify"))],
-        },
+            picture: None,
+        }
+        .with_picture(Picture {
+            media_type: "image/jpeg".into(),
+            bytes: vec![0xff, 0xd8, 0xff],
+        }),
     ]
 }
 
@@ -85,6 +111,7 @@ fn speakers() -> Speakers {
         id: id.into(),
         name: id.to_uppercase(),
         accepts,
+        volume: id != "browser",
     };
     let host = Recorder::new();
     let devices = vec![
@@ -95,6 +122,8 @@ fn speakers() -> Speakers {
                 services: vec!["spotify".into()],
                 http_schemes: vec!["http".into()],
                 local_files: false,
+                containers: vec!["mp3".into(), "mp4".into()],
+                codecs: vec!["aac".into(), "mp3".into()],
             },
         ),
         // The node's own audio output.
@@ -104,15 +133,20 @@ fn speakers() -> Speakers {
                 services: vec![],
                 http_schemes: vec!["http".into(), "https".into()],
                 local_files: true,
+                containers: vec!["mp3".into(), "ogg".into()],
+                codecs: vec!["mp3".into(), "opus".into(), "vorbis".into()],
             },
         ),
-        // The browser of demo mode: anything over HTTP, and no other form is left to refuse.
+        // The browser of demo mode: anything over HTTP, and no other form is left to refuse but one it cannot
+        // decode. It has no volume of its own.
         device(
             "browser",
             AcceptedForms {
                 services: vec!["spotify".into()],
                 http_schemes: vec!["http".into(), "https".into()],
                 local_files: true,
+                containers: vec!["mp3".into()],
+                codecs: vec!["mp3".into()],
             },
         ),
     ];
@@ -145,11 +179,18 @@ impl output::Harness for Speakers {
             stream("https://stream.example/radio.mp3"),
             track("spotify"),
             track("tidal"),
+            flac("http://stream.example/radio.flac"),
         ];
+        let accepts = &device.accepts;
         candidates.into_iter().find(|form| match form {
-            PlayableForm::LocalFile(_) => !device.accepts.local_files,
-            PlayableForm::HttpStream(_) => !device.accepts.http_schemes.contains(&"https".into()),
-            PlayableForm::ServiceUri(uri) => !device.accepts.services.contains(&uri.service),
+            PlayableForm::LocalFile(_) => !accepts.local_files,
+            PlayableForm::HttpStream(stream) => {
+                let codec = stream.encoding.codec.as_ref();
+                let https = stream.url.starts_with("https:");
+                (https && !accepts.http_schemes.contains(&"https".into()))
+                    || codec.is_some_and(|codec| !accepts.codecs.contains(codec))
+            }
+            PlayableForm::ServiceUri(uri) => !accepts.services.contains(&uri.service),
         })
     }
 }
@@ -182,7 +223,15 @@ fn the_simulated_transport_moves_one_step_per_tick() {
     assert!(output.tick());
     assert_eq!(host.take(), [changed(1, Transport::Transitioning)]);
     assert!(output.tick());
-    assert_eq!(host.take(), [changed(1, Transport::Playing)]);
+    let start = Reported::PositionChanged {
+        device: jack(),
+        play: 1,
+        position: Position {
+            elapsed_ms: 0,
+            duration_ms: None,
+        },
+    };
+    assert_eq!(host.take(), [changed(1, Transport::Playing), start]);
     assert!(
         !output.tick(),
         "a playing device has nothing more to report"
@@ -213,14 +262,69 @@ fn the_simulated_transport_moves_one_step_per_tick() {
         )
         .unwrap();
     while output.tick() {}
+    let reported = host.take();
+    let transport: Vec<_> = (reported.iter())
+        .filter(|report| matches!(report, Reported::TransportChanged { .. }))
+        .cloned()
+        .collect();
     assert_eq!(
-        host.take(),
+        transport,
         [
             changed(2, Transport::Transitioning),
             changed(2, Transport::Stopped),
             changed(3, Transport::Transitioning),
             changed(3, Transport::Playing),
         ]
+    );
+}
+
+#[test]
+fn a_simulated_device_keeps_its_volume_and_reports_it() {
+    let Speakers { mut output, host } = speakers();
+    let jack = || String::from("jack");
+    assert_eq!(output.volume(jack()), Ok(START_VOLUME));
+    output.set_volume(jack(), 45).unwrap();
+    assert_eq!(output.volume(jack()), Ok(45));
+    // A host sends no more than 100; if one does, all of it is all there is.
+    output.set_volume(jack(), 250).unwrap();
+    assert_eq!(
+        host.take(),
+        [
+            Reported::VolumeChanged {
+                device: jack(),
+                percent: 45
+            },
+            Reported::VolumeChanged {
+                device: jack(),
+                percent: 100
+            },
+        ]
+    );
+    assert_eq!(
+        output.volume("browser".into()),
+        Err(jukelet_plugin_api::types::Error::NotSupported),
+        "the browser declares no volume"
+    );
+}
+
+#[test]
+fn a_form_in_an_encoding_the_device_does_not_list_is_refused() {
+    let Speakers { mut output, .. } = speakers();
+    let request = |form| PlayRequest { play: 1, form };
+    assert_eq!(
+        output.play(
+            "jack".into(),
+            request(flac("http://stream.example/radio.flac"))
+        ),
+        Err(jukelet_plugin_api::types::Error::NotSupported)
+    );
+    // One that does not say how it is stored is taken, and may fail when it plays.
+    assert_eq!(
+        output.play(
+            "jack".into(),
+            request(stream("http://stream.example/radio"))
+        ),
+        Ok(())
     );
 }
 

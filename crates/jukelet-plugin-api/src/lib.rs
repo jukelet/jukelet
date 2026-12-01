@@ -28,7 +28,7 @@ pub mod surface;
 pub mod types;
 
 /// The version of the contract, as in the `package` line of the WIT.
-pub const VERSION: &str = "0.1.0";
+pub const VERSION: &str = "0.2.0";
 
 /// The contract itself, for hosts and tools that need the text.
 pub const WIT: &str = include_str!("../wit/plugin.wit");

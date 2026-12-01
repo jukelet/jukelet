@@ -32,6 +32,9 @@ pub trait Harness {
 /// - Replace what plays when asked to play again; of the replaced request it may then only report `stopped`.
 /// - Stop on request and report `stopped`; stopping a silent device succeeds and reports nothing.
 /// - Refuse a form it does not accept with `not-supported`, changing nothing.
+/// - Report position and metadata only for the request that is current.
+/// - Tell and set the volume of a device that declares one, reporting the volume it took, which it then tells;
+///   answer `not-supported` for a device that declares none. The suite puts the volume back as it found it.
 /// - Answer `device-gone` for a device it does not have.
 pub fn check(harness: &mut dyn Harness) {
     let devices = harness.output().devices().expect("devices succeeds");
@@ -100,6 +103,8 @@ pub fn check(harness: &mut dyn Harness) {
             );
         }
 
+        check_volume(harness, device);
+
         // Stop.
         assert_eq!(harness.output().stop(id.clone()), Ok(()));
         harness.settle();
@@ -133,11 +138,68 @@ pub fn check(harness: &mut dyn Harness) {
             Err(Error::DeviceGone)
         );
     }
-    assert_eq!(harness.output().stop(gone), Err(Error::DeviceGone));
+    assert_eq!(harness.output().stop(gone.clone()), Err(Error::DeviceGone));
+    assert_eq!(
+        harness.output().volume(gone.clone()),
+        Err(Error::DeviceGone)
+    );
+    assert_eq!(
+        harness.output().set_volume(gone, 10),
+        Err(Error::DeviceGone)
+    );
+}
+
+/// The device's volume, while it plays: told, set to another value and back, each change reported.
+fn check_volume(harness: &mut dyn Harness, device: &Device) {
+    let id = &device.id;
+    if !device.volume {
+        assert_eq!(
+            harness.output().volume(id.clone()),
+            Err(Error::NotSupported),
+            "'{id}' declares no volume"
+        );
+        assert_eq!(
+            harness.output().set_volume(id.clone(), 10),
+            Err(Error::NotSupported),
+            "'{id}' declares no volume"
+        );
+        return;
+    }
+    let before = harness
+        .output()
+        .volume(id.clone())
+        .unwrap_or_else(|error| panic!("'{id}' tells its volume: {error:?}"));
+    assert!(before <= 100, "'{id}' has a volume of {before} per cent");
+    // Close to where it was, so that a suite on a real speaker is not loud.
+    let other = if before >= 5 { before - 5 } else { before + 5 };
+    for target in [other, before] {
+        assert_eq!(
+            harness.output().set_volume(id.clone(), target),
+            Ok(()),
+            "'{id}' takes a volume of {target}"
+        );
+        harness.settle();
+        let took = harness
+            .reported()
+            .iter()
+            .rev()
+            .find_map(|report| match report {
+                Reported::VolumeChanged { device, percent } if device == id => Some(*percent),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("'{id}' reports the volume it took when set to {target}"));
+        assert!(took <= 100, "'{id}' took a volume of {took} per cent");
+        assert_eq!(
+            harness.output().volume(id.clone()),
+            Ok(took),
+            "'{id}' tells the volume it reported"
+        );
+    }
 }
 
 /// The transport states reported for request `play` on `device`. Reports about the requests in `replaced` may
-/// only say `stopped`; any other report is a failure.
+/// only say `stopped`; any other report is a failure. Position and metadata may be reported for `play` only, and
+/// not after `stopped`; a volume may change at any time.
 fn transport_of(
     reported: &[Reported],
     device: &str,
@@ -165,7 +227,20 @@ fn transport_of(
                     );
                 }
             }
-            Reported::DevicesChanged => {}
+            Reported::PositionChanged {
+                device: of,
+                play: number,
+                ..
+            }
+            | Reported::MetadataChanged {
+                device: of,
+                play: number,
+                ..
+            } if of == device => assert!(
+                *number == play && states.last() != Some(&Transport::Stopped),
+                "'{device}' reported on request {number} while request {play} was current: {report:?}"
+            ),
+            Reported::DevicesChanged | Reported::VolumeChanged { .. } => {}
             other => panic!("'{device}' was being tested and the output reported {other:?}"),
         }
     }

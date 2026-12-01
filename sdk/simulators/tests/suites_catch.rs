@@ -3,18 +3,21 @@
 
 use jukelet_plugin_api::host_events::HostEvents;
 use jukelet_plugin_api::output::{
-    AcceptedForms, Device as OutputDevice, Output, PlayRequest, Transport,
+    AcceptedForms, Device as OutputDevice, NowPlaying, Output, PlayRequest, Position, Transport,
 };
 use jukelet_plugin_api::source::Source;
 use jukelet_plugin_api::surface::{Device as SurfaceDevice, Image, KeyGrid, Surface};
 use jukelet_plugin_api::types::{
-    Error, ExternalId, HttpStream, Item, ItemPage, LocalFile, Page, PlayableForm,
+    Encoding, Error, ExternalId, HttpStream, Item, ItemPage, LocalFile, Page, Picture, PlayableForm,
 };
 use jukelet_plugin_simulators::{Node, SimulatedOutput, SimulatedSource, VirtualSurface};
 use jukelet_sdk::{Recorder, Reported, output, source, surface};
 
 fn file(path: &str) -> PlayableForm {
-    PlayableForm::LocalFile(LocalFile { path: path.into() })
+    PlayableForm::LocalFile(LocalFile {
+        path: path.into(),
+        encoding: Encoding::default(),
+    })
 }
 
 // --- Sources ----------------------------------------------------------------------------------------------
@@ -26,6 +29,7 @@ enum SourceFault {
     IgnoresTheCursor,
     PlayableWithoutForms,
     KnowsEverything,
+    LosesTheArtwork,
 }
 
 struct BrokenSource {
@@ -37,8 +41,14 @@ fn broken_source(fault: SourceFault) -> BrokenSource {
     let tracks = (1..=4)
         .map(|n| Node::track(&format!("t{n}"), &format!("Track {n}"), file("a.mp3")))
         .collect();
+    let cover = Picture {
+        media_type: "image/png".into(),
+        bytes: vec![0x89, b'P', b'N', b'G'],
+    };
     BrokenSource {
-        inner: SimulatedSource::new(vec![Node::folder("album", "Album", tracks)]),
+        inner: SimulatedSource::new(vec![
+            Node::folder("album", "Album", tracks).with_picture(cover),
+        ]),
         fault,
     }
 }
@@ -57,6 +67,9 @@ impl Source for BrokenSource {
             (SourceFault::KnowsEverything, Err(_)) => Ok(Item {
                 external: id,
                 title: "?".into(),
+                subtitle: None,
+                duration_ms: None,
+                artwork: None,
                 playable: false,
                 has_children: false,
             }),
@@ -79,6 +92,13 @@ impl Source for BrokenSource {
         match self.fault {
             SourceFault::PlayableWithoutForms => self.inner.forms(id).map(|_| Vec::new()),
             _ => self.inner.forms(id),
+        }
+    }
+
+    fn artwork(&mut self, id: ExternalId) -> Result<Picture, Error> {
+        match self.fault {
+            SourceFault::LosesTheArtwork => Err(Error::NotFound),
+            _ => self.inner.artwork(id),
         }
     }
 }
@@ -110,6 +130,12 @@ fn a_source_that_never_says_not_found() {
     source::check(&mut broken_source(SourceFault::KnowsEverything), "nothing");
 }
 
+#[test]
+#[should_panic(expected = "the artwork of 'album' is from the source: NotFound")]
+fn a_source_that_cannot_hand_over_the_artwork_it_names() {
+    source::check(&mut broken_source(SourceFault::LosesTheArtwork), "nothing");
+}
+
 // --- Outputs ----------------------------------------------------------------------------------------------
 
 #[derive(Clone, Copy, PartialEq)]
@@ -118,6 +144,8 @@ enum OutputFault {
     NeverStarts,
     PlaysAnything,
     KeepsSilentAboutStopping,
+    KeepsSilentAboutTheVolume,
+    PositionsTheWrongRequest,
 }
 
 /// A host in front of the recorder that lets a broken output misreport.
@@ -149,6 +177,25 @@ impl HostEvents for Meddling {
             _ => self.host.transport_changed(device, play, state),
         }
     }
+
+    fn position_changed(&mut self, device: String, play: u64, position: Position) {
+        match self.fault {
+            OutputFault::PositionsTheWrongRequest => {
+                self.host.position_changed(device, 0, position)
+            }
+            _ => self.host.position_changed(device, play, position),
+        }
+    }
+
+    fn metadata_changed(&mut self, device: String, play: u64, metadata: NowPlaying) {
+        self.host.metadata_changed(device, play, metadata);
+    }
+
+    fn volume_changed(&mut self, device: String, percent: u8) {
+        if self.fault != OutputFault::KeepsSilentAboutTheVolume {
+            self.host.volume_changed(device, percent);
+        }
+    }
 }
 
 struct BrokenOutput {
@@ -167,6 +214,7 @@ fn broken_output(fault: OutputFault) -> BrokenOutput {
         id: "speaker".into(),
         name: "Speaker".into(),
         accepts,
+        volume: true,
     };
     let meddling = Meddling {
         host: host.clone(),
@@ -194,6 +242,14 @@ impl Output for BrokenOutput {
     fn stop(&mut self, device: String) -> Result<(), Error> {
         self.inner.stop(device)
     }
+
+    fn volume(&mut self, device: String) -> Result<u8, Error> {
+        self.inner.volume(device)
+    }
+
+    fn set_volume(&mut self, device: String, percent: u8) -> Result<(), Error> {
+        self.inner.set_volume(device, percent)
+    }
 }
 
 impl output::Harness for BrokenOutput {
@@ -212,12 +268,25 @@ impl output::Harness for BrokenOutput {
     fn playable(&mut self, _: &OutputDevice) -> PlayableForm {
         PlayableForm::HttpStream(HttpStream {
             url: "http://stream.example/radio.mp3".into(),
+            encoding: Encoding::default(),
         })
     }
 
     fn unacceptable(&mut self, _: &OutputDevice) -> Option<PlayableForm> {
         Some(file("a.mp3"))
     }
+}
+
+#[test]
+#[should_panic(expected = "'speaker' reports the volume it took when set to 25")]
+fn an_output_that_does_not_report_its_volume() {
+    output::check(&mut broken_output(OutputFault::KeepsSilentAboutTheVolume));
+}
+
+#[test]
+#[should_panic(expected = "'speaker' reported on request 0 while request 1 was current")]
+fn an_output_that_reports_the_position_of_another_request() {
+    output::check(&mut broken_output(OutputFault::PositionsTheWrongRequest));
 }
 
 #[test]
