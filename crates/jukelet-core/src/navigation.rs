@@ -413,8 +413,8 @@ fn compose(screen: &Screen, cell: &Cell, refused: bool, lead: &Lead, playback: &
         Cell::Turn(Turn { to: None, .. }) => Tile::default(),
         Cell::Turn(Turn { direction, .. }) => Tile {
             icon: Some(Icon::Emoji(String::from(match direction {
-                Direction::Previous => "◀",
-                Direction::Next => "▶",
+                Direction::Previous => "⬅",
+                Direction::Next => "➡",
             }))),
             ..Tile::default()
         },

@@ -462,7 +462,7 @@ fn the_widget_slot_is_on_every_page() {
     assert_eq!(deck[5], starting);
     let next = deck
         .iter()
-        .position(|tile| tile.icon == emoji("▶"))
+        .position(|tile| tile.icon == emoji("➡"))
         .unwrap();
     let deck = tiles(&core.step(press(DECK, next)), DECK).unwrap();
     assert_eq!(deck[5], starting, "the next page has it at the same key");

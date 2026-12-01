@@ -54,8 +54,8 @@ fn cases() -> Vec<(&'static str, Tile, Option<Picture>)> {
         ("icon", tile(Some("📖"), "")),
         ("icon-sequence", tile(Some("👨\u{200d}👩\u{200d}👧"), "")),
         // The paging keys of the automatic layout.
-        ("icon-previous-page", tile(Some("◀"), "")),
-        ("icon-next-page", tile(Some("▶"), "")),
+        ("icon-previous-page", tile(Some("⬅"), "")),
+        ("icon-next-page", tile(Some("➡"), "")),
         ("icon-and-label", tile(Some("🚒"), "Strażak Sam")),
         (
             "icon-and-label-truncated",

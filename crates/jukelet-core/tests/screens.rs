@@ -200,7 +200,7 @@ fn a_placement_opens_its_screen_and_back_returns() {
         (
             "stories".into(),
             0,
-            ["Back", "Story 1", "Story 2", "Story 3", "", "▶"]
+            ["Back", "Story 1", "Story 2", "Story 3", "", "➡"]
                 .map(String::from)
                 .to_vec()
         )

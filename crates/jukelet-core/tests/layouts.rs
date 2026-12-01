@@ -183,7 +183,7 @@ fn every_page(
     let mut seen = vec![first];
     for page in 1..pages {
         let next = (seen.last().unwrap().iter())
-            .position(|key| key == "▶")
+            .position(|key| key == "➡")
             .expect("a page before the last has a key to the next");
         let turned = core.step(press(surface, next));
         assert_eq!(events(&turned), [Event::PageTurned { surface, page }]);
@@ -212,7 +212,7 @@ fn all_stories(stories: usize) -> Vec<String> {
 
 /// Shows the first page again by turning back, so that a test can walk the pages once more.
 fn to_the_first_page(core: &mut Core, surface: SurfaceId, keys: &[String], from: usize) {
-    let previous = keys.iter().position(|key| key == "◀").unwrap();
+    let previous = keys.iter().position(|key| key == "⬅").unwrap();
     for _ in 0..from {
         core.step(press(surface, previous));
     }
@@ -237,16 +237,16 @@ fn s_18_one_screen_two_devices() {
     assert_eq!(keys[1..7], all_stories(6)[..]);
     assert_eq!(keys[24], "Back");
     // On the first page the key to the previous one leads nowhere and is dark.
-    assert_eq!(keys[30..], ["", "▶"].map(String::from));
+    assert_eq!(keys[30..], ["", "➡"].map(String::from));
     let xl_pages = every_page(&mut core, XL, keys, pages);
     // On the last page the key to the next one leads nowhere and is dark.
-    assert_eq!(xl_pages[1][30..], ["◀", ""].map(String::from));
+    assert_eq!(xl_pages[1][30..], ["⬅", ""].map(String::from));
     assert_eq!(stories_on(&xl_pages), all_stories(34));
 
     // The Mini has no variant: the automatic layout, four entries and two paging keys a page.
     let (page, pages, keys) = shown(&mini_first, MINI);
     assert_eq!((page, pages), (0, 9));
-    assert_eq!(keys, ["Back", "Story 1", "Story 2", "Story 3", "", "▶"]);
+    assert_eq!(keys, ["Back", "Story 1", "Story 2", "Story 3", "", "➡"]);
     let mini_pages = every_page(&mut core, MINI, keys, pages);
     assert_eq!(stories_on(&mini_pages), all_stories(34));
 
@@ -277,7 +277,7 @@ fn s_18_one_screen_two_devices() {
         "the Mini stays on the page it was on"
     );
     to_the_first_page(&mut core, MINI, &keys, 8);
-    let first = vec!["Back", "Story 1", "Story 2", "Story 3", "", "▶"];
+    let first = vec!["Back", "Story 1", "Story 2", "Story 3", "", "➡"];
     let first: Vec<String> = first.into_iter().map(String::from).collect();
     assert_eq!(
         stories_on(&every_page(&mut core, MINI, first, pages)),
@@ -366,7 +366,7 @@ fn a_surface_on_a_later_page_stays_there_or_goes_to_the_last_page_there_is() {
         (
             8,
             9,
-            ["Story 31", "Story 32", "Story 33", "", "◀", ""]
+            ["Story 31", "Story 32", "Story 33", "", "⬅", ""]
                 .map(String::from)
                 .to_vec()
         )
@@ -386,7 +386,7 @@ fn a_surface_on_a_later_page_stays_there_or_goes_to_the_last_page_there_is() {
         (
             2,
             3,
-            ["Story 7", "Story 8", "Story 9", "", "◀", ""]
+            ["Story 7", "Story 8", "Story 9", "", "⬅", ""]
                 .map(String::from)
                 .to_vec()
         )
@@ -435,7 +435,7 @@ fn a_surface_that_left_comes_back_to_the_layout_of_its_grid_now() {
         (
             2,
             3,
-            ["Story 7", "Story 8", "Story 9", "", "◀", ""]
+            ["Story 7", "Story 8", "Story 9", "", "⬅", ""]
                 .map(String::from)
                 .to_vec()
         )
@@ -445,7 +445,7 @@ fn a_surface_that_left_comes_back_to_the_layout_of_its_grid_now() {
     let first = core.step(press(MINI, 4));
     assert_eq!(
         shown(&first, MINI).2,
-        ["Back", "Story 1", "Story 10", "Story 2", "", "▶"]
+        ["Back", "Story 1", "Story 10", "Story 2", "", "➡"]
     );
 
     // A surface that comes back with another grid is laid out for that grid.

@@ -115,7 +115,7 @@ fn paging_keys_turn_the_page_and_back() {
     // No previous page yet: the key is there and dark.
     assert_eq!(
         shown(&first, DECK),
-        ["Story 1", "Story 2", "Story 3", "Story 4", "", "▶"]
+        ["Story 1", "Story 2", "Story 3", "Story 4", "", "➡"]
     );
 
     let second = core.step(press(DECK, 5));
@@ -139,7 +139,7 @@ fn paging_keys_turn_the_page_and_back() {
     );
     assert_eq!(
         shown(&second, DECK),
-        ["Story 5", "Story 6", "Story 7", "", "◀", ""]
+        ["Story 5", "Story 6", "Story 7", "", "⬅", ""]
     );
 
     let back = core.step(press(DECK, 4));
