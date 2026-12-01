@@ -8,5 +8,5 @@ Acknowledgements required by the licences of linked dependencies:
 
 - The Stream Deck plugin writes JPEG images with the crate jpeg-encoder. This software is based in part on the
   work of the Independent JPEG Group.
-- The node's own audio output decodes sound with Symphonia, whose crates are licensed under the Mozilla Public
+- The node's own audio output decodes sound, and the source of local files reads tags, with Symphonia, whose crates are licensed under the Mozilla Public
   License 2.0 and are linked unchanged. Their source is at https://github.com/pdeljanov/Symphonia and on crates.io.

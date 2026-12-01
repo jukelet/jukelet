@@ -4,17 +4,22 @@
 //! local file (ADR 0015). An item's identifier is its path below the root, with `/` between the parts, so it
 //! stays the same for as long as the file is not moved.
 //!
-//! This is the walking skeleton's version: names come from file names, and a file is audio if its extension
-//! says so, which also gives its encoding as far as the extension tells it. Tags, embedded artwork and watching
-//! the folder for changes come with row C5 of the plan for milestone 0.1.
+//! A file is audio if its extension says so, which also gives its encoding as far as the extension tells it. Its
+//! title, artist, length and picture come from its tags, read with Symphonia's format readers and read again when the
+//! file changes (row C5 of the plan for milestone 0.1); a file without tags is named by its file name.
 
 use jukelet_plugin_api::source::Source;
 use jukelet_plugin_api::types::{
-    Encoding, Error, ExternalId, Item, ItemPage, LocalFile, Page, Picture, PlayableForm,
+    Artwork, Encoding, Error, ExternalId, Item, ItemPage, LocalFile, Page, Picture, PlayableForm,
 };
+mod tags;
+
+use std::cell::RefCell;
 use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::io;
 use std::path::{Component, Path, PathBuf};
+use std::time::SystemTime;
 
 /// Extensions of the files offered as audio, in lower case.
 const AUDIO: [&str; 8] = ["aac", "flac", "m4a", "m4b", "mp3", "ogg", "opus", "wav"];
@@ -23,12 +28,26 @@ const AUDIO: [&str; 8] = ["aac", "flac", "m4a", "m4b", "mp3", "ogg", "opus", "wa
 #[derive(Debug, Clone)]
 pub struct LocalFiles {
     root: PathBuf,
+    /// The tags of the files read so far, with the time and the size they were read at: a file whose time or size
+    /// changed is read again.
+    tags: RefCell<HashMap<PathBuf, Read>>,
+}
+
+/// The tags of one file, as read.
+#[derive(Debug, Clone)]
+struct Read {
+    modified: Option<SystemTime>,
+    size: u64,
+    tags: Option<tags::Tags>,
 }
 
 impl LocalFiles {
     /// A source over `root`. The folder is read on every call, so files added later appear without a restart.
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
+        Self {
+            root: root.into(),
+            tags: RefCell::new(HashMap::new()),
+        }
     }
 
     /// The place on disk that an identifier names. Nothing outside the root has an identifier: not a path with
@@ -83,9 +102,60 @@ impl LocalFiles {
                 Some(parent) => format!("{parent}/{name}"),
                 None => name.clone(),
             };
-            describe(id, &folder.join(name))
+            self.describe(id, &folder.join(name))
         });
         Ok(items.collect())
+    }
+}
+
+impl LocalFiles {
+    /// An item as the folder and the file's tags describe it. A file is named by its tag's title, or else by its name
+    /// without its extension; a folder by all of its name ("Vol. 2").
+    fn describe(&self, id: String, path: &Path) -> Item {
+        let folder = path.is_dir();
+        let tags = if folder { None } else { self.tags_of(path) };
+        let name = if folder {
+            path.file_name()
+        } else {
+            path.file_stem()
+        };
+        let named = name
+            .and_then(|name| name.to_str())
+            .unwrap_or(&id)
+            .to_owned();
+        let tags = tags.unwrap_or_default();
+        Item {
+            title: tags.title.unwrap_or(named),
+            external: id,
+            subtitle: tags.artist,
+            duration_ms: tags.duration.map(|duration| duration.as_millis() as u64),
+            artwork: tags.picture.then_some(Artwork::FromSource),
+            playable: !folder,
+            has_children: folder && has_entries(path),
+        }
+    }
+
+    /// The tags of a file, read again when the file's time or size changed since they were read.
+    fn tags_of(&self, path: &Path) -> Option<tags::Tags> {
+        let metadata = path.metadata().ok()?;
+        let (modified, size) = (metadata.modified().ok(), metadata.len());
+        let mut cache = self.tags.borrow_mut();
+        if let Some(read) = cache.get(path)
+            && read.modified == modified
+            && read.size == size
+        {
+            return read.tags.clone();
+        }
+        let tags = tags::read(path);
+        cache.insert(
+            path.to_path_buf(),
+            Read {
+                modified,
+                size,
+                tags: tags.clone(),
+            },
+        );
+        tags
     }
 }
 
@@ -100,7 +170,7 @@ impl Source for LocalFiles {
 
     fn get(&mut self, id: ExternalId) -> Result<Item, Error> {
         let path = self.locate(&id)?;
-        Ok(describe(id, &path))
+        Ok(self.describe(id, &path))
     }
 
     /// The cursor is the index of the first item of the page.
@@ -145,10 +215,18 @@ impl Source for LocalFiles {
         }
     }
 
-    /// No item has artwork yet: embedded pictures come with tags.
+    /// The picture a file carries in its tags; a folder, or a file without one, has none.
     fn artwork(&mut self, id: ExternalId) -> Result<Picture, Error> {
-        self.locate(&id)?;
-        Err(Error::NotFound)
+        let path = self.locate(&id)?;
+        if path.is_dir() || !self.tags_of(&path).is_some_and(|tags| tags.picture) {
+            return Err(Error::NotFound);
+        }
+        // Read again from the file: pictures are not kept, as they may be large.
+        let picture = tags::picture(&path).ok_or(Error::NotFound)?;
+        Ok(Picture {
+            media_type: picture.media_type.into(),
+            bytes: picture.bytes,
+        })
     }
 }
 
@@ -170,28 +248,6 @@ fn encoding_of(path: &Path) -> Encoding {
     Encoding {
         container: Some(container.into()),
         codec: codec.map(Into::into),
-    }
-}
-
-fn describe(id: String, path: &Path) -> Item {
-    let folder = path.is_dir();
-    // A file is named without its extension, a folder with all of its name ("Vol. 2").
-    let name = if folder {
-        path.file_name()
-    } else {
-        path.file_stem()
-    };
-    Item {
-        title: name
-            .and_then(|name| name.to_str())
-            .unwrap_or(&id)
-            .to_owned(),
-        external: id,
-        subtitle: None,
-        duration_ms: None,
-        artwork: None,
-        playable: !folder,
-        has_children: folder && has_entries(path),
     }
 }
 
