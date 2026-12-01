@@ -35,17 +35,18 @@ Option 2, as the owner decided.
 
 - **Crate**: `plugins/sonos` (`jukelet-plugin-sonos`), a linked plugin that implements `output` of contract 0.2.
 - **Discovery**: an SSDP search for `urn:schemas-upnp-org:device:ZonePlayer:1` on the local network when the plugin
-  starts and every minute after, and the addresses in the setting `hosts`, for networks that filter multicast. A
-  speaker is described by `http://<address>:1400/xml/device_description.xml`. Its device identifier is the name of
-  its room as a word, as a station names its output: lower case, letters without their diacritics, anything else a
-  hyphen, with the marks of a decomposed name left out (`Pokój Mii` is `pokoj-mii`). A room with several speakers, as a
-  stereo pair or a home theatre is, is one device: the speaker the household shows, while the speakers that play only
-  as a part of it are not devices. A speaker whose room is renamed is a new device, and a room whose name gives no word
-  is named by its UDN (`rincon-…`). A speaker found before is gone when three searches in a row miss it.
-- **Control**: SOAP over HTTP/1.1 to port 1400: `AVTransport` (`SetAVTransportURI`, `Play`, `Stop`,
-  `GetTransportInfo`, `GetMediaInfo`, `GetPositionInfo`) and `RenderingControl` (`GetVolume`, `SetVolume`). A live stream is handed
-  over as `x-rincon-mp3radio://…`, the speaker's radio mode, and any other stream as its plain URL; both with
-  DIDL-Lite metadata that carries the item's title.
+  starts and every minute after, and the addresses in the setting `hosts`, for networks that filter multicast. A speaker
+  is described by `http://<address>:1400/xml/device_description.xml`. Its device identifier is the name of its room as a
+  word, as a station names its output: lower case, letters without their diacritics, anything else a hyphen, with the
+  marks of a decomposed name left out (`Pokój Mii` is `pokoj-mii`). A room with several speakers, as a stereo pair or a
+  home theatre is, is one device: the speaker the household shows, while the speakers that play only as a part of it,
+  and the bridges of the household's network, are not devices. A speaker whose room is renamed is a new device, and a
+  room whose name gives no word is named by its UDN (`rincon-…`). A speaker found before is gone when three searches in
+  a row miss it.
+- **Control**: SOAP over HTTP/1.1 to port 1400: `AVTransport` (`SetAVTransportURI`, `Play`, `Stop`, `GetTransportInfo`,
+  `GetMediaInfo`, `GetPositionInfo`) and `RenderingControl` (`GetVolume`, `SetVolume`). A live stream is handed over as
+  `x-rincon-mp3radio://…`, the speaker's radio mode, and any other stream as its plain URL; both with DIDL-Lite metadata
+  that carries the item's title.
 - **What a speaker accepts**: HTTP streams with the scheme `http` (HTTPS through the stream proxy, ADR 0015), in the
   containers `adts`, `flac`, `hls`, `mp3`, `mp4`, `ogg`, `wav` and the codecs `aac`, `alac`, `flac`, `mp3`, `pcm`,
   `vorbis`, as Sonos lists its supported formats (support article 79 and the developer page "Supported audio

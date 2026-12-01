@@ -75,7 +75,7 @@ device; such runs need the owner's permission (`CLAUDE.md`).
 | C4 | The radio source: a directory of stations and ICY metadata (F-SRC-3) | no | |
 | C5 | Local files: tags, embedded artwork, change watching (F-SRC-2) | no | |
 | C6 | The node's own audio output (F-OUT-4, D5) | yes | |
-| C7 | Sonos: discovery and transport (D4) | yes | yes: `plugins/sonos` with ADR 0029 (proposed): speakers found by SSDP and by `hosts`, named by their rooms, one device for a room with several speakers, commands to the coordinator of a group, a live stream played as radio with the item's title, transport and position asked once a second; the output suite passed on the owner's SYMFONISK Bookshelf on 2026-12-01 (section 7); volume, events and changes of the groups as they happen are C8. Order of the stage changed on 2026-12-01: C7 and C8 come before C2 to C6, while the owner's speaker was at hand |
+| C7 | Sonos: discovery and transport (D4) | yes | yes: `plugins/sonos` with ADR 0029 (proposed): speakers found by SSDP and by `hosts`, named by their rooms, one device for a room with several speakers (stereo pairs, home theatre satellites; bridges are no devices), commands to the coordinator of a group, a live stream played as radio with the item's title, transport and position asked once a second; the output suite passed on the owner's SYMFONISK Bookshelf on 2026-12-01 (section 7); volume, events and changes of the groups as they happen are C8. Order of the stage changed on 2026-12-01: C7 and C8 come before C2 to C6, while the owner's speaker was at hand |
 | C8 | Sonos: events, volume, groups read-only | yes | |
 
 ### D. Stream Deck (S-26)
@@ -1168,6 +1168,6 @@ from a MacBook on the same network, while building row C7:
   found. Why the program's search fails there (the route, or macOS's permission for the local network) is not known.
 - `GetZoneGroupState` takes no `InstanceID`, unlike the renderer's services; the speaker, alone in its group, named
   itself as its coordinator.
-- The output suite (`plugins/sonos/tests/speaker.rs`) passed with Radio 357, also after the groups were read. The speaker was left stopped. Its volume
-  was 22 before the runs and 26 after them; the plugin of C7 does not set the volume, and the speaker had been playing
-  through AirPlay before.
+- The output suite (`plugins/sonos/tests/speaker.rs`) passed with Radio 357, also after the groups were read. The
+  speaker was left stopped. Its volume was 22 before the runs and 26 after them; the plugin of C7 does not set the
+  volume, and the speaker had been playing through AirPlay before.
