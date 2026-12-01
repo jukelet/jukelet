@@ -19,11 +19,11 @@ Recommendation is what was recommended before the decision.
 
 | No. | Decision | Recommendation | Needed by | State |
 |---|---|---|---|---|
-| D1 | Media addresses on the local network before sign-in exists. The API listens on the node's own machine only, and a network speaker cannot fetch `/media/{name}`. | A second listener on the local network that serves `/media/{name}` only; names stay unguessable; the rest of the API stays on the node's own machine until ADR 0023 is built | C | open |
+| D1 | Media addresses on the local network before sign-in exists. The API listens on the node's own machine only, and a network speaker cannot fetch `/media/{name}`. | A second listener on the local network that serves `/media/{name}` only; names stay unguessable; the rest of the API stays on the node's own machine until ADR 0023 is built | C | decided by the owner on 2026-12-01: as recommended |
 | D2 | Stream Deck: an own protocol crate, or the crate `elgato-streamdeck` | An own crate that is independent of the USB transport, as ADR 0002 plans | D | an own crate: decided 2026-11-30 by the merge of D-1 |
 | D3 | HID access on Linux: the hidraw backend with a udev rule, or the libusb backend | A udev rule in the repository and hidraw; libusb as a build option | D, F | open |
-| D4 | Sonos: the crate `sonos-api`, or an own UPnP client | An own thin client (discovery, control, eventing); to be recorded as a new ADR | C | open |
-| D5 | The node's own audio output: a library in the process, or a separate player program | A pure-Rust library in the process; the crates are proposed, with their licences, in a new ADR | C | open |
+| D4 | Sonos: the crate `sonos-api`, or an own UPnP client | An own thin client (discovery, control, eventing); to be recorded as a new ADR | C | decided by the owner on 2026-12-01: as recommended; the ADR is written with C7 |
+| D5 | The node's own audio output: a library in the process, or a separate player program | A pure-Rust library in the process; the crates are proposed, with their licences, in a new ADR | C | decided by the owner on 2026-12-01: as recommended; the ADR that names the crates is written with C6 and waits for the owner's acceptance |
 | D6 | Where the self-hosted runner runs and which Raspberry Pi 4 measures the budgets | The owner offered a Linux machine for the runner on 2026-11-30; the Raspberry Pi 4 is not named yet | F | partly open |
 | D7 | What a surface shows when it comes back (S-26: "its current screen") | The core remembers where a surface that left was, by the name its plugin reports, and shows it there again; at most eight such surfaces are remembered (section 6) | B1 | decided by the owner on 2026-12-01: as recommended, which is as built in B1 |
 | D8 | Navigation shared by a station's surfaces (ADR 0011's default, F-CS-3) is not built in B1; every surface navigates on its own | Build the shared mode, with the station's `navigation: shared \| per-surface`, together with stations and profiles once ADR 0013 is decided; the roadmap puts stations and profiles in milestone 0.2. Until then every surface keeps per-surface navigation, which ADR 0011 permits and M0 already had for paging (section 6) | 0.2 | decided by the owner on 2026-12-01: as recommended: the shared navigation of a station is built together with stations and profiles once ADR 0013 is decided (it is still proposed; the roadmap puts stations and profiles in 0.2); until then every surface keeps per-surface navigation, which the owner accepts for 0.1 |
@@ -69,7 +69,7 @@ device; such runs need the owner's permission (`CLAUDE.md`).
 
 | No. | Pull request | Hardware | Done |
 |---|---|---|---|
-| C1 | Plugin contract 0.2: volume, position, metadata, containers and codecs | no | |
+| C1 | Plugin contract 0.2: volume, position, metadata, containers and codecs | no | yes: contract 0.2 (`plugin-api.md`, section 14, with the words for containers and codecs); resolution matches a form's container and codec against what an output plays, and says so when that is why an item cannot be played; the host takes up the volume with C2 and position and metadata with C4 and C6, and until then passes them over |
 | C2 | Volume as in the PoC: presses summed, one call, a ceiling | no | |
 | C3 | The stream proxy (ADR 0015) and the listener for media on the local network (D1) | no | |
 | C4 | The radio source: a directory of stations and ICY metadata (F-SRC-3) | no | |
