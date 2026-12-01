@@ -87,7 +87,7 @@ station plays on it with `output: <output>/speaker`; `settings: { volume: 25 }` 
 without it). It plays local files and plain HTTP streams, and says what a radio station names in its stream. On Linux
 the build needs the ALSA headers (`sudo apt-get install libasound2-dev` on Debian and Ubuntu).
 A placement or a template's slot with `action: volume.step` and `with: { by: 5 }` (or `-5`) steps the volume of the
-station's output; `volume: { max: 45 }` on the station is the highest the keys go.
+station's output; `volume: { max: 45 }` on the station's default profile is the highest the keys go.
 An output with `plugin: sonos` is every Sonos speaker on the local network, each named by its room as a word
 (`Pokój Mii` is `pokoj-mii`), so a station plays on it with `output: <output>/<room>`. Speakers are searched for every
 minute; `settings: { hosts: [192.168.1.20] }` adds addresses for a network or a machine where the search finds none.
