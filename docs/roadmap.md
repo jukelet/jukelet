@@ -86,6 +86,8 @@ and a state view).
 - Configuration layers `defaults`, `files`, `managed`; validation; atomic apply without restart (ADR 0005);
   the CLI for configuration and diagnostics.
 - Volume handling as in the PoC (presses summed, one call, a ceiling).
+- Play and pause (F-ACT-3) as an action for tiles and template slots, as the PoC has them (added by the owner on
+  2026-12-01).
 - Hardware pipeline with the project's devices; self-hosted runner.
 
 **Exit criteria**
