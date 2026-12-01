@@ -386,30 +386,41 @@ pub fn kinds(package: &Package) -> Vec<&'static str> {
         .collect()
 }
 
-/// Whether a test file runs the contract suite of a kind in a test that runs on every change: a line that calls
-/// `<kind>::check(` inside a function marked `#[test]` and not `#[ignore]`. A suite that runs only on a real
-/// device, by hand, does not count.
+/// Whether a test file runs the contract suite of a kind in a test that runs, and must pass, on every change: a call
+/// `<kind>::check(` in code, not in a comment, inside a function marked `#[test]` and neither `#[ignore]` (also not
+/// through `cfg_attr`) nor `#[should_panic]`, which passes only when the suite fails. A suite that runs only on a
+/// real device, by hand, does not count.
 pub fn runs_suite(source: &str, kind: &str) -> bool {
     let call = format!("{kind}::check(");
     let lines: Vec<&str> = source.lines().collect();
     lines.iter().enumerate().any(|(index, line)| {
-        if !line.contains(&call) {
+        let code = line.split("//").next().unwrap_or_default().trim_start();
+        if code.starts_with("/*") || code.starts_with('*') || !code.contains(&call) {
             return false;
         }
-        // The function the call is in, and the attributes right above it.
+        // The function the call is in.
         let Some(start) = (0..index).rev().find(|&i| {
             let line = lines[i].trim_start();
             line.starts_with("fn ") || line.starts_with("pub fn ") || line.starts_with("async fn ")
         }) else {
             return false;
         };
-        let attributes: Vec<&str> = (0..start)
+        // What stands above it up to the item before: its attributes, also those written over several lines, and
+        // its comments.
+        let above: Vec<&str> = (0..start)
             .rev()
             .map(|i| lines[i].trim())
-            .take_while(|line| line.starts_with("#[") || line.starts_with("//"))
+            .take_while(|line| !(line.is_empty() || line.ends_with('}') || line.ends_with(';')))
             .collect();
+        let attributes: Vec<&str> = above
+            .into_iter()
+            .filter(|line| !line.starts_with("//"))
+            .collect();
+        let text = attributes.join(" ");
         attributes.contains(&"#[test]")
-            && !attributes.iter().any(|line| line.starts_with("#[ignore"))
+            && !text.contains("#[ignore")
+            && !text.contains("#[should_panic")
+            && !(text.contains("cfg_attr(") && text.contains("ignore"))
     })
 }
 
@@ -783,6 +794,21 @@ mod tests {
         assert!(!runs_suite(ignored, "output"));
         let helper = "fn helper() {\n    output::check(&mut s);\n}\n";
         assert!(!runs_suite(helper, "output"));
+        let commented = "#[test]\nfn it_passes() {\n    // output::check(&mut room());\n}\n";
+        assert!(!runs_suite(commented, "output"));
+        let trailing = "#[test]\nfn it_passes() {\n    room(); // output::check(&mut room());\n}\n";
+        assert!(!runs_suite(trailing, "output"));
+        let block =
+            "#[test]\nfn it_passes() {\n    /*\n     * output::check(&mut room());\n     */\n}\n";
+        assert!(!runs_suite(block, "output"));
+        let failing = "#[test]\n#[should_panic(expected = \"x\")]\nfn fails() {\n    output::check(&mut s);\n}\n";
+        assert!(!runs_suite(failing, "output"));
+        let failing_long = "#[test]\n#[should_panic(\n    expected = \"x\"\n)]\nfn fails() {\n    output::check(&mut s);\n}\n";
+        assert!(!runs_suite(failing_long, "output"));
+        let conditional = "#[test]\n#[cfg_attr(not(feature = \"speaker\"), ignore)]\nfn on() {\n    output::check(&mut s);\n}\n";
+        assert!(!runs_suite(conditional, "output"));
+        let after_another = "#[test]\n#[ignore]\nfn other() {}\n#[test]\nfn it_passes() {\n    output::check(&mut s);\n}\n";
+        assert!(runs_suite(after_another, "output"));
         let named_only = "#[test]\nfn it_passes() {\n    // output::check is run elsewhere\n}\n";
         assert!(!runs_suite(named_only, "output"));
     }

@@ -76,7 +76,10 @@ impl SimulatedOutput {
     }
 
     /// Someone else plays something on the device, as another app does on a network speaker: Jukelet's request is
-    /// over and reported as stopped, and what the other plays is not Jukelet's, so nothing is reported of it.
+    /// over and reported as stopped, and what the other plays is not Jukelet's, so nothing is reported of it. The
+    /// simulator does not model what the other plays: afterwards the device is silent, as after
+    /// [`finish`](Self::finish), and a pause answers `not-playable`, where a real speaker would pause the other's
+    /// sound.
     pub fn take_over(&mut self, device: &str) -> Result<(), Error> {
         self.stop(device.into())
     }

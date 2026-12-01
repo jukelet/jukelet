@@ -44,8 +44,8 @@ pub enum Transport {
 pub struct PlayRequest {
     /// The core's number for this request. Every report about it names the number, so that the end of an item
     /// that was replaced is not taken for the end of its replacement. A report names the number only for this
-    /// request: when someone else plays on the device, the request is reported `stopped`, and what the other
-    /// plays is reported under no number.
+    /// request: when someone else plays on the device, the request is reported `stopped`, and nothing is
+    /// reported of what the other plays.
     pub play: u64,
     /// A form the device accepts, after any transformer.
     pub form: PlayableForm,
