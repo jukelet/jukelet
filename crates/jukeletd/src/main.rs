@@ -14,7 +14,7 @@ use std::process::ExitCode;
 
 const USAGE: &str = "\
 Usage: jukeletd demo [--port <port>] [--dir <folder>]
-       jukeletd run <configuration> [--state <folder>] [--port <port>]
+       jukeletd run <configuration> [--state <folder>] [--port <port>] [--media <address>:<port>]
        jukeletd --version
 
   demo           Start a node with simulated devices and generated sound.
@@ -29,6 +29,11 @@ Usage: jukeletd demo [--port <port>] [--dir <folder>]
   --managed <file>
                  That one file by its own path, in place of managed.yaml in --state.
   --port <port>  The port of the API on this machine (default 7878; 0 picks a free one).
+  --media <address>:<port>
+                 Serve the local files the node hands to network speakers at this address of the local
+                 network too, and nothing else there; 0.0.0.0 is every interface, named to the speakers by
+                 this machine's address on its route to the network. Without it, only outputs on this
+                 machine can fetch them.
   --dir <folder> Where the demo keeps its sound files (default: a folder in the system's temporary directory).
 ";
 
@@ -43,6 +48,7 @@ enum Command {
         files: PathBuf,
         managed: Option<PathBuf>,
         port: u16,
+        media: Option<std::net::SocketAddr>,
     },
     Version,
     Help,
@@ -71,7 +77,8 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
             Ok(Command::Demo { port, folder })
         }
         Some("run") => {
-            let (mut port, mut file, mut managed, mut state) = (7878, None, None, None);
+            let (mut port, mut file, mut managed, mut state, mut media) =
+                (7878, None, None, None, None);
             while let Some(argument) = arguments.next() {
                 match argument {
                     "--managed" => {
@@ -87,6 +94,12 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
                         port = text
                             .parse()
                             .map_err(|_| format!("'{text}' is not a port"))?;
+                    }
+                    "--media" => {
+                        let text = arguments.next().ok_or("--media needs a value")?;
+                        media = Some(text.parse().map_err(|_| {
+                            format!("'{text}' is not an address and a port, as 0.0.0.0:7879")
+                        })?);
                     }
                     option if option.starts_with('-') => {
                         return Err(format!("run has no option '{option}'"));
@@ -106,6 +119,7 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
                 files,
                 managed,
                 port,
+                media,
             })
         }
         Some(other) => Err(format!("there is no command '{other}'")),
@@ -161,8 +175,9 @@ fn main() -> ExitCode {
             files,
             managed,
             port,
+            media,
         }) => {
-            if let Err(problems) = run::run(&files, managed.as_deref(), port) {
+            if let Err(problems) = run::run(&files, managed.as_deref(), port, media) {
                 for problem in problems {
                     eprintln!("jukeletd: {problem}");
                 }
@@ -228,7 +243,8 @@ mod tests {
             Ok(Command::Run {
                 files: "home.yaml".into(),
                 managed: None,
-                port: 7878
+                port: 7878,
+                media: None
             })
         );
         assert_eq!(
@@ -236,8 +252,22 @@ mod tests {
             Ok(Command::Run {
                 files: "home.d".into(),
                 managed: Some("state/managed.yaml".into()),
-                port: 0
+                port: 0,
+                media: None
             })
+        );
+        assert_eq!(
+            command("run home.yaml --media 0.0.0.0:7879"),
+            Ok(Command::Run {
+                files: "home.yaml".into(),
+                managed: None,
+                port: 7878,
+                media: Some("0.0.0.0:7879".parse().unwrap()),
+            })
+        );
+        assert_eq!(
+            command("run home.yaml --media 7879"),
+            Err("'7879' is not an address and a port, as 0.0.0.0:7879".into())
         );
         assert_eq!(
             command("run"),
@@ -248,7 +278,8 @@ mod tests {
             Ok(Command::Run {
                 files: "home.d".into(),
                 managed: Some("/var/lib/jukelet/managed.yaml".into()),
-                port: 7878
+                port: 7878,
+                media: None
             })
         );
         assert_eq!(
@@ -256,7 +287,8 @@ mod tests {
             Ok(Command::Run {
                 files: "home.d".into(),
                 managed: Some("elsewhere.yaml".into()),
-                port: 7878
+                port: 7878,
+                media: None
             })
         );
         assert_eq!(

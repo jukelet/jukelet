@@ -69,34 +69,44 @@ fn fixture(test: &str) -> (PathBuf, Vec<u8>) {
 /// A server whose simulated output is a browser tab that fetches HTTP only. The address the output was handed
 /// appears in the returned cell once the key has been pressed.
 fn serve(file: PathBuf) -> (Server, Arc<Mutex<Option<String>>>) {
+    serve_with(file, None)
+}
+
+/// As [`serve`], with a listener for media at `media` besides the API's.
+fn serve_with(
+    file: PathBuf,
+    media: Option<std::net::SocketAddr>,
+) -> (Server, Arc<Mutex<Option<String>>>) {
     let handed = Arc::new(Mutex::new(None));
     let seen = handed.clone();
-    let server = Server::start("127.0.0.1:0".parse().unwrap(), move |media| {
-        let config =
-            jukelet_host::config::parse(HOUSEHOLD, "home.yaml").expect("the household is valid");
-        let plugins = WithFile {
-            simulators: Simulators::default(),
-            file,
-        };
-        let node = Node::start(&config, &plugins, Some(media))?;
-        let output = plugins
-            .simulators
-            .output
-            .borrow()
-            .clone()
-            .expect("the output was created");
-        let tick = move || {
-            output.borrow_mut().tick();
-            let output = output.borrow();
-            if let Some(PlayableForm::HttpStream(stream)) =
-                output.taken("tab").map(|request| &request.form)
-            {
-                *seen.lock().unwrap() = Some(stream.url.clone());
-            }
-        };
-        Ok((node, Box::new(move |_: &mut Node| tick()) as Tick))
-    })
-    .expect("the server starts");
+    let pages = jukelet_host::server::Pages::None;
+    let server =
+        Server::start_with_media("127.0.0.1:0".parse().unwrap(), pages, media, move |media| {
+            let config = jukelet_host::config::parse(HOUSEHOLD, "home.yaml")
+                .expect("the household is valid");
+            let plugins = WithFile {
+                simulators: Simulators::default(),
+                file,
+            };
+            let node = Node::start(&config, &plugins, Some(media))?;
+            let output = plugins
+                .simulators
+                .output
+                .borrow()
+                .clone()
+                .expect("the output was created");
+            let tick = move || {
+                output.borrow_mut().tick();
+                let output = output.borrow();
+                if let Some(PlayableForm::HttpStream(stream)) =
+                    output.taken("tab").map(|request| &request.form)
+                {
+                    *seen.lock().unwrap() = Some(stream.url.clone());
+                }
+            };
+            Ok((node, Box::new(move |_: &mut Node| tick()) as Tick))
+        })
+        .expect("the server starts");
     (server, handed)
 }
 
@@ -291,5 +301,48 @@ fn a_node_without_a_server_cannot_serve_a_file() {
             }]
         ),
         "{events:?}"
+    );
+}
+
+/// A listener for media on the local network (D1): the output is handed an address there, the file is served there,
+/// and nothing else is: not the API, not a name the node did not hand out (decision D1 of `plan-0.1.md`).
+#[test]
+fn a_listener_for_media_serves_the_files_handed_out_and_nothing_else() {
+    let (file, bytes) = fixture("listener");
+    let (server, handed) = serve_with(file, Some("127.0.0.1:0".parse().unwrap()));
+    let media = server
+        .media_address()
+        .expect("the server listens for media");
+    assert_ne!(media, server.address());
+    let pressed = post(
+        server.address(),
+        "/api/v1/commands/surface.press",
+        json!({ "surface": "deck", "key": 0 }),
+    );
+    assert_eq!(pressed.status, 200);
+    let start = Instant::now();
+    let url = loop {
+        if let Some(url) = handed.lock().unwrap().clone() {
+            break url;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "the output was handed nothing"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let path = url
+        .strip_prefix(&format!("http://{media}"))
+        .unwrap_or_else(|| panic!("{url} is an address of the media listener"));
+    let fetched = get(media, path);
+    assert_eq!(
+        (fetched.status, fetched.body.as_slice()),
+        (200, bytes.as_slice())
+    );
+    assert_eq!(get(media, "/api/v1/queries/node.overview").status, 404);
+    assert_eq!(get(media, "/").status, 404);
+    assert_eq!(
+        get(media, "/media/00000000000000000000000000000000.mp3").status,
+        400
     );
 }
