@@ -389,9 +389,15 @@ fn a_query_is_asked_from_the_command_line() {
     assert!(!refused.status.success());
     let said = String::from_utf8_lossy(&refused.stderr);
     assert!(said.contains("there is no station 'elsewhere'"), "{said}");
+    assert!(said.contains("(validation, no-such-station)"), "{said}");
 
     let nobody = query(&["node.overview", "--node", "127.0.0.1:1"]);
     assert!(!nobody.status.success());
     let said = String::from_utf8_lossy(&nobody.stderr);
     assert!(said.contains("did not answer"), "{said}");
+
+    let scheme = query(&["node.overview", "--node", &format!("http://{address}")]);
+    assert!(!scheme.status.success());
+    let said = String::from_utf8_lossy(&scheme.stderr);
+    assert!(said.contains("without a scheme"), "{said}");
 }

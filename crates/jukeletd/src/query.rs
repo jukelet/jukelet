@@ -9,6 +9,11 @@ const ANSWER: Duration = Duration::from_secs(10);
 /// Asks the node at `node` the query `name` with `parameters`, each written `key=value`, and gives its answer as
 /// indented JSON, or the node's error in words.
 pub fn ask(node: &str, name: &str, parameters: &[String]) -> Result<String, String> {
+    if node.contains("://") {
+        return Err(format!(
+            "--node is an address and a port, as musicbox.example:7878, without a scheme; found '{node}'"
+        ));
+    }
     let mut url = format!("http://{node}/api/v1/queries/{}", encoded(name));
     for (index, parameter) in parameters.iter().enumerate() {
         let (key, value) = parameter
@@ -40,8 +45,14 @@ pub fn ask(node: &str, name: &str, parameters: &[String]) -> Result<String, Stri
         format!("the node at {node} answered {status} with something that is not JSON: {body}")
     })?;
     if !status.is_success() {
+        // The error of the API (ADR 0007): its kind, what clients act on, and its message.
         let message = json["message"].as_str().unwrap_or(&body);
-        return Err(format!("the node refused the query '{name}': {message}"));
+        let kind = json["kind"].as_str().unwrap_or("error");
+        let reason =
+            (json["reason"].as_str()).map_or(String::new(), |reason| format!(", {reason}"));
+        return Err(format!(
+            "the node answered the query '{name}' with {status} ({kind}{reason}): {message}"
+        ));
     }
     Ok(serde_json::to_string_pretty(&json).expect("JSON is written"))
 }
