@@ -458,9 +458,11 @@ part, in `jukelet-core::config` (the model, its validation, and the merge of lay
 | `sources`, `outputs` | `plugin` and free-form `settings` per instance; the output plugin `local-output` takes `volume`, from 0 to 100 per cent, the volume it starts at (ADR 0030, row C6); the output plugin `sonos` takes `hosts`, a list of addresses of speakers to use besides those a search finds, and names each speaker by its room as a word (ADR 0029, milestone 0.1, row C7); the source plugin `radio` takes `stations`, a list of `{ key, name, url }` with an `http` or `https` address, each the item `station/<key>`, listed in that order, and `directory`, `true` (without it), `false`, or the address of a radio-browser server; the directory's stations are the items `radio-browser/<uuid>` (row C4) |
 | `stations` | Exactly one station, with `surfaces` (`plugin` and `settings` each; every device the plugin reports is used), `output` (`<output>/<device>`), `default-profile`, `selectable-profiles` (the profiles that can be chosen on the station, in the order it offers them, each once and the default among them; only the default without it; milestone 0.2, row A1), `brightness` (0 to 100 per cent), `dim: { after-inactivity, to }` (a time as `90s`, `2m` or `1h`, and a brightness no higher than the station's), `hidden-edge` (0 to 20 per cent of a key's side that the station's surfaces do not show at each edge, 0 without it; the tiles are drawn inside it; milestone 0.1, row B5; the station as its source decided by the owner on 2026-12-01, `plan-0.1.md`, section 1, D14) and `shift: { right, down }` (whole device pixels, -8 to 8 each, negative for left and up, each 0 without it and overridable alone; the image every device of the station's surfaces is sent for a key, hidden edge included, is moved by it, what moves out of the key is cut and the strip that opens is the tile's background, so a shift larger than the hidden edge cuts the tile on the side it moves towards; the rendered tile and the copy of a surface that the API serves to the browser are not moved; built at the owner's request for the owner's XL and applied on the device only, as the owner decided on 2026-12-01, `plan-0.1.md`, section 1, D14 and D16). Without `brightness` and `dim` a surface is left as bright as it is. The surface plugin `streamdeck` takes no settings and can be a surface once; `match:` of the draft is not built |
 | `household` | `layout-template`: the template of every screen that does not choose its own |
-| `profiles` | `name`, `home`, `icon` (`emoji`, `file`, or both, as a placement's; what the active-profile widget shows beside the name; milestone 0.2, row A1) and `volume: { max }` (0 to 100 per cent, the highest volume the volume keys of a station ask for while the profile is active there; 100 without it; a press that would raise a volume at or above it changes nothing, and the key is marked as refused; row C2). Not read: `layout-template`, which comes with profiles (milestone 0.2) |
+| `profiles` | `name`, `home`, `icon` (`emoji`, `file`, or both, as a placement's; what the active-profile widget shows beside the name; milestone 0.2, row A1) and `volume: { max }` (0 to 100 per cent, the highest volume the volume keys of a station ask for while the profile is active there; 100 without it; a press that would raise a volume at or above it changes nothing, and the key is marked as refused; row C2) and `behaviours` (ADR 0010, rungs 4 and 5; milestone 0.2, row C1). Not read: `layout-template`, which comes with profiles (milestone 0.2) |
 | `templates` | `slots`, each with an `anchor` and either an `action` (`nav.back`, `nav.home`, `nav.previous-page` or `nav.next-page`, without `with`, or `volume.step` with `with: { by }`, or `playback.play-pause` with the optional `with: { replay }`) or a `widget` (`now-playing`) |
-| `screens` | `name`, `placements` with `order`, `label`, `icon` (`emoji`, `file`, or both) and at most one of `item`, `screen` (the key of a screen a press opens), `action` (`nav.back` or `nav.home`, without `with`, or `volume.step` with `with: { by }`, from -100 to 100 points and not 0: presses while the output has not answered are summed into one call, and the station's ceiling holds; row C2; or `playback.play-pause`, with the optional `with: { replay: always | after-stop | never }`, row C9 and D19) and `widget` (`now-playing`), `layout` with `mode` (`automatic`, the default, or `fixed`) and the `variants` of a fixed layout, `template` (a template's key, or `false` for none) and `slots` (the slots of the template the screen drops, each with `false`). Not read: the layout's `sort` and `new-placement` |
+| `screens` | `name`, `placements` with `order`, `label`, `icon` (`emoji`, `file`, or both) and at most one of `item`, `screen` (the key of a screen a press opens), `action` (`nav.back` or `nav.home`, without `with`, or `volume.step` with `with: { by }`, from -100 to 100 points and not 0: presses while the output has not answered are summed into one call, and the station's ceiling holds; row C2; or `playback.play-pause`, with the optional `with: { replay: always | after-stop | never }`, row C9 and D19) and `widget` (`now-playing`), `layout` with `mode` (`automatic`, the default, or `fixed`) and the `variants` of a fixed layout, `template` (a template's key, or `false` for none) and `slots` (the slots of the template the screen drops, each with `false`); `behaviours` on a screen and on a placement (ADR 0010, rungs 6 to 9; milestone 0.2, row C1). Not read: the layout's `sort` and `new-placement` |
+| `behaviours` | Behaviour values for the household and by item type (ADR 0010, rungs 2 and 3; milestone 0.2, row C1), as the bullets on behaviours below say |
+| `items` | Behaviour values for single items, by their identifier, wherever they appear (ADR 0010, rungs 8 and 9; milestone 0.2, row C1) |
 
 Everything else in this document, and every unknown key, is refused with an error. A document never means less
 than it says: one that sets a limit must not load without the limit.
@@ -608,6 +610,44 @@ What the first meeting with a YAML reader (`serde-saphyr` 2.2.0, 2026-11-29) set
 - The device in `<output>/<device>` is the identifier the output plugin reports, and it must have the form of a
   configuration key. The draft's `outputs.<key>.devices` with `match`, which gives a device a key of the
   household's choosing, and `match` on surfaces are not read yet.
+
+### Behaviours as built
+
+Since milestone 0.2 (row C1 of [`plan-0.2.md`](plan-0.2.md), 2026-12-01) behaviour values (ADR 0010, F-BEH-1) are
+read at these places:
+
+| Rung | Written at |
+|---|---|
+| 2 | `behaviours.<behaviour>` |
+| 3 | `behaviours.<item type>.<behaviour>` |
+| 4 | `profiles.<profile>.behaviours.<behaviour>` |
+| 5 | `profiles.<profile>.behaviours.<item type>.<behaviour>` |
+| 6 | `screens.<screen>.behaviours.<behaviour>` |
+| 7 | `screens.<screen>.behaviours.profiles.<profile>.<behaviour>` |
+| 8 | `screens.<screen>.placements.<placement>.behaviours.<behaviour>`, `items.<item>.<behaviour>` |
+| 9 | the same with `.profiles.<profile>` before the behaviour |
+
+- The draft showed rungs 4 to 6 and 8 and not how a value for one profile is written on a screen, a placement or an
+  item (rungs 7 and 9). As built it is under `profiles`, a map from a profile to its values, beside the values for
+  everyone: `behaviours: { core.next: none, profiles: { mia: { core.next: series } } }`. The values for one profile
+  are maps, so that layers merge them value by value.
+- A behaviour's key has a dot (`core.next`, `core.gesture.long-press`). In the household's and a profile's
+  `behaviours` a key without a dot is an item type, whose value is a map of behaviours, as the draft's `album: {
+  core.on-enter: play }`. The item types are those of the domain model: `artist`, `album`, `track`, `playlist`,
+  `podcast`, `episode`, `station`, `file`, `folder`, `collection` and `series`. Sources do not say yet what type their
+  items are, so the rungs of item types apply only where the type is known.
+- Every value is checked against the definition of its behaviour, and refused at its line: a behaviour the program
+  does not have, a place where the behaviour is not set (the message names the places where it is), an item type it
+  does not apply to, a value of another kind, a profile that is not there, a map by item type on a screen, a
+  placement or an item, and `profiles` in the household's or a profile's `behaviours`.
+- The program has no behaviour to set yet, so every value is refused, with a message that says so; empty maps are
+  allowed. The core's behaviours come with their features: `core.label`, `core.icon` and `core.hidden` with row C2,
+  `core.on-enter` and `core.next` with row C3. Collections, which share rungs 6 and 7 with screens, come with
+  collections (row G2); rung 10, a mode, with modes (milestone 0.3).
+- The API's query `behaviour.explain` gives the value of a behaviour for a profile (the station's, unless one is
+  given), a screen, a placement, an item and an item type, and every place that sets one there, from the highest
+  rung down to the default, each with its rung and the keys that lead to it, as above. Each is what would apply if
+  the places above it were cleared. A placement's item is the item unless one is given.
 
 ### Layers as built
 
