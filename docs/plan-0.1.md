@@ -69,7 +69,7 @@ device; such runs need the owner's permission (`CLAUDE.md`).
 
 | No. | Pull request | Hardware | Done |
 |---|---|---|---|
-| C1 | Plugin contract 0.2: volume, position, metadata, containers and codecs | no | yes: contract 0.2 (`plugin-api.md`, section 14, with the words for containers and codecs); resolution matches a form's container and codec against what an output plays, and says so when that is why an item cannot be played; the host takes up the volume with C2 and position and metadata with C4 and C6, and until then passes them over |
+| C1 | Plugin contract 0.2: volume, position, metadata, containers and codecs | no | yes: contract 0.2 (`plugin-api.md`, section 14, with the words for containers and codecs); resolution matches a form's container and codec against what an output plays, and says so when that is why an item cannot be played; the host takes up the volume with C2 and position and metadata with C4 and C6, and until then passes them over; a device that changes what it declares is still not seen until it leaves and comes back, which the review found before C1 and which C7, with the first output whose declaration can change, takes up |
 | C2 | Volume as in the PoC: presses summed, one call, a ceiling | no | |
 | C3 | The stream proxy (ADR 0015) and the listener for media on the local network (D1) | no | |
 | C4 | The radio source: a directory of stations and ICY metadata (F-SRC-3) | no | |
