@@ -22,7 +22,8 @@ use jukelet_api::surface::Shown;
 use jukelet_core::config::{Config, PluginInstance, Shift, Station};
 use jukelet_core::storage::{MemoryStore, Record, Store, StoreError};
 use jukelet_core::{
-    Core, Effect, Event, Input, Output as CoreOutput, PlayId, Setup, SurfaceId, Transport,
+    Core, Effect, Event, Input, Output as CoreOutput, PinOutcome, PlayId, Setup, SurfaceId,
+    Transport,
 };
 use jukelet_domain::id::{ConfigKey, ItemId, Slug};
 use jukelet_domain::item::{Item, ItemType};
@@ -45,6 +46,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 /// The side of the largest key a surface may have, in pixels; a surface with larger keys is not drawn. The plugin
@@ -218,7 +220,10 @@ pub struct Node {
     /// Where the core's state is kept (ADR 0006): the state database in the node's state folder, or memory.
     store: Box<dyn Store>,
     /// The PINs of the profiles, kept in the node's state folder (D26); none without one.
-    identity: Option<Identity>,
+    identity: Option<Arc<Identity>>,
+    /// The answers of the PIN checks that run on threads of their own, and how many are still to come.
+    pins: (mpsc::Sender<Input>, mpsc::Receiver<Input>),
+    checking: usize,
     /// Time that went by and has not been handed to the core yet.
     unspent: Duration,
     /// How long until the items that sources could not reach are asked for again, while there are any.
@@ -439,6 +444,8 @@ impl Node {
             core,
             store,
             identity: None,
+            pins: mpsc::channel(),
+            checking: 0,
             unspent: Duration::ZERO,
             describe_again: (!unreached.is_empty()).then_some(DESCRIBE_SOON),
             unreached,
@@ -502,6 +509,16 @@ impl Node {
     /// (F-PRF-4, D26). A profile that asks for a PIN and has none is said in the log: a device cannot switch to it.
     /// Without identity data, as without a state folder, no PIN is right.
     pub fn use_identity(&mut self, identity: Identity) {
+        self.identity = Some(Arc::new(identity));
+        self.say_missing_pins();
+    }
+
+    /// Says in the log each profile of the station that asks for a PIN and has none: when the node gets its PINs,
+    /// and again after a change of the configuration (found by the review of A3).
+    fn say_missing_pins(&mut self) {
+        let Some(identity) = &self.identity else {
+            return;
+        };
         for profile in self.core.profiles().selectable() {
             let key = profile.key.to_string();
             if profile.pin && !identity.has_pin(&key) {
@@ -511,7 +528,31 @@ impl Node {
                 ));
             }
         }
-        self.identity = Some(identity);
+    }
+
+    /// Gives the core the answers of the PIN checks that came.
+    fn take_pin_checks(&mut self) {
+        while let Ok(answer) = self.pins.1.try_recv() {
+            self.checking = self.checking.saturating_sub(1);
+            self.step(answer);
+        }
+    }
+
+    /// Waits until the PIN checks that run have answered, at most `timeout`, and gives the core their answers. For
+    /// tests only, with the feature `test-support`: it blocks the node's thread.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn wait_for_pins(&mut self, timeout: Duration) {
+        let until = std::time::Instant::now() + timeout;
+        while self.checking > 0 {
+            let left = until.saturating_duration_since(std::time::Instant::now());
+            match self.pins.1.recv_timeout(left) {
+                Ok(answer) => {
+                    self.checking -= 1;
+                    self.step(answer);
+                }
+                Err(_) => return,
+            }
+        }
     }
 
     /// Gives the node what changes its configuration through the API. Without it the node refuses such
@@ -703,8 +744,53 @@ impl Node {
             self.surfaces.insert(number, surface);
             self.refresh_surface(number);
         }
+        self.say_missing_pins();
         self.pump();
         Ok(true)
+    }
+
+    /// Checks a PIN against the identity data on a thread of its own, since a hash that is slow on purpose would
+    /// keep the node from its devices meanwhile; its answer comes with [`Node::pump`]. A profile without a PIN kept
+    /// is answered at once. A thread that cannot start checks it here.
+    fn check_pin(&mut self, profile: ConfigKey, pin: String) -> Option<Input> {
+        let key = profile.to_string();
+        let identity = match &self.identity {
+            Some(identity) if identity.has_pin(&key) => identity.clone(),
+            kept => {
+                let why = match kept {
+                    Some(_) => {
+                        format!("none is set: set one with `jukeletd pin {key} --state <folder>`")
+                    }
+                    None => "the node keeps none: it runs without a state folder".into(),
+                };
+                self.log.push(format!(
+                    "a PIN for the profile '{key}' was entered, and {why}"
+                ));
+                return Some(Input::PinChecked {
+                    profile,
+                    outcome: PinOutcome::NotSet,
+                });
+            }
+        };
+        let sender = self.pins.0.clone();
+        let job = (identity.clone(), profile.clone(), pin.clone(), key.clone());
+        let started = std::thread::Builder::new()
+            .name("jukelet-pin".into())
+            .spawn(move || {
+                let (identity, profile, pin, key) = job;
+                let outcome = checked_pin(&identity, &key, &pin);
+                let _ = sender.send(Input::PinChecked { profile, outcome });
+            });
+        match started {
+            Ok(_) => {
+                self.checking += 1;
+                None
+            }
+            Err(_) => Some(Input::PinChecked {
+                outcome: checked_pin(&identity, &key, &pin),
+                profile,
+            }),
+        }
     }
 
     /// Tells the node that time went by. The core has no clock: surfaces dim, a start that is not audible in time
@@ -900,6 +986,7 @@ impl Node {
     /// how many reports were handled.
     pub fn pump(&mut self) -> usize {
         self.take_pictures();
+        self.take_pin_checks();
         let mut handled = 0;
         loop {
             // Taken out in its own statement, so that the queue is free while the report is handled.
@@ -1220,17 +1307,9 @@ impl Node {
                 }
                 CoreOutput::Effect(Effect::Store { batch }) => self.keep(batch, &mut failed),
                 CoreOutput::Effect(Effect::CheckPin { profile, pin }) => {
-                    let right = match &self.identity {
-                        Some(identity) => identity.check_pin(&profile.to_string(), &pin),
-                        None => {
-                            self.log.push(format!(
-                                "a PIN for the profile '{profile}' was entered, and the node keeps none: it runs \
-                                 without a state folder"
-                            ));
-                            false
-                        }
-                    };
-                    checked.push(Input::PinChecked { profile, right });
+                    if let Some(answer) = self.check_pin(profile, pin) {
+                        checked.push(answer);
+                    }
                 }
                 CoreOutput::Effect(Effect::ListEntries { surface, item }) => {
                     self.list_entries(surface, item, Duration::ZERO);
@@ -1866,6 +1945,14 @@ impl Node {
 /// not part of it; it moves only what a device is sent (see [`for_device`]).
 fn profile_of(station: &Station, size: u16) -> Profile {
     Profile::hiding(size, station.hidden_edge)
+}
+
+/// Whether `pin` is the PIN the identity data keep for the profile `key`.
+fn checked_pin(identity: &Identity, key: &str, pin: &str) -> PinOutcome {
+    match identity.check_pin(key, pin) {
+        true => PinOutcome::Right,
+        false => PinOutcome::Wrong,
+    }
 }
 
 /// How many records a scan of the store asks for at once while a collection is read whole.

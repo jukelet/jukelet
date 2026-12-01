@@ -3,10 +3,13 @@
 //! wrong PINs (F-PRF-2, F-PRF-4, F-PRF-10, S-09).
 
 use jukelet_core::profile::{Lockout, Profile, Profiles};
-use jukelet_core::{Core, Effect, Event, Input, Output, Setup, SurfaceId, Switch, SwitchRefusal};
+use jukelet_core::storage::{Record, Write};
+use jukelet_core::{
+    Core, Effect, Event, Input, Output, PinOutcome, Setup, SurfaceId, Switch, SwitchRefusal,
+};
 use jukelet_domain::id::ConfigKey;
 use jukelet_domain::layout::Grid;
-use jukelet_domain::screen::{Action, Placement, Screen, ScreenId, Target};
+use jukelet_domain::screen::{Action, Placement, Screen, ScreenId, Slot, SlotContent, Target};
 use jukelet_domain::tile::{Icon, Live, Tile};
 use std::collections::BTreeMap;
 
@@ -110,7 +113,29 @@ fn checks(outputs: &[Output]) -> Option<(&ConfigKey, &str)> {
 fn checked(right: bool) -> Input {
     Input::PinChecked {
         profile: key("mia"),
-        right,
+        outcome: if right {
+            PinOutcome::Right
+        } else {
+            PinOutcome::Wrong
+        },
+    }
+}
+
+/// What the core asked the store to keep in these outputs.
+fn kept(outputs: &[Output]) -> Vec<&Write> {
+    (outputs.iter())
+        .flat_map(|output| match output {
+            Output::Effect(Effect::Store { batch }) => batch.iter().collect(),
+            _ => Vec::new(),
+        })
+        .collect()
+}
+
+fn lockout_kept(value: &str) -> Write {
+    Write::Put {
+        collection: "pin".into(),
+        key: "lockout".into(),
+        value: value.as_bytes().to_vec(),
     }
 }
 
@@ -276,4 +301,103 @@ fn the_switcher_offers_every_selectable_profile_and_back_returns_to_it_from_the_
     // The family, which is active, changes nothing.
     press(&mut core, 0);
     assert!(events(&press(&mut core, 1)).is_empty());
+}
+
+/// Found by the review of A3: a PIN that was never set leaves the digits and does not count towards the lockout; the
+/// count and the lock are kept and come back after a restart; a change that leaves no profile with a PIN lifts the
+/// lock; and the switcher's own key on the switcher stays where it is.
+#[test]
+fn a_pin_not_set_is_not_counted_and_the_lockout_outlives_a_restart() {
+    let lockout = Lockout {
+        failures: 2,
+        seconds: 60,
+    };
+    let mut core = station(lockout);
+    press(&mut core, 1);
+    enter(&mut core, "1234");
+    let outputs = core.step(Input::PinChecked {
+        profile: key("mia"),
+        outcome: PinOutcome::NotSet,
+    });
+    assert_eq!(
+        events(&outputs)[0],
+        &Event::PinNotSet {
+            profile: key("mia")
+        }
+    );
+    assert_eq!(sent(&outputs).unwrap().0, ScreenId::from(key("home")));
+    assert!(kept(&outputs).is_empty(), "not counted");
+
+    press(&mut core, 1);
+    enter(&mut core, "1111");
+    let outputs = core.step(checked(false));
+    assert_eq!(kept(&outputs), [&lockout_kept("1:")]);
+    enter(&mut core, "2222");
+    let outputs = core.step(checked(false));
+    assert_eq!(kept(&outputs), [&lockout_kept("0:60000")]);
+
+    // The node restarts with what was kept: still locked.
+    let mut again = Core::new(setup(lockout));
+    let outputs = again.step(Input::Restored {
+        collection: "pin".into(),
+        records: vec![Record {
+            key: "lockout".into(),
+            value: b"0:60000".to_vec(),
+        }],
+    });
+    assert_eq!(events(&outputs), [&Event::SwitchingLocked { seconds: 60 }]);
+    again.step(Input::SurfaceAttached {
+        surface: DECK,
+        grid: Grid::new(4, 4).unwrap(),
+        name: "deck".into(),
+    });
+    let refused = press(&mut again, 1);
+    assert!(matches!(
+        events(&refused)[0],
+        Event::ProfileSwitchRefused {
+            why: SwitchRefusal::Locked,
+            ..
+        }
+    ));
+
+    // No profile with a PIN any more: the lock goes, and so does what was kept of it.
+    let mut setup = setup(lockout);
+    let profiles: Vec<Profile> = (setup.profiles.selectable().iter())
+        .map(|profile| Profile {
+            pin: false,
+            ..profile.clone()
+        })
+        .collect();
+    setup.profiles = Profiles::new(profiles, &key("family")).unwrap();
+    let outputs = again.step(Input::SetupChanged {
+        setup: Box::new(setup),
+    });
+    assert!(events(&outputs).contains(&&Event::SwitchingUnlocked));
+    assert_eq!(kept(&outputs), [&lockout_kept("0:")]);
+    assert!(!again.waits());
+}
+
+/// A template's slot of the switcher, on the switcher itself, keeps the surface where it is, rather than adding the
+/// switcher to its own history (found by the review of A3).
+#[test]
+fn the_switcher_key_on_the_switcher_stays_where_it_is() {
+    let mut setup = setup(Lockout::default());
+    setup.household_slots = vec![Slot {
+        key: "who".parse().unwrap(),
+        anchor: "bottom-right".parse().unwrap(),
+        content: SlotContent::Action(Action::Switcher),
+    }];
+    let mut core = Core::new(setup);
+    core.step(Input::SurfaceAttached {
+        surface: DECK,
+        grid: Grid::new(4, 4).unwrap(),
+        name: "deck".into(),
+    });
+    press(&mut core, 0);
+    // The slot is the last key; on the switcher it changes nothing, and "back" goes home at once.
+    assert!(press(&mut core, 15).is_empty());
+    assert_eq!(
+        sent(&press(&mut core, 0)).unwrap().0,
+        ScreenId::from(key("home"))
+    );
 }
