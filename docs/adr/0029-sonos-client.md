@@ -1,0 +1,82 @@
+# 0029. An own client for Sonos speakers
+
+- Status: proposed
+- Date: 2026-12-01
+- Requirements: F-OUT-0, F-OUT-1, F-OUT-5, F-SES-8, NF-SEC-8; decision D4 of `plan-0.1.md`
+
+## Context and problem statement
+
+Milestone 0.1 needs a Sonos output: discovery, transport, volume, events and groups read-only (rows C7 and C8 of
+the plan). Sonos speakers, and the IKEA Symfonisk speakers built on them, are UPnP media renderers on port 1400 with
+a few services of their own. The PoC drove them through the Python library SoCo. A Rust node needs either a library
+for it or its own client.
+
+On 2026-12-01 the owner chose an own thin client (D4), as the plan recommended, to be recorded in a new ADR. This
+record says what the client is and what it is not.
+
+## Decision drivers
+
+- A plugin call starts work and returns; the core never waits for a speaker (ADR 0003). A speaker that does not
+  answer must not hold the node's thread.
+- Few linked dependencies, each compatible with MIT and Apache-2.0 (ADR 0026).
+- Only what the core uses: 0.1 plays one item, stops, sets the volume and reads groups; queues, Spotify on the
+  speaker and grouping by Jukelet come later.
+- Everything the speaker is told comes from the node's own data; nothing the speaker sends is trusted beyond the
+  fields read from it.
+
+## Considered options
+
+1. **The crate `sonos-api`** and the crates it brings.
+2. **An own thin client** over the standard library: SSDP, HTTP/1.1, SOAP and UPnP eventing, for the actions used.
+
+## Decision outcome
+
+Option 2, as the owner decided.
+
+- **Crate**: `plugins/sonos` (`jukelet-plugin-sonos`), a linked plugin that implements `output` of contract 0.2.
+- **Discovery**: an SSDP search for `urn:schemas-upnp-org:device:ZonePlayer:1` on the local network when the plugin
+  starts and every minute after, and the addresses in the setting `hosts`, for networks that filter multicast. A
+  speaker is described by `http://<address>:1400/xml/device_description.xml`. Its device identifier is the name of
+  its room as a word, as a station names its output: lower case, letters without their diacritics, anything else a
+  hyphen (`Pokój Mii` is `pokoj-mii`); Sonos keeps room names distinct. A speaker whose room is renamed is a new
+  device, and a room whose name gives no word is named by its UDN (`rincon-…`).
+- **Control**: SOAP over HTTP/1.1 to port 1400: `AVTransport` (`SetAVTransportURI`, `Play`, `Stop`,
+  `GetTransportInfo`, `GetPositionInfo`) and `RenderingControl` (`GetVolume`, `SetVolume`). A live stream is handed
+  over as `x-rincon-mp3radio://…`, the speaker's radio mode, and any other stream as its plain URL; both with
+  DIDL-Lite metadata that carries the item's title.
+- **What a speaker accepts**: HTTP streams with the scheme `http` (HTTPS through the stream proxy, ADR 0015), in the
+  containers `adts`, `flac`, `hls`, `mp3`, `mp4`, `ogg`, `wav` and the codecs `aac`, `alac`, `flac`, `mp3`, `pcm`,
+  `vorbis`, as Sonos lists its supported formats (support article 79 and the developer page "Supported audio
+  formats", read on 2026-12-01; HLS from the developer documentation); no service URIs and no local files in 0.1.
+- **Concurrency**: the plugin keeps one thread of its own for the network. A call from the host queues a command and
+  returns; the thread sends it with a timeout of a few seconds. What the speaker answers and reports is queued for
+  the host and handed over when the program calls the plugin's `poll` on the node's thread, as the Stream Deck plugin
+  does.
+- **Transport**: row C7 asks the speaker for its transport while a request is starting or playing; row C8 adds UPnP
+  eventing (`SUBSCRIBE` to `AVTransport` and `RenderingControl`), with a listener the plugin opens on the local
+  network for the speaker's `NOTIFY` only, and keeps asking, more rarely, so that a lost event is not a lost state.
+- **Groups (C8)**: `ZoneGroupTopology` is read to name a speaker's group and coordinator; transport commands for a
+  speaker in a group go to its coordinator. Jukelet does not group or ungroup speakers in 0.1.
+- **XML**: the few elements read (device description, SOAP replies, `LastChange` events, the zone group state) are
+  read by a small reader in the crate that unescapes entities and ignores everything else; values written into SOAP
+  and DIDL are escaped. No XML library is linked.
+- **Foreign playback** (F-SES-8): a speaker that plays something Jukelet did not ask for is reported by its own
+  state only for Jukelet's request; ADR 0014, which is proposed, decides what the core does with foreign sessions.
+
+### Consequences
+
+- No linked dependency beyond the standard library and the contract.
+- The client knows only the actions listed; each new one (queue, Spotify, grouping) is added to the crate with the
+  core feature that needs it.
+- SSDP and the event listener open sockets on the local network: the threat model's speaker protocols (section 1)
+  cover them. The listener takes `NOTIFY` only from addresses of known speakers and for subscriptions it made.
+- The contract suite of outputs runs against a real speaker only by hand, as it makes sound.
+
+### Rejected options
+
+- **`sonos-api`**: a larger surface than the core uses, an asynchronous runtime of its own beside the node's, and a
+  dependency whose maintenance the project would follow without needing most of it.
+
+## Reversibility
+
+The plugin is one crate behind the output contract; replacing its client with a library changes no other crate.
