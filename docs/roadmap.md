@@ -88,16 +88,16 @@ and a state view).
 - Volume handling as in the PoC (presses summed, one call, a ceiling).
 - Play and pause (F-ACT-3) as an action for tiles and template slots, as the PoC has them (added by the owner on
   2026-12-01).
-- Hardware pipeline with the project's devices; self-hosted runner.
 
 **Exit criteria**
-- S-25 and S-26 pass; the hardware pipeline plays a file and a radio station on the reference speaker from a key
-  press and survives unplugging the deck.
-- Press feedback and warm screen transition meet the Full budget on a Raspberry Pi 4, measured in CI nightly.
+- S-25 and S-26 pass; a file and a radio station play on the reference speaker from a key press, and the node
+  survives unplugging the deck, shown once by hand on the project's devices and recorded in the milestone's plan.
 - Two output types exist (Sonos and local), and no core code names either (checked by the boundary test).
 
 **Postponed**: Stream Deck Plus dials and touch strip (0.3); the Stream Deck Mini, which speaks an older protocol,
-until the project has a device to try it on; profiles; Spotify.
+until the project has a device to try it on; profiles; Spotify; the hardware pipeline, its self-hosted runner and
+the nightly measurement on a Raspberry Pi 4 (0.5; moved by the owner on 2026-12-01, so that replacing the PoC in
+0.4 comes first).
 
 ## 0.2 Listeners
 
@@ -164,8 +164,9 @@ is "new play replaces" without resume (0.5).
 - Migration script for the PoC configuration (C-16).
 
 **Exit criteria**
-- S-06, S-19, S-21, S-22, S-29 pass against the simulated source; the hardware pipeline passes them against a
-  test account.
+- S-06, S-19, S-21, S-22, S-29 pass against the simulated source, and once by hand on the reference speaker and
+  deck against a test account, recorded in the milestone's plan; the hardware pipeline that runs them nightly comes
+  in 0.5 (changed by the owner on 2026-12-01).
 - The reference household runs on Jukelet for two weeks with the PoC switched off, and its defect list is empty of
   blockers.
 - The compatibility matrix (F-OUT-5) is generated from declared forms and shown by the CLI.
@@ -184,9 +185,14 @@ is "new play replaces" without resume (0.5).
   restrictions with overrides; groups (ADR 0014).
 - History, statistics rollups, the parent dashboard, retention, deletion, export (ADR 0017).
 - Backups of state and identity (ADR 0006).
+- Hardware pipeline with the project's devices; self-hosted runner; nightly measurement on a Raspberry Pi 4
+  (moved from 0.1 by the owner on 2026-12-01).
 
 **Exit criteria**
 - S-08, S-10, S-14, S-15, S-17, S-30 pass.
+- The hardware pipeline plays a file and a radio station on the reference speaker from a key press, survives
+  unplugging the deck, and passes the scenarios of 0.4 against a test account, every night.
+- Press feedback and warm screen transition meet the Full budget on a Raspberry Pi 4, measured in CI nightly.
 - A person who has never seen the project completes the wizard to first sound from radio or files in 10 minutes
   on the reference image candidate (goal 1 of the vision); observed with at least three people.
 - The permission matrix test covers every command and query.
