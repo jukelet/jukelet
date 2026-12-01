@@ -397,3 +397,46 @@ fn a_device_that_fails_ends_what_plays_and_leaves() {
         "{log:?}"
     );
 }
+
+/// A station's stream that ends, as a server that closes it does, is opened again; one that ends three times within a
+/// minute is given up, and the log says so.
+#[test]
+fn a_station_whose_stream_ends_is_opened_again_a_few_times() {
+    let mut machine = machine();
+    let sound = std::fs::read(wav("short-radio.wav", 0.2)).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        let mut served = 0;
+        while served < 3 {
+            let (mut connection, _) = listener.accept().unwrap();
+            let mut request = [0; 1024];
+            let _ = connection.read(&mut request).unwrap();
+            let mut answer = b"HTTP/1.0 200 OK\r\nContent-Type: audio/wav\r\n\r\n".to_vec();
+            answer.extend(&sound);
+            connection.write_all(&answer).unwrap();
+            served += 1;
+        }
+        served
+    });
+    let stream = PlayableForm::HttpStream(HttpStream {
+        url: format!("http://{address}/live"),
+        encoding: Encoding::default(),
+        live: true,
+    });
+    machine
+        .output
+        .play(DEVICE.into(), request(5, stream))
+        .unwrap();
+    machine.settle();
+    assert_eq!(server.join().unwrap(), 3, "opened three times");
+    machine.ear.listen(Duration::from_secs(1));
+    let reported = machine.settle();
+    assert_eq!(transport(&reported), [(5, Transport::Stopped)]);
+    let log = machine.output.take_log();
+    assert!(
+        log.iter()
+            .any(|line| line.contains("the stream ended 3 times within a minute")),
+        "{log:?}"
+    );
+}

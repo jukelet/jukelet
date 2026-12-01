@@ -93,11 +93,34 @@ impl Thread {
                             if outbox.send(Event::Ready(Err(reason))).is_err() {
                                 return;
                             }
-                            // Commands for a device that is not there yet are passed over.
-                            if let Err(RecvTimeoutError::Disconnected) =
-                                inbox.recv_timeout(OPEN_AGAIN)
-                            {
-                                return;
+                            // Until the device is tried again, a request is answered as one that could not start,
+                            // and a volume is kept for when it opens.
+                            let again = Instant::now() + OPEN_AGAIN;
+                            loop {
+                                let left = again.saturating_duration_since(Instant::now());
+                                if left.is_zero() {
+                                    break;
+                                }
+                                let answer = match inbox.recv_timeout(left) {
+                                    Ok(Command::Play { play, .. }) => vec![
+                                        Report::Log("there is no sound device to play on".into()),
+                                        Report::Transport {
+                                            play,
+                                            state: jukelet_plugin_api::output::Transport::Stopped,
+                                        },
+                                    ],
+                                    Ok(Command::SetVolume(percent)) => {
+                                        volume = percent;
+                                        vec![Report::Volume(percent)]
+                                    }
+                                    Ok(Command::Stop) | Err(RecvTimeoutError::Timeout) => vec![],
+                                    Err(RecvTimeoutError::Disconnected) => return,
+                                };
+                                for report in answer {
+                                    if outbox.send(Event::Report(report)).is_err() {
+                                        return;
+                                    }
+                                }
                             }
                         }
                     }
@@ -183,8 +206,9 @@ struct Rodio {
     sink: rodio::MixerDeviceSink,
     playing: Option<(rodio::Player, Arc<rodio::queue::SourcesQueueInput>)>,
     amplitude: f32,
-    /// How much sound of the item the device has taken, in nanoseconds: only what was appended, not the silence the
-    /// queue plays while it waits for the decoder.
+    /// How much sound of the item the device has taken, in picoseconds: only what was appended, not the silence the
+    /// queue plays while it waits for the decoder. Picoseconds, so that what a sample lasts rounds off too little to
+    /// matter over hours.
     taken: Arc<AtomicU64>,
     /// Why the device failed, as its error callback said.
     failed: Arc<Mutex<Option<String>>>,
@@ -196,8 +220,16 @@ impl Rodio {
         let said = failed.clone();
         let mut sink = rodio::DeviceSinkBuilder::from_default_device()
             .map_err(|error| format!("there is no sound device: {error}"))?
-            .with_error_callback(move |error| {
-                if let Ok(mut said) = said.lock() {
+            // Only a device that is gone ends what plays; cpal recovers from the rest by itself, as from an underrun or
+            // a change of the default route.
+            .with_error_callback(move |error: rodio::CpalError| {
+                let fatal = matches!(
+                    error.kind(),
+                    rodio::CpalErrorKind::DeviceNotAvailable
+                        | rodio::CpalErrorKind::StreamInvalidated
+                        | rodio::CpalErrorKind::HostUnavailable
+                );
+                if fatal && let Ok(mut said) = said.lock() {
                     said.get_or_insert_with(|| error.to_string());
                 }
             })
@@ -219,7 +251,7 @@ struct Counted {
     samples: std::vec::IntoIter<rodio::Sample>,
     channels: rodio::ChannelCount,
     rate: rodio::SampleRate,
-    /// Nanoseconds a sample lasts.
+    /// Picoseconds a sample lasts.
     each: u64,
     taken: Arc<AtomicU64>,
 }
@@ -271,14 +303,14 @@ impl Speaker for Rodio {
                 samples: chunk.samples.into_iter(),
                 channels: chunk.channels,
                 rate: chunk.rate,
-                each: 1_000_000_000 / per_second.max(1),
+                each: 1_000_000_000_000 / per_second.max(1),
                 taken: self.taken.clone(),
             });
         }
     }
 
     fn heard(&self) -> Duration {
-        Duration::from_nanos(self.taken.load(Ordering::Relaxed))
+        Duration::from_nanos(self.taken.load(Ordering::Relaxed) / 1000)
     }
 
     fn set_amplitude(&mut self, amplitude: f32) {

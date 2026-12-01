@@ -42,6 +42,9 @@ jpeg-encoder = { version = "0.7.1", default-features = false }
 # Opens picture files on Unix folder by folder without following links (`openat`), safely. Already in the build
 # through `ctrlc`; the feature `fs` is added.
 nix = { version = "0.30.1", default-features = false, features = ["fs"] }
+# Reads the ICY titles of radio stations that are not in UTF-8, as Polish stations in Windows-1250 often are. Already in
+# the build through the YAML reader.
+encoding_rs = "0.8.44"
 png = "0.18.1"
 # Plays sound on the node's own output (F-OUT-4, ADR 0030): cpal for the device, Symphonia for the decoders.
 rodio = { version = "0.23.0", default-features = false, features = ["playback", "flac", "mp3", "mp4", "vorbis", "wav"] }

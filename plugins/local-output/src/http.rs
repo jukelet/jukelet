@@ -102,7 +102,9 @@ fn parts(url: &str) -> Result<(String, u16, String), String> {
     let rest = url.strip_prefix("http://").ok_or_else(|| {
         format!("'{url}' is not a plain HTTP address; this output does not fetch others")
     })?;
-    let (authority, path) = match rest.find(['/', '?', '#']) {
+    // A fragment is the client's, not the server's.
+    let rest = rest.split('#').next().unwrap_or(rest);
+    let (authority, path) = match rest.find(['/', '?']) {
         Some(end) if rest[end..].starts_with('/') => (&rest[..end], rest[end..].to_owned()),
         Some(end) => (&rest[..end], format!("/{}", &rest[end..])),
         None => (rest, "/".to_owned()),
@@ -141,7 +143,7 @@ fn resolve(from: &str, location: &str) -> String {
     }
     let after_scheme = "http://".len();
     let origin_end =
-        (from[after_scheme..].find('/')).map_or(from.len(), |slash| slash + after_scheme);
+        (from[after_scheme..].find(['/', '?', '#'])).map_or(from.len(), |end| end + after_scheme);
     let origin = &from[..origin_end];
     if location.starts_with('/') {
         return format!("{origin}{location}");
@@ -183,9 +185,17 @@ fn parse_head(head: &str) -> Result<(u16, Vec<(String, String)>), String> {
     Ok((status, headers))
 }
 
-/// The title a block of ICY metadata names: `StreamTitle='Artist - Title';`.
+/// The title a block of ICY metadata names: `StreamTitle='Artist - Title';`. Metadata that is not UTF-8 is read as
+/// Windows-1250, in which Polish stations write it, and which is Latin-1 for the letters of Western languages but a
+/// few.
 pub fn stream_title(metadata: &[u8]) -> Option<String> {
-    let text = String::from_utf8_lossy(metadata);
+    let text = match std::str::from_utf8(metadata) {
+        Ok(text) => text.to_owned(),
+        Err(_) => encoding_rs::WINDOWS_1250
+            .decode_without_bom_handling(metadata)
+            .0
+            .into_owned(),
+    };
     let start = text.find("StreamTitle='")? + "StreamTitle='".len();
     let rest = &text[start..];
     let end = rest
@@ -242,6 +252,11 @@ mod tests {
         );
         assert_eq!(stream_title(b"StreamTitle='';\0\0"), None);
         assert_eq!(stream_title(b"\0\0\0\0"), None);
+        // "Żółć" in Windows-1250.
+        assert_eq!(
+            stream_title(b"StreamTitle='\xaf\xf3\xb3\xe6';").as_deref(),
+            Some("Żółć")
+        );
     }
 
     #[test]
@@ -278,6 +293,11 @@ mod tests {
         );
         assert_eq!(parts("http://[fd00::1]/").unwrap().1, 80);
         assert_eq!(parts("http://radio.example?x=1").unwrap().2, "/?x=1");
+        assert_eq!(parts("http://radio.example/live#start").unwrap().2, "/live");
+        assert_eq!(
+            resolve("http://radio.example?id=5", "/stream"),
+            "http://radio.example/stream"
+        );
     }
 
     /// A server that redirects once and then sends sound with a block of metadata after every four bytes.
