@@ -26,6 +26,29 @@ impl Image {
         }
     }
 
+    /// An image of `width` × `height` pixels from its rows from the top, three bytes per pixel (red, green, blue),
+    /// or nothing if there are not exactly that many bytes.
+    pub fn from_rgb(width: u16, height: u16, pixels: Vec<u8>) -> Option<Self> {
+        (pixels.len() == usize::from(width) * usize::from(height) * 3).then_some(Self {
+            width,
+            height,
+            pixels,
+        })
+    }
+
+    /// This image moved `right` and `down` pixels (negative: left and up) within its own bounds: what moves out of
+    /// it is cut, and the strip that opens on the other side is `fill`. A host uses it for a device whose image
+    /// sits off-centre against its key windows; it is not part of rendering a tile, so a rendered tile and its
+    /// hash stay those of the centred tile.
+    pub fn shifted(&self, right: i16, down: i16, fill: Rgb) -> Self {
+        if right == 0 && down == 0 {
+            return self.clone();
+        }
+        let mut moved = Self::filled(self.width, self.height, fill);
+        moved.paste(self, i32::from(right), i32::from(down));
+        moved
+    }
+
     pub fn width(&self) -> u16 {
         self.width
     }

@@ -17,7 +17,7 @@ use crate::pictures::{self as named, Pictures};
 use jukelet_api::playback::Now;
 use jukelet_api::stream;
 use jukelet_api::surface::Shown;
-use jukelet_core::config::{Config, PluginInstance, Station};
+use jukelet_core::config::{Config, PluginInstance, Shift, Station};
 use jukelet_core::{
     Core, Effect, Event, Input, Output as CoreOutput, PlayId, Setup, SurfaceId, Transport,
 };
@@ -217,9 +217,10 @@ pub struct Node {
     pictures: Pictures,
     /// The tiles each surface was last sent, so that a picture that arrives later is drawn on them.
     sent: BTreeMap<SurfaceId, Vec<Tile>>,
-    /// The hash of the image each key of a surface took, so that a key is sent an image only when it changes
-    /// (ADR 0022); nothing for a key that refused its last image, which is sent again.
-    taken: BTreeMap<SurfaceId, Vec<Option<String>>>,
+    /// What each key of a surface took: the hash of the rendered image and the shift it was moved by on its way to
+    /// the device, which together say what the device was sent, so that a key is sent an image only when that
+    /// changes (ADR 0022); nothing for a key that refused its last image, which is sent again.
+    taken: BTreeMap<SurfaceId, Vec<Option<(String, Shift)>>>,
     /// Surfaces whose keys no tile is drawn for, because they are not square or are too large; said once each.
     undrawable: BTreeSet<SurfaceId>,
     /// Why the output refused the request it was just handed, for the log line of the start that failed.
@@ -546,11 +547,12 @@ impl Node {
         // An item that still plays keeps its title, also when no screen shows it any more.
         self.titles.extend(titles);
         self.default_output = default_output.clone();
-        let drawn_elsewhere = (self.config.station.hidden_edge, self.config.station.shift)
-            != (station.hidden_edge, station.shift);
+        let hidden = self.config.station.hidden_edge != station.hidden_edge;
+        // The shift changes what the devices are sent, not what is drawn or served.
+        let sent_elsewhere = hidden || self.config.station.shift != station.shift;
         self.config = config.clone();
-        if drawn_elsewhere {
-            // Tiles drawn for another edge or shift would only take memory.
+        if hidden {
+            // Tiles drawn for another edge would only take memory.
             (self.rendered)
                 .retain(|(_, profile, _), _| *profile == profile_of(station, profile.size));
         }
@@ -571,8 +573,8 @@ impl Node {
             }),
         });
         self.rename_screens();
-        if drawn_elsewhere {
-            // The core's tiles are the same; their images are not.
+        if sent_elsewhere {
+            // The core's tiles are the same; their images, or what the devices are sent of them, are not.
             self.draw_again();
         }
 
@@ -768,6 +770,7 @@ impl Node {
                 (index, image, hash)
             })
             .collect();
+        let (shift, background) = (self.config.station.shift, self.theme.background);
         let plugin = self.surfaces.values_mut().find_map(|instance| {
             let ours = instance.devices.values().any(|(id, _)| *id == surface);
             ours.then_some(&mut instance.plugin)
@@ -779,8 +782,9 @@ impl Node {
         for (index, image, hash) in drawn {
             let row = (index / usize::from(grid.columns)) as u8;
             let column = (index % usize::from(grid.columns)) as u8;
+            let image = for_device(image, shift, background);
             taken[index] = match plugin.set_key_image(device.clone(), row, column, image) {
-                Ok(()) => Some(hash.clone()),
+                Ok(()) => Some((hash.clone(), shift)),
                 Err(error) => {
                     log.push(format!(
                         "the surface '{device}' refused the image of key {row}, {column}: {error:?}"
@@ -1038,6 +1042,7 @@ impl Node {
         let drawn: Vec<(Image, String)> = (tiles.iter())
             .map(|tile| self.draw(tile, keys.image_width))
             .collect();
+        let (shift, background) = (self.config.station.shift, self.theme.background);
         let plugin = self.surfaces.values_mut().find_map(|instance| {
             let ours = instance.devices.values().any(|(id, _)| *id == surface);
             ours.then_some(&mut instance.plugin)
@@ -1048,13 +1053,15 @@ impl Node {
         taken.resize(tiles.len(), None);
         for (index, (tile, (image, hash))) in tiles.iter().zip(drawn).enumerate() {
             shown.push(api::key(tile, hash.clone()));
-            if taken[index].as_ref() == Some(&hash) {
+            let sent = (hash, shift);
+            if taken[index].as_ref() == Some(&sent) {
                 continue;
             }
             let row = (index / usize::from(keys.columns)) as u8;
             let column = (index % usize::from(keys.columns)) as u8;
+            let image = for_device(image, shift, background);
             taken[index] = match plugin.set_key_image(device.clone(), row, column, image) {
-                Ok(()) => Some(hash),
+                Ok(()) => Some(sent),
                 Err(error) => {
                     self.log.push(format!(
                         "the surface '{device}' refused the image of key {row}, {column}: {error:?}"
@@ -1095,8 +1102,8 @@ impl Node {
         // A picture that has not been read is asked for, and the tile is drawn with what stands in for it.
         let picture = picture_of(tile).and_then(|image| self.pictures.get(image));
         let number = picture.as_ref().map(|(_, number)| *number);
-        // The station says how much of a key's edge its surfaces hide and how far what is drawn is moved; the tile
-        // is drawn inside the edge and then moved (ADR 0022).
+        // The station says how much of a key's edge its surfaces hide; the tile is drawn inside it (ADR 0022). Its
+        // shift is not drawn here: it moves only what the devices are sent.
         let profile = profile_of(&self.config.station, size);
         let key = (tile.clone(), profile, number);
         if let Some(rendered) = self.rendered.get(&key) {
@@ -1245,17 +1252,41 @@ impl Node {
     }
 }
 
-/// The picture a tile shows as its icon, if it shows one.
-/// The render profile of a key of `size` pixels on a surface of `station`: its hidden edge, then its shift.
+/// The render profile of a key of `size` pixels on a surface of `station`: its hidden edge. The station's shift is
+/// not part of it; it moves only what a device is sent (see [`Node::for_device`]).
 fn profile_of(station: &Station, size: u16) -> Profile {
-    Profile::hiding(size, station.hidden_edge).shifted(station.shift.right, station.shift.down)
+    Profile::hiding(size, station.hidden_edge)
 }
 
+/// The picture a tile shows as its icon, if it shows one.
 fn picture_of(tile: &Tile) -> Option<&ImageRef> {
     match &tile.icon {
         Some(Icon::Picture { image, .. }) => Some(image),
         _ => None,
     }
+}
+
+/// What a device is sent of a rendered tile: the tile moved by the station's shift, for a device whose image sits
+/// off-centre against its key windows (D14 of the plan for 0.1). What moves out of the key is cut, and the strip that
+/// opens is `background`, the colour the renderer fills a tile and its hidden edge with, so that the strip looks
+/// like the edge of the tile. The image the API serves and its hash stay those of the centred tile, as the owner
+/// decided on 2026-12-01: the browser's copy of a surface is not moved.
+fn for_device(image: Image, shift: Shift, background: jukelet_render::Rgb) -> Image {
+    let pixels = usize::from(image.width) * usize::from(image.height);
+    // An image whose bytes do not match its size, which the node never draws, goes as it is, for the plugin to judge.
+    if shift == Shift::default() || image.rgb.len() != pixels * 3 {
+        return image;
+    }
+    let Image { width, height, rgb } = image;
+    let Some(drawn) = jukelet_render::Image::from_rgb(width, height, rgb) else {
+        // Not reached: the number of bytes was checked above.
+        return Image {
+            width,
+            height,
+            rgb: Vec::new(),
+        };
+    };
+    image_of(&drawn.shifted(shift.right, shift.down, background))
 }
 
 /// A rendered tile as the plugin contract carries an image.

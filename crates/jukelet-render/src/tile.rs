@@ -18,41 +18,18 @@ pub struct Profile {
     /// is drawn whole in the square that is left, frame, badges and all, and the edge is the background colour. At
     /// most so much that one pixel is left.
     pub hidden: u16,
-    /// How many pixels what is drawn is moved to the right on the key, for a device whose window is not centred on
-    /// its key; negative moves it to the left. It applies after the hidden edge: what moves out of the key is cut,
-    /// and the strip that opens on the other side is the background colour.
-    pub right: i16,
-    /// How many pixels what is drawn is moved down on the key; negative moves it up. As [`Profile::right`].
-    pub down: i16,
 }
 
 impl Profile {
     /// A key of `size` pixels whose device shows all of it.
     pub fn new(size: u16) -> Self {
-        Self {
-            size,
-            hidden: 0,
-            right: 0,
-            down: 0,
-        }
+        Self { size, hidden: 0 }
     }
 
     /// A key of `size` pixels whose device hides `percent` of its side at each edge, rounded to whole pixels.
     pub fn hiding(size: u16, percent: u8) -> Self {
         let hidden = round(f32::from(size) * f32::from(percent) / 100.0) as u16;
-        Self {
-            hidden,
-            ..Self::new(size)
-        }
-    }
-
-    /// This profile with what is drawn moved `right` and `down` pixels on the key (negative: left and up).
-    pub fn shifted(self, right: i16, down: i16) -> Self {
-        Self {
-            right,
-            down,
-            ..self
-        }
+        Self { size, hidden }
     }
 }
 
@@ -136,9 +113,6 @@ const PLACEHOLDER: &str = "🖼";
 ///
 /// A profile that hides an edge of the key has the tile drawn as on a key of the side that is shown, in the middle
 /// of a key of the profile's side, so that everything on it keeps its proportions and stays where it can be seen.
-/// A profile that shifts the tile moves that drawing on the key afterwards: what moves out of the key is cut, and
-/// the strip that opens on the other side is the background colour. A shift larger than the hidden edge cuts the
-/// tile on the side it moves towards.
 pub fn render(
     tile: &Tile,
     picture: Option<&Picture>,
@@ -148,16 +122,11 @@ pub fn render(
 ) -> Result<Image, RenderError> {
     let hidden = profile.hidden.min(profile.size.saturating_sub(1) / 2);
     let shown = draw(tile, picture, profile.size - 2 * hidden, theme, fonts)?;
-    if hidden == 0 && profile.right == 0 && profile.down == 0 {
+    if hidden == 0 {
         return Ok(shown);
     }
     let mut image = Image::filled(profile.size, profile.size, theme.background);
-    let hidden = i32::from(hidden);
-    image.paste(
-        &shown,
-        hidden + i32::from(profile.right),
-        hidden + i32::from(profile.down),
-    );
+    image.paste(&shown, i32::from(hidden), i32::from(hidden));
     Ok(image)
 }
 

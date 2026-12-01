@@ -71,17 +71,17 @@ restart; an edit that is not valid is reported on standard error with its file a
 with its reason, and neither changes anything. A new document is noticed within about ten seconds. A placement's icon
 may be a PNG or JPEG file, named relative to the folder of the configuration (`icon: { file: tiles/sam.png }`); a
 picture that cannot be shown is reported on standard error, and one that changes on disk is shown within about five
-seconds. A surface with
-`plugin: streamdeck` is every Stream Deck with 15 or 32 keys that is attached, also one that is plugged in later; each
-is named by its serial number in lower case. `brightness: 60` on the station sets how bright its surfaces are, in per
-cent, and `dim: { after-inactivity: 2m, to: 5 }` dims them when nobody presses them; the first press on a dimmed surface
-only wakes it. A deck keeps the brightness it was last given after the program ends. `hidden-edge: 3` on the station
-draws every tile 3 per cent of a key's side in from each edge, for a device whose window covers the edge of its keys;
-none is hidden without it. `shift: { right: 1, down: 1 }` on the station moves what is drawn on every key one device
-pixel right and down (from -8 to 8 each, negative for left and up), for a device whose image is off-centre against its
-key windows; it applies after the hidden edge, what moves out of the key is cut and the strip that opens is the tile's
-background, so a shift larger than the hidden edge cuts the tile on the side it moves towards. Close the vendor's Stream
-Deck program first: it holds the device. On Linux the program needs the right to open the device's `hidraw` node.
+seconds. A surface with `plugin: streamdeck` is every Stream Deck with 15 or 32 keys that is attached, also one that is
+plugged in later; each is named by its serial number in lower case. `brightness: 60` on the station sets how bright its
+surfaces are, in per cent, and `dim: { after-inactivity: 2m, to: 5 }` dims them when nobody presses them; the first
+press on a dimmed surface only wakes it. A deck keeps the brightness it was last given after the program ends.
+`hidden-edge: 3` on the station draws every tile 3 per cent of a key's side in from each edge, for a device whose window
+covers the edge of its keys; none is hidden without it. `shift: { right: 1, down: 1 }` on the station moves the image
+each device is sent for a key one pixel right and down (from -8 to 8 each, negative for left and up), for a device whose
+image is off-centre against its key windows; it applies after the hidden edge, what moves out of the key is cut and the
+strip that opens is the tile's background, so a shift larger than the hidden edge cuts the tile on the side it moves
+towards. The browser's copy of a surface is not moved. Close the vendor's Stream Deck program first: it holds the
+device. On Linux the program needs the right to open the device's `hidraw` node.
 
 `cargo run -p jukelet -- config check <file or folder> [--managed <file>]` reads a configuration as a node would
 and says whether it is valid, with the file and line of every problem; `config show` prints what the layers merge

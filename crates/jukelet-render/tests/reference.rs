@@ -201,10 +201,9 @@ fn cases() -> Vec<(&'static str, Tile, Option<Picture>)> {
     cases
 }
 
-/// Cases on a key whose device hides an edge of it or shows it off-centre, with the profile they are drawn for: the
-/// frame of what plays, the busy indicator and a badge all move inside what is shown, or with the shift.
-fn profile_cases(size: u16) -> Vec<(&'static str, Tile, Option<Picture>, Profile)> {
-    let hiding = |percent| Profile::hiding(size, percent);
+/// Cases on a key whose device hides an edge of it, with the per cent of the side it hides: the frame of what plays,
+/// the busy indicator and a badge all move inside what is shown.
+fn hiding_cases() -> Vec<(&'static str, Tile, Option<Picture>, u8)> {
     let tile = |live, label: &str| Tile {
         icon: Some(Icon::Emoji("🚒".into())),
         label: label.into(),
@@ -216,13 +215,13 @@ fn profile_cases(size: u16) -> Vec<(&'static str, Tile, Option<Picture>, Profile
             "hidden-edge-playing",
             tile(Live::Playing, "Strażak Sam"),
             None,
-            hiding(4),
+            4,
         ),
         (
             "hidden-edge-starting",
             tile(Live::Starting, "Strażak Sam"),
             None,
-            hiding(4),
+            4,
         ),
         (
             "hidden-edge-badge",
@@ -234,7 +233,7 @@ fn profile_cases(size: u16) -> Vec<(&'static str, Tile, Option<Picture>, Profile
                 ..tile(Live::Refused, "Strażak Sam")
             },
             None,
-            hiding(4),
+            4,
         ),
         (
             "hidden-edge-picture",
@@ -246,27 +245,7 @@ fn profile_cases(size: u16) -> Vec<(&'static str, Tile, Option<Picture>, Profile
                 ..tile(Live::Playing, "Mól książkowy")
             },
             Some(painting()),
-            hiding(8),
-        ),
-        // The owner's trial on the Stream Deck XL: an edge of 2 per cent, and the tile one pixel right and down.
-        (
-            "shift-playing",
-            tile(Live::Playing, "Strażak Sam"),
-            None,
-            hiding(2).shifted(1, 1),
-        ),
-        // A shift larger than the edge cuts the tile on the side it moves towards.
-        (
-            "shift-badge-cut",
-            Tile {
-                badges: vec![Badge {
-                    kind: BadgeKind::Unavailable,
-                    corner: Corner::TopRight,
-                }],
-                ..tile(Live::Refused, "Strażak Sam")
-            },
-            None,
-            Profile::new(size).shifted(3, -3),
+            8,
         ),
     ]
 }
@@ -336,13 +315,20 @@ fn tiles_match_their_reference_images() {
     let mut failures = Vec::new();
     let mut expected_files = BTreeSet::new();
     for size in SIZES {
+        let hiding = hiding_cases().into_iter();
         let all = (cases()
             .into_iter()
-            .map(|(name, tile, picture)| (name, tile, picture, Profile::new(size))))
-        .chain(profile_cases(size));
-        for (name, tile, picture, profile) in all {
-            let drawn = render(&tile, picture.as_ref(), &profile, &Theme::default(), &fonts)
-                .expect("the tile renders");
+            .map(|(name, tile, picture)| (name, tile, picture, 0)))
+        .chain(hiding);
+        for (name, tile, picture, hidden) in all {
+            let drawn = render(
+                &tile,
+                picture.as_ref(),
+                &Profile::hiding(size, hidden),
+                &Theme::default(),
+                &fonts,
+            )
+            .expect("the tile renders");
             let path = references
                 .join(size.to_string())
                 .join(format!("{name}.png"));
