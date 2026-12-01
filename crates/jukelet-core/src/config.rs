@@ -481,6 +481,10 @@ pub enum PinDocument {
 pub struct ReturnDocument {
     /// How long nobody touches a surface of the station: a whole number and `s`, `m` or `h`, as in `30m` or `4h`.
     pub after_inactivity: String,
+    /// Whether the time does not count while the profile's own session on the station's output starts or plays
+    /// (F-PRF-12; milestone 0.2, row D1). Without it, it counts.
+    #[serde(default)]
+    pub stay_while_own_session_plays: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -1294,6 +1298,9 @@ pub fn validate_with(
             known = known.with_pin();
         }
         if let Some(written) = &profile.return_to_default {
+            if written.stay_while_own_session_plays {
+                known = known.staying_while_playing();
+            }
             match seconds(&written.after_inactivity).filter(|after| *after > 0) {
                 Some(after) => known = known.returning_after(after),
                 None => {

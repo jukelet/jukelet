@@ -473,6 +473,19 @@ fn a_profile_may_return_the_station_to_its_default_after_a_while_alone() {
             .return_after,
         Some(1800)
     );
+    let mia = config.station.profiles.get(&key("mia")).unwrap();
+    assert!(!mia.stays_while_playing);
+    // Staying while the profile's own session plays (row D1).
+    let config = parse(
+        &returning("30m, stay-while-own-session-plays: true"),
+        "home.yaml",
+    )
+    .unwrap();
+    let mia = config.station.profiles.get(&key("mia")).unwrap();
+    assert_eq!(
+        (mia.return_after, mia.stays_while_playing),
+        (Some(1800), true)
+    );
     let config = parse(&with_selectable("[family, mia]"), "home.yaml").unwrap();
     assert_eq!(
         config

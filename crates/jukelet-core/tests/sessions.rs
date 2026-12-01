@@ -1,9 +1,11 @@
 //! Sessions with an owner (ADR 0014; F-SES-1, F-SES-6, F-PRF-12): what an output plays of Jukelet's belongs to the
-//! profile that was active when it started, whoever pauses it; and the now-playing widget shows the owner.
+//! profile that was active when it started, whoever pauses it; the now-playing widget shows the owner; and a profile
+//! may keep the station while its own session plays.
 
 use jukelet_core::profile::{Profile, Profiles};
 use jukelet_core::{
-    Core, Effect, Input, Output, PlayId, SessionInfo, SessionState, Setup, SurfaceId, Transport,
+    Core, Effect, Event, Input, Output, PlayId, SessionInfo, SessionState, Setup, SurfaceId,
+    Switch, Transport,
 };
 use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::item::Item;
@@ -201,4 +203,52 @@ fn the_now_playing_widget_shows_whose_session_it_is() {
     // The family's session was replaced by Leo's.
     let shown = widget(&outputs).expect("the widget changed");
     assert_eq!(shown.badges, owner("Leo", OwnerMark::Letter('L')));
+}
+
+#[test]
+fn a_profile_that_stays_while_its_session_plays_counts_from_when_it_stops() {
+    let mut core = start(vec![
+        family(),
+        leo().returning_after(60).staying_while_playing(),
+    ]);
+    core.step(switch("leo"));
+    let started = play(&mut core);
+    core.step(report(started, Transport::Playing));
+    // Ten minutes of a story without a press: Leo stays.
+    for _ in 0..10 {
+        core.step(Input::TimePassed { millis: 60_000 });
+    }
+    assert_eq!(core.active_profile().key, key("leo"));
+    // Paused, the minute counts.
+    core.step(report(started, Transport::Paused));
+    core.step(Input::TimePassed { millis: 59_000 });
+    assert_eq!(core.active_profile().key, key("leo"));
+    let outputs = core.step(Input::TimePassed { millis: 1_000 });
+    assert!(outputs.contains(&Output::Event(Event::ProfileSwitched {
+        profile: key("family"),
+        from: key("leo"),
+        why: Switch::Returned,
+    })));
+}
+
+#[test]
+fn only_the_profile_s_own_session_keeps_it_and_only_when_it_asks() {
+    // Leo stays only while his own session plays: the family's does not keep him.
+    let mut core = start(vec![
+        family(),
+        leo().returning_after(60).staying_while_playing(),
+    ]);
+    let started = play(&mut core);
+    core.step(report(started, Transport::Playing));
+    core.step(switch("leo"));
+    core.step(Input::TimePassed { millis: 60_000 });
+    assert_eq!(core.active_profile().key, key("family"));
+
+    // Without the option, his own session does not keep him either.
+    let mut core = start(vec![family(), leo().returning_after(60)]);
+    core.step(switch("leo"));
+    let started = play(&mut core);
+    core.step(report(started, Transport::Playing));
+    core.step(Input::TimePassed { millis: 60_000 });
+    assert_eq!(core.active_profile().key, key("family"));
 }
