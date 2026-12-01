@@ -1,0 +1,370 @@
+//! The node's own audio output (F-OUT-4, ADR 0030): local files and plain HTTP streams played on the machine's
+//! default sound device.
+//!
+//! [`LocalOutput`] is an output plugin with one device, `speaker`. It decodes and plays on threads of its own, so
+//! that a call from the host never waits for a file, the network or the sound device: the program calls
+//! [`LocalOutput::poll`] regularly on the node's thread, and that is when what played reaches the host. The device
+//! is there once the machine's sound device could be opened.
+//!
+//! Sound is decoded by Symphonia through rodio, which also mixes and resamples it for the device (cpal). A radio
+//! station's ICY metadata is taken out of its stream and reported as what plays.
+
+pub mod decode;
+pub mod http;
+pub mod player;
+
+use decode::{Chunk, Origin};
+use jukelet_plugin_api::host_events::HostEvents;
+use jukelet_plugin_api::output::{AcceptedForms, Device, Output, PlayRequest};
+use jukelet_plugin_api::types::{Encoding, Error, PlayableForm};
+use player::{Command, Player, Report, Speaker};
+use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::time::{Duration, Instant};
+
+/// The identifier of the one device.
+pub const DEVICE: &str = "speaker";
+
+/// The volume the output starts at, in per cent, unless the settings name another.
+pub const START_VOLUME: u8 = 30;
+
+/// The containers and codecs the output decodes.
+pub const CONTAINERS: [&str; 6] = ["adts", "flac", "mp3", "mp4", "ogg", "wav"];
+pub const CODECS: [&str; 5] = ["aac", "flac", "mp3", "pcm", "vorbis"];
+
+/// How often the plugin tries again to open a sound device that could not be opened.
+const OPEN_AGAIN: Duration = Duration::from_secs(10);
+
+/// How often the player turns while it plays, and while it does not.
+const TURN: Duration = Duration::from_millis(20);
+const IDLE: Duration = Duration::from_millis(500);
+
+fn accepted() -> AcceptedForms {
+    let words = |list: &[&str]| list.iter().map(|word| String::from(*word)).collect();
+    AcceptedForms {
+        services: Vec::new(),
+        http_schemes: vec!["http".into()],
+        local_files: true,
+        containers: words(&CONTAINERS),
+        codecs: words(&CODECS),
+    }
+}
+
+fn plays(encoding: &Encoding) -> bool {
+    let listed = |word: &Option<String>, list: &[&str]| {
+        word.as_deref().is_none_or(|word| list.contains(&word))
+    };
+    listed(&encoding.container, &CONTAINERS) && listed(&encoding.codec, &CODECS)
+}
+
+/// What reaches the plugin from its player.
+enum Event {
+    /// The sound device is open, or could not be opened and why.
+    Ready(Result<(), String>),
+    Report(Report),
+}
+
+/// How the player runs: on a thread with the machine's sound device, or, in tests, when the plugin is polled.
+trait Runner {
+    fn send(&mut self, command: Command);
+    fn take(&mut self, now: Instant) -> Vec<Event>;
+}
+
+/// The player on a thread of its own, with the machine's default sound device.
+struct Thread {
+    commands: Sender<Command>,
+    events: Receiver<Event>,
+}
+
+impl Thread {
+    fn start(volume: u8) -> Self {
+        let (commands, inbox) = mpsc::channel();
+        let (outbox, events) = mpsc::channel();
+        std::thread::spawn(move || {
+            // The sound device belongs to this thread: some systems do not let it move between threads.
+            let device = loop {
+                match Rodio::open() {
+                    Ok(device) => break device,
+                    Err(reason) => {
+                        if outbox.send(Event::Ready(Err(reason))).is_err() {
+                            return;
+                        }
+                        // Commands for a device that is not there yet are passed over.
+                        if let Err(RecvTimeoutError::Disconnected) = inbox.recv_timeout(OPEN_AGAIN)
+                        {
+                            return;
+                        }
+                    }
+                }
+            };
+            if outbox.send(Event::Ready(Ok(()))).is_err() {
+                return;
+            }
+            let mut player = Player::new(Box::new(device), volume);
+            loop {
+                let wait = if player.busy() { TURN } else { IDLE };
+                match inbox.recv_timeout(wait) {
+                    Ok(command) => player.handle(command),
+                    Err(RecvTimeoutError::Timeout) => {}
+                    Err(RecvTimeoutError::Disconnected) => return,
+                }
+                player.turn(Instant::now());
+                for report in player.take_reports() {
+                    if outbox.send(Event::Report(report)).is_err() {
+                        return;
+                    }
+                }
+            }
+        });
+        Self { commands, events }
+    }
+}
+
+impl Runner for Thread {
+    fn send(&mut self, command: Command) {
+        // The thread ends only with the plugin.
+        let _ = self.commands.send(command);
+    }
+
+    fn take(&mut self, _: Instant) -> Vec<Event> {
+        self.events.try_iter().collect()
+    }
+}
+
+/// The player on a speaker of the caller's, turned when the plugin is polled.
+struct Inline {
+    player: Player,
+    ready: bool,
+}
+
+impl Runner for Inline {
+    fn send(&mut self, command: Command) {
+        self.player.handle(command);
+    }
+
+    fn take(&mut self, now: Instant) -> Vec<Event> {
+        let mut events = Vec::new();
+        if !std::mem::replace(&mut self.ready, true) {
+            events.push(Event::Ready(Ok(())));
+        }
+        self.player.turn(now);
+        events.extend(self.player.take_reports().into_iter().map(Event::Report));
+        events
+    }
+}
+
+/// The machine's default sound device, through rodio.
+struct Rodio {
+    sink: rodio::MixerDeviceSink,
+    playing: Option<(rodio::Player, Arc<rodio::queue::SourcesQueueInput>)>,
+    amplitude: f32,
+}
+
+impl Rodio {
+    fn open() -> Result<Self, String> {
+        let mut sink = rodio::DeviceSinkBuilder::open_default_sink()
+            .map_err(|error| format!("the sound device could not be opened: {error}"))?;
+        sink.log_on_drop(false);
+        Ok(Self {
+            sink,
+            playing: None,
+            amplitude: 1.0,
+        })
+    }
+}
+
+impl Speaker for Rodio {
+    fn begin(&mut self) {
+        self.silence();
+        let player = rodio::Player::connect_new(self.sink.mixer());
+        player.set_volume(self.amplitude);
+        // Silence while the decoder is behind, rather than an end.
+        let (input, output) = rodio::queue::queue(true);
+        player.append(output);
+        self.playing = Some((player, input));
+    }
+
+    fn append(&mut self, chunk: Chunk) {
+        if let Some((_, input)) = &self.playing {
+            input.append(rodio::buffer::SamplesBuffer::new(
+                chunk.channels,
+                chunk.rate,
+                chunk.samples,
+            ));
+        }
+    }
+
+    fn heard(&self) -> Duration {
+        self.playing
+            .as_ref()
+            .map_or(Duration::ZERO, |(player, _)| player.get_pos())
+    }
+
+    fn set_amplitude(&mut self, amplitude: f32) {
+        self.amplitude = amplitude;
+        if let Some((player, _)) = &self.playing {
+            player.set_volume(amplitude);
+        }
+    }
+
+    fn silence(&mut self) {
+        if let Some((player, _)) = self.playing.take() {
+            player.stop();
+        }
+    }
+}
+
+/// The node's own audio output, as one output plugin.
+pub struct LocalOutput {
+    runner: Box<dyn Runner>,
+    host: Box<dyn HostEvents>,
+    /// Whether the sound device is open, which is when the device is there.
+    ready: bool,
+    /// What the last failure to open the sound device was, so that it is said once.
+    unready: Option<String>,
+    volume: u8,
+    log: Vec<String>,
+}
+
+impl LocalOutput {
+    /// The output on the machine's default sound device, starting at `volume` per cent.
+    pub fn new(volume: u8, host: Box<dyn HostEvents>) -> Self {
+        let volume = volume.min(100);
+        Self::with(Box::new(Thread::start(volume)), volume, host)
+    }
+
+    /// The output on a speaker of the caller's, turned only when it is polled: for tests.
+    pub fn on(speaker: Box<dyn Speaker>, volume: u8, host: Box<dyn HostEvents>) -> Self {
+        let volume = volume.min(100);
+        let runner = Inline {
+            player: Player::new(speaker, volume),
+            ready: false,
+        };
+        Self::with(Box::new(runner), volume, host)
+    }
+
+    fn with(runner: Box<dyn Runner>, volume: u8, host: Box<dyn HostEvents>) -> Self {
+        Self {
+            runner,
+            host,
+            ready: false,
+            unready: None,
+            volume,
+            log: Vec::new(),
+        }
+    }
+
+    /// Hands the host what played since the last call.
+    pub fn poll(&mut self) {
+        self.poll_at(Instant::now());
+    }
+
+    /// As [`poll`](Self::poll), at a time the caller names; it matters only for an output made with
+    /// [`on`](Self::on).
+    pub fn poll_at(&mut self, now: Instant) {
+        for event in self.runner.take(now) {
+            match event {
+                Event::Ready(Ok(())) => {
+                    self.ready = true;
+                    self.unready = None;
+                    self.host.devices_changed();
+                }
+                Event::Ready(Err(reason)) => {
+                    if self.unready.as_ref() != Some(&reason) {
+                        self.log.push(format!(
+                            "{reason}; it is tried again every {}s",
+                            OPEN_AGAIN.as_secs()
+                        ));
+                        self.unready = Some(reason);
+                    }
+                }
+                Event::Report(Report::Transport { play, state }) => {
+                    self.host.transport_changed(DEVICE.into(), play, state);
+                }
+                Event::Report(Report::Position { play, position }) => {
+                    self.host.position_changed(DEVICE.into(), play, position);
+                }
+                Event::Report(Report::Metadata { play, metadata }) => {
+                    self.host.metadata_changed(DEVICE.into(), play, metadata);
+                }
+                Event::Report(Report::Volume(percent)) => {
+                    self.volume = percent;
+                    self.host.volume_changed(DEVICE.into(), percent);
+                }
+                Event::Report(Report::Log(line)) => self.log.push(line),
+            }
+        }
+    }
+
+    /// What happened that is worth a line in the program's log.
+    pub fn take_log(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.log)
+    }
+
+    fn known(&self, device: &str) -> Result<(), Error> {
+        match self.ready && device == DEVICE {
+            true => Ok(()),
+            false => Err(Error::DeviceGone),
+        }
+    }
+}
+
+impl Output for LocalOutput {
+    fn devices(&mut self) -> Result<Vec<Device>, Error> {
+        let device = Device {
+            id: DEVICE.into(),
+            name: "Audio output".into(),
+            accepts: accepted(),
+            volume: true,
+        };
+        Ok(if self.ready { vec![device] } else { vec![] })
+    }
+
+    fn play(&mut self, device: String, request: PlayRequest) -> Result<(), Error> {
+        self.known(&device)?;
+        let origin = match request.form {
+            PlayableForm::LocalFile(file) if plays(&file.encoding) => Origin::File(file.path),
+            PlayableForm::HttpStream(stream)
+                if stream.url.starts_with("http://") && plays(&stream.encoding) =>
+            {
+                Origin::Stream(stream.url)
+            }
+            _ => return Err(Error::NotSupported),
+        };
+        self.runner.send(Command::Play {
+            play: request.play,
+            origin,
+        });
+        Ok(())
+    }
+
+    fn stop(&mut self, device: String) -> Result<(), Error> {
+        self.known(&device)?;
+        self.runner.send(Command::Stop);
+        Ok(())
+    }
+
+    fn volume(&mut self, device: String) -> Result<u8, Error> {
+        self.known(&device)?;
+        Ok(self.volume)
+    }
+
+    fn set_volume(&mut self, device: String, percent: u8) -> Result<(), Error> {
+        self.known(&device)?;
+        self.runner.send(Command::SetVolume(percent.min(100)));
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::player::amplitude;
+
+    #[test]
+    fn the_volume_follows_hearing_rather_than_the_amplitude() {
+        assert_eq!(amplitude(0), 0.0);
+        assert_eq!(amplitude(100), 1.0);
+        assert_eq!(amplitude(50), 0.25);
+        assert_eq!(amplitude(200), 1.0);
+    }
+}

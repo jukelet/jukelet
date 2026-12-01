@@ -15,6 +15,7 @@ use jukelet_plugin_api::source::Source;
 use jukelet_plugin_api::surface::{Device as SurfaceDevice, Image, KeyGrid, Surface};
 use jukelet_plugin_api::types::Error;
 use jukelet_plugin_local_files::LocalFiles;
+use jukelet_plugin_local_output::{LocalOutput, START_VOLUME};
 use jukelet_plugin_simulators::{SimulatedOutput, VirtualSurface};
 use jukelet_plugin_sonos::Sonos;
 use jukelet_plugin_streamdeck::StreamDeck;
@@ -22,7 +23,8 @@ use jukelet_plugin_streamdeck::hid::System;
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
-/// The linked plugins: `local-files`, `simulated-output`, `sonos`, `virtual-surface` and `streamdeck`.
+/// The linked plugins: `local-files`, `local-output`, `simulated-output`, `sonos`, `virtual-surface` and
+/// `streamdeck`.
 ///
 /// The node owns the instances. This list only knows them, so that an instance which a changed configuration
 /// drops is gone, and its device with it.
@@ -34,6 +36,8 @@ pub struct Linked {
     decks: RefCell<Vec<Weak<RefCell<StreamDeck<System>>>>>,
     /// The Sonos plugins that exist, so that what their speakers did reaches the node.
     speakers: RefCell<Vec<Weak<RefCell<Sonos>>>>,
+    /// The node's own audio outputs, so that what they played reaches the node.
+    sound: RefCell<Vec<Weak<RefCell<LocalOutput>>>>,
 }
 
 /// The instances of a list that still exist; those that are gone leave the list.
@@ -66,6 +70,13 @@ impl Linked {
                 let mut speakers = speakers.borrow_mut();
                 speakers.poll();
                 for line in speakers.take_log() {
+                    crate::say(&line);
+                }
+            }
+            for sound in alive(&self.sound) {
+                let mut sound = sound.borrow_mut();
+                sound.poll();
+                for line in sound.take_log() {
                     crate::say(&line);
                 }
             }
@@ -165,7 +176,9 @@ impl Plugins for Linked {
     /// `simulated-output`: one device, `browser`, that takes any HTTP stream in an encoding that current browsers
     /// play, as a browser tab does. Its volume is the browser's, not the node's. `sonos`, with the optional setting
     /// `hosts: [<address>, …]` for speakers that a search on this network does not find: every Sonos speaker, each
-    /// named by its room as a word (ADR 0029).
+    /// named by its room as a word (ADR 0029). `local-output`, with the optional setting `volume` (0 to 100 per cent,
+    /// 30 without it): one device, `speaker`, the machine's default sound device, playing local files and plain HTTP
+    /// streams (ADR 0030).
     fn output(
         &self,
         plugin: &Slug,
@@ -173,6 +186,18 @@ impl Plugins for Linked {
         host: Box<dyn HostEvents>,
     ) -> Result<Box<dyn Output>, String> {
         match plugin.as_str() {
+            "local-output" => {
+                let volume = match settings.get("volume") {
+                    None => START_VOLUME,
+                    Some(volume) => (volume.as_u64())
+                        .filter(|volume| *volume <= 100)
+                        .ok_or("'volume' is a whole number of per cent, from 0 to 100")?
+                        as u8,
+                };
+                let sound = Rc::new(RefCell::new(LocalOutput::new(volume, host)));
+                self.sound.borrow_mut().push(Rc::downgrade(&sound));
+                Ok(Box::new(Sound(sound)))
+            }
             "sonos" => {
                 let hosts = match settings.get("hosts") {
                     None => Vec::new(),
@@ -301,6 +326,31 @@ impl Output for Shared {
 struct Speakers(Rc<RefCell<Sonos>>);
 
 impl Output for Speakers {
+    fn devices(&mut self) -> Result<Vec<OutputDevice>, Error> {
+        self.0.borrow_mut().devices()
+    }
+
+    fn play(&mut self, device: String, request: PlayRequest) -> Result<(), Error> {
+        self.0.borrow_mut().play(device, request)
+    }
+
+    fn stop(&mut self, device: String) -> Result<(), Error> {
+        self.0.borrow_mut().stop(device)
+    }
+
+    fn volume(&mut self, device: String) -> Result<u8, Error> {
+        self.0.borrow_mut().volume(device)
+    }
+
+    fn set_volume(&mut self, device: String, percent: u8) -> Result<(), Error> {
+        self.0.borrow_mut().set_volume(device, percent)
+    }
+}
+
+/// The node's own audio output, which the node plays on and the program polls.
+struct Sound(Rc<RefCell<LocalOutput>>);
+
+impl Output for Sound {
     fn devices(&mut self) -> Result<Vec<OutputDevice>, Error> {
         self.0.borrow_mut().devices()
     }
