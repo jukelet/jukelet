@@ -313,9 +313,10 @@ struct Active {
 struct Subscription {
     device: String,
     service: Service,
-    /// The speaker's host, where the subscription is renewed, and its address, from which its events come.
+    /// The speaker's host, where the subscription is renewed, and the addresses it names, from one of which its
+    /// events come.
     host: String,
-    address: Option<IpAddr>,
+    addresses: Vec<IpAddr>,
     renew: Instant,
 }
 
@@ -529,8 +530,13 @@ impl Worker {
                 self.network
                     .subscribe(&subscription.host, subscription.service, "", Some(&sid));
             if let Ok(granted) = renewed {
+                // A host name may name other addresses by now.
+                let addresses = Some(events::addresses_of(&subscription.host))
+                    .filter(|addresses| !addresses.is_empty())
+                    .unwrap_or(subscription.addresses);
                 let subscription = Subscription {
                     renew: now + granted.lease / 2,
+                    addresses,
                     ..subscription
                 };
                 self.subscriptions.insert(granted.sid, subscription);
@@ -549,8 +555,17 @@ impl Worker {
                 if held {
                     continue;
                 }
-                let Some(own) = self.network.own_address(&host) else {
-                    continue;
+                // Events can be had only from a speaker whose address is known and towards which this machine has
+                // an address of its own; without them the speaker is treated as one that refused.
+                let addresses = events::addresses_of(&host);
+                let own = self.network.own_address(&host);
+                let Some(own) = own.filter(|_| !addresses.is_empty()) else {
+                    self.refuse(
+                        &device,
+                        now,
+                        "its address, or this machine's towards it, is not known".into(),
+                    );
+                    break;
                 };
                 let callback = format!("http://{}/sonos", std::net::SocketAddr::new(own, port));
                 match self.network.subscribe(&host, service, &callback, None) {
@@ -559,7 +574,7 @@ impl Worker {
                         let subscription = Subscription {
                             device: device.clone(),
                             service,
-                            address: events::address_of(&host),
+                            addresses: addresses.clone(),
                             host: host.clone(),
                             renew: now + granted.lease / 2,
                         };
@@ -567,22 +582,28 @@ impl Worker {
                     }
                     // The speaker's other services are tried with it, later.
                     Err(Failed(reason)) => {
-                        let failures = self
-                            .refused
-                            .get(&device)
-                            .map_or(0, |(_, failures)| *failures)
-                            + 1;
-                        let after = now + SUBSCRIBE_AGAIN * 2u32.pow((failures - 1).min(4));
-                        self.refused.insert(device.clone(), (after, failures));
-                        if failures == 1 {
-                            self.reports.push(Report::Log(format!(
-                                "the speaker '{device}' sends no events, and is asked instead: {reason}"
-                            )));
-                        }
+                        self.refuse(&device, now, reason);
                         break;
                     }
                 }
             }
+        }
+    }
+
+    /// A speaker sends no events, for this reason: it is subscribed to again after a minute, then more and more
+    /// rarely, and the log says so once.
+    fn refuse(&mut self, device: &str, now: Instant, reason: String) {
+        let failures = self
+            .refused
+            .get(device)
+            .map_or(0, |(_, failures)| *failures)
+            + 1;
+        let after = now + SUBSCRIBE_AGAIN * 2u32.pow((failures - 1).min(4));
+        self.refused.insert(device.into(), (after, failures));
+        if failures == 1 {
+            self.reports.push(Report::Log(format!(
+                "the speaker '{device}' sends no events, and is asked instead: {reason}"
+            )));
         }
     }
 
@@ -592,7 +613,7 @@ impl Worker {
         let Some(subscription) = self.subscriptions.get(&notified.sid).cloned() else {
             return;
         };
-        if Some(notified.from) != subscription.address {
+        if !subscription.addresses.contains(&notified.from) {
             return;
         }
         let change = events::change_of(&notified.body);
@@ -609,7 +630,7 @@ impl Worker {
                 let playing: Vec<String> = (self.active.keys())
                     .filter(|device| {
                         (self.speakers.get(*device)).is_some_and(|found| {
-                            events::address_of(&found.coordinator) == Some(notified.from)
+                            events::addresses_of(&found.coordinator).contains(&notified.from)
                         })
                     })
                     .cloned()
@@ -630,10 +651,10 @@ impl Worker {
             // Asked at once, rather than at the next second.
             active.next = now;
         }
+        // Another URI may be news that someone else took the speaker, or an event of before the request that came
+        // late: the speaker is asked at once, and what it answers decides.
         if change.uri.as_ref().is_some_and(|uri| *uri != active.uri) {
-            if active.reported.is_some() {
-                self.end(&device, Transport::Stopped);
-            }
+            active.next = now;
             return;
         }
         // A radio station says what it plays in its stream; the fields of its track are the speaker's own,

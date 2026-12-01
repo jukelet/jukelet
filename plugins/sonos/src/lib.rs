@@ -139,6 +139,8 @@ pub enum Message {
     Found(Vec<Found>, Vec<String>),
     /// An event a speaker sent.
     Notified(events::Notified),
+    /// The plugin ends.
+    End,
 }
 
 /// Three threads: one looks for speakers, once in [`SEARCH`] and whenever the groups change; one takes the
@@ -149,10 +151,18 @@ struct Threads {
     /// Wakes the search; with `ended` set it ends the threads.
     wake: Sender<()>,
     ended: Arc<AtomicBool>,
+    /// The thread that works, which ends the subscriptions when it ends.
+    working: Option<std::thread::JoinHandle<()>>,
 }
 
 /// How often the thread that takes events looks whether the plugin has ended.
 const LISTEN: Duration = Duration::from_millis(100);
+
+/// How many connections the listener reads at once.
+const RECEIVING_AT_ONCE: usize = 8;
+
+/// How long the end of the plugin waits for its speakers to be told that it ends.
+const ENDING: Duration = Duration::from_secs(3);
 
 impl Threads {
     fn start(network: Arc<dyn Network>, hosts: Vec<String>) -> Self {
@@ -194,16 +204,26 @@ impl Threads {
             Ok((listener, port)) => {
                 let notified = messages.clone();
                 let listening_ended = ended.clone();
+                let receiving = Arc::new(std::sync::atomic::AtomicUsize::new(0));
                 std::thread::spawn(move || {
                     while !listening_ended.load(Ordering::Relaxed) {
                         match listener.accept() {
+                            // Each connection is read on a thread of its own, so that one that is slow does not hold
+                            // the others; past a few at once, more are closed unread.
                             Ok((stream, from)) => {
-                                let _ = stream.set_nonblocking(false);
-                                if let Some(event) = events::receive(stream, from)
-                                    && notified.send(Message::Notified(event)).is_err()
-                                {
-                                    return;
+                                if receiving.load(Ordering::Relaxed) >= RECEIVING_AT_ONCE {
+                                    continue;
                                 }
+                                receiving.fetch_add(1, Ordering::Relaxed);
+                                let notified = notified.clone();
+                                let receiving = receiving.clone();
+                                std::thread::spawn(move || {
+                                    let _ = stream.set_nonblocking(false);
+                                    if let Some(event) = events::receive(stream, from) {
+                                        let _ = notified.send(Message::Notified(event));
+                                    }
+                                    receiving.fetch_sub(1, Ordering::Relaxed);
+                                });
                             }
                             Err(_) => std::thread::sleep(LISTEN),
                         }
@@ -220,7 +240,7 @@ impl Threads {
         };
         let waker = wake.clone();
         let working_ended = ended.clone();
-        std::thread::spawn(move || {
+        let working = std::thread::spawn(move || {
             let mut worker = Worker::new(network, port);
             'work: while !working_ended.load(Ordering::Relaxed) {
                 let now = Instant::now();
@@ -251,14 +271,27 @@ impl Threads {
             reports,
             wake,
             ended,
+            working: Some(working),
         }
     }
 }
 
+/// The plugin ends: its threads are told, and the one that works is given a moment to end the subscriptions, so that
+/// no speaker goes on sending events to a closed port.
 impl Drop for Threads {
     fn drop(&mut self) {
         self.ended.store(true, Ordering::Relaxed);
         let _ = self.wake.send(());
+        let _ = self.messages.send(Message::End);
+        let until = Instant::now() + ENDING;
+        if let Some(working) = self.working.take() {
+            while !working.is_finished() && Instant::now() < until {
+                std::thread::sleep(LISTEN);
+            }
+            if working.is_finished() {
+                let _ = working.join();
+            }
+        }
     }
 }
 
@@ -271,6 +304,8 @@ fn deliver(worker: &mut Worker, message: Message, now: Instant) {
             worker.found(speakers);
         }
         Message::Notified(event) => worker.notified(event, now),
+        // The loop that works looks at the end of the plugin itself.
+        Message::End => {}
     }
 }
 

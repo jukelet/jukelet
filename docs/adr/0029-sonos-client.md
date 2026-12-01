@@ -59,12 +59,14 @@ Option 2, as the owner decided.
   Deck plugin does.
 - **Transport**: a speaker that plays Jukelet's request is asked once a second for its transport, the URI it was handed
   and its position (C7). UPnP eventing (C8): the plugin subscribes to `AVTransport`, `RenderingControl` and
-  `ZoneGroupTopology` of every speaker, with a listener it opens on the machine for the speakers' `NOTIFY`, renews the
-  subscriptions at half their lease and ends them when it ends. It passes over an event that does not come from the
-  address of the speaker of a subscription it holds; the address is resolved when a speaker named by its host name is
-  subscribed to. A transport event of a coordinator is news of every speaker of its group that plays a request, and
-  makes it be asked at once. A speaker that refuses a subscription or does not answer is subscribed to again after a
-  minute, then more and more rarely.
+  `ZoneGroupTopology` of every speaker, with a listener it opens on the machine for the speakers' `NOTIFY`, each read on
+  a thread of its own. It takes a lease of one to thirty minutes, whatever the speaker grants, renews it at half, and
+  tries to end the subscriptions when it ends, waiting up to three seconds. It passes over an event that does not come
+  from an address of the speaker of a subscription it holds; a host name is resolved when the speaker is subscribed to
+  and at each renewal. A transport event of a coordinator is news of every speaker of its group that plays a request:
+  a change of state or of URI makes the speaker be asked at once, and its answer decides, so that a late event of
+  before the request ends nothing. A speaker that refuses a subscription, does not answer, or whose address is not
+  known is subscribed to again after a minute, then more and more rarely.
 - **Volume** (C8): a speaker's own (`RenderingControl`, also in a group), read when the speaker is found, set and read
   back for the host, reported from events, and asked once in 30 seconds besides, so that a lost event or a refused
   subscription is not a lost volume; a speaker that does not answer is asked more and more rarely.

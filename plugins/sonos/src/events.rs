@@ -11,6 +11,9 @@ use std::time::Duration;
 /// How long a subscription is asked for. It is renewed when half of it is over.
 pub const LEASE: Duration = Duration::from_secs(30 * 60);
 
+/// The shortest lease taken: a speaker that grants less is renewed as if it had granted this.
+pub const SHORTEST_LEASE: Duration = Duration::from_secs(60);
+
 /// The longest event read: an event of the groups carries the household's whole zone group state, escaped once more,
 /// which is some tens of kilobytes in a large household.
 const LARGEST_EVENT: usize = http::LARGEST_REPLY;
@@ -87,7 +90,9 @@ pub fn subscribe(
     let lease = (reply.header("TIMEOUT"))
         .and_then(|timeout| timeout.strip_prefix("Second-"))
         .and_then(|seconds| seconds.parse().ok())
-        .map_or(LEASE, Duration::from_secs);
+        .map_or(LEASE, Duration::from_secs)
+        // A lease is taken within bounds, whatever the speaker says.
+        .clamp(SHORTEST_LEASE, LEASE);
     Ok(Granted { sid, lease })
 }
 
@@ -158,16 +163,16 @@ pub fn regroups(body: &str) -> bool {
     body.contains("ZoneGroupState")
 }
 
-/// The address a host names: itself, if it is an address, or the first its name resolves to.
-pub fn address_of(host: &str) -> Option<IpAddr> {
-    host.parse().ok().or_else(|| {
-        use std::net::ToSocketAddrs;
-        (host, PORT)
-            .to_socket_addrs()
-            .ok()?
-            .next()
-            .map(|address| address.ip())
-    })
+/// The addresses a host names: itself, if it is an address, or every one its name resolves to.
+pub fn addresses_of(host: &str) -> Vec<IpAddr> {
+    if let Ok(address) = host.parse() {
+        return vec![address];
+    }
+    use std::net::ToSocketAddrs;
+    (host, PORT)
+        .to_socket_addrs()
+        .map(|addresses| addresses.map(|address| address.ip()).collect())
+        .unwrap_or_default()
 }
 
 /// A `NOTIFY` request as it came over a connection.
