@@ -52,6 +52,8 @@ jpeg-encoder = { workspace = true }
 tungstenite = { workspace = true }
 jukelet-core = { workspace = true, features = ["storage-suite"] }
 jukelet-plugin-simulators = { workspace = true }
+# A real source whose items say their kind, for the test that a podcast reaches the list of its episodes.
+jukelet-plugin-podcasts = { workspace = true }
 tower = { workspace = true }
 
 # Benchmarks print their own table and check the budgets of docs/architecture/performance-budgets.md.
