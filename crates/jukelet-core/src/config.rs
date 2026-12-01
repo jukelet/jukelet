@@ -1121,13 +1121,14 @@ pub fn validate_with(
             written.remaining.as_deref(),
         ) {
             // In thousandths, rounded: `as` truncates.
-            (Some(share), None) if share > 0.0 && share <= 1.0 => FinishedRule::ListenedShare {
+            // A share that rounds to none would call every item finished as soon as it is left.
+            (Some(share), None) if (0.001..=1.0).contains(&share) => FinishedRule::ListenedShare {
                 permille: (share * 1000.0 + 0.5) as u16,
             },
             (Some(share), None) => {
                 problem(
                     "household.finished-rule.listened-share".into(),
-                    format!("a share is above 0 and at most 1, as in 0.9; found {share}"),
+                    format!("a share is from 0.001 to 1, as in 0.9; found {share}"),
                 );
                 FinishedRule::default()
             }

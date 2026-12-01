@@ -40,6 +40,8 @@ struct Speaker {
     stops: usize,
     /// The points it was moved to, in milliseconds.
     seeks: Vec<u64>,
+    /// How many more seeks it refuses while it plays, as one that fills its buffer.
+    refuses_seeks: u8,
     volume: u8,
     /// Whether it grants subscriptions to its events.
     subscribes: bool,
@@ -99,6 +101,7 @@ impl Speakers {
             invisible: false,
             stops: 0,
             seeks: Vec::new(),
+            refuses_seeks: 0,
             volume: 30,
             subscribes: true,
             lags: false,
@@ -202,6 +205,10 @@ impl Network for Speakers {
     fn seek(&self, host: &str, ms: u64) -> Result<(), Failed> {
         self.answering(host)?;
         self.with(host, |speaker| match speaker.state.as_str() {
+            "PLAYING" | "PAUSED_PLAYBACK" if speaker.refuses_seeks > 0 => {
+                speaker.refuses_seeks -= 1;
+                Err(Failed(format!("{host}: Seek failed with UPnP error 701")))
+            }
             "PLAYING" | "PAUSED_PLAYBACK" => {
                 speaker.elapsed_ms = ms;
                 speaker.seeks.push(ms);
@@ -588,6 +595,50 @@ fn a_request_starts_where_it_was_left() {
     room.speakers.with("192.168.1.38", |speaker| {
         assert_eq!(speaker.seeks, [754_000]);
     });
+}
+
+/// A speaker that refuses to move while it fills its buffer is asked again, and its position is not reported until it
+/// moved; one that keeps refusing plays from the beginning, and the log says so (found by the review of D2).
+#[test]
+fn a_seek_that_is_refused_is_asked_again_a_few_times() {
+    let mut room = room(&[]);
+    room.host.take();
+    room.speakers
+        .with("192.168.1.38", |speaker| speaker.refuses_seeks = 2);
+    let mut later = request(7, stream("http://node.lan/media/story.mp3", false));
+    later.start_ms = 52_000;
+    room.plugin.play("salon".into(), later).unwrap();
+    for _ in 0..5 {
+        room.tick();
+    }
+    room.speakers.with("192.168.1.38", |speaker| {
+        assert_eq!(speaker.seeks, [52_000]);
+    });
+    let positions: Vec<u64> = (room.host.take().into_iter())
+        .filter_map(|report| match report {
+            Reported::PositionChanged { position, .. } => Some(position.elapsed_ms),
+            _ => None,
+        })
+        .collect();
+    assert!(positions.iter().all(|at| *at >= 52_000), "{positions:?}");
+
+    let mut stubborn = crate::room(&[]);
+    stubborn.host.take();
+    stubborn
+        .speakers
+        .with("192.168.1.38", |speaker| speaker.refuses_seeks = 9);
+    let mut later = request(8, stream("http://node.lan/media/story.mp3", false));
+    later.start_ms = 52_000;
+    stubborn.plugin.play("salon".into(), later).unwrap();
+    for _ in 0..6 {
+        stubborn.tick();
+    }
+    let log = stubborn.plugin.take_log();
+    assert!(
+        log.iter()
+            .any(|line| line.contains("plays from the beginning")),
+        "{log:?}"
+    );
 }
 
 /// A request of Jukelet's is paused and goes on; the plugin says so at once, and nothing is paused that Jukelet did

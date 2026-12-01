@@ -9,8 +9,11 @@
 //! cut loses at most that much (NF-REL-2).
 //!
 //! Finished is decided when playback of the item ends or is left: by the household's rule, a share of the item
-//! listened to, or all but its last seconds. An item whose length is unknown is never finished by the rule. Once
-//! finished, an item stays finished, also when it is played again (a parent steps back with the commands of row D4).
+//! listened to, or all but its last seconds. An item whose length is unknown is never finished by the rule. An item
+//! that the output stopped by itself within [`END_SEEN`] of its end, or of unknown length, came to its end and is
+//! finished: otherwise it would start again a moment before its end, and end, and never be finished (found by the
+//! review of D2). A takeover by someone else looks the same to the core (contract 0.4 does not tell them apart), so an
+//! item of unknown length that is taken over is taken for finished. Once finished, an item stays finished, also when it is played again (a parent steps back with the commands of row D4).
 //! The time and node of an update and the reset generation of ADR 0012 come with what needs them (merging between
 //! nodes, the restart of a series).
 
@@ -29,6 +32,11 @@ pub const COLLECTION: &str = "progress";
 /// How far the position moves between two writes while an item plays (ADR 0012: "at most once per configured
 /// interval (default 30 s)"). The interval is not configured yet.
 pub const WRITE_EVERY: u64 = 30_000;
+
+/// How far before its end an item that the output stopped by itself may have been last seen and still count as
+/// having come to its end: outputs report the position every second or so, and a speaker asked now and then a little
+/// later. One stopped by itself further from its end was taken over by someone else (F-PRG-6).
+pub const END_SEEN: u64 = 10_000;
 
 /// How far a profile got in an item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -102,6 +110,7 @@ impl Progresses {
 
     /// Records where `profile` is in `item`; `left` when playback ends or is left there, which is when the rule
     /// decides whether it is finished. Returns the write that keeps it, if it changed.
+    /// `ended` when the output stopped it by itself.
     pub(crate) fn record(
         &mut self,
         profile: &ConfigKey,
@@ -109,13 +118,17 @@ impl Progresses {
         position_ms: u64,
         duration_ms: Option<u64>,
         left: bool,
+        ended: bool,
     ) -> Option<Write> {
         let rule = self.rule;
         let entry = self.records.entry((profile.clone(), item)).or_default();
         let before = *entry;
         entry.position_ms = position_ms;
         entry.duration_ms = duration_ms.or(entry.duration_ms);
-        entry.finished |= left && rule.finished(position_ms, entry.duration_ms);
+        let at_end = (entry.duration_ms)
+            .is_none_or(|duration| position_ms.saturating_add(END_SEEN) >= duration);
+        entry.finished |=
+            left && (rule.finished(position_ms, entry.duration_ms) || (ended && at_end));
         (*entry != before).then(|| Write::Put {
             collection: COLLECTION.into(),
             key: key(profile, item),

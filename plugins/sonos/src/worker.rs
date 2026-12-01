@@ -332,10 +332,15 @@ struct Active {
     metadata: Option<NowPlaying>,
     /// A radio station Jukelet paused or went on with, and how many answers the speaker gave since.
     station: Option<(Station, u8)>,
-    /// Where the request is to start, until the speaker is told: a speaker starts what it is handed at the
-    /// beginning, and takes a seek only once it plays.
-    seek: Option<u64>,
+    /// Where the request is to start, until the speaker has moved there, and how often it refused: a speaker starts
+    /// what it is handed at the beginning, and takes a seek only once it plays, and may still refuse it while it fills
+    /// its buffer.
+    seek: Option<(u64, u8)>,
 }
+
+/// How often a speaker that plays is asked to move to where a request starts before it is left to play from the
+/// beginning (found by the review of D2: a speaker may refuse a seek with 701 while it buffers a stream).
+const SEEKS: u8 = 3;
 
 /// What Jukelet asked of a radio station the speaker plays. A speaker told to pause a station stops it instead,
 /// keeping its URI, and `Play` opens the stream again; so its `STOPPED` is a pause while Jukelet holds the station.
@@ -487,7 +492,7 @@ impl Worker {
                             title,
                             metadata: None,
                             station: None,
-                            seek: (start_ms > 0).then_some(start_ms),
+                            seek: (start_ms > 0).then_some((start_ms, 0)),
                         };
                         self.active.insert(device, active);
                     }
@@ -854,16 +859,22 @@ impl Worker {
                     state: transport,
                 });
             }
-            // A request that starts later on is moved there once it plays (D25). What the speaker said of its
-            // position before is from the beginning; the next answer says where it really began.
+            // A request that starts later on is moved there once it plays (D25), asked again a few times if the speaker
+            // refuses. Until then what it says of its position is from the beginning, and is not reported, so that
+            // the core does not take it for where the listener is; the next answer says where it really began.
             if transport == Transport::Playing
-                && let Some(to) = active.seek.take()
+                && let Some((to, refused)) = active.seek
             {
-                if let Err(Failed(reason)) = self.network.seek(&host, to) {
-                    self.reports.push(Report::Log(format!(
-                        "the speaker '{device}' did not move to {} s and plays from the beginning: {reason}",
-                        to / 1000
-                    )));
+                match self.network.seek(&host, to) {
+                    Ok(()) => active.seek = None,
+                    Err(Failed(reason)) if refused + 1 >= SEEKS => {
+                        active.seek = None;
+                        self.reports.push(Report::Log(format!(
+                            "the speaker '{device}' did not move to {} s and plays from the beginning: {reason}",
+                            to / 1000
+                        )));
+                    }
+                    Err(Failed(_)) => active.seek = Some((to, refused + 1)),
                 }
                 continue;
             }

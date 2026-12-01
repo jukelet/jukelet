@@ -336,3 +336,48 @@ fn a_tile_shows_an_item_begun_and_progress_comes_back_after_a_restart() {
     );
     assert_eq!(play(&mut core, 0).1, 4 * MINUTE);
 }
+
+#[test]
+fn an_item_that_comes_to_its_end_is_finished_and_one_taken_over_midway_is_not() {
+    // Last seen eight seconds before its end, below nine tenths: it came to its end all the same.
+    let mut core = start(FinishedRule::Remaining { ms: 1_000 });
+    let play_ = playing(&mut core);
+    at(&mut core, play_, 10 * MINUTE - 8_000, None);
+    report(&mut core, play_, Transport::Stopped);
+    assert!(core.progress(&key("family"), id(STORY)).unwrap().finished);
+
+    // Someone else played on the speaker at three minutes: where it was, not finished.
+    let mut core = start(FinishedRule::default());
+    let play_ = playing(&mut core);
+    at(&mut core, play_, 3 * MINUTE, None);
+    report(&mut core, play_, Transport::Stopped);
+    assert_eq!(
+        core.progress(&key("family"), id(STORY)),
+        Some(progress(3 * MINUTE, Some(10 * MINUTE), false))
+    );
+
+    // Of unknown length: an end is taken for its end.
+    let mut core = start(FinishedRule::default());
+    let (play_, _) = play(&mut core, 0);
+    report(&mut core, play_, Transport::Playing);
+    at(&mut core, play_, 3 * MINUTE, None);
+    report(&mut core, play_, Transport::Stopped);
+    assert!(core.progress(&key("family"), id(STORY)).unwrap().finished);
+    assert_eq!(play(&mut core, 0).1, 0);
+}
+
+#[test]
+fn the_item_that_plays_asked_for_again_goes_on_from_where_it_is() {
+    let mut core = start(FinishedRule::default());
+    let play_ = playing(&mut core);
+    at(&mut core, play_, 80_000, None);
+    at(&mut core, play_, 100_000, None);
+    let (again, start) = play(&mut core, 0);
+    assert_eq!(start, 100_000);
+    // Another profile's press on it starts that profile's own.
+    report(&mut core, again, Transport::Playing);
+    core.step(Input::SwitchProfile {
+        profile: key("leo"),
+    });
+    assert_eq!(play(&mut core, 0).1, 0);
+}

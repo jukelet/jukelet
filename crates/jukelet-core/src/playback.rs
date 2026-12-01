@@ -72,6 +72,8 @@ pub(crate) struct Note {
     pub(crate) duration_ms: Option<u64>,
     /// Whether playback ended or was left there, which is when finished is decided.
     pub(crate) left: bool,
+    /// Whether the output stopped it by itself, which is how an item that comes to its end ends.
+    pub(crate) ended: bool,
 }
 
 /// An attached output.
@@ -209,6 +211,7 @@ impl Session {
             position_ms,
             duration_ms: self.duration_ms,
             left,
+            ended: false,
         })
     }
 
@@ -383,7 +386,15 @@ impl Playback {
         // The output plays this request in the place of whatever it had: an ended one is over.
         attached.ended = None;
         let live = matches!(plan.form, Form::HttpStream { live: true, .. });
-        let start_ms = if live { 0 } else { start_ms };
+        // The item that plays now, asked for again by its owner, goes on from where it is: what is stored of it may
+        // be up to half a minute old (found by the review of D2).
+        let here = (attached.playing.as_ref())
+            .filter(|playing| playing.asked.item == item && playing.owner == *owner)
+            .and_then(|playing| playing.position_ms);
+        let start_ms = match live {
+            true => 0,
+            false => here.unwrap_or(start_ms),
+        };
         if let Some(replaced) = &attached.playing {
             self.notes.extend(replaced.note(true));
         }
@@ -533,14 +544,15 @@ impl Playback {
             let Some(current) = attached.playing.take() else {
                 return outputs;
             };
-            // Ended by itself, stopped, or taken over by someone else: its progress is where it was last seen
-            // (F-PRG-6).
-            self.notes.extend(current.note(true));
             let ending = match (current.audible, current.stopping) {
                 (None, _) => Ending::Failed,
                 (Some(_), true) => Ending::Stopped,
                 (Some(_), false) => Ending::Ended,
             };
+            // Ended by itself, stopped, or taken over by someone else: its progress is where it was last seen
+            // (F-PRG-6), and one that ended by itself may have come to its end.
+            let ended = ending == Ending::Ended;
+            (self.notes).extend(current.note(true).map(|note| Note { ended, ..note }));
             Self::ended(&mut self.last, &output, ending);
             if current.audible.is_none() {
                 attached.failed = Some(current.asked);

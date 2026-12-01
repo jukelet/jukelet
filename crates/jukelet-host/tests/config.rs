@@ -1453,11 +1453,15 @@ fn the_household_says_when_an_item_is_finished() {
     let cases = [
         (
             "{ listened-share: 1.5 }",
-            "household.finished-rule.listened-share: a share is above 0 and at most 1",
+            "household.finished-rule.listened-share: a share is from 0.001 to 1",
         ),
         (
             "{ remaining: soon }",
             "household.finished-rule.remaining: a time is a whole number",
+        ),
+        (
+            "{ listened-share: 0.0001 }",
+            "household.finished-rule.listened-share: a share is from 0.001 to 1",
         ),
         (
             "{ listened-share: 0.9, remaining: 30s }",
