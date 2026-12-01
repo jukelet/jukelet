@@ -435,3 +435,24 @@ fn a_list_whose_container_left_the_configuration_is_left_as_a_screen_that_is_gon
         page: 0,
     }));
 }
+
+#[test]
+fn entries_of_a_container_that_left_the_configuration_meanwhile_mark_the_key() {
+    let config = config(json!({}));
+    let mut core = start(&config);
+    core.step(press(1));
+    let mut changed = setup(&config);
+    changed.items.retain(|item| item.id != id(FOLDER));
+    core.step(Input::SetupChanged {
+        setup: Box::new(changed),
+    });
+    let outputs = core.step(Input::EntriesListed {
+        surface: DECK,
+        item: id(FOLDER),
+        entries: entries(),
+    });
+    assert!(events(&outputs).contains(&&Event::EntriesNotListed {
+        surface: DECK,
+        item: id(FOLDER),
+    }));
+}

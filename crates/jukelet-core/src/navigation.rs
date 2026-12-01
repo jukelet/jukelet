@@ -376,6 +376,7 @@ impl Navigation {
         if self.departed.len() > REMEMBERED {
             self.departed.remove(0);
         }
+        self.forget_unused();
         vec![Output::Event(Event::SurfaceDetached { surface })]
     }
 

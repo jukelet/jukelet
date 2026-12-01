@@ -765,10 +765,22 @@ impl Core {
         self.lists.insert(item, List { entries, from });
         let outputs = match self.list_screen(item) {
             Some(screen) => (self.navigation).open(surface, ScreenId::Children(item), screen),
-            None => Vec::new(),
+            // The container left the configuration while its source answered: the press led nowhere, as if the
+            // source had not listed it.
+            None => {
+                if self.navigation.at(surface) == entering.at {
+                    self.navigation.refuse(surface, entering.key);
+                }
+                vec![Output::Event(Event::EntriesNotListed { surface, item })]
+            }
         };
         self.forget_lists();
         outputs
+    }
+
+    /// Whether a press on `surface` entered the container `item` and waits for its entries.
+    pub fn awaits_entries(&self, surface: SurfaceId, item: ItemId) -> bool {
+        (self.entering.get(&surface)).is_some_and(|entering| entering.item == item)
     }
 
     /// The source did not list the entries of a container a press entered.
@@ -825,7 +837,9 @@ impl Core {
                     self.toggled = None;
                 }
                 self.lights.detach(surface);
-                self.navigation.detach(surface)
+                let outputs = self.navigation.detach(surface);
+                self.forget_lists();
+                outputs
             }
             Input::KeyPressed { surface, key } => {
                 // Any input on a surface is someone at the station, also a press that only wakes it.
