@@ -446,3 +446,39 @@ fn a_stale_report_keeps_the_stop_jukelet_s_and_a_leave_is_an_end() {
     });
     assert!(!plays(core.step(press(PLAY_PAUSE))));
 }
+
+/// A key that turns the page never looks like the key of play and pause, which shows ▶️ or ⏸ (D22, found by the
+/// review of the change).
+#[test]
+fn paging_keys_do_not_look_like_play_and_pause() {
+    let placements = (0..4).map(|index| Placement {
+        key: format!("key-{index}").parse().unwrap(),
+        order: index,
+        label: String::new(),
+        icon: None,
+        target: Some(Target::Action(Action::PlayPause {
+            replay: Replay::Always,
+        })),
+    });
+    let mut setup = setup();
+    setup.screens = BTreeMap::from([(
+        "home".parse().unwrap(),
+        Screen::new("home".parse().unwrap(), "Start", placements).unwrap(),
+    )]);
+    let mut core = Core::new(setup);
+    let first = tiles(&core.step(Input::SurfaceAttached {
+        surface: DECK,
+        grid: Grid::new(1, 3).unwrap(),
+        name: "deck".into(),
+    }))
+    .unwrap();
+    let second = tiles(&core.step(press(2))).unwrap();
+    // The two pages show both paging keys and the key of play and pause, three signs that stay apart also when
+    // drawn without the selector that asks for an emoji's colours.
+    let signs: std::collections::BTreeSet<String> = (first.iter().chain(&second))
+        .filter_map(icon)
+        .map(|sign| sign.replace('\u{fe0f}', ""))
+        .collect();
+    assert_eq!(signs.len(), 3, "{signs:?}");
+    assert!(signs.contains("➡") && signs.contains("⬅"), "{signs:?}");
+}
