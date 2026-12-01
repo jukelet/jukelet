@@ -72,6 +72,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/queries/behaviour.explain": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** `behaviour.explain`: the value of a behaviour for a profile, an item and the screen and placement it is shown on, with every place of the cascade that sets one */
+        get: operations["behaviour.explain"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/queries/config.overrides": {
         parameters: {
             query?: never;
@@ -250,6 +267,52 @@ export interface components {
             /** @constant */
             event: "profile-changed";
             profiles: components["schemas"]["Profiles"];
+        };
+        /**
+         * @description `behaviour.explain`: the value of a behaviour for a profile, an item and the screen and placement it is shown on,
+         *     with every place of the cascade that sets one. What is left out is not known, and the places that need it are
+         *     passed over: without a placement, no placement's value applies.
+         */
+        Explain: {
+            /** @description The behaviour's key: `core.next`. */
+            behaviour: string;
+            /** @description The item, by its Jukelet identifier. */
+            item?: string | null;
+            /** @description The item's type, as configuration writes it: `album`, `folder`. */
+            "item-type"?: string | null;
+            /** @description A placement of the screen. Its item is the item, unless one is given. */
+            placement?: string | null;
+            /** @description The listener's profile; without it, the station's. */
+            profile?: string | null;
+            /** @description The screen the item is shown on. */
+            screen?: string | null;
+        };
+        /** @description The value of a behaviour and where it comes from. */
+        Explained: {
+            behaviour: string;
+            /**
+             * @description Every value that applies here, from the highest rung down, ending with the behaviour's default. Each is what
+             *     would apply if the places above it were cleared.
+             */
+            found: components["schemas"]["Found"][];
+            /** @description The profile the value is for, if there is one. */
+            profile?: string | null;
+            /** @description The value that applies: the first of `found`. */
+            value: unknown;
+        };
+        /** @description A value of a behaviour at one place of the cascade. */
+        Found: {
+            /**
+             * @description Where the configuration sets it, as the keys that lead to the value joined with dots
+             *     (`screens.stories.behaviours.core.next`); none for the default.
+             */
+            path?: string | null;
+            /**
+             * Format: uint8
+             * @description The rung of ADR 0010, from 1 for the behaviour's default to 9; the higher one wins.
+             */
+            rung: number;
+            value: unknown;
         };
         /**
          * @description How a key was pressed. Long and double presses are added with gestures (F-ACT-7).
@@ -564,6 +627,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": null;
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "behaviour.explain": {
+        parameters: {
+            query: {
+                behaviour: string;
+                item?: string | null;
+                "item-type"?: string | null;
+                placement?: string | null;
+                profile?: string | null;
+                screen?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Explained"];
                 };
             };
             /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */

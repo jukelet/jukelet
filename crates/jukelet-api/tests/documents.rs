@@ -49,6 +49,7 @@ fn every_operation_has_its_path_and_its_method() {
     assert_eq!(
         operations.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
         [
+            "behaviour.explain",
             "config.change",
             "config.overrides",
             "node.overview",
