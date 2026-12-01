@@ -295,6 +295,37 @@ fn the_radio_source_checks_its_stations() {
     assert!(said.contains("'directory' is true, false"), "{said}");
 }
 
+#[test]
+fn the_podcast_source_checks_its_feeds() {
+    let with = |settings: &str| {
+        let source =
+            format!("sources:\n  podcasts:\n    plugin: podcasts\n    settings: {settings}\n");
+        let configuration = CONFIGURATION.replacen("sources:\n", &source, 1);
+        let (_, file) = folder("run-podcasts", &configuration);
+        let output = Command::new(env!("CARGO_BIN_EXE_jukeletd"))
+            .args(["run", "--port", "0"])
+            .arg(&file)
+            .output()
+            .expect("the program starts");
+        let said = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert_eq!(output.status.code(), Some(1), "{said}");
+        said
+    };
+    let said = with("{}");
+    assert!(said.contains("the setting 'feeds' is missing"), "{said}");
+    let said = with(r#"{ feeds: [{ key: Stories, url: "https://a.test/f.xml" }] }"#);
+    assert!(said.contains("'Stories' is not a key"), "{said}");
+    let said = with(r#"{ feeds: [{ key: stories }] }"#);
+    assert!(said.contains("needs 'url'"), "{said}");
+    let said = with(r#"{ feeds: [{ key: stories, url: "https://a.test/f.xml", name: 7 }] }"#);
+    assert!(said.contains("'name' of the feed at 0"), "{said}");
+    let twice =
+        r#"{ feeds: [{ key: a, url: "https://a.test/a" }, { key: a, url: "https://a.test/b" }] }"#;
+    assert!(with(twice).contains("given twice"));
+    let said = with(r#"{ feeds: [], every: 1m }"#);
+    assert!(said.contains("'every': '1m' is not an interval"), "{said}");
+}
+
 /// The state database of ADR 0006 in the node's state folder (ADR 0028): created with the folder when there is none,
 /// and refused, with a reason, when the file is not a database.
 #[test]

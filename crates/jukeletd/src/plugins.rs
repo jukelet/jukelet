@@ -16,6 +16,7 @@ use jukelet_plugin_api::surface::{Device as SurfaceDevice, Image, KeyGrid, Surfa
 use jukelet_plugin_api::types::Error;
 use jukelet_plugin_local_files::LocalFiles;
 use jukelet_plugin_local_output::{LocalOutput, START_VOLUME};
+use jukelet_plugin_podcasts::{Feed, Podcasts};
 use jukelet_plugin_radio::{RADIO_BROWSER, Radio, Station};
 use jukelet_plugin_simulators::{SimulatedOutput, VirtualSurface};
 use jukelet_plugin_sonos::Sonos;
@@ -156,7 +157,9 @@ fn changed(
 impl Plugins for Linked {
     /// `local-files` with `settings: { roots: [<folder>] }`. One folder for now. `radio`, with the optional settings
     /// `stations: [{ key, name, url }]` and `directory`: `true` (without it), `false`, or the address of a
-    /// radio-browser server; the directory is read with the node's HTTPS client (ADR 0031).
+    /// radio-browser server; the directory is read with the node's HTTPS client (ADR 0031). `podcasts`, with the
+    /// settings `feeds: [{ key, url, name }]`, `name` optional, and the optional `every`, how often a feed is read
+    /// again, as `30m` or `2h` (`1h` without it); the feeds are read with the node's HTTPS client too.
     fn source(&self, plugin: &Slug, settings: &Settings) -> Result<Box<dyn Source>, String> {
         match plugin.as_str() {
             "radio" => {
@@ -186,6 +189,22 @@ impl Plugins for Linked {
                     stations,
                     directory.map(|base| (base, fetch)),
                 )))
+            }
+            "podcasts" => {
+                let feeds = podcast_feeds(settings)?;
+                let every = match settings.get("every") {
+                    None => jukelet_plugin_podcasts::EVERY,
+                    Some(every) => {
+                        let every = every
+                            .as_str()
+                            .ok_or("'every' is a time, as '30m' or '2h'")?;
+                        jukelet_plugin_podcasts::interval(every)
+                            .map_err(|reason| format!("'every': {reason}"))?
+                    }
+                };
+                let fetch: jukelet_plugin_podcasts::Fetch =
+                    std::sync::Arc::new(jukelet_host::http::fetch);
+                Ok(Box::new(Podcasts::new(feeds, fetch, every)))
             }
             "local-files" => {
                 let roots = settings.get("roots").and_then(|roots| roots.as_array());
@@ -488,6 +507,44 @@ fn radio_stations(settings: &Settings) -> Result<Vec<Station>, String> {
             ));
         }
         found.push(station);
+    }
+    Ok(found)
+}
+
+/// The feeds of the setting `feeds` of the source `podcasts`, each checked, in the order written.
+fn podcast_feeds(settings: &Settings) -> Result<Vec<Feed>, String> {
+    let feeds = settings
+        .get("feeds")
+        .ok_or("the setting 'feeds' is missing: a list of { key, url, name }")?
+        .as_array()
+        .ok_or("'feeds' is a list of { key, url, name }")?;
+    let mut found: Vec<Feed> = Vec::new();
+    for (index, feed) in feeds.iter().enumerate() {
+        let text = |field: &str| match feed.get(field) {
+            None => Ok(None),
+            Some(value) => value
+                .as_str()
+                .map(|text| Some(text.to_owned()))
+                .ok_or(format!(
+                    "'{field}' of the feed at {index} of 'feeds' is text"
+                )),
+        };
+        let needed = |field: &str| {
+            text(field)?.ok_or(format!(
+                "the feed at {index} of 'feeds' needs '{field}', as text"
+            ))
+        };
+        let feed = Feed {
+            key: needed("key")?,
+            url: needed("url")?,
+            name: text("name")?,
+        };
+        feed.check()
+            .map_err(|reason| format!("'feeds': {reason}"))?;
+        if found.iter().any(|other| other.key == feed.key) {
+            return Err(format!("'feeds': the key '{}' is given twice", feed.key));
+        }
+        found.push(feed);
     }
     Ok(found)
 }
