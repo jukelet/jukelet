@@ -134,7 +134,8 @@ apply. *Residual*: a tunnel client or proxy on the LAN that rewrites the address
 client, so the node cannot detect an administrator who exposes it deliberately; the documentation says that this
 is unsupported and why. *As built in 0.1*: the API listens on loopback only; the one listener on the local network
 (decision D1 of `plan-0.1.md`) serves the files the node hands to outputs, under names salted with a secret of the
-node, to senders on loopback, private and link-local addresses only.
+node, to senders on loopback, private and link-local addresses only, as far as a sender's address reaches the node
+unchanged (a router that rewrites the address of a forwarded port defeats the check, as the residual above says).
 
 ### 4.11 Outbound requests chosen by users or data
 *Threat*: HTTP actions, remote icons, radio URLs or feed URLs are used to reach internal services (request
