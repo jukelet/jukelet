@@ -97,7 +97,7 @@ device; such runs need the owner's permission (`CLAUDE.md`).
 
 | No. | Pull request | Hardware | Done |
 |---|---|---|---|
-| E1 | The boundary test: no core code names Sonos or the local output (exit criterion) | no | |
+| E1 | The boundary test: no core code names Sonos or the local output (exit criterion) | no | yes: `no_core_code_names_an_output` in `tools/boundary-check`: the outputs are the first-party plugins whose source implements `Output` (today `local-output` and `sonos`, which the test requires); no text file of a crate of the core, the host, the command line, the SDK, its simulators or the firmware names one, as written, with underscores or spaces, or joined as in `LocalOutput`, tests and comments included; `jukeletd`, which links the plugins, may. A name that spans two lines and the WebUI are not checked |
 | E2 | The contract suites run against every new plugin | no | |
 
 ### F. Hardware pipeline

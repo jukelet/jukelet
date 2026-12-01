@@ -126,7 +126,7 @@ fn a_change_that_cannot_be_applied_leaves_the_node_as_it_was() {
         .replacen("label: \"Radio\"", "label: \"Trójka\"", 1)
         .replacen(
             "  browser: { plugin: simulated-output }",
-            "  browser: { plugin: simulated-output }\n  kitchen: { plugin: sonos }",
+            "  browser: { plugin: simulated-output }\n  kitchen: { plugin: no-such-plugin }",
             1,
         )
         .replacen(
@@ -141,7 +141,7 @@ fn a_change_that_cannot_be_applied_leaves_the_node_as_it_was() {
         .unwrap_err();
     assert_eq!(refused.len(), 2, "{refused:?}");
     assert!(
-        refused[0].contains("output 'kitchen'") && refused[0].contains("'sonos'"),
+        refused[0].contains("output 'kitchen'") && refused[0].contains("'no-such-plugin'"),
         "{refused:?}"
     );
     assert!(refused[1].contains("'columns' is missing"), "{refused:?}");

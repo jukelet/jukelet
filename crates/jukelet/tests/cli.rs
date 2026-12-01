@@ -373,7 +373,7 @@ fn status_says_what_a_running_node_has_and_does() {
         (
             "/api/v1/queries/node.overview",
             "200 OK",
-            r#"{"surfaces":["deck"],"outputs":["sonos/kitchen","sonos/salon"],"default-output":"local/speaker"}"#,
+            r#"{"surfaces":["deck"],"outputs":["speaker/kitchen","speaker/salon"],"default-output":"local/speaker"}"#,
         ),
         (
             "/api/v1/queries/surface.screen?surface=deck",
@@ -381,14 +381,14 @@ fn status_says_what_a_running_node_has_and_does() {
             r#"{"screen":"stories","name":"Bajki","rows":4,"columns":8,"page":1,"pages":3,"keys":[]}"#,
         ),
         (
-            "/api/v1/queries/playback.now-playing?output=sonos/kitchen",
+            "/api/v1/queries/playback.now-playing?output=speaker/kitchen",
             "200 OK",
-            r#"{"output":"sonos/kitchen","now":{"item":"itm_01hq3v8k2m9x7c4t6b5n0d1f2g","title":"Kind of Blue","state":"paused"}}"#,
+            r#"{"output":"speaker/kitchen","now":{"item":"itm_01hq3v8k2m9x7c4t6b5n0d1f2g","title":"Kind of Blue","state":"paused"}}"#,
         ),
         (
-            "/api/v1/queries/playback.now-playing?output=sonos/salon",
+            "/api/v1/queries/playback.now-playing?output=speaker/salon",
             "503 Service Unavailable",
-            r#"{"kind":"unavailable","message":"there is no output 'sonos/salon'"}"#,
+            r#"{"kind":"unavailable","message":"there is no output 'speaker/salon'"}"#,
         ),
     ]);
     let here = Path::new(env!("CARGO_TARGET_TMPDIR"));
@@ -399,8 +399,8 @@ fn status_says_what_a_running_node_has_and_does() {
         format!(
             "A Jukelet node answers at {node}.\n\n\
              Surfaces:\n  deck: the screen \"Bajki\" (stories), page 2 of 3, on 32 keys in 4 rows\n\n\
-             Outputs:\n  sonos/kitchen: paused, \"Kind of Blue\"\n  \
-             sonos/salon: the node refused playback.now-playing: there is no output 'sonos/salon'\n\n\
+             Outputs:\n  speaker/kitchen: paused, \"Kind of Blue\"\n  \
+             speaker/salon: the node refused playback.now-playing: there is no output 'speaker/salon'\n\n\
              A press on a surface plays on local/speaker, which is not attached.\n\
              The node keeps no changes of its configuration: it was started without a place for them.\n"
         )
