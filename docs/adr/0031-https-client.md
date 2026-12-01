@@ -1,6 +1,6 @@
 # 0031. The node's HTTPS client
 
-- Status: proposed
+- Status: accepted (2026-12-01, by the project owner)
 - Date: 2026-12-01
 - Requirements: A-6, F-SRC-3, F-OUT-0, NF-PLAT-1; ADR 0015; decision D17 of `plan-0.1.md`
 

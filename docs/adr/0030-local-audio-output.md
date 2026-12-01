@@ -1,6 +1,6 @@
 # 0030. The node's own audio output
 
-- Status: proposed
+- Status: accepted (2026-12-01, by the project owner)
 - Date: 2026-12-01
 - Requirements: F-OUT-0, F-OUT-4, F-OUT-5, F-SRC-3, NF-PLAT-1; decision D5 of `plan-0.1.md`
 
