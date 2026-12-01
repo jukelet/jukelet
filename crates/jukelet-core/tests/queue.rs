@@ -379,3 +379,47 @@ fn the_next_entry_goes_on_where_its_owner_left_it() {
     let (_, item, start) = asked(&core.step(press(key_of(&list, "⏭")))).unwrap();
     assert_eq!((item, start), (id(APPLE), 40_000));
 }
+
+/// Found by the review of D3: an entry that the speaker stopped midway, as when someone plays something else on it or
+/// presses its stop button, is not followed; one stopped near its end is.
+#[test]
+fn an_entry_stopped_on_the_speaker_midway_is_not_followed() {
+    let mut core = start(&with_keys(json!({})));
+    let (play, _) = play_entry(&mut core, "Zebra");
+    at(&mut core, play, 30_000);
+    assert_eq!(asked(&report(&mut core, play, Transport::Stopped)), None);
+}
+
+/// Found by the review of D3: previous counts the seconds an item has played since it started, not its position, so
+/// an item that went on from where it was left goes back to the one before within its first seconds.
+#[test]
+fn previous_soon_after_an_item_went_on_from_where_it_was_left_goes_back() {
+    let mut core = start(&with_keys(json!({})));
+    let (play, list) = play_entry(&mut core, "apple");
+    at(&mut core, play, 40_000);
+    let (play, _, _) = asked(&core.step(press(key_of(&list, "Zebra")))).unwrap();
+    report(&mut core, play, Transport::Playing);
+    let (play, item, start) = asked(&core.step(press(key_of(&list, "⏭")))).unwrap();
+    assert_eq!((item, start), (id(APPLE), 40_000));
+    report(&mut core, play, Transport::Playing);
+    at(&mut core, play, 42_000);
+    let (_, item, start) = asked(&core.step(press(key_of(&list, "⏮")))).unwrap();
+    assert_eq!((item, start), (id(ZEBRA), 0));
+}
+
+#[test]
+fn a_refused_skip_marks_its_key() {
+    let mut core = start(&with_keys(json!({})));
+    let (play, list) = play_entry(&mut core, "Mango");
+    let next = key_of(&list, "⏭");
+    let _ = play;
+    let refused = core.step(press(next));
+    let tiles = refused.iter().rev().find_map(|output| match output {
+        Output::Effect(Effect::ShowTiles { tiles, .. }) => Some(tiles),
+        _ => None,
+    });
+    assert_eq!(
+        tiles.expect("the key changed")[next].live,
+        jukelet_domain::tile::Live::Refused
+    );
+}

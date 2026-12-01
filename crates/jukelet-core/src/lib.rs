@@ -897,11 +897,12 @@ impl Core {
     /// plays or enters it, under the container's name; with the household's template, or else with "back" first.
     /// A press on next (`by` 1) or previous (-1): the item next to the station's session in its queue, for the
     /// session's owner, from where the owner left it. Previous plays the item that plays again from its start once it
-    /// played [`PREVIOUS_RESTARTS`], or when it is the first.
+    /// has played [`PREVIOUS_RESTARTS`] since it started, or when it is the first.
     fn skip(&mut self, surface: SurfaceId, key: usize, by: isize) -> Vec<Output> {
-        let restart = |at: Option<u64>, first: bool| at.unwrap_or(0) >= PREVIOUS_RESTARTS || first;
+        let restart =
+            |played: Option<u64>, first: bool| played.unwrap_or(0) >= PREVIOUS_RESTARTS || first;
         let step = match self.playback.step_queue(0) {
-            Some((here, at)) if by < 0 && restart(at, here.queue.at == 0) => Some(here),
+            Some((here, played)) if by < 0 && restart(played, here.queue.at == 0) => Some(here),
             Some(_) => self.playback.step_queue(by).map(|(following, _)| following),
             None => None,
         };
@@ -918,14 +919,18 @@ impl Core {
             true => 0,
             false => self.progresses.start(&following.owner, item),
         };
-        (self.playback).play(
+        let outputs = (self.playback).play(
             surface,
             item,
             None,
             &following.owner,
             start_ms,
             Some(following.queue),
-        )
+        );
+        if matches!(outputs[..], [Output::Event(Event::PlayRefused { .. })]) {
+            self.navigation.refuse(surface, key);
+        }
+        outputs
     }
 
     /// What plays after `item` pressed at `from`: the playable entries of the list it is an entry of, in the order

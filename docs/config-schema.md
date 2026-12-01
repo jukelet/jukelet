@@ -703,16 +703,16 @@ read at these places:
     `container` (the default) plays the next entry, in the order the list shows, then the next, to the last; `none`
     plays nothing more; `shuffle` plays the entry pressed and then the others, each once, in an order drawn at the
     press; `series` is `container` until the series of row D4. An entry that is itself a container, or that the
-    station's output cannot play, is passed over. The queue is the core's (D24): it hands the output one item at a
-    time, and the next when the output says the last one ended by itself; an item Jukelet stopped, that failed, or
-    that someone else's playback took over midway is not followed. The next item starts where the session's owner
-    left it (row D2).
+    station's output cannot play, is passed over. The queue is the core's (D24): it hands the output one item at a time,
+    and the next when the output says the last one ended by itself within 10 s of its end (or one of unknown length); an
+    item Jukelet stopped, that failed, or that the speaker stopped midway, for someone else's playback or at its own
+    stop button, is not followed. The next item starts where the session's owner left it (row D2).
 
   The keys `playback.next` and `playback.previous`, in a slot or on a placement, move through the same queue whatever
-  `core.next` says, for the session's owner: next plays the following entry from where its owner left it, previous
-  plays the item from its start once it has played 5 s, or when it is the first, and otherwise the entry before it,
-  from its start. A press with no queue (an item pressed on a library screen, or nothing playing) or past either end
-  changes nothing and marks the key as refused. The keys show ⏭ and ⏮ and take no name.
+  `core.next` says, for the session's owner: next plays the following entry from where its owner left it, previous plays
+  the item from its start once it has played 5 s since it started, or when it is the first, and otherwise the entry
+  before it, from its start. A press with no queue (an item pressed on a library screen, or nothing playing) or past
+  either end changes nothing and marks the key as refused. The keys show ⏭ and ⏮ and take no name.
 
   All three are read for the container where it was pressed: on a placement, its screen's and placement's values count
   as well. The list shows at most 500 entries, each a key that plays it or, for a container, enters it in turn, as the
