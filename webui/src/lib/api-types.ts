@@ -218,8 +218,9 @@ export interface components {
         /**
          * @description `station.blocked`: the interactions a station blocked (S-09, F-RULE-5, D31 of the plan of 0.2): wrong PINs, the
          *     locks they set and the presses refused while switching was locked, oldest first, as the node journals them with
-         *     the time it had. A node keeps the last thousand, and keeps them only with a state folder. `after` gives only those
-         *     after a position an earlier answer gave; at most a hundred come in one answer.
+         *     the time it had. A node keeps every one of the last 90 days and older ones only while it has no more than a
+         *     thousand in all, and keeps them only with a state folder. `after` gives only those after a position an earlier
+         *     answer gave; at most a hundred come in one answer.
          */
         Blocked: {
             /** Format: uint64 */

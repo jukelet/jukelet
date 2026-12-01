@@ -3,7 +3,7 @@
     "schemas": {
       "Blocked": {
         "additionalProperties": false,
-        "description": "`station.blocked`: the interactions a station blocked (S-09, F-RULE-5, D31 of the plan of 0.2): wrong PINs, the\nlocks they set and the presses refused while switching was locked, oldest first, as the node journals them with\nthe time it had. A node keeps the last thousand, and keeps them only with a state folder. `after` gives only those\nafter a position an earlier answer gave; at most a hundred come in one answer.",
+        "description": "`station.blocked`: the interactions a station blocked (S-09, F-RULE-5, D31 of the plan of 0.2): wrong PINs, the\nlocks they set and the presses refused while switching was locked, oldest first, as the node journals them with\nthe time it had. A node keeps every one of the last 90 days and older ones only while it has no more than a\nthousand in all, and keeps them only with a state folder. `after` gives only those after a position an earlier\nanswer gave; at most a hundred come in one answer.",
         "properties": {
           "after": {
             "format": "uint64",
