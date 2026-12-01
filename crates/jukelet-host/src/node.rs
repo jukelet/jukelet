@@ -220,6 +220,8 @@ pub struct Node {
     unreached: BTreeSet<ItemId>,
     /// How long until every item of the screens is asked for again (D20).
     describe_all: Duration,
+    /// The items still to be asked for in this round of [`DESCRIBE_EVERY`], a few at each tick.
+    sweep: VecDeque<ItemId>,
     queue: Queue,
     /// The configuration the node runs.
     config: Config,
@@ -375,7 +377,8 @@ impl Node {
         };
 
         let mut said = Vec::new();
-        let (items, unreached) = describe(&mut sources, config, &BTreeMap::new(), None, &mut said);
+        let (items, unreached, _) =
+            describe(&mut sources, config, &BTreeMap::new(), None, &mut said);
         log.extend(said.into_iter().map(|(_, line)| line));
         let titles = titles_of(&items);
         let described = by_id(&items);
@@ -399,6 +402,7 @@ impl Node {
             describe_again: (!unreached.is_empty()).then_some(DESCRIBE_SOON),
             unreached,
             describe_all: DESCRIBE_EVERY,
+            sweep: VecDeque::new(),
             queue,
             config: config.clone(),
             configuration: None,
@@ -552,7 +556,7 @@ impl Node {
             .collect();
         self.sources.append(&mut new_sources);
         let mut said = Vec::new();
-        let (items, unreached) = describe(&mut self.sources, config, &known, None, &mut said);
+        let (items, unreached, _) = describe(&mut self.sources, config, &known, None, &mut said);
         (self.log).extend(said.into_iter().map(|(_, line)| line));
         self.describe_again = (!unreached.is_empty()).then_some(DESCRIBE_SOON);
         self.unreached = unreached;
@@ -658,8 +662,14 @@ impl Node {
             Some(left) if !left.is_zero() => self.describe_all = left,
             _ => {
                 self.describe_all = DESCRIBE_EVERY;
-                self.describe_everything();
+                let ids = self.config.items.iter().map(|item| item.id);
+                self.sweep = ids.collect::<BTreeSet<_>>().into_iter().collect();
             }
+        }
+        if !self.sweep.is_empty() {
+            let count = self.sweep.len().min(DESCRIBE_AT_ONCE);
+            let batch: BTreeSet<ItemId> = self.sweep.drain(..count).collect();
+            self.describe_again_some(&batch);
         }
         if !self.core.waits() {
             // Nothing is waiting: time that went by before something waits does not count for it.
@@ -705,7 +715,7 @@ impl Node {
         let config = self.config.clone();
         let mut said = Vec::new();
         let only = std::mem::take(&mut self.unreached);
-        let (items, unreached) =
+        let (items, unreached, _) =
             describe(&mut self.sources, &config, &known, Some(&only), &mut said);
         self.describe_again = (!unreached.is_empty()).then_some(DESCRIBE_AGAIN);
         self.unreached = unreached;
@@ -725,49 +735,61 @@ impl Node {
         self.hand_items(items);
     }
 
-    /// Asks the sources again for every item of the screens, as a source has no way yet to say that its items
-    /// changed (D20): a tile follows a file that was retagged, removed or added within [`DESCRIBE_EVERY`]. An item
-    /// whose source does not answer just now keeps what it was last described as, so that a source out of reach
-    /// takes away no tile that works, and is not said again; of the rest only what changed is said, and handed to
-    /// the core.
-    fn describe_everything(&mut self) {
+    /// Asks the sources again for some of the items of the screens, as a source has no way yet to say that its items
+    /// changed (D20): every item is asked for every [`DESCRIBE_EVERY`], [`DESCRIBE_AT_ONCE`] at each tick, so that a
+    /// tile follows a file that was retagged, removed or added. Only an item its source says it does not have is
+    /// gone: one whose source failed otherwise, or was out of reach, as a media folder on a drive that is not
+    /// mounted, keeps what it was last described as, and that its source is away is not said. Of the rest only what
+    /// changed is said, and handed to the core.
+    fn describe_again_some(&mut self, batch: &BTreeSet<ItemId>) {
         let config = self.config.clone();
         let mut said = Vec::new();
-        let (items, unreached) = describe(
+        let (items, unreached, missing) = describe(
             &mut self.sources,
             &config,
             &BTreeMap::new(),
-            None,
+            Some(batch),
             &mut said,
         );
-        let mut described = by_id(&items);
-        for id in &unreached {
-            if let Some(item) = self.items.get(id) {
-                described.insert(*id, item.clone());
+        let mut now = self.items.clone();
+        for id in batch {
+            match items.iter().find(|item| item.id == *id) {
+                Some(item) => {
+                    now.insert(*id, item.clone());
+                }
+                None if missing.contains(id) => {
+                    now.remove(id);
+                }
+                None => {}
             }
         }
-        // An item never described stays among those asked for again soon; one that was keeps its description.
-        self.unreached = (unreached.into_iter())
-            .filter(|id| !described.contains_key(id))
-            .collect();
-        if self.unreached.is_empty() {
-            self.describe_again = None;
-        } else if self.describe_again.is_none() {
-            self.describe_again = Some(DESCRIBE_AGAIN);
-        }
-        let changed: BTreeSet<ItemId> = (described.keys())
-            .chain(self.items.keys())
-            .filter(|id| described.get(id) != self.items.get(id))
+        // Of the items asked for again soon, those still out of reach stay so; this adds none, as an item it cannot
+        // reach now was described, or found missing, before. What became of the others is said once, as the retry
+        // of C4 says it.
+        let settled: BTreeSet<ItemId> = (batch.iter())
+            .filter(|id| self.unreached.contains(id) && !unreached.contains(id))
             .copied()
             .collect();
+        for id in &settled {
+            self.unreached.remove(id);
+        }
+        if self.unreached.is_empty() {
+            self.describe_again = None;
+        }
+        let changed: BTreeSet<ItemId> = (batch.iter())
+            .filter(|id| now.get(id) != self.items.get(id))
+            .copied()
+            .collect();
+        (self.log).extend(
+            (said.into_iter())
+                .filter(|(id, line)| {
+                    (changed.contains(id) || settled.contains(id)) && !line.contains(OUT_OF_REACH)
+                })
+                .map(|(_, line)| line),
+        );
         if changed.is_empty() {
             return;
         }
-        (self.log).extend(
-            (said.into_iter())
-                .filter(|(id, line)| changed.contains(id) && !line.contains(OUT_OF_REACH))
-                .map(|(_, line)| line),
-        );
         self.log.push(format!(
             "items that changed at their sources: {}",
             changed.len()
@@ -775,7 +797,7 @@ impl Node {
         // In the configuration's order, as at the start.
         let mut items: Vec<Item> = Vec::new();
         for item in &config.items {
-            if let Some(found) = described.get(&item.id)
+            if let Some(found) = now.get(&item.id)
                 && !items.iter().any(|known| known.id == item.id)
             {
                 items.push(found.clone());
@@ -1739,22 +1761,30 @@ pub const DESCRIBE_AGAIN: Duration = Duration::from_secs(30);
 /// `source.changes-since` waits for 1.0, and would change only when the node asks.
 pub const DESCRIBE_EVERY: Duration = Duration::from_secs(60);
 
+/// How many items the node asks for again at one tick of [`DESCRIBE_EVERY`]'s round, so that a press waits for no more
+/// than these: on 2026-12-01 a source of local files on a MacBook described 184 items in 25 to 35 ms, about 0.15 ms
+/// each, and a slower machine needs several times that. With the server's tick of 20 ms, 200 items take half a
+/// second.
+pub const DESCRIBE_AT_ONCE: usize = 8;
+
 /// The words of the log for a source out of reach, which are not said again at each retry.
 const OUT_OF_REACH: &str = "could not be reached for";
 
 /// The items the screens of a configuration show. One that is `known` is taken as it is; the others are asked
 /// of their sources, as the sources describe them now. An item that a source does not have is left out and
 /// what is said is said of the item it is about; whether some were left out because their source could not be
-/// reached, or did not answer in time, is returned too, so that they are asked for again.
+/// reached, or did not answer in time, is returned too, so that they are asked for again, and which were left out
+/// because their source does not have them.
 fn describe(
     sources: &mut BTreeMap<ConfigKey, SourceInstance>,
     config: &Config,
     known: &BTreeMap<ItemId, Item>,
     only: Option<&BTreeSet<ItemId>>,
     log: &mut Vec<(ItemId, String)>,
-) -> (Vec<Item>, BTreeSet<ItemId>) {
+) -> (Vec<Item>, BTreeSet<ItemId>, BTreeSet<ItemId>) {
     let mut items = Vec::new();
     let mut unreached = BTreeSet::new();
+    let mut missing = BTreeSet::new();
     for item in &config.items {
         if let Some(known) = known.get(&item.id) {
             items.push(known.clone());
@@ -1803,6 +1833,9 @@ fn describe(
                 if far {
                     unreached.insert(item.id);
                 }
+                if error == PluginError::NotFound {
+                    missing.insert(item.id);
+                }
                 log.push((item.id, match far {
                     true => format!(
                         "source '{}' {OUT_OF_REACH} '{}' ({error:?}); it is asked again in a moment, then every {} s",
@@ -1818,7 +1851,7 @@ fn describe(
             }
         }
     }
-    (items, unreached)
+    (items, unreached, missing)
 }
 
 fn unavailable(kind: &str, key: &ConfigKey, instance: &PluginInstance, reason: &str) -> String {

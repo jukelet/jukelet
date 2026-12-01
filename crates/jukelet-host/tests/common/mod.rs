@@ -220,12 +220,16 @@ struct Remote {
     offline: Rc<std::cell::Cell<bool>>,
     asked: Rc<std::cell::Cell<usize>>,
     changed: Changed,
+    broken: Rc<std::cell::Cell<bool>>,
 }
 
 impl Remote {
     fn reach(&mut self) -> Result<&mut SimulatedSource, Error> {
         if self.offline.get() {
             return Err(Error::Unreachable("the catalogue does not answer".into()));
+        }
+        if self.broken.get() {
+            return Err(Error::Other("the catalogue cannot be read".into()));
         }
         if let Some(changed) = self.changed.take() {
             self.catalogue = changed();
@@ -276,6 +280,8 @@ pub struct Simulators {
     pub asked: Rc<std::cell::Cell<usize>>,
     /// When set, the catalogue the source has from the next time it is asked, as a folder whose files changed.
     pub changed: Changed,
+    /// While set, every source of this program fails to read its catalogue, as a folder it may not read.
+    pub broken: Rc<std::cell::Cell<bool>>,
     pub fickle: RefCell<Option<Rc<RefCell<FickleState>>>>,
     pub output: RefCell<Option<Rc<RefCell<SimulatedOutput>>>>,
     pub surface: RefCell<Option<Rc<RefCell<VirtualSurface>>>>,
@@ -293,6 +299,7 @@ impl Plugins for Simulators {
                     offline: self.offline.clone(),
                     asked: self.asked.clone(),
                     changed: self.changed.clone(),
+                    broken: self.broken.clone(),
                 }))
             }
             _ => Err("this program has no such source plugin".into()),
