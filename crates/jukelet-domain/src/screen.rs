@@ -76,6 +76,11 @@ pub enum Action {
     Switcher,
     /// A digit of a PIN, on the screen the core makes to ask for one (F-PRF-10). No configuration writes it.
     Digit { digit: u8 },
+    /// `playback.next`: the next item of the station's session, as `core.next` says (F-ACT-3; milestone 0.2, row D3).
+    Next,
+    /// `playback.previous`: the item from its start, after its first seconds; else the item before it in the session
+    /// (F-ACT-3).
+    Previous,
 }
 
 /// Which item the key of play and pause plays again when nothing of Jukelet's plays or is paused (D19).

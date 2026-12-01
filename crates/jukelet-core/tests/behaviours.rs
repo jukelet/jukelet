@@ -488,7 +488,7 @@ fn validation_says_what_is_wrong_and_where() {
 #[test]
 fn the_behaviours_of_this_program_are_the_overrides_of_items() {
     let problems = validate(&document(json!({
-        "behaviours": { "core.next": "none", "core.label": "All" },
+        "behaviours": { "core.repeat": "none", "core.label": "All" },
         "screens": { "stories": { "behaviours": { "core.hidden": true } } },
         "items": { STORY: {
             "core.label": 1,
@@ -511,8 +511,8 @@ fn the_behaviours_of_this_program_are_the_overrides_of_items() {
             "the behaviour 'core.label' is not set on the household; it is set on items".to_string(),
         ),
         (
-            "behaviours.core.next".into(),
-            "there is no behaviour 'core.next'; there are core.hidden, core.icon, core.label, core.on-enter and core.sort".into(),
+            "behaviours.core.repeat".into(),
+            "there is no behaviour 'core.repeat'; there are core.hidden, core.icon, core.label, core.next, core.on-enter and core.sort".into(),
         ),
         (
             "screens.stories.behaviours.core.hidden".into(),

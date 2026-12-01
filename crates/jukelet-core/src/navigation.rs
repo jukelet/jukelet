@@ -155,15 +155,26 @@ pub(crate) enum Pressed {
     /// Navigation dealt with it; these are the events.
     Handled(Vec<Output>),
     /// The key steps the volume of the station's output by this much.
-    Volume { by: i8 },
+    Volume {
+        by: i8,
+    },
     /// The key pauses what the station's output plays, or goes on with what it paused, or plays an item again.
-    PlayPause { replay: Replay },
+    PlayPause {
+        replay: Replay,
+    },
     /// The key makes this profile the station's active one.
-    Profile { profile: ConfigKey },
+    Profile {
+        profile: ConfigKey,
+    },
     /// The key opens the screen of the station's selectable profiles.
     Switcher,
     /// The key enters a digit of a PIN.
-    Digit { digit: u8 },
+    Digit {
+        digit: u8,
+    },
+    /// The key plays the next item of the station's session, or the one before.
+    Next,
+    Previous,
     /// The key shows this item, from this placement.
     Item {
         item: ItemId,
@@ -485,6 +496,8 @@ impl Navigation {
             }
             Some(Target::Action(Action::Switcher)) => return Pressed::Switcher,
             Some(Target::Action(Action::Digit { digit })) => return Pressed::Digit { digit },
+            Some(Target::Action(Action::Next)) => return Pressed::Next,
+            Some(Target::Action(Action::Previous)) => return Pressed::Previous,
             Some(Target::Screen(to)) if self.screens.library.contains_key(&to) => {
                 trail.visit(ScreenId::Library(to))
             }
@@ -844,6 +857,8 @@ fn tile(
         // What a press does: pause while the station's output plays, else play.
         Some(Target::Action(Action::PlayPause { .. })) if playback.plays() => (None, Some("⏸")),
         Some(Target::Action(Action::PlayPause { .. })) => (None, Some("▶️")),
+        Some(Target::Action(Action::Next)) => (None, Some("⏭")),
+        Some(Target::Action(Action::Previous)) => (None, Some("⏮")),
         // Composed by `shows`; a widget's own label and icon are what it shows while it has nothing to show.
         Some(Target::Widget(_)) | None => (None, None),
     };

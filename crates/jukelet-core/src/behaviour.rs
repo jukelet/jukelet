@@ -313,7 +313,18 @@ pub const PLAY: &str = "play";
 /// The values of [`SORT`].
 pub const AS_THE_SOURCE: &str = "source";
 pub const BY_TITLE: &str = "title";
-/// The item types whose rungs set [`ON_ENTER`] and [`SORT`]: the kinds of items that hold entries.
+/// `core.next`: what plays after an entry of a container that a press started there comes to its end (F-BEH-2, D32;
+/// row D3): `container`, the next entry of the container in the order of its list, `none`, nothing, `shuffle`, the
+/// entries in an order drawn when the press started them, and `series`, which until the series of row D4 is
+/// `container`. The keys of `playback.next` and `playback.previous` go through the same order, whatever it says.
+pub const NEXT: &str = "core.next";
+/// The values of [`NEXT`], its default first.
+pub const CONTAINER: &str = "container";
+pub const NONE: &str = "none";
+pub const SHUFFLE: &str = "shuffle";
+pub const SERIES: &str = "series";
+const NEXTS: [&str; 4] = [CONTAINER, NONE, SHUFFLE, SERIES];
+/// The item types whose rungs set [`ON_ENTER`], [`SORT`] and [`NEXT`]: the kinds of items that hold entries.
 pub const CONTAINERS: [ItemType; 4] = [
     ItemType::Album,
     ItemType::Folder,
@@ -356,6 +367,10 @@ impl Definitions {
             .with(definition(HIDDEN, Kind::Boolean, Value::Boolean(false)))
             .with(containers(ON_ENTER, [LIST, PLAY]))
             .with(containers(SORT, [AS_THE_SOURCE, BY_TITLE]))
+            .with(Definition {
+                kind: Kind::OneOf(NEXTS.map(String::from).to_vec()),
+                ..containers(NEXT, [CONTAINER, NONE])
+            })
     }
 
     /// These definitions and `definition`, which takes the place of one with the same key.

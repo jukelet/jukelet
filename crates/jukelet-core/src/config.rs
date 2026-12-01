@@ -334,6 +334,10 @@ pub enum SlotActionDocument {
     PlayPause,
     #[serde(rename = "profile.switcher")]
     ProfileSwitcher,
+    #[serde(rename = "playback.next")]
+    Next,
+    #[serde(rename = "playback.previous")]
+    Previous,
 }
 
 /// The template a screen chooses: a template's key, or `false` for none at all.
@@ -585,6 +589,10 @@ pub enum ActionDocument {
     VolumeStep,
     #[serde(rename = "playback.play-pause")]
     PlayPause,
+    #[serde(rename = "playback.next")]
+    Next,
+    #[serde(rename = "playback.previous")]
+    Previous,
     /// Makes the profile of its `with` the station's active one (F-PRF-2).
     #[serde(rename = "profile.switch")]
     ProfileSwitch,
@@ -1019,6 +1027,8 @@ fn template(at: &str, written: &TemplateDocument) -> Result<Vec<Slot>, Vec<Probl
             (Some(SlotActionDocument::ProfileSwitcher), None) => {
                 SlotContent::Action(Action::Switcher)
             }
+            (Some(SlotActionDocument::Next), None) => SlotContent::Action(Action::Next),
+            (Some(SlotActionDocument::Previous), None) => SlotContent::Action(Action::Previous),
             (Some(SlotActionDocument::PlayPause), None) => match stepped {
                 Some(action) => SlotContent::Action(action),
                 None => continue,
@@ -1252,6 +1262,8 @@ pub fn validate_with(
                 (None, Some(ActionDocument::ProfileSwitcher), _) => {
                     Some(Target::Action(Action::Switcher))
                 }
+                (None, Some(ActionDocument::Next), _) => Some(Target::Action(Action::Next)),
+                (None, Some(ActionDocument::Previous), _) => Some(Target::Action(Action::Previous)),
                 (None, Some(ActionDocument::PlayPause), _) => stepped.map(Target::Action),
                 (None, Some(ActionDocument::VolumeStep), _) => stepped.map(Target::Action),
                 (None, None, Some(widget)) => Some(Target::Widget(widget.widget())),

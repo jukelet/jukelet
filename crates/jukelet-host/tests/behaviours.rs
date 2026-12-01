@@ -155,8 +155,8 @@ fn explain_refuses_what_is_not_there() {
     };
     let reason = |reason: &str, message: &str| (reason.to_string(), message.to_string());
     assert_eq!(
-        refused(explain("core.next")),
-        reason("no-such-behaviour", "there is no behaviour 'core.next'")
+        refused(explain("core.repeat")),
+        reason("no-such-behaviour", "there is no behaviour 'core.repeat'")
     );
     assert_eq!(
         refused(explain("next")),
@@ -203,7 +203,7 @@ fn explain_refuses_what_is_not_there() {
 #[test]
 fn a_behaviour_this_program_does_not_have_is_refused_at_its_line() {
     let document = format!(
-        "{HOUSEHOLD}behaviours:\n  album:\n    core.next: none\nitems:\n  itm_0000000000000000000000000a:\n    \
+        "{HOUSEHOLD}behaviours:\n  album:\n    core.repeat: none\nitems:\n  itm_0000000000000000000000000a:\n    \
          core.label: 1\n"
     );
     let problems: Vec<String> = (parse(&document, "home.yaml").expect_err("not valid").iter())
@@ -214,8 +214,8 @@ fn a_behaviour_this_program_does_not_have_is_refused_at_its_line() {
         problems,
         [
             format!(
-                "home.yaml:{}:16: behaviours.album.core.next: there is no behaviour 'core.next'; there are \
-                 core.hidden, core.icon, core.label, core.on-enter and core.sort",
+                "home.yaml:{}:18: behaviours.album.core.repeat: there is no behaviour 'core.repeat'; there are \
+                 core.hidden, core.icon, core.label, core.next, core.on-enter and core.sort",
                 lines + 3
             ),
             format!(

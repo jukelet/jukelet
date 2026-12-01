@@ -1,0 +1,381 @@
+//! The queue of a session (row D3; F-ACT-3, F-BEH-2, D24, D32): an entry pressed in a container's list plays, and
+//! after it the next playable entries, as `core.next` says; the keys of next and previous move through them.
+
+use jukelet_core::config::{Config, validate};
+use jukelet_core::{Core, Effect, Event, Input, Output, PlayId, Setup, SurfaceId, Transport};
+use jukelet_domain::id::{ConfigKey, ItemId};
+use jukelet_domain::item::{Item, ItemType};
+use jukelet_domain::layout::Grid;
+use jukelet_domain::playback::{Accepts, Encoding, Form, Scheme};
+use serde_json::{Value as Json, json};
+
+const DECK: SurfaceId = SurfaceId(1);
+const ALBUM: &str = "itm_0000000000000000000000000a";
+const FOLDER: &str = "itm_0000000000000000000000000b";
+const TRACK: &str = "itm_0000000000000000000000000c";
+const ZEBRA: &str = "itm_00000000000000000000000001";
+const APPLE: &str = "itm_00000000000000000000000002";
+const MANGO: &str = "itm_00000000000000000000000003";
+const INNER: &str = "itm_00000000000000000000000004";
+
+fn id(text: &str) -> ItemId {
+    text.parse().unwrap()
+}
+
+fn key(text: &str) -> ConfigKey {
+    text.parse().unwrap()
+}
+
+fn stream(name: &str) -> Vec<Form> {
+    vec![Form::HttpStream {
+        scheme: Scheme::Http,
+        url: format!("http://files.example/{name}.mp3"),
+        encoding: Encoding::default(),
+        live: false,
+    }]
+}
+
+fn item(
+    item: &str,
+    title: &str,
+    item_type: Option<ItemType>,
+    children: bool,
+    forms: Vec<Form>,
+) -> Item {
+    Item {
+        id: id(item),
+        title: title.into(),
+        forms,
+        item_type,
+        has_children: children,
+    }
+}
+
+/// The entries of the folder, in the source's order: Zebra, Apple, Mango and a folder inside it.
+fn entries() -> Vec<Item> {
+    vec![
+        item(ZEBRA, "Zebra", Some(ItemType::File), false, stream("zebra")),
+        item(APPLE, "apple", Some(ItemType::File), false, stream("apple")),
+        item(MANGO, "Mango", Some(ItemType::File), false, stream("mango")),
+        item(INNER, "Inner", Some(ItemType::Folder), true, Vec::new()),
+    ]
+}
+
+/// A home screen with an album that can be played as a whole, a folder that cannot, and a track; `extra` is merged
+/// into the document.
+fn config(extra: Json) -> Config {
+    let mut document = json!({
+        "schema": 1,
+        "outputs": { "speaker": { "plugin": "simulated-output" } },
+        "stations": { "hall": { "output": "speaker/one", "default-profile": "family" } },
+        "profiles": { "family": { "name": "Family", "home": "home" } },
+        "screens": {
+            "home": {
+                "name": "Home",
+                "placements": {
+                    "album": { "order": 1, "item": ALBUM },
+                    "folder": { "order": 2, "item": FOLDER },
+                    "track": { "order": 3, "item": TRACK }
+                }
+            }
+        }
+    });
+    merge(&mut document, extra);
+    validate(&serde_json::from_value(document).unwrap()).expect("the document is valid")
+}
+
+fn merge(into: &mut Json, from: Json) {
+    match (into, from) {
+        (Json::Object(into), Json::Object(from)) => {
+            for (key, value) in from {
+                merge(into.entry(key).or_insert(Json::Null), value);
+            }
+        }
+        (into, from) => *into = from,
+    }
+}
+
+fn setup(config: &Config) -> Setup {
+    Setup {
+        screens: config.screens.clone(),
+        profiles: config.stations[0].profiles.clone(),
+        items: vec![
+            item(ALBUM, "Album", Some(ItemType::Album), true, stream("album")),
+            item(FOLDER, "Folder", Some(ItemType::Folder), true, Vec::new()),
+            item(
+                TRACK,
+                "Track",
+                Some(ItemType::Track),
+                false,
+                stream("track"),
+            ),
+        ],
+        default_output: config.stations[0].output.clone(),
+        transformers: Vec::new(),
+        light: None,
+        behaviours: config.behaviours.clone(),
+        household_slots: config.household_slots.clone(),
+        finished_rule: config.finished_rule,
+    }
+}
+
+fn start(config: &Config) -> Core {
+    let mut core = Core::new(setup(config));
+    core.step(Input::SurfaceAttached {
+        surface: DECK,
+        grid: Grid::new(3, 5).unwrap(),
+        name: "deck".into(),
+    });
+    core.step(Input::OutputAttached {
+        output: key("speaker"),
+        accepts: Accepts {
+            schemes: vec![Scheme::Http],
+            ..Accepts::default()
+        },
+    });
+    core
+}
+
+fn press(key: usize) -> Input {
+    Input::KeyPressed { surface: DECK, key }
+}
+
+fn effects(outputs: &[Output]) -> Vec<&Effect> {
+    (outputs.iter())
+        .filter_map(|output| match output {
+            Output::Effect(Effect::ShowTiles { .. }) => None,
+            Output::Effect(effect) => Some(effect),
+            Output::Event(_) => None,
+        })
+        .collect()
+}
+
+fn events(outputs: &[Output]) -> Vec<&Event> {
+    (outputs.iter())
+        .filter_map(|output| match output {
+            Output::Event(event) => Some(event),
+            Output::Effect(_) => None,
+        })
+        .collect()
+}
+
+/// Enters the folder, the second key, and answers with its entries; returns what the answer led to.
+fn enter_folder(core: &mut Core) -> Vec<Output> {
+    let asked = core.step(press(1));
+    assert_eq!(
+        effects(&asked),
+        [&Effect::ListEntries {
+            surface: DECK,
+            item: id(FOLDER)
+        }]
+    );
+    core.step(Input::EntriesListed {
+        surface: DECK,
+        item: id(FOLDER),
+        entries: entries(),
+    })
+}
+
+/// A household template with previous, next and back on the bottom row, and `extra`.
+fn with_keys(extra: Json) -> Config {
+    let mut document = json!({
+        "templates": { "player": { "slots": {
+            "back": { "anchor": "bottom-left", "action": "nav.back" },
+            "previous": { "anchor": "row -1, column -2", "action": "playback.previous" },
+            "next": { "anchor": "bottom-right", "action": "playback.next" }
+        } } },
+        "household": { "layout-template": "player" }
+    });
+    merge(&mut document, extra);
+    config(document)
+}
+
+/// The key that shows `label` (or the icon of a key without a label).
+fn key_of(outputs: &[Output], label: &str) -> usize {
+    let tiles = outputs.iter().rev().find_map(|output| match output {
+        Output::Effect(Effect::ShowTiles { tiles, .. }) => Some(tiles),
+        _ => None,
+    });
+    let tiles = tiles.expect("the deck is shown its tiles");
+    (tiles.iter())
+        .position(|tile| match (&tile.icon, tile.label.as_str()) {
+            (Some(jukelet_domain::tile::Icon::Emoji(icon)), "") => icon == label,
+            (_, shown) => shown == label,
+        })
+        .unwrap_or_else(|| panic!("no key shows {label}"))
+}
+
+/// What a step asked the speaker to play, and from where.
+fn asked(outputs: &[Output]) -> Option<(PlayId, ItemId, u64)> {
+    outputs.iter().find_map(|output| match output {
+        Output::Effect(Effect::Play {
+            play,
+            item,
+            start_ms,
+            ..
+        }) => Some((*play, *item, *start_ms)),
+        _ => None,
+    })
+}
+
+fn report(core: &mut Core, play: PlayId, state: Transport) -> Vec<Output> {
+    core.step(Input::TransportChanged {
+        output: key("speaker"),
+        play,
+        state,
+    })
+}
+
+fn at(core: &mut Core, play: PlayId, elapsed_ms: u64) -> Vec<Output> {
+    core.step(Input::PositionChanged {
+        output: key("speaker"),
+        play,
+        elapsed_ms,
+        duration_ms: Some(60_000),
+    })
+}
+
+/// Plays the entry shown as `label` from the folder's list; returns its request and the list's tiles.
+fn play_entry(core: &mut Core, label: &str) -> (PlayId, Vec<Output>) {
+    let list = enter_folder(core);
+    let outputs = core.step(press(key_of(&list, label)));
+    let (play, _, _) = asked(&outputs).expect("the entry was asked to play");
+    report(core, play, Transport::Playing);
+    (play, list)
+}
+
+/// The item ends by itself; returns what came of it.
+fn ends(core: &mut Core, play: PlayId) -> Vec<Output> {
+    at(core, play, 59_000);
+    report(core, play, Transport::Stopped)
+}
+
+#[test]
+fn the_next_entry_plays_when_one_comes_to_its_end_and_the_list_ends_with_its_last() {
+    let mut core = start(&with_keys(json!({})));
+    let (play, _) = play_entry(&mut core, "apple");
+    // After apple comes Mango; the inner folder is no item to play, and Zebra came before.
+    let (play, item, start) = asked(&ends(&mut core, play)).expect("the next entry plays");
+    assert_eq!((item, start), (id(MANGO), 0));
+    report(&mut core, play, Transport::Playing);
+    assert_eq!(asked(&ends(&mut core, play)), None);
+}
+
+#[test]
+fn an_entry_stopped_by_jukelet_or_failed_is_not_followed() {
+    let mut core = start(&with_keys(json!({})));
+    let (play, _) = play_entry(&mut core, "Zebra");
+    at(&mut core, play, 10_000);
+    core.step(Input::StopRequested {
+        output: key("speaker"),
+    });
+    assert_eq!(asked(&report(&mut core, play, Transport::Stopped)), None);
+}
+
+#[test]
+fn core_next_none_plays_only_the_entry_pressed() {
+    let mut core = start(&with_keys(
+        json!({ "behaviours": { "folder": { "core.next": "none" } } }),
+    ));
+    let (play, _) = play_entry(&mut core, "Zebra");
+    assert_eq!(asked(&ends(&mut core, play)), None);
+}
+
+#[test]
+fn the_order_of_the_list_is_the_order_of_the_queue() {
+    let mut core = start(&with_keys(
+        json!({ "behaviours": { "folder": { "core.sort": "title" } } }),
+    ));
+    // Sorted by title: apple, Mango, Zebra.
+    let (play, _) = play_entry(&mut core, "Mango");
+    let (_, item, _) = asked(&ends(&mut core, play)).unwrap();
+    assert_eq!(item, id(ZEBRA));
+}
+
+#[test]
+fn next_and_previous_move_through_the_queue_and_are_refused_at_its_ends() {
+    let mut core = start(&with_keys(json!({})));
+    let (play, list) = play_entry(&mut core, "Zebra");
+    let (next, previous) = (key_of(&list, "⏭"), key_of(&list, "⏮"));
+    // Previous on the first entry plays it again from its start.
+    at(&mut core, play, 2_000);
+    let (play, item, start) = asked(&core.step(press(previous))).unwrap();
+    assert_eq!((item, start), (id(ZEBRA), 0));
+    report(&mut core, play, Transport::Playing);
+    let (play, item, _) = asked(&core.step(press(next))).unwrap();
+    assert_eq!(item, id(APPLE));
+    report(&mut core, play, Transport::Playing);
+    // Early in an item, previous goes to the one before; later, it plays the item again from its start.
+    at(&mut core, play, 3_000);
+    let (play, item, start) = asked(&core.step(press(previous))).unwrap();
+    assert_eq!((item, start), (id(ZEBRA), 0));
+    report(&mut core, play, Transport::Playing);
+    at(&mut core, play, 20_000);
+    let (play, item, start) = asked(&core.step(press(previous))).unwrap();
+    assert_eq!((item, start), (id(ZEBRA), 0));
+    report(&mut core, play, Transport::Playing);
+    // To the last entry, and past it: refused.
+    let (play, _, _) = asked(&core.step(press(next))).unwrap();
+    report(&mut core, play, Transport::Playing);
+    let (play, item, _) = asked(&core.step(press(next))).unwrap();
+    assert_eq!(item, id(MANGO));
+    report(&mut core, play, Transport::Playing);
+    let refused = core.step(press(next));
+    assert_eq!(asked(&refused), None);
+    assert!(events(&refused).contains(&&Event::SkipRefused {
+        surface: DECK,
+        output: key("speaker"),
+    }));
+}
+
+#[test]
+fn next_is_refused_for_an_item_pressed_outside_a_list() {
+    let mut core = start(&with_keys(json!({})));
+    let home = core.step(Input::SurfaceAttached {
+        surface: DECK,
+        grid: Grid::new(3, 5).unwrap(),
+        name: "deck".into(),
+    });
+    let (play, _, _) = asked(&core.step(press(key_of(&home, "Track")))).unwrap();
+    report(&mut core, play, Transport::Playing);
+    let refused = core.step(press(key_of(&home, "⏭")));
+    assert_eq!(asked(&refused), None);
+    assert!(
+        events(&refused)
+            .iter()
+            .any(|event| matches!(event, Event::SkipRefused { .. }))
+    );
+}
+
+#[test]
+fn shuffle_plays_the_entry_pressed_first_and_then_every_other_once() {
+    let mut core = start(&with_keys(
+        json!({ "behaviours": { "folder": { "core.next": "shuffle" } } }),
+    ));
+    let (mut play, _) = play_entry(&mut core, "Mango");
+    let mut played = vec![id(MANGO)];
+    while let Some((next, item, _)) = asked(&ends(&mut core, play)) {
+        played.push(item);
+        report(&mut core, next, Transport::Playing);
+        play = next;
+    }
+    assert_eq!(played[0], id(MANGO));
+    let mut sorted = played.clone();
+    sorted.sort();
+    let mut all = vec![id(ZEBRA), id(APPLE), id(MANGO)];
+    all.sort();
+    assert_eq!(sorted, all);
+}
+
+#[test]
+fn the_next_entry_goes_on_where_its_owner_left_it() {
+    let mut core = start(&with_keys(json!({})));
+    let (play, list) = play_entry(&mut core, "apple");
+    at(&mut core, play, 40_000);
+    // Zebra is pressed while apple plays; next from Zebra goes on with apple at 40 s.
+    let (play, item, _) = asked(&core.step(press(key_of(&list, "Zebra")))).unwrap();
+    assert_eq!(item, id(ZEBRA));
+    report(&mut core, play, Transport::Playing);
+    let (_, item, start) = asked(&core.step(press(key_of(&list, "⏭")))).unwrap();
+    assert_eq!((item, start), (id(APPLE), 40_000));
+}
