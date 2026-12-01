@@ -36,12 +36,30 @@ pub enum VolumeRefusal {
     OutputUnavailable,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct Asked {
+    target: u8,
+    from: u8,
+    waited: u64,
+}
+
+impl Asked {
+    /// Whether a reported volume answers the call: the one asked for, or one on the way to it from where the call
+    /// started, as an output that holds a limit of its own reports. The volume the call started from is no answer: it is
+    /// a report from before.
+    fn answered_by(&self, percent: u8) -> bool {
+        let (low, high) = (self.from.min(self.target), self.from.max(self.target));
+        percent == self.target || (percent != self.from && (low..=high).contains(&percent))
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 struct Level {
     /// The volume the output last reported.
     known: Option<u8>,
-    /// The volume asked for and not reported yet, and how long the core has waited for it.
-    asked: Option<(u8, u64)>,
+    /// The call that waits for its answer: the volume asked for, the volume it was asked from, and how long the core has
+    /// waited for it.
+    asked: Option<Asked>,
     /// The steps pressed while a call was not answered.
     pending: i32,
 }
@@ -92,16 +110,21 @@ impl Volumes {
         };
         // While a call waits for its answer, a press is summed if it goes somewhere from what the presses so far ask
         // for, and refused at once if it does not, so that its key says so as any other's.
-        if let Some((asked, _)) = level.asked {
-            let after = (i32::from(asked) + level.pending).clamp(0, i32::from(LOUDEST)) as u8;
-            if let Err(reason) = target(after, i32::from(by), ceiling) {
-                return refuse(reason);
-            }
-            level.pending += i32::from(by);
-            return Vec::new();
+        if let Some(asked) = level.asked {
+            // Each press counts as far as it goes from where the presses so far lead, so that what a ceiling cut off
+            // does not come back with a later press.
+            let after =
+                (i32::from(asked.target) + level.pending).clamp(0, i32::from(LOUDEST)) as u8;
+            return match target(after, i32::from(by), ceiling) {
+                Ok(to) => {
+                    level.pending += i32::from(to) - i32::from(after);
+                    Vec::new()
+                }
+                Err(reason) => refuse(reason),
+            };
         }
         match target(known, i32::from(by), ceiling) {
-            Ok(target) => ask(output, level, target),
+            Ok(target) => ask(output, level, known, target),
             Err(reason) => refuse(reason),
         }
     }
@@ -116,7 +139,7 @@ impl Volumes {
         let percent = percent.min(LOUDEST);
         level.known = Some(percent);
         match level.asked {
-            Some((asked, _)) if asked != percent => Vec::new(),
+            Some(asked) if !asked.answered_by(percent) => Vec::new(),
             _ => {
                 level.asked = None;
                 self.follow(output)
@@ -124,11 +147,15 @@ impl Volumes {
         }
     }
 
-    /// The output did not take the volume it was asked for: the call is over, and what was pressed meanwhile with it.
-    pub(crate) fn not_set(&mut self, output: &ConfigKey) {
-        if let Some(level) = self.outputs.get_mut(output) {
-            level.asked = None;
-            level.pending = 0;
+    /// The output did not take the volume it was asked for: the call is over, and what was pressed meanwhile is asked
+    /// for from the volume the core knows, as after a call that was lost.
+    pub(crate) fn not_set(&mut self, output: &ConfigKey) -> Vec<Output> {
+        match self.outputs.get_mut(output) {
+            Some(level) => {
+                level.asked = None;
+                self.follow(output)
+            }
+            None => Vec::new(),
         }
     }
 
@@ -143,9 +170,9 @@ impl Volumes {
         let timeout = VOLUME_ANSWER.as_millis() as u64;
         let mut lost = Vec::new();
         for (output, level) in &mut self.outputs {
-            if let Some((_, waited)) = level.asked.as_mut() {
-                *waited = waited.saturating_add(u64::from(millis));
-                if *waited >= timeout {
+            if let Some(asked) = level.asked.as_mut() {
+                asked.waited = asked.waited.saturating_add(u64::from(millis));
+                if asked.waited >= timeout {
                     level.asked = None;
                     lost.push(output.clone());
                 }
@@ -163,7 +190,7 @@ impl Volumes {
         let pending = core::mem::take(&mut level.pending);
         match (level.known, pending) {
             (Some(known), steps) if steps != 0 => match target(known, steps, ceiling) {
-                Ok(target) => ask(output, level, target),
+                Ok(target) => ask(output, level, known, target),
                 Err(_) => Vec::new(),
             },
             _ => Vec::new(),
@@ -187,8 +214,12 @@ fn target(known: u8, steps: i32, ceiling: u8) -> Result<u8, VolumeRefusal> {
     Ok((i32::from(known) + steps).clamp(0, upper) as u8)
 }
 
-fn ask(output: &ConfigKey, level: &mut Level, target: u8) -> Vec<Output> {
-    level.asked = Some((target, 0));
+fn ask(output: &ConfigKey, level: &mut Level, from: u8, target: u8) -> Vec<Output> {
+    level.asked = Some(Asked {
+        target,
+        from,
+        waited: 0,
+    });
     vec![
         Output::Event(Event::VolumeAsked {
             output: output.clone(),

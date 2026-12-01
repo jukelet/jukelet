@@ -998,6 +998,14 @@ pub fn validate(document: &Document) -> Result<Config, Vec<Problem>> {
                 format!("there is no screen '{home}'"),
             );
         }
+        if let Some(VolumeDocument { max }) = &profile.volume
+            && !(0..=100).contains(max)
+        {
+            problem(
+                format!("profiles.{key}.volume.max"),
+                format!("a volume is from 0 to 100 per cent; found {max}"),
+            );
+        }
     }
 
     // The station.
@@ -1098,17 +1106,10 @@ pub fn validate(document: &Document) -> Result<Config, Vec<Problem>> {
             }
             // The ceiling is the station's default profile's, as the schema draft writes it; profiles of their own on
             // a station come with ADR 0013.
+            // Out of range is said with every profile above.
             let volume_ceiling = match profile.and_then(|profile| profile.volume.as_ref()) {
-                None => 100,
                 Some(VolumeDocument { max }) if (0..=100).contains(max) => *max as u8,
-                Some(VolumeDocument { max }) => {
-                    let name = &station.default_profile;
-                    problem(
-                        format!("profiles.{name}.volume.max"),
-                        format!("a volume is from 0 to 100 per cent; found {max}"),
-                    );
-                    100
-                }
+                _ => 100,
             };
             output
                 .zip(profile)

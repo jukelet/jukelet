@@ -391,10 +391,7 @@ impl Core {
                 self.playback.detach(&output)
             }
             Input::VolumeChanged { output, percent } => self.volumes.reported(&output, percent),
-            Input::VolumeNotSet { output } => {
-                self.volumes.not_set(&output);
-                Vec::new()
-            }
+            Input::VolumeNotSet { output } => self.volumes.not_set(&output),
             Input::OutputDeclared { output, accepts } => self.playback.declare(&output, accepts),
             Input::StopRequested { output } => self.playback.stop(output),
             Input::TransportChanged {

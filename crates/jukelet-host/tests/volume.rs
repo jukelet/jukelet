@@ -120,3 +120,22 @@ fn a_volume_key_on_an_output_without_a_volume_is_said_in_the_log() {
         ]
     );
 }
+
+/// A ceiling out of range is refused on every profile, not only on the station's default one.
+#[test]
+fn a_ceiling_out_of_range_is_refused_on_any_profile() {
+    let document = HOUSEHOLD.replace(
+        "  family: { name: Rodzina, home: start, volume: { max: 45 } }",
+        "  family: { name: Rodzina, home: start, volume: { max: 45 } }\n  mia: { name: Mia, home: start, volume: { max: 350 } }",
+    );
+    let found: Vec<String> = parse(&document, "home.yaml")
+        .expect_err("the document is not valid")
+        .iter()
+        .map(Diagnostic::to_string)
+        .collect();
+    assert!(
+        found.iter().any(|problem| problem
+            .contains("profiles.mia.volume.max: a volume is from 0 to 100 per cent; found 350")),
+        "{found:#?}"
+    );
+}

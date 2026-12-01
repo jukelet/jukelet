@@ -960,6 +960,7 @@ impl Node {
         let mut inputs = Vec::new();
         let mut present = BTreeMap::new();
         let mut declared = BTreeMap::new();
+        let mut with_volume = BTreeSet::new();
         for device in devices {
             let Some(key) = output_key(&instance.key, &device.id) else {
                 self.log.push(format!(
@@ -1010,6 +1011,9 @@ impl Node {
                     },
                 });
             }
+            if device.volume {
+                with_volume.insert(device.id.clone());
+            }
             declared.insert(device.id.clone(), device.accepts);
             present.insert(device.id, key);
         }
@@ -1020,18 +1024,28 @@ impl Node {
                 });
             }
         }
-        // A device that attached says its volume, if it has one, so that the first press on a volume key knows it.
-        let volumes: Vec<Input> = (inputs.iter())
+        // A device that attached and has a volume says it, so that the first press on a volume key knows it. One that
+        // cannot say it now is said in the log, unless it is only not there yet, and says it when it changes.
+        let attached: Vec<(String, ConfigKey)> = (inputs.iter())
             .filter_map(|input| match input {
                 Input::OutputAttached { output, .. } => Some(output.clone()),
                 _ => None,
             })
             .filter_map(|output| {
                 let device = present.iter().find(|(_, key)| **key == output)?.0.clone();
-                let percent = instance.plugin.volume(device).ok()?;
-                Some(Input::VolumeChanged { output, percent })
+                with_volume.contains(&device).then_some((device, output))
             })
             .collect();
+        let mut volumes = Vec::new();
+        for (device, output) in attached {
+            match instance.plugin.volume(device) {
+                Ok(percent) => volumes.push(Input::VolumeChanged { output, percent }),
+                Err(PluginError::Unreachable(_)) => {}
+                Err(error) => self.log.push(format!(
+                    "the output '{output}' did not say its volume: {error:?}"
+                )),
+            }
+        }
         instance.devices = present;
         instance.declared = declared;
         inputs
