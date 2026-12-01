@@ -2,7 +2,7 @@
 //! ADR 0006). They are kept as Argon2id hashes in the file [`IDENTITY`] of the node's state folder (ADR 0028), which
 //! is written whole and readable by the service's user only, and they are set with `jukeletd pin`.
 
-use argon2::{Argon2, PasswordHasher, PasswordVerifier};
+use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -50,6 +50,15 @@ impl Identity {
                         "it is of schema {}, and this program reads 1",
                         document.schema
                     )));
+                }
+                // A hash that is not one could never be matched, and every PIN would count as wrong: the file is
+                // refused instead (found by the review of A3).
+                for (profile, hash) in &document.pins {
+                    if PasswordHash::new(hash).is_err() {
+                        return Err(cannot(format!(
+                            "the PIN of the profile '{profile}' is not a hash this program can check"
+                        )));
+                    }
                 }
                 document.pins
             }
@@ -227,6 +236,13 @@ mod tests {
         assert!(refused.contains("schema 2"), "{refused}");
         std::fs::write(folder.join(IDENTITY), "not json").unwrap();
         assert!(Identity::open(&folder).is_err());
+        std::fs::write(
+            folder.join(IDENTITY),
+            "{ \"schema\": 1, \"pins\": { \"mia\": \"garbage\" } }",
+        )
+        .unwrap();
+        let refused = Identity::open(&folder).unwrap_err();
+        assert!(refused.contains("'mia' is not a hash"), "{refused}");
         let _ = std::fs::remove_dir_all(&folder);
     }
 }

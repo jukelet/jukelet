@@ -221,9 +221,11 @@ pub struct Node {
     store: Box<dyn Store>,
     /// The PINs of the profiles, kept in the node's state folder (D26); none without one.
     identity: Option<Arc<Identity>>,
-    /// The answers of the PIN checks that run on threads of their own, and how many are still to come.
+    /// The answers of the PIN checks, which run one at a time on a thread of their own; whether one runs, and the
+    /// newest that waits for it, since the core takes only the answer to its last check.
     pins: (mpsc::Sender<Input>, mpsc::Receiver<Input>),
-    checking: usize,
+    checking: bool,
+    waiting: Option<PinJob>,
     /// Time that went by and has not been handed to the core yet.
     unspent: Duration,
     /// How long until the items that sources could not reach are asked for again, while there are any.
@@ -445,7 +447,8 @@ impl Node {
             store,
             identity: None,
             pins: mpsc::channel(),
-            checking: 0,
+            checking: false,
+            waiting: None,
             unspent: Duration::ZERO,
             describe_again: (!unreached.is_empty()).then_some(DESCRIBE_SOON),
             unreached,
@@ -533,7 +536,17 @@ impl Node {
     /// Gives the core the answers of the PIN checks that came.
     fn take_pin_checks(&mut self) {
         while let Ok(answer) = self.pins.1.try_recv() {
-            self.checking = self.checking.saturating_sub(1);
+            self.pin_checked(answer);
+        }
+    }
+
+    /// Gives the core the answer of the check that ran, and starts the one that waits, if one does.
+    fn pin_checked(&mut self, answer: Input) {
+        self.checking = false;
+        self.step(answer);
+        if let Some(job) = self.waiting.take()
+            && let Some(answer) = self.start_check(job)
+        {
             self.step(answer);
         }
     }
@@ -543,13 +556,10 @@ impl Node {
     #[cfg(any(test, feature = "test-support"))]
     pub fn wait_for_pins(&mut self, timeout: Duration) {
         let until = std::time::Instant::now() + timeout;
-        while self.checking > 0 {
+        while self.checking {
             let left = until.saturating_duration_since(std::time::Instant::now());
             match self.pins.1.recv_timeout(left) {
-                Ok(answer) => {
-                    self.checking -= 1;
-                    self.step(answer);
-                }
+                Ok(answer) => self.pin_checked(answer),
                 Err(_) => return,
             }
         }
@@ -774,29 +784,38 @@ impl Node {
                 });
             }
         };
+        let job = PinJob {
+            identity,
+            profile,
+            pin,
+            check,
+        };
+        // One at a time, since each takes the memory the hash asks for; a newer one replaces one that waits
+        // (found by the review of A3).
+        if self.checking {
+            self.waiting = Some(job);
+            return None;
+        }
+        self.start_check(job)
+    }
+
+    /// Starts a check on a thread; one that cannot start is checked here, and its answer returned.
+    fn start_check(&mut self, job: PinJob) -> Option<Input> {
         let sender = self.pins.0.clone();
-        let job = (identity.clone(), profile.clone(), pin.clone(), key.clone());
         let started = std::thread::Builder::new()
             .name("jukelet-pin".into())
-            .spawn(move || {
-                let (identity, profile, pin, key) = job;
-                let outcome = checked_pin(&identity, &key, &pin);
-                let _ = sender.send(Input::PinChecked {
-                    profile,
-                    outcome,
-                    check,
-                });
+            .spawn({
+                let job = job.clone();
+                move || {
+                    let _ = sender.send(job.answer());
+                }
             });
         match started {
             Ok(_) => {
-                self.checking += 1;
+                self.checking = true;
                 None
             }
-            Err(_) => Some(Input::PinChecked {
-                outcome: checked_pin(&identity, &key, &pin),
-                profile,
-                check,
-            }),
+            Err(_) => Some(job.answer()),
         }
     }
 
@@ -1958,11 +1977,30 @@ fn profile_of(station: &Station, size: u16) -> Profile {
     Profile::hiding(size, station.hidden_edge)
 }
 
-/// Whether `pin` is the PIN the identity data keep for the profile `key`.
-fn checked_pin(identity: &Identity, key: &str, pin: &str) -> PinOutcome {
-    match identity.check_pin(key, pin) {
-        true => PinOutcome::Right,
-        false => PinOutcome::Wrong,
+/// A PIN to check against the identity data.
+#[derive(Clone)]
+struct PinJob {
+    identity: Arc<Identity>,
+    profile: ConfigKey,
+    pin: String,
+    check: u32,
+}
+
+impl PinJob {
+    /// Checks the PIN, which takes as long as the hash is meant to.
+    fn answer(&self) -> Input {
+        let outcome = match self
+            .identity
+            .check_pin(&self.profile.to_string(), &self.pin)
+        {
+            true => PinOutcome::Right,
+            false => PinOutcome::Wrong,
+        };
+        Input::PinChecked {
+            profile: self.profile.clone(),
+            outcome,
+            check: self.check,
+        }
     }
 }
 
