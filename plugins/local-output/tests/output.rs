@@ -543,3 +543,70 @@ fn a_paused_station_is_opened_again_when_it_goes_on() {
         [(6, Transport::Transitioning), (6, Transport::Playing)]
     );
 }
+
+/// A station whose server is busy at first, as one that takes two listeners from an address answers "403 Too many
+/// clients connected", is asked once more a moment later; one that stays busy does not start, and the log says why in
+/// the server's words (found on the owner's Mac with Radio Paradise).
+#[test]
+fn a_busy_station_is_asked_once_more_and_its_refusal_is_said() {
+    let serve = |busy: usize| {
+        let sound = std::fs::read(wav("busy-radio.wav", 2.0)).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for served in 0..2 {
+                let Ok((mut connection, _)) = listener.accept() else {
+                    return;
+                };
+                let mut request = [0; 1024];
+                let _ = connection.read(&mut request);
+                let answer = if served < busy {
+                    b"HTTP/1.1 403 Too many clients connected\r\n\r\n".to_vec()
+                } else {
+                    let mut ok = b"HTTP/1.0 200 OK\r\nContent-Type: audio/wav\r\n\r\n".to_vec();
+                    ok.extend(&sound);
+                    ok
+                };
+                let _ = connection.write_all(&answer);
+            }
+        });
+        PlayableForm::HttpStream(HttpStream {
+            url: format!("http://{address}/live"),
+            encoding: Encoding::default(),
+            live: true,
+        })
+    };
+    let wait_for = |machine: &mut Machine, state: Transport| {
+        let deadline = std::time::Instant::now() + Duration::from_secs(8);
+        let mut seen = Vec::new();
+        while std::time::Instant::now() < deadline {
+            seen.extend(transport(&machine.settle()));
+            if seen.iter().any(|(_, reported)| *reported == state) {
+                return seen;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        panic!("{state:?} never came: {seen:?}");
+    };
+
+    let mut machine = machine();
+    machine
+        .output
+        .play(DEVICE.into(), request(7, serve(1)))
+        .unwrap();
+    wait_for(&mut machine, Transport::Playing);
+
+    let mut machine = self::machine();
+    machine
+        .output
+        .play(DEVICE.into(), request(8, serve(2)))
+        .unwrap();
+    wait_for(&mut machine, Transport::Stopped);
+    let log = machine.output.take_log();
+    assert!(
+        log.iter()
+            .any(|line| line
+                .contains("answered 403 Too many clients connected, also when asked again")),
+        "{log:?}"
+    );
+}
