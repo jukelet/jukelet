@@ -24,7 +24,7 @@ pub mod storage;
 mod volume;
 
 pub use navigation::{HISTORY, REMEMBERED};
-pub use playback::{FAILED_SHOWN, STARTING_TIMEOUT, STOPS_AFTER_END};
+pub use playback::{FAILED_SHOWN, STARTING_TIMEOUT, STOPS_AFTER_END, SessionState};
 pub use volume::{LOUDEST, VOLUME_ANSWER, VolumeRefusal};
 
 use alloc::boxed::Box;
@@ -78,6 +78,17 @@ pub struct Setup {
 /// input about that surface; the core treats it as opaque.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SurfaceId(pub u32);
+
+/// What an output plays of Jukelet's, as [`Core::session`] tells it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionInfo {
+    /// The profile that was active on the station when the session started (F-SES-1).
+    pub owner: ConfigKey,
+    pub item: ItemId,
+    pub state: SessionState,
+    /// The surface whose press started it.
+    pub surface: SurfaceId,
+}
 
 /// What the core is told: a command to carry out or an event that happened outside it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -615,6 +626,18 @@ impl Core {
         active.return_after.map(|seconds| u64::from(seconds) * 1000)
     }
 
+    /// The session of an output: its owner, what it plays and its state (ADR 0014, F-SES-1); nothing when the output
+    /// plays nothing of Jukelet's.
+    pub fn session(&self, output: &ConfigKey) -> Option<SessionInfo> {
+        let session = self.playback.session(output)?;
+        Some(SessionInfo {
+            owner: session.owner.clone(),
+            item: session.item(),
+            state: session.state(),
+            surface: session.surface,
+        })
+    }
+
     /// Whether anything the core does depends on time going by: a profile that returns to the default, a surface that
     /// may dim, a start that may time out, a mark of a start that did not play that goes after a while, or an answer an
     /// output owes. A host need not tell a core that waits for nothing how much time went by.
@@ -654,7 +677,7 @@ impl Core {
                         surface,
                         output: self.playback.default_output().clone(),
                     })],
-                    None => self.playback.play_pause(surface, replay),
+                    None => self.playback.play_pause(surface, replay, &self.active),
                 };
                 let wanted = outputs.iter().find_map(|output| match output {
                     Output::Effect(Effect::Pause { .. }) => Some(Transport::Paused),
@@ -768,7 +791,7 @@ impl Core {
                     );
                     return vec![Output::Effect(Effect::ListEntries { surface, item })];
                 }
-                let outputs = self.playback.play(surface, item, origin);
+                let outputs = self.playback.play(surface, item, origin, &self.active);
                 if matches!(outputs[..], [Output::Event(Event::PlayRefused { .. })]) {
                     self.navigation.refuse(surface, key);
                 }

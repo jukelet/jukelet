@@ -6,7 +6,7 @@ use crate::picture::{self, Picture};
 use crate::text::{Face, wrap};
 use core::fmt;
 use harfrust::ShapeError;
-use jukelet_domain::tile::{BadgeKind, Corner, Icon, Live, Tile};
+use jukelet_domain::tile::{BadgeKind, Corner, Icon, Live, OwnerMark, Tile};
 
 /// The properties of the surface a tile is rendered for (ADR 0022). Rotation and colour formats other than
 /// 24-bit RGB are added with the first surface that needs them.
@@ -218,10 +218,27 @@ fn draw(
         let index = badge.corner as usize;
         if !corners[index] {
             corners[index] = true;
-            let (sign, colour) = match badge.kind {
-                BadgeKind::Unavailable => ("⚠", theme.warning),
+            let mut letter = [0; 4];
+            let mark = match &badge.kind {
+                BadgeKind::Unavailable => Mark {
+                    sign: "⚠",
+                    colour: theme.warning,
+                    text: false,
+                },
+                BadgeKind::Owner { mark, .. } => match mark {
+                    OwnerMark::Emoji(emoji) => Mark {
+                        sign: emoji,
+                        colour: theme.foreground,
+                        text: false,
+                    },
+                    // A letter is drawn in the font of labels, which has letters; the emoji font may not.
+                    OwnerMark::Letter(first) => Mark {
+                        sign: first.encode_utf8(&mut letter),
+                        colour: theme.foreground,
+                        text: true,
+                    },
+                },
             };
-            let mark = Mark { sign, colour };
             draw_mark(&mut image, mark, badge.corner, margin, side, theme, fonts)?;
         }
     }
@@ -238,10 +255,12 @@ fn draw(
             true => Mark {
                 sign: "⚠",
                 colour: theme.warning,
+                text: false,
             },
             false => Mark {
                 sign: "⏳",
                 colour: theme.foreground,
+                text: false,
             },
         };
         draw_mark(
@@ -278,11 +297,13 @@ fn draw(
     Ok(image)
 }
 
-/// What is drawn in a corner: a badge's sign, or the busy indicator's, in its colour.
+/// What is drawn in a corner: a badge's sign, or the busy indicator's, in its colour; `text` for a sign of the font
+/// of labels rather than of emoji.
 #[derive(Clone, Copy)]
-struct Mark {
-    sign: &'static str,
+struct Mark<'a> {
+    sign: &'a str,
     colour: Rgb,
+    text: bool,
 }
 
 /// Draws a mark in a corner: a disc in the background colour, which keeps it apart from what is under it, and the
@@ -296,7 +317,7 @@ fn draw_mark(
     theme: &Theme,
     fonts: &FontSet,
 ) -> Result<(), RenderError> {
-    let Mark { sign, colour } = mark;
+    let Mark { sign, colour, text } = mark;
     let diameter = round(side * BADGE);
     let left = match corner {
         Corner::TopLeft => inset,
@@ -310,7 +331,11 @@ fn draw_mark(
         diameter as u16,
         theme.background,
     );
-    let face = Face::new(&fonts.emoji, round(diameter * 0.72));
+    let font = match text {
+        true => &fonts.text,
+        false => &fonts.emoji,
+    };
+    let face = Face::new(font, round(diameter * 0.72));
     let line = face.shape(sign)?;
     if let Some(ink) = face.ink(&line) {
         let x = round(left + diameter / 2.0 - (ink.left + ink.right) / 2.0);

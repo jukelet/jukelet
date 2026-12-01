@@ -37,7 +37,7 @@ pub enum Widget {
 
 /// A small mark of state on a corner of a tile (F-TILE-3): one mechanism for every kind, which the core sets from
 /// what it knows and, later, plugins set on the tiles of their widgets.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Badge {
     pub kind: BadgeKind,
     pub corner: Corner,
@@ -45,10 +45,20 @@ pub struct Badge {
 
 /// What a badge says. The kinds of F-TILE-3 are added with the features that know their state: limit, favourite,
 /// loading, offline, new, series progress and max.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum BadgeKind {
     /// What the tile stands for cannot be had: its source does not have the item. A press on it is refused.
     Unavailable,
+    /// The profile that owns the session the tile shows (F-SES-6), by its name for words and by a mark to draw.
+    Owner { name: String, mark: OwnerMark },
+}
+
+/// How an owner badge draws its profile: the profile's emoji, or, for a profile without one, the first letter of its
+/// name.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum OwnerMark {
+    Emoji(String),
+    Letter(char),
 }
 
 /// A corner of a tile that takes a badge. Only the top corners do: the label stands at the bottom of a tile with

@@ -357,6 +357,8 @@ export interface components {
         };
         Now: {
             item: string;
+            /** @description The profile that owns the session: the one that was active on the station when it started (F-SES-1). */
+            owner?: string | null;
             state: components["schemas"]["State"];
             /**
              * @description The address of the stream the output was handed, if it was handed one. An output that is a browser

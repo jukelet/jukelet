@@ -278,3 +278,45 @@ fn an_idle_widget_says_that_nothing_plays() {
     press(&mut node, &large, 0, 1);
     assert_eq!(words(&node)[1], "now playing, Radio, starting");
 }
+
+/// The player of the other tests on a station that offers the family and Mia.
+fn with_mia() -> String {
+    PLAYER
+        .replacen(
+            "  family: { name: Rodzina, home: stories }\n",
+            "  family: { name: Rodzina, home: stories }\n  mia: { name: Mia, home: stories, icon: { emoji: \"🦄\" } }\n",
+            1,
+        )
+        .replacen(
+            "    default-profile: family\n",
+            "    default-profile: family\n    selectable-profiles: [family, mia]\n",
+            1,
+        )
+}
+
+#[test]
+fn the_widget_and_the_api_say_whose_session_plays() {
+    let (mut node, plugins, small, _) = started(&with_mia());
+    press(&mut node, &small, 0, 0);
+    tick(&mut node, &plugins);
+    tick(&mut node, &plugins);
+    // The family's session, whoever is active now.
+    node.switch_profile(&jukelet_api::station::SwitchProfile {
+        station: "demo".parse().unwrap(),
+        profile: "mia".parse().unwrap(),
+    })
+    .unwrap();
+    assert_eq!(
+        words(&node)[5],
+        "now playing, Wielki pożar, playing, for Rodzina"
+    );
+    let playing = node
+        .now_playing(&jukelet_api::playback::NowPlaying {
+            output: "browser/tab".parse().unwrap(),
+        })
+        .unwrap();
+    assert_eq!(
+        playing.now.and_then(|now| now.owner),
+        Some("family".parse().unwrap())
+    );
+}

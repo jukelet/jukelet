@@ -14,7 +14,9 @@
 //! JUKELET_UPDATE_REFERENCES=1 cargo test -p jukelet-render --test reference
 //! ```
 
-use jukelet_domain::tile::{Badge, BadgeKind, Corner, Icon, ImageRef, Live, Tile};
+use jukelet_domain::tile::{
+    Badge, BadgeKind, Corner, Icon, ImageRef, Live, OwnerMark, Tile, Widget,
+};
 use jukelet_render::{FontSet, Image, Picture, Profile, Theme, render};
 use std::collections::BTreeSet;
 use std::fs;
@@ -202,6 +204,38 @@ fn cases() -> Vec<(&'static str, Tile, Option<Picture>)> {
                 tile(None, ""),
                 &[Corner::TopLeft, Corner::TopRight, Corner::TopLeft],
             ),
+            None,
+        ),
+    ]);
+
+    // The owner of what plays (F-SES-6), on the now-playing widget: a profile's emoji, and the first letter of the
+    // name of one without, while it plays and while it starts beside the busy indicator.
+    let owned = |mark: OwnerMark, live: Live| Tile {
+        live,
+        badges: vec![Badge {
+            kind: BadgeKind::Owner {
+                name: "Mia".into(),
+                mark,
+            },
+            corner: Corner::TopRight,
+        }],
+        widget: Some(Widget::NowPlaying),
+        ..tile(Some("🚒"), "Wielki pożar")
+    };
+    cases.extend([
+        (
+            "badge-owner-emoji",
+            owned(OwnerMark::Emoji("🦄".into()), Live::Playing),
+            None,
+        ),
+        (
+            "badge-owner-letter",
+            owned(OwnerMark::Letter('M'), Live::Playing),
+            None,
+        ),
+        (
+            "badge-owner-letter-starting",
+            owned(OwnerMark::Letter('Ż'), Live::Starting),
             None,
         ),
     ]);

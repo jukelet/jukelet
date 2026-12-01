@@ -23,7 +23,7 @@ use alloc::vec::Vec;
 use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::layout::{Cell, Direction, Grid, Page, Turn};
 use jukelet_domain::screen::{Action, Placement, Replay, Screen, ScreenId, SlotContent, Target};
-use jukelet_domain::tile::{Badge, BadgeKind, Corner, Icon, Live, Tile, Widget};
+use jukelet_domain::tile::{Badge, BadgeKind, Corner, Icon, Live, OwnerMark, Tile, Widget};
 
 /// How many screens a history holds. Opening one more forgets the oldest, so a loop of screens that lead to
 /// each other cannot grow it without end; going back that far is not something a household does.
@@ -713,7 +713,8 @@ fn compose(
 /// its screen is gone, or it now plays another item, the widget shows the item as such: its title and no icon, as an
 /// item has no artwork yet (D12). In both cases the name and the icon that `core.label` and `core.icon` give the item
 /// for the active profile stand in for a label and an icon the placement does not give (F-SRC-6). Position, progress
-/// and the artwork of what plays come with stage C, which brings them from the outputs and sources.
+/// and the artwork of what plays come with stage C, which brings them from the outputs and sources. A badge in its
+/// top right corner says whose session it is: the owner profile's emoji, or the first letter of its name (F-SES-6).
 fn shows(
     widget: Widget,
     label: &str,
@@ -769,12 +770,40 @@ fn shows(
                     icon: icon.cloned(),
                     label,
                     live: now.live,
-                    badges: Vec::new(),
+                    badges: owner(lead, playback).into_iter().collect(),
                     widget: Some(widget),
                 }
             }
         },
     }
+}
+
+/// The badge of the profile that owns the session of the station's output (F-SES-6), in the top right corner: the
+/// top left one is the busy indicator's. A profile that the station no longer offers gets none: its name and icon are not known.
+///
+/// A station that offers one profile shows none: every session there is that profile's, and the badge would say
+/// nothing.
+fn owner(lead: &Lead, playback: &Playback) -> Option<Badge> {
+    if lead.profiles.selectable().len() < 2 {
+        return None;
+    }
+    let session = playback.session(playback.default_output())?;
+    let profile = lead.profiles.get(&session.owner)?;
+    let mark = match &profile.icon {
+        Some(Icon::Emoji(emoji))
+        | Some(Icon::Picture {
+            instead: Some(emoji),
+            ..
+        }) => OwnerMark::Emoji(emoji.clone()),
+        _ => OwnerMark::Letter(profile.name.chars().next()?.to_uppercase().next()?),
+    };
+    Some(Badge {
+        kind: BadgeKind::Owner {
+            name: profile.name.clone(),
+            mark,
+        },
+        corner: Corner::TopRight,
+    })
 }
 
 /// What a key that stands for `target` looks like now, with the label and the icon its placement gives.
