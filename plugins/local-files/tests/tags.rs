@@ -133,6 +133,58 @@ fn a_file_whose_tags_change_is_read_again() {
     assert_eq!(item.artwork, None);
 }
 
+/// A retag that keeps the file's size, as a tagger that writes into the tag's padding, is seen too.
+#[test]
+fn a_retag_of_the_same_size_is_read_again() {
+    let root = library("same-size");
+    let path = root.join("story.mp3");
+    std::fs::write(&path, mp3(&[text("TIT2", "Wielki pożar")])).unwrap();
+    let mut source = LocalFiles::new(&root);
+    assert_eq!(
+        source.get("story.mp3".into()).unwrap().title,
+        "Wielki pożar"
+    );
+    std::fs::write(&path, mp3(&[text("TIT2", "Wielki poża!")])).unwrap();
+    assert_eq!(
+        source.get("story.mp3".into()).unwrap().title,
+        "Wielki poża!"
+    );
+}
+
+/// A picture larger than a picture file may be is not offered at all, so that no item says it has one it cannot give.
+#[test]
+fn a_picture_too_large_is_not_offered() {
+    let root = library("large-picture");
+    let mut picture = vec![0];
+    picture.extend(b"image/png\0");
+    picture.extend([3, 0]);
+    picture.extend(PNG);
+    picture.resize(picture.len() + 8 * 1024 * 1024, 0);
+    std::fs::write(
+        root.join("big.mp3"),
+        mp3(&[text("TIT2", "Duży"), frame("APIC", &picture)]),
+    )
+    .unwrap();
+    let mut source = LocalFiles::new(&root);
+    let item = source.get("big.mp3".into()).unwrap();
+    assert_eq!((item.title.as_str(), item.artwork), ("Duży", None));
+    assert_eq!(source.artwork("big.mp3".into()), Err(Error::NotFound));
+}
+
+/// A link that leads out of the folder is not listed, and the file it leads to is not read.
+#[cfg(unix)]
+#[test]
+fn a_link_out_of_the_folder_is_not_listed() {
+    let outside = library("outside");
+    std::fs::write(outside.join("private.mp3"), tagged()).unwrap();
+    let root = library("linked");
+    std::os::unix::fs::symlink(outside.join("private.mp3"), root.join("x.mp3")).unwrap();
+    std::fs::write(root.join("own.mp3"), mp3(&[])).unwrap();
+    let roots = LocalFiles::new(&root).roots().unwrap();
+    let names: Vec<&str> = roots.iter().map(|item| item.external.as_str()).collect();
+    assert_eq!(names, ["own.mp3"]);
+}
+
 #[test]
 fn the_source_with_tagged_files_passes_the_source_suite() {
     let root = library("suite");

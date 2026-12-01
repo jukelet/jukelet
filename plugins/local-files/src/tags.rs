@@ -68,6 +68,7 @@ fn found_picture(path: &Path) -> Option<Picture> {
         |revision| {
             for visual in revision.visuals() {
                 if found.is_none()
+                    && visual.data.len() <= LARGEST_PICTURE
                     && let Some(media_type) = picture_type(&visual.data)
                 {
                     found = Some(Picture {
@@ -119,8 +120,19 @@ fn each_revision(
     *duration = probed.format.default_track().and_then(|track| {
         let parameters = &track.codec_params;
         let frames = parameters.n_frames?;
-        let rate = parameters.sample_rate.filter(|rate| *rate > 0)?;
-        Duration::try_from_secs_f64(frames as f64 / f64::from(rate)).ok()
+        // The track's own time base where it has one: MP4 counts its length in the units of its header, which need
+        // not be the sample rate.
+        match parameters.time_base {
+            Some(base) if base.numer > 0 && base.denom > 0 => {
+                let time = base.calc_time(frames);
+                let fraction = Duration::try_from_secs_f64(time.frac).ok()?;
+                Duration::from_secs(time.seconds).checked_add(fraction)
+            }
+            _ => {
+                let rate = parameters.sample_rate.filter(|rate| *rate > 0)?;
+                Duration::try_from_secs_f64(frames as f64 / f64::from(rate)).ok()
+            }
+        }
     });
     Some(())
 }
@@ -137,10 +149,11 @@ fn take(tags: &mut Tags, revision: &MetadataRevision) {
             _ => {}
         }
     }
+    // Only a picture that `picture` hands over counts, so that an item never says it has one it cannot give.
     if revision
         .visuals()
         .iter()
-        .any(|visual| picture_type(&visual.data).is_some())
+        .any(|visual| visual.data.len() <= LARGEST_PICTURE && picture_type(&visual.data).is_some())
     {
         tags.picture = true;
     }
