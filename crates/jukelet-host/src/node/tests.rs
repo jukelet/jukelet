@@ -589,3 +589,32 @@ fn a_blocked_interaction_not_journaled_is_said_and_told() {
         "{log:?}"
     );
 }
+
+/// The overview names every station of the configuration, while the queries of a station answer only for the one the
+/// core runs (row A5 of the plan of 0.2, found by its review).
+#[test]
+fn the_overview_names_every_station_and_a_station_answers_for_the_core_s_only() {
+    let mut config = parse(HOUSEHOLD, "home.yaml").unwrap();
+    let mut kitchen = config.stations[0].clone();
+    kitchen.key = "kitchen".parse().unwrap();
+    config.stations.push(kitchen);
+    let plugins = Simulated::default();
+    let node = Node::start(&config, &plugins, None).unwrap();
+    let names: Vec<String> = node
+        .overview()
+        .stations
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(names, ["home", "kitchen"]);
+    let asked = |station: &str| {
+        node.station_profile(&jukelet_api::station::Profile {
+            station: station.parse().unwrap(),
+        })
+    };
+    assert!(asked("home").is_ok());
+    assert_eq!(
+        asked("kitchen").unwrap_err().reason.as_deref(),
+        Some("no-such-station")
+    );
+}

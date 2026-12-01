@@ -317,14 +317,11 @@ impl Node {
             })
     }
 
-    /// The node's station, by its key, or the error that it has none of that name.
+    /// The node's station, by its key, or the error that it has none of that name. Only the station the core runs is
+    /// answered for, until it runs several: the queries and commands of a station act on that one (found by the
+    /// review of A5).
     fn station(&self, name: &ConfigKey) -> Result<(), Error> {
-        match self
-            .config
-            .stations
-            .iter()
-            .any(|station| station.key == *name)
-        {
+        match super::core_station(&self.config).key == *name {
             true => Ok(()),
             false => Err(Error {
                 kind: ErrorKind::Validation,
