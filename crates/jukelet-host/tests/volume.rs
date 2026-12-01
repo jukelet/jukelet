@@ -18,9 +18,8 @@ stations:
       - { plugin: virtual-surface, settings: { rows: 1, columns: 3, size: 72 } }
     output: browser/tab
     default-profile: family
-    volume: { max: 45 }
 profiles:
-  family: { name: Rodzina, home: start }
+  family: { name: Rodzina, home: start, volume: { max: 45 } }
 templates:
   quiet:
     slots:
@@ -38,7 +37,7 @@ screens:
 fn volume_keys_and_the_ceiling_are_read() {
     let config = parse(HOUSEHOLD, "home.yaml").unwrap();
     assert_eq!(config.station.volume_ceiling, 45);
-    let without = HOUSEHOLD.replace("    volume: { max: 45 }\n", "");
+    let without = HOUSEHOLD.replace(", volume: { max: 45 }", "");
     assert_eq!(
         parse(&without, "home.yaml").unwrap().station.volume_ceiling,
         100
@@ -64,7 +63,7 @@ fn a_volume_key_written_wrong_is_refused_at_its_line() {
         .replace("max: 45", "max: 120");
     let found = problems(&wrong);
     for expected in [
-        "stations.demo.volume.max: a volume is from 0 to 100 per cent; found 120",
+        "profiles.family.volume.max: a volume is from 0 to 100 per cent; found 120",
         "templates.quiet.slots.down.with: `volume.step` says how far a press goes",
         "screens.start.placements.up.with.by: a volume step is from -100 to 100 points, and not 0; found 0",
         "screens.start.placements.label.with: only the action `volume.step` takes `with`",

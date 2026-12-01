@@ -220,3 +220,44 @@ fn volume_keys_have_an_icon_of_their_own() {
     assert_eq!(tiles[QUIETER].icon, Some(Icon::Emoji("🔉".into())));
     assert_eq!(tiles[LOUDER].icon, Some(Icon::Emoji("🔊".into())));
 }
+
+/// A press that would go past the ceiling while a call waits is refused at once, and its key says so (found by the
+/// review of C2).
+#[test]
+fn a_press_past_the_ceiling_while_a_call_waits_is_refused_at_once() {
+    let mut core = node(45);
+    core.step(reported(40));
+    assert_eq!(asked(&core.step(press(LOUDER))), [45]);
+    let pressed = core.step(press(LOUDER));
+    assert_eq!(refused(&pressed), Some(VolumeRefusal::Ceiling));
+    // Quieter while waiting is summed, and asked for from the answer.
+    assert_eq!(asked(&core.step(press(QUIETER))), Vec::<u8>::new());
+    assert_eq!(asked(&core.step(reported(45))), [40]);
+}
+
+/// A report of another volume while a call waits, one that came late or was made elsewhere, is known, and the call goes
+/// on waiting for its own answer (found by the review of C2).
+#[test]
+fn a_late_report_is_not_taken_for_the_answer() {
+    let mut core = node(100);
+    core.step(reported(26));
+    assert_eq!(asked(&core.step(press(LOUDER))), [36]);
+    core.step(press(LOUDER));
+    // A late event of before: known, but no answer; nothing is asked yet.
+    assert_eq!(asked(&core.step(reported(26))), Vec::<u8>::new());
+    assert!(core.waits());
+    assert_eq!(asked(&core.step(reported(36))), [46]);
+}
+
+/// An output that does not take a volume ends the call and what was pressed with it.
+#[test]
+fn a_volume_the_output_did_not_take_ends_the_call() {
+    let mut core = node(100);
+    core.step(reported(30));
+    assert_eq!(asked(&core.step(press(LOUDER))), [40]);
+    core.step(press(LOUDER));
+    core.step(Input::VolumeNotSet { output: speaker() });
+    assert!(!core.waits());
+    // The next press asks from the volume known.
+    assert_eq!(asked(&core.step(press(LOUDER))), [40]);
+}

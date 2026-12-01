@@ -102,6 +102,8 @@ pub enum Input {
     StopRequested { output: ConfigKey },
     /// The output reports its volume, in per cent: the one it was asked for, or one set elsewhere.
     VolumeChanged { output: ConfigKey, percent: u8 },
+    /// The output did not take the volume it was asked for with [`Effect::SetVolume`], or is not there to.
+    VolumeNotSet { output: ConfigKey },
     /// The output reports the state of its transport for a play request it was given.
     TransportChanged {
         output: ConfigKey,
@@ -389,6 +391,10 @@ impl Core {
                 self.playback.detach(&output)
             }
             Input::VolumeChanged { output, percent } => self.volumes.reported(&output, percent),
+            Input::VolumeNotSet { output } => {
+                self.volumes.not_set(&output);
+                Vec::new()
+            }
             Input::OutputDeclared { output, accepts } => self.playback.declare(&output, accepts),
             Input::StopRequested { output } => self.playback.stop(output),
             Input::TransportChanged {
