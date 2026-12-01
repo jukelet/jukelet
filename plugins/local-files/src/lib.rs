@@ -37,6 +37,9 @@ pub struct LocalFiles {
 #[derive(Debug, Clone)]
 struct Read {
     modified: Option<SystemTime>,
+    /// When the file's contents or metadata last changed, where the system says, which a tagger that keeps the
+    /// modification time does not hide.
+    changed: Option<(i64, i64)>,
     size: u64,
     tags: Option<tags::Tags>,
 }
@@ -84,6 +87,12 @@ impl LocalFiles {
     /// The items directly inside a folder, in the order people expect: by name, ignoring case, with numbers
     /// compared as numbers.
     fn list(&self, folder: &Path, parent: Option<&str>) -> Result<Vec<Item>, Error> {
+        let names = self.names(folder)?;
+        Ok(self.describe_all(folder, parent, &names))
+    }
+
+    /// The names of what a folder offers, in the order people expect. Tags kept of files no longer there are dropped.
+    fn names(&self, folder: &Path) -> Result<Vec<String>, Error> {
         let mut names = Vec::new();
         for entry in folder.read_dir().map_err(|error| failure(folder, &error))? {
             let entry = entry.map_err(|error| failure(folder, &error))?;
@@ -97,14 +106,21 @@ impl LocalFiles {
             }
         }
         names.sort_by(|a, b| natural(a, b));
-        let items = names.into_iter().map(|name| {
+        self.tags
+            .borrow_mut()
+            .retain(|path, _| path.parent() != Some(folder) || path.exists());
+        Ok(names)
+    }
+
+    fn describe_all(&self, folder: &Path, parent: Option<&str>, names: &[String]) -> Vec<Item> {
+        let items = names.iter().map(|name| {
             let id = match parent {
                 Some(parent) => format!("{parent}/{name}"),
                 None => name.clone(),
             };
             self.describe(id, &folder.join(name))
         });
-        Ok(items.collect())
+        items.collect()
     }
 }
 
@@ -139,9 +155,17 @@ impl LocalFiles {
     fn tags_of(&self, path: &Path) -> Option<tags::Tags> {
         let metadata = path.metadata().ok()?;
         let (modified, size) = (metadata.modified().ok(), metadata.len());
+        #[cfg(unix)]
+        let changed = {
+            use std::os::unix::fs::MetadataExt;
+            Some((metadata.ctime(), metadata.ctime_nsec()))
+        };
+        #[cfg(not(unix))]
+        let changed = None;
         let mut cache = self.tags.borrow_mut();
         if let Some(read) = cache.get(path)
             && read.modified == modified
+            && read.changed == changed
             && read.size == size
         {
             return read.tags.clone();
@@ -151,6 +175,7 @@ impl LocalFiles {
             path.to_path_buf(),
             Read {
                 modified,
+                changed,
                 size,
                 tags: tags.clone(),
             },
@@ -176,8 +201,9 @@ impl Source for LocalFiles {
     /// The cursor is the index of the first item of the page.
     fn children(&mut self, id: ExternalId, page: Page) -> Result<ItemPage, Error> {
         let path = self.locate(&id)?;
+        // Only the page asked for is described, so that a large folder's tags are not all read for one page.
         let children = if path.is_dir() {
-            self.list(&path, Some(&id))?
+            self.names(&path)?
         } else {
             Vec::new()
         };
@@ -195,7 +221,7 @@ impl Source for LocalFiles {
             .len()
             .min(start.saturating_add(page.limit as usize));
         Ok(ItemPage {
-            items: children[start..end].to_vec(),
+            items: self.describe_all(&path, Some(&id), &children[start..end]),
             next: (end < children.len()).then(|| end.to_string()),
         })
     }
@@ -223,6 +249,10 @@ impl Source for LocalFiles {
         }
         // Read again from the file: pictures are not kept, as they may be large.
         let picture = tags::picture(&path).ok_or(Error::NotFound)?;
+        // As large as a picture file may be (D11 of `plan-0.1.md`).
+        if picture.bytes.len() > tags::LARGEST_PICTURE {
+            return Err(Error::NotFound);
+        }
         Ok(Picture {
             media_type: picture.media_type.into(),
             bytes: picture.bytes,
