@@ -252,3 +252,34 @@ fn only_the_profile_s_own_session_keeps_it_and_only_when_it_asks() {
     core.step(Input::TimePassed { millis: 60_000 });
     assert_eq!(core.active_profile().key, key("family"));
 }
+
+#[test]
+fn a_starting_session_keeps_the_profile_and_one_that_ends_lets_the_time_count() {
+    let mut core = start(vec![
+        family(),
+        leo().returning_after(60).staying_while_playing(),
+    ]);
+    core.step(switch("leo"));
+    let started = play(&mut core);
+    // The output has not said anything yet: the session starts, and Leo stays.
+    core.step(Input::TimePassed { millis: 10_000 });
+    core.step(Input::TimePassed { millis: 60_000 });
+    assert_eq!(core.active_profile().key, key("leo"));
+    core.step(report(started, Transport::Playing));
+    core.step(report(started, Transport::Stopped));
+    assert_eq!(session(&core), None);
+    core.step(Input::TimePassed { millis: 59_000 });
+    assert_eq!(core.active_profile().key, key("leo"));
+    core.step(Input::TimePassed { millis: 1_000 });
+    assert_eq!(core.active_profile().key, key("family"));
+}
+
+#[test]
+fn a_name_that_starts_with_no_letter_is_marked_by_its_first_letter() {
+    let bear = Profile::new(key("bear"), "🐻 2 miśki", key("home"));
+    let mut core = start(vec![family(), bear]);
+    core.step(switch("bear"));
+    let outputs = core.step(press(0));
+    let shown = widget(&outputs).expect("the widget changed");
+    assert_eq!(shown.badges, owner("🐻 2 miśki", OwnerMark::Letter('M')));
+}

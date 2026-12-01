@@ -795,7 +795,12 @@ fn owner(lead: &Lead, playback: &Playback) -> Option<Badge> {
             instead: Some(emoji),
             ..
         }) => OwnerMark::Emoji(emoji.clone()),
-        _ => OwnerMark::Letter(profile.name.chars().next()?.to_uppercase().next()?),
+        // The first letter, not the first character: a name may start with an emoji or a digit, which the font of
+        // labels may not have. A name without a letter gets no badge.
+        _ => {
+            let letter = profile.name.chars().find(|c| c.is_alphabetic())?;
+            OwnerMark::Letter(letter.to_uppercase().next()?)
+        }
     };
     Some(Badge {
         kind: BadgeKind::Owner {
