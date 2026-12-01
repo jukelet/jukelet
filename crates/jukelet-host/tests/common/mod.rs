@@ -278,10 +278,11 @@ impl Plugins for Simulators {
         }
     }
 
+    /// `simulated-output`, with `settings: { volume: true }` for a device whose volume can be set.
     fn output(
         &self,
         plugin: &Slug,
-        _: &Settings,
+        settings: &Settings,
         host: Box<dyn HostEvents>,
     ) -> Result<Box<dyn Output>, String> {
         if plugin.as_str() == "fickle-output" {
@@ -304,7 +305,7 @@ impl Plugins for Simulators {
             id: "tab".into(),
             name: "Browser tab".into(),
             accepts,
-            volume: false,
+            volume: (settings.get("volume")).is_some_and(|volume| volume.as_bool() == Some(true)),
         };
         let output = Rc::new(RefCell::new(SimulatedOutput::new(vec![device], host)));
         *self.output.borrow_mut() = Some(output.clone());
