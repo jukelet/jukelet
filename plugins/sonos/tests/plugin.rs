@@ -201,6 +201,12 @@ impl Network for Speakers {
     }
 
     fn volume(&self, host: &str) -> Result<u8, Failed> {
+        *self
+            .1
+            .lock()
+            .unwrap()
+            .entry(format!("volume of {host}"))
+            .or_default() += 1;
         Ok(self.answering(host)?.volume)
     }
 
@@ -993,7 +999,7 @@ fn subscriptions_are_renewed_and_a_refused_one_is_asked_for_again() {
     let refused: Vec<String> = (plugin.take_log().into_iter())
         .filter(|line| line.contains("sends no events"))
         .collect();
-    assert_eq!(refused.len(), 3, "once for each service: {refused:?}");
+    assert_eq!(refused.len(), 1, "once for the speaker: {refused:?}");
     speakers.with("192.168.1.38", |speaker| speaker.subscribes = true);
     plugin.poll_at(start + Duration::from_secs(30));
     assert_eq!(speakers.subscribed().len(), 0, "not at once");
@@ -1051,5 +1057,105 @@ fn what_a_track_says_it_is_is_reported_unless_it_is_the_item_s_title() {
             artist: Some("Strażak Sam".into()),
             album: None
         }]
+    );
+}
+
+/// A radio station on the speaker of a room in a group plays on the group's coordinator, which says what it plays.
+#[test]
+fn what_the_coordinator_says_is_news_of_the_speaker_in_its_group() {
+    let mut room = room(&[]);
+    room.speakers.with("192.168.1.40", |speaker| {
+        speaker.coordinator = Some("192.168.1.38".into())
+    });
+    for _ in 0..60 {
+        room.tick();
+    }
+    room.plugin
+        .play(
+            "pokoj-mii".into(),
+            request(2, stream("http://stream.example/trojka.mp3", true)),
+        )
+        .unwrap();
+    room.tick();
+    room.tick();
+    room.host.take();
+    let content = "&lt;DIDL-Lite&gt;&lt;item&gt;&lt;r:streamContent&gt;Kult - Arahja&lt;/r:streamContent&gt;&lt;/item&gt;&lt;/DIDL-Lite&gt;";
+    let said = format!(
+        r#"<Event><InstanceID val="0"><CurrentTrackMetaData val="{content}"/></InstanceID></Event>"#
+    );
+    let sid = room.speakers.sid("192.168.1.38", Service::Transport);
+    room.plugin.deliver(event("192.168.1.38", sid, &said));
+    room.plugin.poll_at(room.now);
+    assert_eq!(
+        room.host.take(),
+        [Reported::MetadataChanged {
+            device: "pokoj-mii".into(),
+            play: 2,
+            metadata: NowPlaying {
+                title: Some("Arahja".into()),
+                artist: Some("Kult".into()),
+                album: None
+            }
+        }]
+    );
+}
+
+#[test]
+fn a_transport_event_of_another_uri_ends_the_request_and_one_of_a_state_is_asked_about_at_once() {
+    let mut room = room(&[]);
+    room.plugin
+        .play(
+            "salon".into(),
+            request(3, stream("http://stream.example/trojka.mp3", true)),
+        )
+        .unwrap();
+    room.tick();
+    room.tick();
+    room.host.take();
+    let sid = room.speakers.sid("192.168.1.38", Service::Transport);
+    // A state: the speaker is asked before the next second.
+    let before = room.speakers.asked("192.168.1.38");
+    room.plugin.deliver(event(
+        "192.168.1.38",
+        sid.clone(),
+        r#"<Event><InstanceID val="0"><TransportState val="PAUSED_PLAYBACK"/></InstanceID></Event>"#,
+    ));
+    room.plugin.poll_at(room.now);
+    assert_eq!(room.speakers.asked("192.168.1.38"), before + 1);
+    // Another URI: someone else gave the speaker something to play.
+    room.plugin.deliver(event(
+        "192.168.1.38",
+        sid,
+        r#"<Event><InstanceID val="0"><AVTransportURI val="x-sonos-spotify:track"/></InstanceID></Event>"#,
+    ));
+    room.plugin.poll_at(room.now);
+    let transport: Vec<Reported> = (room.host.take().into_iter())
+        .filter(|report| matches!(report, Reported::TransportChanged { .. }))
+        .collect();
+    assert_eq!(
+        transport,
+        [Reported::TransportChanged {
+            device: "salon".into(),
+            play: 3,
+            state: Transport::Stopped
+        }]
+    );
+}
+
+#[test]
+fn a_speaker_whose_volume_is_not_told_is_asked_more_rarely() {
+    let mut room = room(&[]);
+    room.speakers
+        .with("192.168.1.38", |speaker| speaker.answers = false);
+    let before = room.speakers.asked("volume of 192.168.1.38");
+    // Two seconds, then four, eight, sixteen and thirty-two: five questions in a minute, not sixty.
+    for _ in 0..62 {
+        room.tick();
+    }
+    assert_eq!(room.speakers.asked("volume of 192.168.1.38") - before, 5);
+    assert_eq!(
+        room.plugin.volume("salon".into()),
+        Ok(30),
+        "the last volume it said is kept"
     );
 }

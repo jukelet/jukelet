@@ -170,8 +170,10 @@ impl Threads {
                 if found.send(Message::Found(speakers, log)).is_err() {
                     return;
                 }
-                // Woken early when the groups changed, or when the plugin ends.
+                // Woken early when the groups changed, or when the plugin ends; one search answers every wake
+                // that came meanwhile.
                 let _ = woken.recv_timeout(SEARCH);
+                while woken.try_recv().is_ok() {}
                 if searching_ended.load(Ordering::Relaxed) {
                     return;
                 }
@@ -220,7 +222,7 @@ impl Threads {
         let working_ended = ended.clone();
         std::thread::spawn(move || {
             let mut worker = Worker::new(network, port);
-            while !working_ended.load(Ordering::Relaxed) {
+            'work: while !working_ended.load(Ordering::Relaxed) {
                 let now = Instant::now();
                 let wait = (worker.next())
                     .map_or(worker::ASK, |next| next.saturating_duration_since(now))
@@ -228,7 +230,7 @@ impl Threads {
                 match inbox.recv_timeout(wait) {
                     Ok(message) => deliver(&mut worker, message, Instant::now()),
                     Err(RecvTimeoutError::Timeout) => {}
-                    Err(RecvTimeoutError::Disconnected) => return,
+                    Err(RecvTimeoutError::Disconnected) => break,
                 }
                 let now = Instant::now();
                 worker.ask(now);
@@ -238,10 +240,11 @@ impl Threads {
                 }
                 for report in worker.take_reports() {
                     if outbox.send(report).is_err() {
-                        return;
+                        break 'work;
                     }
                 }
             }
+            worker.unsubscribe_all();
         });
         Self {
             messages,

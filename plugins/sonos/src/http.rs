@@ -81,9 +81,9 @@ pub fn send(request: &Request) -> Result<Reply, Failed> {
     parse(&received).map_err(|reason| Failed(format!("{}: {reason}", request.host)))
 }
 
-/// Whether what came so far is a whole reply: its headers and as much of its body as they announce, or the last
-/// chunk. A reply that announces neither lasts until the connection ends.
-fn complete(received: &[u8]) -> bool {
+/// Whether what came so far is a whole reply, or a whole request: its headers and as much of its body as they
+/// announce, or the last chunk. One that announces neither lasts until the connection ends.
+pub(crate) fn complete(received: &[u8]) -> bool {
     let Some(end) = find(received, b"\r\n\r\n") else {
         return false;
     };
