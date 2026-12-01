@@ -36,7 +36,8 @@ A child taps a dinosaur card; their favourite song plays; removing the card paus
 - On a reader that does not report removal, nothing happens on removal and the panel says so for that reader.
 - An unknown card produces feedback on the station and appears in the panel's list of recent cards.
 
-Requirements: F-CS-5, F-CS-9, F-RULE-5. Milestone: 0.2.
+Requirements: F-CS-5, F-CS-9, F-RULE-5. Milestone: when the project has a card reader, by 1.0 or after it
+(moved from 0.2 by the owner on 2026-12-01).
 
 ### S-03 "What's this song?" during radio
 During radio a child presses "what's this song?"; the speaker says artist and title and returns to the radio.
@@ -112,7 +113,7 @@ Mia tries to switch to her brother's profile on her Stream Deck.
   time, and the attempt is recorded as a blocked interaction.
 - A parent's card on the station's reader is accepted in place of the PIN.
 
-Requirements: F-PRF-4, F-PRF-10, F-RULE-5. Milestone: 0.2.
+Requirements: F-PRF-4, F-PRF-10, F-RULE-5. Milestone: 0.2; the card criterion with S-02.
 
 ### S-14 Takeover and "back to mine"
 Dad listens from his private profile in the living room. Mia taps her "it's me" card and starts a story.
@@ -209,7 +210,7 @@ collection. The speaker stands at volume 45.
 - The same two steps on an NFC card behave identically.
 
 Requirements: F-ACT-15, F-ACT-5, F-ACT-3, F-ACT-7, F-RULE-3, F-CS-5. Milestone: 0.2; the limit and ceiling
-criteria at 0.3.
+criteria at 0.3; the card criterion with S-02.
 
 ## Exploration
 
