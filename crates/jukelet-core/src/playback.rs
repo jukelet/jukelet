@@ -216,7 +216,7 @@ pub(crate) struct Session {
     duration_ms: Option<u64>,
     /// The position last noted for progress: where it started, until it is noted again.
     noted_ms: u64,
-    /// Where it was asked to start in the item.
+    /// Where it was asked to start in the item: how long it has played is measured from there.
     from_ms: u64,
     /// The queue it plays from, if a press started it from a container.
     queue: Option<Queue>,
@@ -246,6 +246,15 @@ impl Session {
     /// The item it plays.
     pub(crate) fn item(&self) -> ItemId {
         self.asked.item
+    }
+
+    /// Whether it was last seen at its end, or its length is unknown: what an item that the output stopped by itself
+    /// came to, as progress has it ([`END_SEEN`](crate::progress::END_SEEN)). An item stopped further from its end was
+    /// stopped by someone else, on the speaker or in its app.
+    fn at_end(&self) -> bool {
+        let position = self.position_ms.unwrap_or(0);
+        (self.duration_ms)
+            .is_none_or(|duration| position.saturating_add(crate::progress::END_SEEN) >= duration)
     }
 
     /// Where its owner is in the item, if the output has said and it is no live stream.
@@ -599,7 +608,10 @@ impl Playback {
             let ended = ending == Ending::Ended;
             (self.notes).extend(current.note(true).map(|note| Note { ended, ..note }));
             // An item that came to its end is followed by the next of its queue, for the session's owner.
+            // One stopped midway was taken over or stopped on the speaker, and is not followed (found by the review of
+            // D3).
             if ended
+                && current.at_end()
                 && let Some(queue) = (current.queue.as_ref())
                     .filter(|queue| queue.goes_on)
                     .and_then(|queue| queue.moved(1))
@@ -668,8 +680,8 @@ impl Playback {
         self.following.take()
     }
 
-    /// Where the station's session is in its queue, moved by `by` items, with where it is in its item: for the keys
-    /// of next and previous. Nothing without a session or a queue, or past either end of the queue.
+    /// Where the station's session is in its queue, moved by `by` items, with how long it has played since it
+    /// started, which may have been later on in the item: for the keys of next and previous. Nothing without a session or a queue, or past either end of the queue.
     pub(crate) fn step_queue(&self, by: isize) -> Option<(Following, Option<u64>)> {
         let session = self.session(&self.default_output)?;
         let queue = session.queue.as_ref()?.moved(by)?;
@@ -678,7 +690,8 @@ impl Playback {
             owner: session.owner.clone(),
             queue,
         };
-        Some((following, session.position_ms))
+        let played = (session.position_ms).map(|at| at.saturating_sub(session.from_ms));
+        Some((following, played))
     }
 
     /// Where sessions are in their items since this was last asked.
