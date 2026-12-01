@@ -112,6 +112,13 @@ fn explain_gives_the_value_and_every_place_that_sets_one() {
     // Without a context, the default.
     let explained = home.node.explain(&explain("test.on-enter")).unwrap();
     assert_eq!(explained.found, [found(1, "list", None)]);
+    // An item of a type the behaviour does not apply to has its default, whatever the places say.
+    let query = Explain {
+        item_type: Some("track".into()),
+        ..query
+    };
+    let explained = home.node.explain(&query).unwrap();
+    assert_eq!(explained.found, [found(1, "list", None)]);
 }
 
 #[test]

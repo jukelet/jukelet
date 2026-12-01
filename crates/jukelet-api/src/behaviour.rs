@@ -32,7 +32,8 @@ pub struct Explain {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Option<String>")]
     pub item: Option<ItemId>,
-    /// The item's type, as configuration writes it: `album`, `folder`.
+    /// The item's type, as configuration writes it: `album`, `folder`. A behaviour that does not apply to it has its
+    /// default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub item_type: Option<String>,
 }

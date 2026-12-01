@@ -342,6 +342,35 @@ fn values_of_other_behaviours_and_types_do_not_answer() {
 }
 
 #[test]
+fn a_behaviour_has_its_default_for_an_item_of_a_type_it_does_not_apply_to() {
+    let config = config(json!({
+        "behaviours": { "test.open.play": true },
+        "items": { STORY: { "test.open.play": true } }
+    }));
+    let play = behaviour("test.open.play");
+    let of = |item_type: Option<ItemType>| {
+        let context = Context {
+            item_type,
+            item: Some(story()),
+            ..Context::default()
+        };
+        let found = config.behaviours.explain(&play, &context).unwrap();
+        let rungs: Vec<u8> = found.iter().map(|found| found.place.rung()).collect();
+        let value = config.behaviours.value(&play, &context).cloned();
+        (value, rungs)
+    };
+    assert_eq!(
+        of(Some(ItemType::Album)),
+        (Some(Value::Boolean(true)), vec![8, 2, 1])
+    );
+    assert_eq!(of(None), (Some(Value::Boolean(true)), vec![8, 2, 1]));
+    assert_eq!(
+        of(Some(ItemType::Track)),
+        (Some(Value::Boolean(false)), vec![1])
+    );
+}
+
+#[test]
 fn validation_says_what_is_wrong_and_where() {
     let found = problems(json!({
         "behaviours": {
@@ -352,12 +381,16 @@ fn validation_says_what_is_wrong_and_where() {
             "album": "play",
             "profiles": {}
         },
-        "profiles": { "mia": { "behaviours": { "test.caption": "Mia" } } },
+        "profiles": { "mia": { "behaviours": { "test.caption": "Mia", "profiles": {} } } },
         "screens": { "stories": {
             "behaviours": {
                 "test.mood": "quiet",
                 "album": { "test.mood": "calm" },
-                "profiles": { "tom": { "test.mood": "calm" }, "leo": "calm" }
+                "profiles": {
+                    "tom": { "test.mood": "calm" },
+                    "leo": "calm",
+                    "mia": { "album": { "test.mood": "calm" } }
+                }
             },
             "placements": { "story": { "behaviours": {
                 "test.caption": 1,
@@ -397,6 +430,16 @@ fn validation_says_what_is_wrong_and_where() {
         (
             "profiles.mia.behaviours.test.caption",
             "the behaviour 'test.caption' is not set on the household; it is set on placements and items",
+        ),
+        (
+            "profiles.mia.behaviours.profiles",
+            "there is no behaviour or item type 'profiles'; a profile's `behaviours` are its own, and another \
+             profile's are written in that profile",
+        ),
+        (
+            "screens.stories.behaviours.profiles.mia.album",
+            "values by item type are written in the household's or a profile's `behaviours`; 'album' is not a \
+             behaviour",
         ),
         (
             "screens.stories.behaviours.album",
@@ -498,5 +541,23 @@ fn a_default_must_be_a_value_of_its_kind() {
         default: Value::Text("b".into()),
         applies_to: vec![],
         places: Places::EVERYWHERE,
+    });
+}
+
+#[test]
+#[should_panic(expected = "'test.nowhere' has no place where a value may be set")]
+fn a_definition_has_a_place_for_its_values() {
+    let _ = Definitions::default().with(Definition {
+        key: behaviour("test.nowhere"),
+        kind: Kind::Boolean,
+        default: Value::Boolean(false),
+        applies_to: vec![],
+        places: Places {
+            household: false,
+            item_type: false,
+            screen: false,
+            placement: false,
+            item: false,
+        },
     });
 }
