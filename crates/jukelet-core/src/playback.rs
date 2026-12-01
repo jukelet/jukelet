@@ -26,6 +26,7 @@ use core::time::Duration;
 use jukelet_domain::id::{ConfigKey, ItemId, Slug};
 use jukelet_domain::item::Item;
 use jukelet_domain::playback::{Accepts, Transformer, resolve};
+use jukelet_domain::screen::Replay;
 use jukelet_domain::tile::Live;
 
 /// How long an output may take to make a request audible before the core gives up on it, from the press. Sonos
@@ -33,6 +34,10 @@ use jukelet_domain::tile::Live;
 /// several times that. One value for every output until outputs say how long they take (`performance-budgets.md`:
 /// "a timeout per output").
 pub const STARTING_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// How long the mark of a start that did not play stays on its tiles, unless a press takes it away sooner: long
+/// enough to be seen, and not so long that it is taken for what plays.
+pub const FAILED_SHOWN: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone)]
 pub(crate) struct Playback {
@@ -42,6 +47,9 @@ pub(crate) struct Playback {
     outputs: BTreeMap<ConfigKey, Attached>,
     /// The number of the next play request.
     next_play: u64,
+    /// The item last asked for, on which output and by which placement: what a press on play and pause plays again
+    /// when nothing of Jukelet's plays or is paused (D19).
+    last: Option<Last>,
 }
 
 /// An attached output.
@@ -50,13 +58,45 @@ struct Attached {
     accepts: Accepts,
     /// The request Jukelet last gave this output, until the output reports that it stopped or the start times out.
     playing: Option<Current>,
-    /// The request whose start timed out, until the next request or the next press: its tiles say that it did not
-    /// play.
+    /// The request whose start timed out or ended before it was audible: its tiles say that it did not play, for
+    /// [`FAILED_SHOWN`] or until the next request or press.
     failed: Option<Asked>,
+    /// Milliseconds the mark of a start that did not play has been shown; it goes after [`FAILED_SHOWN`].
+    failed_for: u64,
     /// The request the core ended before the output said that it stopped: given up at the timeout, or stopped on a
     /// request while it started. It is kept until the output reports that it stopped, another request is made, or
     /// the output leaves, so that a late start of it can be stopped (found by the review of B5).
     ended: Option<Ended>,
+}
+
+/// The item last asked for, which a press on play and pause plays again when nothing plays or is paused.
+#[derive(Debug, Clone)]
+struct Last {
+    output: ConfigKey,
+    item: ItemId,
+    origin: Option<Origin>,
+    /// How it ended; nothing while it is current.
+    ending: Option<Ending>,
+}
+
+/// How a request ended, which decides whether a press on play and pause plays it again ([`Replay`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ending {
+    /// It did not play.
+    Failed,
+    /// Jukelet stopped it.
+    Stopped,
+    /// The output stopped it by itself: it came to its end, or someone played something else on the output.
+    Ended,
+}
+
+/// Whether a press on play and pause plays again an item that ended so.
+fn replays(replay: Replay, ending: Option<Ending>) -> bool {
+    match replay {
+        Replay::Always => true,
+        Replay::AfterStop => matches!(ending, Some(Ending::Failed | Ending::Stopped)),
+        Replay::Never => false,
+    }
 }
 
 /// How often a request that the core ended is told to stop again when the output reports that it plays it: a few
@@ -103,6 +143,9 @@ struct Current {
     audible: Option<Transport>,
     /// Milliseconds the request has been starting, since it was made.
     waited: u64,
+    /// Whether Jukelet asked the output to stop it and the output has not said since that it plays, so that its end
+    /// is Jukelet's and not the output's own.
+    stopping: bool,
 }
 
 impl Current {
@@ -130,6 +173,7 @@ impl Playback {
             transformers,
             outputs: BTreeMap::new(),
             next_play: 1,
+            last: None,
         }
     }
 
@@ -142,6 +186,15 @@ impl Playback {
         transformers: Vec<Transformer>,
     ) {
         self.items = items.into_iter().map(|item| (item.id, item)).collect();
+        // What was asked for on another output is not played again here. The placement that asked is kept: the widget
+        // takes its look only while it still stands for the item.
+        if self
+            .last
+            .as_ref()
+            .is_some_and(|last| last.output != default_output)
+        {
+            self.last = None;
+        }
         self.default_output = default_output;
         self.transformers = transformers;
     }
@@ -159,6 +212,7 @@ impl Playback {
                 accepts,
                 playing: None,
                 failed: None,
+                failed_for: 0,
                 ended: None,
             },
         );
@@ -218,6 +272,12 @@ impl Playback {
         let play = PlayId(self.next_play);
         self.next_play += 1;
         attached.failed = None;
+        self.last = Some(Last {
+            output: output.clone(),
+            item,
+            origin: origin.clone(),
+            ending: None,
+        });
         // The output plays this request in the place of whatever it had: an ended one is over.
         attached.ended = None;
         attached.playing = Some(Current {
@@ -230,6 +290,7 @@ impl Playback {
             transport: None,
             audible: None,
             waited: 0,
+            stopping: false,
         });
         vec![
             Output::Event(Event::PlayRequested {
@@ -256,6 +317,7 @@ impl Playback {
         };
         match attached.playing.take() {
             Some(current) if current.starting() => {
+                Self::ended(&mut self.last, &output, Ending::Stopped);
                 attached.ended = Some(Ended {
                     play: current.play,
                     item: current.asked.item,
@@ -269,7 +331,8 @@ impl Playback {
                     Output::Effect(Effect::Stop { output }),
                 ]
             }
-            Some(current) => {
+            Some(mut current) => {
+                current.stopping = true;
                 attached.playing = Some(current);
                 vec![Output::Effect(Effect::Stop { output })]
             }
@@ -334,6 +397,8 @@ impl Playback {
         current.transport = Some(state);
         if matches!(state, Transport::Playing | Transport::Paused) {
             current.audible = Some(state);
+            // It plays on after all: an end that comes later is the output's own.
+            current.stopping = false;
         }
         let mut outputs = vec![Output::Event(Event::PlaybackChanged {
             output: output.clone(),
@@ -343,12 +408,18 @@ impl Playback {
         if state == Transport::Stopped {
             // A start that ends before it was ever audible, and that nobody asked to stop (that ends it at once), did
             // not play: its tiles say so, as after the timeout (found by the review of B5).
-            if let Some(current) = attached
-                .playing
-                .take()
-                .filter(|current| current.audible.is_none())
-            {
+            let Some(current) = attached.playing.take() else {
+                return outputs;
+            };
+            let ending = match (current.audible, current.stopping) {
+                (None, _) => Ending::Failed,
+                (Some(_), true) => Ending::Stopped,
+                (Some(_), false) => Ending::Ended,
+            };
+            Self::ended(&mut self.last, &output, ending);
+            if current.audible.is_none() {
                 attached.failed = Some(current.asked);
+                attached.failed_for = 0;
                 outputs.push(Output::Event(Event::StartFailed { output, item }));
             }
         }
@@ -404,9 +475,9 @@ impl Playback {
     }
 
     /// A press on play and pause: the station's output is told to pause what it plays of Jukelet's, or to go on
-    /// with what it paused. While nothing of Jukelet's plays or is paused there, or a request is still starting, the
-    /// press changes nothing and says so (F-RULE-5).
-    pub(crate) fn play_pause(&mut self, surface: SurfaceId) -> Vec<Output> {
+    /// with what it paused; with neither, the item last asked for plays again (D19). While a request is still
+    /// starting, or nothing was asked for yet, the press changes nothing and says so (F-RULE-5).
+    pub(crate) fn play_pause(&mut self, surface: SurfaceId, replay: Replay) -> Vec<Output> {
         let output = self.default_output.clone();
         match self.now().map(|now| now.live) {
             Some(Live::Playing) => vec![
@@ -421,22 +492,44 @@ impl Playback {
                 }),
                 Output::Effect(Effect::Resume { output }),
             ],
-            _ => vec![Output::Event(Event::PlayPauseRefused { surface, output })],
+            // While a request starts there is nothing to pause yet, nor to play again.
+            Some(Live::Starting) => {
+                vec![Output::Event(Event::PlayPauseRefused { surface, output })]
+            }
+            // Nothing of Jukelet's plays or is paused: the item last asked for plays again, as the key's `replay` says
+            // (D19). The core does not know what others play on the output: with `always`, a press may take it from
+            // them, which the owner accepted; `after-stop` does not play again what the output stopped by itself.
+            _ => match self.last.clone() {
+                Some(last) if last.output == output && replays(replay, last.ending) => {
+                    self.play(surface, last.item, last.origin)
+                }
+                _ => vec![Output::Event(Event::PlayPauseRefused { surface, output })],
+            },
         }
     }
 
-    /// Whether a request is starting on some output, so that time going by matters.
+    /// Whether a request is starting on some output, or a start that did not play is shown, so that time going by
+    /// matters.
     pub(crate) fn waits(&self) -> bool {
-        (self.outputs.values())
-            .any(|attached| attached.playing.as_ref().is_some_and(Current::starting))
+        (self.outputs.values()).any(|attached| {
+            attached.playing.as_ref().is_some_and(Current::starting) || attached.failed.is_some()
+        })
     }
 
     /// Time went by. A request that has been starting for [`STARTING_TIMEOUT`] is given up: the output is told to
-    /// stop, which it reports as for any other request, and the item's tiles say that it did not play until the
-    /// next request or press.
+    /// stop, which it reports as for any other request, and the item's tiles say that it did not play, for
+    /// [`FAILED_SHOWN`] or until the next request or press; a mark shown that long goes.
     pub(crate) fn pass(&mut self, millis: u32) -> Vec<Output> {
         let timeout = STARTING_TIMEOUT.as_millis() as u64;
         let mut outputs = Vec::new();
+        for attached in self.outputs.values_mut() {
+            if attached.failed.is_some() {
+                attached.failed_for = attached.failed_for.saturating_add(u64::from(millis));
+                if attached.failed_for >= FAILED_SHOWN.as_millis() as u64 {
+                    attached.failed = None;
+                }
+            }
+        }
         for (output, attached) in &mut self.outputs {
             let Some(current) = attached
                 .playing
@@ -465,8 +558,16 @@ impl Playback {
                 stops: 0,
             });
             attached.failed = Some(current.asked);
+            attached.failed_for = 0;
+            Self::ended(&mut self.last, output, Ending::Failed);
         }
         outputs
+    }
+
+    fn ended(last: &mut Option<Last>, output: &ConfigKey, ending: Ending) {
+        if let Some(last) = last.as_mut().filter(|last| last.output == *output) {
+            last.ending = Some(ending);
+        }
     }
 
     /// A press: the mark of a start that timed out has said what it had to.

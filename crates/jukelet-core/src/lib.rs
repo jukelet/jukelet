@@ -22,7 +22,7 @@ pub mod storage;
 mod volume;
 
 pub use navigation::{HISTORY, REMEMBERED};
-pub use playback::{STARTING_TIMEOUT, STOPS_AFTER_END};
+pub use playback::{FAILED_SHOWN, STARTING_TIMEOUT, STOPS_AFTER_END};
 pub use volume::{LOUDEST, VOLUME_ANSWER, VolumeRefusal};
 
 use alloc::boxed::Box;
@@ -211,14 +211,14 @@ pub enum Event {
     },
     /// The output did not make the item audible within [`STARTING_TIMEOUT`] of the request. The request is over: the
     /// output is told to stop, a report about the request is not recorded as playing any more (see
-    /// [`Event::PlaysAfterEnd`]), and the item's tiles say that it did not play until the next request or press.
+    /// [`Event::PlaysAfterEnd`]), and the item's tiles say that it did not play for a while (D18).
     StartTimedOut {
         output: ConfigKey,
         item: ItemId,
     },
     /// The output reported that it stopped the item before it was ever audible, and nobody had asked it to stop: the
-    /// speaker refused what it was handed, or could not reach it. The item's tiles say that it did not play until the
-    /// next request or press, as after [`Event::StartTimedOut`].
+    /// speaker refused what it was handed, or could not reach it. The item's tiles say that it did not play for a
+    /// while, as after [`Event::StartTimedOut`] (D18).
     StartFailed {
         output: ConfigKey,
         item: ItemId,
@@ -257,8 +257,9 @@ pub enum Event {
     PlayPauseUnanswered {
         output: ConfigKey,
     },
-    /// A press on play and pause changed nothing: the output plays nothing of Jukelet's, has nothing paused, or
-    /// still starts what it was asked for. The key is marked as refused.
+    /// A press on play and pause changed nothing: the output still starts what it was asked for, nothing was asked
+    /// for yet to play again, the output refused or did not answer, or it had not said what came of the last press.
+    /// The key is marked as refused.
     PlayPauseRefused {
         surface: SurfaceId,
         output: ConfigKey,
@@ -356,8 +357,9 @@ impl Core {
         }
     }
 
-    /// Whether anything the core does depends on time going by: a surface that may dim, or a start that may time
-    /// out. A host need not tell a core that waits for nothing how much time went by.
+    /// Whether anything the core does depends on time going by: a surface that may dim, a start that may time out, a
+    /// mark of a start that did not play that goes after a while, or an answer an output owes. A host need not tell a
+    /// core that waits for nothing how much time went by.
     pub fn waits(&self) -> bool {
         self.lights.wait()
             || self.playback.waits()
@@ -379,7 +381,7 @@ impl Core {
                 }
                 outputs
             }
-            Pressed::PlayPause => {
+            Pressed::PlayPause { replay } => {
                 // While the output has not said what came of a press, another would ask the same again: it is
                 // refused, as a press that changes nothing.
                 let outputs = match self.toggled {
@@ -387,7 +389,7 @@ impl Core {
                         surface,
                         output: self.playback.default_output().clone(),
                     })],
-                    None => self.playback.play_pause(surface),
+                    None => self.playback.play_pause(surface, replay),
                 };
                 let wanted = outputs.iter().find_map(|output| match output {
                     Output::Effect(Effect::Pause { .. }) => Some(Transport::Paused),
@@ -405,7 +407,19 @@ impl Core {
                             waited: 0,
                         });
                     }
-                    None => self.navigation.refuse(surface, key),
+                    None if outputs.iter().any(|output| {
+                        matches!(
+                            output,
+                            Output::Event(
+                                Event::PlayPauseRefused { .. } | Event::PlayRefused { .. }
+                            )
+                        )
+                    }) =>
+                    {
+                        self.navigation.refuse(surface, key)
+                    }
+                    // The item last asked for plays again.
+                    None => {}
                 }
                 outputs
             }

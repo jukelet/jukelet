@@ -70,8 +70,8 @@ pub enum Live {
     Paused,
     /// The last press on this tile was refused: the item cannot be played now.
     Refused,
-    /// The item was asked for and did not play: the core gave its start up. The mark stays until the next press or
-    /// request. Drawn as a refused press is; its words differ.
+    /// The item was asked for and did not play: the core gave its start up. The mark goes after a few seconds, or with
+    /// the next press or request. Drawn as a refused press is, with a sign of warning in its corner; its words differ.
     Failed,
 }
 

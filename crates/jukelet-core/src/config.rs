@@ -25,7 +25,7 @@ use core::fmt;
 use jukelet_domain::id::{ConfigKey, ItemId, Slug};
 use jukelet_domain::layout::{self, Anchor, Direction, Grid, Position, Slots};
 use jukelet_domain::screen::{
-    Action, Layout, Placement, Screen, Slot, SlotContent, Target, Variant,
+    Action, Layout, Placement, Replay, Screen, Slot, SlotContent, Target, Variant,
 };
 use jukelet_domain::tile::{Icon, ImageRef, Widget};
 use serde::{Deserialize, Deserializer};
@@ -89,12 +89,54 @@ pub struct SlotDocument {
     pub widget: Option<WidgetDocument>,
 }
 
-/// The arguments of an action, as written: `{ by: 5 }` for `volume.step`. Read wide, so that any whole number out of
-/// range is refused with the range rather than with the width of a type.
+/// The arguments of an action, as written: `{ by: 5 }` for `volume.step`, `{ replay: after-stop }` for
+/// `playback.play-pause`. Read wide, so that any whole number out of range is refused with the range rather than with
+/// the width of a type.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct WithDocument {
-    pub by: i64,
+    #[serde(default)]
+    pub by: Option<i64>,
+    #[serde(default)]
+    pub replay: Option<ReplayDocument>,
+}
+
+/// What the key of play and pause plays again, as written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ReplayDocument {
+    Always,
+    AfterStop,
+    Never,
+}
+
+impl ReplayDocument {
+    fn replay(self) -> Replay {
+        match self {
+            Self::Always => Replay::Always,
+            Self::AfterStop => Replay::AfterStop,
+            Self::Never => Replay::Never,
+        }
+    }
+}
+
+/// The action of play and pause, from its `with`, which may say only `replay`.
+fn play_pause(
+    with: Option<&WithDocument>,
+    at: &str,
+    problem: &mut impl FnMut(String, String),
+) -> Option<Action> {
+    if with.is_some_and(|with| with.by.is_some()) {
+        problem(
+            format!("{at}.with.by"),
+            "`playback.play-pause` takes `replay` in `with`, not `by`".into(),
+        );
+        return None;
+    }
+    let replay = with
+        .and_then(|with| with.replay)
+        .map_or(Replay::Always, ReplayDocument::replay);
+    Some(Action::PlayPause { replay })
 }
 
 /// The volume settings of a profile, as written.
@@ -117,11 +159,27 @@ fn volume_step(
     problem: &mut impl FnMut(String, String),
 ) -> Option<Action> {
     match (volume, with) {
-        (true, Some(with)) if with.by != 0 && (-VOLUME_STEP..=VOLUME_STEP).contains(&with.by) => {
-            Some(Action::Volume { by: with.by as i8 })
+        (true, Some(with)) if with.replay.is_some() => {
+            problem(
+                format!("{at}.with.replay"),
+                "`volume.step` takes `by` in `with`, not `replay`".into(),
+            );
+            None
+        }
+        (true, Some(WithDocument { by: None, .. })) => {
+            problem(
+                format!("{at}.with"),
+                "`volume.step` says how far a press goes, as `with: { by: 5 }` or `with: { by: -5 }`".into(),
+            );
+            None
+        }
+        (true, Some(WithDocument { by: Some(by), .. }))
+            if *by != 0 && (-VOLUME_STEP..=VOLUME_STEP).contains(by) =>
+        {
+            Some(Action::Volume { by: *by as i8 })
         }
         (true, Some(with)) => {
-            let by = with.by;
+            let by = with.by.unwrap_or_default();
             problem(
                 format!("{at}.with.by"),
                 format!(
@@ -140,7 +198,7 @@ fn volume_step(
         (false, Some(_)) => {
             problem(
                 format!("{at}.with"),
-                "only the action `volume.step` takes `with`".into(),
+                "only the actions `volume.step` and `playback.play-pause` take `with`".into(),
             );
             None
         }
@@ -736,11 +794,18 @@ fn template(at: &str, written: &TemplateDocument) -> Result<Vec<Slot>, Vec<Probl
             continue;
         }
         let volume = slot.action == Some(SlotActionDocument::VolumeStep);
-        let stepped = volume_step(volume, slot.with.as_ref(), &at, &mut problem);
+        let pausing = slot.action == Some(SlotActionDocument::PlayPause);
+        let stepped = match pausing {
+            true => play_pause(slot.with.as_ref(), &at, &mut problem),
+            false => volume_step(volume, slot.with.as_ref(), &at, &mut problem),
+        };
         let content = match (slot.action, slot.widget) {
             (Some(SlotActionDocument::Back), None) => SlotContent::Action(Action::Back),
             (Some(SlotActionDocument::Home), None) => SlotContent::Action(Action::Home),
-            (Some(SlotActionDocument::PlayPause), None) => SlotContent::Action(Action::PlayPause),
+            (Some(SlotActionDocument::PlayPause), None) => match stepped {
+                Some(action) => SlotContent::Action(action),
+                None => continue,
+            },
             (Some(SlotActionDocument::VolumeStep), None) => match stepped {
                 Some(action) => SlotContent::Action(action),
                 None => continue,
@@ -893,14 +958,16 @@ pub fn validate(document: &Document) -> Result<Config, Vec<Problem>> {
                 );
             }
             let volume = placement.action == Some(ActionDocument::VolumeStep);
-            let stepped = volume_step(volume, placement.with.as_ref(), &at, &mut problem);
+            let pausing = placement.action == Some(ActionDocument::PlayPause);
+            let stepped = match pausing {
+                true => play_pause(placement.with.as_ref(), &at, &mut problem),
+                false => volume_step(volume, placement.with.as_ref(), &at, &mut problem),
+            };
             let target = match (&placement.screen, placement.action, placement.widget) {
                 (Some(to), _, _) => Some(Target::Screen(to.clone())),
                 (None, Some(ActionDocument::Back), _) => Some(Target::Action(Action::Back)),
                 (None, Some(ActionDocument::Home), _) => Some(Target::Action(Action::Home)),
-                (None, Some(ActionDocument::PlayPause), _) => {
-                    Some(Target::Action(Action::PlayPause))
-                }
+                (None, Some(ActionDocument::PlayPause), _) => stepped.map(Target::Action),
                 (None, Some(ActionDocument::VolumeStep), _) => stepped.map(Target::Action),
                 (None, None, Some(widget)) => Some(Target::Widget(widget.widget())),
                 (None, None, None) => item.map(Target::Item),

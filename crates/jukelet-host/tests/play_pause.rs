@@ -108,3 +108,38 @@ fn a_pause_the_output_refuses_marks_the_key() {
         "{log:?}"
     );
 }
+
+/// What the key plays again is read from its `with`, and a `with` that does not fit is refused at its line.
+#[test]
+fn what_the_key_plays_again_is_read_from_the_configuration() {
+    let read = |placement: &str| {
+        let document = HOUSEHOLD.replace(
+            "      pause: { order: 20, action: playback.play-pause }",
+            &format!("      pause: {{ order: 20, action: playback.play-pause{placement} }}"),
+        );
+        parse(&document, "home.yaml").map_err(|problems| {
+            problems
+                .iter()
+                .map(|problem| problem.to_string())
+                .collect::<Vec<_>>()
+        })
+    };
+    for replay in ["always", "after-stop", "never"] {
+        assert!(
+            read(&format!(", with: {{ replay: {replay} }}")).is_ok(),
+            "{replay}"
+        );
+    }
+    let wrong = read(", with: { by: 5 }").unwrap_err();
+    assert!(
+        wrong
+            .iter()
+            .any(|problem| problem.contains("takes `replay` in `with`, not `by`")),
+        "{wrong:?}"
+    );
+    let unknown = read(", with: { replay: sometimes }").unwrap_err();
+    assert!(
+        unknown.iter().any(|problem| problem.contains("sometimes")),
+        "{unknown:?}"
+    );
+}

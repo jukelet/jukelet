@@ -67,8 +67,21 @@ pub enum Action {
     /// ceiling.
     Volume { by: i8 },
     /// `playback.play-pause`: pauses what the station's output plays of Jukelet's, or goes on with what it paused
-    /// (F-ACT-3).
-    PlayPause,
+    /// (F-ACT-3); with neither, plays again the item last asked for, as `replay` says (D19).
+    PlayPause { replay: Replay },
+}
+
+/// Which item the key of play and pause plays again when nothing of Jukelet's plays or is paused (D19).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Replay {
+    /// `always`: the item last asked for, however it ended: it did not play, Jukelet stopped it, or the output
+    /// stopped it by itself, as at the end of a story, or as when someone plays something else on the speaker.
+    #[default]
+    Always,
+    /// `after-stop`: only an item that did not play or that Jukelet stopped, not one the output stopped by itself.
+    AfterStop,
+    /// `never`: nothing; the press is refused.
+    Never,
 }
 
 /// How a screen puts its placements on keys (ADR 0011, F-SCR-2).

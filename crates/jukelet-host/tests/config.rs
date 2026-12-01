@@ -839,7 +839,7 @@ templates:
         (
             "nav.next-page }",
             "nav.next-page, with: { by: 5 } }",
-            "templates.navigation.slots.later.with: only the action `volume.step` takes `with`",
+            "templates.navigation.slots.later.with: only the actions `volume.step` and `playback.play-pause` take `with`",
         ),
         (
             "    name: Music\n",
