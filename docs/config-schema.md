@@ -653,7 +653,7 @@ read at these places:
   refused, and so is every other behaviour. Empty maps are allowed.
   - `core.label`: a text, the name the item is shown with in place of its source's;
   - `core.icon`: an icon written as a placement's (`{ emoji: … }`, `{ file: … }` or both, with the same rules for the
-    file), whose picture the node reads as it reads a placement's;
+    file, and `null` for none), whose picture the node reads as it reads a placement's;
   - `core.hidden`: `true` or `false`; a hidden item's placements are left out of their screens, and the others close
     up in the screen's order, as if it had never been placed there; what a fixed layout's variant says of it is
     passed over.
@@ -668,8 +668,8 @@ read at these places:
   screens, come with collections (row G2); rung 10, a mode, with modes (milestone 0.3).
 - The API's query `behaviour.explain` gives the value of a behaviour for a profile (the station's active profile,
   unless one is given), a screen, a placement, an item and an item type, and every place that sets one there, from the
-  highest rung down to the default, each with its rung and the keys that lead to it, as above. Each is what would apply if
-  the places above it were cleared. A placement's item is the item unless one is given.
+  highest rung down to the default, each with its rung and the keys that lead to it, as above. Each is what would
+  apply if the places above it were cleared. A placement's item is the item unless one is given.
 
 ### Layers as built
 
