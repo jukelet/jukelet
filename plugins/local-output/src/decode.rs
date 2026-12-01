@@ -5,9 +5,9 @@ use crate::http;
 use rodio::{ChannelCount, Decoder, Sample, SampleRate, Source};
 use std::fs::File;
 use std::io::{Read, Seek};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, Sender, SyncSender, sync_channel};
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// How many samples a chunk holds at most: about 50 ms of stereo sound at 44.1 kHz.
@@ -35,7 +35,11 @@ impl Chunk {
 /// What the decoder hands the player.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Decoded {
+    /// How long the item is, as its container says, when the decoder has opened it; none for a stream.
+    Length(Option<Duration>),
     Chunk(Chunk),
+    /// What a radio station names in its stream, said where it comes in the sound.
+    Title(String),
     /// The item came to its end.
     Done,
     /// The item could not be opened or decoded any further, and why.
@@ -52,8 +56,6 @@ pub enum Origin {
 /// A decoder at work. It ends when it has decoded everything, when it fails, or when it is dropped.
 pub struct Decoding {
     pub chunks: Receiver<Decoded>,
-    /// The titles a radio station names in its stream.
-    pub titles: Receiver<String>,
     stop: Arc<AtomicBool>,
 }
 
@@ -66,44 +68,78 @@ impl Drop for Decoding {
 /// Starts decoding on a thread of its own.
 pub fn start(origin: Origin) -> Decoding {
     let (out, chunks) = sync_channel(WAITING);
-    let (titles_in, titles) = std::sync::mpsc::channel();
     let stop = Arc::new(AtomicBool::new(false));
     let stopped = stop.clone();
     std::thread::spawn(move || {
-        let ended = match decode(&origin, &out, titles_in, &stopped) {
+        let ended = match decode(&origin, &out, &stopped) {
             Ok(()) => Decoded::Done,
             Err(reason) => Decoded::Failed(reason),
         };
         let _ = out.send(ended);
     });
-    Decoding {
-        chunks,
-        titles,
-        stop,
-    }
+    Decoding { chunks, stop }
 }
 
-fn decode(
-    origin: &Origin,
-    out: &SyncSender<Decoded>,
-    titles: Sender<String>,
-    stop: &AtomicBool,
-) -> Result<(), String> {
+fn decode(origin: &Origin, out: &SyncSender<Decoded>, stop: &AtomicBool) -> Result<(), String> {
+    let failure = Arc::new(Mutex::new(None));
+    let (titles_in, titles) = std::sync::mpsc::channel();
     match origin {
         Origin::File(path) => {
             let file = File::open(path).map_err(|error| format!("{path}: {error}"))?;
-            let decoder = Decoder::try_from(file).map_err(|error| format!("{path}: {error}"))?;
-            send(decoder, out, stop)
+            let file = Watched::new(file, failure.clone());
+            let decoder = Decoder::builder()
+                .with_data(file)
+                .with_seekable(true)
+                .build()
+                .map_err(|error| format!("{path}: {error}"))?;
+            send(decoder, out, stop, &failure, &titles, path)
         }
         Origin::Stream(url) => {
-            let stream = http::open(url, Some(titles))?;
+            let stream = Watched::new(http::open(url, Some(titles_in))?, failure.clone());
             let mut builder = Decoder::builder().with_data(stream).with_seekable(false);
             if let Some(media_type) = media_type_of(url) {
                 builder = builder.with_mime_type(media_type);
             }
             let decoder = builder.build().map_err(|error| format!("{url}: {error}"))?;
-            send(decoder, out, stop)
+            send(decoder, out, stop, &failure, &titles, url)
         }
+    }
+}
+
+/// A reader that remembers the last error it met: the decoder ends a stream at any error as if it had come to its
+/// end, and this tells the two apart.
+struct Watched<R> {
+    inner: R,
+    failure: Arc<Mutex<Option<String>>>,
+}
+
+impl<R> Watched<R> {
+    fn new(inner: R, failure: Arc<Mutex<Option<String>>>) -> Self {
+        Self { inner, failure }
+    }
+
+    fn watch<T>(&self, result: std::io::Result<T>) -> std::io::Result<T> {
+        if let Err(error) = &result
+            && error.kind() != std::io::ErrorKind::Unsupported
+            && let Ok(mut failure) = self.failure.lock()
+        {
+            *failure = Some(error.to_string());
+        }
+        result
+    }
+}
+
+impl<R: Read> Read for Watched<R> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        let read = self.inner.read(buffer);
+        self.watch(read)
+    }
+}
+
+impl<R: Seek> Seek for Watched<R> {
+    fn seek(&mut self, to: std::io::SeekFrom) -> std::io::Result<u64> {
+        let sought = self.inner.seek(to);
+        self.watch(sought)
     }
 }
 
@@ -126,25 +162,33 @@ fn media_type_of(url: &str) -> Option<&'static str> {
     })
 }
 
-/// Sends the decoded samples in chunks, each of one shape, until the end or until the player no longer listens.
+/// Sends the item's length, then the decoded samples in chunks of whole frames, until the end or until the player no
+/// longer listens. An end that came of a failure to read is a failure.
 fn send<R: Read + Seek + Send + Sync + 'static>(
     mut decoder: Decoder<R>,
     out: &SyncSender<Decoded>,
     stop: &AtomicBool,
+    failure: &Mutex<Option<String>>,
+    titles: &Receiver<String>,
+    what: &str,
 ) -> Result<(), String> {
+    if out.send(Decoded::Length(decoder.total_duration())).is_err() {
+        return Ok(());
+    }
     loop {
         if stop.load(Ordering::Relaxed) {
             return Ok(());
         }
         let channels = decoder.channels();
         let rate = decoder.sample_rate();
-        // A chunk ends where the shape of the sound may change.
-        let length = decoder
-            .current_span_len()
-            .map_or(CHUNK, |left| left.clamp(1, CHUNK));
-        let samples: Vec<Sample> = decoder.by_ref().take(length).collect();
+        // Whole frames, so that a chunk never ends between the channels of one.
+        let width = usize::from(channels.get());
+        let samples: Vec<Sample> = decoder.by_ref().take(CHUNK - CHUNK % width).collect();
         if samples.is_empty() {
-            return Ok(());
+            return match failure.lock().ok().and_then(|mut failure| failure.take()) {
+                Some(reason) => Err(format!("{what}: {reason}")),
+                None => Ok(()),
+            };
         }
         let chunk = Chunk {
             channels,
@@ -153,6 +197,12 @@ fn send<R: Read + Seek + Send + Sync + 'static>(
         };
         if out.send(Decoded::Chunk(chunk)).is_err() {
             return Ok(());
+        }
+        // A title read with these samples is said after them, where it comes in the sound.
+        for title in titles.try_iter() {
+            if out.send(Decoded::Title(title)).is_err() {
+                return Ok(());
+            }
         }
     }
 }
@@ -171,6 +221,40 @@ mod tests {
         assert_eq!(
             media_type_of("http://radio.example/Live.AAC"),
             Some("audio/aac")
+        );
+    }
+}
+
+#[cfg(test)]
+mod watched {
+    use super::*;
+    use std::io::{Cursor, ErrorKind};
+
+    /// A reader that fails after its first bytes, as a connection that breaks does.
+    struct Breaks(Cursor<Vec<u8>>);
+
+    impl Read for Breaks {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            match self.0.read(buffer)? {
+                0 => Err(std::io::Error::new(
+                    ErrorKind::ConnectionReset,
+                    "the connection broke",
+                )),
+                read => Ok(read),
+            }
+        }
+    }
+
+    #[test]
+    fn a_reader_that_breaks_is_remembered() {
+        let failure = Arc::new(Mutex::new(None));
+        let mut watched = Watched::new(Breaks(Cursor::new(vec![1, 2, 3])), failure.clone());
+        let mut all = Vec::new();
+        assert!(watched.read_to_end(&mut all).is_err());
+        assert_eq!(all, [1, 2, 3]);
+        assert_eq!(
+            failure.lock().unwrap().as_deref(),
+            Some("the connection broke")
         );
     }
 }

@@ -38,15 +38,20 @@ Option 1, as the owner decided for a library in the process.
   needs the ALSA headers (`libasound2-dev` on Debian).
 - **Plugin**: `plugins/local-output` (`jukelet-plugin-local-output`), an output of contract 0.2 with one device,
   `speaker`, the machine's default sound device. The device is there once the sound device could be opened; the
-  plugin tries again every ten seconds until it can.
+  plugin tries again every ten seconds until it can. A sound device that fails, as a USB sound card that is unplugged
+  does, ends what played on it, and the device is gone until it opens again.
 - **What it plays**: local files, and streams over plain HTTP (HTTPS through the stream proxy of ADR 0015, row C3),
   in the containers `adts`, `flac`, `mp3`, `mp4`, `ogg`, `wav` and the codecs `aac`, `flac`, `mp3`, `pcm`, `vorbis`.
   Opus and ALAC are not decoded.
-- **Streams**: fetched by a small HTTP/1.0 client of the crate, which follows redirects to `http` addresses and asks
-  for ICY metadata; the titles a station names in its stream are taken out of the sound and reported as what plays.
+- **Streams**: fetched by a small HTTP/1.0 client of the crate, which tries every address a name resolves to, follows
+  redirects to `http` addresses and asks for ICY metadata; the titles a station names in its stream are taken out of
+  the sound and reported as what plays when the sound they come with is heard. A stream that breaks off is reported as
+  stopped with the reason, not as an item that came to its end.
 - **Threads**: the plugin keeps one thread for the sound device, which owns it, and one decoding thread per item.
-  The decoder sends chunks of samples through a bounded channel; the player hands them to the device three seconds
-  ahead of what is heard, so a slow network never holds sound that is decoded, and a long file is never decoded whole.
+  The decoder sends the item's length, then chunks of whole frames through a bounded channel; the player hands them to
+  the device three seconds ahead of what is heard, so a slow network never holds sound that is decoded, and a long file
+  is never decoded whole. What is heard is counted from the samples the device takes, not from the silence that fills
+  a wait for the decoder, and an item ends a moment after its last sound was taken.
   What the player reports is handed to the host when the program calls the plugin's `poll` on the node's thread.
 - **Volume**: in per cent, applied as the square of its share of the loudest, since hearing follows the square of the
   amplitude more closely than the amplitude; 30 per cent at the start unless the setting `volume` says otherwise.
