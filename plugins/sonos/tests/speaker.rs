@@ -151,3 +151,42 @@ fn a_real_household_tells_its_groups() {
         "the room's speaker is a member at its address"
     );
 }
+
+/// A real speaker's events reach the listener: a speaker sends a first event as soon as it grants a subscription.
+/// Silent.
+#[test]
+#[ignore = "needs a real speaker; run by hand with JUKELET_SONOS_HOST"]
+fn a_real_speaker_sends_its_events_to_the_listener() {
+    use jukelet_plugin_sonos::events::{self, Service};
+    let host =
+        std::env::var("JUKELET_SONOS_HOST").expect("JUKELET_SONOS_HOST is the speaker's address");
+    let listener = events::listen().unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let address =
+        events::own_address_towards(&host).expect("this machine has a way to the speaker");
+    let callback = format!("http://{address}:{port}/sonos");
+    let granted = events::subscribe(&host, Service::Rendering, &callback, None).unwrap();
+    println!("granted {} for {:?}", granted.sid, granted.lease);
+    listener.set_nonblocking(true).unwrap();
+    let until = Instant::now() + Duration::from_secs(5);
+    let notified = loop {
+        if let Ok((stream, from)) = listener.accept() {
+            stream.set_nonblocking(false).unwrap();
+            if let Some(notified) = events::receive(stream, from) {
+                break Some(notified);
+            }
+        }
+        if Instant::now() > until {
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    events::unsubscribe(&host, Service::Rendering, &granted.sid);
+    let notified = notified.expect("the speaker's first event came within five seconds");
+    assert_eq!(notified.sid, granted.sid);
+    println!(
+        "volume in the event: {:?}",
+        events::change_of(&notified.body).volume
+    );
+    assert!(events::change_of(&notified.body).volume.is_some());
+}

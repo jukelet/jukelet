@@ -1,16 +1,19 @@
 //! The Sonos plugin on a network of the test's: speakers that answer as Sonos speakers do, as far as the plugin
 //! asks them.
 
-use jukelet_plugin_api::output::{Device, Output, PlayRequest, Position, Transport};
+use jukelet_plugin_api::output::{Device, NowPlaying, Output, PlayRequest, Position, Transport};
 use jukelet_plugin_api::types::{Encoding, Error, HttpStream, LocalFile, PlayableForm};
 use jukelet_plugin_sonos::Sonos;
+use jukelet_plugin_sonos::events::{Granted, Notified, Service};
 use jukelet_plugin_sonos::http::Failed;
 use jukelet_plugin_sonos::speaker::{Description, PositionInfo};
 use jukelet_plugin_sonos::topology::Member;
 use jukelet_plugin_sonos::worker::{ASK, Network};
 use jukelet_sdk::{Recorder, Reported, output};
 use std::collections::{BTreeMap, BTreeSet};
+use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use std::time::Instant;
 
 /// A speaker as the test makes it behave.
@@ -35,14 +38,28 @@ struct Speaker {
     invisible: bool,
     /// How often it was told to stop.
     stops: usize,
+    volume: u8,
+    /// Whether it grants subscriptions to its events.
+    subscribes: bool,
 }
 
-/// The speakers, and how often each was asked how it plays.
+/// The speakers, how often each was asked how it plays, and the subscriptions they granted.
 #[derive(Default)]
 struct Speakers(
     Mutex<BTreeMap<String, Speaker>>,
     Mutex<BTreeMap<String, usize>>,
+    Mutex<Vec<Subscribed>>,
 );
+
+/// A subscription a speaker granted, or a renewal of one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Subscribed {
+    host: String,
+    service: Service,
+    callback: String,
+    sid: String,
+    renewal: bool,
+}
 
 impl Speakers {
     fn add(&self, host: &str, room: &str) {
@@ -65,6 +82,8 @@ impl Speakers {
             coordinator: None,
             invisible: false,
             stops: 0,
+            volume: 30,
+            subscribes: true,
         };
         self.0.lock().unwrap().insert(host.into(), speaker);
     }
@@ -77,6 +96,18 @@ impl Speakers {
                 .get_mut(host)
                 .expect("the test made the speaker"),
         )
+    }
+
+    fn subscribed(&self) -> Vec<Subscribed> {
+        self.2.lock().unwrap().clone()
+    }
+
+    /// The identifier of the subscription to a service of a speaker, as last granted.
+    fn sid(&self, host: &str, service: Service) -> String {
+        (self.subscribed().into_iter().rev())
+            .find(|subscribed| subscribed.host == host && subscribed.service == service)
+            .expect("the plugin subscribed")
+            .sid
     }
 
     fn asked(&self, host: &str) -> usize {
@@ -169,6 +200,52 @@ impl Network for Speakers {
             .collect())
     }
 
+    fn volume(&self, host: &str) -> Result<u8, Failed> {
+        Ok(self.answering(host)?.volume)
+    }
+
+    fn set_volume(&self, host: &str, percent: u8) -> Result<(), Failed> {
+        self.answering(host)?;
+        // A speaker that takes volume in steps of two.
+        self.with(host, |speaker| speaker.volume = percent / 2 * 2);
+        Ok(())
+    }
+
+    fn subscribe(
+        &self,
+        host: &str,
+        service: Service,
+        callback: &str,
+        sid: Option<&str>,
+    ) -> Result<Granted, Failed> {
+        let speaker = self.answering(host)?;
+        if !speaker.subscribes {
+            return Err(Failed(format!("{host}: SUBSCRIBE answered 503")));
+        }
+        let mut subscribed = self.2.lock().unwrap();
+        let sid = sid.map_or_else(
+            || format!("uuid:{host}-{service:?}-{}", subscribed.len()),
+            String::from,
+        );
+        subscribed.push(Subscribed {
+            host: host.into(),
+            service,
+            callback: callback.into(),
+            sid: sid.clone(),
+            renewal: callback.is_empty(),
+        });
+        Ok(Granted {
+            sid,
+            lease: Duration::from_secs(1800),
+        })
+    }
+
+    fn unsubscribe(&self, _: &str, _: Service, _: &str) {}
+
+    fn own_address(&self, _: &str) -> Option<IpAddr> {
+        Some("192.168.1.10".parse().unwrap())
+    }
+
     fn position_info(&self, host: &str) -> Result<PositionInfo, Failed> {
         let speaker = self.answering(host)?;
         Ok(PositionInfo {
@@ -192,7 +269,7 @@ fn room(hosts: &[&str]) -> Room {
     let host = Recorder::new();
     let hosts = hosts.iter().map(|host| String::from(*host)).collect();
     let mut room = Room {
-        plugin: Sonos::on(speakers.clone(), hosts, Box::new(host.clone())),
+        plugin: Sonos::on(speakers.clone(), hosts, Some(41234), Box::new(host.clone())),
         speakers,
         host,
         now: Instant::now(),
@@ -260,7 +337,19 @@ fn the_plugin_passes_the_output_suite() {
 #[test]
 fn speakers_are_found_and_named_by_their_rooms() {
     let mut room = room(&[]);
-    assert_eq!(room.host.take(), [Reported::DevicesChanged]);
+    let volume = |device: &str| Reported::VolumeChanged {
+        device: device.into(),
+        percent: 30,
+    };
+    assert_eq!(
+        room.host.take(),
+        [
+            Reported::DevicesChanged,
+            volume("pokoj-mii"),
+            volume("salon")
+        ],
+        "each speaker says its volume when it is found"
+    );
     let devices = room.plugin.devices().unwrap();
     let names: Vec<(&str, &str)> = devices
         .iter()
@@ -270,7 +359,7 @@ fn speakers_are_found_and_named_by_their_rooms() {
     assert!(
         devices
             .iter()
-            .all(|device| device.accepts.http_schemes == ["http"] && !device.volume)
+            .all(|device| device.accepts.http_schemes == ["http"] && device.volume)
     );
     let mut log = room.plugin.take_log();
     log.sort();
@@ -292,6 +381,7 @@ fn a_speaker_named_in_the_settings_is_found_without_a_search() {
     let mut plugin = Sonos::on(
         speakers,
         vec!["192.168.1.38".into(), "192.168.1.99".into()],
+        None,
         Box::new(host),
     );
     plugin.poll_at(Instant::now());
@@ -515,7 +605,7 @@ fn only_plain_http_streams_in_an_encoding_a_speaker_plays_are_taken() {
             Err(Error::NotSupported)
         );
     }
-    assert_eq!(room.plugin.volume("salon".into()), Err(Error::NotSupported));
+    assert_eq!(room.plugin.volume("salon".into()), Ok(30));
 }
 
 /// A speaker that says it stopped before it began may only be slow to begin; one that has not begun after
@@ -561,7 +651,7 @@ fn a_room_with_a_stereo_pair_is_one_speaker() {
         speaker.invisible = true;
         speaker.coordinator = Some("192.168.1.38".into());
     });
-    let mut plugin = Sonos::on(speakers.clone(), vec![], Box::new(Recorder::new()));
+    let mut plugin = Sonos::on(speakers.clone(), vec![], None, Box::new(Recorder::new()));
     plugin.poll_at(Instant::now());
     let devices = plugin.devices().unwrap();
     assert_eq!(devices.len(), 1);
@@ -605,17 +695,14 @@ fn a_speaker_in_a_group_plays_through_its_coordinator() {
 #[test]
 fn a_speaker_is_told_to_stop_also_without_a_request_of_jukelet_s() {
     let mut room = room(&[]);
+    room.host.take();
     room.plugin.stop("salon".into()).unwrap();
     room.tick();
     assert_eq!(
         room.speakers.with("192.168.1.38", |speaker| speaker.stops),
         1
     );
-    assert_eq!(
-        room.host.take(),
-        [Reported::DevicesChanged],
-        "and nothing is said of a request"
-    );
+    assert_eq!(room.host.take(), [], "and nothing is said of a request");
 }
 
 #[test]
@@ -649,7 +736,7 @@ fn two_rooms_of_one_name_are_said_and_one_is_used() {
     let speakers = Arc::new(Speakers::default());
     speakers.add("192.168.1.38", "Pokój");
     speakers.add("192.168.1.39", "Pokoj");
-    let mut plugin = Sonos::on(speakers, vec![], Box::new(Recorder::new()));
+    let mut plugin = Sonos::on(speakers, vec![], None, Box::new(Recorder::new()));
     plugin.poll_at(Instant::now());
     assert_eq!(plugin.devices().unwrap().len(), 1);
     assert!(
@@ -672,4 +759,297 @@ fn an_address_that_does_not_answer_is_said_once() {
         room.tick();
     }
     assert_eq!(said(&mut room), 0, "not again at each search");
+}
+
+/// An event of a speaker, as its listener hands it over.
+fn event(from: &str, sid: String, last_change: &str) -> Notified {
+    let escaped = last_change
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;");
+    Notified {
+        from: from.parse().unwrap(),
+        sid,
+        body: format!(
+            "<e:propertyset xmlns:e=\"urn:schemas-upnp-org:event-1-0\"><e:property><LastChange>{escaped}</LastChange>\
+             </e:property></e:propertyset>"
+        ),
+    }
+}
+
+#[test]
+fn each_speaker_is_subscribed_to_at_the_listener() {
+    let room = room(&[]);
+    let mut subscribed: Vec<(String, Service, String)> = (room.speakers.subscribed().into_iter())
+        .map(|subscribed| (subscribed.host, subscribed.service, subscribed.callback))
+        .collect();
+    subscribed.sort_by(|a, b| (&a.0, a.1).cmp(&(&b.0, b.1)));
+    let callback = || String::from("http://192.168.1.10:41234/sonos");
+    assert_eq!(
+        subscribed,
+        [
+            ("192.168.1.38".into(), Service::Transport, callback()),
+            ("192.168.1.38".into(), Service::Rendering, callback()),
+            ("192.168.1.38".into(), Service::Topology, callback()),
+            ("192.168.1.40".into(), Service::Transport, callback()),
+            ("192.168.1.40".into(), Service::Rendering, callback()),
+            ("192.168.1.40".into(), Service::Topology, callback()),
+        ]
+    );
+}
+
+#[test]
+fn a_volume_changed_on_the_speaker_is_reported_from_its_event() {
+    let mut room = room(&[]);
+    room.host.take();
+    let sid = room.speakers.sid("192.168.1.38", Service::Rendering);
+    let volume =
+        r#"<Event><InstanceID val="0"><Volume channel="Master" val="44"/></InstanceID></Event>"#;
+    // From another address, or for a subscription the plugin does not hold, it is passed over.
+    room.plugin
+        .deliver(event("192.168.1.66", sid.clone(), volume));
+    room.plugin
+        .deliver(event("192.168.1.38", "uuid:other".into(), volume));
+    room.tick();
+    assert_eq!(room.host.take(), []);
+    room.plugin
+        .deliver(event("192.168.1.38", sid.clone(), volume));
+    room.tick();
+    assert_eq!(
+        room.host.take(),
+        [Reported::VolumeChanged {
+            device: "salon".into(),
+            percent: 44
+        }]
+    );
+    assert_eq!(room.plugin.volume("salon".into()), Ok(44));
+    room.plugin.deliver(event("192.168.1.38", sid, volume));
+    room.tick();
+    assert_eq!(room.host.take(), [], "the same volume again is no change");
+}
+
+#[test]
+fn a_volume_is_set_and_said_as_the_speaker_took_it() {
+    let mut room = room(&[]);
+    room.host.take();
+    room.plugin.set_volume("salon".into(), 25).unwrap();
+    room.tick();
+    assert_eq!(
+        room.host.take(),
+        [Reported::VolumeChanged {
+            device: "salon".into(),
+            percent: 24
+        }],
+        "a speaker of steps of two takes 24"
+    );
+    // Set to what it has, it says so all the same.
+    room.plugin.set_volume("salon".into(), 24).unwrap();
+    room.tick();
+    assert_eq!(room.host.take().len(), 1);
+}
+
+#[test]
+fn a_volume_changed_without_an_event_is_found_by_asking() {
+    let mut room = room(&[]);
+    room.host.take();
+    room.speakers
+        .with("192.168.1.40", |speaker| speaker.volume = 12);
+    for _ in 0..29 {
+        room.tick();
+    }
+    assert_eq!(room.host.take(), [], "not yet");
+    room.tick();
+    assert_eq!(
+        room.host.take(),
+        [Reported::VolumeChanged {
+            device: "pokoj-mii".into(),
+            percent: 12
+        }]
+    );
+}
+
+#[test]
+fn what_a_radio_station_says_it_plays_is_reported_for_the_request() {
+    let mut room = room(&[]);
+    room.plugin
+        .play(
+            "salon".into(),
+            request(5, stream("http://stream.example/trojka.mp3", true)),
+        )
+        .unwrap();
+    room.tick();
+    room.tick();
+    room.host.take();
+    let sid = room.speakers.sid("192.168.1.38", Service::Transport);
+    let uri = "x-rincon-mp3radio://stream.example/trojka.mp3";
+    let said = |content: &str| {
+        format!(
+            r#"<Event><InstanceID val="0"><TransportState val="PLAYING"/><AVTransportURI val="{uri}"/><CurrentTrackMetaData val="{}"/></InstanceID></Event>"#,
+            format!(
+                "<DIDL-Lite><item><r:streamContent>{content}</r:streamContent></item></DIDL-Lite>"
+            )
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+        )
+    };
+    let own_title = format!(
+        r#"<Event><InstanceID val="0"><AVTransportURI val="{uri}"/><CurrentTrackMetaData val="{}"/></InstanceID></Event>"#,
+        "&lt;DIDL-Lite&gt;&lt;item&gt;&lt;dc:title&gt;Trójka &amp;amp; co&lt;/dc:title&gt;&lt;/item&gt;&lt;/DIDL-Lite&gt;"
+    );
+    room.plugin
+        .deliver(event("192.168.1.38", sid.clone(), &own_title));
+    // The speaker's own words of state, and the track's title it makes of the station's address, are not news.
+    room.plugin
+        .deliver(event("192.168.1.38", sid.clone(), &said("ZPSTR_BUFFERING")));
+    let address_title = format!(
+        r#"<Event><InstanceID val="0"><CurrentTrackMetaData val="{}"/></InstanceID></Event>"#,
+        "&lt;DIDL-Lite&gt;&lt;item&gt;&lt;dc:title&gt;trojka.mp3&lt;/dc:title&gt;&lt;/item&gt;&lt;/DIDL-Lite&gt;"
+    );
+    room.plugin
+        .deliver(event("192.168.1.38", sid.clone(), &address_title));
+    room.plugin
+        .deliver(event("192.168.1.38", sid.clone(), &said("Kult - Arahja")));
+    room.plugin
+        .deliver(event("192.168.1.38", sid.clone(), &said("Kult - Arahja")));
+    room.plugin
+        .deliver(event("192.168.1.38", sid, &said("Wiadomości")));
+    room.plugin.poll_at(room.now);
+    let metadata: Vec<NowPlaying> = (room.host.take().into_iter())
+        .filter_map(|report| match report {
+            Reported::MetadataChanged {
+                play: 5, metadata, ..
+            } => Some(metadata),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        metadata,
+        [
+            NowPlaying {
+                title: Some("Arahja".into()),
+                artist: Some("Kult".into()),
+                album: None
+            },
+            NowPlaying {
+                title: Some("Wiadomości".into()),
+                artist: None,
+                album: None
+            }
+        ],
+        "its own title said back is not news, and nothing is said twice"
+    );
+}
+
+#[test]
+fn a_change_of_the_groups_is_seen_without_waiting_for_the_search() {
+    let mut room = room(&[]);
+    room.tick();
+    room.speakers.with("192.168.1.40", |speaker| {
+        speaker.coordinator = Some("192.168.1.38".into())
+    });
+    let sid = room.speakers.sid("192.168.1.40", Service::Topology);
+    room.plugin
+        .deliver(event("192.168.1.40", sid, "<ZoneGroupState/>"));
+    room.tick();
+    room.plugin
+        .play(
+            "pokoj-mii".into(),
+            request(1, stream("http://stream.example/trojka.mp3", true)),
+        )
+        .unwrap();
+    room.speakers.with("192.168.1.38", |speaker| {
+        assert_eq!(speaker.uri, "x-rincon-mp3radio://stream.example/trojka.mp3");
+    });
+}
+
+#[test]
+fn subscriptions_are_renewed_and_a_refused_one_is_asked_for_again() {
+    let mut room = room(&[]);
+    let renewals = |room: &Room| {
+        (room.speakers.subscribed().iter())
+            .filter(|subscribed| subscribed.renewal)
+            .count()
+    };
+    for _ in 0..899 {
+        room.tick();
+    }
+    assert_eq!(renewals(&room), 0);
+    room.tick();
+    assert_eq!(renewals(&room), 6, "at half of their lease");
+
+    let speakers = Arc::new(Speakers::default());
+    speakers.add("192.168.1.38", "Salon");
+    speakers.with("192.168.1.38", |speaker| speaker.subscribes = false);
+    let mut plugin = Sonos::on(
+        speakers.clone(),
+        vec![],
+        Some(41234),
+        Box::new(Recorder::new()),
+    );
+    let start = Instant::now();
+    plugin.poll_at(start);
+    let refused: Vec<String> = (plugin.take_log().into_iter())
+        .filter(|line| line.contains("sends no events"))
+        .collect();
+    assert_eq!(refused.len(), 3, "once for each service: {refused:?}");
+    speakers.with("192.168.1.38", |speaker| speaker.subscribes = true);
+    plugin.poll_at(start + Duration::from_secs(30));
+    assert_eq!(speakers.subscribed().len(), 0, "not at once");
+    plugin.poll_at(start + Duration::from_secs(61));
+    assert_eq!(speakers.subscribed().len(), 3);
+    assert!(
+        plugin.take_log().is_empty(),
+        "the refusal is not said again"
+    );
+}
+
+#[test]
+fn what_a_track_says_it_is_is_reported_unless_it_is_the_item_s_title() {
+    let mut room = room(&[]);
+    room.plugin
+        .play(
+            "salon".into(),
+            request(6, stream("http://node.lan/media/ab.mp3", false)),
+        )
+        .unwrap();
+    room.tick();
+    room.host.take();
+    let sid = room.speakers.sid("192.168.1.38", Service::Transport);
+    let track = |title: &str, creator: &str| {
+        let didl =
+            format!("<DIDL-Lite><item><dc:title>{title}</dc:title>{creator}</item></DIDL-Lite>");
+        format!(
+            r#"<Event><InstanceID val="0"><CurrentTrackMetaData val="{}"/></InstanceID></Event>"#,
+            didl.replace('&', "&amp;")
+                .replace('<', "&lt;")
+                .replace('>', "&gt;")
+        )
+    };
+    room.plugin.deliver(event(
+        "192.168.1.38",
+        sid.clone(),
+        &track("Trójka &amp; co", ""),
+    ));
+    room.plugin.deliver(event(
+        "192.168.1.38",
+        sid,
+        &track("Wielki pożar", "<dc:creator>Strażak Sam</dc:creator>"),
+    ));
+    room.plugin.poll_at(room.now);
+    let metadata: Vec<NowPlaying> = (room.host.take().into_iter())
+        .filter_map(|report| match report {
+            Reported::MetadataChanged { metadata, .. } => Some(metadata),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        metadata,
+        [NowPlaying {
+            title: Some("Wielki pożar".into()),
+            artist: Some("Strażak Sam".into()),
+            album: None
+        }]
+    );
 }
