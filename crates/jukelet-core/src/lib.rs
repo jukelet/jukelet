@@ -154,6 +154,8 @@ pub enum Input {
     },
     /// The store did not take the writes of an [`Effect::Store`]: none of them was kept ([`Event::StateNotKept`]).
     StoreFailed { reason: String },
+    /// What came of an [`Effect::CheckPin`]: whether the digits were the profile's PIN.
+    PinChecked { profile: ConfigKey, right: bool },
     /// The source listed the entries of a container that a press on `surface` entered, as [`Effect::ListEntries`]
     /// asked: they are shown on a list of their own (`core.on-enter`, F-BEH-2), in the order `core.sort` says and
     /// without those hidden for the active profile (`core.hidden`). A surface that went elsewhere since the press is
@@ -283,12 +285,28 @@ pub enum Event {
         from: ConfigKey,
         why: Switch,
     },
-    /// Someone asked for a profile that cannot be chosen on the station, or that a device cannot switch to without
-    /// its PIN, and the active profile stayed.
+    /// Someone asked for a profile that cannot be chosen on the station, or one with a PIN while wrong PINs lock the
+    /// switching to it, and the active profile stayed.
     ProfileSwitchRefused {
         profile: ConfigKey,
         why: SwitchRefusal,
     },
+    /// A press on a key of a profile with a PIN opened the screen of its digits on the surface (F-PRF-10).
+    PinAsked {
+        surface: SurfaceId,
+        profile: ConfigKey,
+    },
+    /// The digits entered were not the profile's PIN; this many wrong ones came in a row.
+    PinRefused {
+        profile: ConfigKey,
+        failures: u32,
+    },
+    /// Wrong PINs locked the station's switching to profiles with a PIN for this many seconds.
+    SwitchingLocked {
+        seconds: u32,
+    },
+    /// The lock that wrong PINs set is over.
+    SwitchingUnlocked,
     /// The output was asked for this volume, for one press on a volume key or for several summed.
     VolumeAsked {
         output: ConfigKey,
@@ -337,8 +355,9 @@ pub enum Event {
 pub enum SwitchRefusal {
     /// The profile is not one of the station's selectable profiles.
     Unselectable,
-    /// The profile asks for a PIN when it is chosen on a device (F-PRF-4).
-    PinNeeded,
+    /// The profile asks for a PIN when it is chosen on a device (F-PRF-4), and wrong PINs locked that for a while
+    /// (F-PRF-10).
+    Locked,
 }
 
 /// Why the station's active profile changed.
@@ -404,6 +423,9 @@ pub enum Effect {
     /// which keeps, say, a journal entry and the record it changes in step when the power is cut (NF-REL-2). A store
     /// that does not take them is answered with [`Input::StoreFailed`].
     Store { batch: Vec<storage::Write> },
+    /// Check whether `pin` is the PIN of the profile, kept as the host keeps it (D26), and answer with
+    /// [`Input::PinChecked`]. A profile without a PIN kept is answered as a wrong one.
+    CheckPin { profile: ConfigKey, pin: String },
 }
 
 /// The application core of one node.
@@ -433,6 +455,12 @@ pub struct Core {
     /// The presses that entered a container whose entries were asked for, by surface.
     entering: BTreeMap<SurfaceId, Entering>,
     household_slots: Vec<Slot>,
+    /// The PIN being entered on the station, if one is: one at a time, whichever surface shows its digits.
+    pin: Option<PinEntry>,
+    /// Wrong PINs in a row since the last right one or the last lock.
+    failures: u32,
+    /// How long wrong PINs still lock the switching to profiles with a PIN, in milliseconds.
+    locked: Option<u64>,
 }
 
 #[derive(Debug, Clone)]
@@ -486,6 +514,9 @@ impl Core {
             lists: BTreeMap::new(),
             entering: BTreeMap::new(),
             household_slots: setup.household_slots,
+            pin: None,
+            failures: 0,
+            locked: None,
         }
     }
 
@@ -539,6 +570,8 @@ impl Core {
         // for the listener before opens for nobody.
         self.remake_lists();
         self.entering.clear();
+        // A PIN being entered was for the profile before.
+        self.pin = None;
         outputs
     }
 
@@ -562,6 +595,7 @@ impl Core {
             || self.playback.waits()
             || self.volumes.waits()
             || self.toggled.is_some()
+            || self.locked.is_some()
     }
 
     /// What a press on a key of an awake surface leads to. Every such press takes away the mark of a start that
@@ -626,17 +660,37 @@ impl Core {
                 outputs
             }
             Pressed::Profile { profile } => {
-                // A profile with a PIN is not switched to on a device until the device can ask for the PIN; the
-                // screen of its digits comes with the rest of row A3 of `docs/plan-0.2.md`.
-                let outputs = if (self.profiles.get(&profile)).is_some_and(|chosen| chosen.pin)
-                    && profile != self.active
-                {
-                    vec![Output::Event(Event::ProfileSwitchRefused {
-                        profile,
-                        why: SwitchRefusal::PinNeeded,
-                    })]
-                } else {
-                    self.switch_profile(profile, Switch::Asked)
+                // A device switches to a profile with a PIN only once the PIN is entered (F-PRF-4), and not at all
+                // while wrong PINs lock it (F-PRF-10).
+                let asks = (self.profiles.get(&profile))
+                    .filter(|chosen| chosen.pin && profile != self.active);
+                let outputs = match asks {
+                    Some(_) if self.locked.is_some() => {
+                        vec![Output::Event(Event::ProfileSwitchRefused {
+                            profile,
+                            why: SwitchRefusal::Locked,
+                        })]
+                    }
+                    Some(chosen) => {
+                        let screen =
+                            pin_screen(chosen, PinShown::Entered(0), &self.household_slots);
+                        self.pin = Some(PinEntry {
+                            profile: profile.clone(),
+                            digits: String::new(),
+                            checking: false,
+                        });
+                        let mut outputs = vec![Output::Event(Event::PinAsked {
+                            surface,
+                            profile: profile.clone(),
+                        })];
+                        outputs.extend((self.navigation).open(
+                            surface,
+                            ScreenId::Pin(profile),
+                            screen,
+                        ));
+                        outputs
+                    }
+                    None => self.switch_profile(profile, Switch::Asked),
                 };
                 if matches!(
                     outputs[..],
@@ -646,6 +700,11 @@ impl Core {
                 }
                 outputs
             }
+            Pressed::Switcher => {
+                let screen = switcher_screen(&self.profiles, &self.household_slots);
+                self.navigation.open(surface, ScreenId::Profiles, screen)
+            }
+            Pressed::Digit { digit } => self.digit(surface, digit),
             Pressed::Item { item, origin } => {
                 let entered = (self.playback.item(item)).filter(|known| {
                     known.has_children && !self.plays_whole(known, origin.as_ref())
@@ -773,6 +832,128 @@ impl Core {
         });
     }
 
+    /// A digit pressed on the screen of a PIN. The last one asks the host to check the PIN; the screen shows how many
+    /// are entered, and takes no more while the check runs.
+    fn digit(&mut self, surface: SurfaceId, digit: u8) -> Vec<Output> {
+        let Some((ScreenId::Pin(profile), _)) = self.navigation.at(surface) else {
+            return Vec::new();
+        };
+        let Some(chosen) = self.profiles.get(&profile).cloned() else {
+            return Vec::new();
+        };
+        // Another surface may have started a PIN for another profile since; this one starts again.
+        let entry = self.pin.get_or_insert_with(|| PinEntry {
+            profile: profile.clone(),
+            digits: String::new(),
+            checking: false,
+        });
+        if entry.profile != profile {
+            *entry = PinEntry {
+                profile: profile.clone(),
+                digits: String::new(),
+                checking: false,
+            };
+        }
+        if entry.checking || digit > 9 {
+            return Vec::new();
+        }
+        entry.digits.push(char::from(b'0' + digit));
+        let entered = entry.digits.len();
+        let id = ScreenId::Pin(profile.clone());
+        let screen = pin_screen(&chosen, PinShown::Entered(entered), &self.household_slots);
+        self.navigation.remake(&id, Some(screen));
+        if entered < profile::PIN_DIGITS {
+            return Vec::new();
+        }
+        entry.checking = true;
+        let pin = core::mem::take(&mut entry.digits);
+        vec![Output::Effect(Effect::CheckPin { profile, pin })]
+    }
+
+    /// The host checked a PIN. The right one switches the station to its profile; a wrong one is said, and the
+    /// digits start again, until so many wrong ones in a row lock the switching for a while and every screen of a
+    /// PIN is left.
+    fn pin_checked(&mut self, profile: ConfigKey, right: bool) -> Vec<Output> {
+        let checked =
+            (self.pin.as_ref()).is_some_and(|entry| entry.profile == profile && entry.checking);
+        if !checked {
+            return Vec::new();
+        }
+        self.pin = None;
+        let id = ScreenId::Pin(profile.clone());
+        if right {
+            self.failures = 0;
+            let mut outputs = self.switch_profile(profile, Switch::Asked);
+            // A profile that can no longer be chosen leaves its digits too.
+            outputs.extend(self.navigation.close(&id));
+            return outputs;
+        }
+        self.failures = self.failures.saturating_add(1);
+        let mut outputs = vec![Output::Event(Event::PinRefused {
+            profile: profile.clone(),
+            failures: self.failures,
+        })];
+        let lockout = self.profiles.lockout();
+        if self.failures >= lockout.failures {
+            self.failures = 0;
+            self.locked = Some(u64::from(lockout.seconds) * 1000);
+            outputs.push(Output::Event(Event::SwitchingLocked {
+                seconds: lockout.seconds,
+            }));
+            let open: Vec<ScreenId> = (self.navigation.made())
+                .filter(|id| matches!(id, ScreenId::Pin(_)))
+                .cloned()
+                .collect();
+            for id in open {
+                outputs.extend(self.navigation.close(&id));
+            }
+            return outputs;
+        }
+        if let Some(chosen) = self.profiles.get(&profile) {
+            let screen = pin_screen(chosen, PinShown::Wrong, &self.household_slots);
+            self.navigation.remake(&id, Some(screen));
+            self.pin = Some(PinEntry {
+                profile,
+                digits: String::new(),
+                checking: false,
+            });
+        }
+        outputs
+    }
+
+    /// Makes the switcher and the screens of PINs that surfaces show or may come back to again, for the profiles as
+    /// they are now: a PIN whose profile no longer has one, or can no longer be chosen, is gone, and so is its entry.
+    fn remake_profile_screens(&mut self, profiles: &Profiles) {
+        let made: Vec<ScreenId> = self.navigation.made().cloned().collect();
+        for id in made {
+            match &id {
+                ScreenId::Profiles => {
+                    let screen = switcher_screen(profiles, &self.household_slots);
+                    self.navigation.remake(&id, Some(screen));
+                }
+                ScreenId::Pin(profile) => {
+                    let chosen = profiles.get(profile).filter(|chosen| chosen.pin);
+                    let entered = (self.pin.as_ref())
+                        .filter(|entry| entry.profile == *profile)
+                        .map_or(0, |entry| entry.digits.len());
+                    let screen = chosen.map(|chosen| {
+                        pin_screen(chosen, PinShown::Entered(entered), &self.household_slots)
+                    });
+                    if screen.is_none()
+                        && self
+                            .pin
+                            .as_ref()
+                            .is_some_and(|entry| entry.profile == *profile)
+                    {
+                        self.pin = None;
+                    }
+                    self.navigation.remake(&id, screen);
+                }
+                ScreenId::Library(_) | ScreenId::Children(_) => {}
+            }
+        }
+    }
+
     /// The source listed the entries of a container a press entered.
     fn listed(&mut self, surface: SurfaceId, item: ItemId, entries: Vec<Item>) -> Vec<Output> {
         let Some(entering) = self
@@ -887,6 +1068,7 @@ impl Core {
             // No collection is kept yet; the first comes with row A3 of `docs/plan-0.2.md`.
             Input::Restored { .. } => Vec::new(),
             Input::StoreFailed { reason } => vec![Output::Event(Event::StateNotKept { reason })],
+            Input::PinChecked { profile, right } => self.pin_checked(profile, right),
             Input::EntriesListed {
                 surface,
                 item,
@@ -902,6 +1084,15 @@ impl Core {
                     }
                     _ => Vec::new(),
                 };
+                if let Some(left) = self.locked {
+                    match left.checked_sub(u64::from(millis)).filter(|left| *left > 0) {
+                        Some(left) => self.locked = Some(left),
+                        None => {
+                            self.locked = None;
+                            outputs.push(Output::Event(Event::SwitchingUnlocked));
+                        }
+                    }
+                }
                 outputs.extend(self.lights.pass(millis));
                 outputs.extend(self.playback.pass(millis));
                 outputs.extend(self.volumes.pass(millis));
@@ -960,6 +1151,7 @@ impl Core {
                 self.playback
                     .set(setup.items, setup.default_output, setup.transformers);
                 self.remake_lists();
+                self.remake_profile_screens(&setup.profiles);
                 outputs.extend(self.navigation.set(shown, profile.home.clone(), marks));
                 self.forget_lists();
                 self.screens = setup.screens;
@@ -1045,6 +1237,101 @@ impl Core {
     fn keep(&mut self, write: storage::Write) {
         self.pending.push(write);
     }
+}
+
+/// A PIN being entered.
+#[derive(Debug, Clone)]
+struct PinEntry {
+    profile: ConfigKey,
+    digits: String,
+    /// Whether the host checks it now.
+    checking: bool,
+}
+
+/// What the screen of a PIN shows above its digits.
+#[derive(Debug, Clone, Copy)]
+enum PinShown {
+    /// How many digits are entered.
+    Entered(usize),
+    /// The last PIN was wrong, and none is entered.
+    Wrong,
+}
+
+/// "Back" first, for a screen the core makes, unless the household's template has it.
+fn back_unless_slotted(slots: &[Slot]) -> Option<Placement> {
+    let slotted = slots
+        .iter()
+        .any(|slot| slot.content == SlotContent::Action(Action::Back));
+    (!slotted).then(|| Placement {
+        key: "back".parse().expect("a valid key"),
+        order: 0,
+        label: String::new(),
+        icon: None,
+        target: Some(Target::Action(Action::Back)),
+    })
+}
+
+/// The screen of the station's selectable profiles, each a key named and drawn as its profile that switches to it,
+/// with the household's template (F-PRF-2).
+fn switcher_screen(profiles: &Profiles, slots: &[Slot]) -> Screen {
+    let keys = (profiles.selectable().iter().enumerate()).map(|(order, profile)| Placement {
+        key: format!("profile-{order}").parse().expect("a valid key"),
+        order: order as i32 + 1,
+        label: profile.name.clone(),
+        icon: profile.icon.clone(),
+        target: Some(Target::Profile(profile.key.clone())),
+    });
+    let placements = back_unless_slotted(slots).into_iter().chain(keys);
+    Screen::new(
+        "profiles".parse().expect("a valid key"),
+        "Profiles",
+        placements,
+    )
+    .expect("the keys of the switcher are distinct")
+    .with_slots(slots.iter().cloned())
+}
+
+/// The screen that asks for the PIN of `profile`: under the profile's name, what is entered so far and then the
+/// digits from 1 to 9 and 0, laid out by the household's template for the surface's grid and paged where the grid
+/// is small (F-PRF-10).
+fn pin_screen(profile: &Profile, shown: PinShown, slots: &[Slot]) -> Screen {
+    let entered = match shown {
+        PinShown::Entered(entered) => {
+            let entered = entered.min(profile::PIN_DIGITS);
+            let mut dots = "●".repeat(entered);
+            dots.push_str(&"○".repeat(profile::PIN_DIGITS - entered));
+            dots
+        }
+        PinShown::Wrong => String::from("✕"),
+    };
+    let progress = Placement {
+        key: "entered".parse().expect("a valid key"),
+        order: 1,
+        label: entered,
+        icon: profile.icon.clone(),
+        target: None,
+    };
+    let digits = [1u8, 2, 3, 4, 5, 6, 7, 8, 9, 0]
+        .into_iter()
+        .enumerate()
+        .map(|(order, digit)| Placement {
+            key: format!("digit-{digit}").parse().expect("a valid key"),
+            order: order as i32 + 2,
+            label: format!("{digit}"),
+            icon: None,
+            target: Some(Target::Action(Action::Digit { digit })),
+        });
+    let placements = back_unless_slotted(slots)
+        .into_iter()
+        .chain([progress])
+        .chain(digits);
+    Screen::new(
+        "pin".parse().expect("a valid key"),
+        profile.name.clone(),
+        placements,
+    )
+    .expect("the keys of a PIN's screen are distinct")
+    .with_slots(slots.iter().cloned())
 }
 
 /// The collections the core keeps across a restart: the host reads each one whole when the core is created and gives

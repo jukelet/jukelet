@@ -5,6 +5,7 @@ use crate::plugins::{Changes, Linked};
 use jukelet_host::config::managed::Managed;
 use jukelet_host::config::watch::Watcher;
 use jukelet_host::config::{Layers, folder_of};
+use jukelet_host::identity::Identity;
 use jukelet_host::node::Node;
 use jukelet_host::server::Server;
 use jukelet_host::storage::{MemoryStore, SqliteStore, Store};
@@ -94,6 +95,12 @@ pub fn start(
     let folder = folder_of(files);
 
     let database = state.map(|folder| folder.join(STATE_DATABASE));
+    // The PINs of the profiles, read once at the start (D26); a file that cannot be read keeps the node from
+    // starting, as one that would let a device past a PIN, or never, must not run unseen.
+    let identity = state
+        .map(Identity::open)
+        .transpose()
+        .map_err(|reason| vec![reason])?;
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     Server::start_with_media(address, pages(), media, move |media| {
         let plugins = Rc::new(Linked::default());
@@ -102,6 +109,9 @@ pub fn start(
             None => Box::new(MemoryStore::default()),
         };
         let mut node = Node::start_keeping(&folder, store, &config, &*plugins, Some(media))?;
+        if let Some(identity) = identity {
+            node.use_identity(identity);
+        }
         // What went wrong at the start is worth a line: a device that is not there, a file that is missing.
         for line in node.take_log() {
             crate::say(&line);

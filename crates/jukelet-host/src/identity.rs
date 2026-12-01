@@ -11,9 +11,8 @@ use std::path::{Path, PathBuf};
 /// The name of the file of identity data in the node's state folder.
 pub const IDENTITY: &str = "identity.json";
 
-/// How many digits a PIN has. The screen of its digits takes it when the last one is pressed, so that a surface of
-/// six keys needs no key to confirm it.
-pub const PIN_DIGITS: usize = 4;
+/// How many digits a PIN has: as many as the screen of its digits takes.
+pub use jukelet_core::profile::PIN_DIGITS;
 
 /// The file as written.
 #[derive(Debug, Default, Serialize, Deserialize)]

@@ -19,7 +19,7 @@ pub mod layers;
 
 use crate::behaviour::{Behaviours, Definitions, Reader};
 use crate::light::{Dim, Light};
-use crate::profile::{Profile, Profiles};
+use crate::profile::{Lockout, Profile, Profiles};
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -316,6 +316,8 @@ pub enum SlotActionDocument {
     VolumeStep,
     #[serde(rename = "playback.play-pause")]
     PlayPause,
+    #[serde(rename = "profile.switcher")]
+    ProfileSwitcher,
 }
 
 /// The template a screen chooses: a template's key, or `false` for none at all.
@@ -394,6 +396,21 @@ pub struct StationDocument {
     /// image is off-centre against its key windows. Without it, nothing is moved.
     #[serde(default)]
     pub shift: Option<ShiftDocument>,
+    /// How many wrong PINs in a row lock the station's switching to profiles with a PIN, and for how long
+    /// (F-PRF-10). Without it, three lock it for five minutes.
+    #[serde(default)]
+    pub pin_lockout: Option<PinLockoutDocument>,
+}
+
+/// A lockout after wrong PINs, as written.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct PinLockoutDocument {
+    /// Wrong PINs in a row, from 1 to 20. Read wide, so that any whole number out of range is refused with the range.
+    pub failures: i64,
+    /// How long: a whole number and `s`, `m` or `h`, as in `5m`.
+    #[serde(rename = "for")]
+    pub lasting: String,
 }
 
 /// A shift as it is written: `right` and `down` in pixels, negative for left and up, each 0 without it, so that a
@@ -551,6 +568,9 @@ pub enum ActionDocument {
     /// Makes the profile of its `with` the station's active one (F-PRF-2).
     #[serde(rename = "profile.switch")]
     ProfileSwitch,
+    /// Opens the screen of the station's selectable profiles (row A3).
+    #[serde(rename = "profile.switcher")]
+    ProfileSwitcher,
 }
 
 /// An item, by its Jukelet identifier or by where a source has it.
@@ -973,6 +993,9 @@ fn template(at: &str, written: &TemplateDocument) -> Result<Vec<Slot>, Vec<Probl
         let content = match (slot.action, slot.widget) {
             (Some(SlotActionDocument::Back), None) => SlotContent::Action(Action::Back),
             (Some(SlotActionDocument::Home), None) => SlotContent::Action(Action::Home),
+            (Some(SlotActionDocument::ProfileSwitcher), None) => {
+                SlotContent::Action(Action::Switcher)
+            }
             (Some(SlotActionDocument::PlayPause), None) => match stepped {
                 Some(action) => SlotContent::Action(action),
                 None => continue,
@@ -1160,6 +1183,9 @@ pub fn validate_with(
                 (None, Some(ActionDocument::ProfileSwitch), _) => switched.map(Target::Profile),
                 (None, Some(ActionDocument::Back), _) => Some(Target::Action(Action::Back)),
                 (None, Some(ActionDocument::Home), _) => Some(Target::Action(Action::Home)),
+                (None, Some(ActionDocument::ProfileSwitcher), _) => {
+                    Some(Target::Action(Action::Switcher))
+                }
                 (None, Some(ActionDocument::PlayPause), _) => stepped.map(Target::Action),
                 (None, Some(ActionDocument::VolumeStep), _) => stepped.map(Target::Action),
                 (None, None, Some(widget)) => Some(Target::Widget(widget.widget())),
@@ -1418,7 +1444,33 @@ pub fn validate_with(
                     ),
                 );
             }
-            let profiles = Profiles::new(selectable, default);
+            let lockout = (station.pin_lockout.as_ref()).map_or(Lockout::default(), |written| {
+                let failures = u32::try_from(written.failures)
+                    .ok()
+                    .filter(|failures| (1..=20).contains(failures));
+                if failures.is_none() {
+                    problem(
+                        format!("{at}.pin-lockout.failures"),
+                        format!("from 1 to 20 wrong PINs in a row; found {}", written.failures),
+                    );
+                }
+                let seconds = seconds(&written.lasting).filter(|seconds| *seconds > 0);
+                if seconds.is_none() {
+                    problem(
+                        format!("{at}.pin-lockout.for"),
+                        format!(
+                            "a time is a whole number above 0 and 's', 'm' or 'h', as in '5m'; found '{}'",
+                            written.lasting
+                        ),
+                    );
+                }
+                Lockout {
+                    failures: failures.unwrap_or(1),
+                    seconds: seconds.unwrap_or(1),
+                }
+            });
+            let profiles =
+                Profiles::new(selectable, default).map(|profiles| profiles.with_lockout(lockout));
             output
                 .zip(profiles)
                 .map(|((instance, device), profiles)| Station {

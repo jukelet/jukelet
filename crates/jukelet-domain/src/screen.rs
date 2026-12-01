@@ -72,6 +72,10 @@ pub enum Action {
     /// `playback.play-pause`: pauses what the station's output plays of Jukelet's, or goes on with what it paused
     /// (F-ACT-3); with neither, plays again the item last asked for, as `replay` says (D19).
     PlayPause { replay: Replay },
+    /// `profile.switcher`: opens the screen the core makes of the station's selectable profiles (F-PRF-2, row A3).
+    Switcher,
+    /// A digit of a PIN, on the screen the core makes to ask for one (F-PRF-10). No configuration writes it.
+    Digit { digit: u8 },
 }
 
 /// Which item the key of play and pause plays again when nothing of Jukelet's plays or is paused (D19).
@@ -279,18 +283,22 @@ impl Screen {
 }
 
 /// What a surface shows: a screen of the configuration's library, or one that the core makes itself: the list of a
-/// container's entries (row C3 of the plan of 0.2), and the profile switcher and the PIN digits to come (row A3). Each
-/// is a variant; code that tells screens apart names every variant, so that a new one is handled where it
-/// must be.
+/// container's entries (row C3 of the plan of 0.2), the profile switcher and the PIN digits (row A3). Each is a
+/// variant; code that tells screens apart names every variant, so that a new one is handled where it must be.
 ///
 /// It is written as text, as the API shows it: a library screen as its configuration key (`stories`,
 /// `classic-tales/stories`). Screens that the core makes are written so that they can be no configuration key: a
-/// list as the item's identifier (`itm_…`), the others starting with `@`.
+/// list as the item's identifier (`itm_…`), the switcher as `@profiles`, and the PIN of a profile as `@pin/<key>`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ScreenId {
     Library(ConfigKey),
     /// The entries of a container, an album or a folder, listed by its source (row C3, F-BEH-2).
     Children(ItemId),
+    /// The station's selectable profiles, each a key that switches to it (F-PRF-2, row A3).
+    Profiles,
+    /// The digits that ask for the PIN of this profile before a device switches to it (F-PRF-4, F-PRF-10). It is a
+    /// dialogue: leaving it, or the surface's leaving, goes back to the screen before it.
+    Pin(ConfigKey),
 }
 
 impl ScreenId {
@@ -300,10 +308,24 @@ impl ScreenId {
     pub fn library(&self) -> Option<&ConfigKey> {
         match self {
             ScreenId::Library(key) => Some(key),
-            ScreenId::Children(_) => None,
+            ScreenId::Children(_) | ScreenId::Profiles | ScreenId::Pin(_) => None,
+        }
+    }
+
+    /// Whether the screen is a dialogue, which a surface leaves for the screen before it rather than keeping it in
+    /// its history, and does not come back to when it attaches again.
+    pub fn dialogue(&self) -> bool {
+        match self {
+            ScreenId::Pin(_) => true,
+            ScreenId::Library(_) | ScreenId::Children(_) | ScreenId::Profiles => false,
         }
     }
 }
+
+/// How the switcher is written.
+const PROFILES: &str = "@profiles";
+/// How the PIN screen of a profile begins.
+const PIN: &str = "@pin/";
 
 impl From<ConfigKey> for ScreenId {
     fn from(key: ConfigKey) -> Self {
@@ -316,6 +338,8 @@ impl fmt::Display for ScreenId {
         match self {
             ScreenId::Library(key) => key.fmt(f),
             ScreenId::Children(item) => item.fmt(f),
+            ScreenId::Profiles => f.write_str(PROFILES),
+            ScreenId::Pin(profile) => write!(f, "{PIN}{profile}"),
         }
     }
 }
@@ -323,8 +347,15 @@ impl fmt::Display for ScreenId {
 impl core::str::FromStr for ScreenId {
     type Err = crate::id::ParseKeyError;
 
-    /// A list is written as its container's identifier, which no configuration key can be: `_` is not in a key.
+    /// A list is written as its container's identifier, which no configuration key can be: `_` is not in a key; the
+    /// others the core makes start with `@`, which is not in a key either.
     fn from_str(text: &str) -> Result<Self, Self::Err> {
+        if text == PROFILES {
+            return Ok(ScreenId::Profiles);
+        }
+        if let Some(profile) = text.strip_prefix(PIN) {
+            return profile.parse().map(ScreenId::Pin);
+        }
         match text.parse::<ItemId>() {
             Ok(item) => Ok(ScreenId::Children(item)),
             Err(_) => text.parse().map(ScreenId::Library),

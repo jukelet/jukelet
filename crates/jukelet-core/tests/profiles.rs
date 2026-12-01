@@ -354,36 +354,6 @@ fn a_key_of_a_profile_switches_to_it_and_one_the_station_does_not_offer_is_refus
     assert_eq!(sent(&outputs, DECK).unwrap().0, ScreenId::from(key("mia")));
 }
 
-/// Until a device can ask for a PIN, it cannot switch to a profile that has one; the API can (F-PRF-4).
-#[test]
-fn a_key_of_a_profile_with_a_pin_is_refused_and_the_api_switches_to_it() {
-    let mut core = Core::new(setup(vec![family(), mia().with_pin()]));
-    core.step(attach(DECK));
-
-    let outputs = core.step(Input::KeyPressed {
-        surface: DECK,
-        key: 1,
-    });
-    assert_eq!(
-        events(&outputs),
-        [&Event::ProfileSwitchRefused {
-            profile: key("mia"),
-            why: SwitchRefusal::PinNeeded,
-        }]
-    );
-    assert_eq!(sent(&outputs, DECK).unwrap().1[1].live, Live::Refused);
-
-    let outputs = core.step(switch("mia"));
-    assert_eq!(
-        events(&outputs)[0],
-        &Event::ProfileSwitched {
-            profile: key("mia"),
-            from: key("family"),
-            why: Switch::Asked,
-        }
-    );
-}
-
 #[test]
 fn a_station_left_alone_goes_back_to_its_default_profile() {
     let mut core = Core::new(setup(vec![family(), mia_returning()]));

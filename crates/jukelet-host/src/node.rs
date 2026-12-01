@@ -14,6 +14,7 @@ pub use api::Media;
 #[cfg(test)]
 mod tests;
 
+use crate::identity::Identity;
 use crate::pictures::{self as named, Pictures};
 use jukelet_api::playback::Now;
 use jukelet_api::stream;
@@ -216,6 +217,8 @@ pub struct Node {
     core: Core,
     /// Where the core's state is kept (ADR 0006): the state database in the node's state folder, or memory.
     store: Box<dyn Store>,
+    /// The PINs of the profiles, kept in the node's state folder (D26); none without one.
+    identity: Option<Identity>,
     /// Time that went by and has not been handed to the core yet.
     unspent: Duration,
     /// How long until the items that sources could not reach are asked for again, while there are any.
@@ -435,6 +438,7 @@ impl Node {
         let mut node = Self {
             core,
             store,
+            identity: None,
             unspent: Duration::ZERO,
             describe_again: (!unreached.is_empty()).then_some(DESCRIBE_SOON),
             unreached,
@@ -492,6 +496,22 @@ impl Node {
     /// The configuration the node runs.
     pub fn config(&self) -> &Config {
         &self.config
+    }
+
+    /// Gives the node the PINs of the profiles, which it checks when a device switches to a profile with one
+    /// (F-PRF-4, D26). A profile that asks for a PIN and has none is said in the log: a device cannot switch to it.
+    /// Without identity data, as without a state folder, no PIN is right.
+    pub fn use_identity(&mut self, identity: Identity) {
+        for profile in self.core.profiles().selectable() {
+            let key = profile.key.to_string();
+            if profile.pin && !identity.has_pin(&key) {
+                self.log.push(format!(
+                    "the profile '{key}' asks for a PIN and has none: a device cannot switch to it until one is set \
+                     with `jukeletd pin {key} --state <folder>`"
+                ));
+            }
+        }
+        self.identity = Some(identity);
     }
 
     /// Gives the node what changes its configuration through the API. Without it the node refuses such
@@ -1080,6 +1100,7 @@ impl Node {
     /// without end (found by the review of B1).
     fn carry_out(&mut self, outputs: Vec<CoreOutput>, tell: bool) {
         let mut failed = Vec::new();
+        let mut checked = Vec::new();
         for output in outputs {
             match output {
                 CoreOutput::Event(event) => {
@@ -1160,6 +1181,13 @@ impl Node {
                                 self.config.station.key
                             ))
                         }
+                        Event::PinRefused { profile, failures } => self.log.push(format!(
+                            "a wrong PIN for the profile '{profile}': {failures} in a row"
+                        )),
+                        Event::SwitchingLocked { seconds } => self.log.push(format!(
+                            "wrong PINs lock the switching of the station '{}' to profiles with a PIN for {seconds} s",
+                            self.config.station.key
+                        )),
                         _ => {}
                     }
                     self.follow(&event);
@@ -1191,12 +1219,30 @@ impl Node {
                     self.set_brightness(surface, percent);
                 }
                 CoreOutput::Effect(Effect::Store { batch }) => self.keep(batch, &mut failed),
+                CoreOutput::Effect(Effect::CheckPin { profile, pin }) => {
+                    let right = match &self.identity {
+                        Some(identity) => identity.check_pin(&profile.to_string(), &pin),
+                        None => {
+                            self.log.push(format!(
+                                "a PIN for the profile '{profile}' was entered, and the node keeps none: it runs \
+                                 without a state folder"
+                            ));
+                            false
+                        }
+                    };
+                    checked.push(Input::PinChecked { profile, right });
+                }
                 CoreOutput::Effect(Effect::ListEntries { surface, item }) => {
                     self.list_entries(surface, item, Duration::ZERO);
                 }
             }
         }
         self.publish();
+        // What came of a PIN is a step of its own, as the answer of a device is.
+        for answer in checked {
+            let answer = self.core.step(answer);
+            self.carry_out(answer, tell);
+        }
         if tell {
             for reason in failed {
                 let answer = self.core.step(Input::StoreFailed { reason });
