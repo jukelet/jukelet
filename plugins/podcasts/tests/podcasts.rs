@@ -391,3 +391,107 @@ fn feeds_are_checked_as_configured() {
         assert!(wrong.check().is_err(), "{wrong:?}");
     }
 }
+
+/// Found by the review of G3: a feed that has never been read is not asked again on every question, its failure is
+/// said, a feed read again between two pages neither repeats nor skips an episode, a feed in another encoding is
+/// read, and a space in the name of a file does not lose the episode.
+#[test]
+fn a_feed_that_fails_is_not_asked_on_every_question_and_says_why() {
+    let feeds = Feeds::default();
+    let mut failing = source(&feeds, HOUR);
+    for _ in 0..5 {
+        let roots = failing.roots().unwrap();
+        assert_eq!(
+            roots[0].subtitle.as_deref(),
+            Some("Not read: https://feeds.test/stories.xml: 404")
+        );
+        assert_eq!(
+            failing.get("episode/stories/story-3".into()),
+            Err(Error::Unreachable(
+                "https://feeds.test/stories.xml: 404".into()
+            ))
+        );
+    }
+    // Once each, until the retry is due.
+    assert_eq!(feeds.asked(), [STORIES, NEWS]);
+
+    // Read before and failing now: the episodes stay, and the feed says why it was not read again.
+    let feeds = Feeds::with(&[(STORIES, STORIES_FEED)]);
+    let mut source = source(&feeds, Duration::ZERO);
+    all(&mut source, "feed/stories");
+    feeds.answer(STORIES, Err("timed out"));
+    assert_eq!(all(&mut source, "feed/stories").len(), 4);
+    let roots = source.roots().unwrap();
+    assert_eq!(roots[0].subtitle.as_deref(), Some("Not read: timed out"));
+    feeds.answer(STORIES, Ok(STORIES_FEED));
+    assert_eq!(source.roots().unwrap()[0].subtitle, None);
+}
+
+#[test]
+fn a_feed_read_again_between_two_pages_continues_where_the_first_ended() {
+    let feeds = Feeds::with(&[(STORIES, STORIES_FEED)]);
+    let mut source = source(&feeds, Duration::ZERO);
+    let first = source
+        .children(
+            "feed/stories".into(),
+            Page {
+                cursor: None,
+                limit: 2,
+            },
+        )
+        .unwrap();
+    // A new episode comes out at the top of the feed.
+    let newer = STORIES_FEED.replace(
+        "    <item>\n      <title>The Fox</title>",
+        "    <item><title>The Cat</title><guid>story-4</guid><pubDate>Thu, 03 Dec 2026 19:00:00 +0100</pubDate>\
+         <enclosure url=\"https://media.test/cat.mp3\" type=\"audio/mpeg\"/></item>\n    <item>\n      <title>The Fox</title>",
+    );
+    feeds.answer(STORIES, Ok(&newer));
+    let second = source
+        .children(
+            "feed/stories".into(),
+            Page {
+                cursor: first.next,
+                limit: 2,
+            },
+        )
+        .unwrap();
+    let ids: Vec<String> = (first.items.into_iter().chain(second.items))
+        .map(|item| item.external)
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            "episode/stories/story-3",
+            "episode/stories/story-2",
+            "episode/stories/http://media.test/bear.ogg?from=feed",
+            "episode/stories/undated",
+        ]
+    );
+}
+
+#[test]
+fn a_feed_in_another_encoding_is_read_and_a_space_in_a_file_name_is_kept() {
+    let mut body = b"<?xml version=\"1.0\" encoding=\"windows-1250\"?><rss version=\"2.0\"><channel><title>Bajki z \
+                     \xA3odzi</title><item><title>Ma\xB3y miecz</title><guid>1</guid>\
+                     <enclosure url=\"https://media.test/Ma ly miecz.mp3\" type=\"audio/mpeg\"/></item>\
+                     </channel></rss>"
+        .to_vec();
+    body.shrink_to_fit();
+    let fetch: Fetch = Arc::new(move |_: &str| Ok(body.clone()));
+    let mut source = Podcasts::answering_at_once(vec![feed("bajki", STORIES, None)], fetch, HOUR);
+    assert_eq!(source.roots().unwrap()[0].title, "Bajki z Łodzi");
+    let episodes = all(&mut source, "feed/bajki");
+    assert_eq!(episodes[0].title, "Mały miecz");
+    assert_eq!(
+        source.forms("episode/bajki/1".into()).unwrap(),
+        [PlayableForm::HttpStream(HttpStream {
+            url: "https://media.test/Ma%20ly%20miecz.mp3".into(),
+            encoding: Encoding {
+                container: Some("mp3".into()),
+                codec: Some("mp3".into()),
+            },
+            live: false,
+        })]
+    );
+}

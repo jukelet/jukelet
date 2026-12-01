@@ -18,7 +18,7 @@ use jukelet_plugin_api::types::{
     Artwork, Encoding, Error, ExternalId, HttpStream, Item, ItemPage, Page, Picture, PlayableForm,
 };
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 /// Fetches a URL and gives its body, or says why it could not. It is called on a thread of the source's own.
@@ -130,13 +130,12 @@ pub struct Podcasts {
 
 struct Followed {
     feed: Feed,
-    read: Option<Read>,
-}
-
-/// What a feed said when it was last read, and when it was last asked.
-struct Read {
-    at: Instant,
-    channel: Channel,
+    /// What the feed said when it was last read.
+    read: Option<Channel>,
+    /// When the last answer came, whether it was read or failed.
+    answered: Option<Instant>,
+    /// Why the last answer could not be read, if it could not.
+    failure: Option<String>,
 }
 
 /// A feed as read.
@@ -178,7 +177,12 @@ impl Podcasts {
     fn asking(feeds: Vec<Feed>, fetch: Fetch, every: Duration, asking: Asking) -> Self {
         Self {
             feeds: (feeds.into_iter())
-                .map(|feed| Followed { feed, read: None })
+                .map(|feed| Followed {
+                    feed,
+                    read: None,
+                    answered: None,
+                    failure: None,
+                })
                 .collect(),
             fetch,
             every,
@@ -193,24 +197,36 @@ impl Podcasts {
             .ok_or(Error::NotFound)
     }
 
-    /// The feed at `index` as last read: read first, or again when it is older than the interval. A feed never
-    /// read is `timeout` until its first answer comes, and `unreachable` when that answer failed.
+    /// The feed at `index` as last read. It is asked when it has not been, again when it was read longer ago than
+    /// the interval, and, when it has never been read, again after a failed answer only once the shorter of the
+    /// interval and [`SHORTEST`] has passed, so that a feed that is gone is not asked on every question. A feed
+    /// never read is `timeout` until its first answer comes, and `unreachable` with the reason while its last
+    /// answer failed.
     fn channel(&mut self, index: usize) -> Result<&Channel, Error> {
         self.take(index)?;
-        let fresh =
-            (self.feeds[index].read.as_ref()).is_some_and(|read| read.at.elapsed() < self.every);
-        if !fresh {
+        let followed = &self.feeds[index];
+        let wait = if followed.read.is_some() {
+            self.every
+        } else {
+            self.every.min(SHORTEST)
+        };
+        if followed
+            .answered
+            .is_none_or(|answered| answered.elapsed() >= wait)
+        {
             self.ask(index)?;
             self.take(index)?;
         }
-        (self.feeds[index].read.as_ref())
-            .map(|read| &read.channel)
-            .ok_or(Error::Timeout)
+        let followed = &self.feeds[index];
+        match (&followed.read, &followed.failure) {
+            (Some(channel), _) => Ok(channel),
+            (None, Some(failure)) => Err(Error::Unreachable(failure.clone())),
+            (None, None) => Err(Error::Timeout),
+        }
     }
 
     /// Takes the answer that came for the feed at `index`, if one did. A failed answer, or one that is not a feed,
-    /// leaves what was read before, which is then not asked again before the interval; it is an error only for a
-    /// feed that has never been read.
+    /// leaves what was read before and is kept as the feed's failure until an answer is read.
     fn take(&mut self, index: usize) -> Result<(), Error> {
         let key = &self.feeds[index].feed.key;
         let came = self.answers.lock().map_err(|_| broken())?.came.remove(key);
@@ -218,14 +234,13 @@ impl Podcasts {
             return Ok(());
         };
         let followed = &mut self.feeds[index];
-        let read = body
-            .map_err(Error::Unreachable)
-            .and_then(|body| channel(&body).map_err(Error::Unreachable));
-        let at = Instant::now();
-        match (read, &mut followed.read) {
-            (Ok(channel), read) => *read = Some(Read { at, channel }),
-            (Err(_), Some(read)) => read.at = at,
-            (Err(error), None) => return Err(error),
+        followed.answered = Some(Instant::now());
+        match body.and_then(|body| channel(&body)) {
+            Ok(channel) => {
+                followed.read = Some(channel);
+                followed.failure = None;
+            }
+            Err(failure) => followed.failure = Some(failure),
         }
         Ok(())
     }
@@ -241,10 +256,10 @@ impl Podcasts {
             // A fetch that panics is a failed one, so that the feed is not left asked for ever.
             let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| fetch(&url)))
                 .unwrap_or_else(|_| Err("the fetch failed".into()));
-            if let Ok(mut answers) = answers.lock() {
-                answers.asked.remove(&key);
-                answers.came.insert(key, answer);
-            }
+            // Also after a panic elsewhere, so that the feed is not left asked for ever.
+            let mut answers = answers.lock().unwrap_or_else(PoisonError::into_inner);
+            answers.asked.remove(&key);
+            answers.came.insert(key, answer);
         };
         match self.asking {
             Asking::AtOnce => job(),
@@ -259,17 +274,20 @@ impl Podcasts {
     }
 
     /// The item of the feed at `index`: under its configured name, else under the title it gives itself once it
-    /// has been read, else under its key.
+    /// has been read, else under its key. While its last answer could not be read, its second line says why, also
+    /// when it shows the episodes read before.
     fn feed_item(&mut self, index: usize) -> Item {
         let read = self.channel(index).ok().cloned();
-        let feed = &self.feeds[index].feed;
+        let Followed { feed, failure, .. } = &self.feeds[index];
         let title = (feed.name.as_ref().map(|name| name.trim().to_owned()))
             .or_else(|| read.as_ref().map(|channel| channel.title.clone()))
             .unwrap_or_else(|| feed.key.clone());
         Item {
             external: format!("feed/{}", feed.key),
             title,
-            subtitle: None,
+            subtitle: failure
+                .as_ref()
+                .map(|failure| format!("Not read: {failure}")),
             duration_ms: None,
             artwork: read.and_then(|channel| channel.artwork).map(Artwork::Url),
             playable: false,
@@ -306,25 +324,30 @@ impl Source for Podcasts {
     }
 
     fn children(&mut self, id: ExternalId, page: Page) -> Result<ItemPage, Error> {
-        let start = match &page.cursor {
-            None => 0,
-            Some(cursor) => cursor
-                .parse::<usize>()
-                .map_err(|_| Error::Other(format!("'{cursor}' is not a cursor of this source")))?,
-        };
         // A page of none would never move on.
         let limit = (page.limit as usize).max(1);
         match parse(&id) {
             Some(Id::Feed(key)) => {
                 let index = self.index(key)?;
                 let episodes = &self.channel(index)?.episodes;
-                let end = start.saturating_add(limit);
-                let items = (episodes.iter().skip(start).take(limit))
-                    .map(|found| episode(key, found))
-                    .collect();
+                // The cursor is the guid of the last episode given, so that a feed read again between two pages
+                // neither repeats nor skips an episode that was there before.
+                let start = match &page.cursor {
+                    None => 0,
+                    Some(after) => {
+                        let at = (episodes.iter()).position(|episode| &episode.guid == after);
+                        at.ok_or_else(|| {
+                            Error::Other(format!(
+                                "the episode '{after}' that the page continues from is no longer in the feed"
+                            ))
+                        })? + 1
+                    }
+                };
+                let page: Vec<&Episode> = episodes.iter().skip(start).take(limit).collect();
+                let more = start.saturating_add(page.len()) < episodes.len();
                 Ok(ItemPage {
-                    items,
-                    next: (end < episodes.len()).then(|| end.to_string()),
+                    next: (more.then(|| page.last().map(|last| last.guid.clone()))).flatten(),
+                    items: page.into_iter().map(|found| episode(key, found)).collect(),
                 })
             }
             Some(Id::Episode(..)) => {
@@ -405,8 +428,8 @@ const ITUNES: &str = "http://www.itunes.com/dtds/podcast-1.0.dtd";
 /// episode whose `guid` an earlier one has; the newest come first, and those without a date of release last, in
 /// the feed's order.
 fn channel(body: &[u8]) -> Result<Channel, String> {
-    let text = std::str::from_utf8(body).map_err(|_| "the feed is not in UTF-8".to_owned())?;
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let text = decoded(body)?;
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
     // Without a document type: a feed needs none, and its entities are a way to make a small file large.
     let document = roxmltree::Document::parse(text)
         .map_err(|error| format!("the feed is not XML: {error}"))?;
@@ -445,7 +468,8 @@ fn channel(body: &[u8]) -> Result<Channel, String> {
 
 fn episode_of(item: roxmltree::Node<'_, '_>, channel_artwork: Option<&String>) -> Option<Episode> {
     let enclosure = child(item, "enclosure")?;
-    let url = enclosure.attribute("url")?.trim().to_owned();
+    // A space in a file's name, as feeds written by hand have, is written as an address needs it.
+    let url = enclosure.attribute("url")?.trim().replace(' ', "%20");
     if !web_address(&url) {
         return None;
     }
@@ -465,6 +489,37 @@ fn episode_of(item: roxmltree::Node<'_, '_>, channel_artwork: Option<&String>) -
         encoding: encoding(enclosure.attribute("type").unwrap_or_default(), &url),
         url,
     })
+}
+
+/// The text of a feed in the encoding its XML declaration names, or in UTF-8 without one; a mark of the byte order
+/// at its start wins over both, as XML has it.
+fn decoded(body: &[u8]) -> Result<String, String> {
+    let declared = declared_encoding(body).unwrap_or("utf-8");
+    let encoding = encoding_rs::Encoding::for_label(declared.as_bytes())
+        .ok_or_else(|| format!("the feed is in the encoding '{declared}', which is not known"))?;
+    let (text, used, malformed) = encoding.decode(body);
+    if malformed {
+        return Err(format!("the feed is not in {}, as it says", used.name()));
+    }
+    Ok(text.into_owned())
+}
+
+/// The value of `encoding` in the XML declaration at the start of a feed, read as ASCII, which every encoding a
+/// declaration may name writes it in apart from UTF-16, whose mark of the byte order says it.
+fn declared_encoding(body: &[u8]) -> Option<&str> {
+    let body = body.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(body);
+    let end = (body.iter()).position(|byte| *byte == b'>')?;
+    let declaration = std::str::from_utf8(body.get(..end)?)
+        .ok()?
+        .strip_prefix("<?xml")?;
+    let (_, rest) = declaration.split_once("encoding")?;
+    let rest = rest.trim_start().strip_prefix('=')?.trim_start();
+    let quote = rest
+        .chars()
+        .next()
+        .filter(|quote| matches!(quote, '"' | '\''))?;
+    let rest = &rest[1..];
+    Some(&rest[..rest.find(quote)?])
 }
 
 /// The first child of `node` named `name` in no namespace, as RSS writes its own elements.
@@ -584,7 +639,7 @@ fn released(written: &str) -> Option<(String, i64)> {
     } else {
         rfc_822(written)?
     };
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+    if !(1..=12).contains(&month) || !(1..=days_in(year, month)).contains(&day) {
         return None;
     }
     let (hours, minutes, seconds) = time;
@@ -596,12 +651,25 @@ fn released(written: &str) -> Option<(String, i64)> {
     Some((format!("{year:04}-{month:02}-{day:02}"), moment))
 }
 
+/// How many days the month has in that year.
+fn days_in(year: i64, month: i64) -> i64 {
+    match month {
+        2 if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
+}
+
 type Parts = (i64, i64, i64, (i64, i64, i64), i64);
 
 fn rfc_822(written: &str) -> Option<Parts> {
-    // The day of the week is optional and says nothing the date does not.
+    // The day of the week is optional, with its comma or without it, and says nothing the date does not.
     let date = written.split_once(',').map_or(written, |(_, date)| date);
-    let mut words = date.split_whitespace();
+    let mut words = date.split_whitespace().peekable();
+    if words.peek()?.starts_with(|c: char| c.is_ascii_alphabetic()) {
+        words.next();
+    }
     let day: i64 = words.next()?.parse().ok()?;
     let month = words.next()?.get(..3)?.to_ascii_lowercase();
     let month = [
@@ -663,7 +731,8 @@ fn zone_822(zone: &str) -> Option<i64> {
         "CST" | "MDT" => -6,
         "MST" | "PDT" => -7,
         "PST" => -8,
-        _ if zone.starts_with(['+', '-']) => return offset(zone),
+        // Written `+0100` as RFC 822 has it, or `+01:00` as some feeds write it.
+        _ if zone.starts_with(['+', '-']) => return offset(&zone.replace(':', "")),
         _ => 0,
     };
     Some(hours * 3600)
@@ -717,8 +786,31 @@ mod tests {
             released("2024-02-29"),
             Some(("2024-02-29".into(), 1_709_164_800))
         );
+        assert_eq!(
+            released("Mon 30 Nov 2026 06:00:00 +01:00"),
+            Some(("2026-11-30".into(), 1_796_014_800))
+        );
+        assert_eq!(released("2026-02-30"), None);
+        assert_eq!(released("31 Apr 2026 06:00 GMT"), None);
         assert_eq!(released("yesterday"), None);
         assert_eq!(released("Mon, 32 Nov 2026 06:00:00 GMT"), None);
+    }
+
+    #[test]
+    fn a_feed_is_read_in_the_encoding_it_declares() {
+        let latin = b"<?xml version=\"1.0\" encoding=\"ISO-8859-2\"?><rss/>";
+        assert_eq!(declared_encoding(latin), Some("ISO-8859-2"));
+        let mut polish = b"<?xml version='1.0' encoding='windows-1250'?><rss>".to_vec();
+        polish.extend([0xA3, 0xF3, 0x64, 0x9F]); // "Łódź"
+        polish.extend(b"</rss>");
+        assert!(decoded(&polish).unwrap().contains("Łódź"));
+        assert_eq!(declared_encoding(b"<rss/>"), None);
+        assert!(
+            decoded(b"<rss>\xFF</rss>")
+                .unwrap_err()
+                .contains("not in UTF-8")
+        );
+        assert!(decoded(b"<?xml encoding=\"klingon\"?><rss/>").is_err());
     }
 
     #[test]

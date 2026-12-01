@@ -12,6 +12,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+encoding_rs = { workspace = true }
 jukelet-plugin-api = { workspace = true }
 roxmltree = { workspace = true }
 

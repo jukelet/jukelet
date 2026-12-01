@@ -968,6 +968,7 @@ dependencies = [
 name = "jukelet-plugin-podcasts"
 version = "0.0.0"
 dependencies = [
+ "encoding_rs",
  "jukelet-plugin-api",
  "jukelet-sdk",
  "roxmltree",
