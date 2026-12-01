@@ -64,6 +64,7 @@ fn node() -> Core {
         transformers: Vec::new(),
         light: None,
         behaviours: Default::default(),
+        household_slots: Vec::new(),
     });
     core.step(Input::SurfaceAttached {
         surface: DECK,

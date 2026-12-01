@@ -638,8 +638,9 @@ read at these places:
 - A behaviour's key has a dot (`core.next`, `core.gesture.long-press`). In the household's and a profile's
   `behaviours` a key without a dot is an item type, whose value is a map of behaviours, as the draft's `album: {
   core.on-enter: play }`. The item types are those of the domain model: `artist`, `album`, `track`, `playlist`,
-  `podcast`, `episode`, `station`, `file`, `folder`, `collection` and `series`. Sources do not say yet what type their
-  items are, so the rungs of item types apply only where the type is known. A behaviour that applies to some types
+  `podcast`, `episode`, `station`, `file`, `folder`, `collection` and `series`. A source says the type of its items if
+  it knows it (contract 0.4; the local files source says `folder` and `file`, the radio source `station`), so the rungs
+  of item types apply only where the type is known. A behaviour that applies to some types
   only has its default for an item of another type, whatever any place sets.
 - Within one layer, a behaviour or an item type of the household's `behaviours` is in one document only, as every
   key of a top-level section is (an entity, in the words of "Layers as built"): two files of the layer `files` that
@@ -649,8 +650,8 @@ read at these places:
   does not apply to, a value of another kind, a profile that is not there, a map by item type on a screen, a
   placement or an item, and `profiles` in the household's or a profile's `behaviours`.
 - The behaviours the program has are the overrides of an item (F-SRC-6; row C2, 2026-12-01), each set on items only
-  (`items.<item>` and `items.<item>.profiles.<profile>`), as the draft's section 5 shows them; anywhere else they are
-  refused, and so is every other behaviour. Empty maps are allowed.
+  (`items.<item>` and `items.<item>.profiles.<profile>`), as the draft's section 5 shows them, and what entering a
+  container does (F-BEH-2; row C3), set anywhere. Every other behaviour is refused. Empty maps are allowed.
   - `core.label`: a text, the name the item is shown with in place of its source's;
   - `core.icon`: an icon written as a placement's (`{ emoji: … }`, `{ file: … }` or both, with the same rules for the
     file, and `null` for none), whose picture the node reads as it reads a placement's;
@@ -663,9 +664,28 @@ read at these places:
   item's, so that a household can still name one tile otherwise; the item's are what a placement without them shows
   instead of the source's title, and so does the now-playing widget. The draft does not say whether a placement's
   label is the higher of the two; as built it is, as a placement is above its item at rung 8. "In lists", the entries
-  of a container that a screen lists, come with that screen (row C3). `core.on-enter` comes with row C3 and
-  `core.next` with row D3 (decided by the owner on 2026-12-01). Collections, which share rungs 6 and 7 with
+  of a container that its list shows, are named, given icons and hidden by the same values, for the active profile.
+  `core.next` comes with row D3 (decided by the owner on 2026-12-01). Collections, which share rungs 6 and 7 with
   screens, come with collections (row G2); rung 10, a mode, with modes (milestone 0.3).
+- A container is an item with entries: an album, a folder, a playlist or a podcast, as its source describes it. Two
+  behaviours say what a press on one does (row C3, 2026-12-01). They are set in every place: in the household and a
+  profile, by item type for `album`, `folder`, `playlist` and `podcast` (the types they apply to), and on screens,
+  placements and items; for any other type they keep their default.
+  - `core.on-enter`: `list` (the default) or `play`. `list` asks the item's source for its entries and shows them on a
+    screen of their own; `play` plays the item as a whole, where its source offers it in a form to play (an album in
+    a service's or a playlist's form), and lists it otherwise, as a folder of files, which has no such form; the files
+    of a folder play one after another only with the queue of row D3.
+  - `core.sort`: `source` (the default), the entries in the order their source lists them, or `title`, by the names
+    they are shown with (their `core.label`, or else their title), ignoring case.
+
+  Both are read for the container where it was pressed: on a placement, its screen's and placement's values count as
+  well. The list shows at most 500 entries, each a key that plays it or, for a container, enters it in turn, as the
+  same behaviours say for it. The list has the household's layout template, or else "back" as its first key; it is
+  named after the container, as its `core.label` says, and the API shows it as the container's identifier
+  (`itm_…`). A change of the configuration or a switch of the profile makes a list that a surface shows again, as
+  the new values say; a source that does not list the entries marks the key that was pressed, and the log says why.
+  Entries are not cached: a list is asked of its source each time it is entered. Podcasts have a source with the RSS
+  source of row G3.
 - The API's query `behaviour.explain` gives the value of a behaviour for a profile (the station's active profile,
   unless one is given), a screen, a placement, an item and an item type, and every place that sets one there, from the
   highest rung down to the default, each with its rung and the keys that lead to it, as above. Each is what would

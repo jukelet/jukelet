@@ -68,6 +68,7 @@ fn setup(
         transformers: Vec::new(),
         light,
         behaviours: Default::default(),
+        household_slots: Vec::new(),
     }
 }
 

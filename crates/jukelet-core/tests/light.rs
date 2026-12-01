@@ -34,6 +34,7 @@ fn core(light: Option<Light>) -> Core {
         transformers: Vec::new(),
         light,
         behaviours: Default::default(),
+        household_slots: Vec::new(),
     })
 }
 

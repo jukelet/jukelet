@@ -97,6 +97,7 @@ fn node() -> Core {
         transformers: vec![Transformer::FileServer, Transformer::StreamProxy],
         light: None,
         behaviours: Default::default(),
+        household_slots: Vec::new(),
     })
 }
 

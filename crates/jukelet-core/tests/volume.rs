@@ -50,6 +50,7 @@ fn setup(ceiling: u8) -> Setup {
         transformers: vec![],
         light: None,
         behaviours: Default::default(),
+        household_slots: Vec::new(),
     }
 }
 

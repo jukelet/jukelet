@@ -29,19 +29,20 @@ pub use volume::{LOUDEST, VOLUME_ANSWER, VolumeRefusal};
 
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
+use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
-use behaviour::{Behaviours, Context, HIDDEN, Value};
+use behaviour::{BY_TITLE, Behaviours, Context, HIDDEN, LABEL, ON_ENTER, PLAY, SORT, Value};
 use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::item::Item;
 use jukelet_domain::layout::Grid;
 use jukelet_domain::playback::{Accepts, NotPlayable, Plan, Transformer};
-use jukelet_domain::screen::{Placement, Screen, ScreenId};
+use jukelet_domain::screen::{Action, Placement, Screen, ScreenId, Slot, SlotContent, Target};
 use jukelet_domain::tile::Tile;
 use light::{Light, Lights};
 use navigation::{Navigation, Pressed};
-use playback::Playback;
+use playback::{Origin, Playback};
 use profile::{Profile, Profiles};
 use volume::Volumes;
 
@@ -68,6 +69,9 @@ pub struct Setup {
     /// names and icons they give, and does not see the items hidden for it: their placements are left out of their
     /// screens (F-SRC-6).
     pub behaviours: Behaviours,
+    /// The slots of the household's layout template, which the screens the core makes have: the list of a container's
+    /// entries. Without them, such a list has "back" as its first key.
+    pub household_slots: Vec<Slot>,
 }
 
 /// A control surface attached to the node. The host gives each attached surface a handle and uses it in every
@@ -150,6 +154,18 @@ pub enum Input {
     },
     /// The store did not take the writes of an [`Effect::Store`]: none of them was kept ([`Event::StateNotKept`]).
     StoreFailed { reason: String },
+    /// The source listed the entries of a container that a press on `surface` entered, as [`Effect::ListEntries`]
+    /// asked: they are shown on a list of their own (`core.on-enter`, F-BEH-2), in the order `core.sort` says and
+    /// without those hidden for the active profile (`core.hidden`). A surface that went elsewhere since the press is
+    /// left where it is, and so is one that pressed something else since.
+    EntriesListed {
+        surface: SurfaceId,
+        item: ItemId,
+        entries: Vec<Item>,
+    },
+    /// The source did not list the entries: the key that was pressed is marked as refused, if the surface still shows
+    /// it.
+    EntriesNotListed { surface: SurfaceId, item: ItemId },
 }
 
 /// One request to an output to play something. The core numbers its requests, and the output names the request
@@ -301,6 +317,11 @@ pub enum Event {
     StateNotKept {
         reason: String,
     },
+    /// A press entered a container whose source did not list its entries.
+    EntriesNotListed {
+        surface: SurfaceId,
+        item: ItemId,
+    },
     /// A press on a volume key changed nothing, for this reason; the key is marked as refused.
     VolumeRefused {
         surface: SurfaceId,
@@ -363,6 +384,9 @@ pub enum Effect {
     Resume { output: ConfigKey },
     /// Make the surface this bright, in per cent. A surface that has no brightness to set ignores it.
     SetBrightness { surface: SurfaceId, percent: u8 },
+    /// Ask the source of a container for its entries, described as the setup's items are, and answer with
+    /// [`Input::EntriesListed`] or [`Input::EntriesNotListed`]. A press on `surface` entered it.
+    ListEntries { surface: SurfaceId, item: ItemId },
     /// Set the output's volume, in per cent. The output reports the volume it took with [`Input::VolumeChanged`].
     SetVolume { output: ConfigKey, percent: u8 },
     /// Apply these writes to the node's store, all of them or none (ADR 0006). The writes of one step are one batch,
@@ -392,6 +416,27 @@ pub struct Core {
     toggled: Option<Toggled>,
     /// What the core asked to keep in this step, given to the host as one [`Effect::Store`] at its end.
     pending: Vec<storage::Write>,
+    /// The entries of the containers whose lists a surface shows or may come back to, and where each was entered
+    /// from, so that a list is made again when the behaviours change.
+    lists: BTreeMap<ItemId, List>,
+    /// The presses that entered a container whose entries were asked for, by surface.
+    entering: BTreeMap<SurfaceId, Entering>,
+    household_slots: Vec<Slot>,
+}
+
+#[derive(Debug, Clone)]
+struct List {
+    entries: Vec<Item>,
+    from: Option<Origin>,
+}
+
+#[derive(Debug, Clone)]
+struct Entering {
+    item: ItemId,
+    key: usize,
+    /// The screen and page the surface showed: the list opens, or the key is marked, only while it is the same.
+    at: Option<(ScreenId, usize)>,
+    from: Option<Origin>,
 }
 
 #[derive(Debug, Clone)]
@@ -427,7 +472,16 @@ impl Core {
             idle: 0,
             toggled: None,
             pending: Vec::new(),
+            lists: BTreeMap::new(),
+            entering: BTreeMap::new(),
+            household_slots: setup.household_slots,
         }
+    }
+
+    /// The name of a screen a surface can be on, as people read it: a library screen's from the configuration, and a
+    /// list's its container's, as the active profile sees it.
+    pub fn screen_name(&self, screen: &ScreenId) -> Option<&str> {
+        self.navigation.screen(screen).map(Screen::name)
     }
 
     /// The station's profiles: those that can be chosen on it, and its default.
@@ -461,6 +515,10 @@ impl Core {
         // The new listener sees the screens without what is hidden for them, and with what is hidden only for the
         // one before. Every surface is home already, which the screens all have.
         outputs.extend(self.navigation.set(shown, home, false));
+        // Every surface is home, so no list is shown any more; their entries are forgotten, and a container entered
+        // for the listener before opens for nobody.
+        self.remake_lists();
+        self.entering.clear();
         outputs
     }
 
@@ -487,11 +545,16 @@ impl Core {
     }
 
     /// What a press on a key of an awake surface leads to. Every such press takes away the mark of a start that
-    /// timed out.
+    /// timed out, and leaves a container that a press on the surface entered before unopened.
     fn press(&mut self, surface: SurfaceId, key: usize) -> Vec<Output> {
         self.playback.forget_failure();
+        self.entering.remove(&surface);
         match self.navigation.press(surface, key) {
-            Pressed::Handled(outputs) => outputs,
+            Pressed::Handled(outputs) => {
+                // "Back" or another screen may have left a list that no surface comes back to.
+                self.forget_lists();
+                outputs
+            }
             Pressed::Volume { by } => {
                 let output = self.playback.default_output().clone();
                 let outputs = self.volumes.step(surface, &output, by);
@@ -553,6 +616,23 @@ impl Core {
                 outputs
             }
             Pressed::Item { item, origin } => {
+                let entered = (self.playback.item(item)).filter(|known| {
+                    known.has_children && !self.plays_whole(known, origin.as_ref())
+                });
+                if entered.is_some() {
+                    let at = self.navigation.at(surface);
+                    let from = origin;
+                    self.entering.insert(
+                        surface,
+                        Entering {
+                            item,
+                            key,
+                            at,
+                            from,
+                        },
+                    );
+                    return vec![Output::Effect(Effect::ListEntries { surface, item })];
+                }
                 let outputs = self.playback.play(surface, item, origin);
                 if matches!(outputs[..], [Output::Event(Event::PlayRefused { .. })]) {
                     self.navigation.refuse(surface, key);
@@ -560,6 +640,144 @@ impl Core {
                 outputs
             }
         }
+    }
+
+    /// Whether a press on a container plays it as a whole rather than listing its entries: `core.on-enter` says
+    /// `play` for it where it was pressed, and its source offers it in a form to play (F-BEH-2).
+    fn plays_whole(&self, container: &Item, from: Option<&Origin>) -> bool {
+        let context = self.context(container, from);
+        let play = matches!(self.behaviours.value(ON_ENTER, &context), Some(Value::Text(word)) if word == PLAY);
+        play && !container.forms.is_empty()
+    }
+
+    /// The context of the behaviours of an item for the active profile, where it was pressed: a placement of a library
+    /// screen gives the screen's and the placement's rungs; an entry of a list gives none.
+    fn context<'a>(&'a self, item: &Item, from: Option<&'a Origin>) -> Context<'a> {
+        let screen = from.and_then(|from| from.screen.library());
+        Context {
+            profile: Some(&self.active),
+            item_type: item.item_type,
+            screen,
+            placement: from
+                .filter(|_| screen.is_some())
+                .map(|from| &from.placement),
+            item: Some(item.id),
+        }
+    }
+
+    /// The list of a container's entries as the active profile sees it: the entries the source listed in the order
+    /// `core.sort` says for the container where it was entered, without those `core.hidden` hides, each a key that
+    /// plays or enters it, under the container's name; with the household's template, or else with "back" first.
+    fn list_screen(&self, container: ItemId) -> Option<Screen> {
+        let list = self.lists.get(&container)?;
+        let known = self.playback.item(container)?;
+        let profile = Some(&self.active);
+        let of = |entry: &Item| Context {
+            profile,
+            item_type: entry.item_type,
+            item: Some(entry.id),
+            ..Context::default()
+        };
+        let name = |item: &Item, context: &Context| match self.behaviours.value(LABEL, context) {
+            Some(Value::Text(label)) if !label.is_empty() => label.clone(),
+            _ => item.title.clone(),
+        };
+        let mut entries: Vec<(usize, &Item, String)> = (list.entries.iter().enumerate())
+            .filter(|(_, entry)| {
+                self.behaviours.value(HIDDEN, &of(entry)) != Some(&Value::Boolean(true))
+            })
+            .map(|(index, entry)| (index, entry, name(entry, &of(entry)).to_lowercase()))
+            .collect();
+        let sort = self
+            .behaviours
+            .value(SORT, &self.context(known, list.from.as_ref()));
+        if matches!(sort, Some(Value::Text(word)) if word == BY_TITLE) {
+            entries.sort_by(|a, b| (&a.2, a.0).cmp(&(&b.2, b.0)));
+        }
+        let back = (self.household_slots.iter())
+            .any(|slot| slot.content == SlotContent::Action(Action::Back));
+        let placement = |key: String, order: usize, target: Target| Placement {
+            key: key.parse().expect("an entry's key is a slug"),
+            order: order as i32,
+            label: String::new(),
+            icon: None,
+            target: Some(target),
+        };
+        let back = (!back).then(|| placement("back".into(), 0, Target::Action(Action::Back)));
+        let placements = back
+            .into_iter()
+            .chain(
+                (entries.into_iter().enumerate()).map(|(order, (index, entry, _))| {
+                    placement(format!("entry-{index}"), order + 1, Target::Item(entry.id))
+                }),
+            );
+        let title = name(known, &self.context(known, list.from.as_ref()));
+        let key = "entries".parse().expect("a valid key");
+        let screen = Screen::new(key, title, placements).ok()?;
+        Some(screen.with_slots(self.household_slots.iter().cloned()))
+    }
+
+    /// Makes the lists that surfaces show or may come back to again, as the behaviours or the profile now say, and
+    /// forgets the entries of the others.
+    fn remake_lists(&mut self) {
+        self.forget_lists();
+        let made: Vec<ScreenId> = self.navigation.made().cloned().collect();
+        for id in made {
+            let ScreenId::Children(item) = id else {
+                continue;
+            };
+            if let Some(screen) = self.list_screen(item) {
+                self.navigation.remake(&id, screen);
+            }
+        }
+    }
+
+    /// Forgets the lists that no surface shows or may come back to, and the entries in them that nothing else uses.
+    fn forget_lists(&mut self) {
+        let navigation = &self.navigation;
+        (self.lists).retain(|item, _| navigation.made().any(|id| *id == ScreenId::Children(*item)));
+        let lists = &self.lists;
+        self.playback.forget_listed(|item| {
+            (lists.values()).any(|list| list.entries.iter().any(|entry| entry.id == item))
+        });
+    }
+
+    /// The source listed the entries of a container a press entered.
+    fn listed(&mut self, surface: SurfaceId, item: ItemId, entries: Vec<Item>) -> Vec<Output> {
+        let Some(entering) = self
+            .entering
+            .remove(&surface)
+            .filter(|entering| entering.item == item)
+        else {
+            return Vec::new();
+        };
+        if self.navigation.at(surface) != entering.at {
+            return Vec::new();
+        }
+        self.playback.learn(&entries);
+        let from = entering.from;
+        self.lists.insert(item, List { entries, from });
+        let outputs = match self.list_screen(item) {
+            Some(screen) => (self.navigation).open(surface, ScreenId::Children(item), screen),
+            None => Vec::new(),
+        };
+        self.forget_lists();
+        outputs
+    }
+
+    /// The source did not list the entries of a container a press entered.
+    fn not_listed(&mut self, surface: SurfaceId, item: ItemId) -> Vec<Output> {
+        let Some(entering) = self
+            .entering
+            .remove(&surface)
+            .filter(|entering| entering.item == item)
+        else {
+            return Vec::new();
+        };
+        if self.navigation.at(surface) == entering.at {
+            self.navigation.refuse(surface, entering.key);
+        }
+        vec![Output::Event(Event::EntriesNotListed { surface, item })]
     }
 
     /// The output did not pause or go on as a press asked: the key is marked as refused, if the surface still shows
@@ -592,6 +810,7 @@ impl Core {
                 outputs
             }
             Input::SurfaceDetached { surface } => {
+                self.entering.remove(&surface);
                 if self
                     .toggled
                     .as_ref()
@@ -623,6 +842,12 @@ impl Core {
             // No collection is kept yet; the first comes with row A3 of `docs/plan-0.2.md`.
             Input::Restored { .. } => Vec::new(),
             Input::StoreFailed { reason } => vec![Output::Event(Event::StateNotKept { reason })],
+            Input::EntriesListed {
+                surface,
+                item,
+                entries,
+            } => self.listed(surface, item, entries),
+            Input::EntriesNotListed { surface, item } => self.not_listed(surface, item),
             Input::TimePassed { millis } => {
                 self.idle = self.idle.saturating_add(u64::from(millis));
                 let mut outputs = match self.returns_after() {
@@ -682,9 +907,13 @@ impl Core {
                 if switched {
                     outputs.extend(self.navigation.restart(profile.home.clone()));
                 }
+                // The lists are made again with the new behaviours and template before the surfaces are settled on
+                // them, so that a list that is shorter now leaves a surface on a page it has.
+                self.behaviours = setup.behaviours;
+                self.household_slots = setup.household_slots;
+                self.remake_lists();
                 outputs.extend(self.navigation.set(shown, profile.home.clone(), marks));
                 self.screens = setup.screens;
-                self.behaviours = setup.behaviours;
                 self.playback
                     .set(setup.items, setup.default_output, setup.transformers);
                 outputs.extend(self.lights.set(setup.light));
@@ -824,6 +1053,7 @@ mod tests {
             transformers: Vec::new(),
             light: None,
             behaviours: Default::default(),
+            household_slots: Vec::new(),
         })
     }
 

@@ -71,6 +71,7 @@ fn setup_with(replay: Replay) -> Setup {
         transformers: vec![],
         light: None,
         behaviours: Default::default(),
+        household_slots: Vec::new(),
     }
 }
 

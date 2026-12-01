@@ -82,6 +82,7 @@ fn setup(selectable: Vec<Profile>) -> Setup {
         transformers: Vec::new(),
         light: None,
         behaviours: Default::default(),
+        household_slots: Vec::new(),
     }
 }
 
