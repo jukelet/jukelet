@@ -12,6 +12,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+symphonia = { workspace = true }
 jukelet-plugin-api = { workspace = true }
 
 [dev-dependencies]

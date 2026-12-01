@@ -913,6 +913,7 @@ version = "0.0.0"
 dependencies = [
  "jukelet-plugin-api",
  "jukelet-sdk",
+ "symphonia",
 ]
 
 [[package]]
