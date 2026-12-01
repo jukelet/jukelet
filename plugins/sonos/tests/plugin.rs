@@ -1122,7 +1122,22 @@ fn a_transport_event_of_another_uri_ends_the_request_and_one_of_a_state_is_asked
     ));
     room.plugin.poll_at(room.now);
     assert_eq!(room.speakers.asked("192.168.1.38"), before + 1);
-    // Another URI: someone else gave the speaker something to play.
+    // An event of another URI that came late, while the speaker plays Jukelet's: the speaker is asked, and the request
+    // goes on.
+    let stale = r#"<Event><InstanceID val="0"><AVTransportURI val="x-sonos-spotify:track"/></InstanceID></Event>"#;
+    room.plugin
+        .deliver(event("192.168.1.38", sid.clone(), stale));
+    room.plugin.poll_at(room.now);
+    let ended = |reported: Vec<Reported>| {
+        (reported.into_iter())
+            .filter(|report| matches!(report, Reported::TransportChanged { .. }))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ended(room.host.take()), [], "a late event ends nothing");
+    // Another URI: someone else gave the speaker something to play, as it says when it is asked.
+    room.speakers.with("192.168.1.38", |speaker| {
+        speaker.uri = "x-sonos-spotify:track".into()
+    });
     room.plugin.deliver(event(
         "192.168.1.38",
         sid,
