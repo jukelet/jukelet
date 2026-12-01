@@ -436,6 +436,26 @@ pub struct ProfileDocument {
     /// someone switches.
     #[serde(default, rename = "return")]
     pub return_to_default: Option<ReturnDocument>,
+    /// How the profile is switched to on a device (F-PRF-4).
+    #[serde(default)]
+    pub switch: Option<SwitchDocument>,
+}
+
+/// How a profile is switched to on a device, as written.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct SwitchDocument {
+    /// `required`: a device asks for the profile's PIN, which is not configuration but set with `jukeletd pin` and
+    /// kept as a hash in the node's state folder (D26).
+    #[serde(default)]
+    pub pin: Option<PinDocument>,
+}
+
+/// Whether a profile has a PIN, as written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PinDocument {
+    Required,
 }
 
 /// The return of a station to its default profile, as written.
@@ -1241,6 +1261,12 @@ pub fn validate_with(
         let mut known = Profile::new(key.clone(), profile.name.clone(), profile.home.clone())
             .with_volume_ceiling(volume_ceiling);
         known.icon = icon;
+        if let Some(SwitchDocument {
+            pin: Some(PinDocument::Required),
+        }) = &profile.switch
+        {
+            known = known.with_pin();
+        }
         if let Some(written) = &profile.return_to_default {
             match seconds(&written.after_inactivity).filter(|after| *after > 0) {
                 Some(after) => known = known.returning_after(after),

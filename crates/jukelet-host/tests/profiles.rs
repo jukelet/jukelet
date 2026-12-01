@@ -230,3 +230,33 @@ fn a_key_of_a_profile_switches_and_the_station_returns_when_left_alone() {
         "a return is logged"
     );
 }
+
+/// `switch: { pin: required }` marks a profile that a device switches to only with its PIN (F-PRF-4, D26); the PIN is
+/// not written in the configuration.
+#[test]
+fn a_profile_that_asks_for_a_pin_is_read_and_nothing_else_is_taken() {
+    let with = |switch: &str| {
+        document().replacen(
+            "return: { after-inactivity: 2m } }",
+            &format!("return: {{ after-inactivity: 2m }}, switch: {switch} }}"),
+            1,
+        )
+    };
+    let config = parse(&with("{ pin: required }"), "home.yaml").unwrap();
+    let profiles = &config.station.profiles;
+    assert!(profiles.get(&key("mia")).unwrap().pin);
+    assert!(!profiles.get(&key("family")).unwrap().pin);
+
+    for wrong in [
+        "{ pin: \"1234\" }",
+        "{ pin: optional }",
+        "{ card-replaces-pin: true }",
+    ] {
+        let refused = parse(&with(wrong), "home.yaml").unwrap_err();
+        let said: Vec<String> = refused.iter().map(ToString::to_string).collect();
+        assert!(
+            said.iter().any(|line| line.contains("profiles.mia")),
+            "{wrong}: {said:?}"
+        );
+    }
+}
