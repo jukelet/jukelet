@@ -15,7 +15,8 @@ pub struct Member {
     /// Its address, from the location of its description.
     pub host: Option<String>,
     pub room: String,
-    /// A speaker that plays only as a part of another, as the second of a stereo pair or a subwoofer does.
+    /// A unit that is not a speaker of its own: one that plays only as a part of another, as the second of a stereo
+    /// pair or the subwoofer and the surrounds of a home theatre do, or a bridge of the household's network.
     pub invisible: bool,
 }
 
@@ -27,18 +28,24 @@ pub fn members(state: &str) -> Vec<Member> {
             continue;
         };
         for member in xml::elements(group.content, "ZoneGroupMember") {
-            let Some(udn) = member.attribute("UUID") else {
-                continue;
-            };
-            let host = (member.attribute("Location"))
-                .and_then(|location| host_of(&location).map(str::to_owned));
-            members.push(Member {
-                udn,
-                coordinator: coordinator.clone(),
-                host,
-                room: member.attribute("ZoneName").unwrap_or_default(),
-                invisible: member.attribute("Invisible").as_deref() == Some("1"),
-            });
+            // The satellites of a home theatre are written inside the member they play for.
+            let satellites =
+                xml::elements(member.content, "Satellite").map(|satellite| (satellite, true));
+            for (unit, satellite) in std::iter::once((member, false)).chain(satellites) {
+                let Some(udn) = unit.attribute("UUID") else {
+                    continue;
+                };
+                let flag = |name: &str| unit.attribute(name).as_deref() == Some("1");
+                let host = (unit.attribute("Location"))
+                    .and_then(|location| host_of(&location).map(str::to_owned));
+                members.push(Member {
+                    udn,
+                    coordinator: coordinator.clone(),
+                    host,
+                    room: unit.attribute("ZoneName").unwrap_or_default(),
+                    invisible: satellite || flag("Invisible") || flag("IsZoneBridge"),
+                });
+            }
         }
     }
     members
@@ -78,6 +85,9 @@ mod tests {
               </ZoneGroupMember>
               <ZoneGroupMember UUID="RINCON_E01400" Location="http://192.168.1.24:1400/xml/device_description.xml" ZoneName="Pokój Mii" Invisible="1"/>
             </ZoneGroup>
+            <ZoneGroup Coordinator="RINCON_F01400" ID="RINCON_F01400:2">
+              <ZoneGroupMember UUID="RINCON_F01400" Location="http://192.168.1.25:1400/xml/device_description.xml" ZoneName="Boost" IsZoneBridge="1"/>
+            </ZoneGroup>
           </ZoneGroups></ZoneGroupState>"#;
         let members = members(state);
         let described: Vec<(&str, &str, Option<&str>, bool)> = members
@@ -112,7 +122,9 @@ mod tests {
                     Some("192.168.1.22"),
                     false
                 ),
+                ("RINCON_D01400", "RINCON_C01400", Some("192.168.1.23"), true),
                 ("RINCON_E01400", "RINCON_C01400", Some("192.168.1.24"), true),
+                ("RINCON_F01400", "RINCON_F01400", Some("192.168.1.25"), true),
             ]
         );
         assert_eq!(members[2].room, "Pokój Mii");

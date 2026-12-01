@@ -12,6 +12,10 @@ use std::time::{Duration, Instant};
 /// How often a speaker that plays one of Jukelet's requests is asked how it is doing.
 pub const ASK: Duration = Duration::from_secs(1);
 
+/// How long a speaker that says it stopped may take to begin the request it was handed before the request is taken
+/// for one it cannot play.
+pub const OPENING: Duration = Duration::from_secs(5);
+
 /// What the plugin needs of the network. The plugin uses [`Lan`]; tests put speakers of their own in its place.
 pub trait Network: Send + Sync + 'static {
     /// The addresses of the speakers that answer a search.
@@ -72,6 +76,8 @@ pub const MISSES: u8 = 3;
 /// Looks for the speakers of the network, a search at a time, and remembers what it found.
 pub struct Searcher {
     hosts: Vec<String>,
+    /// What the last search had to say, so that a line is logged when it is new, not at every search.
+    said: BTreeSet<String>,
     /// The speakers found before, by UDN, with how many searches in a row missed them.
     known: BTreeMap<String, (Found, u8)>,
 }
@@ -81,6 +87,7 @@ impl Searcher {
     pub fn new(hosts: Vec<String>) -> Self {
         Self {
             hosts,
+            said: BTreeSet::new(),
             known: BTreeMap::new(),
         }
     }
@@ -150,8 +157,23 @@ impl Searcher {
                 .collect(),
         };
         found.sort_by(|a, b| a.description.udn.cmp(&b.description.udn));
-        let mut names = BTreeSet::new();
-        found.retain(|speaker| names.insert(crate::device_id(&speaker.description)));
+        let mut names: BTreeMap<String, String> = BTreeMap::new();
+        found.retain(|speaker| {
+            let name = crate::device_id(&speaker.description);
+            match names.get(&name) {
+                Some(kept) => {
+                    log.push(format!(
+                        "the Sonos rooms '{kept}' and '{}' have the same name, '{name}'; only '{kept}' is used",
+                        speaker.description.room
+                    ));
+                    false
+                }
+                None => {
+                    names.insert(name, speaker.description.room.clone());
+                    true
+                }
+            }
+        });
         // A speaker found before stays for a few searches that miss it.
         let mut known = BTreeMap::new();
         for speaker in &found {
@@ -159,14 +181,21 @@ impl Searcher {
         }
         for (udn, (speaker, missed)) in std::mem::take(&mut self.known) {
             let name = crate::device_id(&speaker.description);
-            if !known.contains_key(&udn) && missed + 1 < MISSES && names.insert(name) {
+            if !known.contains_key(&udn) && missed + 1 < MISSES && !names.contains_key(&name) {
+                names.insert(name, speaker.description.room.clone());
                 found.push(speaker.clone());
                 known.insert(udn, (speaker, missed + 1));
             }
         }
         self.known = known;
         found.sort_by(|a, b| a.description.udn.cmp(&b.description.udn));
-        (found, log)
+        // What was said at the last search and still holds is not said again.
+        let new: Vec<String> = (log.iter())
+            .filter(|line| !self.said.contains(*line))
+            .cloned()
+            .collect();
+        self.said = log.into_iter().collect();
+        (found, new)
     }
 }
 
@@ -208,8 +237,10 @@ struct Active {
     /// The URI the speaker was handed; a speaker that plays another has been given something else.
     uri: String,
     reported: Option<Transport>,
-    /// How often the speaker was asked about it.
-    asked: u32,
+    /// When the speaker was handed the request.
+    since: Instant,
+    /// Whether the speaker has said that it transitions or plays the request: a stop after that is its end.
+    moved: bool,
     /// When the speaker is next asked about it.
     next: Instant,
     /// How many questions in a row went unanswered: a speaker that does not answer is said once, and asked more
@@ -281,7 +312,8 @@ impl Worker {
                             play,
                             uri,
                             reported: None,
-                            asked: 0,
+                            since: now,
+                            moved: false,
                             next: now,
                             unanswered: 0,
                         };
@@ -344,13 +376,22 @@ impl Worker {
                 }
             };
             let play = active.play;
-            active.asked += 1;
-            // A speaker that was handed something else was given it by someone else: Jukelet's request is over.
+            // A speaker that was handed something else was given it by someone else: Jukelet's request is over. The
+            // first answer may still be about what the speaker did before.
             let own = uri == active.uri;
-            // The first answer after the request may still be about what the speaker did before.
-            let settled = active.reported.is_some() || active.asked > 1;
+            if own
+                && matches!(
+                    state.as_str(),
+                    "TRANSITIONING" | "PLAYING" | "PAUSED_PLAYBACK"
+                )
+            {
+                active.moved = true;
+            }
+            // A speaker that says it stopped before it ever moved may only not have begun: it stopped for good once
+            // it moved, or when it has not moved for longer than a stream takes to open.
+            let settled = active.moved || now.saturating_duration_since(active.since) >= OPENING;
             let transport = match state.as_str() {
-                _ if !own && settled => Transport::Stopped,
+                _ if !own && active.reported.is_some() => Transport::Stopped,
                 "PLAYING" => Transport::Playing,
                 "PAUSED_PLAYBACK" => Transport::Paused,
                 // A speaker that cannot open a stream stops at once, without having played.
