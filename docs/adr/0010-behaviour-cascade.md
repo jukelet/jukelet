@@ -1,6 +1,6 @@
 # 0010. Behaviour cascade
 
-- Status: proposed
+- Status: accepted (2026-12-01, by the project owner)
 - Date: 2026-11-29
 - Requirements: F-BEH-1 to F-BEH-4, F-SRC-6, F-SCR-1, F-ACT-7, F-PRF-13, C-02
 
