@@ -1204,3 +1204,5 @@ from a MacBook on the same network, while building row C7:
 - On 2026-12-01, a key of `playback.play-pause` (C9) paused a story on the MacBook's own output at 20 per cent and
   went on with it, each reported at once: the sound device holds what it was handed. Whether it was heard was not
   asked.
+- The same day, Radio Paradise's MP3 stream on the MacBook's own output at 15 per cent was paused for 20 s and went on:
+  the stream is closed on pause and opened again, and it played on afterwards.
