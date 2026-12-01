@@ -484,6 +484,12 @@ impl Core {
         self.navigation.screen(screen).map(Screen::name)
     }
 
+    /// Whether the core knows an item: one of the configuration's, or an entry of a list that a surface shows or may
+    /// come back to, or that an output plays or may play again.
+    pub fn knows(&self, item: ItemId) -> bool {
+        self.playback.item(item).is_some()
+    }
+
     /// The station's profiles: those that can be chosen on it, and its default.
     pub fn profiles(&self) -> &Profiles {
         &self.profiles
@@ -643,11 +649,12 @@ impl Core {
     }
 
     /// Whether a press on a container plays it as a whole rather than listing its entries: `core.on-enter` says
-    /// `play` for it where it was pressed, and its source offers it in a form to play (F-BEH-2).
+    /// `play` for it where it was pressed, and its source offers it in a form that the station's output plays
+    /// (F-BEH-2). Otherwise its entries are listed, so that the press leads somewhere.
     fn plays_whole(&self, container: &Item, from: Option<&Origin>) -> bool {
         let context = self.context(container, from);
         let play = matches!(self.behaviours.value(ON_ENTER, &context), Some(Value::Text(word)) if word == PLAY);
-        play && !container.forms.is_empty()
+        play && self.playback.playable(container)
     }
 
     /// The context of the behaviours of an item for the active profile, where it was pressed: a placement of a library
@@ -726,9 +733,8 @@ impl Core {
             let ScreenId::Children(item) = id else {
                 continue;
             };
-            if let Some(screen) = self.list_screen(item) {
-                self.navigation.remake(&id, screen);
-            }
+            let screen = self.list_screen(item);
+            self.navigation.remake(&id, screen);
         }
     }
 
@@ -907,15 +913,17 @@ impl Core {
                 if switched {
                     outputs.extend(self.navigation.restart(profile.home.clone()));
                 }
-                // The lists are made again with the new behaviours and template before the surfaces are settled on
-                // them, so that a list that is shorter now leaves a surface on a page it has.
+                // The lists are made again with the new items, behaviours and template before the surfaces are settled
+                // on them, so that a list that is shorter now leaves a surface on a page it has, and one whose
+                // container is gone is left as a screen that is gone.
                 self.behaviours = setup.behaviours;
                 self.household_slots = setup.household_slots;
-                self.remake_lists();
-                outputs.extend(self.navigation.set(shown, profile.home.clone(), marks));
-                self.screens = setup.screens;
                 self.playback
                     .set(setup.items, setup.default_output, setup.transformers);
+                self.remake_lists();
+                outputs.extend(self.navigation.set(shown, profile.home.clone(), marks));
+                self.forget_lists();
+                self.screens = setup.screens;
                 outputs.extend(self.lights.set(setup.light));
                 self.volumes.set_ceiling(profile.volume_ceiling);
                 self.profiles = setup.profiles;

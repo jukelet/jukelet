@@ -350,3 +350,88 @@ fn an_answer_for_a_surface_that_went_elsewhere_opens_nothing() {
     assert_eq!(shown(&outputs), None);
     assert!(events(&outputs).is_empty(), "{outputs:?}");
 }
+
+#[test]
+fn a_container_the_output_cannot_play_as_a_whole_is_listed() {
+    let mut config = setup(&config(
+        json!({ "behaviours": { "album": { "core.on-enter": "play" } } }),
+    ));
+    config.items[0].forms = vec![Form::ServiceUri {
+        service: "spotify".parse().unwrap(),
+        uri: "spotify:album:1".into(),
+    }];
+    let mut core = Core::new(config);
+    core.step(Input::SurfaceAttached {
+        surface: DECK,
+        grid: Grid::new(2, 3).unwrap(),
+        name: "deck".into(),
+    });
+    core.step(Input::OutputAttached {
+        output: key("speaker"),
+        accepts: Accepts {
+            schemes: vec![Scheme::Http],
+            ..Accepts::default()
+        },
+    });
+    let album = core.step(press(0));
+    assert_eq!(
+        effects(&album),
+        [&Effect::ListEntries {
+            surface: DECK,
+            item: id(ALBUM)
+        }]
+    );
+}
+
+#[test]
+fn a_list_entered_again_on_another_surface_is_shown_anew_on_both() {
+    const PANEL: SurfaceId = SurfaceId(2);
+    let mut core = start(&config(json!({})));
+    core.step(Input::SurfaceAttached {
+        surface: PANEL,
+        grid: Grid::new(2, 3).unwrap(),
+        name: "panel".into(),
+    });
+    enter_folder(&mut core);
+    core.step(Input::KeyPressed {
+        surface: PANEL,
+        key: 1,
+    });
+    // The source lists fewer entries now.
+    let outputs = core.step(Input::EntriesListed {
+        surface: PANEL,
+        item: id(FOLDER),
+        entries: entries()[..2].to_vec(),
+    });
+    let deck = outputs.iter().find_map(|output| match output {
+        Output::Effect(Effect::ShowTiles { surface, tiles, .. }) if *surface == DECK => Some(
+            tiles
+                .iter()
+                .filter(|tile| **tile != Tile::default())
+                .count(),
+        ),
+        _ => None,
+    });
+    assert_eq!(
+        deck,
+        Some(3),
+        "the deck shows back and the two entries: {outputs:?}"
+    );
+}
+
+#[test]
+fn a_list_whose_container_left_the_configuration_is_left_as_a_screen_that_is_gone() {
+    let config = config(json!({}));
+    let mut core = start(&config);
+    enter_folder(&mut core);
+    let mut changed = setup(&config);
+    changed.items.retain(|item| item.id != id(FOLDER));
+    let outputs = core.step(Input::SetupChanged {
+        setup: Box::new(changed),
+    });
+    assert!(events(&outputs).contains(&&Event::ScreenShown {
+        surface: DECK,
+        screen: ScreenId::Library(key("home")),
+        page: 0,
+    }));
+}

@@ -238,15 +238,38 @@ impl Navigation {
         let Some(shown) = self.surfaces.get_mut(&surface) else {
             return Vec::new();
         };
-        self.screens.made.insert(id.clone(), screen);
         shown.refused = None;
-        let to = shown.trail.visit(id);
-        self.forget_unused();
-        vec![Output::Event(Event::ScreenShown {
+        let to = shown.trail.visit(id.clone());
+        let mut events = vec![Output::Event(Event::ScreenShown {
             surface,
             screen: to.screen,
             page: to.page,
-        })]
+        })];
+        events.extend(self.replace(id, screen));
+        self.forget_unused();
+        events
+    }
+
+    /// Puts a screen the core made in the place of the one made before with its identifier. Other surfaces that show
+    /// it stay on it, on the nearest page it has, and say so if the page changed; their tiles follow with the step.
+    fn replace(&mut self, id: ScreenId, screen: Screen) -> Vec<Output> {
+        self.screens.made.insert(id.clone(), screen);
+        let mut events = Vec::new();
+        for (&surface, shown) in &mut self.surfaces {
+            let at = &mut shown.trail.at;
+            if at.screen != id {
+                continue;
+            }
+            if let Some((_, page)) = resolve(&self.screens, at, shown.grid)
+                && core::mem::replace(&mut at.page, page.number) != page.number
+            {
+                events.push(Output::Event(Event::PageTurned {
+                    surface,
+                    page: at.page,
+                }));
+            }
+        }
+        events
     }
 
     /// A screen a surface can be on, whatever made it.
@@ -259,11 +282,19 @@ impl Navigation {
         self.screens.made.keys()
     }
 
-    /// A screen the core made is made again, as a change of the configuration may change it; surfaces stay on it, on
-    /// the nearest page it still has, when [`set`](Self::set) settles them.
-    pub(crate) fn remake(&mut self, id: &ScreenId, screen: Screen) {
-        if let Some(made) = self.screens.made.get_mut(id) {
-            *made = screen;
+    /// A screen the core made is made again, as a change of the configuration may change it, or is no longer there
+    /// (`None`). Surfaces stay on it, on the nearest page it still has, or leave it as they leave a screen that is
+    /// gone, when [`set`](Self::set) settles them.
+    pub(crate) fn remake(&mut self, id: &ScreenId, screen: Option<Screen>) {
+        match screen {
+            Some(screen) => {
+                if let Some(made) = self.screens.made.get_mut(id) {
+                    *made = screen;
+                }
+            }
+            None => {
+                self.screens.made.remove(id);
+            }
         }
     }
 
