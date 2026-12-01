@@ -24,7 +24,7 @@ use jukelet_core::{
     Core, Effect, Event, Input, Output as CoreOutput, PlayId, Setup, SurfaceId, Transport,
 };
 use jukelet_domain::id::{ConfigKey, ItemId, Slug};
-use jukelet_domain::item::Item;
+use jukelet_domain::item::{Item, ItemType};
 use jukelet_domain::layout::Grid;
 use jukelet_domain::playback::{Accepts, Encoding, Form, Plan, Scheme, Transformer};
 use jukelet_domain::screen::ScreenId;
@@ -36,8 +36,8 @@ use jukelet_plugin_api::output::{
 use jukelet_plugin_api::source::Source;
 use jukelet_plugin_api::surface::{Image, KeyGrid, Surface};
 use jukelet_plugin_api::types::{
-    Encoding as PluginEncoding, Error as PluginError, HttpStream, LocalFile, PlayableForm,
-    ServiceUri,
+    Encoding as PluginEncoding, Error as PluginError, HttpStream, ItemKind, LocalFile,
+    PlayableForm, ServiceUri,
 };
 use jukelet_render::{FontSet, Picture, Profile, Theme, render};
 use std::cell::RefCell;
@@ -1926,6 +1926,8 @@ fn describe(
                     id: item.id,
                     title: described.title,
                     forms: forms.collect(),
+                    item_type: described.kind.map(item_type),
+                    has_children: described.has_children,
                 });
             }
             Err(error) => {
@@ -2079,5 +2081,20 @@ fn plugin_form(form: &Form) -> PlayableForm {
 fn screen_name<'a>(config: &'a Config, screen: &ScreenId) -> Option<&'a str> {
     match screen {
         ScreenId::Library(key) => config.screens.get(key).map(|screen| screen.name()),
+    }
+}
+
+/// The type of an item as the domain model names it, from the kind its source says.
+fn item_type(kind: ItemKind) -> ItemType {
+    match kind {
+        ItemKind::Artist => ItemType::Artist,
+        ItemKind::Album => ItemType::Album,
+        ItemKind::Track => ItemType::Track,
+        ItemKind::Playlist => ItemType::Playlist,
+        ItemKind::Podcast => ItemType::Podcast,
+        ItemKind::Episode => ItemType::Episode,
+        ItemKind::Station => ItemType::Station,
+        ItemKind::File => ItemType::File,
+        ItemKind::Folder => ItemType::Folder,
     }
 }

@@ -31,6 +31,8 @@ fn story(number: usize) -> Item {
             encoding: Encoding::default(),
             live: true,
         }],
+        item_type: None,
+        has_children: false,
     }
 }
 
