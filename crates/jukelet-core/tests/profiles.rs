@@ -382,3 +382,28 @@ fn a_profile_without_a_return_stays() {
     assert_eq!(core.step(pass(u32::MAX)), []);
     assert_eq!(core.active_profile().key, key("mia"));
 }
+
+#[test]
+fn a_return_that_a_change_brings_counts_from_the_change() {
+    let mut core = Core::new(setup(vec![family(), mia()]));
+    core.step(attach(DECK));
+    core.step(switch("mia"));
+    // An hour alone while Mia did not return (found by the review of A2).
+    core.step(pass(3_600_000));
+
+    core.step(Input::SetupChanged {
+        setup: Box::new(setup(vec![family(), mia_returning()])),
+    });
+
+    assert_eq!(core.step(pass(100)), []);
+    assert_eq!(core.active_profile().key, key("mia"));
+    let outputs = core.step(pass(60_000));
+    assert!(
+        events(&outputs).contains(&&Event::ProfileSwitched {
+            profile: key("family"),
+            from: key("mia"),
+            why: Switch::Returned,
+        }),
+        "{outputs:?}"
+    );
+}
