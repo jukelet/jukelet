@@ -311,6 +311,12 @@ impl Navigation {
         })])
     }
 
+    /// The screen and the page a surface shows.
+    pub(crate) fn at(&self, surface: SurfaceId) -> Option<(ConfigKey, usize)> {
+        let at = &self.surfaces.get(&surface)?.trail.at;
+        Some((at.screen.clone(), at.page))
+    }
+
     /// Marks the key as refused, as feedback on the surface that asked (invariant 5).
     pub(crate) fn refuse(&mut self, surface: SurfaceId, key: usize) {
         if let Some(shown) = self.surfaces.get_mut(&surface) {

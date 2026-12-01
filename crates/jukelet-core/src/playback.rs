@@ -392,6 +392,12 @@ impl Playback {
         })
     }
 
+    /// The request of Jukelet's the station's output plays or has paused, if any.
+    pub(crate) fn current_play(&self) -> Option<PlayId> {
+        let attached = self.outputs.get(&self.default_output)?;
+        attached.playing.as_ref().map(|current| current.play)
+    }
+
     /// Whether the station's output plays a request of Jukelet's, which a press on play and pause would pause.
     pub(crate) fn plays(&self) -> bool {
         self.now().is_some_and(|now| now.live == Live::Playing)

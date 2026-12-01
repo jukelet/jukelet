@@ -526,6 +526,8 @@ impl Output for Sonos {
                 "the speaker plays nothing of Jukelet's".into(),
             ));
         }
+        // Until the speaker says what came of it, another pause or going on would ask again.
+        self.audible.remove(&device);
         self.runner
             .send(Message::Command(Command::Pause { device }), Instant::now());
         Ok(())
@@ -539,6 +541,7 @@ impl Output for Sonos {
                 "the speaker has nothing of Jukelet's paused".into(),
             ));
         }
+        self.audible.remove(&device);
         self.runner
             .send(Message::Command(Command::Resume { device }), Instant::now());
         Ok(())

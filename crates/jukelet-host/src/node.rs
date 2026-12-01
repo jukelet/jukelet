@@ -920,6 +920,13 @@ impl Node {
                 CoreOutput::Event(event) => {
                     // Not swallowed: the tiles say that it did not play, and the log says why.
                     match &event {
+                        Event::PlayPauseUnanswered { output } => {
+                            let seconds = jukelet_core::TOGGLE_ANSWER.as_secs();
+                            self.log.push(format!(
+                                "the output '{output}' did not say within {seconds} s whether it paused or went on; \
+                                 the key is marked as refused"
+                            ));
+                        }
                         Event::StartTimedOut { output, item } => {
                             let title = self.titles.get(item).map_or("an item", String::as_str);
                             let seconds = jukelet_core::STARTING_TIMEOUT.as_secs();

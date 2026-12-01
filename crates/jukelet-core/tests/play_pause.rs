@@ -212,3 +212,37 @@ fn a_press_waits_for_the_output_to_say_what_came_of_the_last() {
         [Effect::Pause { output: speaker() }]
     );
 }
+
+/// Going on may take a while, as a station that is opened again does: a transition answers it. A report about another
+/// request answers nothing (found by the third review of C9).
+#[test]
+fn a_transition_answers_going_on_and_another_request_answers_nothing() {
+    let mut core = node();
+    core.step(press(RADIO));
+    core.step(reported(Transport::Playing));
+    core.step(press(PLAY_PAUSE));
+    // A late report of a request from before is not the answer.
+    let other = core.step(Input::TransportChanged {
+        output: speaker(),
+        play: PlayId(99),
+        state: Transport::Playing,
+    });
+    assert!(
+        !other
+            .iter()
+            .any(|output| matches!(output, Output::Event(Event::PlayPauseRefused { .. })))
+    );
+    core.step(reported(Transport::Paused));
+    assert_eq!(
+        effects(&core.step(press(PLAY_PAUSE))),
+        [Effect::Resume { output: speaker() }]
+    );
+    core.step(reported(Transport::Transitioning));
+    let millis = jukelet_core::TOGGLE_ANSWER.as_millis() as u32;
+    let later = core.step(Input::TimePassed { millis });
+    assert!(
+        !later
+            .iter()
+            .any(|output| matches!(output, Output::Event(Event::PlayPauseRefused { .. })))
+    );
+}

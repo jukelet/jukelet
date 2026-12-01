@@ -489,6 +489,8 @@ impl Output for LocalOutput {
         if self.transport != Some(Transport::Playing) {
             return Err(Error::NotPlayable("the audio output plays nothing".into()));
         }
+        // Until the player says what came of it, another pause or going on would ask again.
+        self.transport = None;
         self.runner.send(Command::Pause);
         Ok(())
     }
@@ -500,6 +502,7 @@ impl Output for LocalOutput {
                 "the audio output has nothing paused".into(),
             ));
         }
+        self.transport = None;
         self.runner.send(Command::Resume);
         Ok(())
     }
