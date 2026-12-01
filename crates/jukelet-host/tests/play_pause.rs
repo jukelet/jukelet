@@ -124,12 +124,45 @@ fn what_the_key_plays_again_is_read_from_the_configuration() {
                 .collect::<Vec<_>>()
         })
     };
-    for replay in ["always", "after-stop", "never"] {
-        assert!(
-            read(&format!(", with: {{ replay: {replay} }}")).is_ok(),
-            "{replay}"
+    use jukelet_domain::screen::{Action, Replay, SlotContent, Target};
+    let start: jukelet_domain::id::ConfigKey = "start".parse().unwrap();
+    let key_of = |config: &jukelet_host::config::Config| {
+        let screen = &config.screens[&start];
+        let pause = (screen.placements().iter())
+            .find(|placement| placement.key.as_str() == "pause")
+            .unwrap();
+        (pause.target.clone(), screen.slots()[0].content)
+    };
+    for (written, replay) in [
+        ("always", Replay::Always),
+        ("after-stop", Replay::AfterStop),
+        ("never", Replay::Never),
+    ] {
+        let config = read(&format!(", with: {{ replay: {written} }}")).unwrap();
+        assert_eq!(
+            key_of(&config).0,
+            Some(Target::Action(Action::PlayPause { replay })),
+            "{written}"
         );
     }
+    // Without `with` it plays again always; in a template's slot it is read as on a placement.
+    let slot = HOUSEHOLD.replace(
+        "toggle: { anchor: \"row 1, column 3\", action: playback.play-pause }",
+        "toggle: { anchor: \"row 1, column 3\", action: playback.play-pause, with: { replay: after-stop } }",
+    );
+    let (placement, slot) = key_of(&parse(&slot, "home.yaml").unwrap());
+    assert_eq!(
+        placement,
+        Some(Target::Action(Action::PlayPause {
+            replay: Replay::Always
+        }))
+    );
+    assert_eq!(
+        slot,
+        SlotContent::Action(Action::PlayPause {
+            replay: Replay::AfterStop
+        })
+    );
     let wrong = read(", with: { by: 5 }").unwrap_err();
     assert!(
         wrong

@@ -227,7 +227,15 @@ impl Playback {
         Vec::new()
     }
 
+    /// An output that leaves ends what it played as by itself: it is played again as an end is ([`Replay`]).
     pub(crate) fn detach(&mut self, output: &ConfigKey) -> Vec<Output> {
+        if self
+            .outputs
+            .get(output)
+            .is_some_and(|attached| attached.playing.is_some())
+        {
+            Self::ended(&mut self.last, output, Ending::Ended);
+        }
         match self.outputs.remove(output) {
             Some(_) => vec![Output::Event(Event::OutputDetached {
                 output: output.clone(),
@@ -394,11 +402,15 @@ impl Playback {
             return Vec::new();
         }
         let item = current.asked.item;
+        let changed = current.transport != Some(state);
         current.transport = Some(state);
         if matches!(state, Transport::Playing | Transport::Paused) {
             current.audible = Some(state);
-            // It plays on after all: an end that comes later is the output's own.
-            current.stopping = false;
+            // It plays on after all: an end that comes later is the output's own. A report that says again what the
+            // output said before, as one sent before the stop arrived, does not say so.
+            if changed {
+                current.stopping = false;
+            }
         }
         let mut outputs = vec![Output::Event(Event::PlaybackChanged {
             output: output.clone(),
