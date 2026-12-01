@@ -100,8 +100,9 @@ Notes:
   **behaviour cascade** (ADR 0010) on a full screen: four behaviours resolved for each of 32 placements for one
   profile, in a configuration that sets every behaviour at every rung the context reaches, for that profile and
   another, on 20 screens and 640 items. Nothing calls the cascade on a screen transition yet; the behaviours that
-  tiles use come with rows C2 and C3, and the press-feedback benchmark will then include it. Its share is checked
-  against the warm transition's budget, which the whole transition has to fit in. On an Apple M3 Pro on 2026-12-01
+  tiles use come with rows C2 and C3, and the press-feedback benchmark will then include it. The cascade has no
+  budget of its own; the run fails above the warm transition's, which the whole transition has to fit in, so it
+  catches only a regression of several orders of magnitude. On an Apple M3 Pro on 2026-12-01
   the 95th percentiles were 0.03 ms for the values alone and 0.09 ms for the values with the places they come from;
   nothing was measured on a Raspberry Pi.
 - It takes its own timestamps where the image and the play request are handed to the simulated devices. Spans

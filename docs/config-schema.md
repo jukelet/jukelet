@@ -635,7 +635,11 @@ read at these places:
   `behaviours` a key without a dot is an item type, whose value is a map of behaviours, as the draft's `album: {
   core.on-enter: play }`. The item types are those of the domain model: `artist`, `album`, `track`, `playlist`,
   `podcast`, `episode`, `station`, `file`, `folder`, `collection` and `series`. Sources do not say yet what type their
-  items are, so the rungs of item types apply only where the type is known.
+  items are, so the rungs of item types apply only where the type is known. A behaviour that applies to some types
+  only has its default for an item of another type, whatever any place sets.
+- Within one layer, a behaviour or an item type of the household's `behaviours` is in one document only, as every
+  key of a top-level section is (an entity, in the words of "Layers as built"): two files of the layer `files` that
+  both write `behaviours.album` are refused, and the values for albums are written in one of them.
 - Every value is checked against the definition of its behaviour, and refused at its line: a behaviour the program
   does not have, a place where the behaviour is not set (the message names the places where it is), an item type it
   does not apply to, a value of another kind, a profile that is not there, a map by item type on a screen, a
