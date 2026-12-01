@@ -401,3 +401,43 @@ fn a_surface_with_another_grid_is_sent_every_key_again() {
     sent.sort();
     assert_eq!(sent, [(0, 0), (0, 1), (1, 0), (1, 1), (2, 0), (2, 1)]);
 }
+
+/// A shift changed again and again draws nothing and keeps nothing more: it moves only what the deck is sent, so the
+/// tiles kept drawn, the images served and what each key took stay as many as there are keys (D14).
+#[test]
+fn many_shifts_keep_nothing_more() {
+    let with_shift = |right: i16, down: i16| {
+        let document = HOUSEHOLD.replacen(
+            "    default-profile: everyone\n",
+            &format!(
+                "    default-profile: everyone\n    shift: {{ right: {right}, down: {down} }}\n"
+            ),
+            1,
+        );
+        parse(&document, "home.yaml").unwrap()
+    };
+    let plugins = Simulated::default();
+    let mut node = Node::start(&with_shift(0, 0), &plugins, None).unwrap();
+    let (images, rendered) = (node.images.len(), node.rendered.len());
+    let deck = plugins.deck.borrow().clone().unwrap();
+    for right in -8..=8 {
+        for down in [-8, 0, 8] {
+            node.apply(&with_shift(right, down), &plugins).unwrap();
+        }
+    }
+    assert_eq!(node.images.len(), images, "images served");
+    assert_eq!(node.rendered.len(), rendered, "tiles kept drawn");
+    let taken: Vec<usize> = node.taken.values().map(Vec::len).collect();
+    assert_eq!(taken, [6], "one entry for each key of the deck");
+    // The last shift is what the deck has.
+    let shown = node.screens.values().next().unwrap();
+    let served = node.images[&shown.keys[0].tile].clone();
+    assert_eq!(
+        deck.borrow().image("deck", 0, 0),
+        Some(&for_device(
+            served,
+            Shift { right: 8, down: 8 },
+            node.theme.background
+        ))
+    );
+}

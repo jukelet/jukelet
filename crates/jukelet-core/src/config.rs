@@ -187,7 +187,7 @@ pub struct StationDocument {
     /// tiles are drawn inside it. Without it, nothing is hidden.
     #[serde(default)]
     pub hidden_edge: Option<u8>,
-    /// How many device pixels everything drawn on the keys of the station's surfaces is moved, for a device whose
+    /// How many device pixels the images the devices of the station's surfaces are sent are moved, for a device whose
     /// image is off-centre against its key windows. Without it, nothing is moved.
     #[serde(default)]
     pub shift: Option<ShiftDocument>,
@@ -353,13 +353,14 @@ pub struct Station {
     /// How much of each edge of their keys the station's surfaces do not show, in per cent of a key's side, at most
     /// [`HIDDEN_EDGE`].
     pub hidden_edge: u8,
-    /// How far what is drawn on the keys of the station's surfaces is moved, after the hidden edge.
+    /// How far the images the devices of the station's surfaces are sent are moved, after the hidden edge. The
+    /// rendered tile, and the copy of a surface that clients of the API show, are not moved.
     pub shift: Shift,
 }
 
-/// How many device pixels what is drawn on a key is moved: to the right and down, negative for left and up, each at
-/// most [`SHIFT`] either way. What moves out of the key is cut, and the strip that opens on the other side is the
-/// tile's background.
+/// How many device pixels the image a device is sent for a key is moved: to the right and down, negative for left and
+/// up, each at most [`SHIFT`] either way. What moves out of the key is cut, and the strip that opens on the other side
+/// is the tile's background.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct Shift {
     pub right: i16,

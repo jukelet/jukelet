@@ -495,19 +495,19 @@ fn a_hidden_edge_moves_the_whole_tile_inside() {
     // Nothing hidden is the key as it was, and an edge larger than half the key leaves a pixel.
     assert_eq!(Profile::hiding(96, 0), Profile::new(96));
     let all = Profile {
+        size: 16,
         hidden: 40,
-        ..Profile::new(16)
     };
     let drawn = render(&cases[0], None, &all, &theme, &fonts()).unwrap();
     assert_eq!((drawn.width(), drawn.height()), (16, 16));
 }
 
-/// A shifted profile draws the tile as without the shift and moves it on the key: what moves out of the key is cut,
-/// and the strip that opens on the other side is the background. With a hidden edge, the edge is drawn first and the
-/// shift moves the whole of it. The extremes of what a station may write (8 pixels each way, with an edge of 20 per
-/// cent) stay inside the tile at every size.
+/// A shifted image is the image moved within its bounds: what moves out of it is cut, and the strip that opens on the
+/// other side is the fill colour. A host shifts a rendered tile, hidden edge included, for a device whose image sits
+/// off-centre; the extremes of what a station may write (8 pixels each way, with an edge of 20 per cent) stay inside
+/// the tile at every size.
 #[test]
-fn a_shift_moves_the_drawn_tile_and_opens_a_strip_of_background() {
+fn a_shifted_image_is_the_image_moved_with_a_strip_of_the_fill() {
     let theme = Theme::default();
     let cases = [
         Tile {
@@ -535,14 +535,19 @@ fn a_shift_moves_the_drawn_tile_and_opens_a_strip_of_background() {
     ];
     for size in SIZES {
         for (percent, right, down) in shifts {
-            let unshifted = Profile::hiding(size, percent);
-            let profile = unshifted.shifted(right, down);
             for case in &cases {
-                let drawn = render(case, None, &profile, &theme, &fonts()).unwrap();
-                let still = render(case, None, &unshifted, &theme, &fonts()).unwrap();
-                assert_eq!((drawn.width(), drawn.height()), (size, size));
+                let still = render(
+                    case,
+                    None,
+                    &Profile::hiding(size, percent),
+                    &theme,
+                    &fonts(),
+                )
+                .unwrap();
+                let moved = still.shifted(right, down, theme.background);
+                assert_eq!((moved.width(), moved.height()), (size, size));
                 assert_eq!(
-                    drawn.as_rgb().len(),
+                    moved.as_rgb().len(),
                     usize::from(size) * usize::from(size) * 3
                 );
                 for y in 0..size {
@@ -556,7 +561,7 @@ fn a_shift_moves_the_drawn_tile_and_opens_a_strip_of_background() {
                             _ => Some(theme.background),
                         };
                         assert_eq!(
-                            drawn.pixel(x, y),
+                            moved.pixel(x, y),
                             expected,
                             "{size}, {percent} %, {right} right, {down} down: ({x}, {y})"
                         );
@@ -567,7 +572,7 @@ fn a_shift_moves_the_drawn_tile_and_opens_a_strip_of_background() {
     }
 }
 
-/// No shift is the profile and the image as they were, with a hidden edge or without.
+/// No shift is the image as it was.
 #[test]
 fn no_shift_changes_nothing() {
     let theme = Theme::default();
@@ -577,27 +582,22 @@ fn no_shift_changes_nothing() {
     };
     for size in SIZES {
         for percent in [0, 3] {
-            let profile = Profile::hiding(size, percent);
-            assert_eq!(profile.shifted(0, 0), profile);
-            assert_eq!((profile.right, profile.down), (0, 0));
+            let drawn = render(
+                &playing,
+                None,
+                &Profile::hiding(size, percent),
+                &theme,
+                &fonts(),
+            )
+            .unwrap();
+            assert_eq!(drawn.shifted(0, 0, Rgb(255, 0, 0)), drawn);
         }
     }
-    assert_eq!(
-        render(
-            &playing,
-            None,
-            &Profile::new(96).shifted(0, 0),
-            &theme,
-            &fonts()
-        )
-        .unwrap(),
-        draw(&playing, 96)
-    );
 }
 
-/// The owner's trial on the Stream Deck XL: an edge of 2 per cent and a shift of one pixel right and down leave a band
-/// of three pixels at the left and the top and of one at the right and the bottom, and the frame of what plays is
-/// whole on all four sides.
+/// An edge of 2 per cent and a shift of one pixel right and down, the values the owner settled on for the Stream
+/// Deck XL, leave a band of three pixels at the left and the top and of one at the right and the bottom, and the
+/// frame of what plays is whole on all four sides.
 #[test]
 fn a_hidden_edge_and_a_shift_together_keep_the_frame_whole() {
     let theme = Theme::default();
@@ -605,40 +605,65 @@ fn a_hidden_edge_and_a_shift_together_keep_the_frame_whole() {
         live: Live::Playing,
         ..tile(Some("🚒"), "Strażak Sam")
     };
-    let profile = Profile::hiding(96, 2).shifted(1, 1);
-    let drawn = render(&playing, None, &profile, &theme, &fonts()).unwrap();
-    assert_eq!(ink(&drawn), Some((3, 3, 94, 94)));
+    let drawn = render(&playing, None, &Profile::hiding(96, 2), &theme, &fonts()).unwrap();
+    let moved = drawn.shifted(1, 1, theme.background);
+    assert_eq!(ink(&moved), Some((3, 3, 94, 94)));
     for along in [3, 48, 94] {
         for (x, y) in [(3, along), (94, along), (along, 3), (along, 94)] {
-            assert_eq!(drawn.pixel(x, y), Some(theme.accent), "({x}, {y})");
+            assert_eq!(moved.pixel(x, y), Some(theme.accent), "({x}, {y})");
         }
     }
 }
 
-/// A shift larger than the key, which a station cannot write but a profile can hold, leaves the key empty.
+/// A shift as large as the image or larger leaves only the fill, and does not panic, also on a tiny image.
 #[test]
-fn a_shift_larger_than_the_key_leaves_the_background() {
+fn a_shift_larger_than_the_image_leaves_the_fill() {
     let theme = Theme::default();
     let playing = Tile {
         live: Live::Playing,
         ..tile(Some("🚒"), "Strażak Sam")
     };
+    let drawn = render(&playing, None, &Profile::new(72), &theme, &fonts()).unwrap();
     for (right, down) in [
         (72, 0),
         (0, -72),
         (i16::MAX, i16::MIN),
         (i16::MIN, i16::MAX),
     ] {
-        let profile = Profile::new(72).shifted(right, down);
-        let drawn = render(&playing, None, &profile, &theme, &fonts()).unwrap();
-        assert_eq!((drawn.width(), drawn.height()), (72, 72));
-        assert_eq!(ink(&drawn), None, "{right}, {down}");
+        let moved = drawn.shifted(right, down, theme.background);
+        assert_eq!((moved.width(), moved.height()), (72, 72));
+        assert_eq!(ink(&moved), None, "{right}, {down}");
     }
-    let tiny = Profile {
-        hidden: 40,
-        ..Profile::new(16)
-    }
-    .shifted(8, -8);
-    let drawn = render(&playing, None, &tiny, &theme, &fonts()).unwrap();
-    assert_eq!((drawn.width(), drawn.height()), (16, 16));
+    let tiny = render(
+        &playing,
+        None,
+        &Profile {
+            size: 16,
+            hidden: 40,
+        },
+        &theme,
+        &fonts(),
+    )
+    .unwrap();
+    assert_eq!(
+        tiny.shifted(8, -8, theme.background).as_rgb().len(),
+        16 * 16 * 3
+    );
+    let empty = render(&playing, None, &Profile::new(0), &theme, &fonts()).unwrap();
+    assert_eq!(empty.shifted(1, 1, theme.background).as_rgb().len(), 0);
+}
+
+/// An image is made from its bytes only when there are exactly as many as its pixels take.
+#[test]
+fn an_image_is_made_from_exactly_its_bytes() {
+    let drawn = draw(&tile(None, "Radio"), 72);
+    let copy =
+        Image::from_rgb(72, 72, drawn.as_rgb().to_vec()).expect("the bytes of a 72-pixel tile");
+    assert_eq!(copy, drawn);
+    assert_eq!(Image::from_rgb(72, 72, vec![0; 72 * 72 * 3 - 1]), None);
+    assert_eq!(Image::from_rgb(2, 1, vec![0; 2 * 3 + 1]), None);
+    assert_eq!(
+        Image::from_rgb(0, 0, Vec::new()).map(|image| image.as_rgb().len()),
+        Some(0)
+    );
 }
