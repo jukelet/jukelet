@@ -916,6 +916,7 @@ dependencies = [
  "jukelet-domain",
  "jukelet-host",
  "jukelet-plugin-api",
+ "jukelet-plugin-podcasts",
  "jukelet-plugin-simulators",
  "jukelet-render",
  "nix",

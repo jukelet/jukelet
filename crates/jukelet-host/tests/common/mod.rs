@@ -342,8 +342,16 @@ impl Plugins for Simulators {
         } else {
             vec!["http"]
         };
+        // With `plays: [mp3, …]`, the device names these containers and codecs, as a browser that says what it plays.
+        let plays: Vec<String> = (settings.get("plays").and_then(|plays| plays.as_array()))
+            .into_iter()
+            .flatten()
+            .filter_map(|word| word.as_str().map(String::from))
+            .collect();
         let accepts = AcceptedForms {
             http_schemes: schemes.into_iter().map(Into::into).collect(),
+            containers: plays.clone(),
+            codecs: plays,
             ..AcceptedForms::default()
         };
         let device = Speaker {
