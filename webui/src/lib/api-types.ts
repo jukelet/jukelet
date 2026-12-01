@@ -285,7 +285,7 @@ export interface components {
             "item-type"?: string | null;
             /** @description A placement of the screen. Its item is the item, unless one is given. */
             placement?: string | null;
-            /** @description The listener's profile; without it, the station's. */
+            /** @description The listener's profile; without it, the station's active profile. */
             profile?: string | null;
             /** @description The screen the item is shown on. */
             screen?: string | null;

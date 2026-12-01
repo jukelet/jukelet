@@ -304,7 +304,7 @@
             ]
           },
           "profile": {
-            "description": "The listener's profile; without it, the station's.",
+            "description": "The listener's profile; without it, the station's active profile.",
             "type": [
               "string",
               "null"
@@ -1114,7 +1114,7 @@
             "name": "profile",
             "required": false,
             "schema": {
-              "description": "The listener's profile; without it, the station's.",
+              "description": "The listener's profile; without it, the station's active profile.",
               "type": [
                 "string",
                 "null"

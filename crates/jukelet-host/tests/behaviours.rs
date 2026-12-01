@@ -7,6 +7,7 @@ mod common;
 use common::*;
 use jukelet_api::behaviour::{Explain, Explained, Found};
 use jukelet_api::error::ErrorKind;
+use jukelet_api::station::SwitchProfile;
 use jukelet_core::behaviour::{BehaviourKey, Definition, Definitions, Kind, Places, Value};
 use jukelet_core::config::{Document, validate_with};
 use jukelet_domain::id::ConfigKey;
@@ -38,6 +39,7 @@ fn household_with_values() -> Household {
         "profiles": { "kid": { "name": "Kid", "home": "stories", "behaviours": { "test.on-enter": "play" } } },
     });
     document["behaviours"] = values["behaviours"].clone();
+    document["stations"]["demo"]["selectable-profiles"] = json!(["family", "kid"]);
     document["profiles"]["kid"] = values["profiles"]["kid"].clone();
     document["screens"]["stories"]["placements"]["album"]["behaviours"] =
         json!({ "profiles": { "family": { "test.on-enter": "list" } } });
@@ -109,9 +111,29 @@ fn explain_gives_the_value_and_every_place_that_sets_one() {
             found(1, "list", None),
         ]
     );
-    // Without a context, the default.
+    // Without a profile, the station's active one: the kid's, once the station switched to it.
+    let mut home = home;
+    let switch = SwitchProfile {
+        station: key("demo"),
+        profile: key("kid"),
+    };
+    home.node.switch_profile(&switch).unwrap();
+    let query = Explain {
+        profile: None,
+        ..query
+    };
+    let explained = home.node.explain(&query).unwrap();
+    assert_eq!(explained.profile, Some(key("kid")));
+    assert_eq!(explained.value, json!("play"));
+    // Without anything else, the active profile's value over the default.
     let explained = home.node.explain(&explain("test.on-enter")).unwrap();
-    assert_eq!(explained.found, [found(1, "list", None)]);
+    assert_eq!(
+        explained.found,
+        [
+            found(4, "play", Some("profiles.kid.behaviours.test.on-enter")),
+            found(1, "list", None),
+        ]
+    );
     // An item of a type the behaviour does not apply to has its default, whatever the places say.
     let query = Explain {
         item_type: Some("track".into()),
