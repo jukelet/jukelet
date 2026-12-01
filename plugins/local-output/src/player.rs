@@ -15,6 +15,10 @@ pub const POSITION: Duration = Duration::from_secs(1);
 /// sound of its own after it has taken it.
 pub const TAIL: Duration = Duration::from_millis(300);
 
+/// How much less than what was handed over may be counted as heard when everything was: what is heard is counted in
+/// whole nanoseconds a sample, which comes out a little short of the length of the chunks.
+pub const ROUNDING: Duration = Duration::from_millis(50);
+
 /// Where the sound goes: the machine's audio device, or in tests a device of the test's.
 pub trait Speaker {
     /// Begins a new item: what was queued before is dropped.
@@ -214,7 +218,7 @@ impl Player {
                 metadata: what_plays(title),
             });
         }
-        if current.decoded && heard >= current.appended {
+        if current.decoded && heard + ROUNDING >= current.appended {
             let drained = *current.drained.get_or_insert(now);
             if now.saturating_duration_since(drained) >= TAIL {
                 self.end(Transport::Stopped);
