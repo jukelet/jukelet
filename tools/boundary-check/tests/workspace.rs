@@ -1,7 +1,7 @@
 //! Runs the boundary check of ADR 0003 on this repository's workspace.
 
 use jukelet_boundary_check::{
-    Package, core_code, declares_no_std, implements_output, layer, mentions, packages, plugin_name,
+    Package, core_code, declares_no_std, is_output, layer, mentions, packages, plugin_name,
     text_files, violations,
 };
 use std::path::Path;
@@ -67,22 +67,16 @@ fn portable_crates_declare_no_std() {
 }
 
 /// The exit criterion of milestone 0.1 (`roadmap.md`): two output types exist, Sonos and the node's own output, and
-/// no core code names either. An output is a first-party plugin whose source implements the output contract; core
-/// code is every crate `core_code` names, every text file of it, tests and comments included.
+/// no core code names either. An output is a first-party plugin that its description calls one; core code is every
+/// crate `core_code` names, every text file of it, tests and comments included.
 #[test]
 fn no_core_code_names_an_output() {
     let workspace = workspace();
     let folder = |package: &Package| Path::new(&package.manifest).parent().unwrap().to_path_buf();
     let outputs: Vec<String> = workspace
         .iter()
-        .filter_map(|package| {
-            let name = plugin_name(&package.name)?;
-            let files = text_files(&folder(package).join("src")).unwrap();
-            files
-                .iter()
-                .any(|(_, text)| implements_output(text))
-                .then(|| name.to_owned())
-        })
+        .filter(|package| is_output(package))
+        .filter_map(|package| plugin_name(&package.name).map(str::to_owned))
         .collect();
     assert_eq!(
         outputs,
