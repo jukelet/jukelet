@@ -1,7 +1,7 @@
 //! The local-files source over a real folder.
 
 use jukelet_plugin_api::source::Source;
-use jukelet_plugin_api::types::{Encoding, Error, Item, LocalFile, Page, PlayableForm};
+use jukelet_plugin_api::types::{Encoding, Error, Item, ItemKind, LocalFile, Page, PlayableForm};
 use jukelet_plugin_local_files::LocalFiles;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -86,7 +86,8 @@ fn folders_open_and_audio_files_play() {
             duration_ms: None,
             artwork: None,
             playable: false,
-            has_children: true
+            has_children: true,
+            kind: Some(ItemKind::Folder),
         }
     );
     assert_eq!(
@@ -98,7 +99,8 @@ fn folders_open_and_audio_files_play() {
             duration_ms: None,
             artwork: None,
             playable: true,
-            has_children: false
+            has_children: false,
+            kind: Some(ItemKind::File),
         }
     );
     assert!(

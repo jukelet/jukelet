@@ -17,7 +17,8 @@
 
 use jukelet_plugin_api::source::Source;
 use jukelet_plugin_api::types::{
-    Artwork, Encoding, Error, ExternalId, HttpStream, Item, ItemPage, Page, Picture, PlayableForm,
+    Artwork, Encoding, Error, ExternalId, HttpStream, Item, ItemKind, ItemPage, Page, Picture,
+    PlayableForm,
 };
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
@@ -443,6 +444,7 @@ fn configured(station: &Station) -> Item {
         artwork: None,
         playable: true,
         has_children: false,
+        kind: Some(ItemKind::Station),
     }
 }
 
@@ -455,6 +457,8 @@ fn directory() -> Item {
         artwork: None,
         playable: false,
         has_children: true,
+        // A category of the directory, which is none of the kinds of the domain model.
+        kind: None,
     }
 }
 
@@ -467,6 +471,8 @@ fn country(country: &Country) -> Item {
         artwork: None,
         playable: false,
         has_children: true,
+        // A category of the directory, which is none of the kinds of the domain model.
+        kind: None,
     }
 }
 
@@ -484,6 +490,7 @@ fn listed(listed: &Listed) -> Item {
         artwork: web_address(&listed.favicon).then(|| Artwork::Url(listed.favicon.clone())),
         playable: playable_address(listed).is_some(),
         has_children: false,
+        kind: Some(ItemKind::Station),
     }
 }
 

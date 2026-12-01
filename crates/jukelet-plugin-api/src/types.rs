@@ -19,6 +19,22 @@ pub struct Item {
     /// Whether the item itself can be played, as opposed to only opened.
     pub playable: bool,
     pub has_children: bool,
+    /// What kind of thing the item is, if the source knows; behaviours are set by it (ADR 0010).
+    pub kind: Option<ItemKind>,
+}
+
+/// The kinds of items a source offers (`docs/domain-model.md`, section 2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ItemKind {
+    Artist,
+    Album,
+    Track,
+    Playlist,
+    Podcast,
+    Episode,
+    Station,
+    File,
+    Folder,
 }
 
 /// Where the picture of an item is (F-TILE-1).

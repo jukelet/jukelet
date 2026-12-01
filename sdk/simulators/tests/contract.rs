@@ -5,7 +5,7 @@ use jukelet_plugin_api::output::{
 };
 use jukelet_plugin_api::surface::{Device as SurfaceDevice, Image, KeyGrid, Surface};
 use jukelet_plugin_api::types::{
-    Encoding, Error, HttpStream, LocalFile, Picture, PlayableForm, ServiceUri,
+    Encoding, Error, HttpStream, ItemKind, LocalFile, Picture, PlayableForm, ServiceUri,
 };
 use jukelet_plugin_simulators::{
     Node, START_VOLUME, SimulatedOutput, SimulatedSource, VirtualSurface,
@@ -84,6 +84,7 @@ fn catalogue() -> Vec<Node> {
             ],
             children: vec![Node::track("album/1", "So What", track("spotify"))],
             picture: None,
+            kind: Some(ItemKind::Album),
         }
         .with_picture(Picture {
             media_type: "image/jpeg".into(),

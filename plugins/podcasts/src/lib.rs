@@ -15,7 +15,8 @@
 
 use jukelet_plugin_api::source::Source;
 use jukelet_plugin_api::types::{
-    Artwork, Encoding, Error, ExternalId, HttpStream, Item, ItemPage, Page, Picture, PlayableForm,
+    Artwork, Encoding, Error, ExternalId, HttpStream, Item, ItemKind, ItemPage, Page, Picture,
+    PlayableForm,
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -318,6 +319,7 @@ impl Podcasts {
             artwork: read.and_then(|channel| channel.artwork).map(Artwork::Url),
             playable: false,
             has_children: true,
+            kind: Some(ItemKind::Podcast),
         }
     }
 
@@ -460,6 +462,7 @@ fn episode(key: &str, episode: &Episode) -> Item {
         artwork: episode.artwork.clone().map(Artwork::Url),
         playable: true,
         has_children: false,
+        kind: Some(ItemKind::Episode),
     }
 }
 

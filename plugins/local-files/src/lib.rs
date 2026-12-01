@@ -11,7 +11,8 @@
 
 use jukelet_plugin_api::source::Source;
 use jukelet_plugin_api::types::{
-    Artwork, Encoding, Error, ExternalId, Item, ItemPage, LocalFile, Page, Picture, PlayableForm,
+    Artwork, Encoding, Error, ExternalId, Item, ItemKind, ItemPage, LocalFile, Page, Picture,
+    PlayableForm,
 };
 mod tags;
 
@@ -189,6 +190,11 @@ impl LocalFiles {
                         .canonicalize()
                         .unwrap_or_else(|_| self.root.clone()),
                 ),
+            kind: Some(if folder {
+                ItemKind::Folder
+            } else {
+                ItemKind::File
+            }),
         }
     }
 
