@@ -453,3 +453,84 @@ fn words_an_output_declares_that_are_no_names_are_told_apart() {
     assert_eq!(known, ["aac", "mp3"]);
     assert_eq!(unknown, ["AAC"]);
 }
+
+/// A store whose medium has failed: it reads and keeps nothing.
+struct Broken;
+
+impl Store for Broken {
+    fn get(&self, _: &str, _: &str) -> Result<Option<Vec<u8>>, StoreError> {
+        Err(StoreError::Failed("the card is gone".into()))
+    }
+    fn scan(&self, _: &str, _: &str, _: usize) -> Result<Vec<Record>, StoreError> {
+        Err(StoreError::Failed("the card is gone".into()))
+    }
+    fn read(
+        &self,
+        _: &str,
+        _: u64,
+        _: usize,
+    ) -> Result<Vec<jukelet_core::storage::Entry>, StoreError> {
+        Err(StoreError::Failed("the card is gone".into()))
+    }
+    fn apply(&mut self, _: Vec<jukelet_core::storage::Write>) -> Result<Vec<u64>, StoreError> {
+        Err(StoreError::Failed("the card is gone".into()))
+    }
+}
+
+#[test]
+fn a_collection_is_read_whole_however_many_records_it_has() {
+    let mut store = MemoryStore::default();
+    let keys: Vec<String> = (0..SCAN * 2 + 3)
+        .map(|number| format!("{number:04}"))
+        .collect();
+    let batch = (keys.iter())
+        .map(|key| jukelet_core::storage::Write::Put {
+            collection: "progress".into(),
+            key: key.clone(),
+            value: vec![1],
+        })
+        .collect();
+    store.apply(batch).unwrap();
+
+    let records = read_whole(&store, "progress").unwrap();
+
+    let read: Vec<&String> = records.iter().map(|record| &record.key).collect();
+    assert_eq!(read, keys.iter().collect::<Vec<_>>());
+    assert_eq!(read_whole(&store, "nothing").unwrap(), []);
+}
+
+#[test]
+fn a_store_that_fails_is_said_and_the_core_is_told() {
+    let config = parse(HOUSEHOLD, "home.yaml").unwrap();
+    let plugins = Simulated::default();
+    let folder = std::env::temp_dir();
+    let mut node = Node::start_keeping(&folder, Box::new(Broken), &config, &plugins, None).unwrap();
+    node.take_log();
+    node.take_events();
+
+    // What the node does with an `Effect::Store` the core gives, and with a collection it cannot read at the start.
+    let batch = vec![jukelet_core::storage::Write::Append {
+        journal: "audit".into(),
+        entry: vec![1],
+    }];
+    node.keep(batch, &mut Vec::new());
+    node.restore(&["progress"]);
+    node.step(Input::StoreFailed {
+        reason: "the store failed: the card is gone".into(),
+    });
+
+    let log = node.take_log();
+    assert!(
+        log.iter().any(|line| line
+            .contains("the node's state was not kept: the store failed: the card is gone")),
+        "{log:?}"
+    );
+    assert!(
+        log.iter()
+            .any(|line| line.contains("the node's state 'progress' could not be read")),
+        "{log:?}"
+    );
+    assert!(node.take_events().contains(&Event::StateNotKept {
+        reason: "the store failed: the card is gone".into()
+    }));
+}

@@ -141,6 +141,15 @@ pub enum Input {
     /// clock of its own; whatever it does after a while, it does when it is told that the while is over: a surface
     /// dims, and a start that is not audible within [`STARTING_TIMEOUT`] is given up.
     TimePassed { millis: u32 },
+    /// The records of one of the collections the core keeps across a restart ([`RESTORED`]), as the store has them,
+    /// in key order. The host gives each such collection once, when the core is created and before any surface
+    /// attaches; a collection the core does not keep is passed over.
+    Restored {
+        collection: String,
+        records: Vec<storage::Record>,
+    },
+    /// The store did not take the writes of an [`Effect::Store`]: none of them was kept ([`Event::StateNotKept`]).
+    StoreFailed { reason: String },
 }
 
 /// One request to an output to play something. The core numbers its requests, and the output names the request
@@ -287,6 +296,11 @@ pub enum Event {
         surface: SurfaceId,
         output: ConfigKey,
     },
+    /// The store did not take what the core asked it to keep, for this reason; that state is lost if the node stops
+    /// before it is written again.
+    StateNotKept {
+        reason: String,
+    },
     /// A press on a volume key changed nothing, for this reason; the key is marked as refused.
     VolumeRefused {
         surface: SurfaceId,
@@ -351,6 +365,10 @@ pub enum Effect {
     SetBrightness { surface: SurfaceId, percent: u8 },
     /// Set the output's volume, in per cent. The output reports the volume it took with [`Input::VolumeChanged`].
     SetVolume { output: ConfigKey, percent: u8 },
+    /// Apply these writes to the node's store, all of them or none (ADR 0006). The writes of one step are one batch,
+    /// which keeps, say, a journal entry and the record it changes in step when the power is cut (NF-REL-2). A store
+    /// that does not take them is answered with [`Input::StoreFailed`].
+    Store { batch: Vec<storage::Write> },
 }
 
 /// The application core of one node.
@@ -372,6 +390,8 @@ pub struct Core {
     /// The key of play and pause whose press asked the station's output to pause or go on, and the state asked
     /// for, until the output reports that state, the one it had, or that it stopped.
     toggled: Option<Toggled>,
+    /// What the core asked to keep in this step, given to the host as one [`Effect::Store`] at its end.
+    pending: Vec<storage::Write>,
 }
 
 #[derive(Debug, Clone)]
@@ -406,6 +426,7 @@ impl Core {
             active: profile.key,
             idle: 0,
             toggled: None,
+            pending: Vec::new(),
         }
     }
 
@@ -599,6 +620,9 @@ impl Core {
             }
             Input::BrightnessNotSet { surface } => self.lights.cannot_dim(surface),
             Input::SwitchProfile { profile } => self.switch_profile(profile, Switch::Asked),
+            // No collection is kept yet; the first comes with row A3 of `docs/plan-0.2.md`.
+            Input::Restored { .. } => Vec::new(),
+            Input::StoreFailed { reason } => vec![Output::Event(Event::StateNotKept { reason })],
             Input::TimePassed { millis } => {
                 self.idle = self.idle.saturating_add(u64::from(millis));
                 let mut outputs = match self.returns_after() {
@@ -720,9 +744,37 @@ impl Core {
         let tiles =
             self.navigation
                 .refresh(&self.playback, &self.profiles, profile, &self.behaviours);
-        events.into_iter().chain(tiles).chain(effects).collect()
+        // What the step asked to keep goes last, as one batch, after what anyone sees or hears.
+        let kept = (!self.pending.is_empty()).then(|| {
+            Output::Effect(Effect::Store {
+                batch: core::mem::take(&mut self.pending),
+            })
+        });
+        events
+            .into_iter()
+            .chain(tiles)
+            .chain(effects)
+            .chain(kept)
+            .collect()
+    }
+
+    /// Asks the store to keep this write with the others of the step.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the first record the core keeps comes with row A3"
+        )
+    )]
+    fn keep(&mut self, write: storage::Write) {
+        self.pending.push(write);
     }
 }
+
+/// The collections the core keeps across a restart: the host reads each one whole when the core is created and gives
+/// it with [`Input::Restored`]. Journals are not read at the start; history is read where it is shown. None is kept
+/// yet: the first comes with row A3 of `docs/plan-0.2.md`.
+pub const RESTORED: &[&str] = &[];
 
 /// The screens as `profile` sees them: without the placements of items hidden for it (`core.hidden`, F-SRC-6).
 fn shown(
@@ -752,4 +804,76 @@ fn shown(
             (key.clone(), shown)
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use profile::{Profile, Profiles};
+
+    fn core() -> Core {
+        let home: ConfigKey = "home".parse().unwrap();
+        Core::new(Setup {
+            screens: BTreeMap::from([(
+                home.clone(),
+                Screen::new(home.clone(), "Home", []).unwrap(),
+            )]),
+            profiles: Profiles::one(Profile::new("family".parse().unwrap(), "Family", home)),
+            items: Vec::new(),
+            default_output: "speaker".parse().unwrap(),
+            transformers: Vec::new(),
+            light: None,
+            behaviours: Default::default(),
+        })
+    }
+
+    fn put(key: &str) -> storage::Write {
+        storage::Write::Put {
+            collection: "test".into(),
+            key: key.into(),
+            value: vec![1],
+        }
+    }
+
+    #[test]
+    fn what_a_step_keeps_is_one_batch_at_its_end() {
+        let mut core = core();
+        core.keep(put("a"));
+        core.keep(put("b"));
+
+        let outputs = core.step(Input::TimePassed { millis: 0 });
+
+        assert_eq!(
+            outputs.last(),
+            Some(&Output::Effect(Effect::Store {
+                batch: vec![put("a"), put("b")],
+            }))
+        );
+        // Kept once: the next step asks for nothing.
+        assert_eq!(core.step(Input::TimePassed { millis: 0 }), []);
+    }
+
+    #[test]
+    fn a_store_that_failed_is_said_and_restored_records_of_no_kept_collection_are_passed_over() {
+        let mut core = core();
+        assert_eq!(
+            core.step(Input::StoreFailed {
+                reason: "disk full".into()
+            }),
+            [Output::Event(Event::StateNotKept {
+                reason: "disk full".into()
+            })]
+        );
+        let records = vec![storage::Record {
+            key: "a".into(),
+            value: vec![1],
+        }];
+        assert_eq!(
+            core.step(Input::Restored {
+                collection: "unknown".into(),
+                records,
+            }),
+            []
+        );
+    }
 }
