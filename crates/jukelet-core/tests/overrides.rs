@@ -89,6 +89,7 @@ fn setup(config: &Config) -> Setup {
         transformers: Vec::new(),
         light: None,
         behaviours: config.behaviours.clone(),
+        household_slots: config.household_slots.clone(),
     }
 }
 

@@ -42,6 +42,9 @@ pub const FAILED_SHOWN: Duration = Duration::from_secs(5);
 #[derive(Debug, Clone)]
 pub(crate) struct Playback {
     items: BTreeMap<ItemId, Item>,
+    /// The entries of containers the sources listed, which a list's keys play; an item of the configuration is
+    /// found among `items` first.
+    listed: BTreeMap<ItemId, Item>,
     default_output: ConfigKey,
     transformers: Vec<Transformer>,
     outputs: BTreeMap<ConfigKey, Attached>,
@@ -169,6 +172,7 @@ impl Playback {
     ) -> Self {
         Self {
             items: items.into_iter().map(|item| (item.id, item)).collect(),
+            listed: BTreeMap::new(),
             default_output,
             transformers,
             outputs: BTreeMap::new(),
@@ -267,7 +271,7 @@ impl Playback {
                 reason,
             })]
         };
-        let Some(known) = self.items.get(&item) else {
+        let Some(known) = self.items.get(&item).or_else(|| self.listed.get(&item)) else {
             return refuse(Refusal::UnknownItem);
         };
         let output = self.default_output.clone();
@@ -446,7 +450,31 @@ impl Playback {
 
     /// The title of an item the node knows.
     pub(crate) fn title(&self, item: ItemId) -> Option<&str> {
-        self.items.get(&item).map(|item| item.title.as_str())
+        self.item(item).map(|item| item.title.as_str())
+    }
+
+    /// An item the node knows: of the configuration, or an entry a source listed.
+    pub(crate) fn item(&self, item: ItemId) -> Option<&Item> {
+        self.items.get(&item).or_else(|| self.listed.get(&item))
+    }
+
+    /// The entries a source listed for a container, as it describes them now, in place of what it said of them before.
+    pub(crate) fn learn(&mut self, entries: &[Item]) {
+        for entry in entries {
+            self.listed.insert(entry.id, entry.clone());
+        }
+    }
+
+    /// Forgets the entries that sources listed except those `kept` and those an output plays, did not play or was
+    /// last asked for, so that what the station shows and plays again stays known while lists come and go.
+    pub(crate) fn forget_listed(&mut self, kept: impl Fn(ItemId) -> bool) {
+        let mut used: Vec<ItemId> = (self.last.iter()).map(|last| last.item).collect();
+        for attached in self.outputs.values() {
+            used.extend(attached.playing.iter().map(|current| current.asked.item));
+            used.extend(attached.failed.iter().map(|failed| failed.item));
+        }
+        self.listed
+            .retain(|item, _| kept(*item) || used.contains(item));
     }
 
     /// How a tile that shows `item` should look, given what the default output plays.

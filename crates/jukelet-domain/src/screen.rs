@@ -278,9 +278,9 @@ impl Screen {
     }
 }
 
-/// What a surface shows: a screen of the configuration's library. Screens that the core makes itself, such as the
-/// list of a container's entries (row C3 of the plan of 0.2) and the profile switcher and the PIN digits (row A3),
-/// are further variants; code that tells screens apart names every variant, so that a new one is handled where it
+/// What a surface shows: a screen of the configuration's library, or one that the core makes itself: the list of a
+/// container's entries (row C3 of the plan of 0.2), and the profile switcher and the PIN digits to come (row A3). Each
+/// is a variant; code that tells screens apart names every variant, so that a new one is handled where it
 /// must be.
 ///
 /// It is written as text, as the API shows it: a library screen as its configuration key (`stories`,
@@ -289,6 +289,8 @@ impl Screen {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ScreenId {
     Library(ConfigKey),
+    /// The entries of a container, an album or a folder, listed by its source (row C3, F-BEH-2).
+    Children(ItemId),
 }
 
 impl ScreenId {
@@ -298,6 +300,7 @@ impl ScreenId {
     pub fn library(&self) -> Option<&ConfigKey> {
         match self {
             ScreenId::Library(key) => Some(key),
+            ScreenId::Children(_) => None,
         }
     }
 }
@@ -312,6 +315,7 @@ impl fmt::Display for ScreenId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             ScreenId::Library(key) => key.fmt(f),
+            ScreenId::Children(item) => item.fmt(f),
         }
     }
 }
@@ -319,8 +323,12 @@ impl fmt::Display for ScreenId {
 impl core::str::FromStr for ScreenId {
     type Err = crate::id::ParseKeyError;
 
+    /// A list is written as its container's identifier, which no configuration key can be: `_` is not in a key.
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        text.parse().map(ScreenId::Library)
+        match text.parse::<ItemId>() {
+            Ok(item) => Ok(ScreenId::Children(item)),
+            Err(_) => text.parse().map(ScreenId::Library),
+        }
     }
 }
 

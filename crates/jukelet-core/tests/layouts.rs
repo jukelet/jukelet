@@ -102,6 +102,7 @@ fn setup(screens: BTreeMap<ConfigKey, Screen>) -> Setup {
         transformers: Vec::new(),
         light: None,
         behaviours: Default::default(),
+        household_slots: Vec::new(),
     }
 }
 

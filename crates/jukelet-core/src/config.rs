@@ -578,6 +578,9 @@ pub struct Config {
     pub items: Vec<ItemAtSource>,
     /// The behaviours the node knows and every value the configuration sets (ADR 0010).
     pub behaviours: Behaviours,
+    /// The slots of the household's layout template, which the screens the node makes have, as a library screen
+    /// without a template of its own has them.
+    pub household_slots: Vec<Slot>,
 }
 
 /// The one station of the node. Several stations come with the further rows of stage A of `docs/plan-0.2.md`.
@@ -1458,6 +1461,9 @@ pub fn validate_with(
             screens,
             items: items.into_values().collect(),
             behaviours,
+            household_slots: (household.and_then(|household| templates.get(household)))
+                .cloned()
+                .unwrap_or_default(),
         }),
         _ => Err(problems),
     }

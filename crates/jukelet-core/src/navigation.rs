@@ -35,7 +35,7 @@ pub const REMEMBERED: usize = 8;
 
 #[derive(Debug, Clone)]
 pub(crate) struct Navigation {
-    screens: BTreeMap<ConfigKey, Screen>,
+    screens: Screens,
     home: ConfigKey,
     surfaces: BTreeMap<SurfaceId, Shown>,
     /// Where the surfaces that left were, by their names; the one that left longest ago first.
@@ -58,6 +58,21 @@ struct Trail {
 }
 
 impl Trail {
+    /// Goes to the first page of a screen and remembers where it was, as opening a screen does; says where it is.
+    fn visit(&mut self, screen: ScreenId) -> Visit {
+        let from = core::mem::replace(&mut self.at, Visit { screen, page: 0 });
+        if self.history.len() == HISTORY {
+            self.history.remove(0);
+        }
+        self.history.push(from);
+        self.at.clone()
+    }
+
+    /// Whether the surface is on this screen or may come back to it.
+    fn has(&self, screen: &ScreenId) -> bool {
+        self.at.screen == *screen || self.history.iter().any(|visit| visit.screen == *screen)
+    }
+
     fn home(home: &ConfigKey) -> Self {
         Self {
             at: Visit {
@@ -75,9 +90,9 @@ impl Trail {
     /// A screen that was between two visits of another leaves them side by side; they become one, the newer, so
     /// that "back" never leads to the screen it starts from. The same holds for the newest visit and the screen
     /// shown.
-    fn settle(&mut self, screens: &BTreeMap<ConfigKey, Screen>, home: &ConfigKey) -> bool {
+    fn settle(&mut self, screens: &Screens, home: &ConfigKey) -> bool {
         self.history
-            .retain(|visit| lookup(screens, &visit.screen).is_some());
+            .retain(|visit| screens.get(&visit.screen).is_some());
         self.history.dedup_by(|newer, older| {
             let same = newer.screen == older.screen;
             if same {
@@ -85,7 +100,7 @@ impl Trail {
             }
             same
         });
-        let moved = lookup(screens, &self.at.screen).is_none();
+        let moved = screens.get(&self.at.screen).is_none();
         if moved {
             self.at = self.history.pop().unwrap_or(Visit {
                 screen: ScreenId::Library(home.clone()),
@@ -132,20 +147,26 @@ pub(crate) enum Pressed {
 }
 
 /// The page of a visit on a grid, if its screen is there.
-fn resolve<'a>(
-    screens: &'a BTreeMap<ConfigKey, Screen>,
-    visit: &Visit,
-    grid: Grid,
-) -> Option<(&'a Screen, Page)> {
-    let screen = lookup(screens, &visit.screen)?;
+fn resolve<'a>(screens: &'a Screens, visit: &Visit, grid: Grid) -> Option<(&'a Screen, Page)> {
+    let screen = screens.get(&visit.screen)?;
     Some((screen, screen.page(grid, visit.page)))
 }
 
-/// The screen a surface shows by its identifier, if it is there. Every screen a surface can be on is found here, so
-/// that paging, history and tiles have one way to it whatever made the screen.
-fn lookup<'a>(screens: &'a BTreeMap<ConfigKey, Screen>, id: &ScreenId) -> Option<&'a Screen> {
-    match id {
-        ScreenId::Library(key) => screens.get(key),
+/// The screens a surface can be on: the library's, and those the core made and a surface shows or may come back to.
+#[derive(Debug, Clone, Default)]
+struct Screens {
+    library: BTreeMap<ConfigKey, Screen>,
+    made: BTreeMap<ScreenId, Screen>,
+}
+
+impl Screens {
+    /// The screen by its identifier, if it is there. Every screen a surface can be on is found here, so that paging,
+    /// history and tiles have one way to it whatever made the screen.
+    fn get(&self, id: &ScreenId) -> Option<&Screen> {
+        match id {
+            ScreenId::Library(key) => self.library.get(key),
+            ScreenId::Children(_) => self.made.get(id),
+        }
     }
 }
 
@@ -154,7 +175,10 @@ impl Navigation {
     /// not among them leads nowhere: the configuration's validation sees to it that there is none.
     pub(crate) fn new(screens: BTreeMap<ConfigKey, Screen>, home: ConfigKey) -> Self {
         Self {
-            screens,
+            screens: Screens {
+                library: screens,
+                made: BTreeMap::new(),
+            },
             home,
             surfaces: BTreeMap::new(),
             departed: Vec::new(),
@@ -171,7 +195,7 @@ impl Navigation {
         home: ConfigKey,
         marks: bool,
     ) -> Vec<Output> {
-        self.screens = screens;
+        self.screens.library = screens;
         self.home = home;
         for (_, trail) in &mut self.departed {
             trail.settle(&self.screens, &self.home);
@@ -203,12 +227,58 @@ impl Navigation {
                 }
             }));
         }
+        self.forget_unused();
         events
+    }
+
+    /// Opens a screen the core made on a surface, as a placement opens a library screen: the surface goes to its first
+    /// page, and "back" returns to where it was. Opening one with the identifier of a screen made before replaces that.
+    /// A surface that is not attached opens nothing.
+    pub(crate) fn open(&mut self, surface: SurfaceId, id: ScreenId, screen: Screen) -> Vec<Output> {
+        let Some(shown) = self.surfaces.get_mut(&surface) else {
+            return Vec::new();
+        };
+        self.screens.made.insert(id.clone(), screen);
+        shown.refused = None;
+        let to = shown.trail.visit(id);
+        self.forget_unused();
+        vec![Output::Event(Event::ScreenShown {
+            surface,
+            screen: to.screen,
+            page: to.page,
+        })]
+    }
+
+    /// A screen a surface can be on, whatever made it.
+    pub(crate) fn screen(&self, id: &ScreenId) -> Option<&Screen> {
+        self.screens.get(id)
+    }
+
+    /// The screens the core made that a surface shows or may come back to.
+    pub(crate) fn made(&self) -> impl Iterator<Item = &ScreenId> {
+        self.screens.made.keys()
+    }
+
+    /// A screen the core made is made again, as a change of the configuration may change it; surfaces stay on it, on
+    /// the nearest page it still has, when [`set`](Self::set) settles them.
+    pub(crate) fn remake(&mut self, id: &ScreenId, screen: Screen) {
+        if let Some(made) = self.screens.made.get_mut(id) {
+            *made = screen;
+        }
+    }
+
+    /// Forgets the screens the core made that no surface shows or may come back to, the surfaces that left included.
+    fn forget_unused(&mut self) {
+        let (surfaces, departed) = (&self.surfaces, &self.departed);
+        self.screens.made.retain(|id, _| {
+            surfaces.values().any(|shown| shown.trail.has(id))
+                || departed.iter().any(|(_, trail)| trail.has(id))
+        });
     }
 
     /// Whether these screens or this home are not the ones shown now, so that a key may mean something else.
     pub(crate) fn differs(&self, screens: &BTreeMap<ConfigKey, Screen>, home: &ConfigKey) -> bool {
-        self.screens != *screens || self.home != *home
+        self.screens.library != *screens || self.home != *home
     }
 
     /// Another listener takes the station: every surface goes to the first page of `home` and forgets its history,
@@ -232,6 +302,7 @@ impl Navigation {
                 page: 0,
             }));
         }
+        self.forget_unused();
         events
     }
 
@@ -322,17 +393,8 @@ impl Navigation {
             Some(Target::Action(Action::PlayPause { replay })) => {
                 return Pressed::PlayPause { replay };
             }
-            Some(Target::Screen(to)) if self.screens.contains_key(&to) => {
-                let to = Visit {
-                    screen: ScreenId::Library(to),
-                    page: 0,
-                };
-                let from = core::mem::replace(&mut trail.at, to);
-                if trail.history.len() == HISTORY {
-                    trail.history.remove(0);
-                }
-                trail.history.push(from);
-                trail.at.clone()
+            Some(Target::Screen(to)) if self.screens.library.contains_key(&to) => {
+                trail.visit(ScreenId::Library(to))
             }
             Some(Target::Action(Action::Back)) => match trail.history.pop() {
                 Some(mut back) => {
@@ -351,6 +413,7 @@ impl Navigation {
             }
             _ => return Pressed::Handled(Vec::new()),
         };
+        self.forget_unused();
         Pressed::Handled(vec![Output::Event(Event::ScreenShown {
             surface,
             screen: to.screen,
@@ -437,7 +500,7 @@ fn at_home(trail: &Trail, home: &ConfigKey) -> bool {
 
 /// Where the navigation keys of a surface lead now.
 struct Lead<'a> {
-    screens: &'a BTreeMap<ConfigKey, Screen>,
+    screens: &'a Screens,
     /// Whether "back" leads anywhere.
     back: bool,
     /// Whether "home" leads anywhere.
@@ -578,7 +641,7 @@ fn shows(
                 // given it another item (found by the review of B5).
                 let plays = Some(Target::Item(now.asked.item));
                 let placement = origin.and_then(|origin| {
-                    let screen = lookup(lead.screens, &origin.screen)?;
+                    let screen = lead.screens.get(&origin.screen)?;
                     let mut placements = screen.placements().iter();
                     placements.find(|placement| placement.key == origin.placement)
                 });
@@ -629,7 +692,7 @@ fn tile(
         Some(Target::Action(Action::Home)) if !lead.home => return Tile::default(),
         // A placement without a label of its own is named after its item or its screen.
         Some(Target::Item(item)) => (playback.title(*item), None),
-        Some(Target::Screen(to)) => (lead.screens.get(to).map(Screen::name), None),
+        Some(Target::Screen(to)) => (lead.screens.library.get(to).map(Screen::name), None),
         // The configuration names a key of a profile after the profile, and gives it the profile's icon.
         Some(Target::Profile(_)) => (None, None),
         Some(Target::Action(Action::Back)) => (None, Some("↩")),

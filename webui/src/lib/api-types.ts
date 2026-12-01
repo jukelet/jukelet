@@ -462,8 +462,9 @@ export interface components {
             /** Format: uint8 */
             rows: number;
             /**
-             * @description The screen the surface shows: a library screen's configuration key. Screens that the node makes itself are
-             *     added to this text with the rows that make them, in a form that can be no configuration key.
+             * @description The screen the surface shows: a library screen's configuration key, or the identifier of the container whose
+             *     entries it lists (`itm_…`). Other screens that the node makes itself are added to this text with the rows
+             *     that make them, in a form that can be no configuration key.
              */
             screen: string;
         };

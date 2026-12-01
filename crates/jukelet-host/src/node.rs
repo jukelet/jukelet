@@ -36,7 +36,7 @@ use jukelet_plugin_api::output::{
 use jukelet_plugin_api::source::Source;
 use jukelet_plugin_api::surface::{Image, KeyGrid, Surface};
 use jukelet_plugin_api::types::{
-    Encoding as PluginEncoding, Error as PluginError, HttpStream, ItemKind, LocalFile,
+    Encoding as PluginEncoding, Error as PluginError, HttpStream, ItemKind, LocalFile, Page,
     PlayableForm, ServiceUri,
 };
 use jukelet_render::{FontSet, Picture, Profile, Theme, render};
@@ -273,6 +273,9 @@ pub struct Node {
     items: BTreeMap<ItemId, Item>,
     /// The titles of the items the node knows.
     titles: BTreeMap<ItemId, String>,
+    /// Where the entries of containers that sources listed are: their source and their identifier there, so that an
+    /// entry that is itself a container can be listed in turn.
+    entries_at: BTreeMap<ItemId, (ConfigKey, String)>,
     /// What each surface shows, as the API describes it.
     screens: BTreeMap<SurfaceId, Shown>,
     /// What each attached output plays of Jukelet's, as the API describes it.
@@ -424,6 +427,7 @@ impl Node {
             transformers: transformers.clone(),
             light: station.light,
             behaviours: config.behaviours.clone(),
+            household_slots: config.household_slots.clone(),
         });
         let mut node = Self {
             core,
@@ -457,6 +461,7 @@ impl Node {
             images: HashMap::new(),
             items: described,
             titles,
+            entries_at: BTreeMap::new(),
             screens: BTreeMap::new(),
             playing: BTreeMap::new(),
             published: BTreeMap::new(),
@@ -657,6 +662,7 @@ impl Node {
                 transformers: self.transformers.clone(),
                 light: station.light,
                 behaviours: config.behaviours.clone(),
+                household_slots: config.household_slots.clone(),
             }),
         });
         self.rename_screens();
@@ -852,6 +858,7 @@ impl Node {
             transformers: self.transformers.clone(),
             light: station.light,
             behaviours: self.config.behaviours.clone(),
+            household_slots: self.config.household_slots.clone(),
         };
         self.step(Input::SetupChanged {
             setup: Box::new(setup),
@@ -1174,6 +1181,9 @@ impl Node {
                     self.set_brightness(surface, percent);
                 }
                 CoreOutput::Effect(Effect::Store { batch }) => self.keep(batch, &mut failed),
+                CoreOutput::Effect(Effect::ListEntries { surface, item }) => {
+                    self.list_entries(surface, item);
+                }
             }
         }
         self.publish();
@@ -1181,6 +1191,49 @@ impl Node {
             for reason in failed {
                 let answer = self.core.step(Input::StoreFailed { reason });
                 self.carry_out(answer, false);
+            }
+        }
+    }
+
+    /// Asks the source of a container for its entries, at most [`ENTRIES`] of them, each with the forms its source
+    /// offers it in, and gives the core what it says. A source that cannot list them is said in the log, and the core
+    /// marks the key that was pressed.
+    fn list_entries(&mut self, surface: SurfaceId, item: ItemId) {
+        let at = (self.config.items.iter())
+            .find(|known| known.id == item)
+            .map(|known| (known.source.clone(), known.external.clone()))
+            .or_else(|| self.entries_at.get(&item).cloned());
+        let Some((source, external)) = at else {
+            self.step(Input::EntriesNotListed { surface, item });
+            return;
+        };
+        let title = self.titles.get(&item).cloned().unwrap_or_default();
+        let mut said = Vec::new();
+        let listed = match self.sources.get_mut(&source) {
+            Some(instance) => entries(instance, &external, &mut said),
+            None => Err(format!("there is no source '{source}' any more")),
+        };
+        (self.log).extend(
+            said.into_iter()
+                .map(|line| format!("source '{source}', {line}")),
+        );
+        match listed {
+            Ok((entries, at)) => {
+                for (entry, external) in entries.iter().zip(at) {
+                    self.titles.insert(entry.id, entry.title.clone());
+                    self.entries_at.insert(entry.id, (source.clone(), external));
+                }
+                self.step(Input::EntriesListed {
+                    surface,
+                    item,
+                    entries,
+                });
+            }
+            Err(reason) => {
+                self.log.push(format!(
+                    "source '{source}' did not list the entries of '{title}': {reason}"
+                ));
+                self.step(Input::EntriesNotListed { surface, item });
             }
         }
     }
@@ -1459,7 +1512,7 @@ impl Node {
             };
         }
         self.taken.insert(surface, taken);
-        let name = screen_name(&self.config, screen);
+        let name = self.core.screen_name(screen);
         let screen = Shown {
             screen: screen.clone(),
             name: name.unwrap_or_default().to_owned(),
@@ -1552,7 +1605,7 @@ impl Node {
     /// the surface keeps its images and the clients of the API are told the new name here.
     fn rename_screens(&mut self) {
         for (surface, shown) in &mut self.screens {
-            let name = screen_name(&self.config, &shown.screen);
+            let name = self.core.screen_name(&shown.screen);
             let name = name.unwrap_or_default();
             if shown.name == name {
                 continue;
@@ -2077,13 +2130,6 @@ fn plugin_form(form: &Form) -> PlayableForm {
     }
 }
 
-/// The name of a screen as people read it: a library screen's name from the configuration.
-fn screen_name<'a>(config: &'a Config, screen: &ScreenId) -> Option<&'a str> {
-    match screen {
-        ScreenId::Library(key) => config.screens.get(key).map(|screen| screen.name()),
-    }
-}
-
 /// The type of an item as the domain model names it, from the kind its source says.
 fn item_type(kind: ItemKind) -> ItemType {
     match kind {
@@ -2097,4 +2143,68 @@ fn item_type(kind: ItemKind) -> ItemType {
         ItemKind::File => ItemType::File,
         ItemKind::Folder => ItemType::Folder,
     }
+}
+
+/// How many entries of a container a list shows at most. A folder or an album has far fewer; a directory of radio
+/// stations may have tens of thousands, which no surface pages through.
+pub const ENTRIES: usize = 500;
+
+/// How many entries are asked of a source at once.
+const ENTRIES_AT_ONCE: u32 = 100;
+
+/// The entries of a container at its source, at most [`ENTRIES`], as the core's items, each with its identifier at
+/// the source; or why the source could not list them. An entry whose forms the source cannot give is listed without
+/// them, so that its key says that it cannot be played, as an item of the configuration's would; why is added to
+/// `said`.
+fn entries(
+    instance: &mut SourceInstance,
+    external: &str,
+    said: &mut Vec<String>,
+) -> Result<(Vec<Item>, Vec<String>), String> {
+    let kind = &instance.instance.plugin;
+    let source = &mut instance.plugin;
+    let mut found = Vec::new();
+    let mut cursor = None;
+    loop {
+        let page = Page {
+            cursor: cursor.take(),
+            limit: ENTRIES_AT_ONCE,
+        };
+        let listed =
+            (source.children(external.to_owned(), page)).map_err(|error| format!("{error:?}"))?;
+        let empty = listed.items.is_empty();
+        found.extend(listed.items);
+        match listed.next {
+            Some(next) if !empty && found.len() < ENTRIES => cursor = Some(next),
+            _ => break,
+        }
+    }
+    found.truncate(ENTRIES);
+    let mut items = Vec::with_capacity(found.len());
+    let mut at = Vec::with_capacity(found.len());
+    for entry in found {
+        let forms = match entry.playable {
+            true => (source.forms(entry.external.clone())).unwrap_or_else(|error| {
+                said.push(format!("entry '{}': {error:?}", entry.external));
+                Vec::new()
+            }),
+            false => Vec::new(),
+        };
+        let forms = (forms.iter()).filter_map(|form| match domain_form(form) {
+            Ok(form) => Some(form),
+            Err(reason) => {
+                said.push(format!("entry '{}': {reason}", entry.external));
+                None
+            }
+        });
+        items.push(Item {
+            id: ItemId::derive(kind, &entry.external),
+            title: entry.title,
+            forms: forms.collect(),
+            item_type: entry.kind.map(item_type),
+            has_children: entry.has_children,
+        });
+        at.push(entry.external);
+    }
+    Ok((items, at))
 }
