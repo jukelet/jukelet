@@ -94,10 +94,10 @@ and a state view).
   survives unplugging the deck, shown once by hand on the project's devices and recorded in the milestone's plan.
 - Two output types exist (Sonos and local), and no core code names either (checked by the boundary test).
 
-**Postponed**: Stream Deck Plus dials and touch strip (0.3); the Stream Deck Mini, which speaks an older protocol,
-until the project has a device to try it on; profiles; Spotify; the hardware pipeline, its self-hosted runner and
-the nightly measurement on a Raspberry Pi 4 (0.5; moved by the owner on 2026-12-01, so that replacing the PoC in
-0.4 comes first).
+**Postponed**: Stream Deck Plus dials and touch strip (until the project has a Plus, see 0.3); the Stream Deck Mini,
+which speaks an older protocol, until the project has a device to try it on; profiles; Spotify; the hardware pipeline,
+its self-hosted runner and the nightly measurement on a Raspberry Pi 4 (0.5; moved by the owner on 2026-12-01, so that
+replacing the PoC in 0.4 comes first).
 
 ## 0.2 Listeners
 
@@ -141,7 +141,6 @@ table).
   search, caching, profile governance (ADR 0016).
 - Scenes, which are named action sequences on the executor of 0.2 (F-ACT-5); HTTP actions and incoming webhooks
   (F-ACT-4).
-- Stream Deck Plus dials and strip; knob gestures.
 - Measurements: Polish voices on Raspberry Pi 4, 5 and Zero 2 W (R-07); announcement latency and restore success
   per strategy on the reference speaker (R-06).
 
@@ -150,7 +149,9 @@ table).
 - The PoC's story limit, including grace period, closed category, 🌙 badge and voice message, is reproduced by a
   rule template with no limit-specific code in the core (V-8), verified by review of the core crate.
 
-**Postponed**: rule simulation ([arch]); cloud speech providers (plugins, 0.7).
+**Postponed**: rule simulation ([arch]); cloud speech providers (plugins, 0.7); Stream Deck Plus dials, touch strip
+and knob gestures, until the project has a Plus – in a milestone before 1.0 if one arrives, otherwise after 1.0
+(moved by the owner on 2026-12-01, because the project has no Plus; see the re-tagging table).
 
 ## 0.4 Services and exploration
 
@@ -306,7 +307,7 @@ are proposals to lighten 1.0; each is independent, and none is assumed by the mi
 | Requirement | Proposal | Reason |
 |---|---|---|
 | NF-PLAT-1, Windows | Keep the build; label it "community" at 1.0 (already ADR 0025) | No maintainer or hardware runner assumed |
-| F-CS-1, Stream Deck Plus | Dials and touch strip after 1.0 if no device is available for the hardware pipeline | Supported means owned and tested (OSS-7) |
+| F-CS-1, Stream Deck Plus | Dials and touch strip after 1.0 unless the project has a Plus before it | Taken out of 0.3 by the owner on 2026-12-01 for want of a device; supported means owned and tested (OSS-7) |
 | F-CS-5, card readers | After 1.0 unless the project has a reader before it; S-02 and the card criteria of S-09 and S-31 then leave the exit criteria of 1.0 | Taken out of 0.2 by the owner on 2026-12-01 for want of a device; supported means owned and tested (OSS-7) |
 | F-ACT-12, Home Assistant | MQTT discovery in 1.0; the WebSocket plugin after 1.0 | Two integrations for one ecosystem; MQTT covers entities |
 | F-STAT-3, statistics | Listening time, most played, limit usage and unused tiles in 1.0; time-of-day distribution and exploration statistics after | The dashboard's long tail |
