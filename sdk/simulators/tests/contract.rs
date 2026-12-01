@@ -428,6 +428,34 @@ fn a_form_in_an_encoding_the_device_does_not_list_is_refused() {
     );
 }
 
+/// Where a request began is said when it first plays, and not again when it goes on after a pause, which would move
+/// the listener back there (asked by the review of D2).
+#[test]
+fn where_a_request_began_is_said_once() {
+    let Speakers { mut output, host } = speakers();
+    let request = PlayRequest {
+        play: 3,
+        form: stream("http://files.example/story.mp3"),
+        title: "Story".into(),
+        start_ms: 52_000,
+    };
+    output.play("jack".into(), request).unwrap();
+    while output.tick() {}
+    let began = |reported: Vec<Reported>| -> Vec<u64> {
+        (reported.into_iter())
+            .filter_map(|report| match report {
+                Reported::PositionChanged { position, .. } => Some(position.elapsed_ms),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(began(host.take()), [52_000]);
+    output.pause("jack".into()).unwrap();
+    output.resume("jack".into()).unwrap();
+    while output.tick() {}
+    assert_eq!(began(host.take()), Vec::<u64>::new());
+}
+
 // --- Surface ----------------------------------------------------------------------------------------------
 
 struct Decks {

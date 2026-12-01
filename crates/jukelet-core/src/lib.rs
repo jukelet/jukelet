@@ -1495,6 +1495,7 @@ impl Core {
                 note.duration_ms,
                 note.left,
                 note.ended,
+                note.from_ms,
             );
             if let Some(write) = written {
                 self.keep(write);

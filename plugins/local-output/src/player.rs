@@ -187,6 +187,10 @@ impl Player {
                                     self.speaker.begin();
                                     current.decoding =
                                         Some(decode::start(current.origin.clone(), Duration::ZERO));
+                                    // It is read again from its beginning, so its position is counted from there:
+                                    // what was heard before the pause would be told as if it went on (found by the
+                                    // review of D2).
+                                    current.before = Duration::ZERO;
                                     current.appended = Duration::ZERO;
                                     current.decoded = false;
                                     current.titles.clear();

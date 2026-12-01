@@ -10,10 +10,11 @@
 //!
 //! Finished is decided when playback of the item ends or is left: by the household's rule, a share of the item
 //! listened to, or all but its last seconds. An item whose length is unknown is never finished by the rule. An item
-//! that the output stopped by itself within [`END_SEEN`] of its end, or of unknown length, came to its end and is
-//! finished: otherwise it would start again a moment before its end, and end, and never be finished (found by the
-//! review of D2). A takeover by someone else looks the same to the core (contract 0.4 does not tell them apart), so an
-//! item of unknown length that is taken over is taken for finished. Once finished, an item stays finished, also when it is played again (a parent steps back with the commands of row D4).
+//! that the output stopped by itself within [`END_SEEN`] of its end came to its end and is finished: otherwise it
+//! would start again a moment before its end, and end, and never be finished (found by the review of D2). Of an item
+//! whose length is unknown the core cannot tell an end from a failure or a takeover (contract 0.4 does not tell them
+//! apart), so its position is kept; it is finished when, started again from there, it stops by itself within
+//! [`END_SEEN`]: it was at its end (found by the second review of D2). Once finished, an item stays finished, also when it is played again (a parent steps back with the commands of row D4).
 //! The time and node of an update and the reset generation of ADR 0012 come with what needs them (merging between
 //! nodes, the restart of a series).
 
@@ -110,7 +111,8 @@ impl Progresses {
 
     /// Records where `profile` is in `item`; `left` when playback ends or is left there, which is when the rule
     /// decides whether it is finished. Returns the write that keeps it, if it changed.
-    /// `ended` when the output stopped it by itself.
+    /// `ended` when the output stopped it by itself, and `from_ms` where its session was asked to start.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn record(
         &mut self,
         profile: &ConfigKey,
@@ -119,14 +121,17 @@ impl Progresses {
         duration_ms: Option<u64>,
         left: bool,
         ended: bool,
+        from_ms: u64,
     ) -> Option<Write> {
         let rule = self.rule;
         let entry = self.records.entry((profile.clone(), item)).or_default();
         let before = *entry;
         entry.position_ms = position_ms;
         entry.duration_ms = duration_ms.or(entry.duration_ms);
-        let at_end = (entry.duration_ms)
-            .is_none_or(|duration| position_ms.saturating_add(END_SEEN) >= duration);
+        let at_end = match entry.duration_ms {
+            Some(duration) => position_ms.saturating_add(END_SEEN) >= duration,
+            None => from_ms > 0 && position_ms.saturating_sub(from_ms) < END_SEEN,
+        };
         entry.finished |=
             left && (rule.finished(position_ms, entry.duration_ms) || (ended && at_end));
         (*entry != before).then(|| Write::Put {

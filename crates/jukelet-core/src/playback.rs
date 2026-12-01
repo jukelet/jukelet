@@ -74,6 +74,8 @@ pub(crate) struct Note {
     pub(crate) left: bool,
     /// Whether the output stopped it by itself, which is how an item that comes to its end ends.
     pub(crate) ended: bool,
+    /// Where the session was asked to start in the item.
+    pub(crate) from_ms: u64,
 }
 
 /// An attached output.
@@ -174,6 +176,8 @@ pub(crate) struct Session {
     duration_ms: Option<u64>,
     /// The position last noted for progress: where it started, until it is noted again.
     noted_ms: u64,
+    /// Where it was asked to start in the item.
+    from_ms: u64,
     /// The last transport the output reported for the request; nothing before its first report.
     transport: Option<Transport>,
     /// The last of playing and paused that the output reported for the request: nothing while it has never been
@@ -212,6 +216,7 @@ impl Session {
             duration_ms: self.duration_ms,
             left,
             ended: false,
+            from_ms: self.from_ms,
         })
     }
 
@@ -411,6 +416,7 @@ impl Playback {
             position_ms: None,
             duration_ms: None,
             noted_ms: start_ms,
+            from_ms: start_ms,
             transport: None,
             audible: None,
             waited: 0,
