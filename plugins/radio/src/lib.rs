@@ -20,17 +20,33 @@ use jukelet_plugin_api::types::{
     Artwork, Encoding, Error, ExternalId, HttpStream, Item, ItemPage, Page, Picture, PlayableForm,
 };
 use serde::Deserialize;
-use std::collections::HashMap;
-use std::time::{Duration, Instant};
+use std::collections::{HashMap, HashSet};
+use std::net::IpAddr;
+use std::sync::{Arc, Mutex};
 
-/// How long a directory that did not answer is not asked again.
-const AWAY: Duration = Duration::from_secs(20);
+/// How the directory is asked.
+#[derive(Debug, Clone, Copy)]
+enum Asking {
+    Background,
+    AtOnce,
+}
+
+/// The questions to the directory that are asked, and the answers that came and are not taken yet.
+#[derive(Default)]
+struct Answers {
+    asked: HashSet<String>,
+    came: HashMap<String, Result<Vec<u8>, String>>,
+}
+
+fn broken() -> Error {
+    Error::Other("a thread that asked the directory failed".into())
+}
 
 /// The directory that radio-browser's documentation names for clients: every server of it, by DNS.
 pub const RADIO_BROWSER: &str = "https://all.api.radio-browser.info";
 
-/// Fetches a URL and gives its body, or says why it could not.
-pub type Fetch = Box<dyn FnMut(&str) -> Result<Vec<u8>, String>>;
+/// Fetches a URL and gives its body, or says why it could not. It is called on a thread of the source's own.
+pub type Fetch = Arc<dyn Fn(&str) -> Result<Vec<u8>, String> + Send + Sync>;
 
 /// A station named in the configuration.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,8 +91,8 @@ pub struct Radio {
 struct Directory {
     base: String,
     fetch: Fetch,
-    /// When a fetch last failed, while no fetch has succeeded since.
-    failed: Option<Instant>,
+    asking: Asking,
+    answers: Arc<Mutex<Answers>>,
     countries: Option<Vec<Country>>,
     stations: HashMap<String, Listed>,
 }
@@ -110,13 +126,27 @@ struct Listed {
 
 impl Radio {
     /// A source of these stations, and of the directory at `directory` read with `fetch`, if one is given.
+    ///
+    /// The directory is asked on threads of the source's own (ADR 0031), so that the node never waits for it: a
+    /// question whose answer has not come yet is answered `unreachable`, and asked again by the host a moment later,
+    /// when the answer is there.
     pub fn new(stations: Vec<Station>, directory: Option<(String, Fetch)>) -> Self {
+        Self::asking(stations, directory, Asking::Background)
+    }
+
+    /// As [`new`](Self::new), with the directory asked at once, on the caller's thread: for tests.
+    pub fn answering_at_once(stations: Vec<Station>, directory: Option<(String, Fetch)>) -> Self {
+        Self::asking(stations, directory, Asking::AtOnce)
+    }
+
+    fn asking(stations: Vec<Station>, directory: Option<(String, Fetch)>, asking: Asking) -> Self {
         Self {
             stations,
             directory: directory.map(|(base, fetch)| Directory {
                 base: base.trim_end_matches('/').to_owned(),
                 fetch,
-                failed: None,
+                asking,
+                answers: Arc::default(),
                 countries: None,
                 stations: HashMap::new(),
             }),
@@ -129,27 +159,63 @@ impl Radio {
 }
 
 impl Directory {
+    /// The directory's answer to `path`, if it has come; else the question is asked, once, and the answer is
+    /// `unreachable` until it comes. An answer that is not understood, as a captive portal's page, is `unreachable`
+    /// too, so that it is asked again.
     fn json<T: for<'de> Deserialize<'de>>(&mut self, path: &str) -> Result<T, Error> {
-        // A directory that just failed is not asked again for a while, so that a node without its network does not
-        // wait for each item in turn.
-        if let Some(failed) = self.failed
-            && failed.elapsed() < AWAY
-        {
-            return Err(Error::Unreachable(
-                "the directory did not answer a moment ago".into(),
-            ));
-        }
         let url = format!("{}{path}", self.base);
-        let body = (self.fetch)(&url).map_err(|reason| {
-            self.failed = Some(Instant::now());
-            Error::Unreachable(reason)
-        })?;
-        self.failed = None;
+        let came = self.answers.lock().map_err(|_| broken())?.came.remove(&url);
+        let body = match came {
+            Some(body) => body,
+            None => {
+                self.ask(url.clone())?;
+                let came = self.answers.lock().map_err(|_| broken())?.came.remove(&url);
+                came.ok_or_else(|| {
+                    Error::Unreachable(
+                        "the directory was asked; its answer comes in a moment".into(),
+                    )
+                })?
+            }
+        };
+        let body = body.map_err(Error::Unreachable)?;
         serde_json::from_slice(&body).map_err(|error| {
-            Error::Other(format!(
+            Error::Unreachable(format!(
                 "the directory answered {path} with what is not understood: {error}"
             ))
         })
+    }
+
+    /// Asks for `url`, unless it is asked already, on a thread of its own or at once.
+    fn ask(&mut self, url: String) -> Result<(), Error> {
+        if !self
+            .answers
+            .lock()
+            .map_err(|_| broken())?
+            .asked
+            .insert(url.clone())
+        {
+            return Ok(());
+        }
+        let (fetch, answers) = (self.fetch.clone(), self.answers.clone());
+        let job = move || {
+            let answer = fetch(&url);
+            if let Ok(mut answers) = answers.lock() {
+                answers.asked.remove(&url);
+                answers.came.insert(url, answer);
+            }
+        };
+        match self.asking {
+            Asking::AtOnce => job(),
+            Asking::Background => {
+                std::thread::Builder::new()
+                    .name("jukelet-radio".into())
+                    .spawn(job)
+                    .map_err(|error| {
+                        Error::Other(format!("no thread to ask the directory: {error}"))
+                    })?;
+            }
+        }
+        Ok(())
     }
 
     /// The countries that have stations, the one with most first.
@@ -159,6 +225,12 @@ impl Directory {
                 self.json("/json/countries?order=stationcount&reverse=true&hidebroken=true")?;
             countries
                 .retain(|country| country.stationcount > 0 && country_code(&country.iso_3166_1));
+            // An empty list is not kept: it is a directory that answered badly, not a world without radio.
+            if countries.is_empty() {
+                return Err(Error::Unreachable(
+                    "the directory listed no countries".into(),
+                ));
+            }
             // The same code twice would be two items with one identifier.
             let mut seen = std::collections::HashSet::new();
             countries.retain(|country| seen.insert(country.iso_3166_1.clone()));
@@ -304,7 +376,8 @@ impl Source for Radio {
         }
     }
 
-    /// A station's picture is at its own address, which the host fetches; none is handed over.
+    /// A station's picture is at its own address, given as its artwork; none is handed over. The host does not fetch
+    /// pictures at addresses yet (D12), so a station shows none for now.
     fn artwork(&mut self, id: ExternalId) -> Result<Picture, Error> {
         match self.get(id) {
             Ok(_) | Err(Error::NotFound) => Err(Error::NotFound),
@@ -409,12 +482,35 @@ fn listed(listed: &Listed) -> Item {
     }
 }
 
-/// The address a station is played from: the one the directory resolved from a playlist, or else the one given.
+/// The address a station is played from: the one the directory resolved from a playlist, or else the one given; not
+/// one of this machine, which anybody's entry in the directory could name to make the node fetch its own API (threat
+/// model 4.11). A name that resolves to this machine is not seen here.
 fn playable_address(listed: &Listed) -> Option<&str> {
     [&listed.url_resolved, &listed.url]
         .into_iter()
         .map(|url| url.trim())
-        .find(|url| web_address(url))
+        .find(|url| web_address(url) && !this_machine(url))
+}
+
+/// Whether an address names this machine: `localhost`, a name under it, or a loopback or unspecified address.
+pub fn this_machine(url: &str) -> bool {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let host = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    let host = match host.strip_prefix('[') {
+        Some(bracketed) => bracketed.split(']').next().unwrap_or_default(),
+        None => host.split(':').next().unwrap_or_default(),
+    };
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    let address = host.parse::<IpAddr>().ok().map(|address| match address {
+        IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(IpAddr::V6(v6), IpAddr::V4),
+        v4 => v4,
+    });
+    host == "localhost"
+        || host.ends_with(".localhost")
+        || address.is_some_and(|address| address.is_loopback() || address.is_unspecified())
 }
 
 /// The encoding of a station's stream as the directory last found it, in the words of `docs/plugin-api.md` section

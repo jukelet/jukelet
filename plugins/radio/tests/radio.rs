@@ -4,8 +4,7 @@ use jukelet_plugin_api::source::Source;
 use jukelet_plugin_api::types::{Artwork, Encoding, Error, HttpStream, Page, PlayableForm};
 use jukelet_plugin_radio::{Fetch, Radio, Station};
 use serde_json::{Value, json};
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 const BASE: &str = "https://directory.test";
 
@@ -56,11 +55,11 @@ fn stations() -> Vec<Value> {
 }
 
 /// A directory that answers as radio-browser does, and the URLs it was asked for.
-fn directory() -> (Fetch, Rc<RefCell<Vec<String>>>) {
-    let asked = Rc::new(RefCell::new(Vec::new()));
+fn directory() -> (Fetch, Arc<Mutex<Vec<String>>>) {
+    let asked = Arc::new(Mutex::new(Vec::new()));
     let seen = asked.clone();
     let fetch = move |url: &str| -> Result<Vec<u8>, String> {
-        seen.borrow_mut().push(url.to_owned());
+        seen.lock().unwrap().push(url.to_owned());
         let path = url.strip_prefix(BASE).ok_or("another server")?;
         let (path, query) = path.split_once('?').unwrap_or((path, ""));
         let parameter = |name: &str| {
@@ -100,7 +99,7 @@ fn directory() -> (Fetch, Rc<RefCell<Vec<String>>>) {
         };
         Ok(answer.to_string().into_bytes())
     };
-    (Box::new(fetch), asked)
+    (Arc::new(fetch), asked)
 }
 
 fn configured() -> Vec<Station> {
@@ -111,9 +110,12 @@ fn configured() -> Vec<Station> {
     }]
 }
 
-fn radio() -> (Radio, Rc<RefCell<Vec<String>>>) {
+fn radio() -> (Radio, Arc<Mutex<Vec<String>>>) {
     let (fetch, asked) = directory();
-    (Radio::new(configured(), Some((BASE.into(), fetch))), asked)
+    (
+        Radio::answering_at_once(configured(), Some((BASE.into(), fetch))),
+        asked,
+    )
 }
 
 fn first_page(source: &mut Radio, id: &str) -> Vec<String> {
@@ -130,9 +132,12 @@ fn the_radio_source_passes_the_source_suite() {
     let (mut source, _) = radio();
     jukelet_sdk::source::check(&mut source, "radio-browser/ffff");
     let (fetch, _) = directory();
-    jukelet_sdk::source::check(&mut Radio::new(configured(), None), "directory");
     jukelet_sdk::source::check(
-        &mut Radio::new(Vec::new(), Some((BASE.into(), fetch))),
+        &mut Radio::answering_at_once(configured(), None),
+        "directory",
+    );
+    jukelet_sdk::source::check(
+        &mut Radio::answering_at_once(Vec::new(), Some((BASE.into(), fetch))),
         "station/trojka",
     );
 }
@@ -145,7 +150,7 @@ fn configured_stations_come_first_and_the_directory_after_them() {
     assert_eq!(ids, ["station/trojka", "directory"]);
     assert_eq!(roots[0].title, "Trójka");
     assert!(
-        asked.borrow().is_empty(),
+        asked.lock().unwrap().is_empty(),
         "the roots are given without the directory"
     );
     assert_eq!(
@@ -223,10 +228,10 @@ fn a_station_once_described_is_not_fetched_again() {
     source.get("radio-browser/0004-dd".into()).unwrap();
     source.forms("radio-browser/0004-dd".into()).unwrap();
     source.get("radio-browser/0004-dd".into()).unwrap();
-    let byuuid = (asked.borrow().iter())
+    let byuuid = (asked.lock().unwrap().iter())
         .filter(|url| url.contains("/json/stations/byuuid?uuids=0004-dd"))
         .count();
-    assert_eq!(byuuid, 1, "{:?}", asked.borrow());
+    assert_eq!(byuuid, 1, "{:?}", asked.lock().unwrap());
 }
 
 #[test]
@@ -243,35 +248,105 @@ fn identifiers_that_would_change_the_url_are_not_asked_for() {
     }
     assert!(
         asked
-            .borrow()
+            .lock()
+            .unwrap()
             .iter()
             .all(|url| !url.contains('&') || url.contains("order=")),
         "{:?}",
-        asked.borrow()
+        asked.lock().unwrap()
     );
 }
 
 #[test]
 fn a_directory_that_cannot_be_reached_says_so() {
-    let tried = Rc::new(RefCell::new(0));
-    let counted = tried.clone();
-    let fetch: Fetch = Box::new(move |_| {
-        *counted.borrow_mut() += 1;
-        Err("no route to host".into())
-    });
-    let mut source = Radio::new(configured(), Some((BASE.into(), fetch)));
+    let fetch: Fetch = Arc::new(|_| Err("no route to host".into()));
+    let mut source = Radio::answering_at_once(configured(), Some((BASE.into(), fetch)));
     assert_eq!(
         source.get("radio-browser/0001-aa".into()),
         Err(Error::Unreachable("no route to host".into()))
     );
-    // Not asked again at once, so that a node without its network does not wait for each item in turn.
-    assert!(matches!(
-        source.get("radio-browser/0002-bb".into()),
-        Err(Error::Unreachable(_))
-    ));
-    assert_eq!(*tried.borrow(), 1);
     // The stations of the configuration need no directory.
     assert!(source.get("station/trojka".into()).is_ok());
+    // An answer that is not understood, as a captive portal's page, is asked for again later.
+    let portal: Fetch = Arc::new(|_| Ok(b"<html>Sign in to the Wi-Fi</html>".to_vec()));
+    let mut source = Radio::answering_at_once(Vec::new(), Some((BASE.into(), portal)));
+    assert!(matches!(
+        source.get("radio-browser/0001-aa".into()),
+        Err(Error::Unreachable(_))
+    ));
+}
+
+/// The node never waits for the directory: a question is asked on a thread of the source's own, answered
+/// `unreachable` until its answer comes, and then answered from it (ADR 0031; found by the review of C4).
+#[test]
+fn the_directory_is_asked_on_a_thread_of_its_own() {
+    let (slow, asked) = directory();
+    let fetch: Fetch = Arc::new(move |url: &str| {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        slow(url)
+    });
+    let mut source = Radio::new(Vec::new(), Some((BASE.into(), fetch)));
+    let started = std::time::Instant::now();
+    assert!(matches!(
+        source.get("radio-browser/0001-aa".into()),
+        Err(Error::Unreachable(_))
+    ));
+    assert!(started.elapsed() < std::time::Duration::from_millis(50));
+    // Asked once, however often the node asks meanwhile.
+    let _ = source.get("radio-browser/0001-aa".into());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let item = loop {
+        match source.get("radio-browser/0001-aa".into()) {
+            Ok(item) => break item,
+            Err(_) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(20))
+            }
+            Err(error) => panic!("{error:?}"),
+        }
+    };
+    assert_eq!(item.title, "Radio Jeden");
+    assert_eq!(
+        asked.lock().unwrap().len(),
+        1,
+        "{:?}",
+        asked.lock().unwrap()
+    );
+}
+
+/// A station of the directory whose address names this machine is not offered: anybody can enter one there
+/// (threat model 4.11; found by the review of C4).
+#[test]
+fn a_station_of_the_directory_at_this_machine_is_not_offered() {
+    for url in [
+        "http://127.0.0.1:7878/api/v1/queries/node.overview",
+        "http://localhost/x",
+        "http://radio.localhost./x",
+        "https://[::1]:7878/",
+        "http://user@[::ffff:127.0.0.1]/",
+        "http://0.0.0.0/",
+    ] {
+        assert!(jukelet_plugin_radio::this_machine(url), "{url}");
+    }
+    for url in [
+        "http://stream.test/a",
+        "http://192.168.1.10:8000/live",
+        "https://[2001:db8::1]/",
+    ] {
+        assert!(!jukelet_plugin_radio::this_machine(url), "{url}");
+    }
+    let near = json!([station(
+        "0009-ff",
+        "Near",
+        "PL",
+        "http://127.0.0.1:7878/api",
+        "MP3",
+        0
+    )]);
+    let fetch: Fetch = Arc::new(move |_| Ok(near.to_string().into_bytes()));
+    let mut source = Radio::answering_at_once(Vec::new(), Some((BASE.into(), fetch)));
+    let item = source.get("radio-browser/0009-ff".into()).unwrap();
+    assert!(!item.playable);
+    assert_eq!(source.forms("radio-browser/0009-ff".into()), Ok(vec![]));
 }
 
 #[test]
@@ -302,7 +377,7 @@ fn an_entry_left_out_does_not_upset_the_pages() {
         station("0003-cc", "C", "PL", "http://s.test/c", "MP3", 0),
         station("0004-dd", "D", "PL", "http://s.test/d", "MP3", 0),
     ];
-    let fetch: Fetch = Box::new(move |url: &str| {
+    let fetch: Fetch = Arc::new(move |url: &str| {
         let answer = if url.contains("/json/countries") {
             json!([{ "name": "Poland", "iso_3166_1": "PL", "stationcount": 5 }])
         } else {
@@ -320,7 +395,7 @@ fn an_entry_left_out_does_not_upset_the_pages() {
         };
         Ok(answer.to_string().into_bytes())
     });
-    let mut source = Radio::new(Vec::new(), Some((BASE.into(), fetch)));
+    let mut source = Radio::answering_at_once(Vec::new(), Some((BASE.into(), fetch)));
     for limit in [1, 2, 3, 10] {
         let mut seen = Vec::new();
         let mut cursor = None;

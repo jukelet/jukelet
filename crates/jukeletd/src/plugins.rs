@@ -168,18 +168,20 @@ impl Plugins for Linked {
                         (Some(false), _) => None,
                         (_, Some(address))
                             if address.starts_with("https://")
-                                && jukelet_plugin_radio::web_address(address) =>
+                                && jukelet_plugin_radio::web_address(address)
+                                && !address.contains(['?', '#']) =>
                         {
                             Some(address.to_owned())
                         }
                         _ => {
                             return Err("'directory' is true, false, or the https address of a radio-browser \
-                                        server"
+                                        server, without a query"
                                 .into());
                         }
                     },
                 };
-                let fetch: jukelet_plugin_radio::Fetch = Box::new(jukelet_host::http::fetch);
+                let fetch: jukelet_plugin_radio::Fetch =
+                    std::sync::Arc::new(jukelet_host::http::fetch);
                 Ok(Box::new(Radio::new(
                     stations,
                     directory.map(|base| (base, fetch)),

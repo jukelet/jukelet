@@ -483,7 +483,7 @@ fn an_item_whose_source_was_out_of_reach_is_asked_for_again() {
     let said = home.node.take_log();
     assert!(
         said.iter()
-            .any(|line| line.contains("asked again every 30 s")),
+            .any(|line| line.contains("asked again in a moment, then every 30 s")),
         "{said:?}"
     );
     assert_eq!(

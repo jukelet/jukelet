@@ -17,8 +17,8 @@ const FETCH: Duration = Duration::from_secs(8);
 const LARGEST: u64 = 8 * 1024 * 1024;
 
 /// Fetches a URL with GET and gives its body, or says why it could not: for sources that read a directory or a
-/// feed, on the node's thread, so within [`FETCH`] and up to [`LARGEST`] bytes. An answer other than 2xx is a
-/// failure.
+/// feed, on threads of their own (ADR 0031), within [`FETCH`] and up to [`LARGEST`] bytes. An answer other than 2xx
+/// is a failure.
 pub fn fetch(url: &str) -> Result<Vec<u8>, String> {
     let response = (agent().get(url).config())
         .timeout_global(Some(FETCH))

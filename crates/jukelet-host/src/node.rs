@@ -390,7 +390,7 @@ impl Node {
         let mut node = Self {
             core,
             unspent: Duration::ZERO,
-            describe_again: unreached.then_some(DESCRIBE_AGAIN),
+            describe_again: unreached.then_some(DESCRIBE_SOON),
             queue,
             config: config.clone(),
             configuration: None,
@@ -457,7 +457,8 @@ impl Node {
     /// taken away, an output of theirs that plays is told to stop and a surface of theirs is cleared, the
     /// core is given the new setup, and the new instances attach their devices. As at the start, an item that
     /// a source does not have is no reason to refuse: its tile refuses to play and the log says why. It is
-    /// asked for again at the next change.
+    /// asked for again at the next change; one whose source could not be reached, or did not answer yet, is asked
+    /// for again a moment later and then every [`DESCRIBE_AGAIN`].
     ///
     /// A changed instance is created while the one it replaces still exists, so a plugin that holds a device
     /// only one instance can hold refuses the change. An instance that was created for a change which is
@@ -543,7 +544,7 @@ impl Node {
             .collect();
         self.sources.append(&mut new_sources);
         let (items, unreached) = describe(&mut self.sources, config, &known, &mut self.log);
-        self.describe_again = unreached.then_some(DESCRIBE_AGAIN);
+        self.describe_again = unreached.then_some(DESCRIBE_SOON);
         self.items = by_id(&items);
         let titles = titles_of(&items);
 
@@ -684,8 +685,11 @@ impl Node {
     fn describe_unreached(&mut self) {
         let known = self.items.clone();
         let config = self.config.clone();
-        let (items, unreached) = describe(&mut self.sources, &config, &known, &mut Vec::new());
+        let mut said = Vec::new();
+        let (items, unreached) = describe(&mut self.sources, &config, &known, &mut said);
         self.describe_again = unreached.then_some(DESCRIBE_AGAIN);
+        // That a source is still out of reach was said when it first was; anything else is said now.
+        (self.log).extend(said.into_iter().filter(|line| !line.contains(OUT_OF_REACH)));
         if items.len() == known.len() {
             return;
         }
@@ -1601,8 +1605,13 @@ fn titles_of(items: &[Item]) -> BTreeMap<ItemId, String> {
         .collect()
 }
 
-/// How long the node waits before it asks sources again for items they could not reach.
+/// How long the node waits before it asks sources again for items they could not reach: a moment the first time,
+/// as a source that asks on a thread of its own has its answer by then, and then every 30 s.
+pub const DESCRIBE_SOON: Duration = Duration::from_secs(2);
 pub const DESCRIBE_AGAIN: Duration = Duration::from_secs(30);
+
+/// The words of the log for a source out of reach, which are not said again at each retry.
+const OUT_OF_REACH: &str = "could not be reached for";
 
 /// The items the screens of a configuration show. One that is `known` is taken as it is; the others are asked
 /// of their sources, as the sources describe them now. An item that a source does not have is left out and
@@ -1652,7 +1661,7 @@ fn describe(
                 unreached |= far;
                 log.push(match far {
                     true => format!(
-                        "source '{}' could not be reached for '{}' ({error:?}); it is asked again every {} s",
+                        "source '{}' {OUT_OF_REACH} '{}' ({error:?}); it is asked again in a moment, then every {} s",
                         item.source,
                         item.external,
                         DESCRIBE_AGAIN.as_secs()
