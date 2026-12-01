@@ -32,11 +32,12 @@ use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+use behaviour::{Behaviours, Context, HIDDEN, Value};
 use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::item::Item;
 use jukelet_domain::layout::Grid;
 use jukelet_domain::playback::{Accepts, NotPlayable, Plan, Transformer};
-use jukelet_domain::screen::Screen;
+use jukelet_domain::screen::{Placement, Screen};
 use jukelet_domain::tile::Tile;
 use light::{Light, Lights};
 use navigation::{Navigation, Pressed};
@@ -63,6 +64,10 @@ pub struct Setup {
     pub transformers: Vec<Transformer>,
     /// How bright the surfaces are and whether they dim (F-CS-6). Nothing leaves them as they are.
     pub light: Option<Light>,
+    /// The behaviours and the values the configuration sets (ADR 0010). The active profile sees the items with the
+    /// names and icons they give, and does not see the items hidden for it: their placements are left out of their
+    /// screens (F-SRC-6).
+    pub behaviours: Behaviours,
 }
 
 /// A control surface attached to the node. The host gives each attached surface a handle and uses it in every
@@ -352,6 +357,9 @@ pub enum Effect {
 #[derive(Debug, Clone)]
 pub struct Core {
     navigation: Navigation,
+    /// The screens as the configuration has them; the navigation has them as the active profile sees them.
+    screens: BTreeMap<ConfigKey, Screen>,
+    behaviours: Behaviours,
     playback: Playback,
     lights: Lights,
     volumes: Volumes,
@@ -386,8 +394,11 @@ pub const TOGGLE_ANSWER: core::time::Duration = core::time::Duration::from_secs(
 impl Core {
     pub fn new(setup: Setup) -> Self {
         let profile = setup.profiles.default_profile().clone();
+        let shown = shown(&setup.screens, &setup.behaviours, &profile.key);
         Self {
-            navigation: Navigation::new(setup.screens, profile.home),
+            navigation: Navigation::new(shown, profile.home),
+            screens: setup.screens,
+            behaviours: setup.behaviours,
             playback: Playback::new(setup.items, setup.default_output, setup.transformers),
             lights: Lights::new(setup.light),
             volumes: Volumes::new(profile.volume_ceiling),
@@ -420,8 +431,12 @@ impl Core {
         let from = core::mem::replace(&mut self.active, profile.clone());
         self.idle = 0;
         self.volumes.set_ceiling(ceiling);
+        let shown = shown(&self.screens, &self.behaviours, &profile);
         let mut outputs = vec![Output::Event(Event::ProfileSwitched { profile, from, why })];
-        outputs.extend(self.navigation.restart(home));
+        outputs.extend(self.navigation.restart(home.clone()));
+        // The new listener sees the screens without what is hidden for them, and with what is hidden only for the
+        // one before. Every surface is home already, which the screens all have.
+        outputs.extend(self.navigation.set(shown, home, false));
         outputs
     }
 
@@ -615,7 +630,8 @@ impl Core {
                     None => setup.profiles.default_profile().clone(),
                 };
                 let switched = profile.key != self.active;
-                let keys = switched || self.navigation.differs(&setup.screens, &profile.home);
+                let shown = shown(&setup.screens, &setup.behaviours, &profile.key);
+                let keys = switched || self.navigation.differs(&shown, &profile.home);
                 let output = setup.default_output != *self.playback.default_output();
                 // A press on play and pause waits for its answer while the keys and the output are as they were:
                 // items that only their sources changed, as the node finds every minute (D20), leave it.
@@ -639,10 +655,9 @@ impl Core {
                 if switched {
                     outputs.extend(self.navigation.restart(profile.home.clone()));
                 }
-                outputs.extend(
-                    self.navigation
-                        .set(setup.screens, profile.home.clone(), marks),
-                );
+                outputs.extend(self.navigation.set(shown, profile.home.clone(), marks));
+                self.screens = setup.screens;
+                self.behaviours = setup.behaviours;
                 self.playback
                     .set(setup.items, setup.default_output, setup.transformers);
                 outputs.extend(self.lights.set(setup.light));
@@ -699,9 +714,39 @@ impl Core {
             .into_iter()
             .partition(|output| matches!(output, Output::Event(_)));
         let profile = (self.profiles.get(&self.active)).unwrap_or(self.profiles.default_profile());
-        let tiles = self
-            .navigation
-            .refresh(&self.playback, &self.profiles, profile);
+        let tiles =
+            self.navigation
+                .refresh(&self.playback, &self.profiles, profile, &self.behaviours);
         events.into_iter().chain(tiles).chain(effects).collect()
     }
+}
+
+/// The screens as `profile` sees them: without the placements of items hidden for it (`core.hidden`, F-SRC-6).
+fn shown(
+    screens: &BTreeMap<ConfigKey, Screen>,
+    behaviours: &Behaviours,
+    profile: &ConfigKey,
+) -> BTreeMap<ConfigKey, Screen> {
+    let hidden = |screen: &ConfigKey, placement: &Placement| {
+        placement.item().is_some_and(|item| {
+            let context = Context {
+                profile: Some(profile),
+                item_type: None,
+                screen: Some(screen),
+                placement: Some(&placement.key),
+                item: Some(item),
+            };
+            behaviours.value(HIDDEN, &context) == Some(&Value::Boolean(true))
+        })
+    };
+    (screens.iter())
+        .map(|(key, screen)| {
+            let any = (screen.placements().iter()).any(|placement| hidden(key, placement));
+            let shown = match any {
+                true => screen.without(|placement| hidden(key, placement)),
+                false => screen.clone(),
+            };
+            (key.clone(), shown)
+        })
+        .collect()
 }

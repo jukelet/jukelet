@@ -188,7 +188,7 @@ fn percentile(samples: &[Duration], percent: usize) -> Duration {
 fn main() -> ExitCode {
     let config = validate_with(&document(), &definitions()).expect("the document is valid");
     let behaviours = &config.behaviours;
-    let value: Ask = |behaviours, key, context| behaviours.value(key, context).is_some();
+    let value: Ask = |behaviours, key, context| behaviours.value(key.as_str(), context).is_some();
     let resolve: Ask = |behaviours, key, context| behaviours.resolve(key, context).is_some();
     println!(
         "Resolving {} behaviours for each of {TILES} tiles of a screen, {SAMPLES} times; times in milliseconds.\n",

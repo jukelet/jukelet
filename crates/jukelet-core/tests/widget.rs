@@ -111,6 +111,7 @@ fn setup(screens: BTreeMap<ConfigKey, Screen>, light: Option<Light>) -> Setup {
         default_output: speaker(),
         transformers: Vec::new(),
         light,
+        behaviours: Default::default(),
     }
 }
 

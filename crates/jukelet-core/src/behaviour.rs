@@ -22,16 +22,20 @@
 //! collections, which share rungs 6 and 7 with screens, come with collections.
 //!
 //! The behaviours of the core and of plugins are registered with their features; [`Definitions::built_in`] has
-//! those this program knows.
+//! those this program knows: so far the overrides of an item's name, icon and visibility ([`LABEL`], [`ICON`],
+//! [`HIDDEN`]; F-SRC-6).
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::{String, ToString};
+use alloc::vec;
 use alloc::vec::Vec;
+use core::borrow::Borrow;
 use core::fmt;
 use core::str::FromStr;
 use jukelet_domain::id::{ConfigKey, ItemId, Slug};
 use jukelet_domain::item::ItemType;
+use jukelet_domain::tile::{Icon, ImageRef};
 use serde_json::{Map, Value as Json};
 
 /// The key of a behaviour: a namespace and a name, each a lower-case word, separated by dots: `core.on-enter`,
@@ -61,6 +65,13 @@ impl FromStr for BehaviourKey {
     }
 }
 
+// A key is looked up by its text, so that the core can name its own behaviours by constants.
+impl Borrow<str> for BehaviourKey {
+    fn borrow(&self) -> &str {
+        &self.0
+    }
+}
+
 impl fmt::Display for BehaviourKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
@@ -73,6 +84,8 @@ pub enum Value {
     Boolean(bool),
     /// Free text, or one of the words a [`Kind::OneOf`] allows.
     Text(String),
+    /// An icon, or none: a default that leaves the icon as it would be without the behaviour.
+    Icon(Option<Icon>),
 }
 
 impl Value {
@@ -81,6 +94,17 @@ impl Value {
         match self {
             Value::Boolean(value) => Json::Bool(*value),
             Value::Text(value) => Json::String(value.clone()),
+            Value::Icon(None) => Json::Null,
+            Value::Icon(Some(Icon::Emoji(emoji))) => serde_json::json!({ "emoji": emoji }),
+            Value::Icon(Some(Icon::Picture { image, instead })) => {
+                let ImageRef::File(file) = image;
+                let mut icon = Map::new();
+                if let Some(emoji) = instead {
+                    icon.insert("emoji".into(), Json::String(emoji.clone()));
+                }
+                icon.insert("file".into(), Json::String(file.clone()));
+                Json::Object(icon)
+            }
         }
     }
 }
@@ -94,6 +118,9 @@ pub enum Kind {
     Text,
     /// One of these words.
     OneOf(Vec<String>),
+    /// An icon, written as a placement's: `{ emoji: … }`, `{ file: … }` or both, where the file is a picture and
+    /// the emoji stands in for it while it cannot be had.
+    Icon,
 }
 
 impl Kind {
@@ -105,12 +132,18 @@ impl Kind {
             (Kind::OneOf(words), Json::String(value)) if words.contains(value) => {
                 Ok(Value::Text(value.clone()))
             }
+            (Kind::Icon, Json::Object(icon)) => {
+                read_icon(key, icon).map(|icon| Value::Icon(Some(icon)))
+            }
             (Kind::Boolean, _) => Err(format!("'{key}' is true or false; found {written}")),
             (Kind::Text, _) => Err(format!("'{key}' is a text; found {written}")),
             (Kind::OneOf(words), _) => {
                 let words = words.join(", ");
                 Err(format!("'{key}' is one of {words}; found {written}"))
             }
+            (Kind::Icon, _) => Err(format!(
+                "'{key}' is an icon, as in {{ emoji: \"📖\" }} or {{ file: tiles/book.png }}; found {written}"
+            )),
         }
     }
 
@@ -118,8 +151,36 @@ impl Kind {
         match (self, value) {
             (Kind::Boolean, Value::Boolean(_)) | (Kind::Text, Value::Text(_)) => true,
             (Kind::OneOf(words), Value::Text(value)) => words.contains(value),
+            (Kind::Icon, Value::Icon(_)) => true,
             _ => false,
         }
+    }
+}
+
+/// Reads an icon as a placement's icon is read: an emoji, a picture file, or both.
+fn read_icon(key: &BehaviourKey, written: &Map<String, Json>) -> Result<Icon, String> {
+    let text = |name: &str| match written.get(name) {
+        None => Ok(None),
+        Some(Json::String(text)) => Ok(Some(text.clone())),
+        Some(other) => Err(format!(
+            "the {name} of the icon '{key}' is a text; found {other}"
+        )),
+    };
+    if let Some(other) = written
+        .keys()
+        .find(|name| *name != "emoji" && *name != "file")
+    {
+        return Err(format!(
+            "an icon has an emoji, a file, or both; '{other}' is neither"
+        ));
+    }
+    match (text("emoji")?, text("file")?) {
+        (Some(emoji), None) => Ok(Icon::Emoji(emoji)),
+        (instead, Some(file)) => Ok(Icon::Picture {
+            image: ImageRef::File(crate::config::picture_file(&file)?),
+            instead,
+        }),
+        (None, None) => Err("an icon has an emoji, a file, or both".into()),
     }
 }
 
@@ -227,15 +288,43 @@ impl Definition {
     }
 }
 
+/// `core.label`: the name an item is shown with in place of its source's, where its placement gives none; the
+/// default, an empty text, leaves the source's name (F-SRC-6). Set on items only, for everyone or for one profile:
+/// a placement has a `label` of its own.
+pub const LABEL: &str = "core.label";
+/// `core.icon`: the icon an item is shown with where its placement gives none; by default none (F-SRC-6). Set on
+/// items only, as [`LABEL`] is.
+pub const ICON: &str = "core.icon";
+/// `core.hidden`: the item is not shown: a placement of it is left out of its screen, for everyone or for one
+/// profile (F-SRC-6). Set on items only.
+pub const HIDDEN: &str = "core.hidden";
+
 /// The behaviours a node knows, by key.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Definitions(BTreeMap<BehaviourKey, Definition>);
 
 impl Definitions {
-    /// The behaviours of this program. The core's own come with their features: overrides of an item's name, icon
-    /// and visibility (F-SRC-6), and what happens when entering an item and what plays next (F-BEH-2).
+    /// The behaviours of this program: the overrides of an item's name, icon and visibility (F-SRC-6). What happens
+    /// when entering an item (F-BEH-2) comes with its feature.
     pub fn built_in() -> Self {
+        let on_items = Places {
+            household: false,
+            item_type: false,
+            screen: false,
+            placement: false,
+            item: true,
+        };
+        let definition = |key: &str, kind: Kind, default: Value| Definition {
+            key: key.parse().expect("the core's behaviours have valid keys"),
+            kind,
+            default,
+            applies_to: vec![],
+            places: on_items,
+        };
         Self::default()
+            .with(definition(LABEL, Kind::Text, Value::Text(String::new())))
+            .with(definition(ICON, Kind::Icon, Value::Icon(None)))
+            .with(definition(HIDDEN, Kind::Boolean, Value::Boolean(false)))
     }
 
     /// These definitions and `definition`, which takes the place of one with the same key.
@@ -261,7 +350,7 @@ impl Definitions {
         self
     }
 
-    pub fn get(&self, key: &BehaviourKey) -> Option<&Definition> {
+    pub fn get(&self, key: &str) -> Option<&Definition> {
         self.0.get(key)
     }
 
@@ -442,6 +531,32 @@ impl Behaviours {
         &self.definitions
     }
 
+    /// Every icon a value sets, wherever it is set, so that a host can read the pictures they name.
+    pub fn icons(&self) -> impl Iterator<Item = &Icon> {
+        fn of(values: &Values) -> impl Iterator<Item = &Icon> {
+            values.values().filter_map(|value| match value {
+                Value::Icon(icon) => icon.as_ref(),
+                _ => None,
+            })
+        }
+        fn typed(typed: &Typed) -> impl Iterator<Item = &Values> {
+            core::iter::once(&typed.all).chain(typed.types.values())
+        }
+        fn audience(audience: &Audience) -> impl Iterator<Item = &Values> {
+            core::iter::once(&audience.everyone).chain(audience.profiles.values())
+        }
+        let placements = self
+            .placements
+            .values()
+            .flat_map(|placements| placements.values());
+        (typed(&self.household))
+            .chain(self.profiles.values().flat_map(typed))
+            .chain(self.screens.values().flat_map(audience))
+            .chain(placements.flat_map(audience))
+            .chain(self.items.values().flat_map(audience))
+            .flat_map(of)
+    }
+
     /// Whether the configuration has this profile, whether or not it sets values for it.
     pub fn has_profile(&self, profile: &ConfigKey) -> bool {
         self.profiles.contains_key(profile)
@@ -452,7 +567,7 @@ impl Behaviours {
     /// from, for code that asks for many values at once, such as a screen's tiles.
     ///
     /// For an item of a type the behaviour does not apply to, the value is the default: no place sets it there.
-    pub fn value(&self, key: &BehaviourKey, context: &Context) -> Option<&Value> {
+    pub fn value(&self, key: &str, context: &Context) -> Option<&Value> {
         let definition = self.definitions.get(key)?;
         if !applies(definition, context) {
             return Some(&definition.default);
@@ -472,7 +587,7 @@ impl Behaviours {
     /// the default: the first is the value, and each one is what would apply if the places above it were cleared.
     /// None if there is no such behaviour. For an item of a type the behaviour does not apply to, the default alone.
     pub fn explain(&self, key: &BehaviourKey, context: &Context) -> Option<Vec<Resolved<'_>>> {
-        let definition = self.definitions.get(key)?;
+        let definition = self.definitions.get(key.as_str())?;
         let ladder = match applies(definition, context) {
             true => self.ladder(context).to_vec(),
             false => Vec::new(),
@@ -782,7 +897,7 @@ impl<P: FnMut(String, String)> Reader<'_, P> {
                 return None;
             }
         };
-        let Some(definition) = self.definitions.get(&key) else {
+        let Some(definition) = self.definitions.get(key.as_str()) else {
             let known: Vec<&str> = self.definitions.iter().map(|d| d.key.as_str()).collect();
             let message = match known.is_empty() {
                 true => format!("there is no behaviour '{key}'; this program has none to set yet"),

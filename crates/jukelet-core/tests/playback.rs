@@ -94,6 +94,7 @@ fn node() -> Core {
         default_output: living_room(),
         transformers: vec![Transformer::FileServer, Transformer::StreamProxy],
         light: None,
+        behaviours: Default::default(),
     })
 }
 

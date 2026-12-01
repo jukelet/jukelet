@@ -49,6 +49,7 @@ fn setup(ceiling: u8) -> Setup {
         default_output: speaker(),
         transformers: vec![],
         light: None,
+        behaviours: Default::default(),
     }
 }
 

@@ -396,6 +396,7 @@ impl Node {
             default_output: default_output.clone(),
             transformers: transformers.clone(),
             light: station.light,
+            behaviours: config.behaviours.clone(),
         });
         let mut node = Self {
             core,
@@ -625,6 +626,7 @@ impl Node {
                 default_output,
                 transformers: self.transformers.clone(),
                 light: station.light,
+                behaviours: config.behaviours.clone(),
             }),
         });
         self.rename_screens();
@@ -819,6 +821,7 @@ impl Node {
             default_output: self.default_output.clone(),
             transformers: self.transformers.clone(),
             light: station.light,
+            behaviours: self.config.behaviours.clone(),
         };
         self.step(Input::SetupChanged {
             setup: Box::new(setup),

@@ -47,18 +47,20 @@ pub fn kept_side() -> u16 {
 /// How often the pictures in use are read again.
 pub const LOOK: Duration = Duration::from_secs(5);
 
-/// The pictures that the placements of a configuration show, and the profiles that its station can show on the
-/// active-profile widget.
+/// The pictures that the placements of a configuration show, the profiles that its station can show on the
+/// active-profile widget, and the icons its behaviours give items (`core.icon`).
 pub fn in_config(config: &Config) -> BTreeSet<ImageRef> {
     let placements = (config.screens.values())
         .flat_map(|screen| screen.placements())
-        .map(|placement| &placement.icon);
-    let profiles = (config.station.profiles.selectable().iter()).map(|profile| &profile.icon);
+        .filter_map(|placement| placement.icon.as_ref());
+    let profiles =
+        (config.station.profiles.selectable().iter()).filter_map(|profile| profile.icon.as_ref());
     placements
         .chain(profiles)
+        .chain(config.behaviours.icons())
         .filter_map(|icon| match icon {
-            Some(Icon::Picture { image, .. }) => Some(image.clone()),
-            _ => None,
+            Icon::Picture { image, .. } => Some(image.clone()),
+            Icon::Emoji(_) => None,
         })
         .collect()
 }

@@ -34,6 +34,7 @@ fn core(stories: usize) -> Core {
         default_output: "living-room".parse().unwrap(),
         transformers: Vec::new(),
         light: None,
+        behaviours: Default::default(),
     })
 }
 

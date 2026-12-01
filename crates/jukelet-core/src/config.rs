@@ -878,7 +878,7 @@ fn layout(
 /// it is not absolute and has no `..`, so that a document, also one a change through the API writes, cannot
 /// name a file elsewhere on the machine. Links inside the folder are the host's to check. The path is returned
 /// without `.` folders, so that `a.png` and `./a.png` name one picture, which is read once.
-fn picture_file(path: &str) -> Result<String, String> {
+pub(crate) fn picture_file(path: &str) -> Result<String, String> {
     const RELATIVE: &str = "a picture file is named by its path relative to the folder of the configuration, \
                             with `/` between folders";
     if path.contains("://") {
