@@ -204,10 +204,10 @@ fn a_shift_of_the_wrong_kind_is_refused_at_its_line() {
     }
 }
 
-/// The values the owner settled on for the Stream Deck XL on 2026-12-01, `hidden-edge: 2` and one pixel right and
-/// down, were seen with the shift inside the render profile. The device is sent the same pixels now: the tile drawn
-/// with the hidden edge of 2 per cent and moved by one pixel each way, so that trial holds without another one. The
-/// API serves the centred tile.
+/// The values the owner found fine on the Stream Deck XL on 2026-12-01 ("jest ok"), `hidden-edge: 2` and one pixel
+/// right and down, were seen with the shift inside the render profile. The device is sent the same pixels now: the tile
+/// drawn with the hidden edge of 2 per cent and moved by one pixel each way, so that trial holds without another one.
+/// The API serves the centred tile.
 #[test]
 fn the_device_gets_the_pixels_of_the_trial_and_the_api_the_centred_tile() {
     let document = with_station(
