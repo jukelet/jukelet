@@ -7,15 +7,17 @@
 //!
 //! This is the walking skeleton's part of `docs/config-schema.md`: sources, outputs, one station with the profiles
 //! that can be chosen on it, profiles with a home screen, and library screens with placements that play an item, open
-//! another screen, go back or home, or show what plays or the active profile, laid out automatically or with a fixed variant per grid, and layout templates whose
-//! slots the household and each screen choose. What the schema describes and this model does not know yet is
-//! refused with an error instead of being ignored, so a document never means less than it says.
+//! another screen, go back or home, or show what plays or the active profile, laid out automatically or with a fixed
+//! variant per grid, and layout templates whose slots the household and each screen choose, and behaviour values at
+//! the places of the cascade ([`crate::behaviour`], ADR 0010). What the schema describes and this model does not know
+//! yet is refused with an error instead of being ignored, so a document never means less than it says.
 //!
 //! A configuration is written in several documents in layers; [`layers`] merges them into the one effective
 //! document that is read into this model. Change sets are milestone 0.1.
 
 pub mod layers;
 
+use crate::behaviour::{Behaviours, Definitions, Reader};
 use crate::light::{Dim, Light};
 use crate::profile::{Profile, Profiles};
 use alloc::collections::{BTreeMap, BTreeSet};
@@ -56,7 +58,18 @@ pub struct Document {
     /// Layout templates, whose slots screens inherit (ADR 0011).
     #[serde(default)]
     pub templates: BTreeMap<ConfigKey, TemplateDocument>,
+    /// Behaviour values for the whole household, and by item type (ADR 0010, rungs 2 and 3).
+    #[serde(default)]
+    pub behaviours: BehavioursDocument,
+    /// Behaviour values for single items, wherever they appear (ADR 0010, rungs 8 and 9).
+    #[serde(default)]
+    pub items: BTreeMap<ItemId, BehavioursDocument>,
 }
+
+/// A map of behaviour values as written (ADR 0010): behaviours by their keys (`core.next: none`), and, depending on
+/// the place, maps by item type (`album: { … }`) or by profile (`profiles: { mia: { … } }`). It is read with the
+/// definitions of the behaviours, which say what each value is.
+pub type BehavioursDocument = serde_json::Map<String, serde_json::Value>;
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
@@ -360,6 +373,9 @@ pub struct ProfileDocument {
     /// The ceiling of the volume keys of a station that has this profile (F-RULE-3). Without it, they go up to 100.
     #[serde(default)]
     pub volume: Option<VolumeDocument>,
+    /// Behaviour values for this profile, and by item type for it (ADR 0010, rungs 4 and 5).
+    #[serde(default)]
+    pub behaviours: BehavioursDocument,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -378,6 +394,9 @@ pub struct ScreenDocument {
     /// no entry does.
     #[serde(default)]
     pub slots: BTreeMap<Slug, bool>,
+    /// Behaviour values on this screen, for everyone and by profile (ADR 0010, rungs 6 and 7).
+    #[serde(default)]
+    pub behaviours: BehavioursDocument,
 }
 
 /// A screen's layout, as written: `automatic`, or `fixed` with a variant per grid.
@@ -424,6 +443,9 @@ pub struct PlacementDocument {
     pub label: Option<String>,
     #[serde(default)]
     pub icon: Option<IconDocument>,
+    /// Behaviour values on this placement, for everyone and by profile (ADR 0010, rungs 8 and 9).
+    #[serde(default)]
+    pub behaviours: BehavioursDocument,
 }
 
 /// A bare action of a placement, as written. Only navigation is read so far; the other actions of the schema
@@ -483,6 +505,8 @@ pub struct Config {
     pub screens: BTreeMap<ConfigKey, Screen>,
     /// The items that placements refer to at a source, each once. The host asks the sources for them.
     pub items: Vec<ItemAtSource>,
+    /// The behaviours the node knows and every value the configuration sets (ADR 0010).
+    pub behaviours: Behaviours,
 }
 
 /// The one station of the node. Several stations come with the further rows of stage A of `docs/plan-0.2.md`.
@@ -906,8 +930,17 @@ pub struct Problem {
 }
 
 /// Checks a document as a whole and returns the configuration it describes, or everything that is wrong with
-/// it, so that an author can fix a file in one go.
+/// it, so that an author can fix a file in one go. Behaviours are read with this program's definitions
+/// ([`Definitions::built_in`]).
 pub fn validate(document: &Document) -> Result<Config, Vec<Problem>> {
+    validate_with(document, &Definitions::built_in())
+}
+
+/// [`validate`] with the behaviours of `definitions`: a value of a behaviour that is not among them is refused.
+pub fn validate_with(
+    document: &Document,
+    definitions: &Definitions,
+) -> Result<Config, Vec<Problem>> {
     let mut problems = Vec::new();
     let mut problem = |path: String, message: String| problems.push(Problem { path, message });
 
@@ -1264,6 +1297,32 @@ pub fn validate(document: &Document) -> Result<Config, Vec<Problem>> {
         }
     };
 
+    // Behaviour values (ADR 0010), each read with the definition of its behaviour.
+    let profiles: BTreeSet<&ConfigKey> = document.profiles.keys().collect();
+    let mut behaviours = Behaviours::new(definitions.clone());
+    let mut reader = Reader {
+        definitions,
+        profiles: &profiles,
+        problem: &mut problem,
+    };
+    behaviours.set_household(reader.typed("behaviours", &document.behaviours));
+    for (key, profile) in &document.profiles {
+        let at = format!("profiles.{key}.behaviours");
+        behaviours.set_profile(key.clone(), reader.typed(&at, &profile.behaviours));
+    }
+    for (key, screen) in &document.screens {
+        let at = format!("screens.{key}.behaviours");
+        behaviours.set_screen(key.clone(), reader.screen(&at, &screen.behaviours));
+        for (placement_key, placement) in &screen.placements {
+            let at = format!("screens.{key}.placements.{placement_key}.behaviours");
+            let values = reader.placement(&at, &placement.behaviours);
+            behaviours.set_placement(key.clone(), placement_key.clone(), values);
+        }
+    }
+    for (item, written) in &document.items {
+        behaviours.set_item(*item, reader.item(&format!("items.{item}"), written));
+    }
+
     match station {
         Some(station) if problems.is_empty() => Ok(Config {
             sources: document.sources.clone(),
@@ -1271,6 +1330,7 @@ pub fn validate(document: &Document) -> Result<Config, Vec<Problem>> {
             station,
             screens,
             items: items.into_values().collect(),
+            behaviours,
         }),
         _ => Err(problems),
     }

@@ -1,0 +1,784 @@
+//! Behaviours: named settings whose value is found through a cascade of places (ADR 0010, F-BEH-1).
+//!
+//! A behaviour ("what happens when entering an album", "what plays next") has a [`Definition`]: a namespaced key,
+//! the kind of its value, a built-in default, the item types it applies to and the places where a value may be
+//! set. A configuration sets values at those places; [`Behaviours`] holds them and finds the value that applies
+//! in a [`Context`], together with the [`Place`] it comes from, by walking the ladder of ADR 0010 from its highest
+//! rung down:
+//!
+//! | Rung | Content | Audience | Written at |
+//! |---|---|---|---|
+//! | 1 | Built-in default | everyone | the definition |
+//! | 2 | Household | everyone | `behaviours` |
+//! | 3 | Item type | everyone | `behaviours.<type>` |
+//! | 4 | Household | profile | `profiles.<p>.behaviours` |
+//! | 5 | Item type | profile | `profiles.<p>.behaviours.<type>` |
+//! | 6 | Screen | everyone | `screens.<s>.behaviours` |
+//! | 7 | Screen | profile | `screens.<s>.behaviours.profiles.<p>` |
+//! | 8 | Placement, item | everyone | `screens.<s>.placements.<k>.behaviours`, `items.<id>` |
+//! | 9 | Placement, item | profile | the same, `.profiles.<p>` |
+//!
+//! On rungs 8 and 9 a placement wins over its item. Rung 10, a mode, comes with modes (milestone 0.3), and
+//! collections, which share rungs 6 and 7 with screens, come with collections.
+//!
+//! The behaviours of the core and of plugins are registered with their features; [`Definitions::built_in`] has
+//! those this program knows.
+
+use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::format;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+use core::fmt;
+use core::str::FromStr;
+use jukelet_domain::id::{ConfigKey, ItemId, Slug};
+use jukelet_domain::item::ItemType;
+use serde_json::{Map, Value as Json};
+
+/// The key of a behaviour: a namespace and a name, each a lower-case word, separated by dots: `core.on-enter`,
+/// `core.gesture.long-press`, `weather.units`. The namespace is `core` for the core's own behaviours and the
+/// plugin's identifier for a plugin's (F-BEH-4).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct BehaviourKey(String);
+
+impl BehaviourKey {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl FromStr for BehaviourKey {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let mut words = text.split('.');
+        let valid = words.clone().count() >= 2 && words.all(|word| word.parse::<Slug>().is_ok());
+        match valid {
+            true => Ok(Self(text.into())),
+            false => Err(format!(
+                "a behaviour is written as '<namespace>.<name>' in lower-case words, as 'core.next'; found '{text}'"
+            )),
+        }
+    }
+}
+
+impl fmt::Display for BehaviourKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// The value of a behaviour.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Value {
+    Boolean(bool),
+    /// Free text, or one of the words a [`Kind::OneOf`] allows.
+    Text(String),
+}
+
+impl Value {
+    /// The value in the JSON data model, as configuration writes it.
+    pub fn to_json(&self) -> Json {
+        match self {
+            Value::Boolean(value) => Json::Bool(*value),
+            Value::Text(value) => Json::String(value.clone()),
+        }
+    }
+}
+
+/// What values a behaviour takes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Kind {
+    /// `true` or `false`.
+    Boolean,
+    /// Any text.
+    Text,
+    /// One of these words.
+    OneOf(Vec<String>),
+}
+
+impl Kind {
+    /// Reads a value as written for the behaviour `key`, or says why it is not one.
+    fn read(&self, key: &BehaviourKey, written: &Json) -> Result<Value, String> {
+        match (self, written) {
+            (Kind::Boolean, Json::Bool(value)) => Ok(Value::Boolean(*value)),
+            (Kind::Text, Json::String(value)) => Ok(Value::Text(value.clone())),
+            (Kind::OneOf(words), Json::String(value)) if words.contains(value) => {
+                Ok(Value::Text(value.clone()))
+            }
+            (Kind::Boolean, _) => Err(format!("'{key}' is true or false; found {written}")),
+            (Kind::Text, _) => Err(format!("'{key}' is a text; found {written}")),
+            (Kind::OneOf(words), _) => {
+                let words = words.join(", ");
+                Err(format!("'{key}' is one of {words}; found {written}"))
+            }
+        }
+    }
+
+    fn admits(&self, value: &Value) -> bool {
+        match (self, value) {
+            (Kind::Boolean, Value::Boolean(_)) | (Kind::Text, Value::Text(_)) => true,
+            (Kind::OneOf(words), Value::Text(value)) => words.contains(value),
+            _ => false,
+        }
+    }
+}
+
+/// The places a value of a behaviour may be set at, by what it is attached to. Wherever a value may be set for
+/// everyone, it may be set for one profile too.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Places {
+    /// Rungs 2 and 4.
+    pub household: bool,
+    /// Rungs 3 and 5.
+    pub item_type: bool,
+    /// Rungs 6 and 7.
+    pub screen: bool,
+    /// Rungs 8 and 9, on a placement.
+    pub placement: bool,
+    /// Rungs 8 and 9, on an item wherever it appears.
+    pub item: bool,
+}
+
+impl Places {
+    /// Every place of the ladder.
+    pub const EVERYWHERE: Places = Places {
+        household: true,
+        item_type: true,
+        screen: true,
+        placement: true,
+        item: true,
+    };
+
+    fn allows(self, content: Content) -> bool {
+        match content {
+            Content::Household => self.household,
+            Content::ItemType => self.item_type,
+            Content::Screen => self.screen,
+            Content::Placement => self.placement,
+            Content::Item => self.item,
+        }
+    }
+
+    /// The places, as a person reads them: "the household, screens and placements".
+    fn named(self) -> String {
+        let names: Vec<&str> = (Content::ALL.into_iter())
+            .filter(|content| self.allows(*content))
+            .map(Content::plural)
+            .collect();
+        listed(&names)
+    }
+}
+
+/// What a value is attached to, as [`Places`] names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Content {
+    Household,
+    ItemType,
+    Screen,
+    Placement,
+    Item,
+}
+
+impl Content {
+    const ALL: [Content; 5] = [
+        Content::Household,
+        Content::ItemType,
+        Content::Screen,
+        Content::Placement,
+        Content::Item,
+    ];
+
+    fn plural(self) -> &'static str {
+        match self {
+            Content::Household => "the household",
+            Content::ItemType => "item types",
+            Content::Screen => "screens",
+            Content::Placement => "placements",
+            Content::Item => "items",
+        }
+    }
+}
+
+/// "a", "a and b", "a, b and c".
+fn listed(names: &[&str]) -> String {
+    match names {
+        [] => String::new(),
+        [only] => (*only).into(),
+        [first @ .., last] => format!("{} and {last}", first.join(", ")),
+    }
+}
+
+/// What a behaviour is: its key, the values it takes, the value it has where nothing sets one, the item types it
+/// applies to and where a value may be set.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Definition {
+    pub key: BehaviourKey,
+    pub kind: Kind,
+    /// Rung 1. It is one of the values [`kind`](Self::kind) takes.
+    pub default: Value,
+    /// The item types whose rungs may set a value; none for every type.
+    pub applies_to: Vec<ItemType>,
+    pub places: Places,
+}
+
+impl Definition {
+    fn applies_to(&self, item_type: ItemType) -> bool {
+        self.applies_to.is_empty() || self.applies_to.contains(&item_type)
+    }
+}
+
+/// The behaviours a node knows, by key.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Definitions(BTreeMap<BehaviourKey, Definition>);
+
+impl Definitions {
+    /// The behaviours of this program. The core's own come with their features: overrides of an item's name, icon
+    /// and visibility (F-SRC-6), and what happens when entering an item and what plays next (F-BEH-2).
+    pub fn built_in() -> Self {
+        Self::default()
+    }
+
+    /// These definitions and `definition`, which takes the place of one with the same key.
+    ///
+    /// # Panics
+    ///
+    /// If the definition's default is not a value of its kind: that is a mistake in the program, not in a
+    /// configuration.
+    pub fn with(mut self, definition: Definition) -> Self {
+        assert!(
+            definition.kind.admits(&definition.default),
+            "the default of '{}' is not one of its values",
+            definition.key
+        );
+        self.0.insert(definition.key.clone(), definition);
+        self
+    }
+
+    pub fn get(&self, key: &BehaviourKey) -> Option<&Definition> {
+        self.0.get(key)
+    }
+
+    /// The definitions in the order of their keys.
+    pub fn iter(&self) -> impl Iterator<Item = &Definition> {
+        self.0.values()
+    }
+}
+
+/// Where a value comes from: a place of the ladder (ADR 0010).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Place {
+    /// The definition's default.
+    BuiltIn,
+    /// The household's `behaviours`, or a profile's.
+    Household { profile: Option<ConfigKey> },
+    /// An item type in the household's `behaviours`, or in a profile's.
+    ItemType {
+        item_type: ItemType,
+        profile: Option<ConfigKey>,
+    },
+    /// A screen, for everyone or for one profile.
+    Screen {
+        screen: ConfigKey,
+        profile: Option<ConfigKey>,
+    },
+    /// A placement of a screen, for everyone or for one profile.
+    Placement {
+        screen: ConfigKey,
+        placement: Slug,
+        profile: Option<ConfigKey>,
+    },
+    /// An item wherever it appears, for everyone or for one profile.
+    Item {
+        item: ItemId,
+        profile: Option<ConfigKey>,
+    },
+}
+
+impl Place {
+    /// The rung of ADR 0010, from 1 to 9: the higher one wins.
+    pub fn rung(&self) -> u8 {
+        let (everyone, profile) = match self {
+            Place::BuiltIn => return 1,
+            Place::Household { profile } => (2, profile),
+            Place::ItemType { profile, .. } => (3, profile),
+            Place::Screen { profile, .. } => return if profile.is_some() { 7 } else { 6 },
+            Place::Placement { profile, .. } | Place::Item { profile, .. } => {
+                return if profile.is_some() { 9 } else { 8 };
+            }
+        };
+        if profile.is_some() {
+            everyone + 2
+        } else {
+            everyone
+        }
+    }
+
+    /// The keys of the configuration that lead to the map the value of `key` is written in, joined with dots, as
+    /// problems of validation name them; none for the built-in default.
+    pub fn path(&self, key: &BehaviourKey) -> Option<String> {
+        let map = match self {
+            Place::BuiltIn => return None,
+            Place::Household { profile: None } => "behaviours".to_string(),
+            Place::Household {
+                profile: Some(profile),
+            } => format!("profiles.{profile}.behaviours"),
+            Place::ItemType {
+                item_type,
+                profile: None,
+            } => format!("behaviours.{item_type}"),
+            Place::ItemType {
+                item_type,
+                profile: Some(profile),
+            } => format!("profiles.{profile}.behaviours.{item_type}"),
+            Place::Screen { screen, profile } => {
+                for_profile(format!("screens.{screen}.behaviours"), profile)
+            }
+            Place::Placement {
+                screen,
+                placement,
+                profile,
+            } => for_profile(
+                format!("screens.{screen}.placements.{placement}.behaviours"),
+                profile,
+            ),
+            Place::Item { item, profile } => for_profile(format!("items.{item}"), profile),
+        };
+        Some(format!("{map}.{key}"))
+    }
+}
+
+fn for_profile(path: String, profile: &Option<ConfigKey>) -> String {
+    match profile {
+        Some(profile) => format!("{path}.profiles.{profile}"),
+        None => path,
+    }
+}
+
+/// For whom and for what a value is asked: the listener's profile, and the item, its type, and the screen and
+/// placement it is shown on. Whatever is not known is left out, and the rungs that need it are passed over.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Context<'a> {
+    pub profile: Option<&'a ConfigKey>,
+    pub item_type: Option<ItemType>,
+    pub screen: Option<&'a ConfigKey>,
+    /// A placement of [`screen`](Self::screen).
+    pub placement: Option<&'a Slug>,
+    pub item: Option<ItemId>,
+}
+
+/// A value and where it comes from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Resolved<'a> {
+    pub value: &'a Value,
+    pub place: Place,
+}
+
+type Values = BTreeMap<BehaviourKey, Value>;
+
+/// The values of the household or of one profile: for every item, and by item type.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Typed {
+    all: Values,
+    types: BTreeMap<ItemType, Values>,
+}
+
+/// The values of a screen, a placement or an item: for everyone, and by profile.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Audience {
+    everyone: Values,
+    profiles: BTreeMap<ConfigKey, Values>,
+}
+
+impl Audience {
+    fn is_empty(&self) -> bool {
+        self.everyone.is_empty() && self.profiles.is_empty()
+    }
+}
+
+/// The places of the ladder from the highest down, without the built-in default.
+#[derive(Debug, Clone, Copy)]
+enum Rung {
+    PlacementForProfile,
+    ItemForProfile,
+    Placement,
+    Item,
+    ScreenForProfile,
+    Screen,
+    TypeForProfile,
+    Profile,
+    Type,
+    Household,
+}
+
+/// The behaviours of a configuration: their definitions and every value it sets.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Behaviours {
+    definitions: Definitions,
+    household: Typed,
+    /// Every profile of the configuration, also one that sets nothing.
+    profiles: BTreeMap<ConfigKey, Typed>,
+    screens: BTreeMap<ConfigKey, Audience>,
+    placements: BTreeMap<ConfigKey, BTreeMap<Slug, Audience>>,
+    items: BTreeMap<ItemId, Audience>,
+}
+
+impl Behaviours {
+    /// No value set anywhere: every behaviour has its default.
+    pub fn new(definitions: Definitions) -> Self {
+        Self {
+            definitions,
+            ..Self::default()
+        }
+    }
+
+    pub fn definitions(&self) -> &Definitions {
+        &self.definitions
+    }
+
+    /// Whether the configuration has this profile, whether or not it sets values for it.
+    pub fn has_profile(&self, profile: &ConfigKey) -> bool {
+        self.profiles.contains_key(profile)
+    }
+
+    /// The value of the behaviour `key` in this context, from the highest rung that sets one, or its default;
+    /// none if there is no such behaviour. This is [`resolve`](Self::resolve) without saying where the value comes
+    /// from, for code that asks for many values at once, such as a screen's tiles.
+    pub fn value(&self, key: &BehaviourKey, context: &Context) -> Option<&Value> {
+        let definition = self.definitions.get(key)?;
+        let set = (self.ladder(context).into_iter())
+            .find_map(|(_, values)| values.and_then(|values| values.get(key)));
+        Some(set.unwrap_or(&definition.default))
+    }
+
+    /// The value of the behaviour `key` in this context and where it comes from; none if there is no such
+    /// behaviour.
+    pub fn resolve(&self, key: &BehaviourKey, context: &Context) -> Option<Resolved<'_>> {
+        self.explain(key, context)?.into_iter().next()
+    }
+
+    /// Every value of the behaviour `key` that applies in this context, from the highest rung down and ending with
+    /// the default: the first is the value, and each one is what would apply if the places above it were cleared.
+    /// None if there is no such behaviour.
+    pub fn explain(&self, key: &BehaviourKey, context: &Context) -> Option<Vec<Resolved<'_>>> {
+        let definition = self.definitions.get(key)?;
+        let mut found: Vec<Resolved> = (self.ladder(context).into_iter())
+            .filter_map(|(rung, values)| {
+                let value = values?.get(key)?;
+                Some(Resolved {
+                    value,
+                    place: place(rung, context),
+                })
+            })
+            .collect();
+        found.push(Resolved {
+            value: &definition.default,
+            place: Place::BuiltIn,
+        });
+        Some(found)
+    }
+
+    /// The values of every rung that the context reaches, from the highest down.
+    fn ladder(&self, context: &Context) -> [(Rung, Option<&Values>); 10] {
+        fn for_profile<'s>(
+            audience: Option<&'s Audience>,
+            context: &Context,
+        ) -> Option<&'s Values> {
+            audience?.profiles.get(context.profile?)
+        }
+        fn everyone(audience: Option<&Audience>) -> Option<&Values> {
+            audience.map(|audience| &audience.everyone)
+        }
+        fn by_type<'s>(typed: Option<&'s Typed>, context: &Context) -> Option<&'s Values> {
+            typed?.types.get(&context.item_type?)
+        }
+        let placement = (context.screen.zip(context.placement))
+            .and_then(|(screen, placement)| self.placements.get(screen)?.get(placement));
+        let item = context.item.and_then(|item| self.items.get(&item));
+        let screen = context.screen.and_then(|screen| self.screens.get(screen));
+        let own = context
+            .profile
+            .and_then(|profile| self.profiles.get(profile));
+        [
+            (Rung::PlacementForProfile, for_profile(placement, context)),
+            (Rung::ItemForProfile, for_profile(item, context)),
+            (Rung::Placement, everyone(placement)),
+            (Rung::Item, everyone(item)),
+            (Rung::ScreenForProfile, for_profile(screen, context)),
+            (Rung::Screen, everyone(screen)),
+            (Rung::TypeForProfile, by_type(own, context)),
+            (Rung::Profile, own.map(|own| &own.all)),
+            (Rung::Type, by_type(Some(&self.household), context)),
+            (Rung::Household, Some(&self.household.all)),
+        ]
+    }
+
+    pub(crate) fn set_household(&mut self, values: Typed) {
+        self.household = values;
+    }
+
+    pub(crate) fn set_profile(&mut self, profile: ConfigKey, values: Typed) {
+        self.profiles.insert(profile, values);
+    }
+
+    pub(crate) fn set_screen(&mut self, screen: ConfigKey, values: Audience) {
+        if !values.is_empty() {
+            self.screens.insert(screen, values);
+        }
+    }
+
+    pub(crate) fn set_placement(&mut self, screen: ConfigKey, placement: Slug, values: Audience) {
+        if !values.is_empty() {
+            (self.placements.entry(screen).or_default()).insert(placement, values);
+        }
+    }
+
+    pub(crate) fn set_item(&mut self, item: ItemId, values: Audience) {
+        if !values.is_empty() {
+            self.items.insert(item, values);
+        }
+    }
+}
+
+/// The place of a rung that a context reaches; the context has whatever the rung needs.
+fn place(rung: Rung, context: &Context) -> Place {
+    let profile = || context.profile.cloned();
+    let screen = || context.screen.cloned().expect(REACHED);
+    let item_type = || context.item_type.expect(REACHED);
+    let placement = || context.placement.cloned().expect(REACHED);
+    let item = || context.item.expect(REACHED);
+    match rung {
+        Rung::PlacementForProfile | Rung::Placement => Place::Placement {
+            screen: screen(),
+            placement: placement(),
+            profile: matches!(rung, Rung::PlacementForProfile)
+                .then(profile)
+                .flatten(),
+        },
+        Rung::ItemForProfile | Rung::Item => Place::Item {
+            item: item(),
+            profile: matches!(rung, Rung::ItemForProfile).then(profile).flatten(),
+        },
+        Rung::ScreenForProfile | Rung::Screen => Place::Screen {
+            screen: screen(),
+            profile: matches!(rung, Rung::ScreenForProfile)
+                .then(profile)
+                .flatten(),
+        },
+        Rung::TypeForProfile | Rung::Type => Place::ItemType {
+            item_type: item_type(),
+            profile: matches!(rung, Rung::TypeForProfile).then(profile).flatten(),
+        },
+        Rung::Profile => Place::Household { profile: profile() },
+        Rung::Household => Place::Household { profile: None },
+    }
+}
+
+/// A rung has a value only where the context reaches it, and then the context has what the rung needs.
+const REACHED: &str = "a rung that has a value is one the context reaches";
+
+/// Reads the values written at the places of a configuration and says what is wrong with them.
+pub(crate) struct Reader<'a, P: FnMut(String, String)> {
+    pub definitions: &'a Definitions,
+    /// The profiles of the configuration, which values for one profile name.
+    pub profiles: &'a BTreeSet<&'a ConfigKey>,
+    pub problem: &'a mut P,
+}
+
+impl<P: FnMut(String, String)> Reader<'_, P> {
+    /// The household's `behaviours`, or a profile's: values for every item, and maps by item type.
+    pub fn typed(&mut self, at: &str, written: &Map<String, Json>) -> Typed {
+        let mut typed = Typed::default();
+        for (name, value) in written {
+            let path = format!("{at}.{name}");
+            if name.contains('.') {
+                if let Some((key, value)) = self.value(&path, name, value, Content::Household, None)
+                {
+                    typed.all.insert(key, value);
+                }
+                continue;
+            }
+            let Ok(item_type) = name.parse::<ItemType>() else {
+                let message = match name.as_str() {
+                    "profiles" => String::from(
+                        "there is no behaviour or item type 'profiles'; the values of a profile are written in its \
+                         own `behaviours`",
+                    ),
+                    _ => format!(
+                        "there is no behaviour or item type '{name}'; a behaviour is written as \
+                         '<namespace>.<name>', and the item types are {}",
+                        item_types()
+                    ),
+                };
+                (self.problem)(path, message);
+                continue;
+            };
+            let Json::Object(map) = value else {
+                (self.problem)(
+                    path,
+                    format!(
+                        "the behaviours of an item type are a map, as in '{name}: {{ core.next: none }}'; found \
+                         {value}"
+                    ),
+                );
+                continue;
+            };
+            let values = self.values(&path, map, Content::ItemType, Some(item_type));
+            if !values.is_empty() {
+                typed.types.insert(item_type, values);
+            }
+        }
+        typed
+    }
+
+    /// The `behaviours` of a screen or a placement, or an entry of `items`: values for everyone, and maps by
+    /// profile under `profiles`.
+    pub fn screen(&mut self, at: &str, written: &Map<String, Json>) -> Audience {
+        self.audience(at, written, Content::Screen)
+    }
+
+    pub fn placement(&mut self, at: &str, written: &Map<String, Json>) -> Audience {
+        self.audience(at, written, Content::Placement)
+    }
+
+    pub fn item(&mut self, at: &str, written: &Map<String, Json>) -> Audience {
+        self.audience(at, written, Content::Item)
+    }
+
+    fn audience(&mut self, at: &str, written: &Map<String, Json>, content: Content) -> Audience {
+        let mut audience = Audience::default();
+        for (name, value) in written {
+            let path = format!("{at}.{name}");
+            if name != "profiles" {
+                if !name.contains('.') && name.parse::<ItemType>().is_ok() {
+                    (self.problem)(
+                        path,
+                        format!(
+                            "values by item type are written in the household's or a profile's `behaviours`; \
+                             '{name}' is not a behaviour"
+                        ),
+                    );
+                } else if let Some((key, value)) = self.value(&path, name, value, content, None) {
+                    audience.everyone.insert(key, value);
+                }
+                continue;
+            }
+            let Json::Object(profiles) = value else {
+                (self.problem)(
+                    path,
+                    format!("`profiles` is a map from a profile to its values; found {value}"),
+                );
+                continue;
+            };
+            for (profile, values) in profiles {
+                let path = format!("{path}.{profile}");
+                let known = (profile.parse::<ConfigKey>().ok())
+                    .filter(|profile| self.profiles.contains(profile));
+                let Some(profile) = known else {
+                    (self.problem)(path, format!("there is no profile '{profile}'"));
+                    continue;
+                };
+                let Json::Object(map) = values else {
+                    (self.problem)(
+                        path,
+                        format!("the values of a profile are a map of behaviours; found {values}"),
+                    );
+                    continue;
+                };
+                let mut values = Values::new();
+                for (name, value) in map {
+                    let path = format!("{path}.{name}");
+                    if let Some((key, value)) = self.value(&path, name, value, content, None) {
+                        values.insert(key, value);
+                    }
+                }
+                if !values.is_empty() {
+                    audience.profiles.insert(profile, values);
+                }
+            }
+        }
+        audience
+    }
+
+    /// The values of one map of behaviours.
+    fn values(
+        &mut self,
+        at: &str,
+        written: &Map<String, Json>,
+        content: Content,
+        item_type: Option<ItemType>,
+    ) -> Values {
+        let mut values = Values::new();
+        for (name, value) in written {
+            let path = format!("{at}.{name}");
+            if let Some((key, value)) = self.value(&path, name, value, content, item_type) {
+                values.insert(key, value);
+            }
+        }
+        values
+    }
+
+    /// One value, written at `path` under the name `name`, for the place `content` and, at the rungs of item types,
+    /// for `item_type`.
+    fn value(
+        &mut self,
+        path: &str,
+        name: &str,
+        written: &Json,
+        content: Content,
+        item_type: Option<ItemType>,
+    ) -> Option<(BehaviourKey, Value)> {
+        let key = match name.parse::<BehaviourKey>() {
+            Ok(key) => key,
+            Err(message) => {
+                (self.problem)(path.into(), message);
+                return None;
+            }
+        };
+        let Some(definition) = self.definitions.get(&key) else {
+            let known: Vec<&str> = self.definitions.iter().map(|d| d.key.as_str()).collect();
+            let message = match known.is_empty() {
+                true => format!("there is no behaviour '{key}'; this program has none to set yet"),
+                false => format!(
+                    "there is no behaviour '{key}'; there are {}",
+                    listed(&known)
+                ),
+            };
+            (self.problem)(path.into(), message);
+            return None;
+        };
+        if !definition.places.allows(content) {
+            let message = format!(
+                "the behaviour '{key}' is not set on {}; it is set on {}",
+                content.plural(),
+                definition.places.named()
+            );
+            (self.problem)(path.into(), message);
+            return None;
+        }
+        if let Some(item_type) = item_type
+            && !definition.applies_to(item_type)
+        {
+            let types: Vec<&str> = (definition.applies_to.iter())
+                .map(|item_type| item_type.as_str())
+                .collect();
+            let message = format!(
+                "the behaviour '{key}' applies to {}, not to {item_type}",
+                listed(&types)
+            );
+            (self.problem)(path.into(), message);
+            return None;
+        }
+        match definition.kind.read(&key, written) {
+            Ok(value) => Some((key, value)),
+            Err(message) => {
+                (self.problem)(path.into(), message);
+                None
+            }
+        }
+    }
+}
+
+fn item_types() -> String {
+    let names: Vec<&str> = ItemType::ALL.iter().map(|kind| kind.as_str()).collect();
+    listed(&names)
+}
