@@ -11,6 +11,7 @@ use jukelet_plugin_simulators::{
     Node, START_VOLUME, SimulatedOutput, SimulatedSource, VirtualSurface,
 };
 use jukelet_sdk::{Recorder, Reported, output, source, surface};
+use std::collections::BTreeSet;
 
 fn file(path: &str) -> PlayableForm {
     PlayableForm::LocalFile(LocalFile {
@@ -198,6 +199,11 @@ impl output::Harness for Speakers {
             PlayableForm::ServiceUri(uri) => !accepts.services.contains(&uri.service),
         })
     }
+
+    fn take_over(&mut self, device: &OutputDevice) -> bool {
+        self.output.take_over(&device.id).unwrap();
+        true
+    }
 }
 
 #[test]
@@ -207,14 +213,18 @@ fn the_simulated_output_passes_the_output_suite() {
 
 /// The speakers, telling the position of what plays just before each request, as a real device that reports once
 /// a second may: a report of the request that is replaced, sent while it was current (found by the review of C1).
-struct Chatty(Speakers);
+/// The second field holds the devices whose request still plays; one that stopped is not told of.
+struct Chatty(Speakers, BTreeSet<String>);
 
 impl Output for Chatty {
     fn devices(&mut self) -> Result<Vec<OutputDevice>, Error> {
         self.0.output.devices()
     }
     fn play(&mut self, device: String, request: PlayRequest) -> Result<(), Error> {
-        if let Some(current) = self.0.output.taken(&device).map(|taken| taken.play) {
+        let current = (self.1.contains(&device))
+            .then(|| self.0.output.taken(&device).map(|taken| taken.play))
+            .flatten();
+        if let Some(current) = current {
             let mut host = self.0.host.clone();
             let position = Position {
                 elapsed_ms: 1000,
@@ -227,9 +237,14 @@ impl Output for Chatty {
                 position,
             );
         }
-        self.0.output.play(device, request)
+        let answer = self.0.output.play(device.clone(), request);
+        if answer.is_ok() {
+            self.1.insert(device);
+        }
+        answer
     }
     fn stop(&mut self, device: String) -> Result<(), Error> {
+        self.1.remove(&device);
         self.0.output.stop(device)
     }
     fn pause(&mut self, device: String) -> Result<(), Error> {
@@ -262,11 +277,15 @@ impl output::Harness for Chatty {
     fn unacceptable(&mut self, device: &OutputDevice) -> Option<PlayableForm> {
         self.0.unacceptable(device)
     }
+    fn take_over(&mut self, device: &OutputDevice) -> bool {
+        self.1.remove(&device.id);
+        self.0.take_over(device)
+    }
 }
 
 #[test]
 fn an_output_may_report_the_position_of_a_request_just_before_it_is_replaced() {
-    output::check(&mut Chatty(speakers()));
+    output::check(&mut Chatty(speakers(), BTreeSet::new()));
 }
 
 #[test]

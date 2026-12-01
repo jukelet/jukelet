@@ -21,6 +21,11 @@ pub trait Harness {
 
     /// A form the device does not accept, if there is one.
     fn unacceptable(&mut self, device: &Device) -> Option<PlayableForm>;
+
+    /// Makes someone other than Jukelet play something else on the device, as another app does on a network
+    /// speaker, and leaves it playing, if the harness can: a simulator can; a harness of a device that nobody else
+    /// plays on, such as the node's own output, or of a real device without a person at hand, returns `false`.
+    fn take_over(&mut self, device: &Device) -> bool;
 }
 
 /// Takes an output through its contract. The suite plays on every device, so on real hardware it makes sound.
@@ -38,6 +43,8 @@ pub trait Harness {
 ///   answer `not-supported` for a device that declares none. The suite puts the volume back as it found it.
 /// - Pause what plays and report `paused`, and go on and report `playing`, for the request; answer `not-playable`
 ///   to a pause with nothing playing and to going on with nothing paused (contract 0.3).
+/// - Name a request's number only in reports about that request: when someone else plays on the device, report the
+///   request as `stopped`, once, and say nothing of what the other plays (contract 0.3).
 /// - Answer `device-gone` for a device it does not have.
 pub fn check(harness: &mut dyn Harness) {
     let devices = harness.output().devices().expect("devices succeeds");
@@ -154,6 +161,8 @@ pub fn check(harness: &mut dyn Harness) {
             [],
             "'{id}' reports nothing of a request when there was nothing to stop"
         );
+
+        check_taken_over(harness, device);
     }
 
     let gone = String::from(NO_SUCH_DEVICE);
@@ -181,6 +190,52 @@ pub fn check(harness: &mut dyn Harness) {
     assert_eq!(
         harness.output().set_volume(gone, 10),
         Err(Error::DeviceGone)
+    );
+}
+
+/// Someone else plays on the device while request 4 plays. A report names a request's number only for the request
+/// it was handed: what the other plays is not Jukelet's, and taking it for request 4 would make the core stop it.
+fn check_taken_over(harness: &mut dyn Harness, device: &Device) {
+    let id = &device.id;
+    let request = PlayRequest {
+        play: 4,
+        form: harness.playable(device),
+        title: "Jukelet's contract suite".into(),
+    };
+    assert_eq!(harness.output().play(id.clone(), request), Ok(()));
+    harness.settle();
+    let states = transport_of(&harness.reported(), id, 4, &[]);
+    assert_eq!(
+        states.last(),
+        Some(&Transport::Playing),
+        "'{id}' plays request 4: {states:?}"
+    );
+    if !harness.take_over(device) {
+        assert_eq!(harness.output().stop(id.clone()), Ok(()));
+        harness.settle();
+        harness.reported();
+        return;
+    }
+    harness.settle();
+    let states = transport_of(&harness.reported(), id, 4, &[]);
+    assert_eq!(
+        states,
+        [Transport::Stopped],
+        "'{id}' reports that someone else ended request 4, and nothing else of it"
+    );
+    harness.settle();
+    let reported: Vec<Reported> = (harness.reported().into_iter())
+        .filter(|report| {
+            !matches!(
+                report,
+                Reported::VolumeChanged { .. } | Reported::DevicesChanged
+            )
+        })
+        .collect();
+    assert_eq!(
+        reported,
+        [],
+        "'{id}' reports nothing of what someone else plays"
     );
 }
 

@@ -75,6 +75,12 @@ impl SimulatedOutput {
         simulated.taken.as_ref()
     }
 
+    /// Someone else plays something on the device, as another app does on a network speaker: Jukelet's request is
+    /// over and reported as stopped, and what the other plays is not Jukelet's, so nothing is reported of it.
+    pub fn take_over(&mut self, device: &str) -> Result<(), Error> {
+        self.stop(device.into())
+    }
+
     /// The item on the device comes to its end, as a file does.
     pub fn finish(&mut self, device: &str) -> Result<(), Error> {
         self.stop(device.into())

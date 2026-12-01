@@ -6,8 +6,9 @@
 //! them, and demo mode runs on them.
 //!
 //! This is their first cut. The test strategy also asks for latency, errors, rate limits and expired
-//! authorisation in the source, stalls, dropped events and foreign takeover in the output, and dials, long
-//! presses and card readers on the surface; each is added with the scenario that needs it.
+//! authorisation in the source, stalls and dropped events in the output, and dials, long presses and card readers
+//! on the surface; each is added with the scenario that needs it. A takeover of an output by someone else exists, as
+//! the output suite needs it.
 
 mod output;
 mod source;
