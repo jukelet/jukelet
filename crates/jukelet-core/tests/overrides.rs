@@ -90,6 +90,7 @@ fn setup(config: &Config) -> Setup {
         light: None,
         behaviours: config.behaviours.clone(),
         household_slots: config.household_slots.clone(),
+        finished_rule: config.finished_rule,
     }
 }
 

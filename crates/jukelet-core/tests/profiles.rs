@@ -85,6 +85,7 @@ fn setup(selectable: Vec<Profile>) -> Setup {
         light: None,
         behaviours: Default::default(),
         household_slots: Vec::new(),
+        finished_rule: Default::default(),
     }
 }
 

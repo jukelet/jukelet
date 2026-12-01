@@ -239,6 +239,34 @@ fn cases() -> Vec<(&'static str, Tile, Option<Picture>)> {
             None,
         ),
     ]);
+
+    // Progress on an item's tile (F-PRG-7): finished, and begun, in the top left corner, beside a badge of the top
+    // right one.
+    let progressed = |kind: BadgeKind| Tile {
+        badges: vec![Badge {
+            kind,
+            corner: Corner::TopLeft,
+        }],
+        ..tile(Some("🚒"), "Wielki pożar")
+    };
+    cases.extend([
+        ("badge-finished", progressed(BadgeKind::Finished), None),
+        ("badge-in-progress", progressed(BadgeKind::InProgress), None),
+        (
+            "badge-in-progress-unavailable",
+            Tile {
+                badges: vec![
+                    Badge {
+                        kind: BadgeKind::InProgress,
+                        corner: Corner::TopLeft,
+                    },
+                    unavailable(Corner::TopRight),
+                ],
+                ..tile(None, "Kolorowe bajki")
+            },
+            None,
+        ),
+    ]);
     cases
 }
 

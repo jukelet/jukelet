@@ -36,6 +36,7 @@ fn core(stories: usize) -> Core {
         light: None,
         behaviours: Default::default(),
         household_slots: Vec::new(),
+        finished_rule: Default::default(),
     })
 }
 

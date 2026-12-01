@@ -122,6 +122,12 @@ enum Report {
         device: String,
         percent: u8,
     },
+    Position {
+        output: usize,
+        device: String,
+        play: u64,
+        position: Position,
+    },
 }
 
 #[derive(Clone, Copy)]
@@ -171,10 +177,20 @@ impl HostEvents for Sink {
         }
     }
 
-    // What an output says of a request's position and of what it plays is not used yet: the node takes it up with
-    // the now-playing metadata of row C4 of the plan for 0.1.
-    fn position_changed(&mut self, _device: String, _play: u64, _position: Position) {}
+    /// The position goes to the core, for the progress of the session's owner (row D2 of the plan for 0.2).
+    fn position_changed(&mut self, device: String, play: u64, position: Position) {
+        if let Origin::Output(output) = self.origin {
+            self.queue.borrow_mut().push_back(Report::Position {
+                output,
+                device,
+                play,
+                position,
+            });
+        }
+    }
 
+    // What an output says it plays is not used yet: the node takes it up with the now-playing metadata of row C4 of
+    // the plan for 0.1.
     fn metadata_changed(&mut self, _device: String, _play: u64, _metadata: NowPlaying) {}
 
     fn volume_changed(&mut self, device: String, percent: u8) {
@@ -447,6 +463,7 @@ impl Node {
             light: station.light,
             behaviours: config.behaviours.clone(),
             household_slots: config.household_slots.clone(),
+            finished_rule: config.finished_rule,
         });
         let mut node = Self {
             core,
@@ -746,6 +763,7 @@ impl Node {
                 light: station.light,
                 behaviours: config.behaviours.clone(),
                 household_slots: config.household_slots.clone(),
+                finished_rule: config.finished_rule,
             }),
         });
         self.rename_screens();
@@ -1009,6 +1027,7 @@ impl Node {
             light: station.light,
             behaviours: self.config.behaviours.clone(),
             household_slots: self.config.household_slots.clone(),
+            finished_rule: self.config.finished_rule,
         };
         self.step(Input::SetupChanged {
             setup: Box::new(setup),
@@ -1083,8 +1102,32 @@ impl Node {
                         state,
                     });
                 }
+                Report::Position {
+                    output,
+                    device,
+                    play,
+                    position,
+                } => {
+                    let known = self.outputs.get(&output);
+                    let Some(key) = known.and_then(|known| known.devices.get(&device)).cloned()
+                    else {
+                        continue;
+                    };
+                    self.step(Input::PositionChanged {
+                        output: key,
+                        play: PlayId(play),
+                        elapsed_ms: position.elapsed_ms,
+                        duration_ms: position.duration_ms,
+                    });
+                }
             }
         }
+    }
+
+    /// The node is about to stop: where every session is in its item is kept, as a pause keeps it (ADR 0012). The
+    /// program that runs the node calls it before it ends.
+    pub fn shut_down(&mut self) {
+        self.step(Input::ShuttingDown);
     }
 
     /// The domain events since the last call, in order.
@@ -1288,6 +1331,9 @@ impl Node {
                                 "the output '{output}' plays '{title}', which Jukelet had ended; {then}"
                             ));
                         }
+                        Event::StateNotRead { collection, key } => self.log.push(format!(
+                            "the record '{key}' of the node's {collection} could not be read and is passed over"
+                        )),
                         Event::ProfileSwitched { profile, from, why } => {
                             let why = match why {
                                 jukelet_core::Switch::Asked => "",
@@ -1357,9 +1403,10 @@ impl Node {
                     play,
                     item,
                     plan,
+                    start_ms,
                 }) => {
                     let title = self.titles.get(&item).cloned().unwrap_or_default();
-                    self.play(&output, play, &plan, title);
+                    self.play(&output, play, &plan, title, start_ms);
                 }
                 CoreOutput::Effect(Effect::Stop { output }) => self.stop_output(&output),
                 CoreOutput::Effect(Effect::Pause { output }) => self.pause_output(&output, true),
@@ -1924,7 +1971,14 @@ impl Node {
 
     /// Hands a play request to the output. If the output refuses it, the core is told that it stopped, so that
     /// the tile does not stay "starting" for ever.
-    fn play(&mut self, output: &ConfigKey, play: PlayId, plan: &Plan, title: String) {
+    fn play(
+        &mut self,
+        output: &ConfigKey,
+        play: PlayId,
+        plan: &Plan,
+        title: String,
+        start_ms: u64,
+    ) {
         let found = self.outputs.values_mut().find_map(|instance| {
             let device = instance.devices.iter().find(|(_, key)| *key == output);
             device.map(|(device, _)| (device.clone(), &mut instance.plugin))
@@ -1980,7 +2034,7 @@ impl Node {
                         play: play.0,
                         form,
                         title,
-                        start_ms: 0,
+                        start_ms,
                     },
                 )
                 .map_err(|error| format!("the output '{output}' refused to play: {error:?}")),

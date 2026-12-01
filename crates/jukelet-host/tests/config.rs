@@ -1429,3 +1429,47 @@ templates:
         "{found:?}"
     );
 }
+
+#[test]
+fn the_household_says_when_an_item_is_finished() {
+    use jukelet_core::progress::FinishedRule;
+    let with = |rule: &str| format!("{HOUSEHOLD}household: {{ finished-rule: {rule} }}\n");
+    assert_eq!(
+        parse(HOUSEHOLD, "home.yaml").unwrap().finished_rule,
+        FinishedRule::ListenedShare { permille: 900 }
+    );
+    assert_eq!(
+        parse(&with("{ listened-share: 0.95 }"), "home.yaml")
+            .unwrap()
+            .finished_rule,
+        FinishedRule::ListenedShare { permille: 950 }
+    );
+    assert_eq!(
+        parse(&with("{ remaining: 30s }"), "home.yaml")
+            .unwrap()
+            .finished_rule,
+        FinishedRule::Remaining { ms: 30_000 }
+    );
+    let cases = [
+        (
+            "{ listened-share: 1.5 }",
+            "household.finished-rule.listened-share: a share is above 0 and at most 1",
+        ),
+        (
+            "{ remaining: soon }",
+            "household.finished-rule.remaining: a time is a whole number",
+        ),
+        (
+            "{ listened-share: 0.9, remaining: 30s }",
+            "household.finished-rule: a rule has exactly one of 'listened-share' and 'remaining'",
+        ),
+        ("{}", "household.finished-rule: a rule has exactly one of"),
+    ];
+    for (rule, expected) in cases {
+        let reported = problems(&with(rule));
+        assert!(
+            reported.iter().any(|problem| problem.contains(expected)),
+            "{rule}: {reported:?}"
+        );
+    }
+}

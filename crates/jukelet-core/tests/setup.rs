@@ -69,6 +69,7 @@ fn setup(
         light,
         behaviours: Default::default(),
         household_slots: Vec::new(),
+        finished_rule: Default::default(),
     }
 }
 

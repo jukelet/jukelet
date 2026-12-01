@@ -20,6 +20,7 @@ pub mod layers;
 use crate::behaviour::{Behaviours, Definitions, Reader};
 use crate::light::{Dim, Light};
 use crate::profile::{Lockout, Profile, Profiles};
+use crate::progress::FinishedRule;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -78,6 +79,21 @@ pub struct HouseholdDocument {
     /// the screen (ADR 0011), choose one with ADR 0013.
     #[serde(default)]
     pub layout_template: Option<ConfigKey>,
+    /// When an item counts as finished (F-PRG-4): exactly one of `listened-share` and `remaining`.
+    #[serde(default)]
+    pub finished_rule: Option<FinishedRuleDocument>,
+}
+
+/// The household's rule for a finished item, as written.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct FinishedRuleDocument {
+    /// The share of the item listened to, above 0 and at most 1, as in `0.9`.
+    #[serde(default)]
+    pub listened_share: Option<serde_json::Number>,
+    /// How much of the item may be left, as a time: `30s`, `2m`.
+    #[serde(default)]
+    pub remaining: Option<String>,
 }
 
 /// A layout template: fixed slots, each at an anchor, that hold their keys on every page of every screen that has
@@ -626,6 +642,8 @@ pub struct Config {
     /// The slots of the household's layout template, which the screens the node makes have, as a library screen
     /// without a template of its own has them.
     pub household_slots: Vec<Slot>,
+    /// When an item counts as finished (F-PRG-4): the household's `finished-rule`, nine tenths listened to without it.
+    pub finished_rule: FinishedRule,
 }
 
 /// A station of the node: a place with its surfaces, its output and the profiles that listen there (ADR 0013).
@@ -1094,6 +1112,48 @@ pub fn validate_with(
             }
         }
     }
+    let finished_rule = match (document.household.as_ref())
+        .and_then(|household| household.finished_rule.as_ref())
+    {
+        None => FinishedRule::default(),
+        Some(written) => match (
+            (written.listened_share.as_ref()).map(|share| share.as_f64().unwrap_or(f64::NAN)),
+            written.remaining.as_deref(),
+        ) {
+            // In thousandths, rounded: `as` truncates.
+            (Some(share), None) if share > 0.0 && share <= 1.0 => FinishedRule::ListenedShare {
+                permille: (share * 1000.0 + 0.5) as u16,
+            },
+            (Some(share), None) => {
+                problem(
+                    "household.finished-rule.listened-share".into(),
+                    format!("a share is above 0 and at most 1, as in 0.9; found {share}"),
+                );
+                FinishedRule::default()
+            }
+            (None, Some(remaining)) => match seconds(remaining) {
+                Some(seconds) => FinishedRule::Remaining {
+                    ms: u64::from(seconds) * 1000,
+                },
+                None => {
+                    problem(
+                        "household.finished-rule.remaining".into(),
+                        format!(
+                            "a time is a whole number and 's', 'm' or 'h', as in '30s' or '2m'; found '{remaining}'"
+                        ),
+                    );
+                    FinishedRule::default()
+                }
+            },
+            _ => {
+                problem(
+                    "household.finished-rule".into(),
+                    "a rule has exactly one of 'listened-share' and 'remaining'".into(),
+                );
+                FinishedRule::default()
+            }
+        },
+    };
     let household =
         (document.household.as_ref()).and_then(|household| household.layout_template.as_ref());
     if let Some(key) = household
@@ -1577,6 +1637,7 @@ pub fn validate_with(
             household_slots: (household.and_then(|household| templates.get(household)))
                 .cloned()
                 .unwrap_or_default(),
+            finished_rule,
         }),
         false => Err(problems),
     }

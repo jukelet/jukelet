@@ -15,6 +15,7 @@
 use crate::behaviour::{Behaviours, Context, ICON, LABEL, Value};
 use crate::playback::{Origin, Playback};
 use crate::profile::{Profile, Profiles};
+use crate::progress::{Progress, Progresses};
 use crate::{Effect, Event, Output, SurfaceId};
 use alloc::collections::BTreeMap;
 use alloc::string::String;
@@ -545,6 +546,7 @@ impl Navigation {
         profiles: &Profiles,
         profile: &Profile,
         behaviours: &Behaviours,
+        progresses: &Progresses,
     ) -> Vec<Output> {
         let mut effects = Vec::new();
         for (&surface, shown) in &mut self.surfaces {
@@ -558,6 +560,7 @@ impl Navigation {
                         profiles,
                         profile,
                         behaviours,
+                        progresses,
                     };
                     let tiles = (page.cells.iter().enumerate())
                         .map(|(key, cell)| {
@@ -611,6 +614,8 @@ struct Lead<'a> {
     profile: &'a Profile,
     /// The behaviours, which give an item the name and icon the active profile sees it with.
     behaviours: &'a Behaviours,
+    /// How far each profile got in each item, which an item's tile shows for the active profile (F-PRG-7).
+    progresses: &'a Progresses,
 }
 
 impl Lead<'_> {
@@ -870,6 +875,22 @@ fn tile(
             kind: BadgeKind::Unavailable,
             corner: Corner::TopRight,
         }],
+        // How far the active profile got in the item (F-PRG-7), in the top left corner, which the busy indicator
+        // covers while the item starts.
+        Some(Target::Item(item)) => {
+            let progress = lead.progresses.get(&lead.profile.key, *item);
+            let kind = progress.and_then(|progress| match progress {
+                Progress { finished: true, .. } => Some(BadgeKind::Finished),
+                Progress { position_ms, .. } if *position_ms > 0 => Some(BadgeKind::InProgress),
+                _ => None,
+            });
+            (kind.into_iter())
+                .map(|kind| Badge {
+                    kind,
+                    corner: Corner::TopLeft,
+                })
+                .collect()
+        }
         _ => Vec::new(),
     };
     Tile {
