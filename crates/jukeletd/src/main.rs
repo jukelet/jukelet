@@ -174,20 +174,32 @@ fn say(line: &str) {
     let _ = writeln!(std::io::stderr(), "jukeletd: {line}");
 }
 
-/// Waits until the program is asked to end: Ctrl-C, or the signal a service manager sends. A node that is
-/// stopped after this hands its devices back; one that is killed cannot.
-fn until_asked_to_end() {
+/// Listens from now on for the program being asked to end: Ctrl-C, or the signal a service manager sends. It is
+/// called before the program says it runs, so that a request that follows that line at once is heard and not taken
+/// by the signal's default, which ends the program without stopping its node. A node that is stopped after
+/// [`Ending::wait`] hands its devices back; one that is killed cannot.
+fn listen_for_the_end() -> Ending {
     let (asked, waiting) = std::sync::mpsc::channel();
     let listening = ctrlc::set_handler(move || {
         let _ = asked.send(());
     });
-    if listening.is_err() {
-        // Nothing tells this program to end; it runs until it is killed.
-        loop {
-            std::thread::park();
+    Ending(listening.is_ok().then_some(waiting))
+}
+
+/// What tells the program to end, if anything can.
+struct Ending(Option<std::sync::mpsc::Receiver<()>>);
+
+impl Ending {
+    /// Waits until the program is asked to end.
+    fn wait(self) {
+        match self.0 {
+            Some(waiting) => drop(waiting.recv()),
+            // Nothing tells this program to end; it runs until it is killed.
+            None => loop {
+                std::thread::park();
+            },
         }
     }
-    let _ = waiting.recv();
 }
 
 fn main() -> ExitCode {

@@ -102,6 +102,7 @@ pub fn pages() -> Pages {
 pub fn run(port: u16, folder: Option<PathBuf>) -> Result<(), Vec<String>> {
     let folder = folder.unwrap_or_else(|| std::env::temp_dir().join("jukelet-demo"));
     let pages = pages();
+    let ending = crate::listen_for_the_end();
     let server = start(port, &folder, pages.clone())?;
     let address = server.address();
     let media = folder.join("media");
@@ -134,7 +135,7 @@ pub fn run(port: u16, folder: Option<PathBuf>) -> Result<(), Vec<String>> {
     let _ = std::io::stdout().write_all(banner.as_bytes());
     let _ = std::io::stdout().flush();
     // The server and the node run on their own threads; this one waits for the end.
-    crate::until_asked_to_end();
+    ending.wait();
     server.stop();
     Ok(())
 }
