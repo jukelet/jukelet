@@ -463,7 +463,7 @@ export interface components {
             rows: number;
             /**
              * @description The screen the surface shows: a library screen's configuration key. Screens that the node makes itself are
-             *     written so that they can be no key: a list as an item's identifier (`itm_…`), others starting with `@`.
+             *     added to this text with the rows that make them, in a form that can be no configuration key.
              */
             screen: string;
         };

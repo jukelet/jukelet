@@ -292,7 +292,9 @@ pub enum ScreenId {
 }
 
 impl ScreenId {
-    /// The key of the library screen, if this is one.
+    /// The key of the library screen, if this is one. The behaviours' rungs of a screen (ADR 0010, rungs 6 and 7)
+    /// are those of a library screen, so a screen the core makes has none of its own; a new variant decides here
+    /// whether that holds for it too.
     pub fn library(&self) -> Option<&ConfigKey> {
         match self {
             ScreenId::Library(key) => Some(key),

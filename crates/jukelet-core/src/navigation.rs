@@ -431,7 +431,8 @@ impl Navigation {
 
 /// Whether "home" would change nothing: the surface shows the first page of the home screen and has no history.
 fn at_home(trail: &Trail, home: &ConfigKey) -> bool {
-    trail.history.is_empty() && trail.at.screen.library() == Some(home) && trail.at.page == 0
+    let home = ScreenId::Library(home.clone());
+    trail.history.is_empty() && trail.at.screen == home && trail.at.page == 0
 }
 
 /// Where the navigation keys of a surface lead now.
