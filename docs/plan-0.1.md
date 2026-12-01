@@ -1123,3 +1123,6 @@ this part in more detail.
 - Not verified: nothing was run on a Stream Deck or a speaker in B5. How the hourglass and the hidden edge look on the
   XL was untried in B5 (the owner tried the edge and the shift on 2026-12-01, section 4); the timeout was tested with
   simulated outputs only, and no real output was made to stall; nothing was measured on a Raspberry Pi.
+- Left by the review of B5 and not fixed: the subject of the commit on `main` "fix(core): show the pressed placement's
+  look only while it plays the item" is 73 characters, one over the rule of `CLAUDE.md`, because history that was
+  already pushed is not rewritten.
