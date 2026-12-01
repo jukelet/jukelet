@@ -252,6 +252,11 @@ pub enum Event {
     ResumeAsked {
         output: ConfigKey,
     },
+    /// The output did not say within [`TOGGLE_ANSWER`] what came of a press on play and pause; the press is taken
+    /// for refused.
+    PlayPauseUnanswered {
+        output: ConfigKey,
+    },
     /// A press on play and pause changed nothing: the output plays nothing of Jukelet's, has nothing paused, or
     /// still starts what it was asked for. The key is marked as refused.
     PlayPauseRefused {
@@ -323,10 +328,14 @@ pub struct Core {
     toggled: Option<Toggled>,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct Toggled {
     surface: SurfaceId,
     key: usize,
+    /// The screen and page the surface showed, so that a late answer marks the key only while it is the same one.
+    at: Option<(ConfigKey, usize)>,
+    /// The request the press was about: reports about another do not answer it.
+    play: Option<PlayId>,
     wanted: Transport,
     /// Milliseconds since the press.
     waited: u64,
@@ -390,6 +399,8 @@ impl Core {
                         self.toggled = Some(Toggled {
                             surface,
                             key,
+                            at: self.navigation.at(surface),
+                            play: self.playback.current_play(),
                             wanted,
                             waited: 0,
                         });
@@ -408,11 +419,16 @@ impl Core {
         }
     }
 
-    /// The output did not pause or go on as a press asked: the key is marked as refused.
+    /// The output did not pause or go on as a press asked: the key is marked as refused, if the surface still shows
+    /// it where it was.
     fn not_toggled(&mut self, output: ConfigKey) -> Vec<Output> {
         match self.toggled.take() {
-            Some(Toggled { surface, key, .. }) => {
-                self.navigation.refuse(surface, key);
+            Some(Toggled {
+                surface, key, at, ..
+            }) => {
+                if self.navigation.at(surface) == at {
+                    self.navigation.refuse(surface, key);
+                }
                 vec![Output::Event(Event::PlayPauseRefused { surface, output })]
             }
             None => Vec::new(),
@@ -435,6 +451,7 @@ impl Core {
             Input::SurfaceDetached { surface } => {
                 if self
                     .toggled
+                    .as_ref()
                     .is_some_and(|toggled| toggled.surface == surface)
                 {
                     self.toggled = None;
@@ -462,12 +479,17 @@ impl Core {
                     toggled.waited = toggled.waited.saturating_add(u64::from(millis));
                     if toggled.waited >= TOGGLE_ANSWER.as_millis() as u64 {
                         let output = self.playback.default_output().clone();
+                        outputs.push(Output::Event(Event::PlayPauseUnanswered {
+                            output: output.clone(),
+                        }));
                         outputs.extend(self.not_toggled(output));
                     }
                 }
                 outputs
             }
             Input::SetupChanged { setup } => {
+                // What a key meant may be something else now.
+                self.toggled = None;
                 let setup = *setup;
                 let mut outputs = self.navigation.set(setup.screens, setup.home);
                 self.playback
@@ -497,10 +519,15 @@ impl Core {
                 // What came of a press on play and pause: the state asked for, the one it had, which is a refusal
                 // the output could only say this way, or the end of what played.
                 let mut outputs = Vec::new();
-                if let Some(toggled) = self.toggled
+                if let Some(toggled) = self.toggled.clone()
                     && output == *self.playback.default_output()
+                    && toggled.play == Some(play)
                 {
                     match state {
+                        // Going on may take a while, as a station that is opened again does: it is under way.
+                        Transport::Transitioning if toggled.wanted == Transport::Playing => {
+                            self.toggled = None
+                        }
                         Transport::Transitioning => {}
                         state if state == toggled.wanted => self.toggled = None,
                         Transport::Stopped => self.toggled = None,
