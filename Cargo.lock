@@ -964,6 +964,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "jukelet-plugin-radio"
+version = "0.0.0"
+dependencies = [
+ "jukelet-plugin-api",
+ "jukelet-sdk",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "jukelet-plugin-simulators"
 version = "0.0.0"
 dependencies = [
@@ -1026,6 +1036,7 @@ dependencies = [
  "jukelet-plugin-api",
  "jukelet-plugin-local-files",
  "jukelet-plugin-local-output",
+ "jukelet-plugin-radio",
  "jukelet-plugin-simulators",
  "jukelet-plugin-sonos",
  "jukelet-plugin-streamdeck",

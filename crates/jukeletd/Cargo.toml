@@ -19,6 +19,7 @@ jukelet-host = { workspace = true }
 jukelet-plugin-api = { workspace = true }
 jukelet-plugin-local-files = { workspace = true }
 jukelet-plugin-local-output = { workspace = true }
+jukelet-plugin-radio = { workspace = true }
 jukelet-plugin-simulators = { workspace = true }
 jukelet-plugin-sonos = { workspace = true }
 jukelet-plugin-streamdeck = { workspace = true }

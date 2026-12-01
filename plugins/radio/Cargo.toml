@@ -1,0 +1,20 @@
+[package]
+name = "jukelet-plugin-radio"
+description = "Jukelet source plugin: radio stations, named in the configuration or found in a radio-browser directory"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+jukelet-plugin-api = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true, features = ["std"] }
+
+[dev-dependencies]
+jukelet-sdk = { workspace = true }
