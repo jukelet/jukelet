@@ -105,14 +105,22 @@ fn sent(outputs: &[Output]) -> Option<(ScreenId, Vec<Tile>)> {
 
 fn checks(outputs: &[Output]) -> Option<(&ConfigKey, &str)> {
     outputs.iter().find_map(|output| match output {
-        Output::Effect(Effect::CheckPin { profile, pin }) => Some((profile, pin.as_str())),
+        Output::Effect(Effect::CheckPin { profile, pin, .. }) => Some((profile, pin.as_str())),
         _ => None,
     })
 }
 
-fn checked(right: bool) -> Input {
+/// The answer to the check these outputs asked for.
+fn checked(asked: &[Output], right: bool) -> Input {
+    let check = (asked.iter())
+        .find_map(|output| match output {
+            Output::Effect(Effect::CheckPin { check, .. }) => Some(*check),
+            _ => None,
+        })
+        .expect("a check was asked for");
     Input::PinChecked {
         profile: key("mia"),
+        check,
         outcome: if right {
             PinOutcome::Right
         } else {
@@ -170,12 +178,12 @@ fn a_key_of_a_profile_with_a_pin_asks_for_it_and_the_right_one_switches() {
     assert_eq!(checks(&outputs), None);
     assert_eq!(sent(&outputs).unwrap().1[1].label, "●●●○");
 
-    let outputs = enter(&mut core, "0");
-    assert_eq!(checks(&outputs), Some((&key("mia"), "2470")));
+    let asked = enter(&mut core, "0");
+    assert_eq!(checks(&asked), Some((&key("mia"), "2470")));
     // While the host checks, a digit changes nothing.
     assert!(enter(&mut core, "5").is_empty());
 
-    let outputs = core.step(checked(true));
+    let outputs = core.step(checked(&asked, true));
     assert_eq!(
         events(&outputs)[0],
         &Event::ProfileSwitched {
@@ -200,8 +208,8 @@ fn wrong_pins_are_said_and_enough_of_them_lock_the_switching_for_a_while() {
         seconds: 60,
     });
     press(&mut core, 1);
-    enter(&mut core, "1111");
-    let outputs = core.step(checked(false));
+    let asked = enter(&mut core, "1111");
+    let outputs = core.step(checked(&asked, false));
     assert_eq!(
         events(&outputs),
         [&Event::PinRefused {
@@ -213,8 +221,8 @@ fn wrong_pins_are_said_and_enough_of_them_lock_the_switching_for_a_while() {
     let (screen, tiles) = sent(&outputs).unwrap();
     assert_eq!((screen, tiles[1].label.as_str()), (pin_of_mia(), "✕"));
 
-    enter(&mut core, "2222");
-    let outputs = core.step(checked(false));
+    let asked = enter(&mut core, "2222");
+    let outputs = core.step(checked(&asked, false));
     assert_eq!(
         events(&outputs)[..2],
         [
@@ -247,8 +255,8 @@ fn wrong_pins_are_said_and_enough_of_them_lock_the_switching_for_a_while() {
     let outputs = press(&mut core, 1);
     assert!(matches!(events(&outputs)[0], Event::PinAsked { .. }));
     // A right PIN after the lock starts the count again.
-    enter(&mut core, "1234");
-    core.step(checked(true));
+    let asked = enter(&mut core, "1234");
+    core.step(checked(&asked, true));
     assert!(!core.waits());
 }
 
@@ -260,8 +268,17 @@ fn the_digits_are_a_dialogue_left_for_where_the_surface_was() {
     // history.
     let outputs = press(&mut core, 0);
     assert_eq!(sent(&outputs).unwrap().0, ScreenId::from(key("home")));
-    // An answer for digits that were left changes nothing.
-    assert!(events(&core.step(checked(true))).is_empty());
+    // An answer for digits that were left changes nothing, nor does a late one for digits left while they were
+    // checked, when the same profile's digits are entered again (found by the review of A3).
+    press(&mut core, 1);
+    let left = enter(&mut core, "1111");
+    press(&mut core, 0);
+    press(&mut core, 1);
+    let again = enter(&mut core, "2468");
+    assert!(events(&core.step(checked(&left, false))).is_empty());
+    let outputs = core.step(checked(&again, true));
+    assert!(matches!(events(&outputs)[0], Event::ProfileSwitched { .. }));
+    let mut core = station(Lockout::default());
 
     // A surface that leaves while it shows the digits comes back where it was before them.
     press(&mut core, 1);
@@ -318,6 +335,7 @@ fn a_pin_not_set_is_not_counted_and_the_lockout_outlives_a_restart() {
     let outputs = core.step(Input::PinChecked {
         profile: key("mia"),
         outcome: PinOutcome::NotSet,
+        check: 1,
     });
     assert_eq!(
         events(&outputs)[0],
@@ -329,11 +347,11 @@ fn a_pin_not_set_is_not_counted_and_the_lockout_outlives_a_restart() {
     assert!(kept(&outputs).is_empty(), "not counted");
 
     press(&mut core, 1);
-    enter(&mut core, "1111");
-    let outputs = core.step(checked(false));
+    let asked = enter(&mut core, "1111");
+    let outputs = core.step(checked(&asked, false));
     assert_eq!(kept(&outputs), [&lockout_kept("1:")]);
-    enter(&mut core, "2222");
-    let outputs = core.step(checked(false));
+    let asked = enter(&mut core, "2222");
+    let outputs = core.step(checked(&asked, false));
     assert_eq!(kept(&outputs), [&lockout_kept("0:60000")]);
 
     // The node restarts with what was kept: still locked.
@@ -359,6 +377,40 @@ fn a_pin_not_set_is_not_counted_and_the_lockout_outlives_a_restart() {
             ..
         }
     ));
+
+    // A lock that is over is kept as over, so that a restart does not bring it back (found by the review of A3).
+    let mut over = Core::new(setup(lockout));
+    over.step(Input::Restored {
+        collection: "pin".into(),
+        records: vec![Record {
+            key: "lockout".into(),
+            value: b"0:1000".to_vec(),
+        }],
+    });
+    let outputs = over.step(Input::TimePassed { millis: 1000 });
+    assert_eq!(events(&outputs), [&Event::SwitchingUnlocked]);
+    assert_eq!(kept(&outputs), [&lockout_kept("0:")]);
+
+    // Kept from before, with no profile that has a PIN now: nothing is locked, and that is kept.
+    let mut unpinned = setup(lockout);
+    let profiles: Vec<Profile> = (unpinned.profiles.selectable().iter())
+        .map(|profile| Profile {
+            pin: false,
+            ..profile.clone()
+        })
+        .collect();
+    unpinned.profiles = Profiles::new(profiles, &key("family")).unwrap();
+    let mut fresh = Core::new(unpinned);
+    let outputs = fresh.step(Input::Restored {
+        collection: "pin".into(),
+        records: vec![Record {
+            key: "lockout".into(),
+            value: b"0:60000".to_vec(),
+        }],
+    });
+    assert!(events(&outputs).is_empty(), "{outputs:?}");
+    assert_eq!(kept(&outputs), [&lockout_kept("0:")]);
+    assert!(!fresh.waits());
 
     // No profile with a PIN any more: the lock goes, and so does what was kept of it.
     let mut setup = setup(lockout);

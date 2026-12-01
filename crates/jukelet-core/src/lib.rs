@@ -154,10 +154,11 @@ pub enum Input {
     },
     /// The store did not take the writes of an [`Effect::Store`]: none of them was kept ([`Event::StateNotKept`]).
     StoreFailed { reason: String },
-    /// What came of an [`Effect::CheckPin`].
+    /// What came of the [`Effect::CheckPin`] with the number `check`.
     PinChecked {
         profile: ConfigKey,
         outcome: PinOutcome,
+        check: u32,
     },
     /// The source listed the entries of a container that a press on `surface` entered, as [`Effect::ListEntries`]
     /// asked: they are shown on a list of their own (`core.on-enter`, F-BEH-2), in the order `core.sort` says and
@@ -445,7 +446,12 @@ pub enum Effect {
     /// Check whether `pin` is the PIN of the profile, kept as the host keeps it (D26), and answer with
     /// [`Input::PinChecked`]. A profile without a PIN kept is answered [`PinOutcome::NotSet`], which does not count
     /// towards the lockout.
-    CheckPin { profile: ConfigKey, pin: String },
+    /// `check` numbers it, so that the answer to a check whose digits were left is not taken for a later one.
+    CheckPin {
+        profile: ConfigKey,
+        pin: String,
+        check: u32,
+    },
 }
 
 /// The application core of one node.
@@ -479,6 +485,8 @@ pub struct Core {
     pin: Option<PinEntry>,
     /// Wrong PINs in a row since the last right one or the last lock.
     failures: u32,
+    /// The number of the last PIN check asked for.
+    checks: u32,
     /// How long wrong PINs still lock the switching to profiles with a PIN, in milliseconds.
     locked: Option<u64>,
 }
@@ -536,6 +544,7 @@ impl Core {
             household_slots: setup.household_slots,
             pin: None,
             failures: 0,
+            checks: 0,
             locked: None,
         }
     }
@@ -694,16 +703,25 @@ impl Core {
                     Some(chosen) => {
                         let screen =
                             pin_screen(chosen, PinShown::Entered(0), &self.household_slots);
+                        // The digits of another profile, on another surface, are left: one PIN at a time.
+                        let other = (self.pin.as_ref())
+                            .filter(|entry| entry.profile != profile)
+                            .map(|entry| ScreenId::Pin(entry.profile.clone()));
+                        let left = match other {
+                            Some(other) => self.navigation.close(&other),
+                            None => Vec::new(),
+                        };
                         self.pin = Some(PinEntry {
                             profile: profile.clone(),
                             digits: String::new(),
-                            checking: false,
+                            checking: None,
                             wrong: false,
                         });
                         let mut outputs = vec![Output::Event(Event::PinAsked {
                             surface,
                             profile: profile.clone(),
                         })];
+                        outputs.extend(left);
                         outputs.extend((self.navigation).open(
                             surface,
                             ScreenId::Pin(profile),
@@ -868,23 +886,29 @@ impl Core {
         let Some(chosen) = self.profiles.get(&profile).cloned() else {
             return Vec::new();
         };
-        // Another surface may have started a PIN for another profile since; this one starts again.
+        // Another surface may have started a PIN for another profile since: its digits are left, and this one starts
+        // again (found by the review of A3).
+        let mut outputs = Vec::new();
+        if let Some(other) = (self.pin.as_ref()).filter(|entry| entry.profile != profile) {
+            let other = ScreenId::Pin(other.profile.clone());
+            outputs.extend(self.navigation.close(&other));
+        }
         let entry = self.pin.get_or_insert_with(|| PinEntry {
             profile: profile.clone(),
             digits: String::new(),
-            checking: false,
+            checking: None,
             wrong: false,
         });
         if entry.profile != profile {
             *entry = PinEntry {
                 profile: profile.clone(),
                 digits: String::new(),
-                checking: false,
+                checking: None,
                 wrong: false,
             };
         }
-        if entry.checking || digit > 9 {
-            return Vec::new();
+        if entry.checking.is_some() || digit > 9 {
+            return outputs;
         }
         entry.digits.push(char::from(b'0' + digit));
         entry.wrong = false;
@@ -893,19 +917,25 @@ impl Core {
         let screen = pin_screen(&chosen, PinShown::Entered(entered), &self.household_slots);
         self.navigation.remake(&id, Some(screen));
         if entered < profile::PIN_DIGITS {
-            return Vec::new();
+            return outputs;
         }
-        entry.checking = true;
+        self.checks = self.checks.wrapping_add(1);
+        entry.checking = Some(self.checks);
         let pin = core::mem::take(&mut entry.digits);
-        vec![Output::Effect(Effect::CheckPin { profile, pin })]
+        outputs.push(Output::Effect(Effect::CheckPin {
+            profile,
+            pin,
+            check: self.checks,
+        }));
+        outputs
     }
 
     /// The host checked a PIN. The right one switches the station to its profile; a wrong one is said, and the
     /// digits start again, until so many wrong ones in a row lock the switching for a while and every screen of a
     /// PIN is left. A profile without a PIN kept leaves its digits, and is not counted.
-    fn pin_checked(&mut self, profile: ConfigKey, outcome: PinOutcome) -> Vec<Output> {
-        let checked =
-            (self.pin.as_ref()).is_some_and(|entry| entry.profile == profile && entry.checking);
+    fn pin_checked(&mut self, profile: ConfigKey, outcome: PinOutcome, check: u32) -> Vec<Output> {
+        let checked = (self.pin.as_ref())
+            .is_some_and(|entry| entry.profile == profile && entry.checking == Some(check));
         if !checked {
             return Vec::new();
         }
@@ -959,7 +989,7 @@ impl Core {
             self.pin = Some(PinEntry {
                 profile,
                 digits: String::new(),
-                checking: false,
+                checking: None,
                 wrong: true,
             });
         }
@@ -1015,6 +1045,13 @@ impl Core {
         let Ok(failures) = failures.parse::<u32>() else {
             return Vec::new();
         };
+        // With no profile that has a PIN, what was kept counts for nothing, and is kept so.
+        if !self.profiles.selectable().iter().any(|profile| profile.pin) {
+            if failures > 0 || !locked.is_empty() {
+                self.keep_lockout();
+            }
+            return Vec::new();
+        }
         self.failures = failures;
         let longest = u64::from(self.profiles.lockout().seconds) * 1000;
         self.locked = locked
@@ -1184,7 +1221,11 @@ impl Core {
                 _ => Vec::new(),
             },
             Input::StoreFailed { reason } => vec![Output::Event(Event::StateNotKept { reason })],
-            Input::PinChecked { profile, outcome } => self.pin_checked(profile, outcome),
+            Input::PinChecked {
+                profile,
+                outcome,
+                check,
+            } => self.pin_checked(profile, outcome, check),
             Input::EntriesListed {
                 surface,
                 item,
@@ -1206,6 +1247,8 @@ impl Core {
                         None => {
                             self.locked = None;
                             outputs.push(Output::Event(Event::SwitchingUnlocked));
+                            // Or a lock that is over would come back with a restart (found by the review of A3).
+                            self.keep_lockout();
                         }
                     }
                 }
@@ -1354,8 +1397,8 @@ impl Core {
 struct PinEntry {
     profile: ConfigKey,
     digits: String,
-    /// Whether the host checks it now.
-    checking: bool,
+    /// The number of the check the host runs on it now, if one runs.
+    checking: Option<u32>,
     /// Whether the last PIN entered for it was wrong, which its screen says until the next digit.
     wrong: bool,
 }

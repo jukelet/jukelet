@@ -63,6 +63,13 @@ impl Trail {
     fn visit(&mut self, screen: ScreenId) -> Visit {
         let from = core::mem::replace(&mut self.at, Visit { screen, page: 0 });
         if from.screen.dialogue() {
+            // Back to the screen before the dialogue: that one, from the history, rather than a second visit of it
+            // (found by the review of A3).
+            if self.history.last().map(|visit| &visit.screen) == Some(&self.at.screen)
+                && let Some(before) = self.history.pop()
+            {
+                self.at = before;
+            }
             return self.at.clone();
         }
         if self.history.len() == HISTORY {
