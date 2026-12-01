@@ -24,6 +24,9 @@ use std::time::{Duration, Instant};
 /// Fetches a URL and gives its body, or says why it could not. It is called on a thread of the source's own.
 pub type Fetch = Arc<dyn Fn(&str) -> Result<Vec<u8>, String> + Send + Sync>;
 
+/// How many of a feed's episodes are kept, the newest.
+pub const KEPT: usize = 1000;
+
 /// How often a feed is read again when the configuration does not say.
 pub const EVERY: Duration = Duration::from_secs(3600);
 
@@ -71,13 +74,13 @@ impl Feed {
     }
 }
 
-/// Reads an interval as the configuration writes times: a whole number and `m` or `h`, as `30m` or `2h`, no
+/// Reads an interval as the configuration writes times: a whole number and `s`, `m` or `h`, as `30m` or `2h`, no
 /// shorter than [`SHORTEST`].
 pub fn interval(written: &str) -> Result<Duration, String> {
     let wrong = || {
         format!(
-            "'{written}' is not an interval: a whole number and 'm' or 'h', as in '30m' or '2h', of at least {} \
-             minutes",
+            "'{written}' is not an interval: a whole number and 's', 'm' or 'h', as in '30m' or '2h', of at least \
+             {} minutes",
             SHORTEST.as_secs() / 60
         )
     };
@@ -89,6 +92,7 @@ pub fn interval(written: &str) -> Result<Duration, String> {
     }
     let number: u64 = digits.parse().map_err(|_| wrong())?;
     let seconds = match unit {
+        's' => Some(number),
         'm' => number.checked_mul(60),
         'h' => number.checked_mul(3600),
         _ => None,
@@ -112,8 +116,9 @@ enum Asking {
 #[derive(Default)]
 struct Answers {
     asked: HashSet<String>,
-    /// Each feed as read, or why it could not be: read on the thread that fetched it, not the node's.
-    came: HashMap<String, Result<Channel, String>>,
+    /// When each feed was fetched, and the feed as read or why it could not be: read on the thread that fetched it,
+    /// not the node's.
+    came: HashMap<String, (Instant, Result<Channel, String>)>,
 }
 
 fn broken() -> Error {
@@ -231,11 +236,12 @@ impl Podcasts {
     fn take(&mut self, index: usize) -> Result<(), Error> {
         let key = &self.feeds[index].feed.key;
         let came = self.answers.lock().map_err(|_| broken())?.came.remove(key);
-        let Some(came) = came else {
+        let Some((fetched, came)) = came else {
             return Ok(());
         };
         let followed = &mut self.feeds[index];
-        followed.answered = Some(Instant::now());
+        // The interval counts from the fetch, not from when the node first asked after it.
+        followed.answered = Some(fetched);
         match came {
             Ok(channel) => {
                 followed.read = Some(channel);
@@ -252,7 +258,7 @@ impl Podcasts {
         if !(self.answers.lock().map_err(|_| broken())?.asked).insert(key.clone()) {
             return Ok(());
         }
-        let (fetch, answers) = (self.fetch.clone(), self.answers.clone());
+        let (fetch, answers, asked) = (self.fetch.clone(), self.answers.clone(), key.clone());
         let job = move || {
             // A fetch that panics is a failed one, so that the feed is not left asked for ever.
             // Read here too, so that the node does not wait while a large feed is decoded and parsed.
@@ -263,15 +269,24 @@ impl Podcasts {
             // Also after a panic elsewhere, so that the feed is not left asked for ever.
             let mut answers = answers.lock().unwrap_or_else(PoisonError::into_inner);
             answers.asked.remove(&key);
-            answers.came.insert(key, answer);
+            answers.came.insert(key, (Instant::now(), answer));
         };
         match self.asking {
             Asking::AtOnce => job(),
             Asking::Background => {
-                std::thread::Builder::new()
+                let started = std::thread::Builder::new()
                     .name("jukelet-podcasts".into())
-                    .spawn(job)
-                    .map_err(|error| Error::Other(format!("no thread to read a feed: {error}")))?;
+                    .spawn(job);
+                if let Err(error) = started {
+                    // Not asked after all, so that the next question asks again.
+                    (self
+                        .answers
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .asked)
+                        .remove(&asked);
+                    return Err(Error::Other(format!("no thread to read a feed: {error}")));
+                }
             }
         }
         Ok(())
@@ -341,29 +356,47 @@ impl Source for Podcasts {
             Some(Id::Feed(key)) => {
                 let index = self.index(key)?;
                 let episodes = &self.channel(index)?.episodes;
-                // The cursor is where the next page starts and the guid of the last episode given, so that a feed
-                // read again between two pages neither repeats nor skips an episode that was there before; when
-                // that episode has left the feed, as the oldest of a feed that keeps the newest few does, the page
-                // starts where it did.
+                // The cursor is where the next page starts, and the moment and guid of the last episode given, so
+                // that a feed read again between two pages neither repeats nor skips an episode that was there
+                // before, also when that episode has left the feed.
                 let start = match &page.cursor {
                     None => 0,
                     Some(cursor) => {
-                        let (at, after) = (cursor.split_once(':'))
-                            .and_then(|(at, after)| Some((at.parse::<usize>().ok()?, after)))
-                            .ok_or_else(|| {
-                                Error::Other(format!("'{cursor}' is not a cursor of this source"))
-                            })?;
-                        (episodes.iter())
-                            .position(|episode| episode.guid == after)
-                            .map_or(at, |found| found + 1)
+                        let mut parts = cursor.splitn(3, ':');
+                        let (at, moment, after) = (parts.next(), parts.next(), parts.next());
+                        let at = at.and_then(|at| at.parse::<usize>().ok());
+                        let (Some(at), Some(moment), Some(after)) = (at, moment, after) else {
+                            return Err(Error::Other(format!(
+                                "'{cursor}' is not a cursor of this source"
+                            )));
+                        };
+                        let moment = moment.parse::<i64>().ok();
+                        let found = (episodes.iter()).position(|episode| episode.guid == after);
+                        match (found, moment) {
+                            (Some(found), _) => found + 1,
+                            // Gone, and it had a date: the first episode older than it, which neither repeats nor
+                            // skips one however many came or went.
+                            (None, Some(moment)) => (episodes.iter())
+                                .position(|episode| {
+                                    episode.released.as_ref().is_none_or(|(_, at)| *at < moment)
+                                })
+                                .unwrap_or(episodes.len()),
+                            // Gone, and undated: where it was.
+                            (None, None) => at,
+                        }
                     }
                 };
                 let page: Vec<&Episode> = episodes.iter().skip(start).take(limit).collect();
                 let end = start.saturating_add(page.len());
                 let more = end < episodes.len();
                 Ok(ItemPage {
-                    next: (more.then(|| page.last().map(|last| format!("{end}:{}", last.guid))))
-                        .flatten(),
+                    next: (more.then(|| {
+                        page.last().map(|last| {
+                            let moment = last.released.as_ref().map(|(_, at)| at.to_string());
+                            format!("{end}:{}:{}", moment.unwrap_or_default(), last.guid)
+                        })
+                    }))
+                    .flatten(),
                     items: page.into_iter().map(|found| episode(key, found)).collect(),
                 })
             }
@@ -445,8 +478,8 @@ const ITUNES: &str = "http://www.itunes.com/dtds/podcast-1.0.dtd";
 /// episode whose `guid` an earlier one has; the newest come first, and those without a date of release last, in
 /// the feed's order.
 fn channel(body: &[u8]) -> Result<Channel, String> {
-    let text = decoded(body)?;
-    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    let decoded = decoded(body)?;
+    let text = decoded.strip_prefix('\u{feff}').unwrap_or(&decoded);
     // Without a document type: a feed needs none, and its entities are a way to make a small file large.
     let document = roxmltree::Document::parse(text)
         .map_err(|error| format!("the feed is not XML: {error}"))?;
@@ -473,6 +506,8 @@ fn channel(body: &[u8]) -> Result<Channel, String> {
     episodes.sort_by_key(|episode| {
         core::cmp::Reverse(episode.released.as_ref().map(|(_, moment)| *moment))
     });
+    // What a node keeps of a feed stays bounded, whatever the feed lists.
+    episodes.truncate(KEPT);
     Ok(Channel {
         title: child(channel, "title")
             .map(text_of)
@@ -510,14 +545,20 @@ fn episode_of(item: roxmltree::Node<'_, '_>, channel_artwork: Option<&String>) -
 
 /// The text of a feed in the encoding its XML declaration names, or in UTF-8 without one; a mark of the byte order
 /// at its start wins over both, as XML has it. Only an encoding that is not known is refused.
-fn decoded(body: &[u8]) -> Result<String, String> {
+fn decoded(body: &[u8]) -> Result<std::borrow::Cow<'_, str>, String> {
     let declared = declared_encoding(body).unwrap_or("utf-8");
     let encoding = encoding_rs::Encoding::for_label(declared.as_bytes())
         .ok_or_else(|| format!("the feed is in the encoding '{declared}', which is not known"))?;
+    // A declaration that could be read as ASCII is not in UTF-16, whatever it says; XML then reads it as UTF-8.
+    let encoding = if encoding == encoding_rs::UTF_16LE || encoding == encoding_rs::UTF_16BE {
+        encoding_rs::UTF_8
+    } else {
+        encoding
+    };
     // A stray byte that does not fit, as feeds written by hand have in their notes, becomes U+FFFD and costs the
     // feed nothing else; a feed that is not XML at all is refused by the parser.
     let (text, _, _) = encoding.decode(body);
-    Ok(text.into_owned())
+    Ok(text)
 }
 
 /// The value of `encoding` in the XML declaration at the start of a feed, read as ASCII, which every encoding a
@@ -857,6 +898,11 @@ mod tests {
         polish.extend(b"</rss>");
         assert!(decoded(&polish).unwrap().contains("Łódź"));
         assert_eq!(declared_encoding(b"<rss/>"), None);
+        // Found by the third review of G3: a declaration that says UTF-16 but is written in ASCII.
+        assert_eq!(
+            decoded(b"<?xml version=\"1.0\" encoding=\"UTF-16\"?><rss/>").unwrap(),
+            "<?xml version=\"1.0\" encoding=\"UTF-16\"?><rss/>"
+        );
         // A stray byte costs the feed nothing else.
         assert_eq!(decoded(b"<rss>\xFF</rss>").unwrap(), "<rss>\u{FFFD}</rss>");
         assert!(decoded(b"<?xml encoding=\"klingon\"?><rss/>").is_err());
@@ -877,6 +923,7 @@ mod tests {
     fn intervals_are_minutes_or_hours_and_not_too_short() {
         assert_eq!(interval("30m"), Ok(Duration::from_secs(1800)));
         assert_eq!(interval("2h"), Ok(Duration::from_secs(7200)));
+        assert_eq!(interval("600s"), Ok(Duration::from_secs(600)));
         for wrong in ["1m", "90s", "-5m", "m", "", "1d", "+30m"] {
             assert!(interval(wrong).is_err(), "{wrong}");
         }

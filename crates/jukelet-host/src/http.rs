@@ -20,7 +20,7 @@ const LARGEST: u64 = 8 * 1024 * 1024;
 /// How long a [`fetch_feed`] may take in all, and how large a feed it takes: the feed of a podcast that has run
 /// for years lists every episode with its notes and may be several times as large as a directory's answer.
 const FEED: Duration = Duration::from_secs(60);
-const LARGEST_FEED: u64 = 32 * 1024 * 1024;
+const LARGEST_FEED: u64 = 16 * 1024 * 1024;
 
 /// Fetches a URL with GET and gives its body, or says why it could not: for sources that read a directory, on
 /// threads of their own (ADR 0031), within [`FETCH`] and up to [`LARGEST`] bytes. An answer other than 2xx is a

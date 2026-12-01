@@ -501,12 +501,13 @@ fn a_feed_in_another_encoding_is_read_and_a_space_in_a_file_name_is_kept() {
 #[test]
 fn a_page_whose_last_episode_left_the_feed_continues_from_where_it_was() {
     let feed = |guids: &[&str]| {
-        let items: String = (guids.iter().enumerate())
-            .map(|(age, guid)| {
+        let items: String = guids.iter()
+            .map(|guid| {
                 format!(
                     "<item><title>{guid}</title><guid>{guid}</guid><pubDate>{} Nov 2026 19:00 GMT</pubDate>\
                      <enclosure url=\"https://media.test/{guid}.mp3\" type=\"audio/mpeg\"/></item>",
-                    28 - age
+                    // Each episode keeps its day: a is the oldest, e the newest.
+                    20 + u32::from(guid.as_bytes()[0] - b'a')
                 )
             })
             .collect();
@@ -547,4 +548,28 @@ fn a_page_whose_last_episode_left_the_feed_continues_from_where_it_was() {
         ]
     );
     assert_eq!(second.next, None);
+
+    // Found by the third review: c leaves and nothing comes; b is not skipped.
+    feeds.answer(STORIES, Ok(&feed(&["d", "c", "b", "a"])));
+    let first = source
+        .children(
+            "feed/stories".into(),
+            Page {
+                cursor: None,
+                limit: 2,
+            },
+        )
+        .unwrap();
+    feeds.answer(STORIES, Ok(&feed(&["d", "b", "a"])));
+    let second = source
+        .children(
+            "feed/stories".into(),
+            Page {
+                cursor: first.next,
+                limit: 2,
+            },
+        )
+        .unwrap();
+    let ids: Vec<String> = second.items.into_iter().map(|item| item.external).collect();
+    assert_eq!(ids, ["episode/stories/b", "episode/stories/a"]);
 }
