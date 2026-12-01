@@ -99,3 +99,22 @@ fn a_source_that_never_lists_marks_the_key_and_says_why() {
         ]
     );
 }
+
+#[test]
+fn a_list_given_up_by_another_press_is_not_asked_for_again() {
+    let mut home = household(DOCUMENT);
+    home.plugins.waiting.set(u32::MAX);
+    home.press(0, 0);
+    // An empty key: a press that changes nothing, but leaves the folder unopened.
+    home.press(1, 2);
+    home.plugins.waiting.set(1);
+    home.node
+        .advance(jukelet_host::node::LISTING_WAIT + Duration::from_millis(20));
+    home.node.pump();
+    assert_eq!(
+        home.plugins.waiting.get(),
+        1,
+        "the source was not asked again"
+    );
+    assert_eq!(home.node.take_log(), Vec::<String>::new());
+}

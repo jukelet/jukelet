@@ -710,7 +710,10 @@ impl Node {
             }
         }
         for (surface, (item, waited)) in std::mem::take(&mut self.listing) {
-            self.list_entries(surface, item, waited + elapsed);
+            // A press elsewhere, a profile switch or the surface leaving gave the list up: nobody waits for it.
+            if self.core.awaits_entries(surface, item) {
+                self.list_entries(surface, item, waited + elapsed);
+            }
         }
         if !self.sweep.is_empty() {
             let count = self.sweep.len().min(DESCRIBE_AT_ONCE);
@@ -2247,14 +2250,12 @@ fn entries(
     let mut at = Vec::with_capacity(found.len());
     for entry in found {
         let forms = match entry.playable {
-            true => match source.forms(entry.external.clone()) {
-                Ok(forms) => forms,
-                Err(PluginError::Timeout) => return Err(Listing::Wait),
-                Err(error) => {
-                    said.push(format!("entry '{}': {error:?}", entry.external));
-                    Vec::new()
-                }
-            },
+            // One that answers `timeout` for an entry it has just listed is said and listed as one without forms, so
+            // that the list is shown rather than asked for again from its first page.
+            true => (source.forms(entry.external.clone())).unwrap_or_else(|error| {
+                said.push(format!("entry '{}': {error:?}", entry.external));
+                Vec::new()
+            }),
             false => Vec::new(),
         };
         let forms = (forms.iter()).filter_map(|form| match domain_form(form) {
