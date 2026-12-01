@@ -239,10 +239,16 @@ fn a_link_that_leaves_the_folder_is_not_followed() {
     assert!(source.forms("Stories/kołysanka.ogg".into()).is_ok());
 }
 
+/// A media folder that is not there, as a drive that is not mounted, is out of reach: the node asks again and keeps
+/// what it described before, rather than taking every file for removed (found by the review of C5).
 #[test]
 fn a_folder_that_is_missing_is_reported_not_guessed() {
     let mut source = LocalFiles::new(folder("missing").join("not-there"));
-    assert_eq!(source.roots(), Err(Error::NotFound));
+    assert!(matches!(source.roots(), Err(Error::Unreachable(_))));
+    assert!(matches!(
+        source.get("story.mp3".into()),
+        Err(Error::Unreachable(_))
+    ));
 }
 
 /// A name stored with its accents apart, as macOS stores "ó" as "o" and an accent, is the same name as the one a

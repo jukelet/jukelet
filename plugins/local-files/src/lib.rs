@@ -57,6 +57,19 @@ impl LocalFiles {
         }
     }
 
+    /// The media folder as it is on disk. One that is not there is out of reach rather than empty: a drive or a
+    /// share that is not mounted yet, or for a while, takes away no item that was described before it went.
+    fn root(&self) -> Result<PathBuf, Error> {
+        self.root
+            .canonicalize()
+            .map_err(|error| match error.kind() {
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => Error::Unreachable(
+                    format!("the media folder {} is not there", self.root.display()),
+                ),
+                _ => failure(&self.root, &error),
+            })
+    }
+
     /// The place on disk that an identifier names. Nothing outside the root has an identifier: not a path with
     /// `..`, not an absolute path, and not a link that leads out of the root. And a file has one identifier
     /// only: on a file system that ignores case, `stories` opens `Stories`, but it is not its identifier.
@@ -73,10 +86,7 @@ impl LocalFiles {
         if !plain || id.contains('\\') {
             return Err(Error::NotFound);
         }
-        let root = self
-            .root
-            .canonicalize()
-            .map_err(|error| failure(&self.root, &error))?;
+        let root = self.root()?;
         let mut on_disk = root.clone();
         for part in relative.components() {
             let name = part.as_os_str().to_str().ok_or(Error::NotFound)?;
@@ -109,10 +119,7 @@ impl LocalFiles {
     /// one name in composed form are one item, the one [`entry_named`] takes too. Tags kept of files no longer there
     /// are dropped.
     fn names(&self, folder: &Path) -> Result<Vec<(String, String)>, Error> {
-        let root = self
-            .root
-            .canonicalize()
-            .map_err(|error| failure(&self.root, &error))?;
+        let root = self.root()?;
         let mut names = Vec::new();
         for entry in folder.read_dir().map_err(|error| failure(folder, &error))? {
             let entry = entry.map_err(|error| failure(folder, &error))?;
@@ -220,10 +227,7 @@ impl LocalFiles {
 
 impl Source for LocalFiles {
     fn roots(&mut self) -> Result<Vec<Item>, Error> {
-        let root = self
-            .root
-            .canonicalize()
-            .map_err(|error| failure(&self.root, &error))?;
+        let root = self.root()?;
         self.list(&root, None)
     }
 
