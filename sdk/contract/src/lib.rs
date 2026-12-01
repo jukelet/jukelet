@@ -125,3 +125,13 @@ impl HostEvents for Recorder {
 
 /// A device identifier that no plugin has; suites use it to ask about a device that is gone.
 pub(crate) const NO_SUCH_DEVICE: &str = "jukelet-sdk:no-such-device";
+
+/// Whether a text is a word of an encoding or of what an output accepts: ASCII letters in lower case, digits and
+/// hyphens, not starting with a hyphen, as the node reads them.
+pub(crate) fn is_word(text: &str) -> bool {
+    !text.is_empty()
+        && !text.starts_with('-')
+        && text
+            .chars()
+            .all(|character| matches!(character, 'a'..='z' | '0'..='9' | '-'))
+}

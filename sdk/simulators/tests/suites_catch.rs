@@ -30,6 +30,7 @@ enum SourceFault {
     PlayableWithoutForms,
     KnowsEverything,
     LosesTheArtwork,
+    ShoutsItsCodec,
 }
 
 struct BrokenSource {
@@ -91,6 +92,19 @@ impl Source for BrokenSource {
     fn forms(&mut self, id: ExternalId) -> Result<Vec<PlayableForm>, Error> {
         match self.fault {
             SourceFault::PlayableWithoutForms => self.inner.forms(id).map(|_| Vec::new()),
+            SourceFault::ShoutsItsCodec => self.inner.forms(id).map(|forms| {
+                let shout = |form| match form {
+                    PlayableForm::LocalFile(file) => PlayableForm::LocalFile(LocalFile {
+                        encoding: Encoding {
+                            container: Some("MP3".into()),
+                            codec: None,
+                        },
+                        ..file
+                    }),
+                    other => other,
+                };
+                forms.into_iter().map(shout).collect()
+            }),
             _ => self.inner.forms(id),
         }
     }
@@ -128,6 +142,12 @@ fn a_source_with_a_playable_item_that_cannot_be_played() {
 #[should_panic(expected = "`get` of an unknown identifier")]
 fn a_source_that_never_says_not_found() {
     source::check(&mut broken_source(SourceFault::KnowsEverything), "nothing");
+}
+
+#[test]
+#[should_panic(expected = "names its encoding in words, not 'MP3'")]
+fn a_source_that_names_an_encoding_in_capitals() {
+    source::check(&mut broken_source(SourceFault::ShoutsItsCodec), "nothing");
 }
 
 #[test]

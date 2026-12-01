@@ -27,7 +27,8 @@ pub trait Harness {
 ///
 /// What an output must do:
 ///
-/// - List devices with distinct identifiers, the same way twice.
+/// - List devices with distinct identifiers, the same way twice, naming the containers and codecs they play in
+///   words (`crate::is_word`).
 /// - Take a play request and report its transport with the request's number, ending in `playing`.
 /// - Replace what plays when asked to play again; of the replaced request it may then only report `stopped`.
 /// - Stop on request and report `stopped`; stopping a silent device succeeds and reports nothing.
@@ -49,6 +50,16 @@ pub fn check(harness: &mut dyn Harness) {
         devices.len(),
         "two devices have the same identifier"
     );
+    for device in &devices {
+        let accepts = &device.accepts;
+        for word in accepts.containers.iter().chain(&accepts.codecs) {
+            assert!(
+                crate::is_word(word),
+                "'{}' names what it plays in words, not '{word}'",
+                device.id
+            );
+        }
+    }
     harness.settle();
     harness.reported();
 
@@ -186,38 +197,55 @@ fn check_volume(harness: &mut dyn Harness, device: &Device) {
         .volume(id.clone())
         .unwrap_or_else(|error| panic!("'{id}' tells its volume: {error:?}"));
     assert!(before <= 100, "'{id}' has a volume of {before} per cent");
-    // Close to where it was, so that a suite on a real speaker is not loud.
+    // Close to where it was, so that a suite on a real speaker is not loud; and back to it, also when the check
+    // fails half way, as a test on a real speaker must leave it as it was.
     let other = if before >= 5 { before - 5 } else { before + 5 };
-    for target in [other, before] {
-        assert_eq!(
-            harness.output().set_volume(id.clone(), target),
-            Ok(()),
-            "'{id}' takes a volume of {target}"
-        );
+    let changed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        set_and_hear(harness, id, other);
+    }));
+    if let Err(failure) = changed {
+        // Back as it was, as far as the device lets, before the failure is told.
+        let _ = harness.output().set_volume(id.clone(), before);
         harness.settle();
-        let reported = harness.reported();
-        // What else the device reports meanwhile names the request that plays.
-        transport_of(&reported, id, 2, &[]);
-        let took = reported
-            .iter()
-            .rev()
-            .find_map(|report| match report {
-                Reported::VolumeChanged { device, percent } if device == id => Some(*percent),
-                _ => None,
-            })
-            .unwrap_or_else(|| panic!("'{id}' reports the volume it took when set to {target}"));
-        assert!(took <= 100, "'{id}' took a volume of {took} per cent");
-        assert_eq!(
-            harness.output().volume(id.clone()),
-            Ok(took),
-            "'{id}' tells the volume it reported"
-        );
+        harness.reported();
+        std::panic::resume_unwind(failure);
     }
+    let back = set_and_hear(harness, id, before);
+    assert_eq!(back, before, "'{id}' has its volume back as it was");
+}
+
+/// Sets the volume and returns what the device reports it took.
+fn set_and_hear(harness: &mut dyn Harness, id: &str, target: u8) -> u8 {
+    assert_eq!(
+        harness.output().set_volume(id.into(), target),
+        Ok(()),
+        "'{id}' takes a volume of {target}"
+    );
+    harness.settle();
+    let reported = harness.reported();
+    // What else the device reports meanwhile names the request that plays.
+    transport_of(&reported, id, 2, &[]);
+    let took = reported
+        .iter()
+        .rev()
+        .find_map(|report| match report {
+            Reported::VolumeChanged { device, percent } if device == id => Some(*percent),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("'{id}' reports the volume it took when set to {target}"));
+    assert!(took <= 100, "'{id}' took a volume of {took} per cent");
+    assert_eq!(
+        harness.output().volume(id.into()),
+        Ok(took),
+        "'{id}' tells the volume it reported"
+    );
+    took
 }
 
 /// The transport states reported for request `play` on `device`. Reports about the requests in `replaced` may
-/// only say `stopped`; any other report is a failure. Position and metadata may be reported for `play` only, and
-/// not after `stopped`; a volume may change at any time.
+/// only say `stopped`; any other report is a failure. Position and metadata may be reported for `play`, and for a
+/// request in `replaced` until it is reported stopped, as it may have been sent while that request was current;
+/// none after `stopped`. A volume may change at any time.
 fn transport_of(
     reported: &[Reported],
     device: &str,
@@ -225,6 +253,7 @@ fn transport_of(
     replaced: &[u64],
 ) -> Vec<Transport> {
     let mut states = Vec::new();
+    let mut ended = Vec::new();
     for report in reported {
         match report {
             Reported::TransportChanged {
@@ -243,6 +272,7 @@ fn transport_of(
                         replaced.contains(number) && *state == Transport::Stopped,
                         "'{device}' reported {state:?} for request {number} while request {play} was current"
                     );
+                    ended.push(*number);
                 }
             }
             Reported::PositionChanged {
@@ -254,10 +284,14 @@ fn transport_of(
                 device: of,
                 play: number,
                 ..
-            } if of == device => assert!(
-                *number == play && states.last() != Some(&Transport::Stopped),
-                "'{device}' reported on request {number} while request {play} was current: {report:?}"
-            ),
+            } if of == device => {
+                let current = *number == play && states.last() != Some(&Transport::Stopped);
+                let still_replaced = replaced.contains(number) && !ended.contains(number);
+                assert!(
+                    current || still_replaced,
+                    "'{device}' reported on request {number} while request {play} was current: {report:?}"
+                );
+            }
             Reported::DevicesChanged | Reported::VolumeChanged { .. } => {}
             other => panic!("'{device}' was being tested and the output reported {other:?}"),
         }

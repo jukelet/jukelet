@@ -1,7 +1,7 @@
 //! The contract suite for sources.
 
 use jukelet_plugin_api::source::Source;
-use jukelet_plugin_api::types::{Artwork, Error, Item, Page};
+use jukelet_plugin_api::types::{Artwork, Error, Item, Page, PlayableForm};
 use std::collections::BTreeSet;
 
 /// How many items the suite visits at most, so that it ends on a source with a large or endless catalogue.
@@ -15,7 +15,8 @@ const VISIT_LIMIT: usize = 200;
 /// - Describe an item the same way wherever it appears: `get` returns what the listing showed.
 /// - Page without gaps or repeats, with no more items on a page than asked for, and reach the same items
 ///   whatever the page size.
-/// - Offer at least one form for an item it calls playable, and none for one it does not.
+/// - Offer at least one form for an item it calls playable, and none for one it does not, and name the encoding
+///   of a stream or a file in words (`crate::is_word`).
 /// - Return no children for an item it says has none.
 /// - Hand over a PNG or JPEG picture for an item whose artwork is `from-source`, the same twice, and answer
 ///   `not-found` for any other item; name artwork at a URL by an absolute `http` or `https` address.
@@ -55,6 +56,19 @@ pub fn check(source: &mut dyn Source, unknown: &str) {
             item.playable,
             "'{id}' is playable exactly if it has a form"
         );
+        for form in &forms {
+            let encoding = match form {
+                PlayableForm::HttpStream(stream) => &stream.encoding,
+                PlayableForm::LocalFile(file) => &file.encoding,
+                PlayableForm::ServiceUri(_) => continue,
+            };
+            for word in [&encoding.container, &encoding.codec].into_iter().flatten() {
+                assert!(
+                    crate::is_word(word),
+                    "'{id}' names its encoding in words, not '{word}'"
+                );
+            }
+        }
 
         check_artwork(source, &item);
 
