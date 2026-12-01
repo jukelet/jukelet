@@ -40,6 +40,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install
+      # cpal, under the node's own audio output (ADR 0030), builds against ALSA on Linux.
+      - run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends libasound2-dev
       # Compiled dependencies, kept between runs (v2.9.3).
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       - run: cargo fmt --all --check
@@ -65,6 +67,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install
+      # cpal, under the node's own audio output (ADR 0030), builds against ALSA on Linux.
+      - run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends libasound2-dev
       # Compiled dependencies, kept between runs (v2.9.3).
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       - run: cargo test --locked --workspace --all-features
@@ -88,6 +92,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install
+      # cpal, under the node's own audio output (ADR 0030), builds against ALSA on Linux.
+      - run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends libasound2-dev
       # Compiled dependencies, kept between runs (v2.9.3).
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       - uses: actions/setup-node@v7
