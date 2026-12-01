@@ -1353,19 +1353,26 @@ impl Node {
         }
     }
 
-    /// Tells the output to take a volume. It reports the volume it took; a refusal is logged, and the core gives the
-    /// call up after a while.
+    /// Tells the output to take a volume. It reports the volume it took; a refusal is logged and the core told.
     fn set_volume(&mut self, output: &ConfigKey, percent: u8) {
         let found = self.outputs.values_mut().find_map(|instance| {
             let device = instance.devices.iter().find(|(_, key)| *key == output);
             device.map(|(device, _)| (device.clone(), &mut instance.plugin))
         });
-        if let Some((device, plugin)) = found
-            && let Err(error) = plugin.set_volume(device, percent)
-        {
-            self.log.push(format!(
-                "the output '{output}' did not take the volume {percent}: {error:?}"
-            ));
+        let refused = match found {
+            None => Some(format!(
+                "the output '{output}' is gone; the volume {percent} was not set"
+            )),
+            Some((device, plugin)) => (plugin.set_volume(device, percent).err()).map(|error| {
+                format!("the output '{output}' did not take the volume {percent}: {error:?}")
+            }),
+        };
+        // The core is told at once, so that it does not wait for an answer that will not come.
+        if let Some(reason) = refused {
+            self.log.push(reason);
+            self.step(Input::VolumeNotSet {
+                output: output.clone(),
+            });
         }
     }
 

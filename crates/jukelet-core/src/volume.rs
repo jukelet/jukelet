@@ -90,7 +90,13 @@ impl Volumes {
         let Some(known) = level.known else {
             return refuse(VolumeRefusal::Unknown);
         };
-        if level.asked.is_some() {
+        // While a call waits for its answer, a press is summed if it goes somewhere from what the presses so far ask
+        // for, and refused at once if it does not, so that its key says so as any other's.
+        if let Some((asked, _)) = level.asked {
+            let after = (i32::from(asked) + level.pending).clamp(0, i32::from(LOUDEST)) as u8;
+            if let Err(reason) = target(after, i32::from(by), ceiling) {
+                return refuse(reason);
+            }
             level.pending += i32::from(by);
             return Vec::new();
         }
@@ -100,15 +106,30 @@ impl Volumes {
         }
     }
 
-    /// The output reports its volume: what it was asked for, or a change made elsewhere. What was pressed meanwhile is
-    /// asked for now, from this volume, in one call.
+    /// The output reports its volume. The volume a call asked for is its answer, and what was pressed meanwhile is asked
+    /// for now, from it, in one call. Another volume, a change made elsewhere or a report that came late, is known from
+    /// now on, and the call goes on waiting for its answer, or for [`VOLUME_ANSWER`] to pass.
     pub(crate) fn reported(&mut self, output: &ConfigKey, percent: u8) -> Vec<Output> {
         let Some(level) = self.outputs.get_mut(output) else {
             return Vec::new();
         };
-        level.known = Some(percent.min(LOUDEST));
-        level.asked = None;
-        self.follow(output)
+        let percent = percent.min(LOUDEST);
+        level.known = Some(percent);
+        match level.asked {
+            Some((asked, _)) if asked != percent => Vec::new(),
+            _ => {
+                level.asked = None;
+                self.follow(output)
+            }
+        }
+    }
+
+    /// The output did not take the volume it was asked for: the call is over, and what was pressed meanwhile with it.
+    pub(crate) fn not_set(&mut self, output: &ConfigKey) {
+        if let Some(level) = self.outputs.get_mut(output) {
+            level.asked = None;
+            level.pending = 0;
+        }
     }
 
     /// Whether a call waits for its answer, which the core must be told the time for.

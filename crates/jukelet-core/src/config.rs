@@ -97,11 +97,11 @@ pub struct WithDocument {
     pub by: i64,
 }
 
-/// The volume settings of a station, as written.
+/// The volume settings of a profile, as written.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
-pub struct StationVolumeDocument {
-    /// The highest volume a press on the station's volume keys asks for, in per cent (F-RULE-3).
+pub struct VolumeDocument {
+    /// The highest volume a press on the volume keys of a station with the profile asks for, in per cent (F-RULE-3).
     pub max: i64,
 }
 
@@ -255,9 +255,6 @@ pub struct StationDocument {
     /// image is off-centre against its key windows. Without it, nothing is moved.
     #[serde(default)]
     pub shift: Option<ShiftDocument>,
-    /// The ceiling of the station's volume keys. Without it, they go up to 100.
-    #[serde(default)]
-    pub volume: Option<StationVolumeDocument>,
 }
 
 /// A shift as it is written: `right` and `down` in pixels, negative for left and up, each 0 without it, so that a
@@ -287,6 +284,9 @@ pub struct ProfileDocument {
     pub name: String,
     /// The screen the profile starts on.
     pub home: ConfigKey,
+    /// The ceiling of the volume keys of a station that has this profile (F-RULE-3). Without it, they go up to 100.
+    #[serde(default)]
+    pub volume: Option<VolumeDocument>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -429,7 +429,8 @@ pub struct Station {
     /// How far the images the devices of the station's surfaces are sent are moved, after the hidden edge. The
     /// rendered tile, and the copy of a surface that clients of the API show, are not moved.
     pub shift: Shift,
-    /// The highest volume a press on the station's volume keys asks for, in per cent; 100 without a ceiling.
+    /// The highest volume a press on the station's volume keys asks for, in per cent, as its default profile says;
+    /// 100 without a ceiling.
     pub volume_ceiling: u8,
 }
 
@@ -1087,17 +1088,6 @@ pub fn validate(document: &Document) -> Result<Config, Vec<Problem>> {
                     down: within("down", shift.down),
                 }
             });
-            let volume_ceiling = match &station.volume {
-                None => 100,
-                Some(StationVolumeDocument { max }) if (0..=100).contains(max) => *max as u8,
-                Some(StationVolumeDocument { max }) => {
-                    problem(
-                        format!("{at}.volume.max"),
-                        format!("a volume is from 0 to 100 per cent; found {max}"),
-                    );
-                    100
-                }
-            };
             let profile = document.profiles.get(&station.default_profile);
             if profile.is_none() {
                 let name = &station.default_profile;
@@ -1106,6 +1096,20 @@ pub fn validate(document: &Document) -> Result<Config, Vec<Problem>> {
                     format!("there is no profile '{name}'"),
                 );
             }
+            // The ceiling is the station's default profile's, as the schema draft writes it; profiles of their own on
+            // a station come with ADR 0013.
+            let volume_ceiling = match profile.and_then(|profile| profile.volume.as_ref()) {
+                None => 100,
+                Some(VolumeDocument { max }) if (0..=100).contains(max) => *max as u8,
+                Some(VolumeDocument { max }) => {
+                    let name = &station.default_profile;
+                    problem(
+                        format!("profiles.{name}.volume.max"),
+                        format!("a volume is from 0 to 100 per cent; found {max}"),
+                    );
+                    100
+                }
+            };
             output
                 .zip(profile)
                 .map(|((instance, device), profile)| Station {
