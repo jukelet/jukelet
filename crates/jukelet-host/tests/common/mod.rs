@@ -222,6 +222,7 @@ struct Remote {
     asked: Rc<std::cell::Cell<usize>>,
     changed: Changed,
     broken: Rc<std::cell::Cell<bool>>,
+    waiting: Rc<std::cell::Cell<u32>>,
 }
 
 impl Remote {
@@ -255,6 +256,10 @@ impl Source for Remote {
         id: jukelet_plugin_api::types::ExternalId,
         page: jukelet_plugin_api::types::Page,
     ) -> Result<jukelet_plugin_api::types::ItemPage, Error> {
+        if self.waiting.get() > 0 {
+            self.waiting.set(self.waiting.get() - 1);
+            return Err(Error::Timeout);
+        }
         self.reach()?.children(id, page)
     }
     fn forms(
@@ -283,6 +288,9 @@ pub struct Simulators {
     pub changed: Changed,
     /// While set, every source of this program fails to read its catalogue, as a folder it may not read.
     pub broken: Rc<std::cell::Cell<bool>>,
+    /// How many more times the sources answer `timeout` when asked for the entries of a container, as a source that
+    /// asks on a thread of its own does until its answer comes.
+    pub waiting: Rc<std::cell::Cell<u32>>,
     pub fickle: RefCell<Option<Rc<RefCell<FickleState>>>>,
     pub output: RefCell<Option<Rc<RefCell<SimulatedOutput>>>>,
     pub surface: RefCell<Option<Rc<RefCell<VirtualSurface>>>>,
@@ -301,6 +309,7 @@ impl Plugins for Simulators {
                     asked: self.asked.clone(),
                     changed: self.changed.clone(),
                     broken: self.broken.clone(),
+                    waiting: self.waiting.clone(),
                 }))
             }
             _ => Err("this program has no such source plugin".into()),
@@ -386,6 +395,7 @@ pub struct Household {
     pub node: Node,
     pub output: Rc<RefCell<SimulatedOutput>>,
     pub surface: Rc<RefCell<VirtualSurface>>,
+    pub plugins: Simulators,
 }
 
 pub fn household(document: &str) -> Household {
@@ -410,6 +420,7 @@ pub fn household_of(config: &Config) -> Household {
         node,
         output,
         surface,
+        plugins,
     }
 }
 
