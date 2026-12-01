@@ -229,7 +229,9 @@ impl Server {
                     if let Some((listener, _)) = media {
                         let listener = tokio::net::TcpListener::from_std(listener)
                             .expect("the listener is ready");
-                        let _ = axum::serve(listener, media_router(media_api))
+                        let service = media_router(media_api)
+                            .into_make_service_with_connect_info::<SocketAddr>();
+                        let _ = axum::serve(listener, service)
                             .with_graceful_shutdown(until(ended))
                             .await;
                     }
@@ -370,11 +372,45 @@ fn router(api: Api, address: SocketAddr, pages: Pages) -> Router {
         .with_state(api)
 }
 
-/// The router of the listener on the local network: local files the node handed to outputs, and nothing else.
+/// The router of the listener on the local network: local files the node handed to outputs, and nothing else, to
+/// clients of the local network only (threat model 4.10).
 fn media_router(api: Api) -> Router {
     Router::new()
         .route("/media/{name}", get(media))
+        .layer(middleware::from_fn(local_only))
         .with_state(api)
+}
+
+/// Refuses a request whose sender is not on this machine or on a local network: a loopback, private or link-local
+/// address. A node whose port is forwarded to the internet still serves no file to it.
+async fn local_only(
+    axum::extract::ConnectInfo(from): axum::extract::ConnectInfo<SocketAddr>,
+    request: Request,
+    next: Next,
+) -> Response {
+    if is_local(from.ip()) {
+        return next.run(request).await;
+    }
+    failure(
+        ErrorKind::Permission,
+        "not-local",
+        "media are served to the local network only",
+    )
+}
+
+/// Whether an address is of this machine or of a local network.
+fn is_local(address: std::net::IpAddr) -> bool {
+    match address {
+        std::net::IpAddr::V4(v4) => v4.is_loopback() || v4.is_private() || v4.is_link_local(),
+        std::net::IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => is_local(std::net::IpAddr::V4(v4)),
+            None => {
+                let first = v6.segments()[0];
+                // Loopback, unique local (fc00::/7) and link-local (fe80::/10).
+                v6.is_loopback() || first & 0xfe00 == 0xfc00 || first & 0xffc0 == 0xfe80
+            }
+        },
+    }
 }
 
 /// This machine's address on its route to the network, as the system would choose it to send to a far address. No
@@ -860,4 +896,28 @@ fn respond(error: &Error) -> Response {
         ErrorKind::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
     };
     (status, Json(error)).into_response()
+}
+
+#[cfg(test)]
+mod local {
+    use super::is_local;
+
+    #[test]
+    fn only_this_machine_and_local_networks_are_local() {
+        let local = [
+            "127.0.0.1",
+            "192.168.87.38",
+            "10.1.2.3",
+            "172.16.0.9",
+            "169.254.1.1",
+            "::1",
+            "fd00::1",
+        ];
+        for address in local.into_iter().chain(["fe80::1", "::ffff:192.168.1.1"]) {
+            assert!(is_local(address.parse().unwrap()), "{address}");
+        }
+        for far in ["8.8.8.8", "203.0.113.1", "2001:db8::1", "172.32.0.1"] {
+            assert!(!is_local(far.parse().unwrap()), "{far}");
+        }
+    }
 }
