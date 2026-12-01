@@ -159,8 +159,9 @@ impl Kind {
 
 /// Reads an icon as a placement's icon is read: an emoji, a picture file, or both.
 fn read_icon(key: &BehaviourKey, written: &Map<String, Json>) -> Result<Icon, String> {
+    // `null` is no value, as for a placement's icon, so that a layer can drop the emoji of a picture.
     let text = |name: &str| match written.get(name) {
-        None => Ok(None),
+        None | Some(Json::Null) => Ok(None),
         Some(Json::String(text)) => Ok(Some(text.clone())),
         Some(other) => Err(format!(
             "the {name} of the icon '{key}' is a text; found {other}"
@@ -171,7 +172,7 @@ fn read_icon(key: &BehaviourKey, written: &Map<String, Json>) -> Result<Icon, St
         .find(|name| *name != "emoji" && *name != "file")
     {
         return Err(format!(
-            "an icon has an emoji, a file, or both; '{other}' is neither"
+            "the icon '{key}' has an emoji, a file, or both; '{other}' is neither"
         ));
     }
     match (text("emoji")?, text("file")?) {

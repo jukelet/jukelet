@@ -513,3 +513,40 @@ fn a_press_waits_for_its_answer_while_its_output_stays() {
         setup.default_output = "kitchen".parse().unwrap()
     }));
 }
+
+/// Another listener takes the station while a press on play and pause waits for its answer: the keys may mean
+/// something else now, as an item hidden for one profile closes them up, so the press no longer waits and its answer
+/// marks no key (found by the review of C2).
+#[test]
+fn a_press_does_not_wait_for_its_answer_through_a_profile_switch() {
+    let mut setup = setup();
+    let family = Profile::new("family".parse().unwrap(), "Family", "home".parse().unwrap());
+    let mia = Profile::new("mia".parse().unwrap(), "Mia", "home".parse().unwrap());
+    setup.profiles = Profiles::new(vec![family, mia], &"family".parse().unwrap()).unwrap();
+    let mut core = Core::new(setup);
+    core.step(Input::SurfaceAttached {
+        surface: DECK,
+        grid: Grid::new(1, 2).unwrap(),
+        name: "deck".into(),
+    });
+    core.step(Input::OutputAttached {
+        output: speaker(),
+        accepts: Accepts {
+            schemes: vec![Scheme::Http],
+            ..Accepts::default()
+        },
+    });
+    core.step(press(RADIO));
+    core.step(reported(Transport::Playing));
+    core.step(press(PLAY_PAUSE));
+    core.step(Input::SwitchProfile {
+        profile: "mia".parse().unwrap(),
+    });
+    let waited = jukelet_core::TOGGLE_ANSWER.as_millis() as u32;
+    let outputs = core.step(Input::TimePassed { millis: waited });
+    assert!(
+        !(outputs.iter())
+            .any(|output| matches!(output, Output::Event(Event::PlayPauseUnanswered { .. }))),
+        "{outputs:?}"
+    );
+}

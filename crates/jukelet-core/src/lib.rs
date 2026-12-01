@@ -431,6 +431,9 @@ impl Core {
         let from = core::mem::replace(&mut self.active, profile.clone());
         self.idle = 0;
         self.volumes.set_ceiling(ceiling);
+        // The keys may mean something else for the new listener, so a press on play and pause no longer waits for
+        // its answer, as after a change of the configuration that changes the keys.
+        self.toggled = None;
         let shown = shown(&self.screens, &self.behaviours, &profile);
         let mut outputs = vec![Output::Event(Event::ProfileSwitched { profile, from, why })];
         outputs.extend(self.navigation.restart(home.clone()));
