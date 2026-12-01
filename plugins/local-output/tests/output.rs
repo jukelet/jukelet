@@ -546,7 +546,7 @@ fn a_paused_station_is_opened_again_when_it_goes_on() {
 
 /// A station whose server is busy at first, as one that takes two listeners from an address answers "403 Too many
 /// clients connected", is asked once more a moment later; one that stays busy does not start, and the log says why in
-/// the server's words (found on the owner's Mac with Radio Paradise).
+/// the server's words. A refusal that is not busy fails at once.
 #[test]
 fn a_busy_station_is_asked_once_more_and_its_refusal_is_said() {
     let serve = |busy: usize| {
@@ -608,5 +608,88 @@ fn a_busy_station_is_asked_once_more_and_its_refusal_is_said() {
             .any(|line| line
                 .contains("answered 403 Too many clients connected, also when asked again")),
         "{log:?}"
+    );
+}
+
+/// A station that is busy when it is opened again, after its stream ended, is asked once more too: its server may
+/// still count the listener that just left. A refusal that is not busy fails at once.
+#[test]
+fn a_station_busy_when_opened_again_is_asked_once_more() {
+    let sound = std::fs::read(wav("reopened-radio.wav", 0.3)).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let (opened, connections) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        // Served, then busy, then served for long.
+        for served in 0..3 {
+            let Ok((mut connection, _)) = listener.accept() else {
+                return;
+            };
+            let mut request = [0; 1024];
+            let _ = connection.read(&mut request);
+            opened.send(served).unwrap();
+            let answer = match served {
+                1 => b"HTTP/1.1 403 Too many clients connected\r\n\r\n".to_vec(),
+                _ => {
+                    let mut ok = b"HTTP/1.0 200 OK\r\nContent-Type: audio/wav\r\n\r\n".to_vec();
+                    ok.extend(&sound);
+                    ok
+                }
+            };
+            let _ = connection.write_all(&answer);
+        }
+    });
+    let mut machine = machine();
+    let stream = PlayableForm::HttpStream(HttpStream {
+        url: format!("http://{address}/live"),
+        encoding: Encoding::default(),
+        live: true,
+    });
+    machine
+        .output
+        .play(DEVICE.into(), request(9, stream))
+        .unwrap();
+    machine.settle();
+    machine.ear.listen(Duration::from_secs(1));
+    for expected in 0..3 {
+        assert_eq!(
+            connections.recv_timeout(Duration::from_secs(8)),
+            Ok(expected)
+        );
+        machine.ear.listen(Duration::from_secs(1));
+        machine.settle();
+    }
+
+    // A station that forbids is not waited for.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        if let Ok((mut connection, _)) = listener.accept() {
+            let mut request = [0; 1024];
+            let _ = connection.read(&mut request);
+            let _ = connection.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n");
+        }
+    });
+    let mut machine = self::machine();
+    let forbidden = PlayableForm::HttpStream(HttpStream {
+        url: format!("http://{address}/live"),
+        encoding: Encoding::default(),
+        live: true,
+    });
+    let started = std::time::Instant::now();
+    machine
+        .output
+        .play(DEVICE.into(), request(10, forbidden))
+        .unwrap();
+    let mut seen = Vec::new();
+    while !seen.contains(&(10, Transport::Stopped)) && started.elapsed() < Duration::from_secs(5) {
+        seen.extend(transport(&machine.settle()));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(seen.contains(&(10, Transport::Stopped)), "{seen:?}");
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        started.elapsed()
     );
 }
