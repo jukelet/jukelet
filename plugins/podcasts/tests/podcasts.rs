@@ -1,0 +1,393 @@
+//! The podcast source (F-SRC-8): the feeds of the configuration, read through a fetch the test gives.
+
+use jukelet_plugin_api::source::Source;
+use jukelet_plugin_api::types::{Artwork, Encoding, Error, HttpStream, Item, Page, PlayableForm};
+use jukelet_plugin_podcasts::{Feed, Fetch, Podcasts};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+const STORIES: &str = "https://feeds.test/stories.xml";
+const NEWS: &str = "https://feeds.test/news.xml";
+
+/// A feed of four episodes, written out of order, and two that are left out: one without a file and one that
+/// repeats the guid of another.
+const STORIES_FEED: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd">
+  <channel>
+    <title> Bedtime Stories </title>
+    <itunes:image href="https://feeds.test/stories.jpg"/>
+    <item>
+      <title>The Fox</title>
+      <guid isPermaLink="false">story-2</guid>
+      <pubDate>Tue, 24 Nov 2026 19:00:00 +0100</pubDate>
+      <itunes:duration>12:30</itunes:duration>
+      <enclosure url="https://media.test/fox.mp3" length="1" type="audio/mpeg"/>
+    </item>
+    <item>
+      <title>The Owl</title>
+      <guid>story-3</guid>
+      <pubDate>Mon, 30 Nov 2026 19:00:00 +0100</pubDate>
+      <itunes:duration>1:02:03</itunes:duration>
+      <itunes:image href="https://feeds.test/owl.jpg"/>
+      <enclosure url="https://media.test/owl.m4a" length="1" type="audio/x-m4a"/>
+    </item>
+    <item>
+      <title>A note without sound</title>
+      <guid>note</guid>
+      <pubDate>Tue, 01 Dec 2026 08:00:00 +0100</pubDate>
+    </item>
+    <item>
+      <title><![CDATA[The Bear & the Bee]]></title>
+      <pubDate>Fri, 20 Nov 2026 19:00:00 +0100</pubDate>
+      <enclosure url="http://media.test/bear.ogg?from=feed" length="1"/>
+    </item>
+    <item>
+      <title>The Fox, again</title>
+      <guid>story-2</guid>
+      <pubDate>Wed, 25 Nov 2026 19:00:00 +0100</pubDate>
+      <enclosure url="https://media.test/fox-again.mp3" type="audio/mpeg"/>
+    </item>
+    <item>
+      <title>Undated</title>
+      <guid>undated</guid>
+      <enclosure url="https://media.test/undated.mp3" type="audio/mpeg"/>
+    </item>
+  </channel>
+</rss>"#;
+
+const NEWS_FEED: &str = r#"<rss version="2.0"><channel><title>Morning News</title>
+<image><url>https://feeds.test/news.png</url></image>
+<item><title>Today</title><guid>today</guid><pubDate>2026-11-30T06:00:00Z</pubDate>
+<enclosure url="https://media.test/today.aac" type="audio/aac"/></item></channel></rss>"#;
+
+/// Feeds that answer from a table the test can change, and the addresses they were asked for.
+#[derive(Clone, Default)]
+struct Feeds {
+    bodies: Arc<Mutex<HashMap<String, Result<String, String>>>>,
+    asked: Arc<Mutex<Vec<String>>>,
+}
+
+impl Feeds {
+    fn with(feeds: &[(&str, &str)]) -> Self {
+        let this = Self::default();
+        for (url, body) in feeds {
+            this.answer(url, Ok(body));
+        }
+        this
+    }
+
+    fn answer(&self, url: &str, body: Result<&str, &str>) {
+        let body = body.map(str::to_owned).map_err(str::to_owned);
+        self.bodies.lock().unwrap().insert(url.into(), body);
+    }
+
+    fn fetch(&self) -> Fetch {
+        let this = self.clone();
+        Arc::new(move |url: &str| {
+            this.asked.lock().unwrap().push(url.into());
+            let body = this.bodies.lock().unwrap().get(url).cloned();
+            body.unwrap_or(Err(format!("{url}: 404")))
+                .map(String::into_bytes)
+        })
+    }
+
+    fn asked(&self) -> Vec<String> {
+        self.asked.lock().unwrap().clone()
+    }
+}
+
+fn feed(key: &str, url: &str, name: Option<&str>) -> Feed {
+    Feed {
+        key: key.into(),
+        url: url.into(),
+        name: name.map(Into::into),
+    }
+}
+
+fn configured() -> Vec<Feed> {
+    vec![
+        feed("stories", STORIES, None),
+        feed("news", NEWS, Some("News")),
+    ]
+}
+
+const HOUR: Duration = Duration::from_secs(3600);
+
+fn source(feeds: &Feeds, every: Duration) -> Podcasts {
+    Podcasts::answering_at_once(configured(), feeds.fetch(), every)
+}
+
+fn all(source: &mut Podcasts, id: &str) -> Vec<Item> {
+    source
+        .children(
+            id.into(),
+            Page {
+                cursor: None,
+                limit: 100,
+            },
+        )
+        .unwrap()
+        .items
+}
+
+#[test]
+fn the_podcast_source_passes_the_source_suite() {
+    let feeds = Feeds::with(&[(STORIES, STORIES_FEED), (NEWS, NEWS_FEED)]);
+    jukelet_sdk::source::check(&mut source(&feeds, HOUR), "episode/stories/nothing");
+    jukelet_sdk::source::check(&mut source(&feeds, Duration::ZERO), "feed/elsewhere");
+    jukelet_sdk::source::check(
+        &mut Podcasts::answering_at_once(Vec::new(), feeds.fetch(), HOUR),
+        "feed/stories",
+    );
+}
+
+#[test]
+fn a_feed_is_named_as_configured_or_as_it_names_itself() {
+    let feeds = Feeds::with(&[(STORIES, STORIES_FEED), (NEWS, NEWS_FEED)]);
+    let roots = source(&feeds, HOUR).roots().unwrap();
+    let described: Vec<_> = (roots.iter())
+        .map(|item| {
+            (
+                item.external.as_str(),
+                item.title.as_str(),
+                item.artwork.clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        described,
+        [
+            (
+                "feed/stories",
+                "Bedtime Stories",
+                Some(Artwork::Url("https://feeds.test/stories.jpg".into()))
+            ),
+            (
+                "feed/news",
+                "News",
+                Some(Artwork::Url("https://feeds.test/news.png".into()))
+            ),
+        ]
+    );
+    assert!(roots.iter().all(|item| item.has_children && !item.playable));
+}
+
+#[test]
+fn episodes_come_newest_first_with_their_day_length_picture_and_file() {
+    let feeds = Feeds::with(&[(STORIES, STORIES_FEED)]);
+    let mut source = source(&feeds, HOUR);
+    let episodes = all(&mut source, "feed/stories");
+    let described: Vec<_> = (episodes.iter())
+        .map(|item| {
+            (
+                item.external.as_str(),
+                item.title.as_str(),
+                item.subtitle.as_deref(),
+                item.duration_ms,
+            )
+        })
+        .collect();
+    assert_eq!(
+        described,
+        [
+            (
+                "episode/stories/story-3",
+                "The Owl",
+                Some("2026-11-30"),
+                Some(3_723_000)
+            ),
+            (
+                "episode/stories/story-2",
+                "The Fox",
+                Some("2026-11-24"),
+                Some(750_000)
+            ),
+            // Without a guid, the episode is known by the address of its file.
+            (
+                "episode/stories/http://media.test/bear.ogg?from=feed",
+                "The Bear & the Bee",
+                Some("2026-11-20"),
+                None
+            ),
+            // Without a date, last.
+            ("episode/stories/undated", "Undated", None, None),
+        ]
+    );
+    assert!(
+        episodes
+            .iter()
+            .all(|item| item.playable && !item.has_children)
+    );
+    // An episode's own picture, else the feed's.
+    assert_eq!(
+        episodes[0].artwork,
+        Some(Artwork::Url("https://feeds.test/owl.jpg".into()))
+    );
+    assert_eq!(
+        episodes[1].artwork,
+        Some(Artwork::Url("https://feeds.test/stories.jpg".into()))
+    );
+
+    let form = |source: &mut Podcasts, id: &str| source.forms(id.into()).unwrap();
+    let stream = |url: &str, container: Option<&str>, codec: Option<&str>| {
+        vec![PlayableForm::HttpStream(HttpStream {
+            url: url.into(),
+            encoding: Encoding {
+                container: container.map(Into::into),
+                codec: codec.map(Into::into),
+            },
+            live: false,
+        })]
+    };
+    assert_eq!(
+        form(&mut source, "episode/stories/story-3"),
+        stream("https://media.test/owl.m4a", Some("mp4"), Some("aac"))
+    );
+    assert_eq!(
+        form(&mut source, "episode/stories/story-2"),
+        stream("https://media.test/fox.mp3", Some("mp3"), Some("mp3"))
+    );
+    // Without a type, by the end of the address.
+    assert_eq!(
+        form(
+            &mut source,
+            "episode/stories/http://media.test/bear.ogg?from=feed"
+        ),
+        stream("http://media.test/bear.ogg?from=feed", Some("ogg"), None)
+    );
+    assert_eq!(form(&mut source, "feed/stories"), []);
+    assert_eq!(
+        source.get("episode/stories/note".into()),
+        Err(Error::NotFound)
+    );
+}
+
+#[test]
+fn episodes_come_in_pages() {
+    let feeds = Feeds::with(&[(STORIES, STORIES_FEED)]);
+    let mut source = source(&feeds, HOUR);
+    let mut ids = Vec::new();
+    let mut cursor = None;
+    loop {
+        let page = source
+            .children("feed/stories".into(), Page { cursor, limit: 3 })
+            .unwrap();
+        ids.extend(page.items.into_iter().map(|item| item.external));
+        match page.next {
+            Some(next) => cursor = Some(next),
+            None => break,
+        }
+    }
+    let every: Vec<String> = (all(&mut source, "feed/stories").into_iter())
+        .map(|item| item.external)
+        .collect();
+    assert_eq!(ids, every);
+}
+
+#[test]
+fn a_feed_is_read_again_only_after_its_interval_and_a_failure_keeps_what_was_read() {
+    let feeds = Feeds::with(&[(STORIES, STORIES_FEED)]);
+    let mut once = source(&feeds, HOUR);
+    all(&mut once, "feed/stories");
+    all(&mut once, "feed/stories");
+    once.get("episode/stories/story-3".into()).unwrap();
+    assert_eq!(feeds.asked(), [STORIES]);
+
+    let feeds = Feeds::with(&[(STORIES, STORIES_FEED)]);
+    let mut always = source(&feeds, Duration::ZERO);
+    assert_eq!(all(&mut always, "feed/stories").len(), 4);
+    // A newer feed is read on the next question.
+    feeds.answer(
+        STORIES,
+        Ok(NEWS_FEED.replace("Morning News", "Stories").as_str()),
+    );
+    let titles: Vec<String> = (all(&mut always, "feed/stories").into_iter())
+        .map(|item| item.title)
+        .collect();
+    assert_eq!(titles, ["Today"]);
+    // A feed that fails, or is not a feed any more, leaves the episodes read before.
+    feeds.answer(STORIES, Err("timed out"));
+    assert_eq!(all(&mut always, "feed/stories").len(), 1);
+    feeds.answer(STORIES, Ok("<html>a captive portal</html>"));
+    assert_eq!(all(&mut always, "feed/stories").len(), 1);
+    assert_eq!(feeds.asked().len(), 4);
+}
+
+#[test]
+fn a_feed_that_cannot_be_read_says_why() {
+    let feeds = Feeds::with(&[
+        (STORIES, "<rss><channel><title>Broken"),
+        (NEWS, "<feed xmlns=\"http://www.w3.org/2005/Atom\"/>"),
+    ]);
+    let mut source = source(&feeds, HOUR);
+    let unreachable = |result: Result<Vec<Item>, Error>| match result {
+        Err(Error::Unreachable(reason)) => reason,
+        other => panic!("{other:?}"),
+    };
+    let page = Page {
+        cursor: None,
+        limit: 10,
+    };
+    let reason = unreachable(
+        source
+            .children("feed/stories".into(), page.clone())
+            .map(|page| page.items),
+    );
+    assert!(reason.contains("not XML"), "{reason}");
+    let reason = unreachable(
+        source
+            .children("feed/news".into(), page.clone())
+            .map(|page| page.items),
+    );
+    assert!(reason.contains("not RSS"), "{reason}");
+    // Its root is still listed, under its key or its name.
+    let titles: Vec<String> = (source.roots().unwrap().into_iter())
+        .map(|item| item.title)
+        .collect();
+    assert_eq!(titles, ["stories", "News"]);
+
+    // A document type is refused: its entities could make a small file large.
+    let feeds = Feeds::with(&[(
+        STORIES,
+        "<!DOCTYPE rss [<!ENTITY a \"aaaa\">]><rss><channel><title>&a;</title></channel></rss>",
+    )]);
+    let reason = unreachable(
+        Podcasts::answering_at_once(configured(), feeds.fetch(), HOUR)
+            .children("feed/stories".into(), page)
+            .map(|page| page.items),
+    );
+    assert!(reason.contains("not XML"), "{reason}");
+}
+
+#[test]
+fn a_feed_is_read_on_a_thread_of_its_own() {
+    let feeds = Feeds::with(&[(STORIES, STORIES_FEED)]);
+    let mut source = Podcasts::new(configured(), feeds.fetch(), HOUR);
+    let page = Page {
+        cursor: None,
+        limit: 10,
+    };
+    // Asked now, answered later: the host asks again in a moment.
+    let first = source.children("feed/stories".into(), page.clone());
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut answer = first;
+    while answer == Err(Error::Timeout) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+        answer = source.children("feed/stories".into(), page.clone());
+    }
+    assert_eq!(answer.unwrap().items.len(), 4);
+}
+
+#[test]
+fn feeds_are_checked_as_configured() {
+    assert_eq!(feed("stories", STORIES, Some("Stories")).check(), Ok(()));
+    for wrong in [
+        feed("Stories", STORIES, None),
+        feed("stories", "feeds.test/stories.xml", None),
+        feed("stories", "ftp://feeds.test/stories.xml", None),
+        feed("stories", STORIES, Some(" ")),
+    ] {
+        assert!(wrong.check().is_err(), "{wrong:?}");
+    }
+}

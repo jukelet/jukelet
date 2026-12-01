@@ -1,0 +1,743 @@
+//! The podcast source: the RSS feeds named in the configuration (F-SRC-8, row G3 of the plan for milestone 0.2).
+//!
+//! A feed is read with a function the host gives, which fetches a URL (A-6); this crate makes no connection of its
+//! own. The items, by identifier:
+//!
+//! - `feed/<key>`: a feed of the configuration, under the key it was given there; its children are its episodes,
+//!   the newest first.
+//! - `episode/<key>/<guid>`: an episode of that feed, by the `guid` the feed gives it, or by the address of its file
+//!   when it gives none. It plays its enclosure, the file the feed names, as an HTTP stream that is not live
+//!   (ADR 0015), and says the day it was released as its second line.
+//!
+//! A feed is asked on a thread of the source's own (ADR 0031), so that the node never waits for it, and read again
+//! when it is older than the interval it was given; until the new answer comes, and when it fails, the episodes read
+//! before are what the feed has.
+
+use jukelet_plugin_api::source::Source;
+use jukelet_plugin_api::types::{
+    Artwork, Encoding, Error, ExternalId, HttpStream, Item, ItemPage, Page, Picture, PlayableForm,
+};
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// Fetches a URL and gives its body, or says why it could not. It is called on a thread of the source's own.
+pub type Fetch = Arc<dyn Fn(&str) -> Result<Vec<u8>, String> + Send + Sync>;
+
+/// How often a feed is read again when the configuration does not say.
+pub const EVERY: Duration = Duration::from_secs(3600);
+
+/// The shortest interval a feed can be given: a feed is a file on someone else's server, read by every household
+/// that follows it.
+pub const SHORTEST: Duration = Duration::from_secs(5 * 60);
+
+/// A feed named in the configuration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Feed {
+    /// The key it was given, a word: the identifier is `feed/<key>`.
+    pub key: String,
+    /// The address of the feed, `http` or `https`.
+    pub url: String,
+    /// The name it is shown under in place of the title the feed gives itself, if one is given.
+    pub name: Option<String>,
+}
+
+impl Feed {
+    /// Checks a feed as configured: a key that is a word, an absolute `http` or `https` address, and a name that is
+    /// not empty if there is one.
+    pub fn check(&self) -> Result<(), String> {
+        let word = !self.key.is_empty()
+            && (self.key.chars()).all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+        if !word {
+            return Err(format!(
+                "'{}' is not a key: lower-case letters, digits and hyphens",
+                self.key
+            ));
+        }
+        if !web_address(&self.url) {
+            return Err(format!(
+                "the feed '{}' has no http or https address: '{}'",
+                self.key, self.url
+            ));
+        }
+        if self
+            .name
+            .as_ref()
+            .is_some_and(|name| name.trim().is_empty())
+        {
+            return Err(format!("the name of the feed '{}' is empty", self.key));
+        }
+        Ok(())
+    }
+}
+
+/// Reads an interval as the configuration writes times: a whole number and `m` or `h`, as `30m` or `2h`, no
+/// shorter than [`SHORTEST`].
+pub fn interval(written: &str) -> Result<Duration, String> {
+    let wrong = || {
+        format!(
+            "'{written}' is not an interval: a whole number and 'm' or 'h', as in '30m' or '2h', of at least {} \
+             minutes",
+            SHORTEST.as_secs() / 60
+        )
+    };
+    let unit = written.chars().last().ok_or_else(wrong)?;
+    let digits = written.strip_suffix(unit).ok_or_else(wrong)?;
+    // Digits only: the number parser would also take a sign.
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(wrong());
+    }
+    let number: u64 = digits.parse().map_err(|_| wrong())?;
+    let seconds = match unit {
+        'm' => number.checked_mul(60),
+        'h' => number.checked_mul(3600),
+        _ => None,
+    }
+    .ok_or_else(wrong)?;
+    let every = Duration::from_secs(seconds);
+    if every < SHORTEST {
+        return Err(wrong());
+    }
+    Ok(every)
+}
+
+/// How a feed is asked.
+#[derive(Debug, Clone, Copy)]
+enum Asking {
+    Background,
+    AtOnce,
+}
+
+/// The feeds that are asked, by key, and the answers that came and are not taken yet.
+#[derive(Default)]
+struct Answers {
+    asked: HashSet<String>,
+    came: HashMap<String, Result<Vec<u8>, String>>,
+}
+
+fn broken() -> Error {
+    Error::Other("a thread that read a feed failed".into())
+}
+
+/// A source of podcasts.
+pub struct Podcasts {
+    feeds: Vec<Followed>,
+    fetch: Fetch,
+    every: Duration,
+    asking: Asking,
+    answers: Arc<Mutex<Answers>>,
+}
+
+struct Followed {
+    feed: Feed,
+    read: Option<Read>,
+}
+
+/// What a feed said when it was last read, and when it was last asked.
+struct Read {
+    at: Instant,
+    channel: Channel,
+}
+
+/// A feed as read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Channel {
+    title: String,
+    artwork: Option<String>,
+    /// The newest first.
+    episodes: Vec<Episode>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Episode {
+    guid: String,
+    title: String,
+    /// The day it was released, as `2026-11-30`, and the moment, in seconds since 1970 in UTC.
+    released: Option<(String, i64)>,
+    duration_ms: Option<u64>,
+    artwork: Option<String>,
+    url: String,
+    encoding: Encoding,
+}
+
+impl Podcasts {
+    /// A source of these feeds, read with `fetch` and read again when they are older than `every`.
+    ///
+    /// The feeds are asked on threads of the source's own (ADR 0031), so that the node never waits for them: a
+    /// question about a feed whose first answer has not come yet is answered `timeout`, and asked again by the host
+    /// a moment later, when the answer is there.
+    pub fn new(feeds: Vec<Feed>, fetch: Fetch, every: Duration) -> Self {
+        Self::asking(feeds, fetch, every, Asking::Background)
+    }
+
+    /// As [`new`](Self::new), with the feeds asked at once, on the caller's thread: for tests.
+    pub fn answering_at_once(feeds: Vec<Feed>, fetch: Fetch, every: Duration) -> Self {
+        Self::asking(feeds, fetch, every, Asking::AtOnce)
+    }
+
+    fn asking(feeds: Vec<Feed>, fetch: Fetch, every: Duration, asking: Asking) -> Self {
+        Self {
+            feeds: (feeds.into_iter())
+                .map(|feed| Followed { feed, read: None })
+                .collect(),
+            fetch,
+            every,
+            asking,
+            answers: Arc::default(),
+        }
+    }
+
+    fn index(&self, key: &str) -> Result<usize, Error> {
+        (self.feeds.iter())
+            .position(|followed| followed.feed.key == key)
+            .ok_or(Error::NotFound)
+    }
+
+    /// The feed at `index` as last read: read first, or again when it is older than the interval. A feed never
+    /// read is `timeout` until its first answer comes, and `unreachable` when that answer failed.
+    fn channel(&mut self, index: usize) -> Result<&Channel, Error> {
+        self.take(index)?;
+        let fresh =
+            (self.feeds[index].read.as_ref()).is_some_and(|read| read.at.elapsed() < self.every);
+        if !fresh {
+            self.ask(index)?;
+            self.take(index)?;
+        }
+        (self.feeds[index].read.as_ref())
+            .map(|read| &read.channel)
+            .ok_or(Error::Timeout)
+    }
+
+    /// Takes the answer that came for the feed at `index`, if one did. A failed answer, or one that is not a feed,
+    /// leaves what was read before, which is then not asked again before the interval; it is an error only for a
+    /// feed that has never been read.
+    fn take(&mut self, index: usize) -> Result<(), Error> {
+        let key = &self.feeds[index].feed.key;
+        let came = self.answers.lock().map_err(|_| broken())?.came.remove(key);
+        let Some(body) = came else {
+            return Ok(());
+        };
+        let followed = &mut self.feeds[index];
+        let read = body
+            .map_err(Error::Unreachable)
+            .and_then(|body| channel(&body).map_err(Error::Unreachable));
+        let at = Instant::now();
+        match (read, &mut followed.read) {
+            (Ok(channel), read) => *read = Some(Read { at, channel }),
+            (Err(_), Some(read)) => read.at = at,
+            (Err(error), None) => return Err(error),
+        }
+        Ok(())
+    }
+
+    /// Asks for the feed at `index`, unless it is asked already, on a thread of its own or at once.
+    fn ask(&mut self, index: usize) -> Result<(), Error> {
+        let Feed { key, url, .. } = self.feeds[index].feed.clone();
+        if !(self.answers.lock().map_err(|_| broken())?.asked).insert(key.clone()) {
+            return Ok(());
+        }
+        let (fetch, answers) = (self.fetch.clone(), self.answers.clone());
+        let job = move || {
+            // A fetch that panics is a failed one, so that the feed is not left asked for ever.
+            let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| fetch(&url)))
+                .unwrap_or_else(|_| Err("the fetch failed".into()));
+            if let Ok(mut answers) = answers.lock() {
+                answers.asked.remove(&key);
+                answers.came.insert(key, answer);
+            }
+        };
+        match self.asking {
+            Asking::AtOnce => job(),
+            Asking::Background => {
+                std::thread::Builder::new()
+                    .name("jukelet-podcasts".into())
+                    .spawn(job)
+                    .map_err(|error| Error::Other(format!("no thread to read a feed: {error}")))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The item of the feed at `index`: under its configured name, else under the title it gives itself once it
+    /// has been read, else under its key.
+    fn feed_item(&mut self, index: usize) -> Item {
+        let read = self.channel(index).ok().cloned();
+        let feed = &self.feeds[index].feed;
+        let title = (feed.name.as_ref().map(|name| name.trim().to_owned()))
+            .or_else(|| read.as_ref().map(|channel| channel.title.clone()))
+            .unwrap_or_else(|| feed.key.clone());
+        Item {
+            external: format!("feed/{}", feed.key),
+            title,
+            subtitle: None,
+            duration_ms: None,
+            artwork: read.and_then(|channel| channel.artwork).map(Artwork::Url),
+            playable: false,
+            has_children: true,
+        }
+    }
+
+    fn episode(&mut self, key: &str, guid: &str) -> Result<Episode, Error> {
+        let index = self.index(key)?;
+        (self.channel(index)?.episodes.iter())
+            .find(|episode| episode.guid == guid)
+            .cloned()
+            .ok_or(Error::NotFound)
+    }
+}
+
+impl Source for Podcasts {
+    /// The feeds of the configuration, in its order. Listing them starts reading those not read yet.
+    fn roots(&mut self) -> Result<Vec<Item>, Error> {
+        Ok((0..self.feeds.len())
+            .map(|index| self.feed_item(index))
+            .collect())
+    }
+
+    fn get(&mut self, id: ExternalId) -> Result<Item, Error> {
+        match parse(&id) {
+            Some(Id::Feed(key)) => {
+                let index = self.index(key)?;
+                Ok(self.feed_item(index))
+            }
+            Some(Id::Episode(key, guid)) => Ok(episode(key, &self.episode(key, guid)?)),
+            None => Err(Error::NotFound),
+        }
+    }
+
+    fn children(&mut self, id: ExternalId, page: Page) -> Result<ItemPage, Error> {
+        let start = match &page.cursor {
+            None => 0,
+            Some(cursor) => cursor
+                .parse::<usize>()
+                .map_err(|_| Error::Other(format!("'{cursor}' is not a cursor of this source")))?,
+        };
+        // A page of none would never move on.
+        let limit = (page.limit as usize).max(1);
+        match parse(&id) {
+            Some(Id::Feed(key)) => {
+                let index = self.index(key)?;
+                let episodes = &self.channel(index)?.episodes;
+                let end = start.saturating_add(limit);
+                let items = (episodes.iter().skip(start).take(limit))
+                    .map(|found| episode(key, found))
+                    .collect();
+                Ok(ItemPage {
+                    items,
+                    next: (end < episodes.len()).then(|| end.to_string()),
+                })
+            }
+            Some(Id::Episode(..)) => {
+                self.get(id)?;
+                Ok(ItemPage {
+                    items: Vec::new(),
+                    next: None,
+                })
+            }
+            None => Err(Error::NotFound),
+        }
+    }
+
+    fn forms(&mut self, id: ExternalId) -> Result<Vec<PlayableForm>, Error> {
+        match parse(&id) {
+            Some(Id::Episode(key, guid)) => {
+                let episode = self.episode(key, guid)?;
+                Ok(vec![PlayableForm::HttpStream(HttpStream {
+                    url: episode.url,
+                    encoding: episode.encoding,
+                    live: false,
+                })])
+            }
+            Some(Id::Feed(_)) => {
+                self.get(id)?;
+                Ok(Vec::new())
+            }
+            None => Err(Error::NotFound),
+        }
+    }
+
+    /// A feed's or an episode's picture is at its own address, given as its artwork; none is handed over.
+    fn artwork(&mut self, id: ExternalId) -> Result<Picture, Error> {
+        match self.get(id) {
+            Ok(_) | Err(Error::NotFound) => Err(Error::NotFound),
+            Err(error) => Err(error),
+        }
+    }
+}
+
+enum Id<'a> {
+    Feed(&'a str),
+    Episode(&'a str, &'a str),
+}
+
+fn parse(id: &str) -> Option<Id<'_>> {
+    if let Some(key) = id.strip_prefix("feed/") {
+        return (!key.is_empty() && !key.contains('/')).then_some(Id::Feed(key));
+    }
+    let (key, guid) = id.strip_prefix("episode/")?.split_once('/')?;
+    (!key.is_empty() && !guid.is_empty()).then_some(Id::Episode(key, guid))
+}
+
+fn episode(key: &str, episode: &Episode) -> Item {
+    Item {
+        external: format!("episode/{key}/{}", episode.guid),
+        title: episode.title.clone(),
+        subtitle: episode.released.as_ref().map(|(day, _)| day.clone()),
+        duration_ms: episode.duration_ms,
+        artwork: episode.artwork.clone().map(Artwork::Url),
+        playable: true,
+        has_children: false,
+    }
+}
+
+/// Whether `url` is an absolute `http` or `https` address.
+fn web_address(url: &str) -> bool {
+    let rest = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"));
+    rest.is_some_and(|rest| !rest.is_empty() && !rest.contains(char::is_whitespace))
+}
+
+/// The namespace of the elements that Apple's podcast directory defined and that most feeds carry.
+const ITUNES: &str = "http://www.itunes.com/dtds/podcast-1.0.dtd";
+
+/// Reads an RSS 2.0 feed, or says why it is not one. Episodes without a file to play are left out, and so is an
+/// episode whose `guid` an earlier one has; the newest come first, and those without a date of release last, in
+/// the feed's order.
+fn channel(body: &[u8]) -> Result<Channel, String> {
+    let text = std::str::from_utf8(body).map_err(|_| "the feed is not in UTF-8".to_owned())?;
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    // Without a document type: a feed needs none, and its entities are a way to make a small file large.
+    let document = roxmltree::Document::parse(text)
+        .map_err(|error| format!("the feed is not XML: {error}"))?;
+    let root = document.root_element();
+    if !root.has_tag_name("rss") {
+        return Err(format!(
+            "the feed is not RSS: its root is '{}'",
+            root.tag_name().name()
+        ));
+    }
+    let channel = child(root, "channel").ok_or("the feed has no channel")?;
+    let artwork = itunes_image(channel).or_else(|| {
+        (child(channel, "image").and_then(|image| child(image, "url")))
+            .map(text_of)
+            .filter(|url| web_address(url))
+    });
+    let mut seen = HashSet::new();
+    let mut episodes: Vec<Episode> = (channel.children())
+        .filter(|node| node.has_tag_name("item"))
+        .filter_map(|item| episode_of(item, artwork.as_ref()))
+        .filter(|episode| seen.insert(episode.guid.clone()))
+        .collect();
+    // Stable: episodes released at the same moment, and those without a date, keep the feed's order.
+    episodes.sort_by_key(|episode| {
+        core::cmp::Reverse(episode.released.as_ref().map(|(_, moment)| *moment))
+    });
+    Ok(Channel {
+        title: child(channel, "title")
+            .map(text_of)
+            .filter(|title| !title.is_empty())
+            .unwrap_or_else(|| "Podcast".into()),
+        artwork,
+        episodes,
+    })
+}
+
+fn episode_of(item: roxmltree::Node<'_, '_>, channel_artwork: Option<&String>) -> Option<Episode> {
+    let enclosure = child(item, "enclosure")?;
+    let url = enclosure.attribute("url")?.trim().to_owned();
+    if !web_address(&url) {
+        return None;
+    }
+    let guid = (child(item, "guid").map(text_of))
+        .filter(|guid| !guid.is_empty())
+        .unwrap_or_else(|| url.clone());
+    let title = (child(item, "title").map(text_of))
+        .filter(|title| !title.is_empty())
+        .or_else(|| (itunes(item, "title").map(text_of)).filter(|title| !title.is_empty()))
+        .unwrap_or_else(|| file_name(&url));
+    Some(Episode {
+        guid,
+        title,
+        released: child(item, "pubDate").and_then(|date| released(&text_of(date))),
+        duration_ms: itunes(item, "duration").and_then(|duration| duration_ms(&text_of(duration))),
+        artwork: itunes_image(item).or_else(|| channel_artwork.cloned()),
+        encoding: encoding(enclosure.attribute("type").unwrap_or_default(), &url),
+        url,
+    })
+}
+
+/// The first child of `node` named `name` in no namespace, as RSS writes its own elements.
+fn child<'a, 'input>(
+    node: roxmltree::Node<'a, 'input>,
+    name: &str,
+) -> Option<roxmltree::Node<'a, 'input>> {
+    (node.children()).find(|child| {
+        child.is_element()
+            && child.tag_name().name() == name
+            && child.tag_name().namespace().is_none()
+    })
+}
+
+fn itunes<'a, 'input>(
+    node: roxmltree::Node<'a, 'input>,
+    name: &str,
+) -> Option<roxmltree::Node<'a, 'input>> {
+    (node.children()).find(|child| child.has_tag_name((ITUNES, name)))
+}
+
+fn itunes_image(node: roxmltree::Node<'_, '_>) -> Option<String> {
+    itunes(node, "image")
+        .and_then(|image| image.attribute("href"))
+        .map(|url| url.trim().to_owned())
+        .filter(|url| web_address(url))
+}
+
+/// The text of an element and of everything in it, with white space at its ends removed.
+fn text_of(node: roxmltree::Node<'_, '_>) -> String {
+    let text: String = (node.descendants())
+        .filter(roxmltree::Node::is_text)
+        .filter_map(|text| text.text())
+        .collect();
+    text.trim().to_owned()
+}
+
+/// The last part of the path of an address, without its query.
+fn file_name(url: &str) -> String {
+    let path = url.split(['?', '#']).next().unwrap_or(url);
+    path.rsplit('/')
+        .find(|part| !part.is_empty())
+        .unwrap_or(path)
+        .to_owned()
+}
+
+/// The encoding of an enclosure, in the words of `docs/plugin-api.md` section 14: by the type the feed gives it,
+/// else by the end of its address; left out when neither says.
+fn encoding(media_type: &str, url: &str) -> Encoding {
+    let media_type = media_type
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    let by_type = match media_type.as_str() {
+        "audio/mpeg" | "audio/mp3" | "audio/mpeg3" | "audio/x-mp3" | "audio/x-mpeg" => {
+            Some((Some("mp3"), Some("mp3")))
+        }
+        // Podcasts in MPEG-4 audio files are AAC, as the podcast directories ask.
+        "audio/mp4" | "audio/x-m4a" | "audio/m4a" => Some((Some("mp4"), Some("aac"))),
+        "audio/aac" | "audio/aacp" | "audio/x-aac" => Some((Some("adts"), Some("aac"))),
+        "audio/ogg" | "audio/vorbis" => Some((Some("ogg"), None)),
+        "audio/opus" => Some((Some("ogg"), Some("opus"))),
+        "audio/flac" | "audio/x-flac" => Some((Some("flac"), Some("flac"))),
+        "audio/wav" | "audio/x-wav" | "audio/wave" => Some((Some("wav"), None)),
+        _ => None,
+    };
+    let extension = file_name(url)
+        .rsplit_once('.')
+        .map(|(_, extension)| extension.to_ascii_lowercase());
+    let by_name = match extension.as_deref() {
+        Some("mp3") => (Some("mp3"), Some("mp3")),
+        Some("m4a") => (Some("mp4"), Some("aac")),
+        Some("aac") => (Some("adts"), Some("aac")),
+        Some("ogg" | "oga") => (Some("ogg"), None),
+        Some("opus") => (Some("ogg"), Some("opus")),
+        Some("flac") => (Some("flac"), Some("flac")),
+        _ => (None, None),
+    };
+    let (container, codec) = by_type.unwrap_or(by_name);
+    Encoding {
+        container: container.map(Into::into),
+        codec: codec.map(Into::into),
+    }
+}
+
+/// How long an episode plays, as `itunes:duration` writes it: seconds, `MM:SS` or `HH:MM:SS`.
+fn duration_ms(written: &str) -> Option<u64> {
+    let mut seconds: u64 = 0;
+    let parts: Vec<&str> = written.split(':').collect();
+    if parts.len() > 3 {
+        return None;
+    }
+    for (index, part) in parts.iter().enumerate() {
+        // The last part may have a fraction, which is dropped.
+        let whole = if index + 1 == parts.len() {
+            part.split_once('.').map_or(*part, |(whole, _)| whole)
+        } else {
+            part
+        };
+        if whole.is_empty() || !whole.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        seconds = seconds.checked_mul(60)?.checked_add(whole.parse().ok()?)?;
+    }
+    (seconds > 0).then(|| seconds.saturating_mul(1000))
+}
+
+/// The day an episode was released, as `2026-11-30` in the feed's own time zone, and the moment, in seconds since
+/// 1970 in UTC: from a date of RFC 822 as RSS writes it (`Mon, 30 Nov 2026 06:00:00 +0100`), or from one of
+/// ISO 8601 (`2026-11-30T06:00:00Z`), which some feeds write instead.
+fn released(written: &str) -> Option<(String, i64)> {
+    let written = written.trim();
+    let (year, month, day, time, zone) = if written.as_bytes().get(4) == Some(&b'-') {
+        iso_8601(written)?
+    } else {
+        rfc_822(written)?
+    };
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    let (hours, minutes, seconds) = time;
+    if hours > 23 || minutes > 59 || seconds > 60 {
+        return None;
+    }
+    let moment =
+        days_from_civil(year, month, day) * 86_400 + hours * 3600 + minutes * 60 + seconds - zone;
+    Some((format!("{year:04}-{month:02}-{day:02}"), moment))
+}
+
+type Parts = (i64, i64, i64, (i64, i64, i64), i64);
+
+fn rfc_822(written: &str) -> Option<Parts> {
+    // The day of the week is optional and says nothing the date does not.
+    let date = written.split_once(',').map_or(written, |(_, date)| date);
+    let mut words = date.split_whitespace();
+    let day: i64 = words.next()?.parse().ok()?;
+    let month = words.next()?.get(..3)?.to_ascii_lowercase();
+    let month = [
+        "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
+    ]
+    .iter()
+    .position(|name| *name == month)? as i64
+        + 1;
+    let year: i64 = words.next()?.parse().ok()?;
+    let year = match year {
+        0..50 => 2000 + year,
+        50..100 => 1900 + year,
+        _ => year,
+    };
+    let time = match words.next() {
+        Some(time) => clock(time)?,
+        None => (0, 0, 0),
+    };
+    let zone = words.next().map_or(Some(0), zone_822)?;
+    Some((year, month, day, time, zone))
+}
+
+fn iso_8601(written: &str) -> Option<Parts> {
+    let (date, rest) = written.split_once(['T', ' ']).unwrap_or((written, ""));
+    let mut parts = date.splitn(3, '-');
+    let year: i64 = parts.next()?.parse().ok()?;
+    let month: i64 = parts.next()?.parse().ok()?;
+    let day: i64 = parts.next()?.parse().ok()?;
+    if rest.is_empty() {
+        return Some((year, month, day, (0, 0, 0), 0));
+    }
+    let at = rest.find(['Z', 'z', '+', '-']).unwrap_or(rest.len());
+    let (time, zone) = rest.split_at(at);
+    let zone = match zone {
+        "" | "Z" | "z" => 0,
+        zone => offset(&zone.replace(':', ""))?,
+    };
+    // A fraction of a second is dropped.
+    let time = time.split_once('.').map_or(time, |(whole, _)| whole);
+    Some((year, month, day, clock(time)?, zone))
+}
+
+/// `HH:MM` or `HH:MM:SS`.
+fn clock(written: &str) -> Option<(i64, i64, i64)> {
+    let mut parts = written.split(':');
+    let hours = parts.next()?.parse().ok()?;
+    let minutes = parts.next()?.parse().ok()?;
+    let seconds = parts
+        .next()
+        .map_or(Some(0), |seconds| seconds.parse().ok())?;
+    parts.next().is_none().then_some((hours, minutes, seconds))
+}
+
+/// The offset of a zone of RFC 822 from UTC, in seconds; a zone it does not know is taken as UTC.
+fn zone_822(zone: &str) -> Option<i64> {
+    let hours = match zone.to_ascii_uppercase().as_str() {
+        "EDT" => -4,
+        "EST" | "CDT" => -5,
+        "CST" | "MDT" => -6,
+        "MST" | "PDT" => -7,
+        "PST" => -8,
+        _ if zone.starts_with(['+', '-']) => return offset(zone),
+        _ => 0,
+    };
+    Some(hours * 3600)
+}
+
+/// `+hhmm` or `-hhmm`, in seconds.
+fn offset(zone: &str) -> Option<i64> {
+    let (sign, digits) = zone.split_at_checked(1)?;
+    if digits.len() != 4 || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let hours: i64 = digits[..2].parse().ok()?;
+    let minutes: i64 = digits[2..].parse().ok()?;
+    let seconds = hours * 3600 + minutes * 60;
+    Some(if sign == "-" { -seconds } else { seconds })
+}
+
+/// Days since 1970-01-01 of a date of the proleptic Gregorian calendar (Howard Hinnant's algorithm).
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = year.div_euclid(400);
+    let of_era = year - era * 400;
+    let of_year = (153 * (if month > 2 { month - 3 } else { month + 9 }) + 2) / 5 + day - 1;
+    let of_era_days = of_era * 365 + of_era / 4 - of_era / 100 + of_year;
+    era * 146_097 + of_era_days - 719_468
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dates_of_both_forms_give_the_day_and_the_moment() {
+        assert_eq!(
+            released("Mon, 30 Nov 2026 06:00:00 +0100"),
+            Some(("2026-11-30".into(), 1_796_014_800))
+        );
+        assert_eq!(
+            released("2026-11-30T05:00:00Z"),
+            Some(("2026-11-30".into(), 1_796_014_800))
+        );
+        assert_eq!(
+            released("30 Nov 2026 00:00 EST"),
+            Some(("2026-11-30".into(), 1_796_014_800))
+        );
+        assert_eq!(
+            released("1 Jan 1970 00:00:00 GMT"),
+            Some(("1970-01-01".into(), 0))
+        );
+        assert_eq!(
+            released("2024-02-29"),
+            Some(("2024-02-29".into(), 1_709_164_800))
+        );
+        assert_eq!(released("yesterday"), None);
+        assert_eq!(released("Mon, 32 Nov 2026 06:00:00 GMT"), None);
+    }
+
+    #[test]
+    fn durations_are_seconds_or_clock_times() {
+        assert_eq!(duration_ms("3723"), Some(3_723_000));
+        assert_eq!(duration_ms("62:03"), Some(3_723_000));
+        assert_eq!(duration_ms("1:02:03"), Some(3_723_000));
+        assert_eq!(duration_ms("1:02:03.5"), Some(3_723_000));
+        assert_eq!(duration_ms("0"), None);
+        assert_eq!(duration_ms("an hour"), None);
+        assert_eq!(duration_ms("1:2:3:4"), None);
+    }
+
+    #[test]
+    fn intervals_are_minutes_or_hours_and_not_too_short() {
+        assert_eq!(interval("30m"), Ok(Duration::from_secs(1800)));
+        assert_eq!(interval("2h"), Ok(Duration::from_secs(7200)));
+        for wrong in ["1m", "90s", "-5m", "m", "", "1d", "+30m"] {
+            assert!(interval(wrong).is_err(), "{wrong}");
+        }
+    }
+}

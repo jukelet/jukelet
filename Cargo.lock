@@ -965,6 +965,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "jukelet-plugin-podcasts"
+version = "0.0.0"
+dependencies = [
+ "jukelet-plugin-api",
+ "jukelet-sdk",
+ "roxmltree",
+]
+
+[[package]]
 name = "jukelet-plugin-radio"
 version = "0.0.0"
 dependencies = [
@@ -1037,6 +1046,7 @@ dependencies = [
  "jukelet-plugin-api",
  "jukelet-plugin-local-files",
  "jukelet-plugin-local-output",
+ "jukelet-plugin-podcasts",
  "jukelet-plugin-radio",
  "jukelet-plugin-simulators",
  "jukelet-plugin-sonos",
@@ -1525,6 +1535,15 @@ dependencies = [
  "num-rational",
  "symphonia",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "roxmltree"
+version = "0.21.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9da7f59328b09405b181fee1018925fad50f157afb43c0c0f5c522c256dd5907"
+dependencies = [
+ "memchr",
 ]
 
 [[package]]
