@@ -76,7 +76,7 @@ device; such runs need the owner's permission (`CLAUDE.md`).
 | C5 | Local files: tags, embedded artwork, change watching (F-SRC-2) | no | |
 | C6 | The node's own audio output (F-OUT-4, D5) | yes | |
 | C7 | Sonos: discovery and transport (D4) | yes | yes: `plugins/sonos` with ADR 0029 (proposed): speakers found by SSDP and by `hosts`, named by their rooms, one device for a room with several speakers (stereo pairs, home theatre satellites; bridges are no devices), commands to the coordinator of a group, a live stream played as radio with the item's title, transport and position asked once a second; the output suite passed on the owner's SYMFONISK Bookshelf on 2026-12-01 (section 7); volume, events and changes of the groups as they happen are C8. Order of the stage changed on 2026-12-01: C7 and C8 come before C2 to C6, while the owner's speaker was at hand |
-| C8 | Sonos: events, volume, groups read-only | yes | |
+| C8 | Sonos: events, volume, groups read-only | yes | yes: UPnP eventing of transport, volume and groups with a listener of the plugin, volume told, set and reported (asked every 30 s besides), what a radio station says it plays and a track's fields as metadata, a change of the groups searched at once; the output suite with volume passed on the owner's speaker on 2026-12-01 (section 7); the host takes up volume and metadata with C2 and C4 |
 
 ### D. Stream Deck (S-26)
 
@@ -1171,3 +1171,8 @@ from a MacBook on the same network, while building row C7:
 - The output suite (`plugins/sonos/tests/speaker.rs`) passed with Radio 357, also after the groups were read. The
   speaker was left stopped. Its volume was 22 before the runs and 26 after them; the plugin of C7 does not set the
   volume, and the speaker had been playing through AirPlay before.
+- Row C8, the same day: a subscription to `RenderingControl` was granted for 1800 s and its first event, with the
+  volume, reached a listener on the Mac within a second. While a radio station started, the speaker said
+  `ZPSTR_CONNECTING` and then `ZPSTR_BUFFERING` in `streamContent`, and gave as the track's title the last part of the
+  station's address (with its query); once it played, `streamContent` was `Wayne Johnson Trio - Kite Music`. The output
+  suite with volume passed: 26 became 21 and 26 again, each reported from the speaker.

@@ -85,8 +85,9 @@ device. On Linux the program needs the right to open the device's `hidraw` node.
 An output with `plugin: sonos` is every Sonos speaker on the local network, each named by its room as a word
 (`Pokój Mii` is `pokoj-mii`), so a station plays on it with `output: <output>/<room>`. Speakers are searched for every
 minute; `settings: { hosts: [192.168.1.20] }` adds addresses for a network or a machine where the search finds none.
-A speaker plays plain HTTP streams; a live one as a radio station. The output suite runs on a real speaker by hand,
-as `plugins/sonos/tests/speaker.rs` says; it makes sound.
+A speaker plays plain HTTP streams; a live one as a radio station. The plugin listens for the speakers' events on a
+port the system chooses, so a firewall on the node must let the speakers reach it; without events it asks them. The
+output suite runs on a real speaker by hand, as `plugins/sonos/tests/speaker.rs` says; it makes sound.
 
 `cargo run -p jukelet -- config check <file or folder> [--managed <file>]` reads a configuration as a node would
 and says whether it is valid, with the file and line of every problem; `config show` prints what the layers merge
