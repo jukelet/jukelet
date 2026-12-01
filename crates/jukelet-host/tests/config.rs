@@ -545,7 +545,7 @@ fn a_placement_opens_a_screen_that_is_there_and_stands_for_one_thing() {
     assert!(
         found[0].starts_with(
             "home.yaml:41:17: screens.stories.placements.clock.action: unknown variant `nav.sideways`, \
-             expected `nav.back` or `nav.home`"
+             expected one of `nav.back`, `nav.home`, `volume.step`"
         ),
         "{found:?}"
     );
@@ -833,13 +833,13 @@ templates:
     for (old, new, expected) in [
         (
             "nav.next-page }",
-            "volume.step, with: { by: 5 } }",
-            "templates.navigation.slots.later.action: unknown variant `volume.step`",
+            "say.now-playing }",
+            "templates.navigation.slots.later.action: unknown variant `say.now-playing`",
         ),
         (
             "nav.next-page }",
             "nav.next-page, with: { by: 5 } }",
-            "templates.navigation.slots.later.with: unknown field `with`",
+            "templates.navigation.slots.later.with: only the action `volume.step` takes `with`",
         ),
         (
             "    name: Music\n",

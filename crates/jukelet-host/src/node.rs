@@ -110,6 +110,11 @@ enum Report {
         play: u64,
         state: Reported,
     },
+    Volume {
+        output: usize,
+        device: String,
+        percent: u8,
+    },
 }
 
 #[derive(Clone, Copy)]
@@ -159,14 +164,21 @@ impl HostEvents for Sink {
         }
     }
 
-    // What an output says of a request's position and of what it plays, and of its volume, is not used yet: the
-    // node takes up the volume with row C2 of the plan for 0.1, and what plays with the now-playing metadata of rows
-    // C4 and C6.
+    // What an output says of a request's position and of what it plays is not used yet: the node takes it up with
+    // the now-playing metadata of row C4 of the plan for 0.1.
     fn position_changed(&mut self, _device: String, _play: u64, _position: Position) {}
 
     fn metadata_changed(&mut self, _device: String, _play: u64, _metadata: NowPlaying) {}
 
-    fn volume_changed(&mut self, _device: String, _percent: u8) {}
+    fn volume_changed(&mut self, device: String, percent: u8) {
+        if let Origin::Output(output) = self.origin {
+            self.queue.borrow_mut().push_back(Report::Volume {
+                output,
+                device,
+                percent,
+            });
+        }
+    }
 }
 
 struct SourceInstance {
@@ -366,6 +378,7 @@ impl Node {
             default_output: default_output.clone(),
             transformers: transformers.clone(),
             light: station.light,
+            volume_ceiling: station.volume_ceiling,
         });
         let mut node = Self {
             core,
@@ -584,6 +597,7 @@ impl Node {
                 default_output,
                 transformers: self.transformers.clone(),
                 light: station.light,
+                volume_ceiling: station.volume_ceiling,
             }),
         });
         self.rename_screens();
@@ -676,6 +690,19 @@ impl Node {
                         let key =
                             usize::from(row) * usize::from(keys.columns) + usize::from(column);
                         self.step(Input::KeyPressed { surface: id, key });
+                    }
+                }
+                Report::Volume {
+                    output,
+                    device,
+                    percent,
+                } => {
+                    let known = self.outputs.get(&output);
+                    if let Some(key) = known.and_then(|known| known.devices.get(&device)).cloned() {
+                        self.step(Input::VolumeChanged {
+                            output: key,
+                            percent,
+                        });
                     }
                 }
                 Report::Transport {
@@ -837,6 +864,23 @@ impl Node {
                                  told to stop"
                             ));
                         }
+                        // A key that changed nothing for want of a volume is worth a line; the ceiling and silence
+                        // are what the keys are for, and say so on the key.
+                        Event::VolumeRefused {
+                            output,
+                            reason: jukelet_core::VolumeRefusal::Unknown,
+                            ..
+                        } => self.log.push(format!(
+                            "the output '{output}' has not said its volume, or has none to set; the volume key did \
+                             nothing"
+                        )),
+                        Event::VolumeRefused {
+                            output,
+                            reason: jukelet_core::VolumeRefusal::OutputUnavailable,
+                            ..
+                        } => self.log.push(format!(
+                            "the output '{output}' is not there; the volume key did nothing"
+                        )),
                         Event::StartFailed { output, item } => {
                             let title = self.titles.get(item).map_or("an item", String::as_str);
                             // The plugin's reason, when the request failed as it was handed over.
@@ -887,6 +931,9 @@ impl Node {
                     self.play(&output, play, &plan, title);
                 }
                 CoreOutput::Effect(Effect::Stop { output }) => self.stop_output(&output),
+                CoreOutput::Effect(Effect::SetVolume { output, percent }) => {
+                    self.set_volume(&output, percent);
+                }
                 CoreOutput::Effect(Effect::SetBrightness { surface, percent }) => {
                     self.set_brightness(surface, percent);
                 }
@@ -973,9 +1020,24 @@ impl Node {
                 });
             }
         }
+        // A device that attached says its volume, if it has one, so that the first press on a volume key knows it.
+        let volumes: Vec<Input> = (inputs.iter())
+            .filter_map(|input| match input {
+                Input::OutputAttached { output, .. } => Some(output.clone()),
+                _ => None,
+            })
+            .filter_map(|output| {
+                let device = present.iter().find(|(_, key)| **key == output)?.0.clone();
+                let percent = instance.plugin.volume(device).ok()?;
+                Some(Input::VolumeChanged { output, percent })
+            })
+            .collect();
         instance.devices = present;
         instance.declared = declared;
-        inputs.into_iter().for_each(|input| self.step(input));
+        inputs
+            .into_iter()
+            .chain(volumes)
+            .for_each(|input| self.step(input));
     }
 
     /// Asks a surface plugin for its devices and tells the core which came and which went.
@@ -1288,6 +1350,22 @@ impl Node {
             if let Some(reason) = self.refusal.take() {
                 self.log.push(reason);
             }
+        }
+    }
+
+    /// Tells the output to take a volume. It reports the volume it took; a refusal is logged, and the core gives the
+    /// call up after a while.
+    fn set_volume(&mut self, output: &ConfigKey, percent: u8) {
+        let found = self.outputs.values_mut().find_map(|instance| {
+            let device = instance.devices.iter().find(|(_, key)| *key == output);
+            device.map(|(device, _)| (device.clone(), &mut instance.plugin))
+        });
+        if let Some((device, plugin)) = found
+            && let Err(error) = plugin.set_volume(device, percent)
+        {
+            self.log.push(format!(
+                "the output '{output}' did not take the volume {percent}: {error:?}"
+            ));
         }
     }
 
