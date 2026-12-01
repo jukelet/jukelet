@@ -624,8 +624,9 @@ What the first meeting with a YAML reader (`serde-saphyr` 2.2.0, 2026-11-29) set
   profile with a PIN after that many wrong ones: every surface leaves the digits, and a key of such a profile is
   refused and marked until the time has passed. The count and the lock are kept in the state database and outlive a
   restart, the lock with the time it had when it was set; a change of the configuration shortens a lock to the
-  lockout's time, and one that leaves no profile with a PIN lifts it. A switch through the API asks for no PIN. The
-  blocked attempt as a journal entry and its query come with the next part of row A3.
+  lockout's time, and one that leaves no profile with a PIN lifts it. A switch through the API asks for no PIN. Each
+  wrong PIN, the lock it sets and a press refused while it holds is journaled with the time of the node's clock, and
+  the API's query `station.blocked` gives them.
 - The device in `<output>/<device>` is the identifier the output plugin reports, and it must have the form of a
   configuration key. The draft's `outputs.<key>.devices` with `match`, which gives a device a key of the
   household's choosing, and `match` on surfaces are not read yet.
