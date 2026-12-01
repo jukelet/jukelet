@@ -517,6 +517,11 @@ fn an_item_whose_source_was_out_of_reach_is_asked_for_again() {
         1,
         "{said:?}"
     );
+    // The retry of what was out of reach is over: in the 30 s before the minute nothing is asked.
+    let asked = home.plugins.asked.get();
+    home.node
+        .advance(jukelet_host::node::DESCRIBE_AGAIN - std::time::Duration::from_secs(1));
+    assert_eq!(home.plugins.asked.get(), asked);
     home.node.advance(jukelet_host::node::DESCRIBE_EVERY);
     home.node.advance(jukelet_host::node::DESCRIBE_EVERY);
     assert_eq!(home.node.take_log(), Vec::<String>::new());
