@@ -941,6 +941,11 @@ impl Core {
         }
         self.pin = None;
         let id = ScreenId::Pin(profile.clone());
+        // Digits that every surface left while they were checked were taken back: their answer switches nothing and
+        // counts for nothing (found by the review of A3).
+        if !self.navigation.shows(&id) {
+            return Vec::new();
+        }
         match outcome {
             PinOutcome::Right => {
                 let counted = self.failures > 0;
@@ -1082,6 +1087,10 @@ impl Core {
                     let shown = match (self.pin.as_ref()).filter(|entry| entry.profile == *profile)
                     {
                         Some(entry) if entry.wrong => PinShown::Wrong,
+                        // The digits are taken for the check that runs.
+                        Some(entry) if entry.checking.is_some() => {
+                            PinShown::Entered(profile::PIN_DIGITS)
+                        }
                         Some(entry) => PinShown::Entered(entry.digits.len()),
                         None => PinShown::Entered(0),
                     };

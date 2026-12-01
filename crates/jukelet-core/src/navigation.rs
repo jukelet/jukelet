@@ -320,6 +320,11 @@ impl Navigation {
         events
     }
 
+    /// Whether an attached surface shows the screen `id`.
+    pub(crate) fn shows(&self, id: &ScreenId) -> bool {
+        (self.surfaces.values()).any(|shown| shown.trail.at.screen == *id)
+    }
+
     /// A screen a surface can be on, whatever made it.
     pub(crate) fn screen(&self, id: &ScreenId) -> Option<&Screen> {
         self.screens.get(id)

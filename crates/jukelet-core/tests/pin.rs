@@ -280,6 +280,12 @@ fn the_digits_are_a_dialogue_left_for_where_the_surface_was() {
     assert!(matches!(events(&outputs)[0], Event::ProfileSwitched { .. }));
     let mut core = station(Lockout::default());
 
+    // Digits left while they are checked are taken back: a right answer switches nothing.
+    press(&mut core, 1);
+    let left = enter(&mut core, "2468");
+    press(&mut core, 0);
+    assert!(events(&core.step(checked(&left, true))).is_empty());
+
     // A surface that leaves while it shows the digits comes back where it was before them.
     press(&mut core, 1);
     enter(&mut core, "12");
