@@ -600,10 +600,33 @@ fn the_journal_of_blocked_interactions_keeps_ninety_days_or_a_thousand() {
     // Past them, the recent ones are not dropped.
     assert_eq!(first(&mut node)[0].position, 6);
     let log = node.take_log();
-    assert!(
-        !log.iter().any(|line| line.contains("journaled")),
-        "{log:?}"
+    assert!(log.is_empty(), "{log:?}");
+
+    // An entry from a clock that was ahead does not keep every entry behind it: it counts as old.
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    node.journal_blocked_at(
+        Blocking::Locked { seconds: 1 },
+        now + 3650 * DAY,
+        &mut Vec::new(),
     );
+    for seconds in 2..=1001 {
+        let at = now - 200 * DAY + u64::from(seconds);
+        node.journal_blocked_at(Blocking::Locked { seconds }, at, &mut Vec::new());
+    }
+    node.journal_blocked_at(Blocking::Locked { seconds: 1002 }, now, &mut Vec::new());
+    assert_eq!(first(&mut node)[0].position, 3);
+
+    // A clock that has not been set keeps the thousand alone.
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    for seconds in 1..=1002 {
+        node.journal_blocked_at(
+            Blocking::Locked { seconds },
+            u64::from(seconds),
+            &mut Vec::new(),
+        );
+    }
+    assert_eq!(first(&mut node)[0].position, 3);
+    assert!(node.take_log().is_empty());
 }
 
 /// A blocked interaction the store does not take is said, and the core is told, as every state not kept is.
