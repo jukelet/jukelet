@@ -248,13 +248,15 @@ impl Session {
         self.asked.item
     }
 
-    /// Whether it was last seen at its end, or its length is unknown: what an item that the output stopped by itself
-    /// came to, as progress has it ([`END_SEEN`](crate::progress::END_SEEN)). An item stopped further from its end was
-    /// stopped by someone else, on the speaker or in its app.
+    /// Whether it was last seen within [`END_SEEN`](crate::progress::END_SEEN) of its end: what an item that the
+    /// output stopped by itself came to. An item stopped further from its end was stopped by someone else, on the
+    /// speaker or in its app. Of an item whose length is unknown the core cannot tell an end from a takeover (contract
+    /// 0.4 does not tell them apart), so it is taken for a takeover, and the speaker is not taken back from whoever took
+    /// it (found by the review of D3).
     fn at_end(&self) -> bool {
         let position = self.position_ms.unwrap_or(0);
         (self.duration_ms)
-            .is_none_or(|duration| position.saturating_add(crate::progress::END_SEEN) >= duration)
+            .is_some_and(|duration| position.saturating_add(crate::progress::END_SEEN) >= duration)
     }
 
     /// Where its owner is in the item, if the output has said and it is no live stream.

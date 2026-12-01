@@ -892,9 +892,6 @@ impl Core {
         }
     }
 
-    /// The list of a container's entries as the active profile sees it: the entries the source listed in the order
-    /// `core.sort` says for the container where it was entered, without those `core.hidden` hides, each a key that
-    /// plays or enters it, under the container's name; with the household's template, or else with "back" first.
     /// A press on next (`by` 1) or previous (-1): the item next to the station's session in its queue, for the
     /// session's owner, from where the owner left it. Previous plays the item that plays again from its start once it
     /// has played [`PREVIOUS_RESTARTS`] since it started, or when it is the first.
@@ -1007,6 +1004,9 @@ impl Core {
         )
     }
 
+    /// The list of a container's entries as the active profile sees it: the entries the source listed in the order
+    /// `core.sort` says for the container where it was entered, without those `core.hidden` hides, each a key that
+    /// plays or enters it, under the container's name; with the household's template, or else with "back" first.
     fn list_screen(&self, container: ItemId) -> Option<Screen> {
         let list = self.lists.get(&container)?;
         let known = self.playback.item(container)?;
