@@ -151,15 +151,14 @@ impl Navigation {
 
     /// The screens changed. Screens that are gone leave every history, and a surface whose screen is gone goes
     /// to the newest one of its history that is left, or home; that is an event, as a page that a smaller
-    /// screen no longer has is. Surfaces that left are treated alike, without events. What a key meant when a
-    /// press on it was refused may be something else now, so the mark goes.
+    /// screen no longer has is. Surfaces that left are treated alike, without events. The mark of a refused press
+    /// stays only with `marks`, when every key means and plays what it did.
     pub(crate) fn set(
         &mut self,
         screens: BTreeMap<ConfigKey, Screen>,
         home: ConfigKey,
+        marks: bool,
     ) -> Vec<Output> {
-        // The mark of a refused press stays while every key means what it meant.
-        let differs = self.differs(&screens, &home);
         self.screens = screens;
         self.home = home;
         for (_, trail) in &mut self.departed {
@@ -167,7 +166,7 @@ impl Navigation {
         }
         let mut events = Vec::new();
         for (&surface, shown) in &mut self.surfaces {
-            if differs {
+            if !marks {
                 shown.refused = None;
             }
             let moved = shown.trail.settle(&self.screens, &self.home);

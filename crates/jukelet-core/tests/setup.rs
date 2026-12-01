@@ -351,28 +351,35 @@ fn the_mark_of_a_refused_press_does_not_outlive_the_setup() {
     assert!(!marked(&outputs));
 }
 
-/// Items that only their sources changed, as the node finds every minute (D20), leave the keys as they were: a
-/// refused press stays marked (found by the review of C5).
+/// The mark of a refused press stays through a setup in which every key means and plays what it did, and goes when
+/// an item behind the keys changed, as the node finds every minute (D20): a key that did not play may play now
+/// (found by the reviews of C5).
 #[test]
-fn the_mark_of_a_refused_press_outlives_items_that_changed() {
+fn the_mark_of_a_refused_press_goes_only_with_what_the_keys_play() {
+    let marked = |outputs: &[Output]| {
+        outputs.iter().any(|output| match output {
+            Output::Effect(Effect::ShowTiles { tiles, .. }) => {
+                tiles.iter().any(|tile| tile.live == Live::Refused)
+            }
+            _ => false,
+        })
+    };
     let mut core = Core::new(setup(&[1, 2], &[], "living-room", None));
     core.step(attach(DECK));
     core.step(Input::KeyPressed {
         surface: DECK,
         key: 0,
     });
-    // The second story's file was removed: its key is drawn unavailable, and the first keeps its mark.
+    // Only the ceiling of the volume changes: nothing is redrawn.
+    let mut ceiling = setup(&[1, 2], &[], "living-room", None);
+    ceiling.volume_ceiling = 80;
+    assert!(shown(&core.step(changed(ceiling))).is_empty());
     let mut removed = setup(&[1, 2], &[], "living-room", None);
+    removed.volume_ceiling = 80;
     removed.items.remove(1);
     let outputs = core.step(changed(removed));
     assert_eq!(shown(&outputs).len(), 1);
-    let marked = outputs.iter().any(|output| match output {
-        Output::Effect(Effect::ShowTiles { tiles, .. }) => {
-            tiles.iter().any(|tile| tile.live == Live::Refused)
-        }
-        _ => false,
-    });
-    assert!(marked, "{outputs:?}");
+    assert!(!marked(&outputs), "{outputs:?}");
 }
 
 #[test]
