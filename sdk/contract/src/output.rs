@@ -100,10 +100,12 @@ pub fn check(harness: &mut dyn Harness) {
                 "'{id}' refuses a form it does not accept"
             );
             harness.settle();
+            // Request 2 plays on, and may report its position, metadata and the volume meanwhile.
+            let states = transport_of(&harness.reported(), id, 2, &[]);
             assert_eq!(
-                harness.reported(),
+                states,
                 [],
-                "'{id}' reports nothing after a refused request"
+                "'{id}' reports no transport after a refused request"
             );
         }
 
@@ -124,10 +126,19 @@ pub fn check(harness: &mut dyn Harness) {
             "stopping a silent device succeeds"
         );
         harness.settle();
+        // A volume may still change, as the device's own buttons can change it.
+        let reported: Vec<Reported> = (harness.reported().into_iter())
+            .filter(|report| {
+                !matches!(
+                    report,
+                    Reported::VolumeChanged { .. } | Reported::DevicesChanged
+                )
+            })
+            .collect();
         assert_eq!(
-            harness.reported(),
+            reported,
             [],
-            "'{id}' reports nothing when there was nothing to stop"
+            "'{id}' reports nothing of a request when there was nothing to stop"
         );
     }
 
@@ -154,7 +165,7 @@ pub fn check(harness: &mut dyn Harness) {
     );
 }
 
-/// The device's volume, while it plays: told, set to another value and back, each change reported.
+/// The device's volume, while request 2 plays: told, set to another value and back, each change reported.
 fn check_volume(harness: &mut dyn Harness, device: &Device) {
     let id = &device.id;
     if !device.volume {
@@ -184,8 +195,10 @@ fn check_volume(harness: &mut dyn Harness, device: &Device) {
             "'{id}' takes a volume of {target}"
         );
         harness.settle();
-        let took = harness
-            .reported()
+        let reported = harness.reported();
+        // What else the device reports meanwhile names the request that plays.
+        transport_of(&reported, id, 2, &[]);
+        let took = reported
             .iter()
             .rev()
             .find_map(|report| match report {
