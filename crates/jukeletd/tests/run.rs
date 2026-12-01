@@ -362,3 +362,36 @@ fn a_node_keeps_its_state_in_a_database_in_its_state_folder() {
         "{said}"
     );
 }
+
+/// `jukeletd query` asks a running node's API a query and prints its answer as JSON; a query the node refuses, or a
+/// node that is not there, ends the program with the reason (D40 of the plan of 0.2).
+#[test]
+fn a_query_is_asked_from_the_command_line() {
+    let (_, file) = folder("run-query", CONFIGURATION);
+    let (_program, address) = start(&file);
+    let query = |arguments: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_jukeletd"))
+            .arg("query")
+            .args(arguments)
+            .output()
+            .expect("the program runs")
+    };
+
+    let asked = query(&["station.blocked", "station=study", "--node", &address]);
+    assert!(asked.status.success(), "{asked:?}");
+    let answer: serde_json::Value = serde_json::from_slice(&asked.stdout).unwrap();
+    assert_eq!(
+        answer,
+        serde_json::json!({ "station": "study", "blocked": [] })
+    );
+
+    let refused = query(&["station.blocked", "station=elsewhere", "--node", &address]);
+    assert!(!refused.status.success());
+    let said = String::from_utf8_lossy(&refused.stderr);
+    assert!(said.contains("there is no station 'elsewhere'"), "{said}");
+
+    let nobody = query(&["node.overview", "--node", "127.0.0.1:1"]);
+    assert!(!nobody.status.success());
+    let said = String::from_utf8_lossy(&nobody.stderr);
+    assert!(said.contains("did not answer"), "{said}");
+}

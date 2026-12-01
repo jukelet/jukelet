@@ -6,6 +6,7 @@
 
 mod demo;
 mod plugins;
+mod query;
 mod run;
 mod sound;
 
@@ -16,6 +17,7 @@ const USAGE: &str = "\
 Usage: jukeletd demo [--port <port>] [--dir <folder>]
        jukeletd run <configuration> [--state <folder>] [--port <port>] [--media <address>:<port>]
        jukeletd pin <profile> --state <folder> [--clear]
+       jukeletd query <name> [<key>=<value> ...] [--node <address>:<port>]
        jukeletd --version
 
   demo           Start a node with simulated devices and generated sound.
@@ -38,10 +40,16 @@ Usage: jukeletd demo [--port <port>] [--dir <folder>]
                  machine can fetch them.
   --dir <folder> Where the demo keeps its sound files (default: a folder in the system's temporary directory).
   pin            Set the PIN of a profile whose configuration says `switch: { pin: required }`: four
-                 digits, read from the first line of standard input, kept as a hash in identity.json in
+                 digits, read from the first line of standard input, not shown when that is a
+                 terminal, kept as a hash in identity.json in
                  the node's state folder, readable only by the user who runs it, which should be the
                  user the node runs as. The key is not checked against the configuration. With --clear,
                  take the profile's PIN away. A node reads the PINs when it starts.
+  query          Ask a running node's API one of its queries, with its parameters as key=value, and
+                 print the answer as JSON: `jukeletd query station.blocked station=living-room`.
+                 The queries are those of schemas/openapi.json.
+  --node <address>:<port>
+                 The node to ask (default 127.0.0.1:7878).
 ";
 
 /// What the command line asks for.
@@ -65,6 +73,11 @@ enum Command {
         profile: String,
         state: PathBuf,
         clear: bool,
+    },
+    Query {
+        name: String,
+        parameters: Vec<String>,
+        node: String,
     },
 }
 
@@ -111,6 +124,27 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
                 state: state
                     .ok_or("pin needs --state: the node's state folder, where PINs are kept")?,
                 clear,
+            })
+        }
+        Some("query") => {
+            let (mut name, mut parameters, mut node) = (None, Vec::new(), None);
+            while let Some(argument) = arguments.next() {
+                match argument {
+                    "--node" => node = Some(arguments.next().ok_or("--node needs a value")?),
+                    option if option.starts_with('-') => {
+                        return Err(format!("query has no option '{option}'"));
+                    }
+                    named if name.is_none() => name = Some(named.to_owned()),
+                    parameter if parameter.contains('=') => parameters.push(parameter.to_owned()),
+                    other => {
+                        return Err(format!("'{other}' is not a parameter written as key=value"));
+                    }
+                }
+            }
+            Ok(Command::Query {
+                name: name.ok_or("query needs the name of a query, as station.blocked")?,
+                parameters,
+                node: node.unwrap_or("127.0.0.1:7878").to_owned(),
             })
         }
         Some("run") => {
@@ -272,6 +306,17 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         }
+        Ok(Command::Query {
+            name,
+            parameters,
+            node,
+        }) => match query::ask(&node, &name, &parameters) {
+            Ok(answer) => println!("{answer}"),
+            Err(problem) => {
+                eprintln!("jukeletd: {problem}");
+                return ExitCode::FAILURE;
+            }
+        },
         Err(problem) => {
             eprintln!("jukeletd: {problem}\n\n{USAGE}");
             return ExitCode::from(2);
@@ -298,10 +343,15 @@ fn pin(profile: &str, state: &std::path::Path, clear: bool) -> Result<(), String
         );
         return Ok(());
     }
-    let mut line = String::new();
-    std::io::stdin()
-        .read_line(&mut line)
-        .map_err(|error| format!("the PIN cannot be read from standard input: {error}"))?;
+    // From a terminal the PIN is not shown as it is typed (D36 of the plan of 0.2); from a pipe it is read as it is.
+    let line = if std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+        eprint!("PIN of '{profile}' (four digits, not shown): ");
+        rpassword::read_password()
+    } else {
+        let mut line = String::new();
+        std::io::stdin().read_line(&mut line).map(|_| line)
+    }
+    .map_err(|error| format!("the PIN cannot be read from standard input: {error}"))?;
     let entered = line.trim_end_matches(['\r', '\n']);
     valid_pin(entered)?;
     identity.set_pin(profile, entered)?;
@@ -330,6 +380,25 @@ mod tests {
         assert_eq!(command(""), Ok(Command::Help));
         assert_eq!(command("--help"), Ok(Command::Help));
         assert_eq!(command("--version"), Ok(Command::Version));
+        assert_eq!(
+            command("query station.blocked station=kitchen after=3"),
+            Ok(Command::Query {
+                name: "station.blocked".into(),
+                parameters: vec!["station=kitchen".into(), "after=3".into()],
+                node: "127.0.0.1:7878".into(),
+            })
+        );
+        assert_eq!(
+            command("query node.overview --node musicbox.example:7878"),
+            Ok(Command::Query {
+                name: "node.overview".into(),
+                parameters: Vec::new(),
+                node: "musicbox.example:7878".into(),
+            })
+        );
+        assert!(command("query").is_err());
+        assert!(command("query station.blocked kitchen").is_err());
+        assert!(command("query station.blocked --port 1").is_err());
         assert_eq!(
             command("demo"),
             Ok(Command::Demo {

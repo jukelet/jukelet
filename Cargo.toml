@@ -84,6 +84,8 @@ tokio-util = { version = "0.7.20", default-features = false, features = ["io"] }
 ureq = { version = "3.5.2", default-features = false, features = ["rustls-no-provider"] }
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8.5"
+# Reads a PIN from the terminal without showing it (`jukeletd pin`, D36 of the plan of 0.2); Apache-2.0.
+rpassword = "7.5.5"
 # The trait of the body the stream proxy hands axum. Already in the build through axum.
 futures-core = { version = "0.3.34", default-features = false }
 # The version axum's WebSocket support uses, so that the tests add no second copy.
