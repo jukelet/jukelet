@@ -51,18 +51,26 @@ Option 2, as the owner decided.
   containers `adts`, `flac`, `hls`, `mp3`, `mp4`, `ogg`, `wav` and the codecs `aac`, `alac`, `flac`, `mp3`, `pcm`,
   `vorbis`, as Sonos lists its supported formats (support article 79 and the developer page "Supported audio
   formats", read on 2026-12-01; HLS from the developer documentation); no service URIs and no local files in 0.1.
-- **Concurrency**: the plugin keeps two threads of its own for the network: one searches, once a minute, and one sends
-  the commands and asks the speakers that play. A call from the host queues a command and returns; the thread sends
-  it with a timeout of a few seconds, and asks a speaker that does not answer more and more rarely, so that it does not
-  keep the others waiting. What the speaker answers and reports is queued for
-  the host and handed over when the program calls the plugin's `poll` on the node's thread, as the Stream Deck plugin
-  does.
-- **Transport**: row C7 asks the speaker for its transport while a request is starting or playing; row C8 adds UPnP
-  eventing (`SUBSCRIBE` to `AVTransport` and `RenderingControl`), with a listener the plugin opens on the local
-  network for the speaker's `NOTIFY` only, and keeps asking, more rarely, so that a lost event is not a lost state.
+- **Concurrency**: the plugin keeps three threads of its own for the network: one searches, once a minute and when the
+  groups change; one takes the speakers' events; one sends the commands and asks the speakers. A call from the host
+  queues a command and returns; the thread sends it with a timeout of a few seconds, and asks a speaker that does not
+  answer more and more rarely, so that it does not keep the others waiting. What the speakers answer and report is
+  queued for the host and handed over when the program calls the plugin's `poll` on the node's thread, as the Stream
+  Deck plugin does.
+- **Transport**: a speaker that plays Jukelet's request is asked once a second for its transport, the URI it was handed
+  and its position (C7). UPnP eventing (C8): the plugin subscribes to `AVTransport`, `RenderingControl` and
+  `ZoneGroupTopology` of every speaker, with a listener it opens on the machine for the speakers' `NOTIFY`, renews the
+  subscriptions at half their lease, and passes over an event that does not come from the speaker of a subscription
+  it holds. A transport event makes the speaker be asked at once.
+- **Volume** (C8): a speaker's own (`RenderingControl`, also in a group), read when the speaker is found, set and read
+  back for the host, reported from events, and asked once in 30 seconds besides, so that a lost event or a refused
+  subscription is not a lost volume.
+- **What plays** (C8): of a radio station, what its stream says in `streamContent` (`Artist - Title` is split), but not
+  the speaker's own words of state (`ZPSTR_…`) nor the track's fields, which name the station's address; of a track,
+  its title, creator and album, unless they are only the item's title said back.
 - **Groups**: `ZoneGroupTopology` is read at each search to know each speaker's coordinator and the speakers that
-  play only as a part of another (C7); transport commands for a speaker in a group go to its coordinator. Row C8
-  reports a change of the groups as it happens. Jukelet does not group or ungroup speakers in 0.1.
+  play only as a part of another (C7); transport commands for a speaker in a group go to its coordinator. An event of
+  the topology starts a search at once (C8). Jukelet does not group or ungroup speakers in 0.1.
 - **XML**: the few elements read (device description, SOAP replies, `LastChange` events, the zone group state) are
   read by a small reader in the crate that unescapes entities and ignores everything else; values written into SOAP
   and DIDL are escaped. No XML library is linked.
