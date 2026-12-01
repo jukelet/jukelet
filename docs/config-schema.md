@@ -611,17 +611,21 @@ What the first meeting with a YAML reader (`serde-saphyr` 2.2.0, 2026-11-29) set
   session plays comes with sessions (row D1), and a return at a set time with the clock of 0.3. Private profiles and
   the screens a profile attaches come with the further rows of stage A (`plan-0.2.md`).
 - The switcher (milestone 0.2, row A3; F-PRF-2) is a screen the core makes, `@profiles`, which a key or a slot with
-  `action: profile.switcher` opens: a key for each of the station's `selectable-profiles`, in their order, named and
-  drawn as the profile, with the household's template, or else with "back" first.
+  `action: profile.switcher` opens: "back" first, whatever the household's template has, so that a small grid that
+  does not show the template's slot can still leave it, then a key for each of the station's `selectable-profiles`, in
+  their order, named and drawn as the profile, with the household's template.
 - A key of a profile with `switch: { pin: required }` opens `@pin/<profile>` on the surface (F-PRF-4, F-PRF-10, S-09):
-  what is entered so far and the digits from 1 to 9 and 0, with the household's template, or else with "back" first,
-  paged where the grid is small. The fourth digit checks the PIN; the right one switches the station, a wrong one is
-  said on the screen and the digits start again. It is a dialogue: "back" leaves it for the screen before, and a
-  surface that leaves and comes back does not come back to it. The station's `pin-lockout: { failures, for }` (1 to 20
-  wrong PINs in a row, and a time as `5m`; three for five minutes without it) locks the switching to every profile
-  with a PIN after that many wrong ones: every surface leaves the digits, and a key of such a profile is refused and
-  marked until the time has passed. A switch through the API asks for no PIN. The blocked attempt as a journal entry
-  and its query come with the next part of row A3.
+  "back", what is entered so far and the digits from 1 to 9 and 0, with the household's template, paged where the grid
+  is small. The fourth digit checks the PIN, on a thread of the node's own; the right one switches the station, a
+  wrong one is said on the screen and the digits start again, and digits for a profile without a PIN kept leave the
+  screen with the reason in the log and count for nothing. It is a dialogue: "back" leaves it for the screen before,
+  and a surface that leaves and comes back does not come back to it. The station's `pin-lockout: { failures, for }` (1
+  to 20 wrong PINs in a row, and a time as `5m`; three for five minutes without it) locks the switching to every
+  profile with a PIN after that many wrong ones: every surface leaves the digits, and a key of such a profile is
+  refused and marked until the time has passed. The count and the lock are kept in the state database and outlive a
+  restart, the lock with the time it had when it was set; a change of the configuration shortens a lock to the
+  lockout's time, and one that leaves no profile with a PIN lifts it. A switch through the API asks for no PIN. The
+  blocked attempt as a journal entry and its query come with the next part of row A3.
 - The device in `<output>/<device>` is the identifier the output plugin reports, and it must have the form of a
   configuration key. The draft's `outputs.<key>.devices` with `match`, which gives a device a key of the
   household's choosing, and `match` on surfaces are not read yet.

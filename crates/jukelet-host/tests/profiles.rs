@@ -324,6 +324,8 @@ fn a_device_switches_to_a_profile_with_a_pin_only_with_the_right_one() {
     for digit in ["1", "1", "1", "1"] {
         press_shown(&mut home, digit);
     }
+    // The hash is checked on a thread of its own.
+    home.node.wait_for_pins(Duration::from_secs(10));
     assert_eq!(shown_id(&home), "@pin/mia");
     assert_eq!(
         home.node.station_profile(&query()).unwrap().active,
@@ -339,6 +341,7 @@ fn a_device_switches_to_a_profile_with_a_pin_only_with_the_right_one() {
     for digit in ["2", "4", "6", "8"] {
         press_shown(&mut home, digit);
     }
+    home.node.wait_for_pins(Duration::from_secs(10));
     assert_eq!(shown_id(&home), "mia");
     assert_eq!(
         home.node.station_profile(&query()).unwrap().active,
@@ -355,6 +358,35 @@ fn a_device_switches_to_a_profile_with_a_pin_only_with_the_right_one() {
     assert!(
         log.iter()
             .any(|line| line.contains("the profile 'mia' asks for a PIN and has none")),
+        "{log:?}"
+    );
+    // Digits for her leave the screen with the reason, and count for nothing (found by the review of A3).
+    press_shown(&mut home, "Mia");
+    for digit in ["1", "2", "3", "4"] {
+        press_shown(&mut home, digit);
+    }
+    assert_eq!(shown_id(&home), "stories");
+    let log = home.node.take_log();
+    assert!(
+        log.iter()
+            .any(|line| line.contains("a PIN for the profile 'mia' was entered, and none is set")),
+        "{log:?}"
+    );
+    assert!(
+        !log.iter().any(|line| line.contains("wrong PIN")),
+        "{log:?}"
+    );
+
+    // A node without identity data says that it keeps no PIN.
+    let mut home = household(&document);
+    press_shown(&mut home, "Mia");
+    for digit in ["1", "2", "3", "4"] {
+        press_shown(&mut home, digit);
+    }
+    let log = home.node.take_log();
+    assert!(
+        log.iter()
+            .any(|line| line.contains("runs without a state folder")),
         "{log:?}"
     );
 }

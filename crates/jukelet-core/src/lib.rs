@@ -154,8 +154,11 @@ pub enum Input {
     },
     /// The store did not take the writes of an [`Effect::Store`]: none of them was kept ([`Event::StateNotKept`]).
     StoreFailed { reason: String },
-    /// What came of an [`Effect::CheckPin`]: whether the digits were the profile's PIN.
-    PinChecked { profile: ConfigKey, right: bool },
+    /// What came of an [`Effect::CheckPin`].
+    PinChecked {
+        profile: ConfigKey,
+        outcome: PinOutcome,
+    },
     /// The source listed the entries of a container that a press on `surface` entered, as [`Effect::ListEntries`]
     /// asked: they are shown on a list of their own (`core.on-enter`, F-BEH-2), in the order `core.sort` says and
     /// without those hidden for the active profile (`core.hidden`). A surface that went elsewhere since the press is
@@ -301,6 +304,10 @@ pub enum Event {
         profile: ConfigKey,
         failures: u32,
     },
+    /// The node keeps no PIN for the profile, so the digits were left; a PIN must be set for it first.
+    PinNotSet {
+        profile: ConfigKey,
+    },
     /// Wrong PINs locked the station's switching to profiles with a PIN for this many seconds.
     SwitchingLocked {
         seconds: u32,
@@ -348,6 +355,18 @@ pub enum Event {
         output: ConfigKey,
         reason: VolumeRefusal,
     },
+}
+
+/// What came of checking a PIN.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PinOutcome {
+    /// It is the profile's PIN.
+    Right,
+    /// It is not.
+    Wrong,
+    /// The node keeps no PIN for the profile: none was set, or the node runs without a state folder. Nobody can
+    /// enter the right one, so it is not counted as a wrong one.
+    NotSet,
 }
 
 /// Why a switch of the station's active profile was refused.
@@ -424,7 +443,8 @@ pub enum Effect {
     /// that does not take them is answered with [`Input::StoreFailed`].
     Store { batch: Vec<storage::Write> },
     /// Check whether `pin` is the PIN of the profile, kept as the host keeps it (D26), and answer with
-    /// [`Input::PinChecked`]. A profile without a PIN kept is answered as a wrong one.
+    /// [`Input::PinChecked`]. A profile without a PIN kept is answered [`PinOutcome::NotSet`], which does not count
+    /// towards the lockout.
     CheckPin { profile: ConfigKey, pin: String },
 }
 
@@ -678,6 +698,7 @@ impl Core {
                             profile: profile.clone(),
                             digits: String::new(),
                             checking: false,
+                            wrong: false,
                         });
                         let mut outputs = vec![Output::Event(Event::PinAsked {
                             surface,
@@ -699,6 +720,12 @@ impl Core {
                     self.navigation.refuse(surface, key);
                 }
                 outputs
+            }
+            // The switcher, from a slot of the template on the switcher itself, is where the surface is.
+            Pressed::Switcher
+                if matches!(self.navigation.at(surface), Some((ScreenId::Profiles, _))) =>
+            {
+                Vec::new()
             }
             Pressed::Switcher => {
                 let screen = switcher_screen(&self.profiles, &self.household_slots);
@@ -846,18 +873,21 @@ impl Core {
             profile: profile.clone(),
             digits: String::new(),
             checking: false,
+            wrong: false,
         });
         if entry.profile != profile {
             *entry = PinEntry {
                 profile: profile.clone(),
                 digits: String::new(),
                 checking: false,
+                wrong: false,
             };
         }
         if entry.checking || digit > 9 {
             return Vec::new();
         }
         entry.digits.push(char::from(b'0' + digit));
+        entry.wrong = false;
         let entered = entry.digits.len();
         let id = ScreenId::Pin(profile.clone());
         let screen = pin_screen(&chosen, PinShown::Entered(entered), &self.household_slots);
@@ -872,8 +902,8 @@ impl Core {
 
     /// The host checked a PIN. The right one switches the station to its profile; a wrong one is said, and the
     /// digits start again, until so many wrong ones in a row lock the switching for a while and every screen of a
-    /// PIN is left.
-    fn pin_checked(&mut self, profile: ConfigKey, right: bool) -> Vec<Output> {
+    /// PIN is left. A profile without a PIN kept leaves its digits, and is not counted.
+    fn pin_checked(&mut self, profile: ConfigKey, outcome: PinOutcome) -> Vec<Output> {
         let checked =
             (self.pin.as_ref()).is_some_and(|entry| entry.profile == profile && entry.checking);
         if !checked {
@@ -881,12 +911,24 @@ impl Core {
         }
         self.pin = None;
         let id = ScreenId::Pin(profile.clone());
-        if right {
-            self.failures = 0;
-            let mut outputs = self.switch_profile(profile, Switch::Asked);
-            // A profile that can no longer be chosen leaves its digits too.
-            outputs.extend(self.navigation.close(&id));
-            return outputs;
+        match outcome {
+            PinOutcome::Right => {
+                let counted = self.failures > 0;
+                self.failures = 0;
+                if counted {
+                    self.keep_lockout();
+                }
+                let mut outputs = self.switch_profile(profile, Switch::Asked);
+                // A profile that can no longer be chosen leaves its digits too.
+                outputs.extend(self.navigation.close(&id));
+                return outputs;
+            }
+            PinOutcome::NotSet => {
+                let mut outputs = vec![Output::Event(Event::PinNotSet { profile })];
+                outputs.extend(self.navigation.close(&id));
+                return outputs;
+            }
+            PinOutcome::Wrong => {}
         }
         self.failures = self.failures.saturating_add(1);
         let mut outputs = vec![Output::Event(Event::PinRefused {
@@ -900,6 +942,7 @@ impl Core {
             outputs.push(Output::Event(Event::SwitchingLocked {
                 seconds: lockout.seconds,
             }));
+            self.keep_lockout();
             let open: Vec<ScreenId> = (self.navigation.made())
                 .filter(|id| matches!(id, ScreenId::Pin(_)))
                 .cloned()
@@ -909,6 +952,7 @@ impl Core {
             }
             return outputs;
         }
+        self.keep_lockout();
         if let Some(chosen) = self.profiles.get(&profile) {
             let screen = pin_screen(chosen, PinShown::Wrong, &self.household_slots);
             self.navigation.remake(&id, Some(screen));
@@ -916,9 +960,74 @@ impl Core {
                 profile,
                 digits: String::new(),
                 checking: false,
+                wrong: true,
             });
         }
         outputs
+    }
+
+    /// Keeps the count of wrong PINs and the lock they set, so that a restart, as pulling the plug, does not lift
+    /// them (F-PRF-10). The lock is kept with the time it had when it was set: time the node is off does not count.
+    fn keep_lockout(&mut self) {
+        let locked = self
+            .locked
+            .map(|left| format!("{left}"))
+            .unwrap_or_default();
+        self.keep(storage::Write::Put {
+            collection: PIN.into(),
+            key: LOCKOUT.into(),
+            value: format!("{}:{locked}", self.failures).into_bytes(),
+        });
+    }
+
+    /// After a change of the configuration: with no profile that has a PIN, wrong PINs count no more and lock
+    /// nothing; a lock is at most as long as the lockout is now (found by the review of A3).
+    fn settle_lockout(&mut self) -> Vec<Output> {
+        let before = (self.failures, self.locked);
+        let mut outputs = Vec::new();
+        if !self.profiles.selectable().iter().any(|profile| profile.pin) {
+            self.failures = 0;
+            if self.locked.take().is_some() {
+                outputs.push(Output::Event(Event::SwitchingUnlocked));
+            }
+        } else {
+            let longest = u64::from(self.profiles.lockout().seconds) * 1000;
+            self.locked = self.locked.map(|left| left.min(longest));
+        }
+        if (self.failures, self.locked) != before {
+            self.keep_lockout();
+        }
+        outputs
+    }
+
+    /// Takes back the count of wrong PINs and the lock as they were kept, the lock at most as long as the lockout
+    /// is now. A record that is not understood is passed over.
+    fn restore_lockout(&mut self, records: &[storage::Record]) -> Vec<Output> {
+        let Some(record) = records.iter().find(|record| record.key == LOCKOUT) else {
+            return Vec::new();
+        };
+        let Some((failures, locked)) = core::str::from_utf8(&record.value)
+            .ok()
+            .and_then(|text| text.split_once(':'))
+        else {
+            return Vec::new();
+        };
+        let Ok(failures) = failures.parse::<u32>() else {
+            return Vec::new();
+        };
+        self.failures = failures;
+        let longest = u64::from(self.profiles.lockout().seconds) * 1000;
+        self.locked = locked
+            .parse::<u64>()
+            .ok()
+            .filter(|left| *left > 0)
+            .map(|left| left.min(longest));
+        match self.locked {
+            Some(left) => vec![Output::Event(Event::SwitchingLocked {
+                seconds: left.div_ceil(1000) as u32,
+            })],
+            None => Vec::new(),
+        }
     }
 
     /// Makes the switcher and the screens of PINs that surfaces show or may come back to again, for the profiles as
@@ -933,12 +1042,14 @@ impl Core {
                 }
                 ScreenId::Pin(profile) => {
                     let chosen = profiles.get(profile).filter(|chosen| chosen.pin);
-                    let entered = (self.pin.as_ref())
-                        .filter(|entry| entry.profile == *profile)
-                        .map_or(0, |entry| entry.digits.len());
-                    let screen = chosen.map(|chosen| {
-                        pin_screen(chosen, PinShown::Entered(entered), &self.household_slots)
-                    });
+                    let shown = match (self.pin.as_ref()).filter(|entry| entry.profile == *profile)
+                    {
+                        Some(entry) if entry.wrong => PinShown::Wrong,
+                        Some(entry) => PinShown::Entered(entry.digits.len()),
+                        None => PinShown::Entered(0),
+                    };
+                    let screen =
+                        chosen.map(|chosen| pin_screen(chosen, shown, &self.household_slots));
                     if screen.is_none()
                         && self
                             .pin
@@ -1065,10 +1176,15 @@ impl Core {
             }
             Input::BrightnessNotSet { surface } => self.lights.cannot_dim(surface),
             Input::SwitchProfile { profile } => self.switch_profile(profile, Switch::Asked),
-            // No collection is kept yet; the first comes with row A3 of `docs/plan-0.2.md`.
-            Input::Restored { .. } => Vec::new(),
+            Input::Restored {
+                collection,
+                records,
+            } => match collection.as_str() {
+                PIN => self.restore_lockout(&records),
+                _ => Vec::new(),
+            },
             Input::StoreFailed { reason } => vec![Output::Event(Event::StateNotKept { reason })],
-            Input::PinChecked { profile, right } => self.pin_checked(profile, right),
+            Input::PinChecked { profile, outcome } => self.pin_checked(profile, outcome),
             Input::EntriesListed {
                 surface,
                 item,
@@ -1158,6 +1274,7 @@ impl Core {
                 outputs.extend(self.lights.set(setup.light));
                 self.volumes.set_ceiling(profile.volume_ceiling);
                 self.profiles = setup.profiles;
+                outputs.extend(self.settle_lockout());
                 // A return that the change brought, or changed, counts from the change: time that went by while
                 // the station could not return does not send it back at once (found by the review of A2).
                 if self.returns_after() != returned_after {
@@ -1227,13 +1344,6 @@ impl Core {
     }
 
     /// Asks the store to keep this write with the others of the step.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the first record the core keeps comes with row A3"
-        )
-    )]
     fn keep(&mut self, write: storage::Write) {
         self.pending.push(write);
     }
@@ -1246,6 +1356,8 @@ struct PinEntry {
     digits: String,
     /// Whether the host checks it now.
     checking: bool,
+    /// Whether the last PIN entered for it was wrong, which its screen says until the next digit.
+    wrong: bool,
 }
 
 /// What the screen of a PIN shows above its digits.
@@ -1257,18 +1369,17 @@ enum PinShown {
     Wrong,
 }
 
-/// "Back" first, for a screen the core makes, unless the household's template has it.
-fn back_unless_slotted(slots: &[Slot]) -> Option<Placement> {
-    let slotted = slots
-        .iter()
-        .any(|slot| slot.content == SlotContent::Action(Action::Back));
-    (!slotted).then(|| Placement {
+/// "Back" first, for the switcher and the digits of a PIN, whatever the household's template has: its slot of "back"
+/// may not be on a small grid, and these screens must not hold a surface that cannot leave them without a PIN (found
+/// by the review of A3).
+fn back() -> Placement {
+    Placement {
         key: "back".parse().expect("a valid key"),
         order: 0,
         label: String::new(),
         icon: None,
         target: Some(Target::Action(Action::Back)),
-    })
+    }
 }
 
 /// The screen of the station's selectable profiles, each a key named and drawn as its profile that switches to it,
@@ -1281,7 +1392,7 @@ fn switcher_screen(profiles: &Profiles, slots: &[Slot]) -> Screen {
         icon: profile.icon.clone(),
         target: Some(Target::Profile(profile.key.clone())),
     });
-    let placements = back_unless_slotted(slots).into_iter().chain(keys);
+    let placements = [back()].into_iter().chain(keys);
     Screen::new(
         "profiles".parse().expect("a valid key"),
         "Profiles",
@@ -1321,10 +1432,7 @@ fn pin_screen(profile: &Profile, shown: PinShown, slots: &[Slot]) -> Screen {
             icon: None,
             target: Some(Target::Action(Action::Digit { digit })),
         });
-    let placements = back_unless_slotted(slots)
-        .into_iter()
-        .chain([progress])
-        .chain(digits);
+    let placements = [back()].into_iter().chain([progress]).chain(digits);
     Screen::new(
         "pin".parse().expect("a valid key"),
         profile.name.clone(),
@@ -1335,9 +1443,13 @@ fn pin_screen(profile: &Profile, shown: PinShown, slots: &[Slot]) -> Screen {
 }
 
 /// The collections the core keeps across a restart: the host reads each one whole when the core is created and gives
-/// it with [`Input::Restored`]. Journals are not read at the start; history is read where it is shown. None is kept
-/// yet: the first comes with row A3 of `docs/plan-0.2.md`.
-pub const RESTORED: &[&str] = &[];
+/// it with [`Input::Restored`]. Journals are not read at the start; history is read where it is shown.
+pub const RESTORED: &[&str] = &[PIN];
+
+/// The collection of what wrong PINs did: the record [`LOCKOUT`], the count of wrong PINs in a row and the time the
+/// lock they set still has, in milliseconds, as `2:` or `0:300000`.
+const PIN: &str = "pin";
+const LOCKOUT: &str = "lockout";
 
 /// The screens as `profile` sees them: without the placements of items hidden for it (`core.hidden`, F-SRC-6).
 fn shown(
