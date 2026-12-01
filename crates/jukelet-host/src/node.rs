@@ -214,6 +214,8 @@ pub struct Node {
     core: Core,
     /// Time that went by and has not been handed to the core yet.
     unspent: Duration,
+    /// How long until the items that sources could not reach are asked for again, while there are any.
+    describe_again: Option<Duration>,
     queue: Queue,
     /// The configuration the node runs.
     config: Config,
@@ -368,7 +370,7 @@ impl Node {
             return Err(problems);
         };
 
-        let items = describe(&mut sources, config, &BTreeMap::new(), &mut log);
+        let (items, unreached) = describe(&mut sources, config, &BTreeMap::new(), &mut log);
         let titles = titles_of(&items);
         let described = by_id(&items);
 
@@ -388,6 +390,7 @@ impl Node {
         let mut node = Self {
             core,
             unspent: Duration::ZERO,
+            describe_again: unreached.then_some(DESCRIBE_AGAIN),
             queue,
             config: config.clone(),
             configuration: None,
@@ -539,7 +542,8 @@ impl Node {
             .map(|(id, item)| (*id, item.clone()))
             .collect();
         self.sources.append(&mut new_sources);
-        let items = describe(&mut self.sources, config, &known, &mut self.log);
+        let (items, unreached) = describe(&mut self.sources, config, &known, &mut self.log);
+        self.describe_again = unreached.then_some(DESCRIBE_AGAIN);
         self.items = by_id(&items);
         let titles = titles_of(&items);
 
@@ -632,6 +636,12 @@ impl Node {
         const STEP: Duration = Duration::from_millis(100);
         // The pictures in use are read again now and then, whatever the core waits for.
         self.pictures.advance(elapsed);
+        if let Some(left) = self.describe_again {
+            match left.checked_sub(elapsed) {
+                Some(left) if !left.is_zero() => self.describe_again = Some(left),
+                _ => self.describe_unreached(),
+            }
+        }
         if !self.core.waits() {
             // Nothing is waiting: time that went by before something waits does not count for it.
             self.unspent = Duration::ZERO;
@@ -666,6 +676,38 @@ impl Node {
             // The core must know, or it would take the surface for dimmed and spend a press on waking it.
             self.step(Input::BrightnessNotSet { surface });
         }
+    }
+
+    /// Asks the sources again for the items they could not reach, as a node that started before its network did
+    /// must: the tiles of those items play once their sources answer. Nothing is logged again for an item still
+    /// not reached; what was found is handed to the core as the configuration's items.
+    fn describe_unreached(&mut self) {
+        let known = self.items.clone();
+        let config = self.config.clone();
+        let (items, unreached) = describe(&mut self.sources, &config, &known, &mut Vec::new());
+        self.describe_again = unreached.then_some(DESCRIBE_AGAIN);
+        if items.len() == known.len() {
+            return;
+        }
+        self.log.push(format!(
+            "{} items that their sources could not reach before are described now",
+            items.len() - known.len()
+        ));
+        self.items = by_id(&items);
+        self.titles.extend(titles_of(&items));
+        let station = &config.station;
+        self.step(Input::SetupChanged {
+            setup: Box::new(Setup {
+                screens: config.screens.clone(),
+                home: station.home.clone(),
+                items,
+                default_output: self.default_output.clone(),
+                transformers: self.transformers.clone(),
+                light: station.light,
+                volume_ceiling: station.volume_ceiling,
+            }),
+        });
+        self.pump();
     }
 
     /// Handles everything the plugins have reported, and what follows from it, until nothing is left. Returns
@@ -1559,16 +1601,21 @@ fn titles_of(items: &[Item]) -> BTreeMap<ItemId, String> {
         .collect()
 }
 
+/// How long the node waits before it asks sources again for items they could not reach.
+pub const DESCRIBE_AGAIN: Duration = Duration::from_secs(30);
+
 /// The items the screens of a configuration show. One that is `known` is taken as it is; the others are asked
 /// of their sources, as the sources describe them now. An item that a source does not have is left out and
-/// the log says why.
+/// the log says why; whether some were left out because their source could not be reached, or did not answer in
+/// time, is returned too, so that they are asked for again.
 fn describe(
     sources: &mut BTreeMap<ConfigKey, SourceInstance>,
     config: &Config,
     known: &BTreeMap<ItemId, Item>,
     log: &mut Vec<String>,
-) -> Vec<Item> {
+) -> (Vec<Item>, bool) {
     let mut items = Vec::new();
+    let mut unreached = false;
     for item in &config.items {
         if let Some(known) = known.get(&item.id) {
             items.push(known.clone());
@@ -1600,13 +1647,25 @@ fn describe(
                     forms: forms.collect(),
                 });
             }
-            Err(error) => log.push(format!(
-                "source '{}' does not offer '{}' ({error:?}); its tiles will not play",
-                item.source, item.external
-            )),
+            Err(error) => {
+                let far = matches!(error, PluginError::Unreachable(_) | PluginError::Timeout);
+                unreached |= far;
+                log.push(match far {
+                    true => format!(
+                        "source '{}' could not be reached for '{}' ({error:?}); it is asked again every {} s",
+                        item.source,
+                        item.external,
+                        DESCRIBE_AGAIN.as_secs()
+                    ),
+                    false => format!(
+                        "source '{}' does not offer '{}' ({error:?}); its tiles will not play",
+                        item.source, item.external
+                    ),
+                });
+            }
         }
     }
-    items
+    (items, unreached)
 }
 
 fn unavailable(kind: &str, key: &ConfigKey, instance: &PluginInstance, reason: &str) -> String {

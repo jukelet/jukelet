@@ -155,7 +155,7 @@ fn changed(
 
 impl Plugins for Linked {
     /// `local-files` with `settings: { roots: [<folder>] }`. One folder for now. `radio`, with the optional settings
-    /// `stations: { <key>: { name, url } }` and `directory`: `true` (without it), `false`, or the address of a
+    /// `stations: [{ key, name, url }]` and `directory`: `true` (without it), `false`, or the address of a
     /// radio-browser server; the directory is read with the node's HTTPS client (ADR 0031).
     fn source(&self, plugin: &Slug, settings: &Settings) -> Result<Box<dyn Source>, String> {
         match plugin.as_str() {
@@ -166,7 +166,10 @@ impl Plugins for Linked {
                     Some(value) => match (value.as_bool(), value.as_str()) {
                         (Some(true), _) => Some(RADIO_BROWSER.to_owned()),
                         (Some(false), _) => None,
-                        (_, Some(address)) if address.starts_with("https://") => {
+                        (_, Some(address))
+                            if address.starts_with("https://")
+                                && jukelet_plugin_radio::web_address(address) =>
+                        {
                             Some(address.to_owned())
                         }
                         _ => {
@@ -426,30 +429,38 @@ impl Surface for Decks {
     }
 }
 
-/// The stations of the setting `stations` of the radio source, in the order written.
+/// The stations of the setting `stations` of the radio source, a list, in the order written.
 fn radio_stations(settings: &Settings) -> Result<Vec<Station>, String> {
     let Some(stations) = settings.get("stations") else {
         return Ok(Vec::new());
     };
     let stations = stations
-        .as_object()
-        .ok_or("'stations' is a map from a key to { name, url }")?;
-    let mut found = Vec::new();
-    for (key, station) in stations {
+        .as_array()
+        .ok_or("'stations' is a list of { key, name, url }")?;
+    let mut found: Vec<Station> = Vec::new();
+    for (index, station) in stations.iter().enumerate() {
         let text = |field: &str| {
             (station.get(field))
                 .and_then(|value| value.as_str())
                 .map(str::to_owned)
-                .ok_or(format!("the station '{key}' needs '{field}', as text"))
+                .ok_or(format!(
+                    "the station at {index} of 'stations' needs '{field}', as text"
+                ))
         };
         let station = Station {
-            key: key.clone(),
+            key: text("key")?,
             name: text("name")?,
             url: text("url")?,
         };
         station
             .check()
             .map_err(|reason| format!("'stations': {reason}"))?;
+        if found.iter().any(|other| other.key == station.key) {
+            return Err(format!(
+                "'stations': the key '{}' is given twice",
+                station.key
+            ));
+        }
         found.push(station);
     }
     Ok(found)

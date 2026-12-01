@@ -21,6 +21,10 @@ use jukelet_plugin_api::types::{
 };
 use serde::Deserialize;
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+/// How long a directory that did not answer is not asked again.
+const AWAY: Duration = Duration::from_secs(20);
 
 /// The directory that radio-browser's documentation names for clients: every server of it, by DNS.
 pub const RADIO_BROWSER: &str = "https://all.api.radio-browser.info";
@@ -71,6 +75,8 @@ pub struct Radio {
 struct Directory {
     base: String,
     fetch: Fetch,
+    /// When a fetch last failed, while no fetch has succeeded since.
+    failed: Option<Instant>,
     countries: Option<Vec<Country>>,
     stations: HashMap<String, Listed>,
 }
@@ -110,6 +116,7 @@ impl Radio {
             directory: directory.map(|(base, fetch)| Directory {
                 base: base.trim_end_matches('/').to_owned(),
                 fetch,
+                failed: None,
                 countries: None,
                 stations: HashMap::new(),
             }),
@@ -123,8 +130,21 @@ impl Radio {
 
 impl Directory {
     fn json<T: for<'de> Deserialize<'de>>(&mut self, path: &str) -> Result<T, Error> {
+        // A directory that just failed is not asked again for a while, so that a node without its network does not
+        // wait for each item in turn.
+        if let Some(failed) = self.failed
+            && failed.elapsed() < AWAY
+        {
+            return Err(Error::Unreachable(
+                "the directory did not answer a moment ago".into(),
+            ));
+        }
         let url = format!("{}{path}", self.base);
-        let body = (self.fetch)(&url).map_err(Error::Unreachable)?;
+        let body = (self.fetch)(&url).map_err(|reason| {
+            self.failed = Some(Instant::now());
+            Error::Unreachable(reason)
+        })?;
+        self.failed = None;
         serde_json::from_slice(&body).map_err(|error| {
             Error::Other(format!(
                 "the directory answered {path} with what is not understood: {error}"
@@ -175,15 +195,16 @@ impl Directory {
         code: &str,
         offset: usize,
         limit: usize,
-    ) -> Result<(Vec<Listed>, bool), Error> {
+    ) -> Result<(Vec<Listed>, Option<usize>), Error> {
         let path = format!(
             "/json/stations/bycountrycodeexact/{code}?order=votes&reverse=true&hidebroken=true&offset={offset}&limit={}",
-            limit + 1
+            limit.saturating_add(1)
         );
         let mut found: Vec<Listed> = self.json(&path)?;
-        found.retain(|listed| identifier(&listed.stationuuid));
+        // Whether more follow, by what the directory sent: an entry left out below still takes its place there.
         let more = found.len() > limit;
         found.truncate(limit);
+        found.retain(|listed| identifier(&listed.stationuuid));
         // A station listed before is described as it was then.
         let listed = (found.into_iter())
             .map(|listed| {
@@ -193,7 +214,7 @@ impl Directory {
                     .clone()
             })
             .collect();
-        Ok((listed, more))
+        Ok((listed, more.then(|| offset.saturating_add(limit))))
     }
 }
 
@@ -228,11 +249,12 @@ impl Source for Radio {
                 .parse::<usize>()
                 .map_err(|_| Error::Other(format!("'{cursor}' is not a cursor of this source")))?,
         };
-        let limit = page.limit as usize;
-        let (items, more) = match parse(&id) {
+        // A page of none would never move on.
+        let limit = (page.limit as usize).max(1);
+        let (items, next) = match parse(&id) {
             Some(Id::Station(_) | Id::Listed(_)) => {
                 self.get(id)?;
-                (Vec::new(), false)
+                (Vec::new(), None)
             }
             Some(Id::Directory) => {
                 let countries = self.directory()?.countries()?;
@@ -242,18 +264,19 @@ impl Source for Radio {
                     .take(limit)
                     .map(country)
                     .collect();
-                (page, start.saturating_add(limit) < countries.len())
+                let end = start.saturating_add(limit);
+                (page, (end < countries.len()).then_some(end))
             }
             Some(Id::Country(code)) => {
                 let directory = self.directory()?;
                 directory.country(code)?;
-                let (stations, more) = directory.of_country(code, start, limit)?;
-                (stations.iter().map(listed).collect(), more)
+                let (stations, next) = directory.of_country(code, start, limit)?;
+                (stations.iter().map(listed).collect(), next)
             }
             None => return Err(Error::NotFound),
         };
         Ok(ItemPage {
-            next: more.then(|| (start + items.len()).to_string()),
+            next: next.map(|next| next.to_string()),
             items,
         })
     }
@@ -317,7 +340,8 @@ fn identifier(uuid: &str) -> bool {
     (1..=64).contains(&uuid.len()) && uuid.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
 }
 
-fn web_address(url: &str) -> bool {
+/// An absolute `http` or `https` address with something after the scheme and no white space.
+pub fn web_address(url: &str) -> bool {
     let rest = url
         .strip_prefix("https://")
         .or_else(|| url.strip_prefix("http://"));
