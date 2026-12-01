@@ -1052,10 +1052,17 @@ impl Node {
     }
 
     fn step(&mut self, input: Input) {
-        // A store that did not take a batch is told to the core after the step, so that its answer is a step of its
-        // own.
+        let outputs = self.core.step(input);
+        self.carry_out(outputs, true);
+    }
+
+    /// Carries out what a step of the core gave. A store that did not take a batch is told to the core after it, so
+    /// that the core's answer is a step of its own, but only when `tell` says so: a batch that fails while the core
+    /// answers such a failure is said in the log alone, so that a store that keeps failing cannot make the node step
+    /// without end (found by the review of B1).
+    fn carry_out(&mut self, outputs: Vec<CoreOutput>, tell: bool) {
         let mut failed = Vec::new();
-        for output in self.core.step(input) {
+        for output in outputs {
             match output {
                 CoreOutput::Event(event) => {
                     // Not swallowed: the tiles say that it did not play, and the log says why.
@@ -1169,8 +1176,11 @@ impl Node {
             }
         }
         self.publish();
-        for reason in failed {
-            self.step(Input::StoreFailed { reason });
+        if tell {
+            for reason in failed {
+                let answer = self.core.step(Input::StoreFailed { reason });
+                self.carry_out(answer, false);
+            }
         }
     }
 
@@ -1710,6 +1720,10 @@ impl Node {
 
 /// The render profile of a key of `size` pixels on a surface of `station`: its hidden edge. The station's shift is
 /// not part of it; it moves only what a device is sent (see [`for_device`]).
+fn profile_of(station: &Station, size: u16) -> Profile {
+    Profile::hiding(size, station.hidden_edge)
+}
+
 /// How many records a scan of the store asks for at once while a collection is read whole.
 const SCAN: usize = 256;
 
@@ -1728,10 +1742,6 @@ fn read_whole(store: &dyn Store, collection: &str) -> Result<Vec<Record>, StoreE
             return Ok(records);
         }
     }
-}
-
-fn profile_of(station: &Station, size: u16) -> Profile {
-    Profile::hiding(size, station.hidden_edge)
 }
 
 /// The picture a tile shows as its icon, if it shows one.

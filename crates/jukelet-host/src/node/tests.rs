@@ -513,11 +513,8 @@ fn a_store_that_fails_is_said_and_the_core_is_told() {
         journal: "audit".into(),
         entry: vec![1],
     }];
-    node.keep(batch, &mut Vec::new());
+    node.carry_out(vec![CoreOutput::Effect(Effect::Store { batch })], true);
     node.restore(&["progress"]);
-    node.step(Input::StoreFailed {
-        reason: "the store failed: the card is gone".into(),
-    });
 
     let log = node.take_log();
     assert!(
@@ -530,7 +527,17 @@ fn a_store_that_fails_is_said_and_the_core_is_told() {
             .any(|line| line.contains("the node's state 'progress' could not be read")),
         "{log:?}"
     );
+    // The core was told, by the node itself.
     assert!(node.take_events().contains(&Event::StateNotKept {
         reason: "the store failed: the card is gone".into()
     }));
+
+    // A batch that fails while the core answers a failure is said and not told again.
+    let batch = vec![jukelet_core::storage::Write::Append {
+        journal: "audit".into(),
+        entry: vec![2],
+    }];
+    node.carry_out(vec![CoreOutput::Effect(Effect::Store { batch })], false);
+    assert!(node.take_events().is_empty());
+    assert_eq!(node.take_log().len(), 1);
 }
