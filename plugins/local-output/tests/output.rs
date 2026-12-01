@@ -20,6 +20,8 @@ struct Heard {
     heard: Duration,
     amplitude: f32,
     items: usize,
+    /// Why the device fails, once the test makes it.
+    broken: Option<String>,
 }
 
 #[derive(Clone, Default)]
@@ -53,6 +55,9 @@ impl Speaker for Ear {
         let mut heard = self.0.lock().unwrap();
         heard.appended = Duration::ZERO;
         heard.heard = Duration::ZERO;
+    }
+    fn broken(&mut self) -> Option<String> {
+        self.0.lock().unwrap().broken.take()
     }
 }
 
@@ -120,7 +125,8 @@ impl Machine {
         let mut reported = Vec::new();
         let mut quiet = 0;
         let until = Instant::now() + Duration::from_secs(5);
-        while quiet < 10 && Instant::now() < until {
+        // Longer than the player waits after the last sound before it ends an item.
+        while quiet < 40 && Instant::now() < until {
             self.output.poll();
             let now = self.host.take();
             if now.is_empty() {
@@ -235,7 +241,7 @@ fn a_file_plays_to_its_end_with_its_length() {
             elapsed_ms: 600,
             duration_ms: Some(1000)
         }],
-        "the length is known once the file is decoded"
+        "the length is known from the file"
     );
     machine.ear.listen(Duration::from_secs(1));
     let reported = machine.settle();
@@ -296,11 +302,19 @@ fn a_radio_station_plays_and_says_what_it_plays() {
         .unwrap();
     let reported = machine.settle();
     server.join().unwrap();
+    assert!(
+        !reported
+            .iter()
+            .any(|report| matches!(report, Reported::MetadataChanged { .. })),
+        "a title is said when its sound is heard, not when it is fetched"
+    );
+    machine.ear.listen(Duration::from_secs(1));
+    let heard = machine.settle();
     assert_eq!(
         transport(&reported),
         [(3, Transport::Transitioning), (3, Transport::Playing)]
     );
-    let metadata: Vec<NowPlaying> = (reported.iter())
+    let metadata: Vec<NowPlaying> = (heard.iter())
         .filter_map(|report| match report {
             Reported::MetadataChanged { metadata, .. } => Some(metadata.clone()),
             _ => None,
@@ -359,4 +373,27 @@ fn the_volume_is_set_as_heard() {
     );
     assert_eq!(machine.output.volume(DEVICE.into()), Ok(50));
     assert_eq!(machine.ear.0.lock().unwrap().amplitude, 0.25);
+}
+
+/// A sound device that fails, as a USB sound card that is unplugged does: what played on it is over, and the device is
+/// gone.
+#[test]
+fn a_device_that_fails_ends_what_plays_and_leaves() {
+    let mut machine = machine();
+    machine
+        .output
+        .play(DEVICE.into(), request(4, file(&wav("unplugged.wav", 5.0))))
+        .unwrap();
+    machine.settle();
+    machine.ear.0.lock().unwrap().broken = Some("the device was unplugged".into());
+    let reported = machine.settle();
+    assert_eq!(transport(&reported), [(4, Transport::Stopped)]);
+    assert!(reported.contains(&Reported::DevicesChanged));
+    assert_eq!(machine.output.devices(), Ok(vec![]));
+    let log = machine.output.take_log();
+    assert!(
+        log.iter()
+            .any(|line| line.contains("the device was unplugged")),
+        "{log:?}"
+    );
 }

@@ -2,6 +2,7 @@
 
 use crate::decode::{self, Chunk, Decoded, Decoding, Origin};
 use jukelet_plugin_api::output::{NowPlaying, Position, Transport};
+use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 /// How much decoded sound the player keeps ahead of what is heard.
@@ -10,17 +11,26 @@ pub const LEAD: Duration = Duration::from_secs(3);
 /// How often the position of what plays is reported.
 pub const POSITION: Duration = Duration::from_secs(1);
 
+/// How long the player lets the device play what it was handed last before it ends an item: the device holds some
+/// sound of its own after it has taken it.
+pub const TAIL: Duration = Duration::from_millis(300);
+
 /// Where the sound goes: the machine's audio device, or in tests a device of the test's.
 pub trait Speaker {
     /// Begins a new item: what was queued before is dropped.
     fn begin(&mut self);
     fn append(&mut self, chunk: Chunk);
-    /// How much of what was appended since the item began has been heard.
+    /// How much of what was appended since the item began has been taken to be heard; silence that fills a wait for
+    /// the decoder is not counted.
     fn heard(&self) -> Duration;
     /// The amplitude of the sound, from 0 to 1.
     fn set_amplitude(&mut self, amplitude: f32);
     /// Silence: what was queued is dropped.
     fn silence(&mut self);
+    /// Why the device stopped working, if it did, as one that was unplugged does.
+    fn broken(&mut self) -> Option<String> {
+        None
+    }
 }
 
 /// What the player is asked to do.
@@ -47,14 +57,19 @@ struct Current {
     decoding: Decoding,
     /// How much sound was handed to the speaker.
     appended: Duration,
+    /// How long the item is, as its container says; none for a stream.
+    length: Option<Duration>,
     /// Whether the decoder has handed over everything.
     decoded: bool,
     /// Whether any sound was handed over, which is when the request plays.
     playing: bool,
     /// When the position was last reported.
     reported: Option<Instant>,
-    /// How long the item is, if it has an end the player can know; a stream has none.
-    live: bool,
+    /// The titles a station named, each with how much sound had been handed over when it came, so that it is said
+    /// when that sound is heard.
+    titles: VecDeque<(Duration, String)>,
+    /// When everything handed over was heard: the item ends a moment later.
+    drained: Option<Instant>,
 }
 
 pub struct Player {
@@ -69,6 +84,21 @@ pub struct Player {
 pub fn amplitude(volume: u8) -> f32 {
     let share = f32::from(volume.min(100)) / 100.0;
     share * share
+}
+
+fn what_plays(title: String) -> NowPlaying {
+    match title.split_once(" - ") {
+        Some((artist, title)) => NowPlaying {
+            title: Some(title.trim().to_owned()),
+            artist: Some(artist.trim().to_owned()),
+            album: None,
+        },
+        None => NowPlaying {
+            title: Some(title),
+            artist: None,
+            album: None,
+        },
+    }
 }
 
 impl Player {
@@ -90,16 +120,17 @@ impl Player {
         match command {
             Command::Play { play, origin } => {
                 self.end(Transport::Stopped);
-                let live = matches!(origin, Origin::Stream(_));
                 self.speaker.begin();
                 self.current = Some(Current {
                     play,
                     decoding: decode::start(origin),
                     appended: Duration::ZERO,
+                    length: None,
                     decoded: false,
                     playing: false,
                     reported: None,
-                    live,
+                    titles: VecDeque::new(),
+                    drained: None,
                 });
                 self.reports.push(Report::Transport {
                     play,
@@ -116,14 +147,24 @@ impl Player {
     }
 
     /// Hands the speaker what the decoder made, keeping [`LEAD`] ahead of what is heard, and tells the host how the
-    /// request plays.
-    pub fn turn(&mut self, now: Instant) {
-        let Some(current) = self.current.as_mut() else {
-            return;
-        };
+    /// request plays. Returns why the device broke, if it did; what played on it is over.
+    pub fn turn(&mut self, now: Instant) -> Option<String> {
+        if let Some(reason) = self.speaker.broken() {
+            if let Some(current) = self.current.take() {
+                self.reports
+                    .push(Report::Log(format!("the sound device failed: {reason}")));
+                self.reports.push(Report::Transport {
+                    play: current.play,
+                    state: Transport::Stopped,
+                });
+            }
+            return Some(reason);
+        }
+        let current = self.current.as_mut()?;
         let play = current.play;
         while !current.decoded && current.appended.saturating_sub(self.speaker.heard()) < LEAD {
             match current.decoding.chunks.try_recv() {
+                Ok(Decoded::Length(length)) => current.length = length,
                 Ok(Decoded::Chunk(chunk)) => {
                     current.appended += chunk.duration();
                     self.speaker.append(chunk);
@@ -138,11 +179,12 @@ impl Player {
                             play,
                             position: Position {
                                 elapsed_ms: 0,
-                                duration_ms: None,
+                                duration_ms: current.length.map(|length| length.as_millis() as u64),
                             },
                         });
                     }
                 }
+                Ok(Decoded::Title(title)) => current.titles.push_back((current.appended, title)),
                 Ok(Decoded::Done) => current.decoded = true,
                 Ok(Decoded::Failed(reason)) => {
                     current.decoded = true;
@@ -154,27 +196,30 @@ impl Player {
                         .push(Report::Log(format!("the audio output {what}: {reason}")));
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => break,
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => current.decoded = true,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    current.decoded = true;
+                    self.reports.push(Report::Log(
+                        "the audio output's decoder stopped unexpectedly".into(),
+                    ));
+                }
             }
         }
-        while let Ok(title) = current.decoding.titles.try_recv() {
-            let metadata = match title.split_once(" - ") {
-                Some((artist, title)) => NowPlaying {
-                    title: Some(title.trim().to_owned()),
-                    artist: Some(artist.trim().to_owned()),
-                    album: None,
-                },
-                None => NowPlaying {
-                    title: Some(title),
-                    artist: None,
-                    album: None,
-                },
-            };
-            self.reports.push(Report::Metadata { play, metadata });
-        }
         let heard = self.speaker.heard();
+        while let Some((at, _)) = current.titles.front()
+            && *at <= heard
+        {
+            let (_, title) = current.titles.pop_front().expect("there is a first");
+            self.reports.push(Report::Metadata {
+                play,
+                metadata: what_plays(title),
+            });
+        }
         if current.decoded && heard >= current.appended {
-            return self.end(Transport::Stopped);
+            let drained = *current.drained.get_or_insert(now);
+            if now.saturating_duration_since(drained) >= TAIL {
+                self.end(Transport::Stopped);
+            }
+            return None;
         }
         if current.playing
             && current
@@ -183,8 +228,7 @@ impl Player {
         {
             current.reported = Some(now);
             let elapsed_ms = heard.min(current.appended).as_millis() as u64;
-            let duration_ms =
-                (current.decoded && !current.live).then_some(current.appended.as_millis() as u64);
+            let duration_ms = current.length.map(|length| length.as_millis() as u64);
             self.reports.push(Report::Position {
                 play,
                 position: Position {
@@ -193,6 +237,7 @@ impl Player {
                 },
             });
         }
+        None
     }
 
     /// Whether a request plays, so that the player must turn often.

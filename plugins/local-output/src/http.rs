@@ -34,19 +34,19 @@ pub fn open(url: &str, titles: Option<Sender<String>>) -> Result<Stream, String>
     let mut url = url.to_owned();
     for _ in 0..=REDIRECTS {
         let (host, port, path) = parts(&url)?;
-        let address = (host.as_str(), port)
-            .to_socket_addrs()
-            .map_err(|error| format!("{host}: {error}"))?
-            .next()
-            .ok_or_else(|| format!("{host} has no address"))?;
-        let mut connection = TcpStream::connect_timeout(&address, PATIENCE)
-            .map_err(|error| format!("{host}: {error}"))?;
+        let mut connection = connect(&host, port)?;
         let fail = |error: io::Error| format!("{host}: {error}");
         connection.set_read_timeout(Some(PATIENCE)).map_err(fail)?;
         connection.set_write_timeout(Some(PATIENCE)).map_err(fail)?;
         // HTTP/1.0, so that the body is never sent in chunks.
+        let authority = match (host.contains(':'), port) {
+            (true, 80) => format!("[{host}]"),
+            (true, port) => format!("[{host}]:{port}"),
+            (false, 80) => host.clone(),
+            (false, port) => format!("{host}:{port}"),
+        };
         let request = format!(
-            "GET {path} HTTP/1.0\r\nHost: {host}\r\nIcy-MetaData: 1\r\nUser-Agent: Jukelet\r\nAccept: */*\r\n\r\n"
+            "GET {path} HTTP/1.0\r\nHost: {authority}\r\nIcy-MetaData: 1\r\nUser-Agent: Jukelet\r\nAccept: */*\r\n\r\n"
         );
         connection.write_all(request.as_bytes()).map_err(fail)?;
         let mut body = BufReader::new(connection);
@@ -81,38 +81,74 @@ pub fn open(url: &str, titles: Option<Sender<String>>) -> Result<Stream, String>
     Err(format!("{url} moved more than {REDIRECTS} times"))
 }
 
-/// The host, the port and the path of an `http` URL.
+/// A connection to the first address of `host` that takes one: a name may name an address of another family first,
+/// one this machine has no way to.
+fn connect(host: &str, port: u16) -> Result<TcpStream, String> {
+    let addresses = (host, port)
+        .to_socket_addrs()
+        .map_err(|error| format!("{host}: {error}"))?;
+    let mut failure = format!("{host} has no address");
+    for address in addresses {
+        match TcpStream::connect_timeout(&address, PATIENCE) {
+            Ok(connection) => return Ok(connection),
+            Err(error) => failure = format!("{host} ({address}): {error}"),
+        }
+    }
+    Err(failure)
+}
+
+/// The host, the port and the path of an `http` URL. A host that is an IPv6 address is written in brackets.
 fn parts(url: &str) -> Result<(String, u16, String), String> {
     let rest = url.strip_prefix("http://").ok_or_else(|| {
         format!("'{url}' is not a plain HTTP address; this output does not fetch others")
     })?;
-    let (authority, path) = match rest.find('/') {
-        Some(slash) => (&rest[..slash], &rest[slash..]),
-        None => (rest, "/"),
+    let (authority, path) = match rest.find(['/', '?', '#']) {
+        Some(end) if rest[end..].starts_with('/') => (&rest[..end], rest[end..].to_owned()),
+        Some(end) => (&rest[..end], format!("/{}", &rest[end..])),
+        None => (rest, "/".to_owned()),
     };
-    let (host, port) = match authority.rsplit_once(':') {
-        Some((host, port)) => (
-            host,
-            port.parse()
-                .map_err(|_| format!("'{url}' has no valid port"))?,
-        ),
-        None => (authority, 80),
+    let invalid = || format!("'{url}' has no valid port");
+    let (host, port) = match authority.strip_prefix('[') {
+        Some(bracketed) => {
+            let (host, after) = bracketed
+                .split_once(']')
+                .ok_or_else(|| format!("'{url}' has an open bracket"))?;
+            match after.strip_prefix(':') {
+                Some(port) => (host, port.parse().map_err(|_| invalid())?),
+                None if after.is_empty() => (host, 80),
+                None => return Err(invalid()),
+            }
+        }
+        None => match authority.rsplit_once(':') {
+            Some((host, port)) => (host, port.parse().map_err(|_| invalid())?),
+            None => (authority, 80),
+        },
     };
     if host.is_empty() {
         return Err(format!("'{url}' names no host"));
     }
-    Ok((host.to_owned(), port, path.to_owned()))
+    Ok((host.to_owned(), port, path))
 }
 
-/// Where a redirect leads: an absolute address, or a path on the same server.
+/// Where a redirect leads: an absolute address, an address without a scheme, a path on the same server, or a path
+/// beside the one that moved.
 fn resolve(from: &str, location: &str) -> String {
     if location.contains("://") {
         return location.to_owned();
     }
-    let origin_end = from["http://".len()..]
-        .find('/')
-        .map_or(from.len(), |slash| slash + "http://".len());
-    format!("{}{location}", &from[..origin_end])
+    if let Some(rest) = location.strip_prefix("//") {
+        return format!("http://{rest}");
+    }
+    let after_scheme = "http://".len();
+    let origin_end =
+        (from[after_scheme..].find('/')).map_or(from.len(), |slash| slash + after_scheme);
+    let origin = &from[..origin_end];
+    if location.starts_with('/') {
+        return format!("{origin}{location}");
+    }
+    let path = from[origin_end..].split(['?', '#']).next().unwrap_or("");
+    let folder = path.rfind('/').map_or("/", |slash| &path[..=slash]);
+    format!("{origin}{folder}{location}")
 }
 
 fn read_head(body: &mut impl BufRead) -> io::Result<String> {
@@ -224,6 +260,24 @@ mod tests {
             resolve("http://a.example/x", "http://b.example/y"),
             "http://b.example/y"
         );
+        assert_eq!(
+            resolve("http://radio.example:8000/listen/now", "stream.mp3"),
+            "http://radio.example:8000/listen/stream.mp3"
+        );
+        assert_eq!(
+            resolve("http://radio.example:8000", "stream.mp3"),
+            "http://radio.example:8000/stream.mp3"
+        );
+        assert_eq!(
+            resolve("http://radio.example/x", "//cdn.example/y"),
+            "http://cdn.example/y"
+        );
+        assert_eq!(
+            parts("http://[fd00::1]:8000/live").unwrap(),
+            ("fd00::1".into(), 8000, "/live".into())
+        );
+        assert_eq!(parts("http://[fd00::1]/").unwrap().1, 80);
+        assert_eq!(parts("http://radio.example?x=1").unwrap().2, "/?x=1");
     }
 
     /// A server that redirects once and then sends sound with a block of metadata after every four bytes.

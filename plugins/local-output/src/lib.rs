@@ -18,8 +18,9 @@ use jukelet_plugin_api::host_events::HostEvents;
 use jukelet_plugin_api::output::{AcceptedForms, Device, Output, PlayRequest};
 use jukelet_plugin_api::types::{Encoding, Error, PlayableForm};
 use player::{Command, Player, Report, Speaker};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// The identifier of the one device.
@@ -81,38 +82,56 @@ impl Thread {
         let (commands, inbox) = mpsc::channel();
         let (outbox, events) = mpsc::channel();
         std::thread::spawn(move || {
-            // The sound device belongs to this thread: some systems do not let it move between threads.
-            let device = loop {
-                match Rodio::open() {
-                    Ok(device) => break device,
-                    Err(reason) => {
-                        if outbox.send(Event::Ready(Err(reason))).is_err() {
-                            return;
-                        }
-                        // Commands for a device that is not there yet are passed over.
-                        if let Err(RecvTimeoutError::Disconnected) = inbox.recv_timeout(OPEN_AGAIN)
-                        {
-                            return;
-                        }
-                    }
-                }
-            };
-            if outbox.send(Event::Ready(Ok(()))).is_err() {
-                return;
-            }
-            let mut player = Player::new(Box::new(device), volume);
+            // The volume outlives a device that breaks and is opened again.
+            let mut volume = volume;
             loop {
-                let wait = if player.busy() { TURN } else { IDLE };
-                match inbox.recv_timeout(wait) {
-                    Ok(command) => player.handle(command),
-                    Err(RecvTimeoutError::Timeout) => {}
-                    Err(RecvTimeoutError::Disconnected) => return,
-                }
-                player.turn(Instant::now());
-                for report in player.take_reports() {
-                    if outbox.send(Event::Report(report)).is_err() {
-                        return;
+                // The sound device belongs to this thread: some systems do not let it move between threads.
+                let device = loop {
+                    match Rodio::open() {
+                        Ok(device) => break device,
+                        Err(reason) => {
+                            if outbox.send(Event::Ready(Err(reason))).is_err() {
+                                return;
+                            }
+                            // Commands for a device that is not there yet are passed over.
+                            if let Err(RecvTimeoutError::Disconnected) =
+                                inbox.recv_timeout(OPEN_AGAIN)
+                            {
+                                return;
+                            }
+                        }
                     }
+                };
+                if outbox.send(Event::Ready(Ok(()))).is_err() {
+                    return;
+                }
+                let mut player = Player::new(Box::new(device), volume);
+                let broken = loop {
+                    let wait = if player.busy() { TURN } else { IDLE };
+                    match inbox.recv_timeout(wait) {
+                        Ok(command) => player.handle(command),
+                        Err(RecvTimeoutError::Timeout) => {}
+                        Err(RecvTimeoutError::Disconnected) => return,
+                    }
+                    let broken = player.turn(Instant::now());
+                    for report in player.take_reports() {
+                        if outbox.send(Event::Report(report)).is_err() {
+                            return;
+                        }
+                    }
+                    if let Some(reason) = broken {
+                        break reason;
+                    }
+                };
+                volume = player.volume();
+                // The device is gone until it opens again.
+                if outbox
+                    .send(Event::Ready(Err(format!(
+                        "the sound device failed: {broken}"
+                    ))))
+                    .is_err()
+                {
+                    return;
                 }
             }
         });
@@ -147,7 +166,13 @@ impl Runner for Inline {
         if !std::mem::replace(&mut self.ready, true) {
             events.push(Event::Ready(Ok(())));
         }
-        self.player.turn(now);
+        if let Some(reason) = self.player.turn(now) {
+            events.extend(self.player.take_reports().into_iter().map(Event::Report));
+            events.push(Event::Ready(Err(format!(
+                "the sound device failed: {reason}"
+            ))));
+            return events;
+        }
         events.extend(self.player.take_reports().into_iter().map(Event::Report));
         events
     }
@@ -158,24 +183,79 @@ struct Rodio {
     sink: rodio::MixerDeviceSink,
     playing: Option<(rodio::Player, Arc<rodio::queue::SourcesQueueInput>)>,
     amplitude: f32,
+    /// How much sound of the item the device has taken, in nanoseconds: only what was appended, not the silence the
+    /// queue plays while it waits for the decoder.
+    taken: Arc<AtomicU64>,
+    /// Why the device failed, as its error callback said.
+    failed: Arc<Mutex<Option<String>>>,
 }
 
 impl Rodio {
     fn open() -> Result<Self, String> {
-        let mut sink = rodio::DeviceSinkBuilder::open_default_sink()
+        let failed = Arc::new(Mutex::new(None));
+        let said = failed.clone();
+        let mut sink = rodio::DeviceSinkBuilder::from_default_device()
+            .map_err(|error| format!("there is no sound device: {error}"))?
+            .with_error_callback(move |error| {
+                if let Ok(mut said) = said.lock() {
+                    said.get_or_insert_with(|| error.to_string());
+                }
+            })
+            .open_stream()
             .map_err(|error| format!("the sound device could not be opened: {error}"))?;
         sink.log_on_drop(false);
         Ok(Self {
             sink,
             playing: None,
             amplitude: 1.0,
+            taken: Arc::new(AtomicU64::new(0)),
+            failed,
         })
+    }
+}
+
+/// A chunk that counts what of it the device has taken.
+struct Counted {
+    samples: std::vec::IntoIter<rodio::Sample>,
+    channels: rodio::ChannelCount,
+    rate: rodio::SampleRate,
+    /// Nanoseconds a sample lasts.
+    each: u64,
+    taken: Arc<AtomicU64>,
+}
+
+impl Iterator for Counted {
+    type Item = rodio::Sample;
+
+    fn next(&mut self) -> Option<rodio::Sample> {
+        let sample = self.samples.next()?;
+        self.taken.fetch_add(self.each, Ordering::Relaxed);
+        Some(sample)
+    }
+}
+
+impl rodio::Source for Counted {
+    fn current_span_len(&self) -> Option<usize> {
+        Some(self.samples.len())
+    }
+
+    fn channels(&self) -> rodio::ChannelCount {
+        self.channels
+    }
+
+    fn sample_rate(&self) -> rodio::SampleRate {
+        self.rate
+    }
+
+    fn total_duration(&self) -> Option<Duration> {
+        None
     }
 }
 
 impl Speaker for Rodio {
     fn begin(&mut self) {
         self.silence();
+        self.taken.store(0, Ordering::Relaxed);
         let player = rodio::Player::connect_new(self.sink.mixer());
         player.set_volume(self.amplitude);
         // Silence while the decoder is behind, rather than an end.
@@ -186,18 +266,19 @@ impl Speaker for Rodio {
 
     fn append(&mut self, chunk: Chunk) {
         if let Some((_, input)) = &self.playing {
-            input.append(rodio::buffer::SamplesBuffer::new(
-                chunk.channels,
-                chunk.rate,
-                chunk.samples,
-            ));
+            let per_second = u64::from(chunk.rate.get()) * u64::from(chunk.channels.get());
+            input.append(Counted {
+                samples: chunk.samples.into_iter(),
+                channels: chunk.channels,
+                rate: chunk.rate,
+                each: 1_000_000_000 / per_second.max(1),
+                taken: self.taken.clone(),
+            });
         }
     }
 
     fn heard(&self) -> Duration {
-        self.playing
-            .as_ref()
-            .map_or(Duration::ZERO, |(player, _)| player.get_pos())
+        Duration::from_nanos(self.taken.load(Ordering::Relaxed))
     }
 
     fn set_amplitude(&mut self, amplitude: f32) {
@@ -211,6 +292,10 @@ impl Speaker for Rodio {
         if let Some((player, _)) = self.playing.take() {
             player.stop();
         }
+    }
+
+    fn broken(&mut self) -> Option<String> {
+        self.failed.lock().ok()?.take()
     }
 }
 
@@ -270,6 +355,10 @@ impl LocalOutput {
                     self.host.devices_changed();
                 }
                 Event::Ready(Err(reason)) => {
+                    // A device that was there and failed is gone until it opens again.
+                    if std::mem::replace(&mut self.ready, false) {
+                        self.host.devices_changed();
+                    }
                     if self.unready.as_ref() != Some(&reason) {
                         self.log.push(format!(
                             "{reason}; it is tried again every {}s",
@@ -351,7 +440,9 @@ impl Output for LocalOutput {
 
     fn set_volume(&mut self, device: String, percent: u8) -> Result<(), Error> {
         self.known(&device)?;
-        self.runner.send(Command::SetVolume(percent.min(100)));
+        // The player always takes it; it is told at once, so that a question right after has the answer.
+        self.volume = percent.min(100);
+        self.runner.send(Command::SetVolume(self.volume));
         Ok(())
     }
 }
