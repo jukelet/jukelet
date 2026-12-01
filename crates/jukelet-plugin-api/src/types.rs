@@ -72,6 +72,8 @@ pub struct HttpStream {
     /// An absolute URL with the scheme `http` or `https`.
     pub url: String,
     pub encoding: Encoding,
+    /// Whether the stream is live, as a radio station is: it has no end and no length, and cannot be wound.
+    pub live: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

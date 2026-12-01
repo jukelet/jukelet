@@ -24,6 +24,8 @@ pub enum Form {
         scheme: Scheme,
         url: String,
         encoding: Encoding,
+        /// Whether the stream is live, as a radio station is: it has no end and no length.
+        live: bool,
     },
     /// A file on the node.
     LocalFile { path: String, encoding: Encoding },
@@ -269,6 +271,7 @@ mod tests {
             scheme,
             url: "//stream.example/radio.aac".into(),
             encoding: Encoding::default(),
+            live: true,
         }
     }
 
@@ -282,10 +285,13 @@ mod tests {
     /// The same form, stored as `encoding` says.
     fn as_stored(form: Form, encoding: Encoding) -> Form {
         match form {
-            Form::HttpStream { scheme, url, .. } => Form::HttpStream {
+            Form::HttpStream {
+                scheme, url, live, ..
+            } => Form::HttpStream {
                 scheme,
                 url,
                 encoding,
+                live,
             },
             Form::LocalFile { path, .. } => Form::LocalFile { path, encoding },
             other => other,

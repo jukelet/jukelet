@@ -54,7 +54,11 @@ pub fn check(harness: &mut dyn Harness) {
 
     for device in &devices {
         let id = &device.id;
-        let request = |play, form| PlayRequest { play, form };
+        let request = |play, form| PlayRequest {
+            play,
+            form,
+            title: "Jukelet's contract suite".into(),
+        };
 
         // Play, and hear about that request only.
         let form = harness.playable(device);
@@ -132,6 +136,7 @@ pub fn check(harness: &mut dyn Harness) {
         let request = PlayRequest {
             play: 9,
             form: harness.playable(device),
+            title: "Jukelet's contract suite".into(),
         };
         assert_eq!(
             harness.output().play(gone.clone(), request),

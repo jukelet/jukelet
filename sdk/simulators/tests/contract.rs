@@ -23,6 +23,7 @@ fn stream(url: &str) -> PlayableForm {
     PlayableForm::HttpStream(HttpStream {
         url: url.into(),
         encoding: Encoding::default(),
+        live: false,
     })
 }
 
@@ -34,6 +35,7 @@ fn flac(url: &str) -> PlayableForm {
             container: Some("flac".into()),
             codec: Some("flac".into()),
         },
+        live: false,
     })
 }
 
@@ -210,6 +212,7 @@ fn the_simulated_transport_moves_one_step_per_tick() {
             PlayRequest {
                 play: 1,
                 form: file("a.mp3"),
+                title: "A story".into(),
             },
         )
         .unwrap();
@@ -248,6 +251,7 @@ fn the_simulated_transport_moves_one_step_per_tick() {
             PlayRequest {
                 play: 2,
                 form: file("a.mp3"),
+                title: "A story".into(),
             },
         )
         .unwrap();
@@ -258,6 +262,7 @@ fn the_simulated_transport_moves_one_step_per_tick() {
             PlayRequest {
                 play: 3,
                 form: file("b.mp3"),
+                title: "A story".into(),
             },
         )
         .unwrap();
@@ -310,7 +315,11 @@ fn a_simulated_device_keeps_its_volume_and_reports_it() {
 #[test]
 fn a_form_in_an_encoding_the_device_does_not_list_is_refused() {
     let Speakers { mut output, .. } = speakers();
-    let request = |form| PlayRequest { play: 1, form };
+    let request = |form| PlayRequest {
+        play: 1,
+        form,
+        title: "Radio".into(),
+    };
     assert_eq!(
         output.play(
             "jack".into(),

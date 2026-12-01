@@ -46,6 +46,7 @@ pub fn stream(url: &str) -> PlayableForm {
     PlayableForm::HttpStream(HttpStream {
         url: url.into(),
         encoding: Default::default(),
+        live: false,
     })
 }
 

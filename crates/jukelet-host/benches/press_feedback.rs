@@ -160,6 +160,7 @@ impl Plugins for Bench {
             let stream = PlayableForm::HttpStream(HttpStream {
                 url: format!("http://stream.example/{index}.mp3"),
                 encoding: Default::default(),
+                live: false,
             });
             Entry::track(
                 &format!("track-{index}"),

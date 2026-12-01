@@ -47,6 +47,8 @@ pub struct PlayRequest {
     pub play: u64,
     /// A form the device accepts, after any transformer.
     pub form: PlayableForm,
+    /// The item's title as the household knows it, for a device that shows what it plays.
+    pub title: String,
 }
 
 /// How far a request has played.
