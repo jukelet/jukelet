@@ -114,6 +114,7 @@ fn setup(screens: BTreeMap<ConfigKey, Screen>) -> Setup {
         default_output: key("living-room"),
         transformers: Vec::new(),
         light: None,
+        volume_ceiling: 100,
     }
 }
 

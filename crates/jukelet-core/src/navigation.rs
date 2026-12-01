@@ -116,6 +116,8 @@ struct Shown {
 pub(crate) enum Pressed {
     /// Navigation dealt with it; these are the events.
     Handled(Vec<Output>),
+    /// The key steps the volume of the station's output by this much.
+    Volume { by: i8 },
     /// The key shows this item, from this placement.
     Item {
         item: ItemId,
@@ -269,6 +271,7 @@ impl Navigation {
         let trail = &mut shown.trail;
         let to = match target {
             Some(Target::Item(item)) => return Pressed::Item { item, origin },
+            Some(Target::Action(Action::Volume { by })) => return Pressed::Volume { by },
             Some(Target::Screen(to)) if self.screens.contains_key(&to) => {
                 let to = Visit {
                     screen: to,
@@ -477,6 +480,8 @@ fn tile(
         Some(Target::Screen(to)) => (lead.screens.get(to).map(Screen::name), None),
         Some(Target::Action(Action::Back)) => (None, Some("↩")),
         Some(Target::Action(Action::Home)) => (None, Some("🏠")),
+        Some(Target::Action(Action::Volume { by })) if *by < 0 => (None, Some("🔉")),
+        Some(Target::Action(Action::Volume { .. })) => (None, Some("🔊")),
         // Composed by `shows`; a widget's own label and icon are what it shows while it has nothing to show.
         Some(Target::Widget(_)) | None => (None, None),
     };
@@ -489,7 +494,7 @@ fn tile(
         true => named.unwrap_or_default().into(),
         false => label.into(),
     };
-    // "Back" and "home" have an icon of their own unless the placement gives one.
+    // "Back", "home" and the volume have an icon of their own unless the placement gives one.
     let icon = icon
         .cloned()
         .or_else(|| own.map(|icon| Icon::Emoji(icon.into())));

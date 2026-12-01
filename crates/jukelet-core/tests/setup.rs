@@ -60,6 +60,7 @@ fn setup(
         default_output: key(output),
         transformers: Vec::new(),
         light,
+        volume_ceiling: 100,
     }
 }
 

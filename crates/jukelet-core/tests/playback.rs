@@ -89,6 +89,7 @@ fn node() -> Core {
         default_output: living_room(),
         transformers: vec![Transformer::FileServer, Transformer::StreamProxy],
         light: None,
+        volume_ceiling: 100,
     })
 }
 
