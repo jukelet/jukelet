@@ -229,6 +229,9 @@ pub struct Node {
     waiting: Option<PinJob>,
     /// Whether the node gives the core what it kept before, when a lock that comes back is not a new one.
     restoring: bool,
+    /// The profiles a press was refused for while the lock that holds now holds, journaled once each, so that a
+    /// child pressing on does not push the wrong PINs out of the journal (found by the review of A3).
+    refused: BTreeSet<ConfigKey>,
     /// Time that went by and has not been handed to the core yet.
     unspent: Duration,
     /// How long until the items that sources could not reach are asked for again, while there are any.
@@ -453,6 +456,7 @@ impl Node {
             checking: false,
             waiting: None,
             restoring: false,
+            refused: BTreeSet::new(),
             unspent: Duration::ZERO,
             describe_again: (!unreached.is_empty()).then_some(DESCRIBE_SOON),
             unreached,
@@ -1323,15 +1327,19 @@ impl Node {
                             if !self.restoring {
                                 blocked.push(Blocking::Locked { seconds: *seconds });
                             }
+                            self.refused.clear();
                         }
+                        Event::SwitchingUnlocked => self.refused.clear(),
                         Event::ProfileSwitchRefused {
                             profile,
                             why: jukelet_core::SwitchRefusal::Locked,
                             surface,
-                        } => blocked.push(Blocking::Refused {
-                            profile: profile.clone(),
-                            surface: surface.and_then(|surface| self.surface_name(surface)),
-                        }),
+                        } if self.refused.insert(profile.clone()) => {
+                            blocked.push(Blocking::Refused {
+                                profile: profile.clone(),
+                                surface: surface.and_then(|surface| self.surface_name(surface)),
+                            });
+                        }
                         _ => {}
                     }
                     self.follow(&event);
@@ -1378,7 +1386,7 @@ impl Node {
             }
         }
         for what in blocked {
-            self.journal_blocked(what);
+            self.journal_blocked(what, &mut failed);
         }
         self.publish();
         // What came of a PIN is a step of its own, as the answer of a device is.
@@ -1503,34 +1511,44 @@ impl Node {
         self.restoring = false;
     }
 
-    /// Journals an interaction the station blocked, with the time of the node's clock, and keeps the journal to
-    /// [`BLOCKED_KEPT`] entries; a store that does not take it is said in the log. The core has no clock of the day:
-    /// the time an entry was written is the host's to give, as with every journal it keeps.
-    fn journal_blocked(&mut self, what: jukelet_api::station::Blocking) {
+    /// Journals an interaction the station blocked, with the time of the node's clock and the station, and keeps the
+    /// journal to [`BLOCKED_KEPT`] entries. An entry the store does not take is lost: it is said in the log and told
+    /// to the core as every state not kept is, through `failed`; older entries that could not be dropped are said
+    /// alone, since nothing is lost. The core has no clock of the day: the time an entry was written is the host's to
+    /// give, as with every journal it keeps.
+    fn journal_blocked(&mut self, what: Blocking, failed: &mut Vec<String>) {
         let at = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |since| since.as_millis() as u64);
-        let entry =
-            serde_json::to_vec(&Journaled { at, what }).expect("an entry is written as JSON");
+        let station = self.config.station.key.clone();
+        let entry = serde_json::to_vec(&Journaled { at, station, what })
+            .expect("an entry is written as JSON");
         let appended = self.store.apply(vec![jukelet_core::storage::Write::Append {
             journal: BLOCKED.into(),
             entry,
         }]);
-        let result = appended.and_then(|positions| match positions.first() {
-            Some(&position) if position > BLOCKED_KEPT => {
-                (self
-                    .store
-                    .apply(vec![jukelet_core::storage::Write::Truncate {
-                        journal: BLOCKED.into(),
-                        before: position - BLOCKED_KEPT + 1,
-                    }]))
-                .map(drop)
+        let position = match appended {
+            Ok(positions) => positions.first().copied(),
+            Err(error) => {
+                self.log.push(format!(
+                    "a blocked interaction was not journaled: {error}; it is lost"
+                ));
+                failed.push(error.to_string());
+                return;
             }
-            _ => Ok(()),
-        });
-        if let Err(error) = result {
+        };
+        let Some(position) = position.filter(|position| *position > BLOCKED_KEPT) else {
+            return;
+        };
+        let dropped = self
+            .store
+            .apply(vec![jukelet_core::storage::Write::Truncate {
+                journal: BLOCKED.into(),
+                before: position - BLOCKED_KEPT + 1,
+            }]);
+        if let Err(error) = dropped {
             self.log.push(format!(
-                "a blocked interaction could not be journaled: {error}"
+                "the oldest blocked interactions could not be dropped from the journal: {error}"
             ));
         }
     }
@@ -2084,10 +2102,12 @@ pub(crate) const BLOCKED: &str = "blocked";
 /// How many entries of [`BLOCKED`] are kept; older ones are dropped.
 const BLOCKED_KEPT: u64 = 1000;
 
-/// An entry of [`BLOCKED`]: when, in milliseconds since 1970 in UTC as the node's clock had it, and what.
+/// An entry of [`BLOCKED`]: when, in milliseconds since 1970 in UTC as the node's clock had it, on which station,
+/// and what.
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(crate) struct Journaled {
     pub(crate) at: u64,
+    pub(crate) station: ConfigKey,
     pub(crate) what: Blocking,
 }
 

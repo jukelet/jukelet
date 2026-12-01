@@ -204,8 +204,9 @@ impl Node {
         Ok(self.profiles())
     }
 
-    /// `station.blocked`: the interactions the station blocked, as the node journaled them, oldest first, at most
-    /// [`BLOCKED_AT_ONCE`] of them. An entry the node cannot read is passed over and said in the log.
+    /// `station.blocked`: the interactions the station blocked, as the node journaled them, oldest first, from at most
+    /// [`BLOCKED_AT_ONCE`] entries of the journal, which those of other stations share. An entry the node cannot read
+    /// is passed over and said in the log.
     pub fn station_blocked(&mut self, query: &Blocked) -> Result<Interactions, Error> {
         self.station(&query.station)?;
         let from = query.after.map_or(1, |after| after.saturating_add(1));
@@ -218,6 +219,8 @@ impl Node {
         let mut blocked = Vec::new();
         for entry in entries {
             match serde_json::from_slice::<super::Journaled>(&entry.entry) {
+                // Of another station of the node (found by the review of A3).
+                Ok(journaled) if journaled.station != query.station => {}
                 Ok(journaled) => blocked.push(Interaction {
                     position: entry.position,
                     at: utc(journaled.at),

@@ -550,7 +550,7 @@ fn the_journal_of_blocked_interactions_is_bounded() {
     let plugins = Simulated::default();
     let mut node = Node::start(&config, &plugins, None).unwrap();
     for seconds in 1..=1002 {
-        node.journal_blocked(Blocking::Locked { seconds });
+        node.journal_blocked(Blocking::Locked { seconds }, &mut Vec::new());
     }
     let station = config.station.key.clone();
     let blocked = node
@@ -567,6 +567,25 @@ fn the_journal_of_blocked_interactions_is_bounded() {
     assert!(
         !log.iter()
             .any(|line| line.contains("could not be journaled")),
+        "{log:?}"
+    );
+}
+
+/// A blocked interaction the store does not take is said, and the core is told, as every state not kept is.
+#[test]
+fn a_blocked_interaction_not_journaled_is_said_and_told() {
+    let config = parse(HOUSEHOLD, "home.yaml").unwrap();
+    let plugins = Simulated::default();
+    let folder = std::env::temp_dir();
+    let mut node = Node::start_keeping(&folder, Box::new(Broken), &config, &plugins, None).unwrap();
+    node.take_log();
+    let mut failed = Vec::new();
+    node.journal_blocked(Blocking::Locked { seconds: 60 }, &mut failed);
+    assert_eq!(failed, ["the store failed: the card is gone"]);
+    let log = node.take_log();
+    assert!(
+        log.iter()
+            .any(|line| line.contains("a blocked interaction was not journaled")),
         "{log:?}"
     );
 }
