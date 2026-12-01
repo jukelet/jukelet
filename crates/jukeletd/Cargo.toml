@@ -24,3 +24,6 @@ jukelet-plugin-radio = { workspace = true }
 jukelet-plugin-simulators = { workspace = true }
 jukelet-plugin-sonos = { workspace = true }
 jukelet-plugin-streamdeck = { workspace = true }
+rpassword = { workspace = true }
+serde_json = { workspace = true, features = ["std"] }
+ureq = { workspace = true }
