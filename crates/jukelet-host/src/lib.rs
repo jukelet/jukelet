@@ -11,6 +11,7 @@ use jukelet_render as _;
 
 pub mod config;
 pub mod http;
+pub mod identity;
 pub mod node;
 pub mod pictures;
 mod proxy;
