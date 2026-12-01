@@ -58,6 +58,7 @@
   - [0027. Rust form of the plugin contract](adr/0027-rust-form-of-the-plugin-contract.md)
   - [0028. The node's state folder](adr/0028-node-state-folder.md)
   - [0029. An own client for Sonos speakers](adr/0029-sonos-client.md)
+  - [0030. The node's own audio output](adr/0030-local-audio-output.md)
 
 # About
 
