@@ -115,11 +115,14 @@ fn decode(origin: &Origin, out: &SyncSender<Decoded>, stop: &AtomicBool) -> Resu
                 let first = !reopened;
                 reopened = true;
                 opened.push(now);
+                // A station that is busy, at first or when it is opened again, is asked once more a moment later:
+                // a server that counts listeners may still count the one that just left.
                 let stream = match http::open(url, Some(titles_in.clone())) {
                     Ok(stream) => stream,
-                    // A station that is busy at first is asked once more, a moment later.
-                    Err(failure) if first && http::busy(&failure) => {
-                        let again = Instant::now() + BUSY;
+                    Err(http::Failure {
+                        busy: Some(wait), ..
+                    }) => {
+                        let again = Instant::now() + wait;
                         while Instant::now() < again {
                             if stop.load(Ordering::Relaxed) {
                                 return Ok(());
@@ -129,7 +132,7 @@ fn decode(origin: &Origin, out: &SyncSender<Decoded>, stop: &AtomicBool) -> Resu
                         http::open(url, Some(titles_in.clone()))
                             .map_err(|again| format!("{again}, also when asked again"))?
                     }
-                    Err(failure) => return Err(failure),
+                    Err(failure) => return Err(failure.message),
                 };
                 let hint = media_type_of(url).map(str::to_owned).or_else(|| {
                     let named = stream.media_type.as_deref()?;
@@ -158,9 +161,6 @@ fn decode(origin: &Origin, out: &SyncSender<Decoded>, stop: &AtomicBool) -> Resu
         }
     }
 }
-
-/// How long a station whose server is busy at first is waited for before it is asked once more.
-const BUSY: Duration = Duration::from_secs(3);
 
 /// How often a station's stream that ends is opened again within [`REOPENING`] before it counts as failed.
 const REOPENINGS: usize = 3;

@@ -28,17 +28,57 @@ pub struct Stream {
     pub media_type: Option<String>,
 }
 
-/// Whether a failure to open is a server that is busy for now, which may take the stream a moment later: 403, which
-/// a station's server answers when it has as many listeners from one address as it takes, 429 and 503.
-pub fn busy(failure: &str) -> bool {
-    [" answered 403", " answered 429", " answered 503"]
+/// Why a stream did not open, and how long to wait before asking again if its server is busy for now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Failure {
+    pub message: String,
+    /// Set for a server that is busy for now and may take the stream a moment later: 429 and 503, and a 403 whose words
+    /// say it has as many listeners as it takes; the wait its `Retry-After` asks for, up to [`LONGEST_WAIT`], or
+    /// [`BUSY`] without one.
+    pub busy: Option<Duration>,
+}
+
+impl From<String> for Failure {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            busy: None,
+        }
+    }
+}
+
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+/// How long a busy server is waited for when it does not say.
+pub const BUSY: Duration = Duration::from_secs(3);
+/// The longest a server's `Retry-After` is followed.
+pub const LONGEST_WAIT: Duration = Duration::from_secs(10);
+
+/// Whether an answer says that its server is busy for now, and how long it asks to be left alone.
+fn busy(status: u16, reason: &str, retry_after: Option<&str>) -> Option<Duration> {
+    let words = reason.to_ascii_lowercase();
+    let full = ["too many", "client", "full", "busy", "capacity"]
         .iter()
-        .any(|code| failure.contains(code))
+        .any(|word| words.contains(word));
+    match status {
+        429 | 503 => Some(
+            retry_after
+                .and_then(|seconds| seconds.trim().parse::<u64>().ok())
+                .map_or(BUSY, Duration::from_secs)
+                .min(LONGEST_WAIT),
+        ),
+        403 if full => Some(BUSY),
+        _ => None,
+    }
 }
 
 /// Opens a stream at a URL with the scheme `http`, following redirects to `http` addresses. Titles that the station
 /// names in its ICY metadata are sent to `titles`.
-pub fn open(url: &str, titles: Option<Sender<String>>) -> Result<Stream, String> {
+pub fn open(url: &str, titles: Option<Sender<String>>) -> Result<Stream, Failure> {
     let mut url = url.to_owned();
     for _ in 0..=REDIRECTS {
         let (host, port, path) = parts(&url)?;
@@ -89,13 +129,16 @@ pub fn open(url: &str, titles: Option<Sender<String>>) -> Result<Stream, String>
             }
             // The words of the status say why, as "Too many clients connected" does.
             status => {
-                return Err(format!("{url} answered {status} {reason}")
-                    .trim_end()
-                    .to_owned());
+                return Err(Failure {
+                    message: format!("{url} answered {status} {reason}")
+                        .trim_end()
+                        .to_owned(),
+                    busy: busy(status, &reason, header("retry-after").as_deref()),
+                });
             }
         }
     }
-    Err(format!("{url} moved more than {REDIRECTS} times"))
+    Err(format!("{url} moved more than {REDIRECTS} times").into())
 }
 
 /// A connection to the first address of `host` that takes one: a name may name an address of another family first,
@@ -202,10 +245,9 @@ fn parse_head(head: &str) -> Result<Head, String> {
         .and_then(|code| code.parse().ok())
         .filter(|_| status_line.starts_with("HTTP/") || status_line.starts_with("ICY "))
         .ok_or_else(|| format!("'{status_line}' is not an HTTP status line"))?;
-    let reason = (status_line.splitn(3, ' ').nth(2))
-        .unwrap_or_default()
-        .trim()
-        .to_owned();
+    let reason = (status_line.split_whitespace().skip(2))
+        .collect::<Vec<_>>()
+        .join(" ");
     let headers = lines
         .filter_map(|line| line.split_once(':'))
         .map(|(name, value)| (name.trim().to_ascii_lowercase(), value.trim().to_owned()))
@@ -275,6 +317,32 @@ mod tests {
     use super::*;
     use std::net::TcpListener;
     use std::sync::mpsc;
+
+    /// Only a server that is busy for now is asked again: 429 and 503, and a 403 that says it is full, waiting what
+    /// `Retry-After` asks for, within reason; a 403 that forbids, and a 404, fail at once.
+    #[test]
+    fn a_busy_server_is_told_from_one_that_refuses() {
+        assert_eq!(busy(403, "Too many clients connected", None), Some(BUSY));
+        assert_eq!(busy(403, "Forbidden", None), None);
+        assert_eq!(busy(404, "Not Found", None), None);
+        assert_eq!(
+            busy(503, "Service Unavailable", Some("5")),
+            Some(Duration::from_secs(5))
+        );
+        assert_eq!(
+            busy(429, "Too Many Requests", Some("3600")),
+            Some(LONGEST_WAIT)
+        );
+        assert_eq!(
+            busy(503, "", Some("Wed, 21 Oct 2026 07:28:00 GMT")),
+            Some(BUSY)
+        );
+        let head = parse_head("HTTP/1.1  503   Service  Unavailable\r\n").unwrap();
+        assert_eq!(
+            (head.status, head.reason.as_str()),
+            (503, "Service Unavailable")
+        );
+    }
 
     #[test]
     fn a_title_is_read_from_icy_metadata() {
