@@ -290,7 +290,7 @@
             ]
           },
           "item-type": {
-            "description": "The item's type, as configuration writes it: `album`, `folder`.",
+            "description": "The item's type, as configuration writes it: `album`, `folder`. A behaviour that does not apply to it has its\ndefault.",
             "type": [
               "string",
               "null"
@@ -1090,7 +1090,7 @@
             "name": "item-type",
             "required": false,
             "schema": {
-              "description": "The item's type, as configuration writes it: `album`, `folder`.",
+              "description": "The item's type, as configuration writes it: `album`, `folder`. A behaviour that does not apply to it has its\ndefault.",
               "type": [
                 "string",
                 "null"

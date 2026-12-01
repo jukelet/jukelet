@@ -242,12 +242,19 @@ impl Definitions {
     ///
     /// # Panics
     ///
-    /// If the definition's default is not a value of its kind: that is a mistake in the program, not in a
-    /// configuration.
+    /// If the definition's default is not a value of its kind, or it has no place where a value may be set: that is a
+    /// mistake in the program, not in a configuration.
     pub fn with(mut self, definition: Definition) -> Self {
         assert!(
             definition.kind.admits(&definition.default),
             "the default of '{}' is not one of its values",
+            definition.key
+        );
+        assert!(
+            Content::ALL
+                .into_iter()
+                .any(|content| definition.places.allows(content)),
+            "'{}' has no place where a value may be set",
             definition.key
         );
         self.0.insert(definition.key.clone(), definition);
@@ -443,8 +450,13 @@ impl Behaviours {
     /// The value of the behaviour `key` in this context, from the highest rung that sets one, or its default;
     /// none if there is no such behaviour. This is [`resolve`](Self::resolve) without saying where the value comes
     /// from, for code that asks for many values at once, such as a screen's tiles.
+    ///
+    /// For an item of a type the behaviour does not apply to, the value is the default: no place sets it there.
     pub fn value(&self, key: &BehaviourKey, context: &Context) -> Option<&Value> {
         let definition = self.definitions.get(key)?;
+        if !applies(definition, context) {
+            return Some(&definition.default);
+        }
         let set = (self.ladder(context).into_iter())
             .find_map(|(_, values)| values.and_then(|values| values.get(key)));
         Some(set.unwrap_or(&definition.default))
@@ -458,10 +470,14 @@ impl Behaviours {
 
     /// Every value of the behaviour `key` that applies in this context, from the highest rung down and ending with
     /// the default: the first is the value, and each one is what would apply if the places above it were cleared.
-    /// None if there is no such behaviour.
+    /// None if there is no such behaviour. For an item of a type the behaviour does not apply to, the default alone.
     pub fn explain(&self, key: &BehaviourKey, context: &Context) -> Option<Vec<Resolved<'_>>> {
         let definition = self.definitions.get(key)?;
-        let mut found: Vec<Resolved> = (self.ladder(context).into_iter())
+        let ladder = match applies(definition, context) {
+            true => self.ladder(context).to_vec(),
+            false => Vec::new(),
+        };
+        let mut found: Vec<Resolved> = (ladder.into_iter())
             .filter_map(|(rung, values)| {
                 let value = values?.get(key)?;
                 Some(Resolved {
@@ -539,6 +555,14 @@ impl Behaviours {
     }
 }
 
+/// Whether the behaviour applies to the item of the context: it does unless the item's type is known and is not
+/// one the definition names.
+fn applies(definition: &Definition, context: &Context) -> bool {
+    context
+        .item_type
+        .is_none_or(|item_type| definition.applies_to(item_type))
+}
+
 /// The place of a rung that a context reaches; the context has whatever the rung needs.
 fn place(rung: Rung, context: &Context) -> Place {
     let profile = || context.profile.cloned();
@@ -585,8 +609,17 @@ pub(crate) struct Reader<'a, P: FnMut(String, String)> {
 }
 
 impl<P: FnMut(String, String)> Reader<'_, P> {
-    /// The household's `behaviours`, or a profile's: values for every item, and maps by item type.
-    pub fn typed(&mut self, at: &str, written: &Map<String, Json>) -> Typed {
+    /// The household's `behaviours`: values for every item, and maps by item type.
+    pub fn household(&mut self, at: &str, written: &Map<String, Json>) -> Typed {
+        self.typed(at, written, false)
+    }
+
+    /// A profile's `behaviours`, as the household's.
+    pub fn profile(&mut self, at: &str, written: &Map<String, Json>) -> Typed {
+        self.typed(at, written, true)
+    }
+
+    fn typed(&mut self, at: &str, written: &Map<String, Json>, profile: bool) -> Typed {
         let mut typed = Typed::default();
         for (name, value) in written {
             let path = format!("{at}.{name}");
@@ -599,6 +632,10 @@ impl<P: FnMut(String, String)> Reader<'_, P> {
             }
             let Ok(item_type) = name.parse::<ItemType>() else {
                 let message = match name.as_str() {
+                    "profiles" if profile => String::from(
+                        "there is no behaviour or item type 'profiles'; a profile's `behaviours` are its own, and \
+                         another profile's are written in that profile",
+                    ),
                     "profiles" => String::from(
                         "there is no behaviour or item type 'profiles'; the values of a profile are written in its \
                          own `behaviours`",
@@ -649,15 +686,7 @@ impl<P: FnMut(String, String)> Reader<'_, P> {
         for (name, value) in written {
             let path = format!("{at}.{name}");
             if name != "profiles" {
-                if !name.contains('.') && name.parse::<ItemType>().is_ok() {
-                    (self.problem)(
-                        path,
-                        format!(
-                            "values by item type are written in the household's or a profile's `behaviours`; \
-                             '{name}' is not a behaviour"
-                        ),
-                    );
-                } else if let Some((key, value)) = self.value(&path, name, value, content, None) {
+                if let Some((key, value)) = self.untyped(&path, name, value, content) {
                     audience.everyone.insert(key, value);
                 }
                 continue;
@@ -687,7 +716,7 @@ impl<P: FnMut(String, String)> Reader<'_, P> {
                 let mut values = Values::new();
                 for (name, value) in map {
                     let path = format!("{path}.{name}");
-                    if let Some((key, value)) = self.value(&path, name, value, content, None) {
+                    if let Some((key, value)) = self.untyped(&path, name, value, content) {
                         values.insert(key, value);
                     }
                 }
@@ -697,6 +726,25 @@ impl<P: FnMut(String, String)> Reader<'_, P> {
             }
         }
         audience
+    }
+
+    /// One value at a place that takes no maps by item type: a screen, a placement or an item.
+    fn untyped(
+        &mut self,
+        path: &str,
+        name: &str,
+        written: &Json,
+        content: Content,
+    ) -> Option<(BehaviourKey, Value)> {
+        if !name.contains('.') && name.parse::<ItemType>().is_ok() {
+            let message = format!(
+                "values by item type are written in the household's or a profile's `behaviours`; '{name}' is not a \
+                 behaviour"
+            );
+            (self.problem)(path.into(), message);
+            return None;
+        }
+        self.value(path, name, written, content, None)
     }
 
     /// The values of one map of behaviours.

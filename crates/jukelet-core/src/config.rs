@@ -1305,10 +1305,10 @@ pub fn validate_with(
         profiles: &profiles,
         problem: &mut problem,
     };
-    behaviours.set_household(reader.typed("behaviours", &document.behaviours));
+    behaviours.set_household(reader.household("behaviours", &document.behaviours));
     for (key, profile) in &document.profiles {
         let at = format!("profiles.{key}.behaviours");
-        behaviours.set_profile(key.clone(), reader.typed(&at, &profile.behaviours));
+        behaviours.set_profile(key.clone(), reader.profile(&at, &profile.behaviours));
     }
     for (key, screen) in &document.screens {
         let at = format!("screens.{key}.behaviours");

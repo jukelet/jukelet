@@ -278,7 +278,10 @@ export interface components {
             behaviour: string;
             /** @description The item, by its Jukelet identifier. */
             item?: string | null;
-            /** @description The item's type, as configuration writes it: `album`, `folder`. */
+            /**
+             * @description The item's type, as configuration writes it: `album`, `folder`. A behaviour that does not apply to it has its
+             *     default.
+             */
             "item-type"?: string | null;
             /** @description A placement of the screen. Its item is the item, unless one is given. */
             placement?: string | null;
