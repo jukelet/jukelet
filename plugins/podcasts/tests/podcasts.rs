@@ -242,7 +242,7 @@ fn episodes_come_newest_first_with_their_day_length_picture_and_file() {
     };
     assert_eq!(
         form(&mut source, "episode/stories/story-3"),
-        stream("https://media.test/owl.m4a", Some("mp4"), Some("aac"))
+        stream("https://media.test/owl.m4a", Some("mp4"), None)
     );
     assert_eq!(
         form(&mut source, "episode/stories/story-2"),
@@ -494,4 +494,57 @@ fn a_feed_in_another_encoding_is_read_and_a_space_in_a_file_name_is_kept() {
             live: false,
         })]
     );
+}
+
+/// Found by the second review of G3: a feed that keeps only its newest episodes drops one as a new one comes out, and
+/// a page that ended on the one dropped continues where it would have, neither repeating nor skipping one.
+#[test]
+fn a_page_whose_last_episode_left_the_feed_continues_from_where_it_was() {
+    let feed = |guids: &[&str]| {
+        let items: String = (guids.iter().enumerate())
+            .map(|(age, guid)| {
+                format!(
+                    "<item><title>{guid}</title><guid>{guid}</guid><pubDate>{} Nov 2026 19:00 GMT</pubDate>\
+                     <enclosure url=\"https://media.test/{guid}.mp3\" type=\"audio/mpeg\"/></item>",
+                    28 - age
+                )
+            })
+            .collect();
+        format!("<rss version=\"2.0\"><channel><title>Stories</title>{items}</channel></rss>")
+    };
+    let feeds = Feeds::with(&[(STORIES, &feed(&["d", "c", "b", "a"]))]);
+    let mut source = source(&feeds, Duration::ZERO);
+    let first = source
+        .children(
+            "feed/stories".into(),
+            Page {
+                cursor: None,
+                limit: 2,
+            },
+        )
+        .unwrap();
+    // A new episode comes out, and c, the last of the first page, leaves the feed.
+    feeds.answer(STORIES, Ok(&feed(&["e", "d", "b", "a"])));
+    let second = source
+        .children(
+            "feed/stories".into(),
+            Page {
+                cursor: first.next,
+                limit: 2,
+            },
+        )
+        .unwrap();
+    let ids: Vec<String> = (first.items.into_iter().chain(second.items))
+        .map(|item| item.external)
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            "episode/stories/d",
+            "episode/stories/c",
+            "episode/stories/b",
+            "episode/stories/a"
+        ]
+    );
+    assert_eq!(second.next, None);
 }
