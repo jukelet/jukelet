@@ -202,6 +202,13 @@ mod tests {
     #[test]
     fn the_proxy_serves_so_many_streams_at_once() {
         let _turn = TURN.lock().unwrap();
+        // A thread of another test gives its place back a moment after that test has its answer.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while super::OPEN.load(std::sync::atomic::Ordering::Acquire) > 0
+            && std::time::Instant::now() < deadline
+        {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
         let open: Vec<Slot> = (0..STREAMS).map_while(|_| Slot::take()).collect();
         assert_eq!(open.len(), STREAMS);
         assert!(Slot::take().is_none());
