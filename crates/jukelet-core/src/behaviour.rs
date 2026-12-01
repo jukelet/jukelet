@@ -22,8 +22,8 @@
 //! collections, which share rungs 6 and 7 with screens, come with collections.
 //!
 //! The behaviours of the core and of plugins are registered with their features; [`Definitions::built_in`] has
-//! those this program knows: so far the overrides of an item's name, icon and visibility ([`LABEL`], [`ICON`],
-//! [`HIDDEN`]; F-SRC-6).
+//! those this program knows: the overrides of an item's name, icon and visibility ([`LABEL`], [`ICON`], [`HIDDEN`];
+//! F-SRC-6), what entering a container does and how its entries are sorted ([`ON_ENTER`], [`SORT`]; F-BEH-2).
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
@@ -300,13 +300,34 @@ pub const ICON: &str = "core.icon";
 /// profile (F-SRC-6). Set on items only.
 pub const HIDDEN: &str = "core.hidden";
 
+/// `core.on-enter`: what a press on a container does (F-BEH-2): `list` shows its entries on a screen of their own,
+/// `play` plays it as a whole where its source can, and lists it otherwise. A container is an item with entries; the
+/// item types it is set by are [`CONTAINERS`]. What plays after an entry (`core.next`) comes with the queue.
+pub const ON_ENTER: &str = "core.on-enter";
+/// `core.sort`: the order of a container's entries on its list: `source`, as the source lists them, or `title`, by
+/// their names as shown (F-BEH-2).
+pub const SORT: &str = "core.sort";
+/// The values of [`ON_ENTER`].
+pub const LIST: &str = "list";
+pub const PLAY: &str = "play";
+/// The values of [`SORT`].
+pub const AS_THE_SOURCE: &str = "source";
+pub const BY_TITLE: &str = "title";
+/// The item types whose rungs set [`ON_ENTER`] and [`SORT`]: the kinds of items that hold entries.
+pub const CONTAINERS: [ItemType; 4] = [
+    ItemType::Album,
+    ItemType::Folder,
+    ItemType::Playlist,
+    ItemType::Podcast,
+];
+
 /// The behaviours a node knows, by key.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Definitions(BTreeMap<BehaviourKey, Definition>);
 
 impl Definitions {
-    /// The behaviours of this program: the overrides of an item's name, icon and visibility (F-SRC-6). What happens
-    /// when entering an item (F-BEH-2) comes with its feature.
+    /// The behaviours of this program: the overrides of an item's name, icon and visibility (F-SRC-6), and what
+    /// entering a container does and in which order its entries are listed (F-BEH-2).
     pub fn built_in() -> Self {
         let on_items = Places {
             household: false,
@@ -322,10 +343,19 @@ impl Definitions {
             applies_to: vec![],
             places: on_items,
         };
+        let containers = |key: &str, words: [&str; 2]| Definition {
+            key: key.parse().expect("the core's behaviours have valid keys"),
+            kind: Kind::OneOf(words.map(String::from).to_vec()),
+            default: Value::Text(words[0].into()),
+            applies_to: CONTAINERS.to_vec(),
+            places: Places::EVERYWHERE,
+        };
         Self::default()
             .with(definition(LABEL, Kind::Text, Value::Text(String::new())))
             .with(definition(ICON, Kind::Icon, Value::Icon(None)))
             .with(definition(HIDDEN, Kind::Boolean, Value::Boolean(false)))
+            .with(containers(ON_ENTER, [LIST, PLAY]))
+            .with(containers(SORT, [AS_THE_SOURCE, BY_TITLE]))
     }
 
     /// These definitions and `definition`, which takes the place of one with the same key.

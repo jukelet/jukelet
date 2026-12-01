@@ -512,7 +512,7 @@ fn the_behaviours_of_this_program_are_the_overrides_of_items() {
         ),
         (
             "behaviours.core.next".into(),
-            "there is no behaviour 'core.next'; there are core.hidden, core.icon and core.label".into(),
+            "there is no behaviour 'core.next'; there are core.hidden, core.icon, core.label, core.on-enter and core.sort".into(),
         ),
         (
             "screens.stories.behaviours.core.hidden".into(),
