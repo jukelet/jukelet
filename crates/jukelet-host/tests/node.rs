@@ -688,11 +688,12 @@ fn a_late_start_after_the_timeout_is_stopped_again_and_logged() {
     assert!(log[2].contains("is no longer told to stop"), "{log:#?}");
 }
 
-/// A device that declares anew what it accepts is attached anew, so that the core resolves against what it declares
-/// now; one that declares the same is left as it is (found by the review of C1).
+/// A device that declares anew what it accepts while it plays stays attached and keeps what it plays, which a stop
+/// still reaches (found by the reviews of C1 and C7); one that declares the same is left as it is.
 #[test]
-fn an_output_that_declares_anew_is_attached_anew() {
-    use jukelet_core::Event;
+fn an_output_that_declares_anew_keeps_what_it_plays() {
+    use jukelet_api::playback::Stop;
+    use jukelet_plugin_api::output::Transport as Reported;
     let config = parse(
         &HOUSEHOLD.replacen("plugin: simulated-output", "plugin: fickle-output", 1),
         "home.yaml",
@@ -701,23 +702,27 @@ fn an_output_that_declares_anew_is_attached_anew() {
     let plugins = Simulators::default();
     let mut node = Node::start(&config, &plugins, None).unwrap();
     let state = plugins.fickle.borrow().clone().unwrap();
+    let surface = plugins.surface.borrow().clone().unwrap();
     node.pump();
     node.take_events();
-    let output: jukelet_domain::id::ConfigKey = "browser/tab".parse().unwrap();
 
     state.borrow_mut().declare(&[]);
     node.pump();
     assert_eq!(node.take_events(), [], "nothing changed");
 
+    surface.borrow_mut().press("deck", 0, 0).unwrap();
+    node.pump();
+    let play = state.borrow().played[0];
+    state.borrow_mut().report(play, Reported::Playing);
+    node.pump();
+    node.take_events();
+
     state.borrow_mut().declare(&["aac", "mp3"]);
     node.pump();
-    assert_eq!(
-        node.take_events(),
-        [
-            Event::OutputDetached {
-                output: output.clone()
-            },
-            Event::OutputAttached { output }
-        ]
-    );
+    assert_eq!(node.take_events(), [], "it stays attached");
+    node.stop(&Stop {
+        output: "browser/tab".parse().unwrap(),
+    })
+    .unwrap();
+    assert_eq!(state.borrow().stops, 1, "the stop reaches it");
 }

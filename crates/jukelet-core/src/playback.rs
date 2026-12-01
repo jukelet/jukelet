@@ -160,6 +160,14 @@ impl Playback {
         vec![Output::Event(Event::OutputAttached { output })]
     }
 
+    /// An attached output accepts other forms; nothing else of it changes.
+    pub(crate) fn declare(&mut self, output: &ConfigKey, accepts: Accepts) -> Vec<Output> {
+        if let Some(attached) = self.outputs.get_mut(output) {
+            attached.accepts = accepts;
+        }
+        Vec::new()
+    }
+
     pub(crate) fn detach(&mut self, output: &ConfigKey) -> Vec<Output> {
         match self.outputs.remove(output) {
             Some(_) => vec![Output::Event(Event::OutputDetached {
