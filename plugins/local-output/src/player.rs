@@ -83,6 +83,8 @@ struct Current {
     drained: Option<Instant>,
     /// Whether the request is paused: the speaker holds what it was handed, and the decoder waits for room.
     paused: bool,
+    /// How much of a stream was heard before it was last opened again, so that its position goes on from there.
+    before: Duration,
 }
 
 pub struct Player {
@@ -146,6 +148,7 @@ impl Player {
                     titles: VecDeque::new(),
                     drained: None,
                     paused: false,
+                    before: Duration::ZERO,
                 });
                 self.reports.push(Report::Transport {
                     play,
@@ -167,6 +170,7 @@ impl Player {
                             // was held would be old. It is closed, and opened again when it goes on.
                             match pause {
                                 true => {
+                                    current.before += self.speaker.heard().min(current.appended);
                                     current.decoding = None;
                                     self.speaker.silence();
                                 }
@@ -177,15 +181,18 @@ impl Player {
                                     current.decoded = false;
                                     current.titles.clear();
                                     current.drained = None;
+                                    // It plays again once sound comes, which is said then.
+                                    current.playing = false;
                                 }
                             }
                         }
                         self.speaker.hold(pause);
                         self.reports.push(Report::Transport {
                             play: current.play,
-                            state: match pause {
-                                true => Transport::Paused,
-                                false => Transport::Playing,
+                            state: match (pause, current.playing) {
+                                (true, _) => Transport::Paused,
+                                (false, true) => Transport::Playing,
+                                (false, false) => Transport::Transitioning,
                             },
                         });
                     }
@@ -238,7 +245,7 @@ impl Player {
                         self.reports.push(Report::Position {
                             play,
                             position: Position {
-                                elapsed_ms: 0,
+                                elapsed_ms: current.before.as_millis() as u64,
                                 duration_ms: current.length.map(|length| length.as_millis() as u64),
                             },
                         });
@@ -288,7 +295,7 @@ impl Player {
                 .is_none_or(|reported| now.duration_since(reported) >= POSITION)
         {
             current.reported = Some(now);
-            let elapsed_ms = heard.min(current.appended).as_millis() as u64;
+            let elapsed_ms = (current.before + heard.min(current.appended)).as_millis() as u64;
             let duration_ms = current.length.map(|length| length.as_millis() as u64);
             self.reports.push(Report::Position {
                 play,
