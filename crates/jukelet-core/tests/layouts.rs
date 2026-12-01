@@ -6,6 +6,7 @@ use jukelet_core::profile::{Profile, Profiles};
 use jukelet_core::{Core, Effect, Event, Input, Output, Setup, SurfaceId};
 use jukelet_domain::id::ConfigKey;
 use jukelet_domain::layout::{Grid, Position};
+use jukelet_domain::screen::ScreenId;
 use jukelet_domain::screen::{Action, Layout, Placement, Screen, Target, Variant};
 use jukelet_domain::tile::{Icon, Tile};
 use std::collections::BTreeMap;
@@ -170,7 +171,7 @@ fn on_the_stories(stories: usize, layout: Layout) -> Core {
             events(&opened),
             [Event::ScreenShown {
                 surface,
-                screen: key("stories"),
+                screen: ScreenId::from(key("stories")),
                 page: 0
             }]
         );
@@ -262,7 +263,7 @@ fn s_18_one_screen_two_devices() {
         events(&back),
         [Event::ScreenShown {
             surface: XL,
-            screen: key("start"),
+            screen: ScreenId::from(key("start")),
             page: 0
         }]
     );
@@ -518,7 +519,7 @@ fn back_and_home_keep_their_places_in_a_variant_and_are_dark_where_they_lead_now
         events(&returned),
         [Event::ScreenShown {
             surface: MINI,
-            screen: key("start"),
+            screen: ScreenId::from(key("start")),
             page: 0
         }]
     );

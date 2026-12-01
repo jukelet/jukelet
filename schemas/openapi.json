@@ -749,7 +749,7 @@
             "type": "integer"
           },
           "screen": {
-            "description": "The key of the screen the surface shows.",
+            "description": "The screen the surface shows: a library screen's configuration key. Screens that the node makes itself are\nwritten so that they can be no key: a list as an item's identifier (`itm_…`), others starting with `@`.",
             "type": "string"
           }
         },

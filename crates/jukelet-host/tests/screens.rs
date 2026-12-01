@@ -73,7 +73,7 @@ fn screen_of(home: &Household) -> (String, String, u32) {
 fn shown_event(surface: u32, screen: &str) -> Vec<Event> {
     vec![Event::ScreenShown {
         surface: SurfaceId(surface),
-        screen: key(screen),
+        screen: key(screen).into(),
         page: 0,
     }]
 }

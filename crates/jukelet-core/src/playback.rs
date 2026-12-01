@@ -26,7 +26,7 @@ use core::time::Duration;
 use jukelet_domain::id::{ConfigKey, ItemId, Slug};
 use jukelet_domain::item::Item;
 use jukelet_domain::playback::{Accepts, Transformer, resolve};
-use jukelet_domain::screen::Replay;
+use jukelet_domain::screen::{Replay, ScreenId};
 use jukelet_domain::tile::Live;
 
 /// How long an output may take to make a request audible before the core gives up on it, from the press. A network
@@ -128,7 +128,7 @@ pub(crate) struct Asked {
 /// configuration has it now, so that it shows no icon the configuration no longer names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Origin {
-    pub(crate) screen: ConfigKey,
+    pub(crate) screen: ScreenId,
     pub(crate) placement: Slug,
 }
 

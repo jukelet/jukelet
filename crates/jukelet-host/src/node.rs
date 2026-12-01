@@ -27,6 +27,7 @@ use jukelet_domain::id::{ConfigKey, ItemId, Slug};
 use jukelet_domain::item::Item;
 use jukelet_domain::layout::Grid;
 use jukelet_domain::playback::{Accepts, Encoding, Form, Plan, Scheme, Transformer};
+use jukelet_domain::screen::ScreenId;
 use jukelet_domain::tile::{Icon, ImageRef, Tile};
 use jukelet_plugin_api::host_events::HostEvents;
 use jukelet_plugin_api::output::{
@@ -1397,7 +1398,7 @@ impl Node {
     fn show(
         &mut self,
         surface: SurfaceId,
-        screen: &ConfigKey,
+        screen: &ScreenId,
         page: usize,
         pages: usize,
         tiles: Vec<Tile>,
@@ -1458,7 +1459,7 @@ impl Node {
             };
         }
         self.taken.insert(surface, taken);
-        let name = self.config.screens.get(screen).map(|screen| screen.name());
+        let name = screen_name(&self.config, screen);
         let screen = Shown {
             screen: screen.clone(),
             name: name.unwrap_or_default().to_owned(),
@@ -1551,11 +1552,7 @@ impl Node {
     /// the surface keeps its images and the clients of the API are told the new name here.
     fn rename_screens(&mut self) {
         for (surface, shown) in &mut self.screens {
-            let name = self
-                .config
-                .screens
-                .get(&shown.screen)
-                .map(|screen| screen.name());
+            let name = screen_name(&self.config, &shown.screen);
             let name = name.unwrap_or_default();
             if shown.name == name {
                 continue;
@@ -2075,5 +2072,12 @@ fn plugin_form(form: &Form) -> PlayableForm {
             path: path.clone(),
             encoding: plugin_encoding(encoding),
         }),
+    }
+}
+
+/// The name of a screen as people read it: a library screen's name from the configuration.
+fn screen_name<'a>(config: &'a Config, screen: &ScreenId) -> Option<&'a str> {
+    match screen {
+        ScreenId::Library(key) => config.screens.get(key).map(|screen| screen.name()),
     }
 }

@@ -22,7 +22,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::layout::{Cell, Direction, Grid, Page, Turn};
-use jukelet_domain::screen::{Action, Placement, Replay, Screen, SlotContent, Target};
+use jukelet_domain::screen::{Action, Placement, Replay, Screen, ScreenId, SlotContent, Target};
 use jukelet_domain::tile::{Badge, BadgeKind, Corner, Icon, Live, Tile, Widget};
 
 /// How many screens a history holds. Opening one more forgets the oldest, so a loop of screens that lead to
@@ -45,7 +45,7 @@ pub(crate) struct Navigation {
 /// A screen at a page.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Visit {
-    screen: ConfigKey,
+    screen: ScreenId,
     page: usize,
 }
 
@@ -61,7 +61,7 @@ impl Trail {
     fn home(home: &ConfigKey) -> Self {
         Self {
             at: Visit {
-                screen: home.clone(),
+                screen: ScreenId::Library(home.clone()),
                 page: 0,
             },
             history: Vec::new(),
@@ -77,7 +77,7 @@ impl Trail {
     /// shown.
     fn settle(&mut self, screens: &BTreeMap<ConfigKey, Screen>, home: &ConfigKey) -> bool {
         self.history
-            .retain(|visit| screens.contains_key(&visit.screen));
+            .retain(|visit| lookup(screens, &visit.screen).is_some());
         self.history.dedup_by(|newer, older| {
             let same = newer.screen == older.screen;
             if same {
@@ -85,10 +85,10 @@ impl Trail {
             }
             same
         });
-        let moved = !screens.contains_key(&self.at.screen);
+        let moved = lookup(screens, &self.at.screen).is_none();
         if moved {
             self.at = self.history.pop().unwrap_or(Visit {
-                screen: home.clone(),
+                screen: ScreenId::Library(home.clone()),
                 page: 0,
             });
         } else if self.history.last().map(|visit| &visit.screen) == Some(&self.at.screen) {
@@ -111,7 +111,7 @@ struct Shown {
     /// What the surface was last sent, so that it is sent tiles only when something changes: the screen, the
     /// page, the number of pages, and the tiles. The screen and the number of pages can change while the tiles
     /// stay.
-    sent: Option<(ConfigKey, usize, usize, Vec<Tile>)>,
+    sent: Option<(ScreenId, usize, usize, Vec<Tile>)>,
 }
 
 /// What a press on a surface turned out to be.
@@ -137,8 +137,16 @@ fn resolve<'a>(
     visit: &Visit,
     grid: Grid,
 ) -> Option<(&'a Screen, Page)> {
-    let screen = screens.get(&visit.screen)?;
+    let screen = lookup(screens, &visit.screen)?;
     Some((screen, screen.page(grid, visit.page)))
+}
+
+/// The screen a surface shows by its identifier, if it is there. Every screen a surface can be on is found here, so
+/// that paging, history and tiles have one way to it whatever made the screen.
+fn lookup<'a>(screens: &'a BTreeMap<ConfigKey, Screen>, id: &ScreenId) -> Option<&'a Screen> {
+    match id {
+        ScreenId::Library(key) => screens.get(key),
+    }
 }
 
 impl Navigation {
@@ -220,7 +228,7 @@ impl Navigation {
             shown.trail = Trail::home(&self.home);
             events.push(Output::Event(Event::ScreenShown {
                 surface,
-                screen: self.home.clone(),
+                screen: ScreenId::Library(self.home.clone()),
                 page: 0,
             }));
         }
@@ -316,7 +324,7 @@ impl Navigation {
             }
             Some(Target::Screen(to)) if self.screens.contains_key(&to) => {
                 let to = Visit {
-                    screen: to,
+                    screen: ScreenId::Library(to),
                     page: 0,
                 };
                 let from = core::mem::replace(&mut trail.at, to);
@@ -351,7 +359,7 @@ impl Navigation {
     }
 
     /// The screen and the page a surface shows.
-    pub(crate) fn at(&self, surface: SurfaceId) -> Option<(ConfigKey, usize)> {
+    pub(crate) fn at(&self, surface: SurfaceId) -> Option<(ScreenId, usize)> {
         let at = &self.surfaces.get(&surface)?.trail.at;
         Some((at.screen.clone(), at.page))
     }
@@ -390,7 +398,14 @@ impl Navigation {
                     };
                     let tiles = (page.cells.iter().enumerate())
                         .map(|(key, cell)| {
-                            compose(screen, cell, shown.refused == Some(key), &lead, playback)
+                            compose(
+                                &trail.at.screen,
+                                screen,
+                                cell,
+                                shown.refused == Some(key),
+                                &lead,
+                                playback,
+                            )
                         })
                         .collect();
                     (page.number, page.count, tiles)
@@ -416,7 +431,7 @@ impl Navigation {
 
 /// Whether "home" would change nothing: the surface shows the first page of the home screen and has no history.
 fn at_home(trail: &Trail, home: &ConfigKey) -> bool {
-    trail.history.is_empty() && trail.at.screen == *home && trail.at.page == 0
+    trail.history.is_empty() && trail.at.screen.library() == Some(home) && trail.at.page == 0
 }
 
 /// Where the navigation keys of a surface lead now.
@@ -440,7 +455,7 @@ impl Lead<'_> {
     /// to be named after its item.
     fn look<'p>(
         &'p self,
-        screen: &ConfigKey,
+        screen: Option<&ConfigKey>,
         placement: &'p Placement,
     ) -> (&'p str, Option<&'p Icon>) {
         let own = (placement.label.as_str(), placement.icon.as_ref());
@@ -449,7 +464,7 @@ impl Lead<'_> {
                 let context = Context {
                     profile: Some(&self.profile.key),
                     item_type: None,
-                    screen: Some(screen),
+                    screen,
                     placement: Some(&placement.key),
                     item: Some(item),
                 };
@@ -482,7 +497,14 @@ impl Lead<'_> {
 
 /// The tile composer: what a cell of a resolved page looks like now. A slot of the template looks as a
 /// placement with its action and without a label or an icon of its own would.
-fn compose(screen: &Screen, cell: &Cell, refused: bool, lead: &Lead, playback: &Playback) -> Tile {
+fn compose(
+    id: &ScreenId,
+    screen: &Screen,
+    cell: &Cell,
+    refused: bool,
+    lead: &Lead,
+    playback: &Playback,
+) -> Tile {
     match cell {
         Cell::Empty => Tile::default(),
         Cell::Slot(index) => match screen.slots()[*index].content {
@@ -497,7 +519,7 @@ fn compose(screen: &Screen, cell: &Cell, refused: bool, lead: &Lead, playback: &
         Cell::Entry(index) => {
             let placement = &screen.placements()[*index];
             let target = placement.target.as_ref();
-            let (label, icon) = lead.look(screen.key(), placement);
+            let (label, icon) = lead.look(id.library(), placement);
             if let Some(Target::Widget(widget)) = target {
                 return shows(*widget, label, icon, lead, playback);
             }
@@ -555,7 +577,7 @@ fn shows(
                 // given it another item (found by the review of B5).
                 let plays = Some(Target::Item(now.asked.item));
                 let placement = origin.and_then(|origin| {
-                    let screen = lead.screens.get(&origin.screen)?;
+                    let screen = lookup(lead.screens, &origin.screen)?;
                     let mut placements = screen.placements().iter();
                     placements.find(|placement| placement.key == origin.placement)
                 });
@@ -569,9 +591,8 @@ fn shows(
                 let context = Context {
                     profile: Some(&lead.profile.key),
                     item_type: None,
-                    screen: origin
-                        .filter(|_| placement.is_some())
-                        .map(|origin| &origin.screen),
+                    screen: (origin.filter(|_| placement.is_some()))
+                        .and_then(|origin| origin.screen.library()),
                     placement: placement.map(|placement| &placement.key),
                     item: Some(now.asked.item),
                 };

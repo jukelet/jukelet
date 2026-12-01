@@ -461,7 +461,10 @@ export interface components {
             pages: number;
             /** Format: uint8 */
             rows: number;
-            /** @description The key of the screen the surface shows. */
+            /**
+             * @description The screen the surface shows: a library screen's configuration key. Screens that the node makes itself are
+             *     written so that they can be no key: a list as an item's identifier (`itm_…`), others starting with `@`.
+             */
             screen: string;
         };
         /** @description The state of what is playing. */

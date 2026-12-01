@@ -2,6 +2,7 @@
 //! in the application API. Reading one checks it, so an invalid identifier never enters the program.
 
 use super::{ConfigKey, ItemId, Slug};
+use crate::screen::ScreenId;
 use alloc::string::String;
 use core::fmt::Display;
 use core::str::FromStr;
@@ -24,7 +25,7 @@ macro_rules! as_text {
     )*};
 }
 
-as_text!(Slug, ConfigKey, ItemId);
+as_text!(Slug, ConfigKey, ItemId, ScreenId);
 
 fn parse<T, E>(text: &str) -> Result<T, E>
 where
@@ -51,6 +52,17 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<ConfigKey>(r#""classic-tales/stories""#).unwrap(),
             key
+        );
+
+        // A library screen is written as its key, so the API's form of a screen did not change with `ScreenId`.
+        let screen = ScreenId::Library(key.clone());
+        assert_eq!(
+            serde_json::to_string(&screen).unwrap(),
+            r#""classic-tales/stories""#
+        );
+        assert_eq!(
+            serde_json::from_str::<ScreenId>(r#""classic-tales/stories""#).unwrap(),
+            screen
         );
 
         let item = ItemId::derive(&"radio".parse().unwrap(), "trojka");
