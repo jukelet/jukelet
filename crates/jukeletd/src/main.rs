@@ -39,8 +39,10 @@ Usage: jukeletd demo [--port <port>] [--dir <folder>]
   --dir <folder> Where the demo keeps its sound files (default: a folder in the system's temporary directory).
   pin            Set the PIN of a profile whose configuration says `switch: { pin: required }`: four
                  digits, read from the first line of standard input, kept as a hash in identity.json in
-                 the node's state folder. With --clear, take the profile's PIN away. A node that runs
-                 reads PINs when it starts.
+                 the node's state folder, readable only by the user who runs it, which should be the
+                 user the node runs as. The key is not checked against the configuration. With --clear,
+                 take the profile's PIN away. A device asks for the PIN once the screen of its digits is
+                 built (milestone 0.2, row A3).
 ";
 
 /// What the command line asks for.
@@ -270,7 +272,8 @@ fn pin(profile: &str, state: &std::path::Path, clear: bool) -> Result<(), String
     valid_pin(entered)?;
     identity.set_pin(profile, entered)?;
     println!(
-        "The profile '{profile}' has a new PIN. A node that runs reads it when it starts again."
+        "The profile '{profile}' has a new PIN. Its key is not checked against the configuration: it is the key \
+         of the profile whose configuration says `switch: {{ pin: required }}`."
     );
     Ok(())
 }
