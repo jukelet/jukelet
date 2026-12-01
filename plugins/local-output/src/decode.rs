@@ -8,7 +8,7 @@ use std::io::{Read, Seek};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// How many samples a chunk holds at most: about 50 ms of stereo sound at 44.1 kHz.
 const CHUNK: usize = 4096;
@@ -86,25 +86,67 @@ fn decode(origin: &Origin, out: &SyncSender<Decoded>, stop: &AtomicBool) -> Resu
     match origin {
         Origin::File(path) => {
             let file = File::open(path).map_err(|error| format!("{path}: {error}"))?;
+            // The length of the bytes lets the decoder know the length of formats that do not say it, as MP3.
+            let bytes = file.metadata().map(|metadata| metadata.len()).ok();
             let file = Watched::new(file, failure.clone());
-            let decoder = Decoder::builder()
-                .with_data(file)
-                .with_seekable(true)
+            let mut builder = Decoder::builder().with_data(file).with_seekable(true);
+            if let Some(bytes) = bytes {
+                builder = builder.with_byte_len(bytes);
+            }
+            let decoder = builder
                 .build()
                 .map_err(|error| format!("{path}: {error}"))?;
-            send(decoder, out, stop, &failure, &titles, path)
+            send(decoder, out, stop, &failure, &titles, path, true).map(drop)
         }
         Origin::Stream(url) => {
-            let stream = Watched::new(http::open(url, Some(titles_in))?, failure.clone());
-            let mut builder = Decoder::builder().with_data(stream).with_seekable(false);
-            if let Some(media_type) = media_type_of(url) {
-                builder = builder.with_mime_type(media_type);
+            // A station's stream has no end: one that ends cleanly, as a chained Ogg stream does at a new track or a
+            // server that closes, is opened again, a few times a minute at most.
+            let mut opened: Vec<Instant> = Vec::new();
+            let mut reopened = false;
+            loop {
+                let now = Instant::now();
+                opened.retain(|at| now.duration_since(*at) < REOPENING);
+                if opened.len() >= REOPENINGS {
+                    return Err(format!(
+                        "{url}: the stream ended {REOPENINGS} times within a minute"
+                    ));
+                }
+                // Only the first opening says the length, which a stream does not have.
+                let first = !reopened;
+                reopened = true;
+                opened.push(now);
+                let stream = http::open(url, Some(titles_in.clone()))?;
+                let hint = media_type_of(url).map(str::to_owned).or_else(|| {
+                    let named = stream.media_type.as_deref()?;
+                    Some(
+                        named
+                            .split(';')
+                            .next()
+                            .unwrap_or(named)
+                            .trim()
+                            .to_ascii_lowercase(),
+                    )
+                });
+                let mut builder = Decoder::builder()
+                    .with_data(Watched::new(stream, failure.clone()))
+                    .with_seekable(false);
+                if let Some(hint) = &hint {
+                    builder = builder.with_mime_type(hint);
+                }
+                let decoder = builder.build().map_err(|error| format!("{url}: {error}"))?;
+                if !send(decoder, out, stop, &failure, &titles, url, first)?
+                    || stop.load(Ordering::Relaxed)
+                {
+                    return Ok(());
+                }
             }
-            let decoder = builder.build().map_err(|error| format!("{url}: {error}"))?;
-            send(decoder, out, stop, &failure, &titles, url)
         }
     }
 }
+
+/// How often a station's stream that ends is opened again within [`REOPENING`] before it counts as failed.
+const REOPENINGS: usize = 3;
+const REOPENING: Duration = Duration::from_secs(60);
 
 /// A reader that remembers the last error it met: the decoder ends a stream at any error as if it had come to its
 /// end, and this tells the two apart.
@@ -162,8 +204,9 @@ fn media_type_of(url: &str) -> Option<&'static str> {
     })
 }
 
-/// Sends the item's length, then the decoded samples in chunks of whole frames, until the end or until the player no
-/// longer listens. An end that came of a failure to read is a failure.
+/// Sends the item's length, if `first`, then the decoded samples in chunks of whole frames of one shape, until the end
+/// or until the player no longer listens. An end that came of a failure to read is a failure. Returns whether the
+/// player still listens.
 fn send<R: Read + Seek + Send + Sync + 'static>(
     mut decoder: Decoder<R>,
     out: &SyncSender<Decoded>,
@@ -171,23 +214,36 @@ fn send<R: Read + Seek + Send + Sync + 'static>(
     failure: &Mutex<Option<String>>,
     titles: &Receiver<String>,
     what: &str,
-) -> Result<(), String> {
-    if out.send(Decoded::Length(decoder.total_duration())).is_err() {
-        return Ok(());
+    first: bool,
+) -> Result<bool, String> {
+    if first && out.send(Decoded::Length(decoder.total_duration())).is_err() {
+        return Ok(false);
     }
     loop {
         if stop.load(Ordering::Relaxed) {
-            return Ok(());
+            return Ok(false);
         }
         let channels = decoder.channels();
         let rate = decoder.sample_rate();
-        // Whole frames, so that a chunk never ends between the channels of one.
+        // Whole frames, and of one shape: a chunk ends where the decoder's sound changes its channels or its rate.
         let width = usize::from(channels.get());
-        let samples: Vec<Sample> = decoder.by_ref().take(CHUNK - CHUNK % width).collect();
+        let mut samples: Vec<Sample> = Vec::with_capacity(CHUNK);
+        while samples.len() < CHUNK - CHUNK % width {
+            if samples.len().is_multiple_of(width)
+                && !samples.is_empty()
+                && (decoder.channels() != channels || decoder.sample_rate() != rate)
+            {
+                break;
+            }
+            match decoder.next() {
+                Some(sample) => samples.push(sample),
+                None => break,
+            }
+        }
         if samples.is_empty() {
             return match failure.lock().ok().and_then(|mut failure| failure.take()) {
                 Some(reason) => Err(format!("{what}: {reason}")),
-                None => Ok(()),
+                None => Ok(true),
             };
         }
         let chunk = Chunk {
@@ -196,12 +252,12 @@ fn send<R: Read + Seek + Send + Sync + 'static>(
             samples,
         };
         if out.send(Decoded::Chunk(chunk)).is_err() {
-            return Ok(());
+            return Ok(false);
         }
         // A title read with these samples is said after them, where it comes in the sound.
         for title in titles.try_iter() {
             if out.send(Decoded::Title(title)).is_err() {
-                return Ok(());
+                return Ok(false);
             }
         }
     }

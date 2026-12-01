@@ -35,7 +35,8 @@ Option 1, as the owner decided for a library in the process.
 - **Crates**: `rodio` 0.23.0 without default features, with `playback`, `flac`, `mp3`, `mp4`, `vorbis` and `wav`.
   Under it come `cpal` 0.18.2 and twelve crates of Symphonia 0.5.5 under MPL-2.0. They are linked unchanged, each is
   listed in `deny.toml`, and `NOTICE` says where their source is. On Linux, cpal builds against ALSA, so a build
-  needs the ALSA headers (`libasound2-dev` on Debian).
+  needs the ALSA headers (`libasound2-dev` on Debian), and the node links the system's `libasound` dynamically; it is
+  LGPL-2.1, which ADR 0026 does not restrict, and `cargo deny` does not see it, so `deny.toml` names it beside SQLite.
 - **Plugin**: `plugins/local-output` (`jukelet-plugin-local-output`), an output of contract 0.2 with one device,
   `speaker`, the machine's default sound device. The device is there once the sound device could be opened; the
   plugin tries again every ten seconds until it can. A sound device that fails, as a USB sound card that is unplugged
@@ -69,7 +70,7 @@ Option 1, as the owner decided for a library in the process.
 - **cpal and Symphonia directly**: resampling to the device's rate and mixing would be the project's to write, which
   rodio already does.
 - **A separate player program**: a second program to install, to keep running and to talk to, against one program to
-  install on a Raspberry Pi; mpv's licence is GPL or LGPL, which ADR 0026 allows only as a separate program.
+  install on a Raspberry Pi; mpv is under the GPL by default, which ADR 0026 allows only as a separate program.
 
 ## Reversibility
 

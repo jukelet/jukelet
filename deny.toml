@@ -32,6 +32,8 @@ allow = [
 #
 # Not visible to this check: `libsqlite3-sys` (MIT) compiles and links SQLite itself, which is in the public
 # domain (https://sqlite.org/copyright.html).
+# Not visible either: on Linux, cpal (under the node's own audio output, ADR 0030) links the system's libasound
+# dynamically, which is LGPL-2.1.
 exceptions = [
     # Symphonia, the decoders of the node's own audio output (ADR 0030), linked unchanged through rodio.
     { crate = "symphonia", allow = ["MPL-2.0"] },
