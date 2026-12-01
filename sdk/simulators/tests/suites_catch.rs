@@ -269,6 +269,7 @@ impl output::Harness for BrokenOutput {
         PlayableForm::HttpStream(HttpStream {
             url: "http://stream.example/radio.mp3".into(),
             encoding: Encoding::default(),
+            live: false,
         })
     }
 

@@ -876,8 +876,14 @@ impl Node {
                     tiles,
                 }) => self.show(surface, &screen, page, pages, tiles),
                 CoreOutput::Effect(Effect::Play {
-                    output, play, plan, ..
-                }) => self.play(&output, play, &plan),
+                    output,
+                    play,
+                    item,
+                    plan,
+                }) => {
+                    let title = self.titles.get(&item).cloned().unwrap_or_default();
+                    self.play(&output, play, &plan, title);
+                }
                 CoreOutput::Effect(Effect::Stop { output }) => self.stop_output(&output),
                 CoreOutput::Effect(Effect::SetBrightness { surface, percent }) => {
                     self.set_brightness(surface, percent);
@@ -1200,7 +1206,7 @@ impl Node {
 
     /// Hands a play request to the output. If the output refuses it, the core is told that it stopped, so that
     /// the tile does not stay "starting" for ever.
-    fn play(&mut self, output: &ConfigKey, play: PlayId, plan: &Plan) {
+    fn play(&mut self, output: &ConfigKey, play: PlayId, plan: &Plan, title: String) {
         let found = self.outputs.values_mut().find_map(|instance| {
             let device = instance.devices.iter().find(|(_, key)| *key == output);
             device.map(|(device, _)| (device.clone(), &mut instance.plugin))
@@ -1215,6 +1221,7 @@ impl Node {
                 Ok(PlayableForm::HttpStream(HttpStream {
                     url,
                     encoding: plugin_encoding(encoding),
+                    live: false,
                 }))
             }
             (Some(transformer), _, _) => {
@@ -1229,7 +1236,14 @@ impl Node {
             (None, _) => Err(format!("the output '{output}' is gone")),
             (Some(_), Err(reason)) => Err(reason),
             (Some((device, plugin)), Ok(form)) => plugin
-                .play(device, PlayRequest { play: play.0, form })
+                .play(
+                    device,
+                    PlayRequest {
+                        play: play.0,
+                        form,
+                        title,
+                    },
+                )
                 .map_err(|error| format!("the output '{output}' refused to play: {error:?}")),
         };
         if result.is_ok() {
@@ -1466,7 +1480,11 @@ fn domain_form(form: &PlayableForm) -> Result<Form, String> {
             }),
             Err(_) => Err(format!("'{service}' is not the name of a service")),
         },
-        PlayableForm::HttpStream(HttpStream { url, encoding }) => {
+        PlayableForm::HttpStream(HttpStream {
+            url,
+            encoding,
+            live,
+        }) => {
             let scheme = url
                 .split_once("://")
                 .and_then(|(scheme, _)| scheme_of(scheme));
@@ -1475,6 +1493,7 @@ fn domain_form(form: &PlayableForm) -> Result<Form, String> {
                     scheme,
                     url: url.clone(),
                     encoding: domain_encoding(encoding)?,
+                    live: *live,
                 }),
                 None => Err(format!("'{url}' is not an http or https address")),
             }
@@ -1521,9 +1540,15 @@ fn plugin_form(form: &Form) -> PlayableForm {
             service: service.to_string(),
             uri: uri.clone(),
         }),
-        Form::HttpStream { url, encoding, .. } => PlayableForm::HttpStream(HttpStream {
+        Form::HttpStream {
+            url,
+            encoding,
+            live,
+            ..
+        } => PlayableForm::HttpStream(HttpStream {
             url: url.clone(),
             encoding: plugin_encoding(encoding),
+            live: *live,
         }),
         Form::LocalFile { path, encoding } => PlayableForm::LocalFile(LocalFile {
             path: path.clone(),

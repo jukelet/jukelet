@@ -28,6 +28,7 @@ fn story(number: usize) -> Item {
             scheme: Scheme::Https,
             url: format!("https://stream.example/{external}"),
             encoding: Encoding::default(),
+            live: true,
         }],
     }
 }

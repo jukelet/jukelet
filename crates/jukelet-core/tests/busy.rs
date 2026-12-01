@@ -29,6 +29,7 @@ fn radio(name: &str) -> Item {
             scheme: Scheme::Http,
             url: format!("http://stream.example/{name}.aac"),
             encoding: Encoding::default(),
+            live: true,
         }],
     }
 }

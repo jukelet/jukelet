@@ -48,6 +48,7 @@ fn radio() -> Item {
             scheme: Scheme::Http,
             url: url.into(),
             encoding: Encoding::default(),
+            live: true,
         }],
     )
 }

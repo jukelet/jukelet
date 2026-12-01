@@ -72,6 +72,8 @@ interface types {
         /// An absolute URL with the scheme `http` or `https`.
         url: string,
         encoding: encoding,
+        /// Whether the stream is live, as a radio station is: it has no end and no length, and cannot be wound.
+        live: bool,
     }
 
     record local-file {
@@ -160,6 +162,8 @@ interface output {
         play: u64,
         /// A form the device accepts, after any transformer.
         form: playable-form,
+        /// The item's title as the household knows it, for a device that shows what it plays.
+        title: string,
     }
 
     /// How far a request has played.
