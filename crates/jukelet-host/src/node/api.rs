@@ -270,7 +270,9 @@ impl Node {
         surfaces.sort();
         Described {
             surfaces,
-            stations: vec![self.config.station.key.clone()],
+            stations: (self.config.stations.iter())
+                .map(|station| station.key.clone())
+                .collect(),
             outputs: self.playing.keys().cloned().collect(),
             default_output: self.default_output.clone(),
             keeps_changes: self.configuration.is_some(),
@@ -317,7 +319,12 @@ impl Node {
 
     /// The node's station, by its key, or the error that it has none of that name.
     fn station(&self, name: &ConfigKey) -> Result<(), Error> {
-        match *name == self.config.station.key {
+        match self
+            .config
+            .stations
+            .iter()
+            .any(|station| station.key == *name)
+        {
             true => Ok(()),
             false => Err(Error {
                 kind: ErrorKind::Validation,
@@ -335,7 +342,7 @@ impl Node {
         };
         let profiles = self.core.profiles();
         Profiles {
-            station: self.config.station.key.clone(),
+            station: super::core_station(&self.config).key.clone(),
             active: named(self.core.active_profile()),
             default: profiles.default_profile().key.clone(),
             selectable: profiles.selectable().iter().map(named).collect(),

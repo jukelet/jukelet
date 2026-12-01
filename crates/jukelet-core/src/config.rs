@@ -615,7 +615,8 @@ pub struct IconDocument {
 pub struct Config {
     pub sources: BTreeMap<ConfigKey, PluginInstance>,
     pub outputs: BTreeMap<ConfigKey, PluginInstance>,
-    pub station: Station,
+    /// The stations, in the order of their keys; there is at least one (ADR 0013).
+    pub stations: Vec<Station>,
     /// The screens, with every item reference resolved to an identifier.
     pub screens: BTreeMap<ConfigKey, Screen>,
     /// The items that placements refer to at a source, each once. The host asks the sources for them.
@@ -627,7 +628,7 @@ pub struct Config {
     pub household_slots: Vec<Slot>,
 }
 
-/// The one station of the node. Several stations come with the further rows of stage A of `docs/plan-0.2.md`.
+/// A station of the node: a place with its surfaces, its output and the profiles that listen there (ADR 0013).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Station {
     pub key: ConfigKey,
@@ -1333,10 +1334,14 @@ pub fn validate_with(
         }
     }
 
-    // The station.
-    let mut stations = document.stations.iter();
-    let station = match (stations.next(), stations.next()) {
-        (Some((key, station)), None) => {
+    // The stations, in the order of their keys.
+    if document.stations.is_empty() {
+        problem("stations".into(), "a node needs a station".into());
+    }
+    let mut outputs_taken: BTreeMap<(ConfigKey, String), &ConfigKey> = BTreeMap::new();
+    let mut stations = Vec::new();
+    for (key, station) in &document.stations {
+        let built = {
             let at = format!("stations.{key}");
             let output = match station.output.split_once('/') {
                 Some((instance, device)) if !device.is_empty() => {
@@ -1478,6 +1483,27 @@ pub fn validate_with(
             });
             let profiles =
                 Profiles::new(selectable, default).map(|profiles| profiles.with_lockout(lockout));
+            // Two stations would both press play, pause and the volume of one speaker, each with its own active
+            // profile and ceiling; a station is the place an output plays in (ADR 0013).
+            let output = output.filter(|(instance, device)| {
+                let taken = (instance.clone(), device.to_string());
+                match outputs_taken.get(&taken) {
+                    Some(other) => {
+                        problem(
+                            format!("{at}.output"),
+                            format!(
+                                "'{}' is the output of the station '{other}' already",
+                                station.output
+                            ),
+                        );
+                        false
+                    }
+                    None => {
+                        outputs_taken.insert(taken, key);
+                        true
+                    }
+                }
+            });
             output
                 .zip(profiles)
                 .map(|((instance, device), profiles)| Station {
@@ -1490,19 +1516,16 @@ pub fn validate_with(
                     hidden_edge,
                     shift,
                 })
-        }
-        (None, _) => {
-            problem("stations".into(), "a node needs a station".into());
-            None
-        }
-        (Some(_), Some(_)) => {
-            problem(
-                "stations".into(),
-                "several stations are not supported yet; keep one".into(),
-            );
-            None
-        }
-    };
+        };
+        stations.extend(built);
+    }
+    // The core runs one station; several come with the core's part of row A5 of `docs/plan-0.2.md`.
+    if document.stations.len() > 1 {
+        problem(
+            "stations".into(),
+            "a node runs one station so far; keep one".into(),
+        );
+    }
 
     // A key may switch to a profile that a station does not offer, as a screen shared by several stations will: it is
     // marked unavailable there. A profile that is not there at all is a mistake.
@@ -1538,11 +1561,11 @@ pub fn validate_with(
         behaviours.set_item(*item, reader.item(&format!("items.{item}"), written));
     }
 
-    match station {
-        Some(station) if problems.is_empty() => Ok(Config {
+    match problems.is_empty() {
+        true => Ok(Config {
             sources: document.sources.clone(),
             outputs: document.outputs.clone(),
-            station,
+            stations,
             screens,
             items: items.into_values().collect(),
             behaviours,
@@ -1550,6 +1573,6 @@ pub fn validate_with(
                 .cloned()
                 .unwrap_or_default(),
         }),
-        _ => Err(problems),
+        false => Err(problems),
     }
 }

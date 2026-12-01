@@ -53,13 +53,17 @@ fn sam(live: Live) -> Tile {
 
 #[test]
 fn a_hidden_edge_is_read_and_a_value_that_cannot_be_one_is_refused_at_its_line() {
-    assert_eq!(config(HOUSEHOLD).station.hidden_edge, 0, "nothing hidden");
+    assert_eq!(
+        config(HOUSEHOLD).stations[0].hidden_edge,
+        0,
+        "nothing hidden"
+    );
     let document = HOUSEHOLD.replacen(
         "    default-profile: family\n",
         "    default-profile: family\n    hidden-edge: 3\n",
         1,
     );
-    assert_eq!(config(&document).station.hidden_edge, 3);
+    assert_eq!(config(&document).stations[0].hidden_edge, 3);
     let wrong = document.replacen("hidden-edge: 3", "hidden-edge: 21", 1);
     let problems: Vec<String> = parse(&wrong, "home.yaml")
         .unwrap_err()
