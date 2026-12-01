@@ -78,6 +78,7 @@ pub fn check(harness: &mut dyn Harness) {
             play,
             form,
             title: "Jukelet's contract suite".into(),
+            start_ms: 0,
         };
 
         // Play, and hear about that request only.
@@ -171,6 +172,7 @@ pub fn check(harness: &mut dyn Harness) {
             play: 9,
             form: harness.playable(device),
             title: "Jukelet's contract suite".into(),
+            start_ms: 0,
         };
         assert_eq!(
             harness.output().play(gone.clone(), request),
@@ -201,6 +203,7 @@ fn check_taken_over(harness: &mut dyn Harness, device: &Device) {
         play: 4,
         form: harness.playable(device),
         title: "Jukelet's contract suite".into(),
+        start_ms: 0,
     };
     assert_eq!(harness.output().play(id.clone(), request), Ok(()));
     harness.settle();

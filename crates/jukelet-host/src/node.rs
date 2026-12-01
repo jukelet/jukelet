@@ -1980,6 +1980,7 @@ impl Node {
                         play: play.0,
                         form,
                         title,
+                        start_ms: 0,
                     },
                 )
                 .map_err(|error| format!("the output '{output}' refused to play: {error:?}")),

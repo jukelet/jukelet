@@ -52,10 +52,11 @@ impl SimulatedOutput {
             if let (Some(play), Some(state)) = (simulated.current, simulated.pending.pop_front()) {
                 let device = simulated.device.id.clone();
                 self.host.transport_changed(device.clone(), play, state);
-                // Time does not pass on a simulated device: it is at the start when it begins to play.
+                // Time does not pass on a simulated device by itself: it is where it was asked to start when it begins
+                // to play, and moves only as a test says ([`SimulatedOutput::report_position`]).
                 if state == Transport::Playing {
                     let start = Position {
-                        elapsed_ms: 0,
+                        elapsed_ms: simulated.taken.as_ref().map_or(0, |taken| taken.start_ms),
                         duration_ms: None,
                     };
                     self.host.position_changed(device, play, start);
@@ -82,6 +83,22 @@ impl SimulatedOutput {
     /// sound.
     pub fn take_over(&mut self, device: &str) -> Result<(), Error> {
         self.stop(device.into())
+    }
+
+    /// The device says how far its current request has played, as a speaker does now and then; nothing happens on a
+    /// device that plays nothing.
+    pub fn report_position(&mut self, device: &str, elapsed_ms: u64, duration_ms: Option<u64>) {
+        let Ok(simulated) = self.find(device) else {
+            return;
+        };
+        let Some(play) = simulated.current else {
+            return;
+        };
+        let position = Position {
+            elapsed_ms,
+            duration_ms,
+        };
+        self.host.position_changed(device.into(), play, position);
     }
 
     /// The item on the device comes to its end, as a file does.

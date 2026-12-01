@@ -42,7 +42,12 @@ pub trait Speaker {
 /// What the player is asked to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
-    Play { play: u64, origin: Origin },
+    /// Plays from `start` in the item, where it can be moved there.
+    Play {
+        play: u64,
+        origin: Origin,
+        start: Duration,
+    },
     Stop,
     Pause,
     Resume,
@@ -133,12 +138,16 @@ impl Player {
 
     pub fn handle(&mut self, command: Command) {
         match command {
-            Command::Play { play, origin } => {
+            Command::Play {
+                play,
+                origin,
+                start,
+            } => {
                 self.end(Transport::Stopped);
                 self.speaker.begin();
                 self.current = Some(Current {
                     play,
-                    decoding: Some(decode::start(origin.clone())),
+                    decoding: Some(decode::start(origin.clone(), start)),
                     origin,
                     appended: Duration::ZERO,
                     length: None,
@@ -176,7 +185,8 @@ impl Player {
                                 }
                                 false => {
                                     self.speaker.begin();
-                                    current.decoding = Some(decode::start(current.origin.clone()));
+                                    current.decoding =
+                                        Some(decode::start(current.origin.clone(), Duration::ZERO));
                                     current.appended = Duration::ZERO;
                                     current.decoded = false;
                                     current.titles.clear();
@@ -232,6 +242,15 @@ impl Player {
             };
             match decoding.chunks.try_recv() {
                 Ok(Decoded::Length(length)) => current.length = length,
+                // The position counts from where the sound begins, which the first position says (D25).
+                Ok(Decoded::Began(at, unmoved)) => {
+                    current.before = at;
+                    if let Some(reason) = unmoved {
+                        self.reports.push(Report::Log(format!(
+                            "the audio output plays from the beginning: {reason}"
+                        )));
+                    }
+                }
                 Ok(Decoded::Chunk(chunk)) => {
                     current.appended += chunk.duration();
                     self.speaker.append(chunk);
