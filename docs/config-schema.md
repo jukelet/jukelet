@@ -456,7 +456,7 @@ part, in `jukelet-core::config` (the model, its validation, and the merge of lay
 |---|---|
 | `schema` | Must be 1 |
 | `sources`, `outputs` | `plugin` and free-form `settings` per instance |
-| `stations` | Exactly one station, with `surfaces` (`plugin` and `settings` each; every device the plugin reports is used), `output` (`<output>/<device>`), `default-profile`, `brightness` (0 to 100 per cent), `dim: { after-inactivity, to }` (a time as `90s`, `2m` or `1h`, and a brightness no higher than the station's) `hidden-edge` (0 to 20 per cent of a key's side that the station's surfaces do not show at each edge, 0 without it; the tiles are drawn inside it; milestone 0.1, row B5, waiting for the owner, `plan-0.1.md`, section 1, D14) and `shift: { right, down }` (whole device pixels, -8 to 8 each, negative for left and up, each 0 without it and overridable alone; what is drawn on every key of the station's surfaces, hidden edge included, is moved by it, what moves out of the key is cut and the strip that opens is the tile's background, so a shift larger than the hidden edge cuts the tile on the side it moves towards; built for the owner's trial on the XL, waiting for the owner's decision, `plan-0.1.md`, section 1, D14). Without `brightness` and `dim` a surface is left as bright as it is. The surface plugin `streamdeck` takes no settings and can be a surface once; `match:` of the draft is not built |
+| `stations` | Exactly one station, with `surfaces` (`plugin` and `settings` each; every device the plugin reports is used), `output` (`<output>/<device>`), `default-profile`, `brightness` (0 to 100 per cent), `dim: { after-inactivity, to }` (a time as `90s`, `2m` or `1h`, and a brightness no higher than the station's) `hidden-edge` (0 to 20 per cent of a key's side that the station's surfaces do not show at each edge, 0 without it; the tiles are drawn inside it; milestone 0.1, row B5; the station as its source decided by the owner on 2026-12-01, `plan-0.1.md`, section 1, D14) and `shift: { right, down }` (whole device pixels, -8 to 8 each, negative for left and up, each 0 without it and overridable alone; what is drawn on every key of the station's surfaces, hidden edge included, is moved by it, what moves out of the key is cut and the strip that opens is the tile's background, so a shift larger than the hidden edge cuts the tile on the side it moves towards; built for the owner's XL and kept after the owner's trial of 2026-12-01, `plan-0.1.md`, section 1, D14). Without `brightness` and `dim` a surface is left as bright as it is. The surface plugin `streamdeck` takes no settings and can be a surface once; `match:` of the draft is not built |
 | `household` | `layout-template`: the template of every screen that does not choose its own |
 | `profiles` | `name` and `home`. Not read: `layout-template`, which comes with profiles (milestone 0.2) |
 | `templates` | `slots`, each with an `anchor` and either an `action` (`nav.back`, `nav.home`, `nav.previous-page` or `nav.next-page`, without `with`) or a `widget` (`now-playing`) |
@@ -490,7 +490,7 @@ What the first meeting with a YAML reader (`serde-saphyr` 2.2.0, 2026-11-29) set
   picture cannot be had; without the emoji a muted framed-picture glyph stands in. Both are fields of one map, so a
   higher layer turns an emoji of a file into a picture with one value, `file`, and dropping it brings the emoji back
   (ADR 0005); `icon: {}` is refused. The draft did not say what a file is relative to or what happens when it cannot
-  be read. As built, and waiting for the owner's confirmation (`plan-0.1.md`, section 1, D11):
+  be read. As built, and decided by the owner on 2026-12-01 (`plan-0.1.md`, section 1, D11):
   - A file is named by its path relative to the folder of the configuration: the folder `jukeletd run` reads, or the
     folder of the one file it reads; also when the managed layer writes it. Folders are separated by `/`. Refused at
     the line that writes it: an absolute path, `..`, an empty folder name (`tiles//a.png`), `\` and `:`, an address
@@ -524,8 +524,8 @@ What the first meeting with a YAML reader (`serde-saphyr` 2.2.0, 2026-11-29) set
   leaves free and keep them on every page; later pages hold flowing placements on every other key, and the ones
   the variant positions are on the first page only. A variant that would leave fewer than two keys free for paging
   keys that its screen needs is refused, on grids of more than two keys. Keys that nothing fills are empty and
-  dark. `nav.back` and `nav.home` are placements like any other there. These choices wait for the owner's
-  confirmation (`plan-0.1.md`, section 1, D9).
+  dark. `nav.back` and `nav.home` are placements like any other there. These choices were decided by the
+  owner on 2026-12-01 (`plan-0.1.md`, section 1, D9).
 - Refused, each with the line of the variant or the position: a variant with a name that is not a grid, a
   placement the screen does not have, a row or a column that is 0 or outside the grid, a key given to two
   placements (shown at the one whose key sorts later, naming the other), and a position that is not a list of two
@@ -562,29 +562,30 @@ What the first meeting with a YAML reader (`serde-saphyr` 2.2.0, 2026-11-29) set
   "home", two placements are shown beside both, and a third makes both go, so a surface can lose its way back when a
   placement is added. None of the project's decks is that small for a template of "back" and "home" (a Mini keeps
   four keys); a template that holds four keys, as the `child` template of section 4 does, would do it on a Mini.
-  Whether slots should give way one at a time instead waits for the owner (`plan-0.1.md`, section 1, D10).
+  The owner decided on 2026-12-01 to keep this for 0.1; how slots give way is to be decided again when slots beyond
+  navigation come (`plan-0.1.md`, section 1, D10).
 - A variant of a fixed layout leaves the keys of the screen's slots to them: a position at a key that a slot takes on
   the variant's grid, a paging slot's too, is refused, and the keys the slots hold count against the room for paging
   keys. Two slots that hold their keys at one key of the variant's grid, of which the later would never be shown
   there, are refused at the variant's line, naming both (since the review of B3). The unused variants of an
   automatic layout are checked as before, without the template.
-- Refused, each with its line: an anchor that is not one, two slots of a template at one anchor, two slots for the
-  key to the same page, a template that is not there (from the household or a screen), `template: true`, and a slot
-  in a screen's `slots` that no template has. A slot that another template has and the screen's does not is passed
-  over, so that a higher layer can switch a screen's template or opt it out with one value. These choices wait for
-  the owner's confirmation (`plan-0.1.md`, section 1, D10).
+- Refused, each with its line: an anchor that is not one, two slots of a template at one anchor, two slots for the key
+  to the same page, a template that is not there (from the household or a screen), `template: true`, and a slot in a
+  screen's `slots` that no template has. A slot that another template has and the screen's does not is passed over, so
+  that a higher layer can switch a screen's template or opt it out with one value. These choices were decided by the
+  owner on 2026-12-01 (`plan-0.1.md`, section 1, D10).
 - The now-playing widget (milestone 0.1, row B5; F-ACT-6) is written `widget: now-playing`: in a slot in the place of
   its `action`, or on a placement in the place of its `item`, `screen` or `action`. The draft had no way of writing a
   widget; its `child` template has a slot `what` with the action `say.now-playing`, which speaks and is not built. A
   slot has exactly one of `action` and `widget`, and one with both or neither is refused at its line; so a higher layer
-  that turns a slot of a file into the widget removes the slot's action in the same change
-  (`back: { widget: now-playing, action: { $remove: true } }`), as a placement that turns from an item into a screen
-  does, while adding a slot with the widget, or dropping it on a screen, is one value. The widget shows what the
-  station's output plays of Jukelet's, as the placement whose press started it shows it now (its icon, and its label
-  or else the item's title), with its state: the busy indicator while it starts, and the mark of a start that timed
-  out. While nothing plays a slot's key is dark, and a placement shows its own `label` and `icon`. A press on it does
-  nothing. Of the widgets of F-ACT-6 only `now-playing` is read; another name is refused. These choices wait for the
-  owner's confirmation (`plan-0.1.md`, section 1, D13).
+  that turns a slot of a file into the widget removes the slot's action in the same change (`back: { widget:
+  now-playing, action: { $remove: true } }`), as a placement that turns from an item into a screen does, while adding a
+  slot with the widget, or dropping it on a screen, is one value. The widget shows what the station's output plays of
+  Jukelet's, as the placement whose press started it shows it now (its icon, and its label or else the item's title),
+  with its state: the busy indicator while it starts, and the mark of a start that timed out. While nothing plays a
+  slot's key is dark, and a placement shows its own `label` and `icon`. A press on it does nothing. Of the widgets of
+  F-ACT-6 only `now-playing` is read; another name is refused. These choices were decided by the owner on 2026-12-01
+  (`plan-0.1.md`, section 1, D13).
 - The device in `<output>/<device>` is the identifier the output plugin reports, and it must have the form of a
   configuration key. The draft's `outputs.<key>.devices` with `match`, which gives a device a key of the
   household's choosing, and `match` on surfaces are not read yet.
@@ -666,8 +667,8 @@ Since milestone 0.1 (2026-11-30) a configuration is read as the layers `defaults
 1. Whether durations and times are strings (`20m`, `"20:00"`) or structured values; strings are friendlier to
    write and need a strict grammar.
 2. The binary encoding of documents for the Embedded variant.
-3. The exact anchor grammar for layout templates. Built in milestone 0.1 as section 10 says; it waits for the
-   owner's confirmation (`plan-0.1.md`, section 1, D10).
+3. The exact anchor grammar for layout templates. Built in milestone 0.1 as section 10 says, and decided by the
+   owner on 2026-12-01 (`plan-0.1.md`, section 1, D10).
 4. Whether inline rule definitions inside a profile are worth the second way of writing the same thing.
 5. An item's identifier is derived from the *kind* of its source and its external identifier (ADR 0020). Two
    instances of one plugin, for example two `local-files` sources with different folders, then give the same
