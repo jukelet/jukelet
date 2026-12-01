@@ -15,7 +15,7 @@ pub mod player;
 
 use decode::{Chunk, Origin};
 use jukelet_plugin_api::host_events::HostEvents;
-use jukelet_plugin_api::output::{AcceptedForms, Device, Output, PlayRequest};
+use jukelet_plugin_api::output::{AcceptedForms, Device, Output, PlayRequest, Transport};
 use jukelet_plugin_api::types::{Encoding, Error, PlayableForm};
 use player::{Command, Player, Report, Speaker};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -113,7 +113,8 @@ impl Thread {
                                         volume = percent;
                                         vec![Report::Volume(percent)]
                                     }
-                                    Ok(Command::Stop) | Err(RecvTimeoutError::Timeout) => vec![],
+                                    Ok(Command::Stop | Command::Pause | Command::Resume)
+                                    | Err(RecvTimeoutError::Timeout) => vec![],
                                     Err(RecvTimeoutError::Disconnected) => return,
                                 };
                                 for report in answer {
@@ -326,6 +327,15 @@ impl Speaker for Rodio {
         }
     }
 
+    fn hold(&mut self, held: bool) {
+        if let Some((player, _)) = &self.playing {
+            match held {
+                true => player.pause(),
+                false => player.play(),
+            }
+        }
+    }
+
     fn broken(&mut self) -> Option<String> {
         self.failed.lock().ok()?.take()
     }
@@ -340,6 +350,8 @@ pub struct LocalOutput {
     /// What the last failure to open the sound device was, so that it is said once.
     unready: Option<String>,
     volume: u8,
+    /// The transport the player last said of a request.
+    transport: Option<Transport>,
     log: Vec<String>,
 }
 
@@ -367,6 +379,7 @@ impl LocalOutput {
             ready: false,
             unready: None,
             volume,
+            transport: None,
             log: Vec::new(),
         }
     }
@@ -400,6 +413,7 @@ impl LocalOutput {
                     }
                 }
                 Event::Report(Report::Transport { play, state }) => {
+                    self.transport = Some(state);
                     self.host.transport_changed(DEVICE.into(), play, state);
                 }
                 Event::Report(Report::Position { play, position }) => {
@@ -462,6 +476,27 @@ impl Output for LocalOutput {
     fn stop(&mut self, device: String) -> Result<(), Error> {
         self.known(&device)?;
         self.runner.send(Command::Stop);
+        Ok(())
+    }
+
+    /// The player pauses a moment later and says so; it holds what it was handed, so that it goes on from there.
+    fn pause(&mut self, device: String) -> Result<(), Error> {
+        self.known(&device)?;
+        if self.transport != Some(Transport::Playing) {
+            return Err(Error::NotPlayable("the audio output plays nothing".into()));
+        }
+        self.runner.send(Command::Pause);
+        Ok(())
+    }
+
+    fn resume(&mut self, device: String) -> Result<(), Error> {
+        self.known(&device)?;
+        if self.transport != Some(Transport::Paused) {
+            return Err(Error::NotPlayable(
+                "the audio output has nothing paused".into(),
+            ));
+        }
+        self.runner.send(Command::Resume);
         Ok(())
     }
 

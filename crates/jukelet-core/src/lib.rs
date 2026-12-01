@@ -240,6 +240,20 @@ pub enum Event {
         output: ConfigKey,
         percent: u8,
     },
+    /// A press on play and pause asked the output to pause what it plays of Jukelet's.
+    PauseAsked {
+        output: ConfigKey,
+    },
+    /// A press on play and pause asked the output to go on with what it paused.
+    ResumeAsked {
+        output: ConfigKey,
+    },
+    /// A press on play and pause changed nothing: the output plays nothing of Jukelet's, has nothing paused, or
+    /// still starts what it was asked for. The key is marked as refused.
+    PlayPauseRefused {
+        surface: SurfaceId,
+        output: ConfigKey,
+    },
     /// A press on a volume key changed nothing, for this reason; the key is marked as refused.
     VolumeRefused {
         surface: SurfaceId,
@@ -283,6 +297,10 @@ pub enum Effect {
     },
     /// Tell the output to stop what it plays. The output reports `Stopped` for the request it was playing.
     Stop { output: ConfigKey },
+    /// Tell the output to pause what it plays. The output reports `Paused` for the request.
+    Pause { output: ConfigKey },
+    /// Tell the output to go on with what it paused. The output reports `Playing` for the request.
+    Resume { output: ConfigKey },
     /// Make the surface this bright, in per cent. A surface that has no brightness to set ignores it.
     SetBrightness { surface: SurfaceId, percent: u8 },
     /// Set the output's volume, in per cent. The output reports the volume it took with [`Input::VolumeChanged`].
@@ -324,6 +342,13 @@ impl Core {
                 let output = self.playback.default_output().clone();
                 let outputs = self.volumes.step(surface, &output, by);
                 if matches!(outputs[..], [Output::Event(Event::VolumeRefused { .. })]) {
+                    self.navigation.refuse(surface, key);
+                }
+                outputs
+            }
+            Pressed::PlayPause => {
+                let outputs = self.playback.play_pause(surface);
+                if matches!(outputs[..], [Output::Event(Event::PlayPauseRefused { .. })]) {
                     self.navigation.refuse(surface, key);
                 }
                 outputs

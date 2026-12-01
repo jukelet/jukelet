@@ -703,16 +703,16 @@ external-programs: []
 - **Linked plugins** implement Rust traits that a test keeps in step with the same WIT (ADR 0027) and run the
   same suites.
 
-## 14. Contract 0.2 as built
+## 14. Contract 0.3 as built
 
 The WIT in this document is a draft of the whole contract. The part that exists is
-`crates/jukelet-plugin-api/wit/plugin.wit`, version 0.2.0: the interfaces `types`, `source`, `output`, `surface`
+`crates/jukelet-plugin-api/wit/plugin.wit`, version 0.3.0: the interfaces `types`, `source`, `output`, `surface`
 and `host-events`, each cut down to what milestone 0.1 uses. When the draft first met `wasm-tools` 1.252.0
 on 2026-11-29 it did not parse as one package: the worlds import host interfaces (`host-log`, `host-store` and
 others) that section 10 shows only as a selection. The contract therefore imports `host-events` alone.
 
-What the contract changed with respect to the draft above, in 0.1 (the walking skeleton) and in 0.2 (row C1 of
-[`plan-0.1.md`](plan-0.1.md), 2026-12-01):
+What the contract changed with respect to the draft above, in 0.1 (the walking skeleton), in 0.2 (row C1 of
+[`plan-0.1.md`](plan-0.1.md), 2026-12-01) and in 0.3 (row C9, the same day):
 
 | Draft | Contract as built | Why |
 |---|---|---|
@@ -721,6 +721,7 @@ What the contract changed with respect to the draft above, in 0.1 (the walking s
 | Events described in prose | `host-events` with `devices-changed`, `key-down`, `key-up`, `transport-changed(device, play, state)` (0.1); `position-changed(device, play, position)`, `metadata-changed(device, play, now-playing)` and `volume-changed(device, percent)` (0.2) | The draft had no WIT for them. Position and metadata name the request, as the transport does, so that a report about an item that was replaced is not taken for its replacement; a volume belongs to the device, not to a request |
 | `output.get-state` with position, volume, metadata | Reported by the device as events; `volume(device)` asks for the volume once (0.2) | The core never waits for a plugin (ADR 0003); a host can ask for the volume when a device attaches and learns of every change from the device |
 | `output.set-volume(device, volume)`, `volume-max` | `set-volume(device, percent)`, in per cent of the device's loudest, and `device.volume: bool` (0.2) | One scale for every device; the ceiling of F-RULE-3 is the core's, not the device's |
+| `output.pause(device)` and `output.resume(device)` | The same (0.3); a device with nothing to pause or resume answers `not-playable`, and reports `paused` or `playing` for the request | The key of play and pause (F-ACT-3), which the PoC has; whether a device can pause at all is not declared, as every output so far can |
 | `output-capabilities` flags | `device.volume` only (0.2) | The one capability the core acts on in 0.1; queue, seek, grouping and the others come with the plugin that has them |
 | `source.library-roots(account)` | `source.roots()` (0.1) | No accounts yet |
 | `item` with kind, sort title, language, explicit, numbers, policy, cache time | `subtitle`, `duration-ms` and `artwork` added (0.2) | What a tile and the now-playing widget show (F-TILE-1, requirements section 2: "title, progress, cover art") |

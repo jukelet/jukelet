@@ -17,7 +17,7 @@ pub mod worker;
 pub mod xml;
 
 use jukelet_plugin_api::host_events::HostEvents;
-use jukelet_plugin_api::output::{AcceptedForms, Device, Output, PlayRequest};
+use jukelet_plugin_api::output::{AcceptedForms, Device, Output, PlayRequest, Transport};
 use jukelet_plugin_api::types::{Encoding, Error, PlayableForm};
 use speaker::Description;
 use std::collections::BTreeMap;
@@ -353,6 +353,8 @@ pub struct Sonos {
     speakers: Vec<Found>,
     /// The volume each speaker last said.
     volumes: BTreeMap<String, u8>,
+    /// The transport each speaker last said of a request of Jukelet's.
+    transports: BTreeMap<String, Transport>,
     log: Vec<String>,
 }
 
@@ -390,6 +392,7 @@ impl Sonos {
         Self {
             runner,
             volumes: BTreeMap::new(),
+            transports: BTreeMap::new(),
             host,
             speakers: Vec::new(),
             log: Vec::new(),
@@ -429,7 +432,10 @@ impl Sonos {
                     device,
                     play,
                     state,
-                } => self.host.transport_changed(device, play, state),
+                } => {
+                    self.transports.insert(device.clone(), state);
+                    self.host.transport_changed(device, play, state);
+                }
                 Report::Position {
                     device,
                     play,
@@ -500,6 +506,35 @@ impl Output for Sonos {
         self.known(&device)?;
         self.runner
             .send(Message::Command(Command::Stop { device }), Instant::now());
+        Ok(())
+    }
+
+    /// The speaker is told to pause a moment later, and says that it paused.
+    fn pause(&mut self, device: String) -> Result<(), Error> {
+        self.known(&device)?;
+        if !matches!(
+            self.transports.get(&device),
+            Some(Transport::Playing | Transport::Transitioning)
+        ) {
+            return Err(Error::NotPlayable(
+                "the speaker plays nothing of Jukelet's".into(),
+            ));
+        }
+        self.runner
+            .send(Message::Command(Command::Pause { device }), Instant::now());
+        Ok(())
+    }
+
+    /// The speaker is told to go on a moment later, and says that it plays.
+    fn resume(&mut self, device: String) -> Result<(), Error> {
+        self.known(&device)?;
+        if self.transports.get(&device) != Some(&Transport::Paused) {
+            return Err(Error::NotPlayable(
+                "the speaker has nothing of Jukelet's paused".into(),
+            ));
+        }
+        self.runner
+            .send(Message::Command(Command::Resume { device }), Instant::now());
         Ok(())
     }
 

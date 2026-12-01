@@ -59,6 +59,12 @@ impl Output for OneRoom {
     fn stop(&mut self, device: String) -> Result<(), jukelet_plugin_api::types::Error> {
         self.0.plugin.stop(device)
     }
+    fn pause(&mut self, device: String) -> Result<(), jukelet_plugin_api::types::Error> {
+        self.0.plugin.pause(device)
+    }
+    fn resume(&mut self, device: String) -> Result<(), jukelet_plugin_api::types::Error> {
+        self.0.plugin.resume(device)
+    }
     fn volume(&mut self, device: String) -> Result<u8, jukelet_plugin_api::types::Error> {
         self.0.plugin.volume(device)
     }

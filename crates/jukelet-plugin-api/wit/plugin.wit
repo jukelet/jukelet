@@ -8,7 +8,7 @@
 /// that plays one item and reports its position, what it plays and its volume, a control surface with a key grid,
 /// and the events a plugin reports to the host. It is a subset of the draft in `docs/plugin-api.md` and grows
 /// towards it.
-package jukelet:plugin@0.2.0;
+package jukelet:plugin@0.3.0;
 
 interface types {
     /// Identifier at the provider, opaque to the core.
@@ -187,6 +187,12 @@ interface output {
     /// when sound comes out; progress is reported with `transport-changed`.
     play: func(device: string, request: play-request) -> result<_, error>;
     stop: func(device: string) -> result<_, error>;
+    /// Pauses what the device plays, so that `resume` goes on from where it was. The device reports `paused` for the
+    /// request with `transport-changed`; a device that plays nothing answers `not-playable`.
+    pause: func(device: string) -> result<_, error>;
+    /// Goes on playing what the device paused, and reports `playing` for the request; a device that has nothing
+    /// paused answers `not-playable`.
+    resume: func(device: string) -> result<_, error>;
     /// The device's volume, in per cent of its loudest.
     volume: func(device: string) -> result<u8, error>;
     /// Sets the device's volume, in per cent of its loudest; the host sends no more than 100. The device reports

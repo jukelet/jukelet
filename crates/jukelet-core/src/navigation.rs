@@ -118,6 +118,8 @@ pub(crate) enum Pressed {
     Handled(Vec<Output>),
     /// The key steps the volume of the station's output by this much.
     Volume { by: i8 },
+    /// The key pauses what the station's output plays, or goes on with what it paused.
+    PlayPause,
     /// The key shows this item, from this placement.
     Item {
         item: ItemId,
@@ -272,6 +274,7 @@ impl Navigation {
         let to = match target {
             Some(Target::Item(item)) => return Pressed::Item { item, origin },
             Some(Target::Action(Action::Volume { by })) => return Pressed::Volume { by },
+            Some(Target::Action(Action::PlayPause)) => return Pressed::PlayPause,
             Some(Target::Screen(to)) if self.screens.contains_key(&to) => {
                 let to = Visit {
                     screen: to,
@@ -482,6 +485,9 @@ fn tile(
         Some(Target::Action(Action::Home)) => (None, Some("🏠")),
         Some(Target::Action(Action::Volume { by })) if *by < 0 => (None, Some("🔉")),
         Some(Target::Action(Action::Volume { .. })) => (None, Some("🔊")),
+        // What a press does: pause while the station's output plays, else play.
+        Some(Target::Action(Action::PlayPause)) if playback.plays() => (None, Some("⏸")),
+        Some(Target::Action(Action::PlayPause)) => (None, Some("▶️")),
         // Composed by `shows`; a widget's own label and icon are what it shows while it has nothing to show.
         Some(Target::Widget(_)) | None => (None, None),
     };

@@ -21,6 +21,8 @@ struct Simulated {
     pending: VecDeque<Transport>,
     /// The volume, in per cent.
     volume: u8,
+    /// Whether the current request is paused.
+    paused: bool,
 }
 
 /// The volume of a simulated device when it is created, in per cent.
@@ -37,6 +39,7 @@ impl SimulatedOutput {
                 taken: None,
                 pending: VecDeque::new(),
                 volume: START_VOLUME,
+                paused: false,
             })
             .collect();
         Self { devices, host }
@@ -129,6 +132,7 @@ impl Output for SimulatedOutput {
         let replaced = simulated.current.replace(request.play);
         simulated.taken = Some(request);
         simulated.pending = VecDeque::from([Transport::Transitioning, Transport::Playing]);
+        simulated.paused = false;
         if let Some(replaced) = replaced {
             self.host
                 .transport_changed(device, replaced, Transport::Stopped);
@@ -143,6 +147,30 @@ impl Output for SimulatedOutput {
             self.host
                 .transport_changed(device, play, Transport::Stopped);
         }
+        Ok(())
+    }
+
+    /// Pauses at once and reports it, also a request still starting.
+    fn pause(&mut self, device: String) -> Result<(), Error> {
+        let simulated = self.find(&device)?;
+        let (Some(play), false) = (simulated.current, simulated.paused) else {
+            return Err(Error::NotPlayable("nothing plays".into()));
+        };
+        simulated.paused = true;
+        simulated.pending.clear();
+        self.host.transport_changed(device, play, Transport::Paused);
+        Ok(())
+    }
+
+    /// Goes on at once and reports it.
+    fn resume(&mut self, device: String) -> Result<(), Error> {
+        let simulated = self.find(&device)?;
+        let (Some(play), true) = (simulated.current, simulated.paused) else {
+            return Err(Error::NotPlayable("nothing is paused".into()));
+        };
+        simulated.paused = false;
+        self.host
+            .transport_changed(device, play, Transport::Playing);
         Ok(())
     }
 

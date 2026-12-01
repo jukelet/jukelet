@@ -22,6 +22,8 @@ struct Heard {
     items: usize,
     /// Why the device fails, once the test makes it.
     broken: Option<String>,
+    /// Whether the speaker holds what it was handed.
+    held: bool,
 }
 
 #[derive(Clone, Default)]
@@ -55,6 +57,9 @@ impl Speaker for Ear {
         let mut heard = self.0.lock().unwrap();
         heard.appended = Duration::ZERO;
         heard.heard = Duration::ZERO;
+    }
+    fn hold(&mut self, held: bool) {
+        self.0.lock().unwrap().held = held;
     }
     fn broken(&mut self) -> Option<String> {
         self.0.lock().unwrap().broken.take()
@@ -439,4 +444,42 @@ fn a_station_whose_stream_ends_is_opened_again_a_few_times() {
             .any(|line| line.contains("the stream ended 3 times within a minute")),
         "{log:?}"
     );
+}
+
+/// What plays is paused, held by the speaker, and goes on from where it was; with nothing playing there is nothing to
+/// pause (row C9).
+#[test]
+fn a_file_is_paused_and_goes_on() {
+    let mut machine = machine();
+    assert!(matches!(
+        machine.output.pause(DEVICE.into()),
+        Err(Error::NotPlayable(_))
+    ));
+    machine
+        .output
+        .play(DEVICE.into(), request(4, file(&wav("pause.wav", 2.0))))
+        .unwrap();
+    machine.settle();
+    machine.ear.listen(Duration::from_millis(500));
+    machine.output.pause(DEVICE.into()).unwrap();
+    let reported = machine.settle();
+    assert_eq!(transport(&reported), [(4, Transport::Paused)]);
+    assert!(machine.ear.0.lock().unwrap().held);
+    // Paused, it says no position, and a second pause has nothing to pause.
+    std::thread::sleep(Duration::from_millis(1100));
+    let reported = machine.settle();
+    assert!(
+        !reported
+            .iter()
+            .any(|report| matches!(report, Reported::PositionChanged { .. })),
+        "{reported:?}"
+    );
+    assert!(matches!(
+        machine.output.pause(DEVICE.into()),
+        Err(Error::NotPlayable(_))
+    ));
+    machine.output.resume(DEVICE.into()).unwrap();
+    let reported = machine.settle();
+    assert_eq!(transport(&reported), [(4, Transport::Playing)]);
+    assert!(!machine.ear.0.lock().unwrap().held);
 }

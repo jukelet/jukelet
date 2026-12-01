@@ -232,6 +232,12 @@ impl Output for Chatty {
     fn stop(&mut self, device: String) -> Result<(), Error> {
         self.0.output.stop(device)
     }
+    fn pause(&mut self, device: String) -> Result<(), Error> {
+        self.0.output.pause(device)
+    }
+    fn resume(&mut self, device: String) -> Result<(), Error> {
+        self.0.output.resume(device)
+    }
     fn volume(&mut self, device: String) -> Result<u8, Error> {
         self.0.output.volume(device)
     }

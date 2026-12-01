@@ -263,6 +263,14 @@ impl Output for BrokenOutput {
         self.inner.stop(device)
     }
 
+    fn pause(&mut self, device: String) -> Result<(), Error> {
+        self.inner.pause(device)
+    }
+
+    fn resume(&mut self, device: String) -> Result<(), Error> {
+        self.inner.resume(device)
+    }
+
     fn volume(&mut self, device: String) -> Result<u8, Error> {
         self.inner.volume(device)
     }
