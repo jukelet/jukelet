@@ -63,6 +63,9 @@ pub enum Action {
     Back,
     /// `nav.home`: to the first page of the home screen, forgetting the way there.
     Home,
+    /// `volume.step`: the volume of the station's output up or down by this many points, within the station's
+    /// ceiling.
+    Volume { by: i8 },
 }
 
 /// How a screen puts its placements on keys (ADR 0011, F-SCR-2).

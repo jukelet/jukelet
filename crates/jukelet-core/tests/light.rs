@@ -28,6 +28,7 @@ fn core(light: Option<Light>) -> Core {
         default_output: "living-room".parse().unwrap(),
         transformers: Vec::new(),
         light,
+        volume_ceiling: 100,
     })
 }
 

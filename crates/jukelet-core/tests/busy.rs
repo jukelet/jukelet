@@ -56,6 +56,7 @@ fn node() -> Core {
         default_output: speaker(),
         transformers: Vec::new(),
         light: None,
+        volume_ceiling: 100,
     });
     core.step(Input::SurfaceAttached {
         surface: DECK,

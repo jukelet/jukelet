@@ -146,6 +146,11 @@ impl Playback {
         self.transformers = transformers;
     }
 
+    /// The output that presses play on, and whose volume they set.
+    pub(crate) fn default_output(&self) -> &ConfigKey {
+        &self.default_output
+    }
+
     /// An output that attaches again starts with nothing playing: what it did meanwhile was not Jukelet's.
     pub(crate) fn attach(&mut self, output: ConfigKey, accepts: Accepts) -> Vec<Output> {
         self.outputs.insert(

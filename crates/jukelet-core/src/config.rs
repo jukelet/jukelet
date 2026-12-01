@@ -82,8 +82,70 @@ pub struct SlotDocument {
     pub anchor: String,
     #[serde(default)]
     pub action: Option<SlotActionDocument>,
+    /// What the action is done with: `by` for `volume.step`.
+    #[serde(default)]
+    pub with: Option<WithDocument>,
     #[serde(default)]
     pub widget: Option<WidgetDocument>,
+}
+
+/// The arguments of an action, as written: `{ by: 5 }` for `volume.step`. Read wide, so that any whole number out of
+/// range is refused with the range rather than with the width of a type.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct WithDocument {
+    pub by: i64,
+}
+
+/// The volume settings of a station, as written.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct StationVolumeDocument {
+    /// The highest volume a press on the station's volume keys asks for, in per cent (F-RULE-3).
+    pub max: i64,
+}
+
+/// How far one press on a volume key goes at most, in points either way.
+pub const VOLUME_STEP: i64 = 100;
+
+/// The step of a `volume.step`, if `volume` says the action is one, from its `with`; a `with` of another action, or a
+/// step out of range, is a problem. `at` is where the action is written.
+fn volume_step(
+    volume: bool,
+    with: Option<&WithDocument>,
+    at: &str,
+    problem: &mut impl FnMut(String, String),
+) -> Option<Action> {
+    match (volume, with) {
+        (true, Some(with)) if with.by != 0 && (-VOLUME_STEP..=VOLUME_STEP).contains(&with.by) => {
+            Some(Action::Volume { by: with.by as i8 })
+        }
+        (true, Some(with)) => {
+            let by = with.by;
+            problem(
+                format!("{at}.with.by"),
+                format!(
+                    "a volume step is from -{VOLUME_STEP} to {VOLUME_STEP} points, and not 0; found {by}"
+                ),
+            );
+            None
+        }
+        (true, None) => {
+            problem(
+                format!("{at}.with"),
+                "`volume.step` says how far a press goes, as `with: { by: 5 }` or `with: { by: -5 }`".into(),
+            );
+            None
+        }
+        (false, Some(_)) => {
+            problem(
+                format!("{at}.with"),
+                "only the action `volume.step` takes `with`".into(),
+            );
+            None
+        }
+        (false, None) => None,
+    }
 }
 
 /// A widget, as written (F-ACT-6): a tile that shows something that changes by itself. The other widgets of
@@ -117,6 +179,8 @@ pub enum SlotActionDocument {
     /// The paging key to the next page goes here when the content needs paging keys.
     #[serde(rename = "nav.next-page")]
     NextPage,
+    #[serde(rename = "volume.step")]
+    VolumeStep,
 }
 
 /// The template a screen chooses: a template's key, or `false` for none at all.
@@ -191,6 +255,9 @@ pub struct StationDocument {
     /// image is off-centre against its key windows. Without it, nothing is moved.
     #[serde(default)]
     pub shift: Option<ShiftDocument>,
+    /// The ceiling of the station's volume keys. Without it, they go up to 100.
+    #[serde(default)]
+    pub volume: Option<StationVolumeDocument>,
 }
 
 /// A shift as it is written: `right` and `down` in pixels, negative for left and up, each 0 without it, so that a
@@ -275,6 +342,9 @@ pub struct PlacementDocument {
     pub screen: Option<ConfigKey>,
     #[serde(default)]
     pub action: Option<ActionDocument>,
+    /// What the action is done with: `by` for `volume.step`.
+    #[serde(default)]
+    pub with: Option<WithDocument>,
     #[serde(default)]
     pub widget: Option<WidgetDocument>,
     #[serde(default)]
@@ -291,6 +361,8 @@ pub enum ActionDocument {
     Back,
     #[serde(rename = "nav.home")]
     Home,
+    #[serde(rename = "volume.step")]
+    VolumeStep,
 }
 
 /// An item, by its Jukelet identifier or by where a source has it.
@@ -357,6 +429,8 @@ pub struct Station {
     /// How far the images the devices of the station's surfaces are sent are moved, after the hidden edge. The
     /// rendered tile, and the copy of a surface that clients of the API show, are not moved.
     pub shift: Shift,
+    /// The highest volume a press on the station's volume keys asks for, in per cent; 100 without a ceiling.
+    pub volume_ceiling: u8,
 }
 
 /// How many device pixels the image a device is sent for a key is moved: to the right and down, negative for left and
@@ -656,9 +730,15 @@ fn template(at: &str, written: &TemplateDocument) -> Result<Vec<Slot>, Vec<Probl
             anchors.insert(anchor, other);
             continue;
         }
+        let volume = slot.action == Some(SlotActionDocument::VolumeStep);
+        let stepped = volume_step(volume, slot.with.as_ref(), &at, &mut problem);
         let content = match (slot.action, slot.widget) {
             (Some(SlotActionDocument::Back), None) => SlotContent::Action(Action::Back),
             (Some(SlotActionDocument::Home), None) => SlotContent::Action(Action::Home),
+            (Some(SlotActionDocument::VolumeStep), None) => match stepped {
+                Some(action) => SlotContent::Action(action),
+                None => continue,
+            },
             (Some(SlotActionDocument::PreviousPage), None) => {
                 SlotContent::Paging(Direction::Previous)
             }
@@ -806,10 +886,13 @@ pub fn validate(document: &Document) -> Result<Config, Vec<Problem>> {
                     "a placement has an item, a screen, an action or a widget, not several".into(),
                 );
             }
+            let volume = placement.action == Some(ActionDocument::VolumeStep);
+            let stepped = volume_step(volume, placement.with.as_ref(), &at, &mut problem);
             let target = match (&placement.screen, placement.action, placement.widget) {
                 (Some(to), _, _) => Some(Target::Screen(to.clone())),
                 (None, Some(ActionDocument::Back), _) => Some(Target::Action(Action::Back)),
                 (None, Some(ActionDocument::Home), _) => Some(Target::Action(Action::Home)),
+                (None, Some(ActionDocument::VolumeStep), _) => stepped.map(Target::Action),
                 (None, None, Some(widget)) => Some(Target::Widget(widget.widget())),
                 (None, None, None) => item.map(Target::Item),
             };
@@ -1004,6 +1087,17 @@ pub fn validate(document: &Document) -> Result<Config, Vec<Problem>> {
                     down: within("down", shift.down),
                 }
             });
+            let volume_ceiling = match &station.volume {
+                None => 100,
+                Some(StationVolumeDocument { max }) if (0..=100).contains(max) => *max as u8,
+                Some(StationVolumeDocument { max }) => {
+                    problem(
+                        format!("{at}.volume.max"),
+                        format!("a volume is from 0 to 100 per cent; found {max}"),
+                    );
+                    100
+                }
+            };
             let profile = document.profiles.get(&station.default_profile);
             if profile.is_none() {
                 let name = &station.default_profile;
@@ -1024,6 +1118,7 @@ pub fn validate(document: &Document) -> Result<Config, Vec<Problem>> {
                     light,
                     hidden_edge,
                     shift,
+                    volume_ceiling,
                 })
         }
         (None, _) => {

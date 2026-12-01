@@ -19,9 +19,11 @@ pub mod light;
 mod navigation;
 mod playback;
 pub mod storage;
+mod volume;
 
 pub use navigation::{HISTORY, REMEMBERED};
 pub use playback::{STARTING_TIMEOUT, STOPS_AFTER_END};
+pub use volume::{LOUDEST, VOLUME_ANSWER, VolumeRefusal};
 
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
@@ -36,6 +38,7 @@ use jukelet_domain::tile::Tile;
 use light::{Light, Lights};
 use navigation::{Navigation, Pressed};
 use playback::Playback;
+use volume::Volumes;
 
 /// What a node is set up with. The configuration is read into this by the host. A core is created from one,
 /// and is given another when the configuration changes ([`Input::SetupChanged`]).
@@ -55,6 +58,8 @@ pub struct Setup {
     pub transformers: Vec<Transformer>,
     /// How bright the surfaces are and whether they dim (F-CS-6). Nothing leaves them as they are.
     pub light: Option<Light>,
+    /// The highest volume a press on a volume key asks for, in per cent; 100 for none.
+    pub volume_ceiling: u8,
 }
 
 /// A control surface attached to the node. The host gives each attached surface a handle and uses it in every
@@ -95,6 +100,8 @@ pub enum Input {
     OutputDeclared { output: ConfigKey, accepts: Accepts },
     /// Someone asked for the output to stop what it plays. Stopping always works (invariant 4).
     StopRequested { output: ConfigKey },
+    /// The output reports its volume, in per cent: the one it was asked for, or one set elsewhere.
+    VolumeChanged { output: ConfigKey, percent: u8 },
     /// The output reports the state of its transport for a play request it was given.
     TransportChanged {
         output: ConfigKey,
@@ -226,6 +233,17 @@ pub enum Event {
         output: ConfigKey,
         item: ItemId,
     },
+    /// The output was asked for this volume, for one press on a volume key or for several summed.
+    VolumeAsked {
+        output: ConfigKey,
+        percent: u8,
+    },
+    /// A press on a volume key changed nothing, for this reason; the key is marked as refused.
+    VolumeRefused {
+        surface: SurfaceId,
+        output: ConfigKey,
+        reason: VolumeRefusal,
+    },
 }
 
 /// Why a press did not play.
@@ -265,6 +283,8 @@ pub enum Effect {
     Stop { output: ConfigKey },
     /// Make the surface this bright, in per cent. A surface that has no brightness to set ignores it.
     SetBrightness { surface: SurfaceId, percent: u8 },
+    /// Set the output's volume, in per cent. The output reports the volume it took with [`Input::VolumeChanged`].
+    SetVolume { output: ConfigKey, percent: u8 },
 }
 
 /// The application core of one node.
@@ -273,6 +293,7 @@ pub struct Core {
     navigation: Navigation,
     playback: Playback,
     lights: Lights,
+    volumes: Volumes,
 }
 
 impl Core {
@@ -281,13 +302,14 @@ impl Core {
             navigation: Navigation::new(setup.screens, setup.home),
             playback: Playback::new(setup.items, setup.default_output, setup.transformers),
             lights: Lights::new(setup.light),
+            volumes: Volumes::new(setup.volume_ceiling),
         }
     }
 
     /// Whether anything the core does depends on time going by: a surface that may dim, or a start that may time
     /// out. A host need not tell a core that waits for nothing how much time went by.
     pub fn waits(&self) -> bool {
-        self.lights.wait() || self.playback.waits()
+        self.lights.wait() || self.playback.waits() || self.volumes.waits()
     }
 
     /// What a press on a key of an awake surface leads to. Every such press takes away the mark of a start that
@@ -296,6 +318,14 @@ impl Core {
         self.playback.forget_failure();
         match self.navigation.press(surface, key) {
             Pressed::Handled(outputs) => outputs,
+            Pressed::Volume { by } => {
+                let output = self.playback.default_output().clone();
+                let outputs = self.volumes.step(surface, &output, by);
+                if matches!(outputs[..], [Output::Event(Event::VolumeRefused { .. })]) {
+                    self.navigation.refuse(surface, key);
+                }
+                outputs
+            }
             Pressed::Item { item, origin } => {
                 let outputs = self.playback.play(surface, item, origin);
                 if matches!(outputs[..], [Output::Event(Event::PlayRefused { .. })]) {
@@ -338,6 +368,7 @@ impl Core {
             Input::TimePassed { millis } => {
                 let mut outputs = self.lights.pass(millis);
                 outputs.extend(self.playback.pass(millis));
+                outputs.extend(self.volumes.pass(millis));
                 outputs
             }
             Input::SetupChanged { setup } => {
@@ -346,10 +377,18 @@ impl Core {
                 self.playback
                     .set(setup.items, setup.default_output, setup.transformers);
                 outputs.extend(self.lights.set(setup.light));
+                self.volumes.set_ceiling(setup.volume_ceiling);
                 outputs
             }
-            Input::OutputAttached { output, accepts } => self.playback.attach(output, accepts),
-            Input::OutputDetached { output } => self.playback.detach(&output),
+            Input::OutputAttached { output, accepts } => {
+                self.volumes.attach(output.clone());
+                self.playback.attach(output, accepts)
+            }
+            Input::OutputDetached { output } => {
+                self.volumes.detach(&output);
+                self.playback.detach(&output)
+            }
+            Input::VolumeChanged { output, percent } => self.volumes.reported(&output, percent),
             Input::OutputDeclared { output, accepts } => self.playback.declare(&output, accepts),
             Input::StopRequested { output } => self.playback.stop(output),
             Input::TransportChanged {
