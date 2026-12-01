@@ -1,0 +1,142 @@
+# Jukelet – Plan of milestone 0.3
+
+> Working plan, written 2026-12-01. The scope and the exit criteria are those of [`roadmap.md`](roadmap.md),
+> section 0.3; this document only orders the work. It is kept current: a pull request that finishes a row marks
+> it, and a pull request that changes the order says why.
+
+Milestone 0.3 is done in **stages**, as 0.1 and 0.2 were ([`plan-0.1.md`](plan-0.1.md),
+[`plan-0.2.md`](plan-0.2.md)). A stage is worked on in one session of a coding agent, which starts from this
+document and from `AGENTS.md` and knows nothing else of earlier sessions. Whatever a later stage needs to know is
+therefore written here or in the documents this one points to, not left in a conversation.
+
+## 1. Where 0.3 starts
+
+This plan was written while 0.2 was being built (`main` at `1e0704b`): of 0.2, the rows A1, A2, B1, C1 to C3 and
+G3 were done and A3 in part. What follows is what 0.2 is planned to leave, taken from `plan-0.2.md` and
+`plan-0.1.md` and not read in the code. **The first session of 0.3 reads `main` again and corrects this section**
+before any stage starts, as section 1 of `plan-0.2.md` did for 0.1.
+
+- **Profiles and stations**: an active profile per station, switching on the device, the PIN, the return after
+  inactivity. The return at a set time waits for the clock of 0.3 (row A2 of 0.2).
+- **Behaviour cascade**: rungs 1 to 9 with the "why" query. Rung 10 waits for modes.
+- **Sessions, progress, queues, series**: one owned session per output with the states of ADR 0014, progress per
+  profile and item, the queue in the core (D24), series in the modes *resume* and *next*. *Unlock* waits for rules.
+- **Actions**: gestures (short, long, double press), action sequences on one executor, "oops". Named scenes wait.
+- **Volume**: a profile's `volume: { max }` held by the core (row C2 of 0.1). It is not yet a restriction of a rule,
+  and the "max" badge of F-RULE-5 is not built.
+- **Storage**: the core gives batches of writes as effects and `jukeletd` keeps them in `state.db`; the power-cut
+  test of B2. Counters and timers will be further collections of it.
+- **Sources**: local files, radio (a directory and ICY metadata) and RSS podcasts. The source contract has
+  `roots`, `get`, `children`, `forms` and `artwork`, and since contract 0.4 the kind of an item; no tree provider,
+  no search, no content-policy flags. The node asks its sources again every 60 s (D20).
+- **Unavailable and offline**: one badge, "unavailable", also marks an item whose source could not be reached
+  (D11); the two are told apart by the connectivity service of this milestone.
+- **Outputs**: Sonos and the node's own output, with play, stop, pause, resume, a start position, volume, position
+  and metadata events. No announcement, no second channel, no fade.
+- **HLS**: an HLS station is resolved as not playable (D21); the radio directory, which 0.3 lets a listener browse,
+  has such entries.
+- **Time**: nothing in the program asks what day it is. The first stage that needs a clock brings the port.
+- **Speech, rules, modes, scenes, HTTP actions, webhooks, exploration, dials**: none.
+
+Hardware as on 2026-12-01: a Stream Deck XL and one Sonos speaker; no Stream Deck Plus, no card reader, and the
+owner's Raspberry Pi not free. The hardware pipeline is 0.5, so 0.3 shows its hardware criteria once by hand and
+records the run in section 4.
+
+## 2. Decisions the plan waits for
+
+Only the owner decides these. A stage that depends on an open decision stops at it and asks. The numbers continue
+those of `plan-0.2.md`, so that a decision number names one decision in the whole project.
+
+On 2026-12-01 the owner took the Stream Deck Plus out of 0.3: "nie mam sprzętu więc musi wylecieć" (I do not have
+the hardware, so it has to go). The State of D39 says what that settles.
+
+| No. | Decision | Recommendation | Needed by | State |
+|---|---|---|---|---|
+| D35 | ADRs 0009 (rule engine), 0016 (category tree source), 0018 (time and offline) and 0021 (announcements and speech) are proposed; 0.3 builds them | Accept the four. ADR 0018's status says "source list to be confirmed by the risk analysis"; R-13 of `risks.md` confirms it. What 0.3 leaves out of them (rule simulation, the pack tree provider, cloud speech, overrides by a signed-in user) is postponed by the roadmap, not a deviation | A, B, D, E | open |
+| D36 | The language of what the node says and shows: spoken texts are translatable templates (ADR 0021), ADR 0024 (Fluent) is proposed, and the reference household speaks Polish | Accept ADR 0024 and build in 0.3 only what speech needs: message catalogues in English and Polish for the texts the core speaks, a profile's language and voice. Whether a Fluent crate builds for the core's `no_std` targets is checked in D3; if none does, the stage stops and asks. The WebUI's translations stay in 0.5 | D3 | open |
+| D37 | How a rule template is written before the panel exists: ADR 0009 says "a template is a rule with holes and a form description" | A rule names `template:` and gives its values; the core expands it into an ordinary rule when the configuration is applied, and `jukelet config show` shows the expanded rule. The templates are data in the `defaults` layer, not code, which is what the exit criterion (V-8) asks. The form description comes with the panel (0.5) | B4 | open |
+| D38 | The criteria of 0.3's scenarios that name what 0.3 does not have | S-04's parent raises the volume through the API, as D31 settled for 0.2 (the panel is 0.5). S-16's "Spotify tiles" are tiles of a source that needs the internet: radio on the devices, the simulated source in tests; Spotify joins in 0.4. S-28 passes without its card criterion (cards were taken out on 2026-12-01). S-03's "not recorded in history" is checked as progress and limit counters only, since history is 0.5. The roadmap's exit criteria are reworded so in G4 | G1 | open |
+| D39 | Stream Deck Plus dials, touch strip and knob gestures: the project has no Plus, and supported means owned and tested (OSS-7) | Not in 0.3, as the Mini and the card readers: by 1.0 if the project gets a Plus, otherwise after 1.0, which the roadmap's re-tagging table already proposes. Nothing of 0.3 depends on dials | F | not in 0.3: the Stream Deck Plus was taken out by the owner on 2026-12-01, because the project has no such device; to be decided again when the project has one |
+| D40 | The native Sonos announcement (`audioClip`): the local interface on port 1443 is not in Sonos's public documentation and is used by others with a key embedded in their library (R-06) | Build `pause-resume` and `when-silent` first; they are needed anyway for content that must not be overlapped. D1 tries `audioClip` on the reference speaker and records what it found; whether the plugin then uses an undocumented interface, and with which key, is the owner's choice after that record | D1, D4 | open |
+| D41 | The local speech engine (R-07): Piper is GPL-3.0 and looks for maintainers; sherpa-onnx is Apache-2.0 and lists the same Polish voices | An external program in either case (ADR 0021), never linked or bundled. D1 measures both with the Polish voices and listens to English titles read by them; the default engine and voice are chosen from that record | D3 | open |
+| D42 | On which boards the Polish voices are measured: the roadmap names the Raspberry Pi 4, 5 and Zero 2 W | The owner names the boards the project has and when one is free. Boards it does not have are recorded as not measured, and the measurement does not hold up the milestone longer than the run by hand (G2) | D1 | open |
+| D43 | Where the persistent cache of metadata and artwork lives (NF-OFF-3) and how large it may grow | A folder `cache` in the state folder (ADR 0028), which may be deleted without losing anything a listener did; bounded (256 MiB unless set), oldest unused entries dropped first; an entry lives as long as its source says, or 30 days. The name is recorded against ADR 0028 as `state.db` and `identity.json` are | A3 | open |
+| D44 | How the node knows that the system's clock is synchronised (ADR 0018, source 1) | Linux: the kernel's flag (`adjtimex`, not synchronised while `STA_UNSYNC` is set). macOS, a development platform: trusted, with a setting to say otherwise. A time-source plugin and a hardware clock (sources 2 and 3) wait for the integrations of 0.6 and for a device that has one | A1 | open |
+| D45 | Incoming webhooks and the secrets of HTTP actions (F-ACT-4): the API listens on the node's own machine only until sign-in exists (0.5) | A narrow listener on the local network, as the media listener of D1: `POST /hooks/{token}` and nothing else, the token unguessable and made by the CLI. Secrets are set with the CLI and kept with the identity data (F-CFG-10), never in a configuration file. Outbound requests keep the limits of threat model 4.11 | C2 | open |
+| D46 | HLS entries of the radio directory, now that a listener browses it (D21 left this for "before 0.3") | Not built in 0.3: such an entry is shown as not playable with its reason, as a configured one is. Rewriting playlists for Sonos is taken up when the reference household misses a station it has no plain address for | E1 | open |
+
+## 3. Stages
+
+A row is one pull request unless the work shows it must be split. "Hardware" says whether the work needs a real
+device; such runs need the owner's permission (`AGENTS.md`).
+
+Order: A1 and B1 need nothing of 0.3 and come first; A2 and A3 follow A1 in any order. B2 and B3 need A1; B4 needs
+B2 and B3; B5 and B6 need B1. C1 needs B2 (timers); C2 needs B2. D1 is a measurement and may come at any time; D2
+needs nothing of 0.3; D3 needs D2; D4 needs D3 and B4. E1 needs nothing of 0.3; E2 and E3 need E1 and A3; E4 needs
+E3; E5 needs B1 and E1. G is last. Stage F, the Stream Deck Plus, is not in 0.3 (section 2).
+
+### A. Time, connectivity and the cache (ADR 0018; S-16, S-27)
+
+| No. | Pull request | Hardware | Done |
+|---|---|---|---|
+| A1 | The time service: time reaches the core as an input with a confidence (*trusted*, *uncertain*), so that tests set the clock; the last known time kept with the journal's write budget and at shutdown; never earlier than a time reported before; the household's time zone; the household date, which only moves forward and under uncertain time advances by measured running time. The host's sources as D44 decides. S-27's first criterion | no | |
+| A2 | The connectivity service: the local network, the internet and each source's service, from the outcome of real requests and a slow probe; resolution takes the states, so an item whose source cannot be reached gets the "offline" badge, apart from "unavailable" (F-TILE-3, D11), and feedback at once on a press (NF-OFF-2); when a state returns, the tiles are made again and the sources asked, without a restart (NF-OFF-5) | no | |
+| A3 | The persistent cache of metadata and artwork (NF-OFF-3, D43): library screens are drawn from it first and refreshed behind, so they look the same without a network and after a restart; lifetimes from the source. S-16 passes except its limit criterion, which B3 brings | no | |
+
+### B. Rules and modes (ADR 0009; S-04, S-23, S-28)
+
+| No. | Pull request | Hardware | Done |
+|---|---|---|---|
+| B1 | Rules as documents and restrictions in the command gate: the section `rules` with scope, conditions (`all`, `any`, `not` over typed predicates) and `restrict`; checked when the configuration is applied; for every command the restrictions that apply are computed, the strictest value wins per key, and a refusal names its rule and its feedback. The first keys: `play: deny` with an item filter and `volume.max`, which takes over a profile's ceiling and shows the "max" badge; a sequence is refused as a whole or clamped (S-31's ceiling criterion). The "why" of a refusal in the API. A benchmark keeps the gate inside the command-accept budget | no | |
+| B2 | Triggers and one-off actions: time of day, inactivity, playback events, a press, a change of profile or mode; an action runs through the command path with the rule as its origin, so wider restrictions bind it; schedules under uncertain time (`when-uncertain`, `catch-up`; S-27's schedule criterion); timers as state with a deadline. The rule log (F-RULE-6): a journal with the confidence of the time, read through the API and the CLI | no | |
+| B3 | Counters (F-RULE-1): named, of a profile and a rule, with a window on the household date; kept through the storage effects, so a restart without a network keeps the count (S-16, S-27); the grace period as an increment taken back when the item is replaced in time; a command of the API and the CLI to reset one | no | |
+| B4 | The rule templates (D37): daily count limit and daily time limit with grace, overrun and fade (C-08), quiet hours, a volume ceiling by time of day, the sleep timer with a fade (the core lowers the volume in steps and stops, keeping the position), schedules, the return to the default profile at a set time; a badge for every refusal (F-RULE-5), its spoken message with D4. S-01's limit criterion and S-31's limit criterion pass. The PoC's story limit (grace period, closed category, 🌙 badge) is read from the PoC's code and reproduced by a template | no | |
+| B5 | Modes (F-PRF-13): named overlays on a station or profile with their screens, behaviours (rung 10 of the cascade) and rules; `mode.start` with an end, started by a rule; the active profile, its counters and progress are unchanged under a mode. S-04 and S-23 pass | no | |
+| B6 | Series in *unlock* mode and its pace (F-PRG-3, C-07): a restriction on the series' items for the profile, checked on every play command whatever the path; the series screen shows the entries up to the first unfinished one; "locked" feedback elsewhere. S-28 passes without its card criterion; its search criterion once E4 exists | no | |
+
+### C. Scenes, HTTP actions and webhooks
+
+| No. | Pull request | Hardware | Done |
+|---|---|---|---|
+| C1 | Scenes (F-ACT-5): the section `scenes`, named sequences on the executor of 0.2; a scene may call a scene, a cycle is an error; the step that stops playback after a time, which is a timer of B2 | no | |
+| C2 | HTTP actions and incoming webhooks (F-ACT-4, D45): named requests with method, headers and body, secrets from the identity data, the limits of threat model 4.11; a webhook as a trigger of a rule | no | |
+
+### D. Speech and announcements (ADR 0021; S-03)
+
+| No. | Pull request | Hardware | Done |
+|---|---|---|---|
+| D1 | The measurements (R-06, R-07), as checks in `spikes/` and a record in section 4: on the reference speaker, the latency of an announcement and whether the state comes back, per strategy (pause and resume over a file, over a radio stream; `audioClip` if the speaker answers, D40); the Polish voices of both engines on the boards of D42, with synthesis time for typical utterances and English titles listened to. The result picks the defaults | yes | |
+| D2 | The announcement service: an output declares its strategies (the contract's next minor version); the core tries them in ADR 0021's order, limited by the content-policy flags of what plays, which the contract gains here and the simulated source sets; requests queued per output with a priority and a greatest age, a newer one of a kind replacing a waiting one; the session is *interrupted* (no takeover, no limit count, F-PRG-9); the state restored from the core's own record, tried twice, and left paused at the stored position when it fails; "cannot speak now" as feedback. `pause-resume` and `when-silent` in the simulated output, the node's own output and Sonos; `duck` on the node's own output; `native-overlay` as D40 decides | yes | |
+| D3 | The speech service (F-ACT-11): a template and its values become audio through a provider; the providers *recorded*, *cached* and *local engine* as an external program (D41); utterances cached by provider, voice and text; the fixed ones made ahead at low priority when the configuration changes, so that they exist offline; voice and language from the profile (D36) | no | |
+| D4 | What is said: "what's this song?" from the stream's metadata, or that the station does not tell (F-ACT-8); "what's this?" on a long press, which speaks the tile's name and does not run its action (F-ACT-9); the spoken message of every refusal (F-RULE-5); and of F-ACT-10's examples those that need nothing new: "what time is it", "how many stories are left today", "who is listening", "random story", "good night" as a scene. "What's the weather" needs an HTTP source of data and "what played last" needs history (0.5); the row says which were built. S-03 passes | yes | |
+
+### E. Exploration (ADR 0016; S-20)
+
+| No. | Pull request | Hardware | Done |
+|---|---|---|---|
+| E1 | The tree provider port in the contract (`roots`, `children` with a continuation, `search`) and the source-native trees: the radio directory (tags, countries, languages), local files (folders), podcasts (feeds). Screens made from nodes, paged, on the list screen of 0.2; default behaviours by item type on them (F-BEH-3). HLS entries as D46 decides | no | |
+| E2 | Configured trees (F-EXP-3): the section `trees`, with listings as lists of items or as queries the source runs; node keys stable, so that history, behaviours at rung 6 and branch limits can name them | no | |
+| E3 | Caching and the request budget (F-EXP-9): nodes and entries in the cache of A3; tiles with their labels at once and artwork after; the next page fetched ahead; every call of a provider through the source's limiter, playback before exploration (A-6). A benchmark keeps a cold transition inside its budget | no | |
+| E4 | Letter search (F-EXP-4, F-EXP-5, C-17): a screen of letters from the profile's language, grouped on small grids; after each letter the provider's `search` or a filter of the cached listing; a match on the start of any word | no | |
+| E5 | Exploration governed by the profile (F-EXP-7, F-RULE-4): off, limited to named roots, behind the PIN, without explicit entries; these are restrictions of B1, checked when a node is opened. S-20 passes | no | |
+
+### F. Stream Deck Plus (F-CS-1)
+
+Not in 0.3: taken out by the owner on 2026-12-01, because the project has no Stream Deck Plus; by 1.0 if one
+arrives, otherwise after 1.0 (`roadmap.md`, the re-tagging table). With it wait the dial and touch events of the
+surface contract, the protocol of the Plus in `streamdeck-protocol`, the anchors `dial <n>` in templates (refused
+since D10) and the knob gestures (turn, press, turn while pressed) as actions.
+
+### G. Closing the milestone
+
+| No. | Pull request | Hardware | Done |
+|---|---|---|---|
+| G1 | The scenarios as tests in demo mode, each test named after its scenario: S-03, S-04, S-16, S-20, S-23, S-27, S-28 as D38 reads them; the criteria of S-01 and S-31 that waited for rules | no | |
+| G2 | The run by hand on the project's devices: a daily limit reached and spoken, quiet hours, the sleep timer's fade, "what's this song?" over a radio station with the station playing again at its volume, the radio tree browsed to a station, an evening with the network cable out and a restart; recorded in section 4 | yes | |
+| G3 | The review of the core crate for V-8 (exit criterion): no code of the core names a limit, a story or a category of the PoC; the PoC's story limit is a template and data. The findings and what became of them are recorded here | no | |
+| G4 | The documents: the roadmap (with D38) and `docs/README.md`, section 10 of `config-schema.md` with what is read, `plugin-api.md` with the contract as built, the statuses of the ADRs, `risks.md` with what D1 measured (R-06, R-07) | no | |
+
+## 4. Runs and measurements on the project's devices
+
+Nothing recorded yet. A row marked "yes" under Hardware records here what was run, on which device, on which date,
+and what was heard, seen or measured.
