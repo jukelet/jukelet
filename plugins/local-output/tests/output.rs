@@ -106,6 +106,7 @@ fn request(play: u64, form: PlayableForm) -> PlayRequest {
         play,
         form,
         title: "A story".into(),
+        start_ms: 0,
     }
 }
 
@@ -256,6 +257,33 @@ fn a_file_plays_to_its_end_with_its_length() {
     machine.ear.listen(Duration::from_secs(1));
     let reported = machine.settle();
     assert_eq!(transport(&reported), [(1, Transport::Stopped)]);
+}
+
+/// A file asked to start later on begins there, and says so in its first position (contract 0.4, D25); what is
+/// handed to the speaker is only the rest.
+#[test]
+fn a_file_starts_where_it_was_left() {
+    let mut machine = machine();
+    let mut later = request(1, file(&wav("later.wav", 3.0)));
+    later.start_ms = 2000;
+    machine.output.play(DEVICE.into(), later).unwrap();
+    let reported = machine.settle();
+    let first = (reported.iter()).find_map(|report| match report {
+        Reported::PositionChanged { position, .. } => Some(*position),
+        _ => None,
+    });
+    assert_eq!(
+        first,
+        Some(Position {
+            elapsed_ms: 2000,
+            duration_ms: Some(3000)
+        })
+    );
+    let appended = machine.ear.0.lock().unwrap().appended;
+    assert!(
+        appended <= Duration::from_millis(1050),
+        "only the last second was handed over: {appended:?}"
+    );
 }
 
 #[test]

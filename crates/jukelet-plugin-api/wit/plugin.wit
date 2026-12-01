@@ -182,6 +182,10 @@ interface output {
         form: playable-form,
         /// The item's title as the household knows it, for a device that shows what it plays.
         title: string,
+        /// Where to start, in milliseconds from the start of the item: where the listener left it, or 0 (0.4). A
+        /// device that cannot start at a position starts at the beginning and seeks there itself; its first position
+        /// event for the request says where it really began. Live streams are asked from 0.
+        start-ms: u64,
     }
 
     /// How far a request has played.

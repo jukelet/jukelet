@@ -506,6 +506,8 @@ impl Output for Sonos {
             uri: speaker::uri_for(&stream.url, stream.live),
             metadata: speaker::didl(&request.title, stream.live),
             title: request.title,
+            // A live stream has no point to move to.
+            start_ms: if stream.live { 0 } else { request.start_ms },
         };
         self.runner.send(Message::Command(command), Instant::now());
         Ok(())

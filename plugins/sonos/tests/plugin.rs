@@ -38,6 +38,8 @@ struct Speaker {
     invisible: bool,
     /// How often it was told to stop.
     stops: usize,
+    /// The points it was moved to, in milliseconds.
+    seeks: Vec<u64>,
     volume: u8,
     /// Whether it grants subscriptions to its events.
     subscribes: bool,
@@ -96,6 +98,7 @@ impl Speakers {
             coordinator: None,
             invisible: false,
             stops: 0,
+            seeks: Vec::new(),
             volume: 30,
             subscribes: true,
             lags: false,
@@ -193,6 +196,19 @@ impl Network for Speakers {
             speaker.change(state);
         });
         Ok(())
+    }
+
+    /// A track moves to the point, while it plays or is paused; one that opens refuses, as a speaker does.
+    fn seek(&self, host: &str, ms: u64) -> Result<(), Failed> {
+        self.answering(host)?;
+        self.with(host, |speaker| match speaker.state.as_str() {
+            "PLAYING" | "PAUSED_PLAYBACK" => {
+                speaker.elapsed_ms = ms;
+                speaker.seeks.push(ms);
+                Ok(())
+            }
+            _ => Err(Failed(format!("{host}: Seek failed with UPnP error 701"))),
+        })
     }
 
     /// A paused track plays on; a radio station opens its stream again.
@@ -354,6 +370,7 @@ fn request(play: u64, form: PlayableForm) -> PlayRequest {
         play,
         form,
         title: "Trójka & co".into(),
+        start_ms: 0,
     }
 }
 
@@ -530,6 +547,47 @@ fn the_transport_and_the_position_are_reported_for_the_request() {
             at(2000)
         ]
     );
+}
+
+/// A request that starts later on is moved there once the speaker plays (contract 0.4, D25): the speaker refuses a
+/// seek while it opens the stream. Its first position afterwards says where it began; a live stream is not moved.
+#[test]
+fn a_request_starts_where_it_was_left() {
+    let mut room = room(&[]);
+    room.host.take();
+    room.speakers
+        .with("192.168.1.38", |speaker| speaker.starting = true);
+    let mut later = request(7, stream("http://node.lan/media/story.mp3", false));
+    later.start_ms = 754_000;
+    room.plugin.play("salon".into(), later).unwrap();
+    for _ in 0..4 {
+        room.tick();
+    }
+    room.speakers.with("192.168.1.38", |speaker| {
+        assert_eq!(speaker.seeks, [754_000]);
+    });
+    let at = |elapsed_ms| Reported::PositionChanged {
+        device: "salon".into(),
+        play: 7,
+        position: Position {
+            elapsed_ms,
+            duration_ms: None,
+        },
+    };
+    let reported = room.host.take();
+    // Nothing from before the seek: the first position is where it began, a second later.
+    assert_eq!(reported.last(), Some(&at(755_000)), "{reported:?}");
+    assert!(!reported.contains(&at(1000)), "{reported:?}");
+
+    let mut live = request(8, stream("http://stream.example/trojka.mp3", true));
+    live.start_ms = 754_000;
+    room.plugin.play("salon".into(), live).unwrap();
+    for _ in 0..4 {
+        room.tick();
+    }
+    room.speakers.with("192.168.1.38", |speaker| {
+        assert_eq!(speaker.seeks, [754_000]);
+    });
 }
 
 /// A request of Jukelet's is paused and goes on; the plugin says so at once, and nothing is paused that Jukelet did

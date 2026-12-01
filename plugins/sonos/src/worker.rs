@@ -37,6 +37,7 @@ pub trait Network: Send + Sync + 'static {
     fn stop(&self, host: &str) -> Result<(), Failed>;
     fn pause(&self, host: &str) -> Result<(), Failed>;
     fn resume(&self, host: &str) -> Result<(), Failed>;
+    fn seek(&self, host: &str, ms: u64) -> Result<(), Failed>;
     fn transport_state(&self, host: &str) -> Result<String, Failed>;
     fn current_uri(&self, host: &str) -> Result<String, Failed>;
     fn position_info(&self, host: &str) -> Result<PositionInfo, Failed>;
@@ -75,6 +76,9 @@ impl Network for Lan {
     }
     fn pause(&self, host: &str) -> Result<(), Failed> {
         speaker::pause(host)
+    }
+    fn seek(&self, host: &str, ms: u64) -> Result<(), Failed> {
+        speaker::seek(host, ms)
     }
     fn resume(&self, host: &str) -> Result<(), Failed> {
         speaker::resume(host)
@@ -263,6 +267,8 @@ pub enum Command {
         metadata: String,
         /// The item's title, which the speaker says back until a station names what it plays.
         title: String,
+        /// Where to start, in milliseconds; 0 from the beginning.
+        start_ms: u64,
     },
     Stop {
         device: String,
@@ -326,6 +332,9 @@ struct Active {
     metadata: Option<NowPlaying>,
     /// A radio station Jukelet paused or went on with, and how many answers the speaker gave since.
     station: Option<(Station, u8)>,
+    /// Where the request is to start, until the speaker is told: a speaker starts what it is handed at the
+    /// beginning, and takes a seek only once it plays.
+    seek: Option<u64>,
 }
 
 /// What Jukelet asked of a radio station the speaker plays. A speaker told to pause a station stops it instead,
@@ -452,6 +461,7 @@ impl Worker {
                 uri,
                 metadata,
                 title,
+                start_ms,
             } => {
                 // What played before is over: of a replaced request only its end is reported.
                 if self
@@ -477,6 +487,7 @@ impl Worker {
                             title,
                             metadata: None,
                             station: None,
+                            seek: (start_ms > 0).then_some(start_ms),
                         };
                         self.active.insert(device, active);
                     }
@@ -842,6 +853,19 @@ impl Worker {
                     play,
                     state: transport,
                 });
+            }
+            // A request that starts later on is moved there once it plays (D25). What the speaker said of its
+            // position before is from the beginning; the next answer says where it really began.
+            if transport == Transport::Playing
+                && let Some(to) = active.seek.take()
+            {
+                if let Err(Failed(reason)) = self.network.seek(&host, to) {
+                    self.reports.push(Report::Log(format!(
+                        "the speaker '{device}' did not move to {} s and plays from the beginning: {reason}",
+                        to / 1000
+                    )));
+                }
+                continue;
             }
             if transport == Transport::Playing
                 && let Some(elapsed_ms) = position.elapsed_ms

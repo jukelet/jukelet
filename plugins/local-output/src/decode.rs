@@ -40,6 +40,9 @@ pub enum Decoded {
     Chunk(Chunk),
     /// What a radio station names in its stream, said where it comes in the sound.
     Title(String),
+    /// Where in the item the sound begins, when it was asked to start later on: where the decoder moved to, or the
+    /// beginning, with why, for one it could not move.
+    Began(Duration, Option<String>),
     /// The item came to its end.
     Done,
     /// The item could not be opened or decoded any further, and why.
@@ -65,13 +68,14 @@ impl Drop for Decoding {
     }
 }
 
-/// Starts decoding on a thread of its own.
-pub fn start(origin: Origin) -> Decoding {
+/// Starts decoding on a thread of its own, from `from` in the item where the item can be moved there: a file can; a
+/// stream is read from its beginning, and says so.
+pub fn start(origin: Origin, from: Duration) -> Decoding {
     let (out, chunks) = sync_channel(WAITING);
     let stop = Arc::new(AtomicBool::new(false));
     let stopped = stop.clone();
     std::thread::spawn(move || {
-        let ended = match decode(&origin, &out, &stopped) {
+        let ended = match decode(&origin, from, &out, &stopped) {
             Ok(()) => Decoded::Done,
             Err(reason) => Decoded::Failed(reason),
         };
@@ -80,7 +84,12 @@ pub fn start(origin: Origin) -> Decoding {
     Decoding { chunks, stop }
 }
 
-fn decode(origin: &Origin, out: &SyncSender<Decoded>, stop: &AtomicBool) -> Result<(), String> {
+fn decode(
+    origin: &Origin,
+    from: Duration,
+    out: &SyncSender<Decoded>,
+    stop: &AtomicBool,
+) -> Result<(), String> {
     let failure = Arc::new(Mutex::new(None));
     let (titles_in, titles) = std::sync::mpsc::channel();
     match origin {
@@ -93,12 +102,30 @@ fn decode(origin: &Origin, out: &SyncSender<Decoded>, stop: &AtomicBool) -> Resu
             if let Some(bytes) = bytes {
                 builder = builder.with_byte_len(bytes);
             }
-            let decoder = builder
+            let mut decoder = builder
                 .build()
                 .map_err(|error| format!("{path}: {error}"))?;
+            if !from.is_zero() {
+                let began = match decoder.try_seek(from) {
+                    Ok(()) => Decoded::Began(from, None),
+                    Err(error) => Decoded::Began(Duration::ZERO, Some(format!("{path}: {error}"))),
+                };
+                if out.send(began).is_err() {
+                    return Ok(());
+                }
+            }
             send(decoder, out, stop, &failure, &titles, path, true).map(drop)
         }
         Origin::Stream(url) => {
+            if !from.is_zero() {
+                let unmoved = format!("{url}: a stream is read from its beginning");
+                if out
+                    .send(Decoded::Began(Duration::ZERO, Some(unmoved)))
+                    .is_err()
+                {
+                    return Ok(());
+                }
+            }
             // A station's stream has no end: one that ends cleanly, as a chained Ogg stream does at a new track or a
             // server that closes, is opened again, a few times a minute at most.
             let mut opened: Vec<Instant> = Vec::new();

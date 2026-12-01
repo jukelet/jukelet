@@ -118,6 +118,25 @@ pub fn pause(host: &str) -> Result<(), Failed> {
     action(host, &AV_TRANSPORT, "Pause", &[]).map(drop)
 }
 
+/// Moves the speaker to a point of what it plays, in milliseconds from its start. A speaker takes it while it plays
+/// or is paused, and refuses it, with UPnP error 701, while it opens the stream.
+pub fn seek(host: &str, ms: u64) -> Result<(), Failed> {
+    let seconds = ms / 1000;
+    let target = format!(
+        "{}:{:02}:{:02}",
+        seconds / 3600,
+        seconds / 60 % 60,
+        seconds % 60
+    );
+    action(
+        host,
+        &AV_TRANSPORT,
+        "Seek",
+        &[("Unit", "REL_TIME"), ("Target", &target)],
+    )
+    .map(drop)
+}
+
 /// Goes on with what the speaker paused.
 pub fn resume(host: &str) -> Result<(), Failed> {
     action(host, &AV_TRANSPORT, "Play", &[("Speed", "1")]).map(drop)

@@ -51,6 +51,10 @@ pub struct PlayRequest {
     pub form: PlayableForm,
     /// The item's title as the household knows it, for a device that shows what it plays.
     pub title: String,
+    /// Where to start, in milliseconds from the start of the item: where the listener left it, or 0 (contract 0.4,
+    /// D25). A device that cannot start at a position starts at the beginning and seeks there itself; its first
+    /// position event for the request says where it really began. Live streams are asked from 0.
+    pub start_ms: u64,
 }
 
 /// How far a request has played.

@@ -473,6 +473,7 @@ impl Output for LocalOutput {
         self.runner.send(Command::Play {
             play: request.play,
             origin,
+            start: Duration::from_millis(request.start_ms),
         });
         Ok(())
     }
