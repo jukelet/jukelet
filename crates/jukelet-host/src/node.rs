@@ -524,7 +524,7 @@ impl Node {
             if profile.pin && !identity.has_pin(&key) {
                 self.log.push(format!(
                     "the profile '{key}' asks for a PIN and has none: a device cannot switch to it until one is set \
-                     with `jukeletd pin {key} --state <folder>`"
+                     with `jukeletd pin {key} --state <folder>` and the node is started again"
                 ));
             }
         }
@@ -752,15 +752,16 @@ impl Node {
     /// Checks a PIN against the identity data on a thread of its own, since a hash that is slow on purpose would
     /// keep the node from its devices meanwhile; its answer comes with [`Node::pump`]. A profile without a PIN kept
     /// is answered at once. A thread that cannot start checks it here.
-    fn check_pin(&mut self, profile: ConfigKey, pin: String) -> Option<Input> {
+    fn check_pin(&mut self, profile: ConfigKey, pin: String, check: u32) -> Option<Input> {
         let key = profile.to_string();
         let identity = match &self.identity {
             Some(identity) if identity.has_pin(&key) => identity.clone(),
             kept => {
                 let why = match kept {
-                    Some(_) => {
-                        format!("none is set: set one with `jukeletd pin {key} --state <folder>`")
-                    }
+                    Some(_) => format!(
+                        "none is set: set one with `jukeletd pin {key} --state <folder>` and start the node again, \
+                         which reads PINs when it starts"
+                    ),
                     None => "the node keeps none: it runs without a state folder".into(),
                 };
                 self.log.push(format!(
@@ -769,6 +770,7 @@ impl Node {
                 return Some(Input::PinChecked {
                     profile,
                     outcome: PinOutcome::NotSet,
+                    check,
                 });
             }
         };
@@ -779,7 +781,11 @@ impl Node {
             .spawn(move || {
                 let (identity, profile, pin, key) = job;
                 let outcome = checked_pin(&identity, &key, &pin);
-                let _ = sender.send(Input::PinChecked { profile, outcome });
+                let _ = sender.send(Input::PinChecked {
+                    profile,
+                    outcome,
+                    check,
+                });
             });
         match started {
             Ok(_) => {
@@ -789,6 +795,7 @@ impl Node {
             Err(_) => Some(Input::PinChecked {
                 outcome: checked_pin(&identity, &key, &pin),
                 profile,
+                check,
             }),
         }
     }
@@ -1306,8 +1313,12 @@ impl Node {
                     self.set_brightness(surface, percent);
                 }
                 CoreOutput::Effect(Effect::Store { batch }) => self.keep(batch, &mut failed),
-                CoreOutput::Effect(Effect::CheckPin { profile, pin }) => {
-                    if let Some(answer) = self.check_pin(profile, pin) {
+                CoreOutput::Effect(Effect::CheckPin {
+                    profile,
+                    pin,
+                    check,
+                }) => {
+                    if let Some(answer) = self.check_pin(profile, pin, check) {
                         checked.push(answer);
                     }
                 }
