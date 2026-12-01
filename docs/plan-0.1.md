@@ -70,7 +70,7 @@ device; such runs need the owner's permission (`CLAUDE.md`).
 | No. | Pull request | Hardware | Done |
 |---|---|---|---|
 | C1 | Plugin contract 0.2: volume, position, metadata, containers and codecs | no | yes: contract 0.2 (`plugin-api.md`, section 14, with the words for containers and codecs); resolution matches a form's container and codec against what an output plays, and says so when that is why an item cannot be played; the host takes up the volume with C2 and position and metadata with C4 and C6, and until then passes them over; a device that changes what it declares is still not seen until it leaves and comes back, which the review found before C1 and which C7, with the first output whose declaration can change, takes up (done in C7) |
-| C2 | Volume as in the PoC: presses summed, one call, a ceiling | no | |
+| C2 | Volume as in the PoC: presses summed, one call, a ceiling | no | yes: `action: volume.step` with `with: { by }` on placements and in template slots, the station's `volume: { max }`; the core knows each output's volume as the output reports it (asked when it attaches), asks for the volume and the step in one call, sums the presses while the call is not answered (given up after 3 s), and holds the ceiling: up at or above it, or down at 0, changes nothing and marks the key as refused (S-15's first two points); the "max" badge of F-RULE-5 and the volume in the API are not built; tried on the owner's speaker through the XL's node on 2026-12-01 (section 7) |
 | C3 | The stream proxy (ADR 0015) and the listener for media on the local network (D1) | no | |
 | C4 | The radio source: a directory of stations and ICY metadata (F-SRC-3) | no | |
 | C5 | Local files: tags, embedded artwork, change watching (F-SRC-2) | no | |
@@ -1176,6 +1176,9 @@ from a MacBook on the same network, while building row C7:
   `ZPSTR_CONNECTING` and then `ZPSTR_BUFFERING` in `streamContent`, and gave as the track's title the last part of the
   station's address (with its query); once it played, `streamContent` was `Wayne Johnson Trio - Kite Music`. The output
   suite with volume passed: 26 became 21 and 26 again, each reported from the speaker.
+- Row C2, the same day: `jukeletd run` with the owner's XL, the output `sonos` and a screen of two volume keys (-5 and
+  +5) under a ceiling of 35. Four presses on "louder" sent through the API at once took the speaker from 26 to 35, a
+  fifth changed nothing, and two presses on "quieter" gave 30 and 25. The volume was put back to 26 afterwards.
 
 ## 8. What is known about the node's own audio output
 
