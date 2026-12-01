@@ -105,6 +105,8 @@ until the project has a device to try it on; profiles; Spotify.
 - Behaviour cascade with the core behaviours of F-BEH-2 and "why" queries (ADR 0010); item overrides (F-SRC-6).
 - Sessions with an owner; progress per profile and item; series with recipes, corrections, modes *resume* and
   *next*; progress badges; "continue series" (ADR 0012, 0014 basics).
+- Next and previous (F-ACT-3) within a session's queue, for example the tracks of an album or the episodes of a
+  series, as an action for tiles and template slots, as the PoC has them (added by the owner on 2026-12-01).
 - Card readers: keyboard-emulating and PC/SC; card assignment; removal handling (F-CS-5).
 - Favourites per profile (F-ACT-14); static and smart collections (F-COL-1) that do not need history.
 - Gestures: short, long, double press (F-ACT-7); "oops" (F-ACT-3); action sequences on a gesture or a card, for
