@@ -17,12 +17,26 @@ const ANSWER: Duration = Duration::from_secs(15);
 const FETCH: Duration = Duration::from_secs(8);
 const LARGEST: u64 = 8 * 1024 * 1024;
 
-/// Fetches a URL with GET and gives its body, or says why it could not: for sources that read a directory or a
-/// feed, on threads of their own (ADR 0031), within [`FETCH`] and up to [`LARGEST`] bytes. An answer other than 2xx
-/// is a failure.
+/// How long a [`fetch_feed`] may take in all, and how large a feed it takes: the feed of a podcast that has run
+/// for years lists every episode with its notes and may be several times as large as a directory's answer.
+const FEED: Duration = Duration::from_secs(60);
+const LARGEST_FEED: u64 = 32 * 1024 * 1024;
+
+/// Fetches a URL with GET and gives its body, or says why it could not: for sources that read a directory, on
+/// threads of their own (ADR 0031), within [`FETCH`] and up to [`LARGEST`] bytes. An answer other than 2xx is a
+/// failure.
 pub fn fetch(url: &str) -> Result<Vec<u8>, String> {
+    fetch_within(url, FETCH, LARGEST)
+}
+
+/// Fetches a feed as [`fetch`] does a directory's answer, within [`FEED`] and up to [`LARGEST_FEED`] bytes.
+pub fn fetch_feed(url: &str) -> Result<Vec<u8>, String> {
+    fetch_within(url, FEED, LARGEST_FEED)
+}
+
+fn fetch_within(url: &str, within: Duration, largest: u64) -> Result<Vec<u8>, String> {
     let response = (agent().get(url).config())
-        .timeout_global(Some(FETCH))
+        .timeout_global(Some(within))
         .build()
         .call()
         .map_err(|error| match store_problem() {
@@ -37,7 +51,7 @@ pub fn fetch(url: &str) -> Result<Vec<u8>, String> {
     response
         .into_body()
         .into_with_config()
-        .limit(LARGEST)
+        .limit(largest)
         .reader()
         .read_to_end(&mut body)
         .map_err(|error| error.to_string())?;

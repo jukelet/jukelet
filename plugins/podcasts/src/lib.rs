@@ -112,7 +112,8 @@ enum Asking {
 #[derive(Default)]
 struct Answers {
     asked: HashSet<String>,
-    came: HashMap<String, Result<Vec<u8>, String>>,
+    /// Each feed as read, or why it could not be: read on the thread that fetched it, not the node's.
+    came: HashMap<String, Result<Channel, String>>,
 }
 
 fn broken() -> Error {
@@ -230,12 +231,12 @@ impl Podcasts {
     fn take(&mut self, index: usize) -> Result<(), Error> {
         let key = &self.feeds[index].feed.key;
         let came = self.answers.lock().map_err(|_| broken())?.came.remove(key);
-        let Some(body) = came else {
+        let Some(came) = came else {
             return Ok(());
         };
         let followed = &mut self.feeds[index];
         followed.answered = Some(Instant::now());
-        match body.and_then(|body| channel(&body)) {
+        match came {
             Ok(channel) => {
                 followed.read = Some(channel);
                 followed.failure = None;
@@ -254,8 +255,11 @@ impl Podcasts {
         let (fetch, answers) = (self.fetch.clone(), self.answers.clone());
         let job = move || {
             // A fetch that panics is a failed one, so that the feed is not left asked for ever.
-            let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| fetch(&url)))
-                .unwrap_or_else(|_| Err("the fetch failed".into()));
+            // Read here too, so that the node does not wait while a large feed is decoded and parsed.
+            let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                fetch(&url).and_then(|body| channel(&body))
+            }))
+            .unwrap_or_else(|_| Err("the fetch failed".into()));
             // Also after a panic elsewhere, so that the feed is not left asked for ever.
             let mut answers = answers.lock().unwrap_or_else(PoisonError::into_inner);
             answers.asked.remove(&key);
@@ -277,8 +281,15 @@ impl Podcasts {
     /// has been read, else under its key. While its last answer could not be read, its second line says why, also
     /// when it shows the episodes read before.
     fn feed_item(&mut self, index: usize) -> Item {
-        let read = self.channel(index).ok().cloned();
+        let read = self.channel(index);
+        // A failure of the source itself, as a thread it could not start, is said as a failure of the feed is.
+        let own = match &read {
+            Err(Error::Other(reason)) => Some(reason.clone()),
+            _ => None,
+        };
+        let read = read.ok().cloned();
         let Followed { feed, failure, .. } = &self.feeds[index];
+        let failure = failure.as_ref().or(own.as_ref());
         let title = (feed.name.as_ref().map(|name| name.trim().to_owned()))
             .or_else(|| read.as_ref().map(|channel| channel.title.clone()))
             .unwrap_or_else(|| feed.key.clone());
@@ -330,23 +341,29 @@ impl Source for Podcasts {
             Some(Id::Feed(key)) => {
                 let index = self.index(key)?;
                 let episodes = &self.channel(index)?.episodes;
-                // The cursor is the guid of the last episode given, so that a feed read again between two pages
-                // neither repeats nor skips an episode that was there before.
+                // The cursor is where the next page starts and the guid of the last episode given, so that a feed
+                // read again between two pages neither repeats nor skips an episode that was there before; when
+                // that episode has left the feed, as the oldest of a feed that keeps the newest few does, the page
+                // starts where it did.
                 let start = match &page.cursor {
                     None => 0,
-                    Some(after) => {
-                        let at = (episodes.iter()).position(|episode| &episode.guid == after);
-                        at.ok_or_else(|| {
-                            Error::Other(format!(
-                                "the episode '{after}' that the page continues from is no longer in the feed"
-                            ))
-                        })? + 1
+                    Some(cursor) => {
+                        let (at, after) = (cursor.split_once(':'))
+                            .and_then(|(at, after)| Some((at.parse::<usize>().ok()?, after)))
+                            .ok_or_else(|| {
+                                Error::Other(format!("'{cursor}' is not a cursor of this source"))
+                            })?;
+                        (episodes.iter())
+                            .position(|episode| episode.guid == after)
+                            .map_or(at, |found| found + 1)
                     }
                 };
                 let page: Vec<&Episode> = episodes.iter().skip(start).take(limit).collect();
-                let more = start.saturating_add(page.len()) < episodes.len();
+                let end = start.saturating_add(page.len());
+                let more = end < episodes.len();
                 Ok(ItemPage {
-                    next: (more.then(|| page.last().map(|last| last.guid.clone()))).flatten(),
+                    next: (more.then(|| page.last().map(|last| format!("{end}:{}", last.guid))))
+                        .flatten(),
                     items: page.into_iter().map(|found| episode(key, found)).collect(),
                 })
             }
@@ -492,15 +509,14 @@ fn episode_of(item: roxmltree::Node<'_, '_>, channel_artwork: Option<&String>) -
 }
 
 /// The text of a feed in the encoding its XML declaration names, or in UTF-8 without one; a mark of the byte order
-/// at its start wins over both, as XML has it.
+/// at its start wins over both, as XML has it. Only an encoding that is not known is refused.
 fn decoded(body: &[u8]) -> Result<String, String> {
     let declared = declared_encoding(body).unwrap_or("utf-8");
     let encoding = encoding_rs::Encoding::for_label(declared.as_bytes())
         .ok_or_else(|| format!("the feed is in the encoding '{declared}', which is not known"))?;
-    let (text, used, malformed) = encoding.decode(body);
-    if malformed {
-        return Err(format!("the feed is not in {}, as it says", used.name()));
-    }
+    // A stray byte that does not fit, as feeds written by hand have in their notes, becomes U+FFFD and costs the
+    // feed nothing else; a feed that is not XML at all is refused by the parser.
+    let (text, _, _) = encoding.decode(body);
     Ok(text.into_owned())
 }
 
@@ -579,8 +595,11 @@ fn encoding(media_type: &str, url: &str) -> Encoding {
         "audio/mpeg" | "audio/mp3" | "audio/mpeg3" | "audio/x-mp3" | "audio/x-mpeg" => {
             Some((Some("mp3"), Some("mp3")))
         }
-        // Podcasts in MPEG-4 audio files are AAC, as the podcast directories ask.
-        "audio/mp4" | "audio/x-m4a" | "audio/m4a" => Some((Some("mp4"), Some("aac"))),
+        // An MPEG-4 file may hold AAC or Apple Lossless, which only the file says; as the source of local files does,
+        // the codec is left out.
+        "audio/mp4" | "audio/x-m4a" | "audio/m4a" | "audio/x-m4b" | "video/mp4" | "video/x-m4v" => {
+            Some((Some("mp4"), None))
+        }
         "audio/aac" | "audio/aacp" | "audio/x-aac" => Some((Some("adts"), Some("aac"))),
         "audio/ogg" | "audio/vorbis" => Some((Some("ogg"), None)),
         "audio/opus" => Some((Some("ogg"), Some("opus"))),
@@ -593,7 +612,8 @@ fn encoding(media_type: &str, url: &str) -> Encoding {
         .map(|(_, extension)| extension.to_ascii_lowercase());
     let by_name = match extension.as_deref() {
         Some("mp3") => (Some("mp3"), Some("mp3")),
-        Some("m4a") => (Some("mp4"), Some("aac")),
+        Some("m4a" | "m4b" | "mp4" | "m4v") => (Some("mp4"), None),
+        Some("wav") => (Some("wav"), None),
         Some("aac") => (Some("adts"), Some("aac")),
         Some("ogg" | "oga") => (Some("ogg"), None),
         Some("opus") => (Some("ogg"), Some("opus")),
@@ -639,7 +659,11 @@ fn released(written: &str) -> Option<(String, i64)> {
     } else {
         rfc_822(written)?
     };
-    if !(1..=12).contains(&month) || !(1..=days_in(year, month)).contains(&day) {
+    // Years a podcast can have been released in, which also keep the arithmetic below far from overflowing.
+    if !(1900..=9999).contains(&year)
+        || !(1..=12).contains(&month)
+        || !(1..=days_in(year, month)).contains(&day)
+    {
         return None;
     }
     let (hours, minutes, seconds) = time;
@@ -707,19 +731,24 @@ fn iso_8601(written: &str) -> Option<Parts> {
         "" | "Z" | "z" => 0,
         zone => offset(&zone.replace(':', ""))?,
     };
-    // A fraction of a second is dropped.
+    // A fraction of a second is dropped, and a space before the zone.
+    let time = time.trim_end();
     let time = time.split_once('.').map_or(time, |(whole, _)| whole);
     Some((year, month, day, clock(time)?, zone))
 }
 
 /// `HH:MM` or `HH:MM:SS`.
 fn clock(written: &str) -> Option<(i64, i64, i64)> {
+    // Without a sign: the number parser would take one.
+    let number = |part: &str| {
+        (!part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
+            .then(|| part.parse::<u8>().ok().map(i64::from))
+            .flatten()
+    };
     let mut parts = written.split(':');
-    let hours = parts.next()?.parse().ok()?;
-    let minutes = parts.next()?.parse().ok()?;
-    let seconds = parts
-        .next()
-        .map_or(Some(0), |seconds| seconds.parse().ok())?;
+    let hours = number(parts.next()?)?;
+    let minutes = number(parts.next()?)?;
+    let seconds = parts.next().map_or(Some(0), number)?;
     parts.next().is_none().then_some((hours, minutes, seconds))
 }
 
@@ -731,9 +760,17 @@ fn zone_822(zone: &str) -> Option<i64> {
         "CST" | "MDT" => -6,
         "MST" | "PDT" => -7,
         "PST" => -8,
-        // Written `+0100` as RFC 822 has it, or `+01:00` as some feeds write it.
-        _ if zone.starts_with(['+', '-']) => return offset(&zone.replace(':', "")),
-        _ => 0,
+        // Written `+0100` as RFC 822 has it, or `+01:00`, `GMT+0100` or `UTC+01:00` as some feeds write it.
+        upper => {
+            let rest = ["GMT", "UTC", "UT"]
+                .iter()
+                .find_map(|named| upper.strip_prefix(named))
+                .unwrap_or(upper);
+            if rest.starts_with(['+', '-']) {
+                return offset(&rest.replace(':', ""));
+            }
+            0
+        }
     };
     Some(hours * 3600)
 }
@@ -790,6 +827,21 @@ mod tests {
             released("Mon 30 Nov 2026 06:00:00 +01:00"),
             Some(("2026-11-30".into(), 1_796_014_800))
         );
+        assert_eq!(
+            released("2026-11-30 06:00:00 +0100"),
+            Some(("2026-11-30".into(), 1_796_014_800))
+        );
+        assert_eq!(
+            released("Mon, 30 Nov 2026 06:00:00 GMT+0100"),
+            Some(("2026-11-30".into(), 1_796_014_800))
+        );
+        assert_eq!(
+            released("Mon, 30 Nov 2026 06:00:00 UTC+01:00"),
+            Some(("2026-11-30".into(), 1_796_014_800))
+        );
+        // Found by the review of G3: a year so large that the moment would overflow, and a time with a sign.
+        assert_eq!(released("Mon, 30 Nov 1000000000000 06:00:00 GMT"), None);
+        assert_eq!(released("30 Nov 2026 -5:-3 GMT"), None);
         assert_eq!(released("2026-02-30"), None);
         assert_eq!(released("31 Apr 2026 06:00 GMT"), None);
         assert_eq!(released("yesterday"), None);
@@ -805,11 +857,8 @@ mod tests {
         polish.extend(b"</rss>");
         assert!(decoded(&polish).unwrap().contains("Łódź"));
         assert_eq!(declared_encoding(b"<rss/>"), None);
-        assert!(
-            decoded(b"<rss>\xFF</rss>")
-                .unwrap_err()
-                .contains("not in UTF-8")
-        );
+        // A stray byte costs the feed nothing else.
+        assert_eq!(decoded(b"<rss>\xFF</rss>").unwrap(), "<rss>\u{FFFD}</rss>");
         assert!(decoded(b"<?xml encoding=\"klingon\"?><rss/>").is_err());
     }
 

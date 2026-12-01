@@ -159,7 +159,8 @@ impl Plugins for Linked {
     /// `stations: [{ key, name, url }]` and `directory`: `true` (without it), `false`, or the address of a
     /// radio-browser server; the directory is read with the node's HTTPS client (ADR 0031). `podcasts`, with the
     /// settings `feeds: [{ key, url, name }]`, `name` optional, and the optional `every`, how often a feed is read
-    /// again, as `30m` or `2h` (`1h` without it); the feeds are read with the node's HTTPS client too.
+    /// again, as `30m` or `2h` (`1h` without it); the feeds are read with the node's HTTPS client too, with the larger
+    /// limits of a feed.
     fn source(&self, plugin: &Slug, settings: &Settings) -> Result<Box<dyn Source>, String> {
         match plugin.as_str() {
             "radio" => {
@@ -203,7 +204,7 @@ impl Plugins for Linked {
                     }
                 };
                 let fetch: jukelet_plugin_podcasts::Fetch =
-                    std::sync::Arc::new(jukelet_host::http::fetch);
+                    std::sync::Arc::new(jukelet_host::http::fetch_feed);
                 Ok(Box::new(Podcasts::new(feeds, fetch, every)))
             }
             "local-files" => {
