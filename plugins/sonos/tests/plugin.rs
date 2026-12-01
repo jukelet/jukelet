@@ -41,6 +41,20 @@ struct Speaker {
     volume: u8,
     /// Whether it grants subscriptions to its events.
     subscribes: bool,
+    /// Whether it still says its old state once after a pause or going on, as a speaker asked at that moment does.
+    lags: bool,
+    /// The state it moves to after its next answer, when it lags.
+    pending: Option<String>,
+}
+
+impl Speaker {
+    /// Moves to a state at once, or after its next answer when it lags.
+    fn change(&mut self, state: &str) {
+        match self.lags {
+            true => self.pending = Some(state.into()),
+            false => self.state = state.into(),
+        }
+    }
 }
 
 /// The speakers, how often each was asked how it plays, and the subscriptions they granted.
@@ -84,6 +98,8 @@ impl Speakers {
             stops: 0,
             volume: 30,
             subscribes: true,
+            lags: false,
+            pending: None,
         };
         self.0.lock().unwrap().insert(host.into(), speaker);
     }
@@ -170,11 +186,11 @@ impl Network for Speakers {
     fn pause(&self, host: &str) -> Result<(), Failed> {
         self.answering(host)?;
         self.with(host, |speaker| {
-            speaker.state = match speaker.uri.starts_with(speaker::RADIO) {
+            let state = match speaker.uri.starts_with(speaker::RADIO) {
                 true => "STOPPED",
                 false => "PAUSED_PLAYBACK",
-            }
-            .into()
+            };
+            speaker.change(state);
         });
         Ok(())
     }
@@ -183,11 +199,11 @@ impl Network for Speakers {
     fn resume(&self, host: &str) -> Result<(), Failed> {
         self.answering(host)?;
         self.with(host, |speaker| {
-            speaker.state = match speaker.state.as_str() {
+            let state = match speaker.state.as_str() {
                 "STOPPED" => "TRANSITIONING",
                 _ => "PLAYING",
-            }
-            .into()
+            };
+            speaker.change(state);
         });
         Ok(())
     }
@@ -197,6 +213,10 @@ impl Network for Speakers {
         self.answering(host)?;
         Ok(self.with(host, |speaker| {
             let state = speaker.state.clone();
+            if let Some(pending) = speaker.pending.take() {
+                speaker.state = pending;
+                return state;
+            }
             if state == "TRANSITIONING" && !std::mem::take(&mut speaker.starting) {
                 speaker.state = "PLAYING".into();
             }
@@ -1305,4 +1325,100 @@ fn a_radio_station_a_speaker_stops_when_paused_is_paused_and_goes_on() {
     let states = transport(&mut room);
     assert_eq!(states.last(), Some(&Transport::Playing), "{states:?}");
     assert!(!states.contains(&Transport::Stopped), "{states:?}");
+}
+
+/// The states reported for a request since the last call.
+fn states_of(room: &mut Room, play: u64) -> Vec<Transport> {
+    (room.host.take().into_iter())
+        .filter_map(|report| match report {
+            Reported::TransportChanged {
+                play: number,
+                state,
+                ..
+            } if number == play => Some(state),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_station_stays_paused_and_goes_on_also_when_the_speaker_answers_late() {
+    let mut room = room(&[]);
+    room.plugin
+        .play(
+            "salon".into(),
+            request(2, stream("http://stream.example/trojka.mp3", true)),
+        )
+        .unwrap();
+    for _ in 0..3 {
+        room.tick();
+    }
+    room.host.take();
+    room.speakers
+        .with("192.168.1.38", |speaker| speaker.lags = true);
+    room.plugin.pause("salon".into()).unwrap();
+    for _ in 0..5 {
+        room.tick();
+    }
+    assert_eq!(
+        states_of(&mut room, 2),
+        [Transport::Paused],
+        "a `PLAYING` said before the pause took is no news"
+    );
+    room.plugin.resume("salon".into()).unwrap();
+    for _ in 0..5 {
+        room.tick();
+    }
+    let states = states_of(&mut room, 2);
+    assert!(!states.contains(&Transport::Stopped), "{states:?}");
+    assert_eq!(states.last(), Some(&Transport::Playing), "{states:?}");
+}
+
+#[test]
+fn a_paused_track_that_someone_else_stops_has_ended() {
+    let mut room = room(&[]);
+    room.plugin
+        .play(
+            "salon".into(),
+            request(3, stream("http://stream.example/story.mp3", false)),
+        )
+        .unwrap();
+    for _ in 0..3 {
+        room.tick();
+    }
+    room.plugin.pause("salon".into()).unwrap();
+    room.tick();
+    room.host.take();
+    // Someone presses stop in the Sonos app; the speaker keeps the track's URI.
+    room.speakers
+        .with("192.168.1.38", |speaker| speaker.state = "STOPPED".into());
+    room.tick();
+    assert_eq!(states_of(&mut room, 3), [Transport::Stopped]);
+}
+
+#[test]
+fn a_station_that_does_not_open_again_after_going_on_has_ended() {
+    let mut room = room(&[]);
+    room.plugin
+        .play(
+            "salon".into(),
+            request(5, stream("http://stream.example/trojka.mp3", true)),
+        )
+        .unwrap();
+    for _ in 0..3 {
+        room.tick();
+    }
+    room.plugin.pause("salon".into()).unwrap();
+    room.tick();
+    room.plugin.resume("salon".into()).unwrap();
+    room.host.take();
+    // The station's server is gone: the speaker stays stopped.
+    room.speakers.with("192.168.1.38", |speaker| {
+        speaker.opens = false;
+        speaker.state = "STOPPED".into()
+    });
+    for _ in 0..5 {
+        room.tick();
+    }
+    assert_eq!(states_of(&mut room, 5).last(), Some(&Transport::Stopped));
 }

@@ -18,6 +18,10 @@ pub const ASK: Duration = Duration::from_secs(1);
 /// for one it cannot play.
 pub const OPENING: Duration = Duration::from_secs(5);
 
+/// How many answers after Jukelet paused a radio station, or went on with it, may still say what the speaker did
+/// before: an answer asked at the moment of the change. A speaker stops a station within half a second of `Pause`.
+const CHANGING: u8 = 2;
+
 /// How often a speaker's volume is asked, in case an event that changed it was lost or never came.
 pub const VOLUME_ASK: Duration = Duration::from_secs(30);
 
@@ -320,6 +324,16 @@ struct Active {
     /// The item's title as it was handed over, and what the speaker last said it plays.
     title: String,
     metadata: Option<NowPlaying>,
+    /// A radio station Jukelet paused or went on with, and how many answers the speaker gave since.
+    station: Option<(Station, u8)>,
+}
+
+/// What Jukelet asked of a radio station the speaker plays. A speaker told to pause a station stops it instead,
+/// keeping its URI, and `Play` opens the stream again; so its `STOPPED` is a pause while Jukelet holds the station.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Station {
+    Paused,
+    GoingOn,
 }
 
 /// A subscription to the events of a speaker.
@@ -462,6 +476,7 @@ impl Worker {
                             unanswered: 0,
                             title,
                             metadata: None,
+                            station: None,
                         };
                         self.active.insert(device, active);
                     }
@@ -784,16 +799,33 @@ impl Worker {
             // A speaker that says it stopped before it ever moved may only not have begun: it stopped for good once
             // it moved, or when it has not moved for longer than a stream takes to open.
             let settled = active.moved || now.saturating_duration_since(active.since) >= OPENING;
-            // A speaker told to pause a radio station stops it instead, keeping its URI, and `Play` goes on with
-            // it: a stop of Jukelet's own request that Jukelet paused is still a pause.
-            let paused = own && active.reported == Some(Transport::Paused);
-            let transport = match state.as_str() {
+            // A station Jukelet paused is stopped, and one it went on with may still say it is stopped at first.
+            // Among the first answers after the change, one of the old state was said before it. Once the speaker
+            // plays the station again, the station is no longer held; nor when it plays later on after a pause, as
+            // someone else may have gone on with it, or stays stopped after going on, as a stream that does not open.
+            if let Some((_, answers)) = active.station.as_mut() {
+                *answers = answers.saturating_add(1);
+            }
+            let station = active.station.filter(|_| own);
+            let recent = station.is_some_and(|(_, answers)| answers <= CHANGING);
+            let held = match (station.map(|(station, _)| station), state.as_str()) {
+                (Some(Station::Paused), "STOPPED") => Some(Transport::Paused),
+                (Some(Station::Paused), "PLAYING" | "TRANSITIONING") if recent => {
+                    Some(Transport::Paused)
+                }
+                (Some(Station::GoingOn), "STOPPED") if recent => Some(Transport::Transitioning),
+                _ => None,
+            };
+            if held.is_none() {
+                active.station = None;
+            }
+            let transport = match (held, state.as_str()) {
                 _ if !own && active.reported.is_some() => Transport::Stopped,
-                "STOPPED" if paused => Transport::Paused,
-                "PLAYING" => Transport::Playing,
-                "PAUSED_PLAYBACK" => Transport::Paused,
+                (Some(held), _) => held,
+                (None, "PLAYING") => Transport::Playing,
+                (None, "PAUSED_PLAYBACK") => Transport::Paused,
                 // A speaker that cannot open a stream stops at once, without having played.
-                "STOPPED" | "NO_MEDIA_PRESENT" if settled => Transport::Stopped,
+                (None, "STOPPED" | "NO_MEDIA_PRESENT") if settled => Transport::Stopped,
                 _ => Transport::Transitioning,
             };
             if transport == Transport::Stopped {
@@ -863,6 +895,13 @@ impl Worker {
             Ok(()) => {
                 if let Some(active) = self.active.get_mut(device) {
                     active.reported = Some(state);
+                    // Only a station that has played is held: one that never opened may still fail to.
+                    let station = active.uri.starts_with(speaker::RADIO) && active.moved;
+                    active.station = match (station, pause) {
+                        (false, _) => None,
+                        (true, true) => Some((Station::Paused, 0)),
+                        (true, false) => Some((Station::GoingOn, 0)),
+                    };
                 }
                 self.reports.push(Report::Transport {
                     device: device.into(),
