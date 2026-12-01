@@ -483,9 +483,10 @@ fn the_blocked_interactions_are_journaled_and_given() {
         }
         home.node.wait_for_pins(Duration::from_secs(10));
     }
-    // Locked: a press on her key is refused.
+    // Locked: a press on her key is refused, and journaled once however often it is pressed.
     assert_eq!(shown_id(&home), "stories");
     press_shown(&mut home, "Mia");
+    press_shown(&mut home, "Mia, cannot be played");
 
     let all = blocked(&mut home, None);
     let what: Vec<&Blocking> = all.iter().map(|interaction| &interaction.what).collect();

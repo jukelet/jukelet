@@ -817,3 +817,42 @@ fn a_program_can_carry_its_pages_inside_itself() {
         assert_eq!(get(at, path).status, 404, "{path}");
     }
 }
+
+/// `station.blocked` over HTTP: with and without `after`, and a malformed one (S-09, D31).
+#[test]
+fn the_blocked_interactions_are_asked_for_over_http() {
+    let expect = |reply: Reply, status: u16, kind: &str, reason: &str| {
+        let answer = reply.json();
+        assert_eq!(
+            (
+                reply.status,
+                answer["kind"].as_str(),
+                answer["reason"].as_str()
+            ),
+            (status, Some(kind), Some(reason))
+        );
+    };
+    let server = serve();
+    let at = server.address();
+    let blocked = get(at, "/api/v1/queries/station.blocked?station=demo");
+    assert_eq!(blocked.status, 200);
+    assert_eq!(blocked.json(), json!({ "station": "demo", "blocked": [] }));
+    let after = get(at, "/api/v1/queries/station.blocked?station=demo&after=3");
+    assert_eq!(after.status, 200);
+    assert_eq!(after.json()["blocked"], json!([]));
+    expect(
+        get(
+            at,
+            "/api/v1/queries/station.blocked?station=demo&after=soon",
+        ),
+        400,
+        "validation",
+        "malformed",
+    );
+    expect(
+        get(at, "/api/v1/queries/station.blocked?station=elsewhere"),
+        400,
+        "validation",
+        "no-such-station",
+    );
+}
