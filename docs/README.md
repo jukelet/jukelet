@@ -26,6 +26,8 @@ Read in this order:
 | 9 | [`roadmap.md`](roadmap.md) | Milestones with scope, exit criteria and postponed items |
 | 9 | [`plan-0.1.md`](plan-0.1.md) | The working plan of milestone 0.1: stages, pull requests, open decisions |
 | 9 | [`plan-0.2.md`](plan-0.2.md) | The working plan of milestone 0.2: stages, pull requests, open decisions |
+| 9 | [`plan-0.3.md`](plan-0.3.md) | The working plan of milestone 0.3: stages, pull requests, open decisions |
+| 9 | [`plan-0.4.md`](plan-0.4.md) | The working plan of milestone 0.4: stages, pull requests, open decisions |
 
 ## Requirement identifiers introduced by this set
 
