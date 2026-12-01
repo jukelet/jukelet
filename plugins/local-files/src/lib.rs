@@ -90,8 +90,9 @@ impl LocalFiles {
             .components()
             .all(|part| !hidden(part.as_os_str().to_str()));
         let offered = path.is_dir() || is_audio(&path);
+        // The path as walked, not as resolved: a link inside the root is described as the listing describes it.
         if path.starts_with(&root) && visible && offered {
-            Ok(path)
+            Ok(on_disk)
         } else {
             Err(Error::NotFound)
         }
@@ -173,7 +174,14 @@ impl LocalFiles {
             duration_ms: tags.duration.map(|duration| duration.as_millis() as u64),
             artwork: tags.picture.then_some(Artwork::FromSource),
             playable: !folder,
-            has_children: folder && has_entries(path),
+            has_children: folder
+                && has_entries(
+                    path,
+                    &self
+                        .root
+                        .canonicalize()
+                        .unwrap_or_else(|_| self.root.clone()),
+                ),
         }
     }
 
@@ -221,7 +229,7 @@ impl Source for LocalFiles {
 
     fn get(&mut self, id: ExternalId) -> Result<Item, Error> {
         let path = self.locate(&id)?;
-        Ok(self.describe(composed(&id), &path))
+        Ok(self.describe(identifier(&id), &path))
     }
 
     /// The cursor is the index of the first item of the page.
@@ -247,7 +255,7 @@ impl Source for LocalFiles {
             .len()
             .min(start.saturating_add(page.limit as usize));
         Ok(ItemPage {
-            items: self.describe_all(&path, Some(&composed(&id)), &children[start..end]),
+            items: self.describe_all(&path, Some(&identifier(&id)), &children[start..end]),
             next: (end < children.len()).then(|| end.to_string()),
         })
     }
@@ -304,20 +312,34 @@ fn encoding_of(path: &Path) -> Encoding {
 }
 
 /// Whether a folder has anything this source offers.
-fn has_entries(folder: &Path) -> bool {
+fn has_entries(folder: &Path, root: &Path) -> bool {
     let Ok(entries) = folder.read_dir() else {
         return false;
     };
     entries.flatten().any(|entry| {
-        let path = entry.path();
-        !hidden(entry.file_name().to_str()) && (path.is_dir() || is_audio(&path))
+        let name = entry.file_name();
+        name.to_str()
+            .is_some_and(|name| offered(&entry.path(), name, root))
     })
 }
 
-/// A name in Unicode's composed form (NFC), in which identifiers are.
+/// An item's identifier as the source writes it: its parts joined by `/`, in composed form, whatever form and
+/// separators it was asked with.
+fn identifier(id: &str) -> String {
+    let parts: Vec<&str> = (Path::new(id).components())
+        .filter_map(|part| part.as_os_str().to_str())
+        .collect();
+    composed(&parts.join("/"))
+}
+
+/// A name in Unicode's composed form (NFC), in which identifiers are. Most names are in it already, which a quick
+/// look tells without composing them.
 fn composed(name: &str) -> String {
-    use unicode_normalization::UnicodeNormalization;
-    name.nfc().collect()
+    use unicode_normalization::{IsNormalized, UnicodeNormalization, is_nfc_quick};
+    match is_nfc_quick(name.chars()) {
+        IsNormalized::Yes => name.to_owned(),
+        _ => name.nfc().collect(),
+    }
 }
 
 /// The entry of a folder that a listing offers under `name` in composed form, as stored; of several, the one the
@@ -330,7 +352,8 @@ fn entry_named(folder: &Path, name: &str, root: &Path) -> Result<Option<String>,
         let Ok(stored) = entry.file_name().into_string() else {
             continue;
         };
-        // Most names are stored as they are asked for; only those that are not are composed to compare.
+        // A name stored as it is asked for is the same at once; others are composed, which a name already composed,
+        // as most are, costs only a quick look.
         let same = stored == name || stored == wanted || composed(&stored) == wanted;
         if same && offered(&entry.path(), &stored, root) {
             found.push(stored);

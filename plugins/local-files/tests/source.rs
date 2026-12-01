@@ -246,22 +246,21 @@ fn a_folder_that_is_missing_is_reported_not_guessed() {
 }
 
 /// A name stored with its accents apart, as macOS stores "ó" as "o" and an accent, is the same name as the one a
-/// configuration writes with "ó" as one letter: the identifier is in composed form, and either form finds the file
-/// (found on the owner's Mac, where a story's tile would not play).
+/// configuration writes with "ó" as one letter: the identifier is in composed form, and either form finds the file.
 #[test]
 fn a_name_stored_with_its_accents_apart_is_found_by_its_composed_form() {
     let root = folder("unicode");
-    let stored = "Mo\u{301}l ksia\u{328}z\u{307}kowy.mp3";
-    touch(&root, &[&format!("Madz\u{307}id/{stored}")]);
+    let stored = "Z\u{307}o\u{301}łw i ła\u{328}ka.mp3";
+    touch(&root, &[&format!("Bajki z\u{307}aby/{stored}")]);
     let mut source = LocalFiles::new(&root);
 
     let roots = source.roots().unwrap();
-    assert_eq!(roots[0].external, "Madżid");
-    let composed = "Madżid/Mól książkowy.mp3";
+    assert_eq!(roots[0].external, "Bajki żaby");
+    let composed = "Bajki żaby/Żółw i łąka.mp3";
     let item = source.get(composed.into()).unwrap();
     assert_eq!(
         (item.external.as_str(), item.title.as_str()),
-        (composed, "Mól książkowy")
+        (composed, "Żółw i łąka")
     );
     let forms = source.forms(composed.into()).unwrap();
     let Some(PlayableForm::LocalFile(file)) = forms.first() else {
@@ -273,14 +272,21 @@ fn a_name_stored_with_its_accents_apart_is_found_by_its_composed_form() {
         file.path
     );
     // The form a Mac stores is taken too, and described by the composed identifier.
-    let apart = format!("Madz\u{307}id/{stored}");
+    let apart = format!("Bajki z\u{307}aby/{stored}");
     assert_eq!(source.get(apart).unwrap().external, composed);
-    jukelet_sdk::source::check(&mut source, "Madżid/nowhere.mp3");
+    assert_eq!(
+        source
+            .get("Bajki żaby//Żółw i łąka.mp3".into())
+            .unwrap()
+            .external,
+        composed
+    );
+    jukelet_sdk::source::check(&mut source, "Bajki żaby/nowhere.mp3");
 }
 
 /// Two entries that are one name in composed form, as Linux can store side by side, are one item, the one stored
 /// composed, and the listing and `get` take the same one; on a file system that keeps only one of them, as macOS
-/// does, there is nothing to choose (found by the review of the Unicode fix).
+/// does, there is nothing to choose.
 #[test]
 fn twins_in_composed_form_are_one_item_and_the_same_file() {
     let root = folder("twins");
@@ -317,4 +323,29 @@ fn a_folder_that_cannot_be_read_says_why() {
         return;
     }
     assert!(matches!(answer, Err(Error::Other(_))), "{answer:?}");
+}
+
+/// A link inside the root is described by `get` as the listing describes it, by its own name; a folder that holds
+/// only a link out of the root says it has nothing to open.
+#[cfg(unix)]
+#[test]
+fn links_are_described_as_listed() {
+    let root = folder("links");
+    let outside = folder("links-outside");
+    touch(&root, &["Music/song.mp3"]);
+    touch(&outside, &["far.mp3"]);
+    std::os::unix::fs::symlink(root.join("Music/song.mp3"), root.join("Favourite.mp3")).unwrap();
+    fs::create_dir(root.join("Shared")).unwrap();
+    std::os::unix::fs::symlink(outside.join("far.mp3"), root.join("Shared/far.mp3")).unwrap();
+    let mut source = LocalFiles::new(&root);
+    let roots = source.roots().unwrap();
+    let listed = roots
+        .iter()
+        .find(|item| item.external == "Favourite.mp3")
+        .unwrap();
+    assert_eq!(listed.title, "Favourite");
+    assert_eq!(&source.get("Favourite.mp3".into()).unwrap(), listed);
+    let shared = roots.iter().find(|item| item.external == "Shared").unwrap();
+    assert!(!shared.has_children, "{shared:?}");
+    jukelet_sdk::source::check(&mut source, "nowhere.mp3");
 }
