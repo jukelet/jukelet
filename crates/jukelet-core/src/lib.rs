@@ -502,9 +502,12 @@ impl Core {
                 outputs
             }
             Input::SetupChanged { setup } => {
-                // What a key meant may be something else now.
-                self.toggled = None;
                 let setup = *setup;
+                // What a key meant may be something else now, unless only the items changed, as their sources
+                // describe them every minute (D20).
+                if self.navigation.differs(&setup.screens, &setup.home) {
+                    self.toggled = None;
+                }
                 let mut outputs = self.navigation.set(setup.screens, setup.home);
                 self.playback
                     .set(setup.items, setup.default_output, setup.transformers);

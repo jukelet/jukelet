@@ -158,6 +158,8 @@ impl Navigation {
         screens: BTreeMap<ConfigKey, Screen>,
         home: ConfigKey,
     ) -> Vec<Output> {
+        // The mark of a refused press stays while every key means what it meant.
+        let differs = self.differs(&screens, &home);
         self.screens = screens;
         self.home = home;
         for (_, trail) in &mut self.departed {
@@ -165,7 +167,9 @@ impl Navigation {
         }
         let mut events = Vec::new();
         for (&surface, shown) in &mut self.surfaces {
-            shown.refused = None;
+            if differs {
+                shown.refused = None;
+            }
             let moved = shown.trail.settle(&self.screens, &self.home);
             let at = &mut shown.trail.at;
             let turned = match resolve(&self.screens, at, shown.grid) {
@@ -189,6 +193,11 @@ impl Navigation {
             }));
         }
         events
+    }
+
+    /// Whether these screens or this home are not the ones shown now, so that a key may mean something else.
+    pub(crate) fn differs(&self, screens: &BTreeMap<ConfigKey, Screen>, home: &ConfigKey) -> bool {
+        self.screens != *screens || self.home != *home
     }
 
     /// A surface attaches. One that was here under the same name comes back to the screen, page and history it

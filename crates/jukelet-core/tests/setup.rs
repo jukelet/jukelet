@@ -351,6 +351,30 @@ fn the_mark_of_a_refused_press_does_not_outlive_the_setup() {
     assert!(!marked(&outputs));
 }
 
+/// Items that only their sources changed, as the node finds every minute (D20), leave the keys as they were: a
+/// refused press stays marked (found by the review of C5).
+#[test]
+fn the_mark_of_a_refused_press_outlives_items_that_changed() {
+    let mut core = Core::new(setup(&[1, 2], &[], "living-room", None));
+    core.step(attach(DECK));
+    core.step(Input::KeyPressed {
+        surface: DECK,
+        key: 0,
+    });
+    // The second story's file was removed: its key is drawn unavailable, and the first keeps its mark.
+    let mut removed = setup(&[1, 2], &[], "living-room", None);
+    removed.items.remove(1);
+    let outputs = core.step(changed(removed));
+    assert_eq!(shown(&outputs).len(), 1);
+    let marked = outputs.iter().any(|output| match output {
+        Output::Effect(Effect::ShowTiles { tiles, .. }) => {
+            tiles.iter().any(|tile| tile.live == Live::Refused)
+        }
+        _ => false,
+    });
+    assert!(marked, "{outputs:?}");
+}
+
 #[test]
 fn a_changed_brightness_wakes_every_surface_and_tells_it() {
     let light = |awake, to| {
