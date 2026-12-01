@@ -54,6 +54,9 @@ pub enum Target {
     /// A widget, which shows something that changes by itself; a press on it does nothing. The placement's label
     /// and icon are what it shows while it has nothing to show.
     Widget(Widget),
+    /// A profile, which a press makes the station's active one (`profile.switch`, F-PRF-2). The key shows the
+    /// profile's name and icon unless the placement gives its own.
+    Profile(ConfigKey),
 }
 
 /// A bare action. Layout templates (ADR 0011) put the same actions into fixed slots ([`Slot`]).

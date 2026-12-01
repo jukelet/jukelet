@@ -378,6 +378,123 @@ fn a_station_lists_the_profiles_that_can_be_chosen_on_it() {
     );
 }
 
+/// The household with Mia selectable, and this placement on the music screen.
+fn with_music_placement(placement: &str) -> String {
+    with_selectable("[family, mia]").replacen(
+        "  music:\n    name: Music\n",
+        &format!("  music:\n    name: Music\n    placements:\n      key: {placement}\n"),
+        1,
+    )
+}
+
+#[test]
+fn a_key_switches_to_a_profile_and_is_named_and_drawn_as_the_profile() {
+    use jukelet_domain::screen::Target;
+    use jukelet_domain::tile::ImageRef;
+
+    let placement_of = |document: &str| {
+        let config = parse(document, "home.yaml").unwrap();
+        config.screens[&key("music")].placements()[0].clone()
+    };
+    let to_mia = placement_of(&with_music_placement(
+        "{ action: profile.switch, with: { profile: mia } }",
+    ));
+    assert_eq!(to_mia.target, Some(Target::Profile(key("mia"))));
+    assert_eq!(to_mia.label, "Mia");
+    assert_eq!(
+        to_mia.icon,
+        Some(Icon::Picture {
+            image: ImageRef::File("mia.png".into()),
+            instead: Some("🦄".into()),
+        })
+    );
+    // The placement's own label and icon win.
+    let own = placement_of(&with_music_placement(
+        "{ action: profile.switch, with: { profile: mia }, label: Ja, icon: { emoji: \"🙋\" } }",
+    ));
+    assert_eq!(
+        (own.label.as_str(), own.icon),
+        ("Ja", Some(Icon::Emoji("🙋".into())))
+    );
+    // A profile the station does not offer is allowed: its key is marked unavailable on the device.
+    let offered_nowhere = with_selectable("[family]").replacen(
+        "  music:\n    name: Music\n",
+        "  music:\n    name: Music\n    placements:\n      key: { action: profile.switch, with: { profile: mia } }\n",
+        1,
+    );
+    assert_eq!(
+        placement_of(&offered_nowhere).target,
+        Some(Target::Profile(key("mia")))
+    );
+
+    let cases = [
+        (
+            "{ action: profile.switch }",
+            "key.with: `profile.switch` names the profile it makes active",
+        ),
+        (
+            "{ action: profile.switch, with: { profile: mia, by: 5 } }",
+            "key.with: `profile.switch` takes `profile` in `with`, and nothing else",
+        ),
+        (
+            "{ action: profile.switch, with: { profile: leo } }",
+            "key.with.profile: there is no profile 'leo'",
+        ),
+        (
+            "{ action: volume.step, with: { profile: mia } }",
+            "key.with.profile: `volume.step` takes `by` in `with`, not `profile`",
+        ),
+    ];
+    for (placement, expected) in cases {
+        let reported = problems(&with_music_placement(placement));
+        assert!(
+            reported.iter().any(|problem| problem.contains(expected)),
+            "{placement}: {reported:?}"
+        );
+    }
+}
+
+#[test]
+fn a_profile_may_return_the_station_to_its_default_after_a_while_alone() {
+    let returning = |written: &str| {
+        with_selectable("[family, mia]").replacen(
+            "    volume: { max: 30 }\n",
+            &format!("    volume: {{ max: 30 }}\n    return: {{ after-inactivity: {written} }}\n"),
+            1,
+        )
+    };
+    let config = parse(&returning("30m"), "home.yaml").unwrap();
+    assert_eq!(
+        config
+            .station
+            .profiles
+            .get(&key("mia"))
+            .unwrap()
+            .return_after,
+        Some(1800)
+    );
+    let config = parse(&with_selectable("[family, mia]"), "home.yaml").unwrap();
+    assert_eq!(
+        config
+            .station
+            .profiles
+            .get(&key("mia"))
+            .unwrap()
+            .return_after,
+        None
+    );
+
+    for written in ["0m", "half-an-hour", "-5m"] {
+        let reported = problems(&returning(written));
+        assert!(
+            reported.iter().any(|problem| problem.contains(
+                "profiles.mia.return.after-inactivity: a time is a whole number above 0"
+            )),
+            "{written}: {reported:?}"
+        );
+    }
+}
+
 #[test]
 fn what_the_program_does_not_support_yet_is_refused_not_ignored() {
     // `rules` is in the schema draft and not built: a document that sets limits must not load without them.

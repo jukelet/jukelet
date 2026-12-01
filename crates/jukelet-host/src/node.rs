@@ -1085,10 +1085,21 @@ impl Node {
                                 "the output '{output}' plays '{title}', which Jukelet had ended; {then}"
                             ));
                         }
-                        Event::ProfileSwitched { profile, from } => self.log.push(format!(
-                            "the station '{}' listens as the profile '{profile}' now, in place of '{from}'",
-                            self.config.station.key
-                        )),
+                        Event::ProfileSwitched { profile, from, why } => {
+                            let why = match why {
+                                jukelet_core::Switch::Asked => "",
+                                jukelet_core::Switch::Returned => {
+                                    ", because nobody touched the station for as long as that profile allows"
+                                }
+                                jukelet_core::Switch::Unselectable => {
+                                    ", because the configuration no longer lets it choose that profile"
+                                }
+                            };
+                            self.log.push(format!(
+                                "the station '{}' listens as the profile '{profile}' now, in place of '{from}'{why}",
+                                self.config.station.key
+                            ))
+                        }
                         _ => {}
                     }
                     self.follow(&event);

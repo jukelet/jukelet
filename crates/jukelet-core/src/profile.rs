@@ -6,8 +6,11 @@
 //! profile's home screen, and forgets where it was before, so that nobody walks back into another listener's screens.
 //! Surfaces that left are remembered at that home too.
 //!
-//! The automatic return to the default profile, switching on the device, PINs and private profiles come with the
-//! further rows of stage A of `docs/plan-0.2.md`.
+//! A profile may be switched to with a key of the profile (`profile.switch`) or through the API. While a profile other
+//! than the default is active, the station goes back to its default when nobody has touched any of its surfaces for as
+//! long as the profile's `return` says (F-PRF-8, F-PRF-12); a profile without one stays. Staying while the profile's
+//! own session plays needs sessions (row D1), and returning at a set time needs the clock of 0.3. PINs and private
+//! profiles come with the further rows of stage A of `docs/plan-0.2.md`.
 
 use alloc::string::String;
 use alloc::vec;
@@ -26,6 +29,9 @@ pub struct Profile {
     pub home: ConfigKey,
     /// The highest volume a press on a volume key asks for while the profile is active, in per cent; 100 for none.
     pub volume_ceiling: u8,
+    /// After how many seconds without input on a surface of the station the station goes back to its default profile
+    /// while this one is active (F-PRF-8, F-PRF-12); nothing for never. The default profile itself does not return.
+    pub return_after: Option<u32>,
 }
 
 impl Profile {
@@ -37,6 +43,7 @@ impl Profile {
             icon: None,
             home,
             volume_ceiling: crate::LOUDEST,
+            return_after: None,
         }
     }
 
@@ -47,6 +54,12 @@ impl Profile {
 
     pub fn with_volume_ceiling(mut self, percent: u8) -> Self {
         self.volume_ceiling = percent;
+        self
+    }
+
+    /// A profile that the station leaves for its default after this many seconds without input.
+    pub fn returning_after(mut self, seconds: u32) -> Self {
+        self.return_after = Some(seconds);
         self
     }
 }

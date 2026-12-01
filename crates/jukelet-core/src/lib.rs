@@ -246,12 +246,12 @@ pub enum Event {
         output: ConfigKey,
         item: ItemId,
     },
-    /// The station's active profile is now `profile`, in place of `from`: someone switched it, or a change of the
-    /// configuration left `from` no longer selectable and the station went back to its default profile. Every surface
-    /// shows the first page of the new profile's home.
+    /// The station's active profile is now `profile`, in place of `from`, for the reason `why`. Every surface shows
+    /// the first page of the new profile's home.
     ProfileSwitched {
         profile: ConfigKey,
         from: ConfigKey,
+        why: Switch,
     },
     /// Someone asked for a profile that cannot be chosen on the station, and the active profile stayed.
     ProfileSwitchRefused {
@@ -288,6 +288,19 @@ pub enum Event {
         output: ConfigKey,
         reason: VolumeRefusal,
     },
+}
+
+/// Why the station's active profile changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Switch {
+    /// Someone asked for it: a key of the profile, or a client of the API.
+    Asked,
+    /// Nobody touched a surface of the station for as long as the profile allows, and the station went back to its
+    /// default profile (F-PRF-8, F-PRF-12).
+    Returned,
+    /// A change of the configuration left the active profile no longer selectable, and the station went back to its
+    /// default profile.
+    Unselectable,
 }
 
 /// Why a press did not play.
@@ -345,6 +358,9 @@ pub struct Core {
     profiles: Profiles,
     /// The key of the station's active profile, always one of `profiles`.
     active: ConfigKey,
+    /// Milliseconds since the last input on a surface of the station, or since the active profile changed: how long
+    /// the station has been left alone, for the return to its default profile.
+    idle: u64,
     /// The key of play and pause whose press asked the station's output to pause or go on, and the state asked
     /// for, until the output reports that state, the one it had, or that it stopped.
     toggled: Option<Toggled>,
@@ -377,6 +393,7 @@ impl Core {
             volumes: Volumes::new(profile.volume_ceiling),
             profiles: setup.profiles,
             active: profile.key,
+            idle: 0,
             toggled: None,
         }
     }
@@ -392,7 +409,7 @@ impl Core {
     }
 
     /// Makes `profile` the active one, if it is selectable and not active already.
-    fn switch_profile(&mut self, profile: ConfigKey) -> Vec<Output> {
+    fn switch_profile(&mut self, profile: ConfigKey, why: Switch) -> Vec<Output> {
         if profile == self.active {
             return Vec::new();
         }
@@ -401,17 +418,31 @@ impl Core {
         };
         let (home, ceiling) = (chosen.home.clone(), chosen.volume_ceiling);
         let from = core::mem::replace(&mut self.active, profile.clone());
+        self.idle = 0;
         self.volumes.set_ceiling(ceiling);
-        let mut outputs = vec![Output::Event(Event::ProfileSwitched { profile, from })];
+        let mut outputs = vec![Output::Event(Event::ProfileSwitched { profile, from, why })];
         outputs.extend(self.navigation.restart(home));
         outputs
     }
 
-    /// Whether anything the core does depends on time going by: a surface that may dim, a start that may time out, a
-    /// mark of a start that did not play that goes after a while, or an answer an output owes. A host need not tell a
+    /// How long the station may be left alone before it goes back to its default profile, in milliseconds: nothing
+    /// while the default is active, or when the active profile does not return.
+    fn returns_after(&self) -> Option<u64> {
+        let default = self.profiles.default_profile();
+        if self.active == default.key {
+            return None;
+        }
+        let active = self.profiles.get(&self.active)?;
+        active.return_after.map(|seconds| u64::from(seconds) * 1000)
+    }
+
+    /// Whether anything the core does depends on time going by: a profile that returns to the default, a surface that
+    /// may dim, a start that may time out, a mark of a start that did not play that goes after a while, or an answer an
+    /// output owes. A host need not tell a
     /// core that waits for nothing how much time went by.
     pub fn waits(&self) -> bool {
-        self.lights.wait()
+        self.returns_after().is_some()
+            || self.lights.wait()
             || self.playback.waits()
             || self.volumes.waits()
             || self.toggled.is_some()
@@ -473,6 +504,16 @@ impl Core {
                 }
                 outputs
             }
+            Pressed::Profile { profile } => {
+                let outputs = self.switch_profile(profile, Switch::Asked);
+                if matches!(
+                    outputs[..],
+                    [Output::Event(Event::ProfileSwitchRefused { .. })]
+                ) {
+                    self.navigation.refuse(surface, key);
+                }
+                outputs
+            }
             Pressed::Item { item, origin } => {
                 let outputs = self.playback.play(surface, item, origin);
                 if matches!(outputs[..], [Output::Event(Event::PlayRefused { .. })]) {
@@ -523,21 +564,34 @@ impl Core {
                 self.lights.detach(surface);
                 self.navigation.detach(surface)
             }
-            Input::KeyPressed { surface, key } => match self.lights.press(surface) {
-                // The press woke the surface; whoever pressed could not see what the key was.
-                Some(woke) => woke,
-                None => self.press(surface, key),
-            },
+            Input::KeyPressed { surface, key } => {
+                // Any input on a surface is someone at the station, also a press that only wakes it.
+                self.idle = 0;
+                match self.lights.press(surface) {
+                    // The press woke the surface; whoever pressed could not see what the key was.
+                    Some(woke) => woke,
+                    None => self.press(surface, key),
+                }
+            }
             Input::KeyChosen { surface, key } => {
+                self.idle = 0;
                 // Whoever chose saw the screen: the surface wakes and the key does what it says.
                 let mut outputs = self.lights.press(surface).unwrap_or_default();
                 outputs.extend(self.press(surface, key));
                 outputs
             }
             Input::BrightnessNotSet { surface } => self.lights.cannot_dim(surface),
-            Input::SwitchProfile { profile } => self.switch_profile(profile),
+            Input::SwitchProfile { profile } => self.switch_profile(profile, Switch::Asked),
             Input::TimePassed { millis } => {
-                let mut outputs = self.lights.pass(millis);
+                self.idle = self.idle.saturating_add(u64::from(millis));
+                let mut outputs = match self.returns_after() {
+                    Some(after) if self.idle >= after => {
+                        let default = self.profiles.default_profile().key.clone();
+                        self.switch_profile(default, Switch::Returned)
+                    }
+                    _ => Vec::new(),
+                };
+                outputs.extend(self.lights.pass(millis));
                 outputs.extend(self.playback.pass(millis));
                 outputs.extend(self.volumes.pass(millis));
                 if let Some(toggled) = self.toggled.as_mut() {
@@ -573,9 +627,11 @@ impl Core {
                 let mut outputs = Vec::new();
                 if switched {
                     let from = core::mem::replace(&mut self.active, profile.key.clone());
+                    self.idle = 0;
                     outputs.push(Output::Event(Event::ProfileSwitched {
                         profile: profile.key.clone(),
                         from,
+                        why: Switch::Unselectable,
                     }));
                 }
                 // Every surface goes home first, so that the new screens find it there: settling it then moves it
@@ -638,7 +694,9 @@ impl Core {
             .into_iter()
             .partition(|output| matches!(output, Output::Event(_)));
         let profile = (self.profiles.get(&self.active)).unwrap_or(self.profiles.default_profile());
-        let tiles = self.navigation.refresh(&self.playback, profile);
+        let tiles = self
+            .navigation
+            .refresh(&self.playback, &self.profiles, profile);
         events.into_iter().chain(tiles).chain(effects).collect()
     }
 }
