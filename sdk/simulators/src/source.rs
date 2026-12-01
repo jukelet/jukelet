@@ -1,6 +1,6 @@
 use jukelet_plugin_api::source::Source;
 use jukelet_plugin_api::types::{
-    Artwork, Error, ExternalId, Item, ItemPage, Page, Picture, PlayableForm,
+    Artwork, Error, ExternalId, Item, ItemKind, ItemPage, Page, Picture, PlayableForm,
 };
 
 /// One entry of a simulated catalogue: an item with the forms it can be played in and what is inside it.
@@ -13,6 +13,8 @@ pub struct Node {
     pub children: Vec<Node>,
     /// The picture the source hands over as the item's artwork, if it has one.
     pub picture: Option<Picture>,
+    /// What kind of item it is: a folder for [`Node::folder`] and a track for [`Node::track`] unless changed.
+    pub kind: Option<ItemKind>,
 }
 
 impl Node {
@@ -24,6 +26,7 @@ impl Node {
             forms: Vec::new(),
             children,
             picture: None,
+            kind: Some(ItemKind::Folder),
         }
     }
 
@@ -35,7 +38,13 @@ impl Node {
             forms: vec![form],
             children: Vec::new(),
             picture: None,
+            kind: Some(ItemKind::Track),
         }
+    }
+
+    /// The same entry as another kind of item, or as one whose kind the source does not know.
+    pub fn with_kind(self, kind: Option<ItemKind>) -> Self {
+        Self { kind, ..self }
     }
 
     /// The same entry, with this picture as its artwork.
@@ -55,6 +64,7 @@ impl Node {
             artwork: self.picture.as_ref().map(|_| Artwork::FromSource),
             playable: !self.forms.is_empty(),
             has_children: !self.children.is_empty(),
+            kind: self.kind,
         }
     }
 

@@ -703,16 +703,17 @@ external-programs: []
 - **Linked plugins** implement Rust traits that a test keeps in step with the same WIT (ADR 0027) and run the
   same suites.
 
-## 14. Contract 0.3 as built
+## 14. Contract 0.4 as built
 
 The WIT in this document is a draft of the whole contract. The part that exists is
-`crates/jukelet-plugin-api/wit/plugin.wit`, version 0.3.0: the interfaces `types`, `source`, `output`, `surface`
+`crates/jukelet-plugin-api/wit/plugin.wit`, version 0.4.0: the interfaces `types`, `source`, `output`, `surface`
 and `host-events`, each cut down to what milestone 0.1 uses. When the draft first met `wasm-tools` 1.252.0
 on 2026-11-29 it did not parse as one package: the worlds import host interfaces (`host-log`, `host-store` and
 others) that section 10 shows only as a selection. The contract therefore imports `host-events` alone.
 
 What the contract changed with respect to the draft above, in 0.1 (the walking skeleton), in 0.2 (row C1 of
-[`plan-0.1.md`](plan-0.1.md), 2026-12-01) and in 0.3 (row C9, the same day):
+[`plan-0.1.md`](plan-0.1.md), 2026-12-01), in 0.3 (row C9, the same day) and in 0.4 (milestone 0.2: row C3 of
+[`plan-0.2.md`](plan-0.2.md); the start position of D25 comes with row D2 in the same version):
 
 | Draft | Contract as built | Why |
 |---|---|---|
@@ -724,7 +725,7 @@ What the contract changed with respect to the draft above, in 0.1 (the walking s
 | `output.pause(device)` and `output.resume(device)` | The same (0.3); a device with nothing to pause or resume answers `not-playable`, and reports `paused` or `playing` for the request | The key of play and pause (F-ACT-3), which the PoC has; whether a device can pause at all is not declared, as every output so far can |
 | `output-capabilities` flags | `device.volume` only (0.2) | The one capability the core acts on in 0.1; queue, seek, grouping and the others come with the plugin that has them |
 | `source.library-roots(account)` | `source.roots()` (0.1) | No accounts yet |
-| `item` with kind, sort title, language, explicit, numbers, policy, cache time | `subtitle`, `duration-ms` and `artwork` added (0.2) | What a tile and the now-playing widget show (F-TILE-1, requirements section 2: "title, progress, cover art") |
+| `item` with kind, sort title, language, explicit, numbers, policy, cache time | `subtitle`, `duration-ms` and `artwork` added (0.2); `kind: option<item-kind>` (0.4) | What a tile and the now-playing widget show (F-TILE-1, requirements section 2: "title, progress, cover art"). The kind is what behaviours are set by (ADR 0010, rungs 3 and 5), so that "entering an album shows its tracks" needs no setting on every album. Its words are the domain model's kinds of items that a source offers: `artist`, `album`, `track`, `playlist`, `podcast`, `episode`, `station`, `file` and `folder`; collections and series are Jukelet's own. A source that does not know leaves it out, as the radio source does for the categories of its directory; the local files source says `folder` and `file`, the radio source `station`, the podcasts source `podcast` and `episode` |
 | `image-ref { uri, width, height }` | `artwork`: `url(string)` or `from-source`, and `source.artwork(id)` returning a `picture` (media type and bytes) (0.2) | A URL is fetched by the host with the limits of threat model 4.11 (D12); a picture embedded in a file has no address, so the source hands it over when asked |
 | `http-stream` with container, codec, bitrate, live, seekable, inline metadata; `local-file` with container, codec | `encoding { container, codec }` on both, and `live` on `http-stream` (0.2) | What resolution matches (ADR 0015); a speaker plays a live stream as radio and a stream with an end as a track; bitrate and seekable are added with the first part of the core that acts on them |
 | `accepted-forms` with `http-live`, `hls`, containers, codecs, services with accounts | `containers` and `codecs` (0.2); HLS is the container `hls` | One way to say what a device plays; accounts come with the first service |

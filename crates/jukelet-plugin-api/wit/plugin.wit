@@ -4,11 +4,11 @@
 /// implement the Rust traits of the crate `jukelet-plugin-api`, which a test keeps in step with this file
 /// (ADR 0027).
 ///
-/// Version 0.2 holds what milestone 0.1 uses: a source that lists and offers items with their artwork, an output
-/// that plays one item and reports its position, what it plays and its volume, a control surface with a key grid,
-/// and the events a plugin reports to the host. It is a subset of the draft in `docs/plugin-api.md` and grows
-/// towards it.
-package jukelet:plugin@0.3.0;
+/// Version 0.4 holds what milestone 0.2 uses so far: a source that lists and offers items with their type and
+/// artwork, an output that plays one item, pauses and goes on, and reports its position, what it plays and its
+/// volume, a control surface with a key grid, and the events a plugin reports to the host. It is a subset of the
+/// draft in `docs/plugin-api.md` and grows towards it; section 14 there says what each version changed.
+package jukelet:plugin@0.4.0;
 
 interface types {
     /// Identifier at the provider, opaque to the core.
@@ -26,6 +26,21 @@ interface types {
         /// Whether the item itself can be played, as opposed to only opened.
         playable: bool,
         has-children: bool,
+        /// What kind of thing the item is, if the source knows; behaviours are set by it (ADR 0010).
+        kind: option<item-kind>,
+    }
+
+    /// The kinds of items a source offers (`docs/domain-model.md`, section 2).
+    enum item-kind {
+        artist,
+        album,
+        track,
+        playlist,
+        podcast,
+        episode,
+        station,
+        file,
+        folder,
     }
 
     /// Where the picture of an item is (F-TILE-1).

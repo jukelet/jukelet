@@ -73,6 +73,7 @@ impl Source for BrokenSource {
                 artwork: None,
                 playable: false,
                 has_children: false,
+                kind: None,
             }),
             (_, answer) => answer,
         }
