@@ -89,7 +89,7 @@ readers, is not in 0.2 (section 2).
 | No. | Pull request | Hardware | Done |
 |---|---|---|---|
 | C1 | Behaviour definitions and resolution: rungs 1 to 9 (rung 10 waits for modes, 0.3), values in the household, by item type, by profile, on screens, on items and on placements; validation names the places a value may be set; resolution gives the value with its rung and place; the "why" query in the API (F-BEH-1). A benchmark of a 32-tile screen keeps resolution inside the warm-transition budget | no | yes: `jukelet_core::behaviour`; the places as `config-schema.md`, section 10, "Behaviours as built" says, values for one profile on screens, placements and items under `profiles`; no behaviour of the program yet, so every value is refused until C2 and C3 register theirs; `behaviour.explain`; the benchmark in `performance-budgets.md` |
-| C2 | Item overrides (F-SRC-6): `core.label`, `core.icon`, `core.hidden` in the section `items`, for everyone or for one profile, on tiles and in lists | no | |
+| C2 | Item overrides (F-SRC-6): `core.label`, `core.icon`, `core.hidden` in the section `items`, for everyone or for one profile, on tiles and in lists | no | yes, on tiles and on the now-playing widget, for the active profile; set on items only, and a placement's own label and icon win; `config-schema.md`, section 10, "Behaviours as built". In lists with the list screen of C3 |
 | C3 | The core behaviours of F-BEH-2 that 0.2 needs: `core.on-enter` for albums, folders and podcasts (show the list, or play), `core.next` as D32 decides, sorting and hiding entries in a list | no | |
 
 ### D. Sessions, progress, queues and series (ADR 0012, ADR 0014; S-01)
