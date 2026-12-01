@@ -725,11 +725,12 @@ Since milestone 0.2, row D2 (2026-12-01), a node keeps how far each profile got 
   the position has moved 30 s since it was last written: a power cut loses at most that. A live stream keeps none.
 - A play starts where its owner left the item, unless the owner finished it or never began it; contract 0.4 hands
   the output the position (D25).
-- An item is finished when its playback ends or is left past the household's `finished-rule`, or when the output
-  stops it by itself within 10 s of its end, or at any point if its length is unknown: it came to its end. An item
-  that someone else's playback took over further from its end keeps where it was (F-PRG-6); one of unknown length
-  taken over is taken for finished, since contract 0.4 does not tell the two apart. Once finished, it stays finished,
-  also when it is played again from the start.
+- An item is finished when its playback ends or is left past the household's `finished-rule`, or when the output stops
+  it by itself within 10 s of its end: it came to its end. An item that someone else's playback took over further from
+  its end keeps where it was (F-PRG-6). Of an item of unknown length the core cannot tell an end from a failure or a
+  takeover, since contract 0.4 does not tell them apart: where it stopped is kept, and it is finished when, played again
+  from there, it stops by itself within 10 s. Once finished, it stays finished, also when it is played again from the
+  start.
 - The item that plays now, pressed again by its owner, goes on from where it is.
 - An item's tile shows the active profile's progress in its top left corner: ✔ for finished, a bookmark for begun
   (F-PRG-7). The busy indicator covers it while the item starts.

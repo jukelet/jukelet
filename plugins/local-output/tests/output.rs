@@ -550,6 +550,10 @@ fn a_paused_station_is_opened_again_when_it_goes_on() {
         .unwrap();
     machine.settle();
     connections.recv_timeout(Duration::from_secs(5)).unwrap();
+    // Two seconds of it are heard before the pause.
+    machine.ear.listen(Duration::from_millis(2000));
+    std::thread::sleep(Duration::from_millis(1050));
+    machine.settle();
     machine.output.pause(DEVICE.into()).unwrap();
     assert_eq!(transport(&machine.settle()), [(6, Transport::Paused)]);
     assert!(
@@ -575,6 +579,19 @@ fn a_paused_station_is_opened_again_when_it_goes_on() {
         transport(&reported),
         [(6, Transport::Transitioning), (6, Transport::Playing)]
     );
+    // It is read again from its beginning, and its position is told from there, not from the two seconds heard
+    // before (found by the review of D2).
+    machine.ear.listen(Duration::from_millis(500));
+    std::thread::sleep(Duration::from_millis(1050));
+    reported.extend(machine.settle());
+    let positions: Vec<u64> = (reported.iter())
+        .filter_map(|report| match report {
+            Reported::PositionChanged { position, .. } => Some(position.elapsed_ms),
+            _ => None,
+        })
+        .collect();
+    assert!(!positions.is_empty(), "it says where it is");
+    assert!(positions.iter().all(|at| *at < 2000), "{positions:?}");
 }
 
 /// A station whose server is busy at first, as one that takes two listeners from an address answers "403 Too many

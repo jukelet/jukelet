@@ -356,11 +356,21 @@ fn an_item_that_comes_to_its_end_is_finished_and_one_taken_over_midway_is_not() 
         Some(progress(3 * MINUTE, Some(10 * MINUTE), false))
     );
 
-    // Of unknown length: an end is taken for its end.
+    // Of unknown length, an end may be a failure: where it stopped is kept (found by the second review of D2).
     let mut core = start(FinishedRule::default());
     let (play_, _) = play(&mut core, 0);
     report(&mut core, play_, Transport::Playing);
     at(&mut core, play_, 3 * MINUTE, None);
+    report(&mut core, play_, Transport::Stopped);
+    assert_eq!(
+        core.progress(&key("family"), id(STORY)),
+        Some(progress(3 * MINUTE, None, false))
+    );
+    // Started again from there, it stops within seconds by itself: it was at its end, and is finished.
+    let (play_, start) = play(&mut core, 0);
+    assert_eq!(start, 3 * MINUTE);
+    report(&mut core, play_, Transport::Playing);
+    at(&mut core, play_, 3 * MINUTE + 2_000, None);
     report(&mut core, play_, Transport::Stopped);
     assert!(core.progress(&key("family"), id(STORY)).unwrap().finished);
     assert_eq!(play(&mut core, 0).1, 0);
@@ -380,4 +390,42 @@ fn the_item_that_plays_asked_for_again_goes_on_from_where_it_is() {
         profile: key("leo"),
     });
     assert_eq!(play(&mut core, 0).1, 0);
+}
+
+/// An item its source does not have now keeps its progress on its tile, beside the mark of an unavailable item (found
+/// by the review of D2).
+#[test]
+fn an_unavailable_item_keeps_its_progress_badge() {
+    let mut setup = setup(FinishedRule::default());
+    setup.items.retain(|item| item.id != id(STORY));
+    let mut core = Core::new(setup);
+    core.step(Input::SurfaceAttached {
+        surface: DECK,
+        grid: Grid::new(2, 2).unwrap(),
+        name: "deck".into(),
+    });
+    let outputs = core.step(Input::Restored {
+        collection: "progress".into(),
+        records: vec![Record {
+            key: story_key("family"),
+            value: serde_json::to_vec(&progress(10 * MINUTE, Some(10 * MINUTE), true)).unwrap(),
+        }],
+    });
+    let badges = (outputs.iter()).rev().find_map(|output| match output {
+        Output::Effect(Effect::ShowTiles { tiles, .. }) => Some(tiles[0].badges.clone()),
+        _ => None,
+    });
+    assert_eq!(
+        badges,
+        Some(vec![
+            Badge {
+                kind: BadgeKind::Finished,
+                corner: Corner::TopLeft
+            },
+            Badge {
+                kind: BadgeKind::Unavailable,
+                corner: Corner::TopRight
+            }
+        ])
+    );
 }

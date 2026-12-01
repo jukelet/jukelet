@@ -5,7 +5,7 @@ mod common;
 
 use common::*;
 use jukelet_core::{Event, Refusal, Transport};
-use jukelet_domain::tile::{Badge, BadgeKind, Corner, Live, Tile};
+use jukelet_domain::tile::Live;
 use jukelet_host::config::parse;
 use jukelet_host::node::Node;
 
@@ -97,19 +97,10 @@ fn a_press_plays_and_the_tile_follows_the_output() {
     home.tick();
     assert_eq!(home.key(0, 1), drawn(None, "Radio", Live::Playing));
 
-    // The stream ends. The catalogue's "radio" is a recording of unknown length, which came to its end: finished for
-    // the family (row D2).
+    // The stream ends.
     home.output.borrow_mut().finish("tab").unwrap();
     home.node.pump();
-    let finished = Tile {
-        label: "Radio".into(),
-        badges: vec![Badge {
-            kind: BadgeKind::Finished,
-            corner: Corner::TopLeft,
-        }],
-        ..Tile::default()
-    };
-    assert_eq!(home.key(0, 1), drawn_tile(&finished));
+    assert_eq!(home.key(0, 1), drawn(None, "Radio", Live::Idle));
     assert_eq!(
         home.node.take_log(),
         ["source 'catalogue' does not offer 'deleted' (NotFound); its tiles will not play"]

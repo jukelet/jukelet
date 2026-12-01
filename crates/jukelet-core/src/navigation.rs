@@ -866,17 +866,8 @@ fn tile(
     };
     // An item the core was not given is one its source does not have, or not now.
     let badges = match target {
-        Some(Target::Item(item)) if playback.title(*item).is_none() => vec![Badge {
-            kind: BadgeKind::Unavailable,
-            corner: Corner::TopRight,
-        }],
-        // A profile the station does not offer: a press is refused.
-        Some(Target::Profile(profile)) if lead.profiles.get(profile).is_none() => vec![Badge {
-            kind: BadgeKind::Unavailable,
-            corner: Corner::TopRight,
-        }],
         // How far the active profile got in the item (F-PRG-7), in the top left corner, which the busy indicator
-        // covers while the item starts.
+        // covers while the item starts; an item its source does not have now keeps it (found by the review of D2).
         Some(Target::Item(item)) => {
             let progress = lead.progresses.get(&lead.profile.key, *item);
             let kind = progress.and_then(|progress| match progress {
@@ -884,13 +875,20 @@ fn tile(
                 Progress { position_ms, .. } if *position_ms > 0 => Some(BadgeKind::InProgress),
                 _ => None,
             });
-            (kind.into_iter())
-                .map(|kind| Badge {
-                    kind,
-                    corner: Corner::TopLeft,
-                })
+            let unavailable = playback
+                .title(*item)
+                .is_none()
+                .then_some(BadgeKind::Unavailable);
+            (kind.into_iter().map(|kind| (kind, Corner::TopLeft)))
+                .chain(unavailable.map(|kind| (kind, Corner::TopRight)))
+                .map(|(kind, corner)| Badge { kind, corner })
                 .collect()
         }
+        // A profile the station does not offer: a press is refused.
+        Some(Target::Profile(profile)) if lead.profiles.get(profile).is_none() => vec![Badge {
+            kind: BadgeKind::Unavailable,
+            corner: Corner::TopRight,
+        }],
         _ => Vec::new(),
     };
     Tile {
