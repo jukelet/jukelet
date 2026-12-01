@@ -350,7 +350,7 @@ pub struct LocalOutput {
     /// What the last failure to open the sound device was, so that it is said once.
     unready: Option<String>,
     volume: u8,
-    /// The transport the player last said of a request.
+    /// Whether the player last made a request audible as playing or as paused.
     transport: Option<Transport>,
     log: Vec<String>,
 }
@@ -413,7 +413,11 @@ impl LocalOutput {
                     }
                 }
                 Event::Report(Report::Transport { play, state }) => {
-                    self.transport = Some(state);
+                    self.transport = match state {
+                        Transport::Transitioning => self.transport,
+                        Transport::Stopped => None,
+                        audible => Some(audible),
+                    };
                     self.host.transport_changed(DEVICE.into(), play, state);
                 }
                 Event::Report(Report::Position { play, position }) => {

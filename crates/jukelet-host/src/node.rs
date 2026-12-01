@@ -1497,16 +1497,21 @@ impl Node {
             let device = instance.devices.iter().find(|(_, key)| *key == output);
             device.map(|(device, _)| (device.clone(), &mut instance.plugin))
         });
-        let Some((device, plugin)) = found else {
-            return;
+        let verb = if pause { "pause" } else { "go on" };
+        let done = match found {
+            None => Err(format!("the output '{output}' is gone and did not {verb}")),
+            Some((device, plugin)) => match pause {
+                true => plugin.pause(device),
+                false => plugin.resume(device),
+            }
+            .map_err(|error| format!("the output '{output}' did not {verb}: {error:?}")),
         };
-        let (done, verb) = match pause {
-            true => (plugin.pause(device), "pause"),
-            false => (plugin.resume(device), "go on"),
-        };
-        if let Err(error) = done {
-            self.log
-                .push(format!("the output '{output}' did not {verb}: {error:?}"));
+        // The core must know, or the key would say nothing of a press that did nothing.
+        if let Err(reason) = done {
+            self.log.push(reason);
+            self.step(Input::PlayPauseNotDone {
+                output: output.clone(),
+            });
         }
     }
 }

@@ -104,6 +104,9 @@ pub enum Input {
     VolumeChanged { output: ConfigKey, percent: u8 },
     /// The output did not take the volume it was asked for with [`Effect::SetVolume`], or is not there to.
     VolumeNotSet { output: ConfigKey },
+    /// The output did not pause or go on as [`Effect::Pause`] or [`Effect::Resume`] asked, or is not there to: the
+    /// key whose press asked is marked as refused.
+    PlayPauseNotDone { output: ConfigKey },
     /// The output reports the state of its transport for a play request it was given.
     TransportChanged {
         output: ConfigKey,
@@ -314,6 +317,8 @@ pub struct Core {
     playback: Playback,
     lights: Lights,
     volumes: Volumes,
+    /// The key of play and pause whose press last asked an output to pause or go on, until the output does.
+    toggled: Option<(SurfaceId, usize)>,
 }
 
 impl Core {
@@ -323,6 +328,7 @@ impl Core {
             playback: Playback::new(setup.items, setup.default_output, setup.transformers),
             lights: Lights::new(setup.light),
             volumes: Volumes::new(setup.volume_ceiling),
+            toggled: None,
         }
     }
 
@@ -350,6 +356,8 @@ impl Core {
                 let outputs = self.playback.play_pause(surface);
                 if matches!(outputs[..], [Output::Event(Event::PlayPauseRefused { .. })]) {
                     self.navigation.refuse(surface, key);
+                } else {
+                    self.toggled = Some((surface, key));
                 }
                 outputs
             }
@@ -417,6 +425,13 @@ impl Core {
             }
             Input::VolumeChanged { output, percent } => self.volumes.reported(&output, percent),
             Input::VolumeNotSet { output } => self.volumes.not_set(&output),
+            Input::PlayPauseNotDone { output } => match self.toggled.take() {
+                Some((surface, key)) => {
+                    self.navigation.refuse(surface, key);
+                    alloc::vec![Output::Event(Event::PlayPauseRefused { surface, output })]
+                }
+                None => Vec::new(),
+            },
             Input::OutputDeclared { output, accepts } => self.playback.declare(&output, accepts),
             Input::StopRequested { output } => self.playback.stop(output),
             Input::TransportChanged {

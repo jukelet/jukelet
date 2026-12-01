@@ -498,7 +498,10 @@ fn a_request_is_paused_and_goes_on() {
             request(7, stream("http://stream.example/trojka.mp3", true)),
         )
         .unwrap();
-    room.tick();
+    // Until it plays: a request that still starts has no sound to hold.
+    for _ in 0..3 {
+        room.tick();
+    }
     room.host.take();
     let changed = |state| Reported::TransportChanged {
         device: "salon".into(),

@@ -153,3 +153,21 @@ fn with_nothing_to_pause_the_key_changes_nothing_and_says_so() {
             .any(|output| matches!(output, Output::Event(Event::PlayPauseRefused { .. })))
     );
 }
+
+/// An output that did not pause leaves the key marked as refused, so that a press that did nothing says so (found
+/// by the review of C9).
+#[test]
+fn a_pause_the_output_did_not_make_marks_the_key() {
+    let mut core = node();
+    core.step(press(RADIO));
+    core.step(reported(Transport::Playing));
+    core.step(press(PLAY_PAUSE));
+    let refused = core.step(Input::PlayPauseNotDone { output: speaker() });
+    assert!(refused.contains(&Output::Event(Event::PlayPauseRefused {
+        surface: DECK,
+        output: speaker(),
+    })));
+    assert_eq!(tiles(&refused).unwrap()[PLAY_PAUSE].live, Live::Refused);
+    // Said once: a second report finds no press to mark.
+    assert_eq!(core.step(Input::PlayPauseNotDone { output: speaker() }), []);
+}

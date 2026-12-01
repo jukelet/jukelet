@@ -483,3 +483,51 @@ fn a_file_is_paused_and_goes_on() {
     assert_eq!(transport(&reported), [(4, Transport::Playing)]);
     assert!(!machine.ear.0.lock().unwrap().held);
 }
+
+/// A live stream is not held while paused: its connection is closed, and it is opened again when it goes on, so that
+/// a server that drops a listener who does not read cannot end it, and nothing old is heard (found by the review of
+/// C9).
+#[test]
+fn a_paused_station_is_opened_again_when_it_goes_on() {
+    let mut machine = machine();
+    let sound = std::fs::read(wav("long-radio.wav", 10.0)).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let (opened, connections) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for _ in 0..2 {
+            let (mut connection, _) = listener.accept().unwrap();
+            let mut request = [0; 1024];
+            let _ = connection.read(&mut request);
+            opened.send(()).unwrap();
+            let mut answer = b"HTTP/1.0 200 OK\r\nContent-Type: audio/wav\r\n\r\n".to_vec();
+            answer.extend(&sound);
+            // The listener may close it while it is written.
+            let _ = connection.write_all(&answer);
+        }
+    });
+    let stream = PlayableForm::HttpStream(HttpStream {
+        url: format!("http://{address}/live"),
+        encoding: Encoding::default(),
+        live: true,
+    });
+    machine
+        .output
+        .play(DEVICE.into(), request(6, stream))
+        .unwrap();
+    machine.settle();
+    connections.recv_timeout(Duration::from_secs(5)).unwrap();
+    machine.output.pause(DEVICE.into()).unwrap();
+    assert_eq!(transport(&machine.settle()), [(6, Transport::Paused)]);
+    assert!(
+        connections
+            .recv_timeout(Duration::from_millis(300))
+            .is_err(),
+        "not opened again while paused"
+    );
+    machine.output.resume(DEVICE.into()).unwrap();
+    assert_eq!(transport(&machine.settle()), [(6, Transport::Playing)]);
+    connections
+        .recv_timeout(Duration::from_secs(5))
+        .expect("opened again when it goes on");
+}
