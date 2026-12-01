@@ -12,6 +12,7 @@
 - [Scenarios](scenarios.md)
 - [Roadmap](roadmap.md)
   - [Plan of milestone 0.1](plan-0.1.md)
+  - [Plan of milestone 0.2](plan-0.2.md)
 - [Risks](risks.md)
 - [Open questions and decisions](open-questions.md)
 

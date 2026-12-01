@@ -25,6 +25,7 @@ Read in this order:
 | 8 | [`risks.md`](risks.md) | Risk analysis with sources and the date checked |
 | 9 | [`roadmap.md`](roadmap.md) | Milestones with scope, exit criteria and postponed items |
 | 9 | [`plan-0.1.md`](plan-0.1.md) | The working plan of milestone 0.1: stages, pull requests, open decisions |
+| 9 | [`plan-0.2.md`](plan-0.2.md) | The working plan of milestone 0.2: stages, pull requests, open decisions |
 
 ## Requirement identifiers introduced by this set
 
