@@ -19,7 +19,7 @@ Recommendation is what was recommended before the decision.
 
 | No. | Decision | Recommendation | Needed by | State |
 |---|---|---|---|---|
-| D1 | Media addresses on the local network before sign-in exists. The API listens on the node's own machine only, and a network speaker cannot fetch `/media/{name}`. | A second listener on the local network that serves `/media/{name}` only; names stay unguessable; the rest of the API stays on the node's own machine until ADR 0023 is built | C | decided by the owner on 2026-12-01: as recommended |
+| D1 | Media addresses on the local network before sign-in exists. The API listens on the node's own machine only, and a network speaker cannot fetch `/media/{name}`. | A second listener on the local network that serves `/media/{name}` only; names stay unguessable; the rest of the API stays on the node's own machine until ADR 0023 is built | C | decided by the owner on 2026-12-01: as recommended; built in C3 as `jukeletd run --media <address>:<port>`, which serves `GET /media/{name}` and nothing else, to senders on loopback, private and link-local addresses only, under names salted with a secret the node draws when it starts |
 | D2 | Stream Deck: an own protocol crate, or the crate `elgato-streamdeck` | An own crate that is independent of the USB transport, as ADR 0002 plans | D | an own crate: decided 2026-11-30 by the merge of D-1 |
 | D3 | HID access on Linux: the hidraw backend with a udev rule, or the libusb backend | A udev rule in the repository and hidraw; libusb as a build option | D, F | open |
 | D4 | Sonos: the crate `sonos-api`, or an own UPnP client | An own thin client (discovery, control, eventing); to be recorded as a new ADR | C | decided by the owner on 2026-12-01: as recommended; the ADR is written with C7 |
@@ -71,7 +71,8 @@ device; such runs need the owner's permission (`CLAUDE.md`).
 |---|---|---|---|
 | C1 | Plugin contract 0.2: volume, position, metadata, containers and codecs | no | yes: contract 0.2 (`plugin-api.md`, section 14, with the words for containers and codecs); resolution matches a form's container and codec against what an output plays, and says so when that is why an item cannot be played; the host takes up the volume with C2 and position and metadata with C4 and C6, and until then passes them over; a device that changes what it declares is still not seen until it leaves and comes back, which the review found before C1 and which C7, with the first output whose declaration can change, takes up (done in C7) |
 | C2 | Volume as in the PoC: presses summed, one call, a ceiling | no | yes: `action: volume.step` with `with: { by }` on placements and in template slots, `volume: { max }` of the station's default profile, where the schema draft writes it; the core knows each output's volume as the output reports it (asked when it attaches), asks for the volume and the step in one call, sums the presses while the call is not answered (given up after 3 s or when the output does not take it; only the volume asked for is its answer), and holds the ceiling: up at or above it, or down at 0, changes nothing and marks the key as refused (S-15's first two points); the "max" badge of F-RULE-5 and the volume in the API are not built; tried on the owner's speaker through the XL's node on 2026-12-01 (section 7) |
-| C3 | The stream proxy (ADR 0015) and the listener for media on the local network (D1) | no | |
+| C3 | The listener for media on the local network (D1) | no | yes: split from the stream proxy on 2026-12-01, because the proxy needs an HTTPS client, a set of cryptographic dependencies of its own to choose, while the listener alone lets a network speaker play local files; a file played on the owner's Sonos speaker from the listener (section 7) |
+| C3b | The stream proxy (ADR 0015): HTTPS and HLS streams served again as plain HTTP | no | |
 | C4 | The radio source: a directory of stations and ICY metadata (F-SRC-3) | no | |
 | C5 | Local files: tags, embedded artwork, change watching (F-SRC-2) | no | |
 | C6 | The node's own audio output (F-OUT-4, D5) | yes | yes: `plugins/local-output` with ADR 0030 (proposed): rodio, cpal and Symphonia in the node's process, one device `speaker`, local files and plain HTTP streams with their ICY titles, volume, position and the end of an item; heard by the owner on 2026-12-01 through `jukeletd run` on the MacBook's own output (section 8) |
@@ -1179,6 +1180,10 @@ from a MacBook on the same network, while building row C7:
 - Row C2, the same day: `jukeletd run` with the owner's XL, the output `sonos` and a screen of two volume keys (-5 and
   +5) under a ceiling of 35. Four presses on "louder" sent through the API at once took the speaker from 26 to 35, a
   fifth changed nothing, and two presses on "quieter" gave 30 and 25. The volume was put back to 26 afterwards.
+- Row C3, the same day: `jukeletd run --media 0.0.0.0:7879`, named to the speaker as `192.168.87.10:7879`, with
+  `local-files` over the PoC's stories and a virtual surface (the deck was held by another session): a press through
+  the API handed the speaker `http://192.168.87.10:7879/media/<name>.mp3`; it played at once and was reported stopped
+  18.2 s later, at the end of the 17 s file.
 
 ## 8. What is known about the node's own audio output
 
