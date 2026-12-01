@@ -1595,9 +1595,14 @@ impl Node {
         else {
             return;
         };
-        let since = at.saturating_sub(BLOCKED_DAYS * 24 * 60 * 60 * 1000);
+        // A clock that has not been set, as on a board without one before it reaches a time server, keeps no day:
+        // the thousand alone holds (found by the review of D41).
+        let since = match at >= CLOCK_SET {
+            true => at - BLOCKED_DAYS * 24 * 60 * 60 * 1000,
+            false => u64::MAX,
+        };
         let dropped = self
-            .blocked_before(over, since)
+            .blocked_before(over, since, at)
             .and_then(|before| match before {
                 Some(before) => (self.store)
                     .apply(vec![jukelet_core::storage::Write::Truncate {
@@ -1616,9 +1621,10 @@ impl Node {
 
     /// The position before which the journal of blocked interactions drops its entries: the oldest entries before
     /// `over` that were written before `since`, the time in milliseconds since 1970. Entries are journaled in time
-    /// order, so the first that is not that old ends them; one that cannot be read is taken as old. Nothing when no
-    /// entry is to be dropped.
-    fn blocked_before(&self, over: u64, since: u64) -> Result<Option<u64>, StoreError> {
+    /// order, so the first that is not that old ends them. One that cannot be read is taken as old, and so is one
+    /// written after `now`, by a clock that was ahead, which would otherwise keep every entry behind it for as long
+    /// (found by the review of D41). Nothing when no entry is to be dropped.
+    fn blocked_before(&self, over: u64, since: u64, now: u64) -> Result<Option<u64>, StoreError> {
         let mut from = 1;
         let mut before = None;
         loop {
@@ -1628,7 +1634,7 @@ impl Node {
             };
             for entry in entries {
                 let recent = serde_json::from_slice::<Journaled>(&entry.entry)
-                    .is_ok_and(|journaled| journaled.at >= since);
+                    .is_ok_and(|journaled| (since..=now).contains(&journaled.at));
                 if entry.position >= over || recent {
                     return Ok(before);
                 }
@@ -2202,6 +2208,8 @@ pub(crate) const BLOCKED: &str = "blocked";
 const BLOCKED_KEPT: u64 = 1000;
 /// How many days of entries of [`BLOCKED`] are kept, however many they are (D41).
 const BLOCKED_DAYS: u64 = 90;
+/// 2020-01-01 in milliseconds since 1970: a clock before it has not been set.
+const CLOCK_SET: u64 = 1_577_836_800_000;
 
 /// An entry of [`BLOCKED`]: when, in milliseconds since 1970 in UTC as the node's clock had it, on which station,
 /// and what.
