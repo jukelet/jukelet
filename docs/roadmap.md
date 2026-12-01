@@ -23,7 +23,7 @@
 | M-1 | Bootstrap accepted | – |
 | M0 | Public repository and walking skeleton | try the demo in a browser |
 | 0.1 | Reference hardware | press a key on a Stream Deck and hear a file or a radio station on a real speaker |
-| 0.2 | Listeners | give each child a profile, series that continue, cards |
+| 0.2 | Listeners | give each child a profile, series that continue, favourites |
 | 0.3 | Rules and voice | set limits, quiet hours, a sleep timer; hear spoken feedback; survive offline evenings |
 | 0.4 | Services and exploration | use Spotify, browse and search on the device; replace the PoC |
 | 0.5 | Panel and people | manage everything from a phone; private profiles; shared speakers; statistics |
@@ -109,19 +109,22 @@ the nightly measurement on a Raspberry Pi 4 (0.5; moved by the owner on 2026-12-
   *next*; progress badges; "continue series" (ADR 0012, 0014 basics).
 - Next and previous (F-ACT-3) within a session's queue, for example the tracks of an album or the episodes of a
   series, as an action for tiles and template slots, as the PoC has them (added by the owner on 2026-12-01).
-- Card readers: keyboard-emulating and PC/SC; card assignment; removal handling (F-CS-5).
 - Favourites per profile (F-ACT-14); static and smart collections (F-COL-1) that do not need history.
-- Gestures: short, long, double press (F-ACT-7); "oops" (F-ACT-3); action sequences on a gesture or a card, for
-  example volume then play (F-ACT-15, S-31).
+- Gestures: short, long, double press (F-ACT-7); "oops" (F-ACT-3); action sequences on a gesture, for example
+  volume then play (F-ACT-15, S-31).
 - RSS podcast source (F-SRC-8).
 
 **Exit criteria**
-- S-01, S-02, S-09, S-18 pass; S-31 passes except for its limit and ceiling criteria, which wait for 0.3.
+- S-01, S-09, S-18 pass, S-09 without its card criterion; S-31 passes except for its limit and ceiling criteria,
+  which wait for 0.3, and its card criterion.
 - State survives a power cut during playback in the fault-injection test, with at most one sampling interval of
   position lost (NF-REL-2).
 
 **Postponed**: limits and unlock mode (need rules); private profiles and users (0.5); takeover between profiles
-is "new play replaces" without resume (0.5).
+is "new play replaces" without resume (0.5); card readers (F-CS-5), with S-02, the card criteria of S-09 and
+S-31 and the profile card (F-PRF-11), until the project has a reader – in a milestone before 1.0 if one arrives,
+otherwise after 1.0 (moved by the owner on 2026-12-01, because the project has no reader; see the re-tagging
+table).
 
 ## 0.3 Rules and voice
 
@@ -304,6 +307,7 @@ are proposals to lighten 1.0; each is independent, and none is assumed by the mi
 |---|---|---|
 | NF-PLAT-1, Windows | Keep the build; label it "community" at 1.0 (already ADR 0025) | No maintainer or hardware runner assumed |
 | F-CS-1, Stream Deck Plus | Dials and touch strip after 1.0 if no device is available for the hardware pipeline | Supported means owned and tested (OSS-7) |
+| F-CS-5, card readers | After 1.0 unless the project has a reader before it; S-02 and the card criteria of S-09 and S-31 then leave the exit criteria of 1.0 | Taken out of 0.2 by the owner on 2026-12-01 for want of a device; supported means owned and tested (OSS-7) |
 | F-ACT-12, Home Assistant | MQTT discovery in 1.0; the WebSocket plugin after 1.0 | Two integrations for one ecosystem; MQTT covers entities |
 | F-STAT-3, statistics | Listening time, most played, limit usage and unused tiles in 1.0; time-of-day distribution and exploration statistics after | The dashboard's long tail |
 | F-EXP-4, typing on a phone with results on the device | After 1.0 | Letter search and MCP cover the need |
