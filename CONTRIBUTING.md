@@ -131,6 +131,10 @@ is not listed and for a link between pages that leads nowhere.
   `deny.toml` adds the licence there and says why it is compatible.
 - Tests follow the [test strategy](docs/architecture/test-strategy.md). A scenario test is named after its
   scenario (`S-14`).
+- A plugin says its kind in the first words of its crate's description (`Jukelet output plugin: …`) and runs the
+  contract suite of that kind from the SDK (`jukelet_sdk::output::check`) in a test of its own that is not ignored;
+  `tools/boundary-check` fails for a plugin that does not. No crate but `jukeletd`, which links the plugins, names
+  an output (the exit criterion of milestone 0.1); the same check fails for one that does.
 - A claim about performance comes with a measurement
   ([performance budgets](docs/architecture/performance-budgets.md)).
   `cargo bench -p jukelet-host --bench press_feedback` measures press feedback, command accept, the screen

@@ -2,7 +2,7 @@
 
 use jukelet_boundary_check::{
     Package, core_code, declares_no_std, is_output, layer, mentions, packages, plugin_name,
-    text_files, violations,
+    suites_run, text_files, violations,
 };
 use std::path::Path;
 use std::process::Command;
@@ -102,6 +102,30 @@ fn no_core_code_names_an_output() {
     assert!(
         found.is_empty(),
         "core code must work the same with any output and name none:\n{}",
+        found.join("\n")
+    );
+}
+
+/// Every plugin runs the contract suite of its kind in a test of its own that runs on every change
+/// (`test-strategy.md`, the layer "Contract"; row E2 of `plan-0.1.md`).
+#[test]
+fn every_plugin_runs_the_suite_of_its_kind() {
+    let workspace = workspace();
+    let tests = |package: &Package| {
+        let folder = Path::new(&package.manifest).parent().unwrap().join("tests");
+        match folder.is_dir() {
+            true => text_files(&folder)
+                .unwrap()
+                .into_iter()
+                .map(|(_, text)| text)
+                .collect(),
+            false => Vec::new(),
+        }
+    };
+    let found = suites_run(&workspace, tests);
+    assert!(
+        found.is_empty(),
+        "plugins that do not run their contract suite:\n{}",
         found.join("\n")
     );
 }
