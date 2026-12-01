@@ -99,8 +99,11 @@ Notes:
 - Since milestone 0.2 (row C1 of `plan-0.2.md`) `crates/jukelet-core/benches/behaviours.rs` measures the
   **behaviour cascade** (ADR 0010) on a full screen: four behaviours resolved for each of 32 placements for one
   profile, in a configuration that sets every behaviour at every rung the context reaches, for that profile and
-  another, on 20 screens and 640 items. Nothing calls the cascade on a screen transition yet; the behaviours that
-  tiles use come with rows C2 and C3, and the press-feedback benchmark will then include it. The cascade has no
+  another, on 20 screens and 640 items. Since row C2 every tile of an item resolves `core.label` and `core.icon`, and
+  the screens are laid out without the items hidden for the active profile, so the press-feedback benchmark includes
+  the cascade too, over a configuration that sets no value; on an Apple M3 Pro on 2026-12-01 its 95th percentiles
+  stayed where they were (press feedback 0.005 to 0.029 ms warm, warm transitions 0.006 to 0.031 ms).
+  The cascade has no
   budget of its own; the run fails above the warm transition's, which the whole transition has to fit in, so it
   catches only a regression of several orders of magnitude. On an Apple M3 Pro on 2026-12-01
   the 95th percentiles were 0.03 ms for the values alone and 0.09 ms for the values with the places they come from;

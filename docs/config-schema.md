@@ -462,7 +462,7 @@ part, in `jukelet-core::config` (the model, its validation, and the merge of lay
 | `templates` | `slots`, each with an `anchor` and either an `action` (`nav.back`, `nav.home`, `nav.previous-page` or `nav.next-page`, without `with`, or `volume.step` with `with: { by }`, or `playback.play-pause` with the optional `with: { replay }`) or a `widget` (`now-playing`) |
 | `screens` | `name`, `placements` with `order`, `label`, `icon` (`emoji`, `file`, or both) and at most one of `item`, `screen` (the key of a screen a press opens), `action` (`nav.back` or `nav.home`, without `with`, or `profile.switch` with `with: { profile }`, a key that makes that profile the station's active one, named and drawn as the profile unless the placement gives a `label` or an `icon`, and marked unavailable on a station that does not offer the profile, milestone 0.2, row A2; or `volume.step` with `with: { by }`, from -100 to 100 points and not 0: presses while the output has not answered are summed into one call, and the station's ceiling holds; row C2; or `playback.play-pause`, with the optional `with: { replay: always | after-stop | never }`, row C9 and D19) and `widget` (`now-playing`), `layout` with `mode` (`automatic`, the default, or `fixed`) and the `variants` of a fixed layout, `template` (a template's key, or `false` for none) and `slots` (the slots of the template the screen drops, each with `false`); `behaviours` on a screen and on a placement (ADR 0010, rungs 6 to 9; milestone 0.2, row C1). Not read: the layout's `sort` and `new-placement` |
 | `behaviours` | Behaviour values for the household and by item type (ADR 0010, rungs 2 and 3; milestone 0.2, row C1), as the bullets on behaviours below say |
-| `items` | Behaviour values for single items, by their identifier, wherever they appear (ADR 0010, rungs 8 and 9; milestone 0.2, row C1) |
+| `items` | Behaviour values for single items, by their identifier, wherever they appear (ADR 0010, rungs 8 and 9; milestone 0.2, row C1): so far the overrides `core.label`, `core.icon` and `core.hidden` (F-SRC-6; row C2), as "Behaviours as built" says |
 
 Everything else in this document, and every unknown key, is refused with an error. A document never means less
 than it says: one that sets a limit must not load without the limit.
@@ -648,13 +648,27 @@ read at these places:
   does not have, a place where the behaviour is not set (the message names the places where it is), an item type it
   does not apply to, a value of another kind, a profile that is not there, a map by item type on a screen, a
   placement or an item, and `profiles` in the household's or a profile's `behaviours`.
-- The program has no behaviour to set yet, so every value is refused, with a message that says so; empty maps are
-  allowed. The core's behaviours come with their features: `core.label`, `core.icon` and `core.hidden` with row C2,
-  `core.on-enter` and `core.next` with row C3. Collections, which share rungs 6 and 7 with screens, come with
-  collections (row G2); rung 10, a mode, with modes (milestone 0.3).
+- The behaviours the program has are the overrides of an item (F-SRC-6; row C2, 2026-12-01), each set on items only
+  (`items.<item>` and `items.<item>.profiles.<profile>`), as the draft's section 5 shows them; anywhere else they are
+  refused, and so is every other behaviour. Empty maps are allowed.
+  - `core.label`: a text, the name the item is shown with in place of its source's;
+  - `core.icon`: an icon written as a placement's (`{ emoji: … }`, `{ file: … }` or both, with the same rules for the
+    file), whose picture the node reads as it reads a placement's;
+  - `core.hidden`: `true` or `false`; a hidden item's placements are left out of their screens, and the others close
+    up in the screen's order, as if it had never been placed there; what a fixed layout's variant says of it is
+    passed over.
+
+  They apply to the station's active profile: a switch to another profile shows its labels and icons and hides what
+  is hidden for it, and a change of the configuration does at once. A placement's own `label` and `icon` win over the
+  item's, so that a household can still name one tile otherwise; the item's are what a placement without them shows
+  instead of the source's title, and so does the now-playing widget. The draft does not say whether a placement's
+  label is the higher of the two; as built it is, as a placement is above its item at rung 8. "In lists", the entries
+  of a container that a screen lists, come with that screen (row C3). `core.on-enter` comes with row C3 and
+  `core.next` with row D3 (decided by the owner on 2026-12-01). Collections, which share rungs 6 and 7 with
+  screens, come with collections (row G2); rung 10, a mode, with modes (milestone 0.3).
 - The API's query `behaviour.explain` gives the value of a behaviour for a profile (the station's active profile,
-  unless one is given), a screen, a placement, an item and an item type, and every place that sets one there, from the highest
-  rung down to the default, each with its rung and the keys that lead to it, as above. Each is what would apply if
+  unless one is given), a screen, a placement, an item and an item type, and every place that sets one there, from the
+  highest rung down to the default, each with its rung and the keys that lead to it, as above. Each is what would apply if
   the places above it were cleared. A placement's item is the item unless one is given.
 
 ### Layers as built
