@@ -80,6 +80,30 @@ impl Profile {
 pub struct Profiles {
     selectable: Vec<Profile>,
     default: usize,
+    lockout: Lockout,
+}
+
+/// How many digits a PIN has. The screen of its digits takes it at the last one, so that a surface of six keys
+/// needs no key to confirm it.
+pub const PIN_DIGITS: usize = 4;
+
+/// How many wrong PINs in a row lock the station's switching to profiles with a PIN, and for how long (F-PRF-10).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Lockout {
+    /// Wrong PINs in a row, at least 1.
+    pub failures: u32,
+    /// How long the switching stays locked, in seconds.
+    pub seconds: u32,
+}
+
+impl Default for Lockout {
+    /// Three wrong PINs lock for five minutes: enough for a parent who mistypes, too few to guess one of 10 000.
+    fn default() -> Self {
+        Self {
+            failures: 3,
+            seconds: 300,
+        }
+    }
 }
 
 impl Profiles {
@@ -88,6 +112,7 @@ impl Profiles {
         Self {
             selectable: vec![profile],
             default: 0,
+            lockout: Lockout::default(),
         }
     }
 
@@ -105,7 +130,19 @@ impl Profiles {
         distinct.then_some(Self {
             selectable,
             default,
+            lockout: Lockout::default(),
         })
+    }
+
+    /// These profiles, with this lockout after wrong PINs.
+    pub fn with_lockout(mut self, lockout: Lockout) -> Self {
+        self.lockout = lockout;
+        self
+    }
+
+    /// How wrong PINs lock the switching on the station.
+    pub fn lockout(&self) -> Lockout {
+        self.lockout
     }
 
     pub fn selectable(&self) -> &[Profile] {

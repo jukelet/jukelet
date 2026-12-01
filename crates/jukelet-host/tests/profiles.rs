@@ -260,3 +260,153 @@ fn a_profile_that_asks_for_a_pin_is_read_and_nothing_else_is_taken() {
         );
     }
 }
+
+/// Presses the key of the deck that shows `text`, turning the pages of the screen to find it: the deck of these
+/// tests has six keys, which the digits of a PIN do not fit on.
+fn press_shown(home: &mut Household, text: &str) {
+    let press = |home: &mut Household, at: usize| {
+        home.node
+            .press(&Press {
+                surface: key("deck"),
+                key: at as u32,
+                gesture: Gesture::Press,
+            })
+            .unwrap();
+    };
+    for _ in 0..8 {
+        let keys = home
+            .node
+            .screen(&Screen {
+                surface: key("deck"),
+            })
+            .unwrap()
+            .keys;
+        let find = |wanted: &str| keys.iter().position(|key| key.text == wanted);
+        if let Some(at) = find(text) {
+            return press(home, at);
+        }
+        match find("➡").or_else(|| find("⬅")) {
+            Some(turn) => press(home, turn),
+            None => break,
+        }
+    }
+    panic!("no page shows a key {text:?}");
+}
+
+fn shown_id(home: &Household) -> String {
+    (home.node.screen(&Screen {
+        surface: key("deck"),
+    }))
+    .unwrap()
+    .screen
+    .to_string()
+}
+
+/// A device switches to a profile with a PIN only once the PIN kept in the node's identity data is entered on the
+/// screen of its digits (F-PRF-4, F-PRF-10, S-09).
+#[test]
+fn a_device_switches_to_a_profile_with_a_pin_only_with_the_right_one() {
+    let document = document().replacen(
+        "return: { after-inactivity: 2m } }",
+        "return: { after-inactivity: 2m }, switch: { pin: required } }",
+        1,
+    );
+    let mut home = household(&document);
+    let folder = std::env::temp_dir().join(format!("jukelet-pin-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    let mut identity = jukelet_host::identity::Identity::open(&folder).unwrap();
+    identity.set_pin("mia", "2468").unwrap();
+    home.node.use_identity(identity);
+    home.node.take_log();
+
+    press_shown(&mut home, "Mia");
+    assert_eq!(shown_id(&home), "@pin/mia");
+    for digit in ["1", "1", "1", "1"] {
+        press_shown(&mut home, digit);
+    }
+    assert_eq!(shown_id(&home), "@pin/mia");
+    assert_eq!(
+        home.node.station_profile(&query()).unwrap().active,
+        named("family", "Rodzina")
+    );
+    let log = home.node.take_log();
+    assert!(
+        log.iter()
+            .any(|line| line.contains("a wrong PIN for the profile 'mia'")),
+        "{log:?}"
+    );
+
+    for digit in ["2", "4", "6", "8"] {
+        press_shown(&mut home, digit);
+    }
+    assert_eq!(shown_id(&home), "mia");
+    assert_eq!(
+        home.node.station_profile(&query()).unwrap().active,
+        named("mia", "Mia")
+    );
+    let _ = std::fs::remove_dir_all(&folder);
+
+    // A node whose identity data has no PIN for her says so.
+    let mut home = household(&document);
+    let empty = std::env::temp_dir().join(format!("jukelet-no-pin-{}", std::process::id()));
+    home.node
+        .use_identity(jukelet_host::identity::Identity::open(&empty).unwrap());
+    let log = home.node.take_log();
+    assert!(
+        log.iter()
+            .any(|line| line.contains("the profile 'mia' asks for a PIN and has none")),
+        "{log:?}"
+    );
+}
+
+/// The station's lockout after wrong PINs, and the key that opens the switcher, as written (row A3).
+#[test]
+fn the_lockout_and_the_switcher_key_are_read() {
+    use jukelet_core::profile::Lockout;
+    use jukelet_domain::screen::{Action, Target};
+    let with = |lockout: &str| {
+        document()
+            .replacen(
+                "    selectable-profiles: [family, mia]\n",
+                &format!("    selectable-profiles: [family, mia]\n    pin-lockout: {lockout}\n"),
+                1,
+            )
+            .replacen(
+                "      gone: {",
+                "      who: { order: 60, action: profile.switcher }\n      gone: {",
+                1,
+            )
+    };
+    let config = parse(&with("{ failures: 2, for: 1m }"), "home.yaml").unwrap();
+    assert_eq!(
+        config.station.profiles.lockout(),
+        Lockout {
+            failures: 2,
+            seconds: 60
+        }
+    );
+    let stories = &config.screens[&key("stories")];
+    assert!(
+        (stories.placements().iter())
+            .any(|placement| placement.target == Some(Target::Action(Action::Switcher)))
+    );
+    // Without it, three wrong PINs lock for five minutes.
+    let config = parse(&document(), "home.yaml").unwrap();
+    assert_eq!(config.station.profiles.lockout(), Lockout::default());
+
+    for (wrong, at) in [
+        ("{ failures: 0, for: 1m }", "pin-lockout.failures"),
+        ("{ failures: 21, for: 1m }", "pin-lockout.failures"),
+        ("{ failures: 3, for: soon }", "pin-lockout.for"),
+    ] {
+        let said: Vec<String> = parse(&with(wrong), "home.yaml")
+            .unwrap_err()
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert!(
+            said.iter().any(|line| line.contains(at)),
+            "{wrong}: {said:?}"
+        );
+    }
+}

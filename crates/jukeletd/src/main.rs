@@ -41,8 +41,7 @@ Usage: jukeletd demo [--port <port>] [--dir <folder>]
                  digits, read from the first line of standard input, kept as a hash in identity.json in
                  the node's state folder, readable only by the user who runs it, which should be the
                  user the node runs as. The key is not checked against the configuration. With --clear,
-                 take the profile's PIN away. A device asks for the PIN once the screen of its digits is
-                 built (milestone 0.2, row A3).
+                 take the profile's PIN away. A node reads the PINs when it starts.
 ";
 
 /// What the command line asks for.

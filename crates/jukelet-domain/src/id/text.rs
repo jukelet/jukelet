@@ -65,6 +65,21 @@ mod tests {
             screen
         );
 
+        // The screens the core makes of profiles start with `@`, which no key has.
+        for (screen, written) in [
+            (ScreenId::Profiles, r#""@profiles""#),
+            (ScreenId::Pin("mia".parse().unwrap()), r#""@pin/mia""#),
+            (
+                ScreenId::Pin("family/parent".parse().unwrap()),
+                r#""@pin/family/parent""#,
+            ),
+        ] {
+            assert_eq!(serde_json::to_string(&screen).unwrap(), written);
+            assert_eq!(serde_json::from_str::<ScreenId>(written).unwrap(), screen);
+        }
+        assert!(serde_json::from_str::<ScreenId>(r#""@pin/""#).is_err());
+        assert!(serde_json::from_str::<ScreenId>(r#""@other""#).is_err());
+
         let item = ItemId::derive(&"radio".parse().unwrap(), "trojka");
         let json = serde_json::to_string(&item).unwrap();
         assert_eq!(json, alloc::format!("\"{item}\""));

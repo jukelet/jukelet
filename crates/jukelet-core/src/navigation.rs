@@ -58,13 +58,26 @@ struct Trail {
 }
 
 impl Trail {
-    /// Goes to the first page of a screen and remembers where it was, as opening a screen does; says where it is.
+    /// Goes to the first page of a screen and remembers where it was, as opening a screen does, unless that was a
+    /// dialogue, which is not come back to; says where it is.
     fn visit(&mut self, screen: ScreenId) -> Visit {
         let from = core::mem::replace(&mut self.at, Visit { screen, page: 0 });
+        if from.screen.dialogue() {
+            return self.at.clone();
+        }
         if self.history.len() == HISTORY {
             self.history.remove(0);
         }
         self.history.push(from);
+        self.at.clone()
+    }
+
+    /// Leaves the screen shown for the newest of the history, as "back" does, or else home; says where it is.
+    fn leave(&mut self, home: &ConfigKey) -> Visit {
+        self.at = self.history.pop().unwrap_or(Visit {
+            screen: ScreenId::Library(home.clone()),
+            page: 0,
+        });
         self.at.clone()
     }
 
@@ -139,6 +152,10 @@ pub(crate) enum Pressed {
     PlayPause { replay: Replay },
     /// The key makes this profile the station's active one.
     Profile { profile: ConfigKey },
+    /// The key opens the screen of the station's selectable profiles.
+    Switcher,
+    /// The key enters a digit of a PIN.
+    Digit { digit: u8 },
     /// The key shows this item, from this placement.
     Item {
         item: ItemId,
@@ -165,7 +182,7 @@ impl Screens {
     fn get(&self, id: &ScreenId) -> Option<&Screen> {
         match id {
             ScreenId::Library(key) => self.library.get(key),
-            ScreenId::Children(_) => self.made.get(id),
+            ScreenId::Children(_) | ScreenId::Profiles | ScreenId::Pin(_) => self.made.get(id),
         }
     }
 }
@@ -272,6 +289,30 @@ impl Navigation {
         events
     }
 
+    /// Every surface that shows the screen `id` leaves it for the screen before it, as "back" would, or else home, as
+    /// when a PIN was taken or the switching was locked.
+    pub(crate) fn close(&mut self, id: &ScreenId) -> Vec<Output> {
+        let mut events = Vec::new();
+        for (&surface, shown) in &mut self.surfaces {
+            if shown.trail.at.screen != *id {
+                continue;
+            }
+            shown.refused = None;
+            let mut to = shown.trail.leave(&self.home);
+            if let Some((_, page)) = resolve(&self.screens, &to, shown.grid) {
+                to.page = page.number;
+                shown.trail.at.page = page.number;
+            }
+            events.push(Output::Event(Event::ScreenShown {
+                surface,
+                screen: to.screen,
+                page: to.page,
+            }));
+        }
+        self.forget_unused();
+        events
+    }
+
     /// A screen a surface can be on, whatever made it.
     pub(crate) fn screen(&self, id: &ScreenId) -> Option<&Screen> {
         self.screens.get(id)
@@ -368,9 +409,13 @@ impl Navigation {
     /// A surface leaves; where it was is remembered under its name, in place of anything remembered under that
     /// name before, and at most [`REMEMBERED`] surfaces are.
     pub(crate) fn detach(&mut self, surface: SurfaceId) -> Vec<Output> {
-        let Some(shown) = self.surfaces.remove(&surface) else {
+        let Some(mut shown) = self.surfaces.remove(&surface) else {
             return Vec::new();
         };
+        // A surface does not come back to a dialogue, such as the digits of a PIN.
+        if shown.trail.at.screen.dialogue() {
+            shown.trail.leave(&self.home);
+        }
         self.departed.retain(|(name, _)| *name != shown.name);
         self.departed.push((shown.name, shown.trail));
         if self.departed.len() > REMEMBERED {
@@ -425,8 +470,19 @@ impl Navigation {
             Some(Target::Action(Action::PlayPause { replay })) => {
                 return Pressed::PlayPause { replay };
             }
+            Some(Target::Action(Action::Switcher)) => return Pressed::Switcher,
+            Some(Target::Action(Action::Digit { digit })) => return Pressed::Digit { digit },
             Some(Target::Screen(to)) if self.screens.library.contains_key(&to) => {
                 trail.visit(ScreenId::Library(to))
+            }
+            // A dialogue is left for the screen before it, however far back that is.
+            Some(Target::Action(Action::Back)) if trail.at.screen.dialogue() => {
+                let mut back = trail.leave(&self.home);
+                if let Some((_, page)) = resolve(&self.screens, &back, shown.grid) {
+                    back.page = page.number;
+                    trail.at.page = page.number;
+                }
+                back
             }
             Some(Target::Action(Action::Back)) => match trail.history.pop() {
                 Some(mut back) => {
@@ -729,6 +785,9 @@ fn tile(
         Some(Target::Profile(_)) => (None, None),
         Some(Target::Action(Action::Back)) => (None, Some("↩")),
         Some(Target::Action(Action::Home)) => (None, Some("🏠")),
+        Some(Target::Action(Action::Switcher)) => (None, Some("👥")),
+        // A digit is named by its placement.
+        Some(Target::Action(Action::Digit { .. })) => (None, None),
         Some(Target::Action(Action::Volume { by })) if *by < 0 => (None, Some("🔉")),
         Some(Target::Action(Action::Volume { .. })) => (None, Some("🔊")),
         // What a press does: pause while the station's output plays, else play.
