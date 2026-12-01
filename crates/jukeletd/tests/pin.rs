@@ -15,12 +15,11 @@ fn pin(arguments: &[&str], state: &Path, input: &str) -> Output {
         .stderr(Stdio::piped())
         .spawn()
         .expect("the program starts");
-    program
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(input.as_bytes())
-        .unwrap();
+    // A program that refuses its arguments may end before it reads its input.
+    match (program.stdin.take().unwrap()).write_all(input.as_bytes()) {
+        Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => {}
+        written => written.unwrap(),
+    }
     program.wait_with_output().unwrap()
 }
 

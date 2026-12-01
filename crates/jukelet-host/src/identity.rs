@@ -119,8 +119,14 @@ impl Identity {
         beside.push(".new");
         let beside = PathBuf::from(beside);
         let written = (|| {
+            // A file left beside it, by a write that stopped or by hand, is taken away first, so that the new one is
+            // created, with the mode below, and does not keep the mode of the old.
+            match std::fs::remove_file(&beside) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
+                _ => {}
+            }
             let mut options = std::fs::OpenOptions::new();
-            options.write(true).create(true).truncate(true);
+            options.write(true).create_new(true);
             #[cfg(unix)]
             std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
             let mut file = options.open(&beside)?;
@@ -168,6 +174,15 @@ mod tests {
         let mut identity = Identity::open(&folder).unwrap();
         assert!(!identity.has_pin("leo"));
         assert!(!identity.check_pin("leo", "1234"));
+        // A file left beside it, readable by everyone, does not give the new file its mode.
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("identity.json.new"), "left").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let open = std::fs::Permissions::from_mode(0o644);
+            std::fs::set_permissions(folder.join("identity.json.new"), open).unwrap();
+        }
 
         identity.set_pin("leo", "1234").unwrap();
         let written = std::fs::read_to_string(folder.join(IDENTITY)).unwrap();
