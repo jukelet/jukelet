@@ -1088,9 +1088,9 @@ impl Node {
                         Event::ProfileSwitched { profile, from, why } => {
                             let why = match why {
                                 jukelet_core::Switch::Asked => "",
-                                jukelet_core::Switch::Returned => {
-                                    ", because nobody touched the station for as long as that profile allows"
-                                }
+                                jukelet_core::Switch::Returned => &format!(
+                                    ", because nobody touched the station for as long as '{from}' allows"
+                                ),
                                 jukelet_core::Switch::Unselectable => {
                                     ", because the configuration no longer lets it choose that profile"
                                 }

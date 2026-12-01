@@ -438,8 +438,7 @@ impl Core {
 
     /// Whether anything the core does depends on time going by: a profile that returns to the default, a surface that
     /// may dim, a start that may time out, a mark of a start that did not play that goes after a while, or an answer an
-    /// output owes. A host need not tell a
-    /// core that waits for nothing how much time went by.
+    /// output owes. A host need not tell a core that waits for nothing how much time went by.
     pub fn waits(&self) -> bool {
         self.returns_after().is_some()
             || self.lights.wait()
@@ -608,6 +607,7 @@ impl Core {
             }
             Input::SetupChanged { setup } => {
                 let setup = *setup;
+                let returned_after = self.returns_after();
                 // The active profile stays while it can still be chosen; otherwise the station goes back to its
                 // default, as a switch would.
                 let profile = match setup.profiles.get(&self.active) {
@@ -648,6 +648,11 @@ impl Core {
                 outputs.extend(self.lights.set(setup.light));
                 self.volumes.set_ceiling(profile.volume_ceiling);
                 self.profiles = setup.profiles;
+                // A return that the change brought, or changed, counts from the change: time that went by while
+                // the station could not return does not send it back at once (found by the review of A2).
+                if self.returns_after() != returned_after {
+                    self.idle = 0;
+                }
                 outputs
             }
             Input::OutputAttached { output, accepts } => {
