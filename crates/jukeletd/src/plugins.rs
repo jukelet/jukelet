@@ -290,9 +290,9 @@ impl Plugins for Linked {
         }
     }
 
-    /// `virtual-surface` with `settings: { rows, columns, size }`: one device, `deck`, with that key grid and
-    /// square keys of `size` pixels. `streamdeck`, without settings: every Stream Deck attached to this
-    /// machine, each named by its serial number in lower case.
+    /// `virtual-surface` with `settings: { rows, columns, size, id }`: one device with that key grid and square keys
+    /// of `size` pixels, named `id`, or `deck` without it, so that two of a node can be told apart. `streamdeck`,
+    /// without settings: every Stream Deck attached to this machine, each named by its serial number in lower case.
     fn surface(
         &self,
         plugin: &Slug,
@@ -316,8 +316,20 @@ impl Plugins for Linked {
                     image_width: size,
                     image_height: size,
                 };
+                let id = match settings.get("id") {
+                    None => "deck".to_owned(),
+                    Some(value) => match value.as_str().map(str::parse::<Slug>) {
+                        Some(Ok(id)) => id.to_string(),
+                        _ => {
+                            return Err(format!(
+                                "'id' is a name of lower-case letters, digits and hyphens, as 'kitchen-deck'; \
+                                 found {value}"
+                            ));
+                        }
+                    },
+                };
                 let device = SurfaceDevice {
-                    id: "deck".into(),
+                    id,
                     name: "Virtual deck".into(),
                     keys,
                 };
