@@ -587,7 +587,7 @@ impl Station {
         behaviours: &Behaviours,
     ) -> Self {
         let profile = setup.profiles.default_profile().clone();
-        let shown = shown(screens, behaviours, &profile.key);
+        let shown = shown(screens, behaviours, &profile);
         Self {
             key: setup.key,
             output: setup.output,
@@ -750,6 +750,15 @@ impl Core {
         Some(&self.stations[self.station(station)?].profiles)
     }
 
+    /// The slots of the screens the node makes for the station `s`: those of its active profile's layout template, or
+    /// the household's (F-SCR-3).
+    fn slots_of(&self, s: usize) -> Vec<Slot> {
+        let profile = self.stations[s].active_profile();
+        (profile.screens.slots.as_ref())
+            .unwrap_or(&self.household_slots)
+            .clone()
+    }
+
     /// A station's active profile.
     pub fn active_profile(&self, station: &ConfigKey) -> Option<&Profile> {
         Some(self.stations[self.station(station)?].active_profile())
@@ -770,12 +779,12 @@ impl Core {
             })];
         };
         let home = chosen.home.clone();
+        let shown = shown(&self.screens, &self.behaviours, chosen);
         let from = core::mem::replace(&mut station.active, profile.clone());
         station.idle = 0;
         // The keys may mean something else for the new listener, so a press on play and pause no longer waits for
         // its answer, as after a change of the configuration that changes the keys.
         station.toggled = None;
-        let shown = shown(&self.screens, &self.behaviours, &profile);
         let mut outputs = vec![Output::Event(Event::ProfileSwitched {
             station: station.key.clone(),
             profile,
@@ -905,6 +914,7 @@ impl Core {
             Pressed::Profile { profile } => {
                 // A device switches to a profile with a PIN only once the PIN is entered (F-PRF-4), and not at all
                 // while wrong PINs lock it (F-PRF-10).
+                let slots = self.slots_of(s);
                 let station = &mut self.stations[s];
                 let asks = (station.profiles.get(&profile))
                     .filter(|chosen| chosen.pin && profile != station.active)
@@ -919,8 +929,7 @@ impl Core {
                         })]
                     }
                     Some(chosen) => {
-                        let screen =
-                            pin_screen(&chosen, PinShown::Entered(0), &self.household_slots);
+                        let screen = pin_screen(&chosen, PinShown::Entered(0), &slots);
                         // The digits of another profile, on another surface, are left: one PIN at a time.
                         let other = (station.pin.as_ref())
                             .filter(|entry| entry.profile != profile)
@@ -969,8 +978,9 @@ impl Core {
                 Vec::new()
             }
             Pressed::Switcher => {
+                let slots = self.slots_of(s);
                 let station = &mut self.stations[s];
-                let screen = switcher_screen(&station.profiles, &self.household_slots);
+                let screen = switcher_screen(&station.profiles, &slots);
                 station.navigation.open(surface, ScreenId::Profiles, screen)
             }
             Pressed::Digit { digit } => self.digit(s, surface, digit),
@@ -1143,8 +1153,8 @@ impl Core {
         let list = station.lists.get(&container)?;
         let known = self.playback.item(container)?;
         let entries = self.list_order(s, container)?;
-        let back = (self.household_slots.iter())
-            .any(|slot| slot.content == SlotContent::Action(Action::Back));
+        let slots = self.slots_of(s);
+        let back = (slots.iter()).any(|slot| slot.content == SlotContent::Action(Action::Back));
         let placement = |key: String, order: usize, target: Target| Placement {
             key: key.parse().expect("an entry's key is a slug"),
             order: order as i32,
@@ -1169,7 +1179,7 @@ impl Core {
         };
         let key = "entries".parse().expect("a valid key");
         let screen = Screen::new(key, title, placements).ok()?;
-        Some(screen.with_slots(self.household_slots.iter().cloned()))
+        Some(screen.with_slots(slots))
     }
 
     /// Makes the lists that surfaces of the station `s` show or may come back to again, as the behaviours or the
@@ -1205,6 +1215,7 @@ impl Core {
     /// A digit pressed on the screen of a PIN on the station `s`. The last one asks the host to check the PIN; the
     /// screen shows how many are entered, and takes no more while the check runs.
     fn digit(&mut self, s: usize, surface: SurfaceId, digit: u8) -> Vec<Output> {
+        let slots = self.slots_of(s);
         let station = &mut self.stations[s];
         let Some((ScreenId::Pin(profile), _)) = station.navigation.at(surface) else {
             return Vec::new();
@@ -1244,7 +1255,7 @@ impl Core {
         let entered = entry.digits.len();
         if entered < profile::PIN_DIGITS {
             let id = ScreenId::Pin(profile);
-            let screen = pin_screen(&chosen, PinShown::Entered(entered), &self.household_slots);
+            let screen = pin_screen(&chosen, PinShown::Entered(entered), &slots);
             station.navigation.remake(&id, Some(screen));
             return outputs;
         }
@@ -1252,7 +1263,7 @@ impl Core {
         entry.checking = Some(self.checks);
         let pin = core::mem::take(&mut entry.digits);
         let id = ScreenId::Pin(profile.clone());
-        let screen = pin_screen(&chosen, PinShown::Entered(entered), &self.household_slots);
+        let screen = pin_screen(&chosen, PinShown::Entered(entered), &slots);
         station.navigation.remake(&id, Some(screen));
         outputs.push(Output::Effect(Effect::CheckPin {
             profile,
@@ -1273,6 +1284,7 @@ impl Core {
         }) else {
             return Vec::new();
         };
+        let slots = self.slots_of(s);
         let station = &mut self.stations[s];
         let Some(PinEntry { surface, .. }) = station.pin.take() else {
             return Vec::new();
@@ -1328,7 +1340,7 @@ impl Core {
             return outputs;
         }
         if let Some(chosen) = station.profiles.get(&profile) {
-            let screen = pin_screen(chosen, PinShown::Wrong, &self.household_slots);
+            let screen = pin_screen(chosen, PinShown::Wrong, &slots);
             station.navigation.remake(&id, Some(screen));
             station.pin = Some(PinEntry {
                 profile,
@@ -1466,12 +1478,13 @@ impl Core {
     /// its profiles as they are now: a PIN whose profile no longer has one, or can no longer be chosen, is gone, and so
     /// is its entry.
     fn remake_profile_screens(&mut self, s: usize, profiles: &Profiles) {
+        let slots = self.slots_of(s);
         let station = &mut self.stations[s];
         let made: Vec<ScreenId> = station.navigation.made().cloned().collect();
         for id in made {
             match &id {
                 ScreenId::Profiles => {
-                    let screen = switcher_screen(profiles, &self.household_slots);
+                    let screen = switcher_screen(profiles, &slots);
                     station.navigation.remake(&id, Some(screen));
                 }
                 ScreenId::Pin(profile) => {
@@ -1486,8 +1499,7 @@ impl Core {
                             Some(entry) => PinShown::Entered(entry.digits.len()),
                             None => PinShown::Entered(0),
                         };
-                    let screen =
-                        chosen.map(|chosen| pin_screen(chosen, shown, &self.household_slots));
+                    let screen = chosen.map(|chosen| pin_screen(chosen, shown, &slots));
                     if screen.is_none()
                         && (station.pin.as_ref()).is_some_and(|entry| entry.profile == *profile)
                     {
@@ -1613,7 +1625,7 @@ impl Core {
             None => setup.profiles.default_profile().clone(),
         };
         let switched = profile.key != station.active;
-        let shown = shown(&self.screens, &self.behaviours, &profile.key);
+        let shown = shown(&self.screens, &self.behaviours, &profile);
         let keys = switched || station.navigation.differs(&shown, &profile.home);
         let output = setup.output != station.output;
         // The mark of a refused press goes when what a key means or plays may be something else now.
@@ -2126,16 +2138,17 @@ pub const RESTORED: &[&str] = &[PIN, progress::COLLECTION];
 const PIN: &str = "pin";
 const LOCKOUT: &str = "lockout";
 
-/// The screens as `profile` sees them: without the placements of items hidden for it (`core.hidden`, F-SRC-6).
+/// The screens as `profile` sees them: those attached to it, with the slots of its template, without the placements
+/// it hides and those of items hidden for it (`core.hidden`, F-SRC-6).
 fn shown(
     screens: &BTreeMap<ConfigKey, Screen>,
     behaviours: &Behaviours,
-    profile: &ConfigKey,
+    profile: &Profile,
 ) -> BTreeMap<ConfigKey, Screen> {
     let hidden = |screen: &ConfigKey, placement: &Placement| {
         placement.item().is_some_and(|item| {
             let context = Context {
-                profile: Some(profile),
+                profile: Some(&profile.key),
                 item_type: None,
                 screen: Some(screen),
                 placement: Some(&placement.key),
@@ -2144,16 +2157,7 @@ fn shown(
             behaviours.value(HIDDEN, &context) == Some(&Value::Boolean(true))
         })
     };
-    (screens.iter())
-        .map(|(key, screen)| {
-            let any = (screen.placements().iter()).any(|placement| hidden(key, placement));
-            let shown = match any {
-                true => screen.without(|placement| hidden(key, placement)),
-                false => screen.clone(),
-            };
-            (key.clone(), shown)
-        })
-        .collect()
+    profile.screens.of(screens, hidden)
 }
 
 #[cfg(test)]

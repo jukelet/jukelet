@@ -11,11 +11,17 @@
 //! long as the profile's `return` says (F-PRF-8, F-PRF-12); a profile without one stays. Staying while the profile's
 //! own session plays needs sessions (row D1), and returning at a set time needs the clock of 0.3. PINs and private
 //! profiles come with the further rows of stage A of `docs/plan-0.2.md`.
+//!
+//! A profile sees the screens of the library attached to it, or all of them, without the placements it hides on them,
+//! and with the slots of its layout template on those that have no template of their own (F-SCR-1, F-SCR-3,
+//! ADR 0011): [`ProfileScreens`].
 
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
-use jukelet_domain::id::ConfigKey;
+use jukelet_domain::id::{ConfigKey, Slug};
+use jukelet_domain::screen::{Placement, Screen, Slot, Target};
 use jukelet_domain::tile::Icon;
 
 /// A listener profile as a station knows it.
@@ -38,6 +44,63 @@ pub struct Profile {
     /// Whether the station stays in this profile, without counting the time, while the profile's own session on the
     /// station's output starts or plays (F-PRF-12, ADR 0013): the return counts from when it stops or pauses.
     pub stays_while_playing: bool,
+    /// What of the library the profile sees.
+    pub screens: ProfileScreens,
+}
+
+/// What of the library of screens a profile sees (F-SCR-1, F-SCR-3): the screens attached to it, the placements it
+/// hides on them, and its layout template's slots where it has one. The default sees the library as it is.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProfileScreens {
+    /// The screens attached to the profile; nothing for every screen of the library. A screen that is not attached
+    /// is hidden for the profile, and so is every placement that opens it.
+    pub attached: Option<BTreeSet<ConfigKey>>,
+    /// The placements the profile hides, by screen.
+    pub hidden: BTreeMap<ConfigKey, BTreeSet<Slug>>,
+    /// The slots of the profile's layout template, by screen, for the screens that have no template of their own and
+    /// so take the profile's: without the slots each screen drops. A screen that is not here has the slots the
+    /// library gives it.
+    pub slotted: BTreeMap<ConfigKey, Vec<Slot>>,
+    /// The slots of the profile's layout template for the screens the node makes, as its PIN's digits; nothing for
+    /// the household's.
+    pub slots: Option<Vec<Slot>>,
+}
+
+impl ProfileScreens {
+    /// Whether the profile sees the screen `key`, if the library has it.
+    pub fn sees(&self, key: &ConfigKey) -> bool {
+        (self.attached.as_ref()).is_none_or(|attached| attached.contains(key))
+    }
+
+    /// The screens of the library as the profile sees them: those attached to it, with the slots of its template,
+    /// and without the placements it hides, those that open a screen it does not see, and those `hidden` names.
+    pub fn of(
+        &self,
+        library: &BTreeMap<ConfigKey, Screen>,
+        hidden: impl Fn(&ConfigKey, &Placement) -> bool,
+    ) -> BTreeMap<ConfigKey, Screen> {
+        (library.iter())
+            .filter(|(key, _)| self.sees(key))
+            .map(|(key, screen)| {
+                let screen = match self.slotted.get(key) {
+                    Some(slots) => screen.clone().with_slots(slots.iter().cloned()),
+                    None => screen.clone(),
+                };
+                let own = self.hidden.get(key);
+                let left_out = |placement: &Placement| {
+                    own.is_some_and(|own| own.contains(&placement.key))
+                        || matches!(&placement.target, Some(Target::Screen(to)) if !self.sees(to))
+                        || hidden(key, placement)
+                };
+                let any = (screen.placements().iter()).any(&left_out);
+                let shown = match any {
+                    true => screen.without(left_out),
+                    false => screen,
+                };
+                (key.clone(), shown)
+            })
+            .collect()
+    }
 }
 
 impl Profile {
@@ -52,6 +115,7 @@ impl Profile {
             return_after: None,
             pin: false,
             stays_while_playing: false,
+            screens: ProfileScreens::default(),
         }
     }
 
@@ -80,6 +144,12 @@ impl Profile {
     /// A profile that the station does not leave while the profile's own session starts or plays.
     pub fn staying_while_playing(mut self) -> Self {
         self.stays_while_playing = true;
+        self
+    }
+
+    /// A profile that sees the library as `screens` says.
+    pub fn with_screens(mut self, screens: ProfileScreens) -> Self {
+        self.screens = screens;
         self
     }
 }
