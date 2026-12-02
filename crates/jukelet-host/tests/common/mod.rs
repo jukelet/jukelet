@@ -386,10 +386,18 @@ impl Plugins for Simulators {
             image_width: number("size")? as u16,
             image_height: number("size")? as u16,
         };
-        // Named as `jukeletd` names it.
-        let id = (settings.get("id").and_then(|id| id.as_str())).unwrap_or("deck");
+        // Named as `jukeletd` names it, and refused as it refuses a name that is not a key.
+        let id = match settings.get("id") {
+            None => "deck".to_owned(),
+            Some(id) => (id.as_str())
+                .and_then(|id| id.parse::<Slug>().ok())
+                .ok_or(format!(
+                    "'id' is a name of lower-case letters, digits and hyphens; found {id}"
+                ))?
+                .to_string(),
+        };
         let device = Deck {
-            id: id.into(),
+            id,
             name: "Virtual deck".into(),
             keys,
         };
