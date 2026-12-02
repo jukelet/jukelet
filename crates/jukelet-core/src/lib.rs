@@ -1391,7 +1391,17 @@ impl Core {
     /// Takes back the count of wrong PINs and the lock of each station as they were kept, the lock at most as long as
     /// the station's lockout is now. A record that is not understood is passed over.
     fn restore_lockouts(&mut self, records: &[storage::Record]) -> Vec<Output> {
+        let mut moved = false;
         for record in records {
+            if record.key == LOCKOUT
+                && let Some(first) = self.stations.first()
+            {
+                self.lockouts
+                    .entry(first.key.clone())
+                    .or_insert_with(|| record.value.clone());
+                moved = true;
+                continue;
+            }
             let station = (record.key.strip_prefix(LOCKOUT))
                 .and_then(|key| key.strip_prefix('/'))
                 .and_then(|key| key.parse::<ConfigKey>().ok());
@@ -1399,9 +1409,17 @@ impl Core {
                 self.lockouts.insert(station, record.value.clone());
             }
         }
-        (0..self.stations.len())
+        let outputs = (0..self.stations.len())
             .flat_map(|s| self.restore_lockout(s))
-            .collect()
+            .collect();
+        if moved {
+            self.keep(storage::Write::Delete {
+                collection: PIN.into(),
+                key: LOCKOUT.into(),
+            });
+            self.keep_lockout(0);
+        }
+        outputs
     }
 
     /// Takes back the count of wrong PINs and the lock of the station `s` as they were last kept, if they were.
@@ -1822,6 +1840,17 @@ impl Core {
                 // none forgets the entries of another's. One that left the setup goes with its surfaces, which the
                 // host attaches to a station of the new setup if they belong to one; one that comes starts as after a
                 // restart.
+                // The surfaces of a station that leaves are detached from it first, as when they are unplugged.
+                let staying: Vec<&ConfigKey> =
+                    stations.iter().map(|station| &station.key).collect();
+                let leaving: Vec<SurfaceId> = (self.surfaces.iter())
+                    .filter(|(_, station)| !staying.contains(station))
+                    .map(|(surface, _)| *surface)
+                    .collect();
+                let mut outputs = Vec::new();
+                for surface in leaving {
+                    outputs.extend(self.detach(surface));
+                }
                 let mut before = core::mem::take(&mut self.stations);
                 let mut changed = Vec::new();
                 let mut came = Vec::new();
@@ -1839,16 +1868,6 @@ impl Core {
                         }
                     }
                 }
-                let left: Vec<ConfigKey> = before.into_iter().map(|station| station.key).collect();
-                let gone: Vec<SurfaceId> = (self.surfaces.iter())
-                    .filter(|(_, station)| left.contains(station))
-                    .map(|(surface, _)| *surface)
-                    .collect();
-                for surface in gone {
-                    self.surfaces.remove(&surface);
-                    self.entering.remove(&surface);
-                }
-                let mut outputs = Vec::new();
                 for (s, setup) in changed {
                     outputs.extend(self.station_changed(s, setup, same_items));
                 }
@@ -2093,8 +2112,9 @@ fn pin_screen(profile: &Profile, shown: PinShown, slots: &[Slot]) -> Screen {
 /// it with [`Input::Restored`]. Journals are not read at the start; history is read where it is shown.
 pub const RESTORED: &[&str] = &[PIN, progress::COLLECTION];
 
-/// The collection of what wrong PINs did: the record [`LOCKOUT`], the count of wrong PINs in a row and the time the
-/// lock they set still has, in milliseconds, as `2:` or `0:300000`.
+/// The collection of what wrong PINs did: a record `lockout/<station>` for each station, the count of wrong PINs in a
+/// row on it and the time the lock they set still has, in milliseconds, as `2:` or `0:300000`. A record `lockout`
+/// alone, as a node kept it while it ran one station, is read as the first station's once and taken away.
 const PIN: &str = "pin";
 const LOCKOUT: &str = "lockout";
 

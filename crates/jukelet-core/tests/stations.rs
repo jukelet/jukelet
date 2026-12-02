@@ -2,7 +2,7 @@
 //! and lock of wrong PINs, and what happens on one leaves the other as it was.
 
 use jukelet_core::profile::{Profile, Profiles};
-use jukelet_core::storage::Record;
+use jukelet_core::storage::{Record, Write};
 use jukelet_core::{
     Core, Effect, Event, Input, Output, SessionInfo, SessionState, Setup, StationSetup, SurfaceId,
     Switch, SwitchRefusal,
@@ -360,7 +360,13 @@ fn a_station_that_leaves_the_setup_takes_its_surfaces_along_and_one_that_comes_s
         ])),
     });
 
-    assert!(events(&outputs).is_empty(), "the kitchen stays as it was");
+    assert_eq!(
+        events(&outputs),
+        [&Event::SurfaceDetached {
+            surface: STUDY_DECK
+        }],
+        "the study's deck leaves with it; the kitchen stays as it was"
+    );
     assert_eq!(
         core.active_profile(&key("kitchen")).unwrap().key,
         key("mia")
@@ -488,5 +494,58 @@ fn presses_summed_for_an_output_that_another_station_takes_are_dropped() {
     assert!(
         !(outputs.iter()).any(|output| matches!(output, Output::Effect(Effect::SetVolume { .. }))),
         "{outputs:?}"
+    );
+}
+
+#[test]
+fn a_lock_kept_while_the_node_ran_one_station_is_the_first_station_s() {
+    let pinned = |name: &str, output: &str| StationSetup {
+        profiles: Profiles::new(
+            vec![
+                Profile::new(key("family"), "Family", key("home")),
+                Profile::new(key("mia"), "Mia", key("mia")).with_pin(),
+            ],
+            &key("family"),
+        )
+        .unwrap(),
+        ..station(name, output)
+    };
+    let mut core = Core::new(setup(vec![
+        pinned("kitchen", "kitchen-speaker"),
+        pinned("study", "study-speaker"),
+    ]));
+
+    let outputs = core.step(Input::Restored {
+        collection: "pin".into(),
+        records: vec![Record {
+            key: "lockout".into(),
+            value: b"0:60000".to_vec(),
+        }],
+    });
+
+    assert_eq!(
+        events(&outputs),
+        [&Event::SwitchingLocked {
+            station: key("kitchen"),
+            seconds: 60,
+        }]
+    );
+    let kept = outputs.iter().find_map(|output| match output {
+        Output::Effect(Effect::Store { batch }) => Some(batch.clone()),
+        _ => None,
+    });
+    assert_eq!(
+        kept,
+        Some(vec![
+            Write::Delete {
+                collection: "pin".into(),
+                key: "lockout".into(),
+            },
+            Write::Put {
+                collection: "pin".into(),
+                key: "lockout/kitchen".into(),
+                value: b"0:60000".to_vec(),
+            },
+        ])
     );
 }

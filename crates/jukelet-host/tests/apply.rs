@@ -694,9 +694,9 @@ fn a_renamed_station_keeps_its_surfaces() {
     assert!(
         matches!(
             &home.node.take_events()[..],
-            [Event::SurfaceAttached { .. }]
+            [Event::SurfaceDetached { .. }, Event::SurfaceAttached { .. }]
         ),
-        "the deck is attached to the renamed station"
+        "the deck leaves the station that is gone and is attached to the renamed one"
     );
 
     // The deck is the same and is the renamed station's: a press on it still plays (found by the review of A5).
