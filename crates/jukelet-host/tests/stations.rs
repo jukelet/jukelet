@@ -62,7 +62,8 @@ fn each_station_plays_on_its_own_output_for_its_own_profile() {
     assert_eq!(decks.len(), 2, "a deck for each station");
     let overview = node.overview();
     assert_eq!(overview.stations, [key("kitchen"), key("living-room")]);
-    // Each station with its output and its deck; the decks of both report the name `deck`, which the API lists once.
+    // Each station with its output and its deck. Both decks report the name `deck`, which the API lists once and
+    // resolves to the kitchen's: the living room gives no name of its deck until surfaces have names of their own.
     let details: Vec<(ConfigKey, ConfigKey, Vec<ConfigKey>)> =
         (overview.station_details.into_iter())
             .map(|details| (details.station, details.output, details.surfaces))
@@ -71,7 +72,7 @@ fn each_station_plays_on_its_own_output_for_its_own_profile() {
         details,
         [
             (key("kitchen"), key("kitchen/tab"), vec![key("deck")]),
-            (key("living-room"), key("browser/tab"), vec![key("deck")]),
+            (key("living-room"), key("browser/tab"), vec![]),
         ]
     );
     assert_eq!(overview.surfaces, [key("deck")]);
@@ -200,6 +201,12 @@ fn a_station_that_comes_leaves_the_others_their_surfaces() {
     );
     let decks = plugins.surfaces.borrow().clone();
     assert_eq!(decks.len(), 3, "one new deck, for the attic");
+    // The attic's deck is named `deck` too, which the API resolves to the kitchen's: the attic gives no name of it.
+    let details = node.overview().station_details;
+    let attic = details
+        .iter()
+        .find(|details| details.station == key("attic"));
+    assert_eq!(attic.map(|attic| attic.surfaces.len()), Some(0));
     // The kitchen's deck, the first made, still plays on the kitchen's speaker; the new one on the attic's.
     for (deck, output) in [(&decks[0], "kitchen/tab"), (&decks[2], "attic/tab")] {
         node.take_events();
