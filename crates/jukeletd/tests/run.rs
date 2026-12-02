@@ -391,6 +391,14 @@ fn a_query_is_asked_from_the_command_line() {
     assert!(said.contains("there is no station 'elsewhere'"), "{said}");
     assert!(said.contains("(validation, no-such-station)"), "{said}");
 
+    let users = query(&["screen.users", "screen=tunes", "--node", &address]);
+    assert!(users.status.success(), "{users:?}");
+    let answer: serde_json::Value = serde_json::from_slice(&users.stdout).unwrap();
+    assert_eq!(
+        answer,
+        serde_json::json!({ "screen": "tunes", "profiles": ["everyone"] })
+    );
+
     let nobody = query(&["node.overview", "--node", "127.0.0.1:1"]);
     assert!(!nobody.status.success());
     let said = String::from_utf8_lossy(&nobody.stderr);

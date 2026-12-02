@@ -449,6 +449,25 @@ fn the_profiles_of_a_station_and_a_switch() {
 }
 
 #[test]
+fn the_users_of_a_screen() {
+    use jukelet_api::screen::{Used, Users};
+    assert_eq!((Users::NAME, Users::KIND), ("screen.users", Kind::Query));
+    is_written_as(
+        &Users {
+            screen: "stories".parse().unwrap(),
+        },
+        json!({ "screen": "stories" }),
+    );
+    is_written_as(
+        &Used {
+            screen: "stories".parse().unwrap(),
+            profiles: vec!["leo".parse().unwrap(), "mia".parse().unwrap()],
+        },
+        json!({ "screen": "stories", "profiles": ["leo", "mia"] }),
+    );
+}
+
+#[test]
 fn the_blocked_interactions_of_a_station() {
     use jukelet_api::station::{Blocked, Blocking, Interaction, Interactions};
     assert_eq!(
