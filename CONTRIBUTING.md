@@ -71,7 +71,8 @@ keeps its state in memory. `jukeletd pin <profile> --state <folder>` reads a PIN
 without showing it when that is a terminal, and keeps its Argon2id hash in `identity.json` in that folder, readable by
 its owner only, for a profile whose configuration says `switch: { pin: required }`; `--clear` takes it away.
 `jukeletd query <name> [<key>=<value> …] [--node <address>:<port>]` asks a running node's API one of its queries and
-prints the answer as JSON, as `jukeletd query station.blocked station=living-room`. While the node runs, an edit to
+prints the answer as JSON, as `jukeletd query station.blocked station=living-room` or
+`jukeletd query screen.users screen=stories`. While the node runs, an edit to
 these files is applied within about a second, without a restart; an edit that is not valid is reported on standard
 error with its file and line, one that the node cannot apply with its reason, and neither changes anything. A new
 document is noticed within about ten seconds. A placement's icon

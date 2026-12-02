@@ -46,6 +46,7 @@ use jukelet_api::config::{Change, Overrides};
 use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::node::Overview;
 use jukelet_api::playback::{NowPlaying, Stop};
+use jukelet_api::screen::Users;
 use jukelet_api::station::{Blocked, Profile, SwitchProfile};
 use jukelet_api::stream::{Event, Message, Subscribe, Topic};
 use jukelet_api::surface::{Press, Screen};
@@ -92,6 +93,7 @@ enum Ask {
     SwitchProfile(SwitchProfile, oneshot::Sender<Result<(), Error>>),
     Profile(Profile, oneshot::Sender<Result<serde_json::Value, Error>>),
     Blocked(Blocked, oneshot::Sender<Result<serde_json::Value, Error>>),
+    Users(Users, oneshot::Sender<Result<serde_json::Value, Error>>),
     Overview(oneshot::Sender<Result<serde_json::Value, Error>>),
     ConfigChange(Change, oneshot::Sender<Result<(), Error>>),
     ConfigOverrides(oneshot::Sender<Result<serde_json::Value, Error>>),
@@ -346,6 +348,7 @@ fn run(
             Ok(Ask::Blocked(query, answer)) => {
                 drop(answer.send(node.station_blocked(&query).map(json)))
             }
+            Ok(Ask::Users(query, answer)) => drop(answer.send(node.screen_users(&query).map(json))),
             Ok(Ask::Overview(answer)) => drop(answer.send(Ok(json(node.overview())))),
             Ok(Ask::ConfigChange(change, answer)) => {
                 drop(answer.send(node.change_configuration(&change)))
@@ -603,6 +606,10 @@ async fn query(State(api): State<Api>, Path(name): Path<String>, uri: Uri) -> Re
         },
         Blocked::NAME => match read::<Blocked>(&uri) {
             Ok(query) => answer(&api, |reply| Ask::Blocked(query, reply)).await,
+            Err(error) => Err(error),
+        },
+        Users::NAME => match read::<Users>(&uri) {
+            Ok(query) => answer(&api, |reply| Ask::Users(query, reply)).await,
             Err(error) => Err(error),
         },
         Overrides::NAME => match read::<Overrides>(&uri) {

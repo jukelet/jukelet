@@ -140,6 +140,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/queries/screen.users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** `screen.users`: the profiles that use a screen of the library (F-SCR-1, D31 of the plan of 0.2): those that can be chosen on a station of the node and have the screen, attached to them or, without a list of screens, as every one of the library */
+        get: operations["screen.users"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/queries/station.blocked": {
         parameters: {
             query?: never;
@@ -591,6 +608,19 @@ export interface components {
             /** @constant */
             topic: "station";
         };
+        /** @description The profiles that use a screen, in the order of their keys. */
+        Used: {
+            profiles: string[];
+            screen: string;
+        };
+        /**
+         * @description `screen.users`: the profiles that use a screen of the library (F-SCR-1, D31 of the plan of 0.2): those that can
+         *     be chosen on a station of the node and have the screen, attached to them or, without a list of screens, as every
+         *     one of the library. A change to the screen shows for all of them.
+         */
+        Users: {
+            screen: string;
+        };
     };
     responses: never;
     parameters: never;
@@ -845,6 +875,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Playing"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "screen.users": {
+        parameters: {
+            query: {
+                screen: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Used"];
                 };
             };
             /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */

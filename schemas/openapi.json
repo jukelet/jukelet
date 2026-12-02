@@ -1085,6 +1085,39 @@
             "type": "object"
           }
         ]
+      },
+      "Used": {
+        "additionalProperties": false,
+        "description": "The profiles that use a screen, in the order of their keys.",
+        "properties": {
+          "profiles": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "screen": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "screen",
+          "profiles"
+        ],
+        "type": "object"
+      },
+      "Users": {
+        "additionalProperties": false,
+        "description": "`screen.users`: the profiles that use a screen of the library (F-SCR-1, D31 of the plan of 0.2): those that can\nbe chosen on a station of the node and have the screen, attached to them or, without a list of screens, as every\none of the library. A change to the screen shows for all of them.",
+        "properties": {
+          "screen": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "screen"
+        ],
+        "type": "object"
       }
     }
   },
@@ -1456,6 +1489,44 @@
           }
         },
         "summary": "`playback.now-playing`: what Jukelet is playing on an output"
+      }
+    },
+    "/api/v1/queries/screen.users": {
+      "get": {
+        "operationId": "screen.users",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "screen",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Used"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "summary": "`screen.users`: the profiles that use a screen of the library (F-SCR-1, D31 of the plan of 0.2): those that can be chosen on a station of the node and have the screen, attached to them or, without a list of screens, as every one of the library"
       }
     },
     "/api/v1/queries/station.blocked": {

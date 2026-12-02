@@ -9,6 +9,7 @@ use jukelet_api::config::{Change, Overridden};
 use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::node::{Described, StationDetails};
 use jukelet_api::playback::{Now, NowPlaying, Playing, State, Stop};
+use jukelet_api::screen::{Used, Users};
 use jukelet_api::station::{
     Blocked, Interaction, Interactions, Named, Profile, Profiles, SwitchProfile,
 };
@@ -251,6 +252,28 @@ impl Node {
         Ok(Interactions {
             station: query.station.clone(),
             blocked,
+        })
+    }
+
+    /// `screen.users`: the profiles that use a screen of the library: those selectable on a station of the node that
+    /// have it (F-SCR-1, D31).
+    pub fn screen_users(&self, query: &Users) -> Result<Used, Error> {
+        let screen = &query.screen;
+        if !self.config.screens.contains_key(screen) {
+            return Err(Error {
+                kind: ErrorKind::Validation,
+                message: format!("there is no screen '{screen}'"),
+                reason: Some("no-such-screen".into()),
+            });
+        }
+        let profiles: BTreeSet<ConfigKey> = (self.config.stations.iter())
+            .flat_map(|station| station.profiles.selectable())
+            .filter(|profile| profile.screens.sees(screen))
+            .map(|profile| profile.key.clone())
+            .collect();
+        Ok(Used {
+            screen: screen.clone(),
+            profiles: profiles.into_iter().collect(),
         })
     }
 
