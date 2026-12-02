@@ -13,7 +13,7 @@
 //! surface that shows it goes back to the newest screen of its history that is left, or home.
 
 use crate::behaviour::{Behaviours, Context, ICON, LABEL, Value};
-use crate::playback::{Origin, Playback};
+use crate::playback::{OnOutput, Origin};
 use crate::profile::{Profile, Profiles};
 use crate::progress::{Progress, Progresses};
 use crate::{Effect, Event, Output, SurfaceId};
@@ -555,7 +555,7 @@ impl Navigation {
     /// profiles and its active one, who sees items with the names and icons the behaviours give them.
     pub(crate) fn refresh(
         &mut self,
-        playback: &Playback,
+        playback: OnOutput<'_>,
         profiles: &Profiles,
         profile: &Profile,
         behaviours: &Behaviours,
@@ -685,7 +685,7 @@ fn compose(
     cell: &Cell,
     refused: bool,
     lead: &Lead,
-    playback: &Playback,
+    playback: OnOutput<'_>,
 ) -> Tile {
     match cell {
         Cell::Empty => Tile::default(),
@@ -738,7 +738,7 @@ fn shows(
     label: &str,
     icon: Option<&Icon>,
     lead: &Lead,
-    playback: &Playback,
+    playback: OnOutput<'_>,
 ) -> Tile {
     match widget {
         Widget::ActiveProfile => Tile {
@@ -801,11 +801,11 @@ fn shows(
 ///
 /// A station that offers one profile shows none: every session there is that profile's, and the badge would say
 /// nothing.
-fn owner(lead: &Lead, playback: &Playback) -> Option<Badge> {
+fn owner(lead: &Lead, playback: OnOutput<'_>) -> Option<Badge> {
     if lead.profiles.selectable().len() < 2 {
         return None;
     }
-    let session = playback.session(playback.default_output())?;
+    let session = playback.session()?;
     let profile = lead.profiles.get(&session.owner)?;
     let mark = match &profile.icon {
         Some(Icon::Emoji(emoji))
@@ -836,7 +836,7 @@ fn tile(
     icon: Option<&Icon>,
     refused: bool,
     lead: &Lead,
-    playback: &Playback,
+    playback: OnOutput<'_>,
 ) -> Tile {
     let (named, own) = match target {
         // A key that leads nowhere keeps its place and stays dark, as a paging key does.

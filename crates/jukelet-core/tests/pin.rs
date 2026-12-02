@@ -5,7 +5,8 @@
 use jukelet_core::profile::{Lockout, Profile, Profiles};
 use jukelet_core::storage::{Record, Write};
 use jukelet_core::{
-    Core, Effect, Event, Input, Output, PinOutcome, Setup, SurfaceId, Switch, SwitchRefusal,
+    Core, Effect, Event, Input, Output, PinOutcome, Setup, StationSetup, SurfaceId, Switch,
+    SwitchRefusal,
 };
 use jukelet_domain::id::ConfigKey;
 use jukelet_domain::layout::Grid;
@@ -41,17 +42,20 @@ fn setup(lockout: Lockout) -> Setup {
         .with_icon(Icon::Emoji("🦄".into()))
         .with_pin();
     Setup {
+        stations: vec![StationSetup {
+            key: "home".parse().unwrap(),
+            profiles: Profiles::new(vec![family, mia_profile], &key("family"))
+                .unwrap()
+                .with_lockout(lockout),
+            output: key("living-room"),
+            light: None,
+        }],
         screens: BTreeMap::from([
             (key("home"), Screen::new(key("home"), "Home", home).unwrap()),
             (key("mia"), Screen::new(key("mia"), "Mia", mia).unwrap()),
         ]),
-        profiles: Profiles::new(vec![family, mia_profile], &key("family"))
-            .unwrap()
-            .with_lockout(lockout),
         items: Vec::new(),
-        default_output: key("living-room"),
         transformers: Vec::new(),
-        light: None,
         behaviours: Default::default(),
         household_slots: Vec::new(),
         finished_rule: Default::default(),
@@ -65,6 +69,7 @@ fn station(lockout: Lockout) -> Core {
         surface: DECK,
         grid: Grid::new(4, 4).unwrap(),
         name: "deck".into(),
+        station: "home".parse().unwrap(),
     });
     core
 }
@@ -143,7 +148,7 @@ fn kept(outputs: &[Output]) -> Vec<&Write> {
 fn lockout_kept(value: &str) -> Write {
     Write::Put {
         collection: "pin".into(),
-        key: "lockout".into(),
+        key: "lockout/home".into(),
         value: value.as_bytes().to_vec(),
     }
 }
@@ -166,7 +171,7 @@ fn a_key_of_a_profile_with_a_pin_asks_for_it_and_the_right_one_switches() {
     );
     let (screen, tiles) = sent(&outputs).unwrap();
     assert_eq!(screen, pin_of_mia());
-    assert_eq!(core.screen_name(&screen), Some("Mia"));
+    assert_eq!(core.screen_name(DECK, &screen), Some("Mia"));
     assert_eq!(tiles[1].label, "○○○○");
     assert_eq!(tiles[1].icon, Some(Icon::Emoji("🦄".into())));
     let labels: Vec<&str> = tiles[2..12]
@@ -188,6 +193,7 @@ fn a_key_of_a_profile_with_a_pin_asks_for_it_and_the_right_one_switches() {
     assert_eq!(
         events(&outputs)[0],
         &Event::ProfileSwitched {
+            station: "home".parse().unwrap(),
             profile: key("mia"),
             from: key("family"),
             why: Switch::Asked,
@@ -197,6 +203,7 @@ fn a_key_of_a_profile_with_a_pin_asks_for_it_and_the_right_one_switches() {
     // The switch through the API asks for no PIN; it is not one a device made.
     let mut core = station(Lockout::default());
     let outputs = core.step(Input::SwitchProfile {
+        station: "home".parse().unwrap(),
         profile: key("mia"),
     });
     assert!(matches!(events(&outputs)[0], Event::ProfileSwitched { .. }));
@@ -214,6 +221,7 @@ fn wrong_pins_are_said_and_enough_of_them_lock_the_switching_for_a_while() {
     assert_eq!(
         events(&outputs),
         [&Event::PinRefused {
+            station: "home".parse().unwrap(),
             surface: DECK,
             profile: key("mia"),
             failures: 1,
@@ -229,11 +237,15 @@ fn wrong_pins_are_said_and_enough_of_them_lock_the_switching_for_a_while() {
         events(&outputs)[..2],
         [
             &Event::PinRefused {
+                station: "home".parse().unwrap(),
                 surface: DECK,
                 profile: key("mia"),
                 failures: 2,
             },
-            &Event::SwitchingLocked { seconds: 60 },
+            &Event::SwitchingLocked {
+                station: "home".parse().unwrap(),
+                seconds: 60
+            },
         ]
     );
     // The surface leaves the digits for where it was.
@@ -244,6 +256,7 @@ fn wrong_pins_are_said_and_enough_of_them_lock_the_switching_for_a_while() {
     assert_eq!(
         events(&outputs),
         [&Event::ProfileSwitchRefused {
+            station: "home".parse().unwrap(),
             profile: key("mia"),
             why: SwitchRefusal::Locked,
             surface: Some(DECK),
@@ -254,7 +267,9 @@ fn wrong_pins_are_said_and_enough_of_them_lock_the_switching_for_a_while() {
     assert!(events(&core.step(Input::TimePassed { millis: 59_999 })).is_empty());
     assert_eq!(
         events(&core.step(Input::TimePassed { millis: 1 })),
-        [&Event::SwitchingUnlocked]
+        [&Event::SwitchingUnlocked {
+            station: "home".parse().unwrap()
+        }]
     );
     let outputs = press(&mut core, 1);
     assert!(matches!(events(&outputs)[0], Event::PinAsked { .. }));
@@ -298,6 +313,7 @@ fn the_digits_are_a_dialogue_left_for_where_the_surface_was() {
         surface: DECK,
         grid: Grid::new(4, 4).unwrap(),
         name: "deck".into(),
+        station: "home".parse().unwrap(),
     });
     assert_eq!(sent(&outputs).unwrap().0, ScreenId::from(key("home")));
 }
@@ -308,7 +324,7 @@ fn the_switcher_offers_every_selectable_profile_and_back_returns_to_it_from_the_
     let outputs = press(&mut core, 0);
     let (screen, tiles) = sent(&outputs).unwrap();
     assert_eq!(screen, ScreenId::Profiles);
-    assert_eq!(core.screen_name(&screen), Some("Profiles"));
+    assert_eq!(core.screen_name(DECK, &screen), Some("Profiles"));
     let shown: Vec<(&str, Option<&Icon>)> = (tiles[1..3].iter())
         .map(|tile| (tile.label.as_str(), tile.icon.as_ref()))
         .collect();
@@ -369,15 +385,22 @@ fn a_pin_not_set_is_not_counted_and_the_lockout_outlives_a_restart() {
     let outputs = again.step(Input::Restored {
         collection: "pin".into(),
         records: vec![Record {
-            key: "lockout".into(),
+            key: "lockout/home".into(),
             value: b"0:60000".to_vec(),
         }],
     });
-    assert_eq!(events(&outputs), [&Event::SwitchingLocked { seconds: 60 }]);
+    assert_eq!(
+        events(&outputs),
+        [&Event::SwitchingLocked {
+            station: "home".parse().unwrap(),
+            seconds: 60
+        }]
+    );
     again.step(Input::SurfaceAttached {
         surface: DECK,
         grid: Grid::new(4, 4).unwrap(),
         name: "deck".into(),
+        station: "home".parse().unwrap(),
     });
     let refused = press(&mut again, 1);
     assert!(matches!(
@@ -393,28 +416,33 @@ fn a_pin_not_set_is_not_counted_and_the_lockout_outlives_a_restart() {
     over.step(Input::Restored {
         collection: "pin".into(),
         records: vec![Record {
-            key: "lockout".into(),
+            key: "lockout/home".into(),
             value: b"0:1000".to_vec(),
         }],
     });
     let outputs = over.step(Input::TimePassed { millis: 1000 });
-    assert_eq!(events(&outputs), [&Event::SwitchingUnlocked]);
+    assert_eq!(
+        events(&outputs),
+        [&Event::SwitchingUnlocked {
+            station: "home".parse().unwrap()
+        }]
+    );
     assert_eq!(kept(&outputs), [&lockout_kept("0:")]);
 
     // Kept from before, with no profile that has a PIN now: nothing is locked, and that is kept.
     let mut unpinned = setup(lockout);
-    let profiles: Vec<Profile> = (unpinned.profiles.selectable().iter())
+    let profiles: Vec<Profile> = (unpinned.stations[0].profiles.selectable().iter())
         .map(|profile| Profile {
             pin: false,
             ..profile.clone()
         })
         .collect();
-    unpinned.profiles = Profiles::new(profiles, &key("family")).unwrap();
+    unpinned.stations[0].profiles = Profiles::new(profiles, &key("family")).unwrap();
     let mut fresh = Core::new(unpinned);
     let outputs = fresh.step(Input::Restored {
         collection: "pin".into(),
         records: vec![Record {
-            key: "lockout".into(),
+            key: "lockout/home".into(),
             value: b"0:60000".to_vec(),
         }],
     });
@@ -424,17 +452,19 @@ fn a_pin_not_set_is_not_counted_and_the_lockout_outlives_a_restart() {
 
     // No profile with a PIN any more: the lock goes, and so does what was kept of it.
     let mut setup = setup(lockout);
-    let profiles: Vec<Profile> = (setup.profiles.selectable().iter())
+    let profiles: Vec<Profile> = (setup.stations[0].profiles.selectable().iter())
         .map(|profile| Profile {
             pin: false,
             ..profile.clone()
         })
         .collect();
-    setup.profiles = Profiles::new(profiles, &key("family")).unwrap();
+    setup.stations[0].profiles = Profiles::new(profiles, &key("family")).unwrap();
     let outputs = again.step(Input::SetupChanged {
         setup: Box::new(setup),
     });
-    assert!(events(&outputs).contains(&&Event::SwitchingUnlocked));
+    assert!(events(&outputs).contains(&&Event::SwitchingUnlocked {
+        station: "home".parse().unwrap()
+    }));
     assert_eq!(kept(&outputs), [&lockout_kept("0:")]);
     assert!(!again.waits());
 }
@@ -454,6 +484,7 @@ fn the_switcher_key_on_the_switcher_stays_where_it_is() {
         surface: DECK,
         grid: Grid::new(4, 4).unwrap(),
         name: "deck".into(),
+        station: "home".parse().unwrap(),
     });
     press(&mut core, 0);
     // The slot is the last key; on the switcher it changes nothing, and "back" goes home at once.

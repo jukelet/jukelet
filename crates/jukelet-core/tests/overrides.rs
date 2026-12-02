@@ -2,7 +2,7 @@
 //! for one profile, change how the active profile sees its tiles, and whether it sees them at all.
 
 use jukelet_core::config::{Config, validate};
-use jukelet_core::{Core, Effect, Input, Output, Setup, SurfaceId};
+use jukelet_core::{Core, Effect, Input, Output, Setup, StationSetup, SurfaceId};
 use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::item::Item;
 use jukelet_domain::layout::Grid;
@@ -70,8 +70,13 @@ fn document(items: Json) -> Json {
 
 fn setup(config: &Config) -> Setup {
     Setup {
+        stations: vec![StationSetup {
+            key: "home".parse().unwrap(),
+            profiles: config.stations[0].profiles.clone(),
+            output: config.stations[0].output.clone(),
+            light: None,
+        }],
         screens: config.screens.clone(),
-        profiles: config.stations[0].profiles.clone(),
         items: vec![
             Item {
                 forms: vec![Form::HttpStream {
@@ -85,9 +90,7 @@ fn setup(config: &Config) -> Setup {
             item(SONG, "Lullaby"),
             item(INTRO, "Intro"),
         ],
-        default_output: config.stations[0].output.clone(),
         transformers: Vec::new(),
-        light: None,
         behaviours: config.behaviours.clone(),
         household_slots: config.household_slots.clone(),
         finished_rule: config.finished_rule,
@@ -121,6 +124,7 @@ fn start(config: &Config) -> (Core, Vec<(String, Option<Icon>)>) {
         surface: DECK,
         grid: Grid::new(2, 3).unwrap(),
         name: "deck".into(),
+        station: "home".parse().unwrap(),
     });
     let tiles = shown(&outputs).expect("the deck is shown its tiles");
     (core, tiles)
@@ -128,6 +132,7 @@ fn start(config: &Config) -> (Core, Vec<(String, Option<Icon>)>) {
 
 fn switch(core: &mut Core, profile: &str) -> Vec<(String, Option<Icon>)> {
     let outputs = core.step(Input::SwitchProfile {
+        station: "home".parse().unwrap(),
         profile: key(profile),
     });
     shown(&outputs).expect("the deck is shown its tiles again")

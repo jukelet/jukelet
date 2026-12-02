@@ -56,18 +56,13 @@ pub struct Setup {
     /// The library screens, by key. Every screen that a placement opens is among them, and so is `home`; the
     /// configuration's validation sees to it. A reference to a screen that is not there leads nowhere.
     pub screens: BTreeMap<ConfigKey, Screen>,
-    /// The profiles of the station (ADR 0013). The active one names the screen every surface starts on and goes to
-    /// with "home", and the ceiling of the volume keys. Every screen a profile names as its home is among `screens`;
-    /// the configuration's validation sees to it.
-    pub profiles: Profiles,
+    /// The stations of the node (ADR 0013), at least one, each with its own output; a surface is attached to one of
+    /// them ([`Input::SurfaceAttached`]).
+    pub stations: Vec<StationSetup>,
     /// The items that placements may refer to.
     pub items: Vec<Item>,
-    /// The output that presses play on: the station's. Several stations, each with its own, are not built yet.
-    pub default_output: ConfigKey,
     /// The transformers this node runs, in its order of preference (ADR 0015).
     pub transformers: Vec<Transformer>,
-    /// How bright the surfaces are and whether they dim (F-CS-6). Nothing leaves them as they are.
-    pub light: Option<Light>,
     /// The behaviours and the values the configuration sets (ADR 0010). The active profile sees the items with the
     /// names and icons they give, and does not see the items hidden for it: their placements are left out of their
     /// screens (F-SRC-6).
@@ -77,6 +72,21 @@ pub struct Setup {
     pub household_slots: Vec<Slot>,
     /// When an item counts as finished (F-PRG-4).
     pub finished_rule: progress::FinishedRule,
+}
+
+/// What a station is set up with: a place in the home with its surfaces, its output and the profiles that listen there
+/// (ADR 0013, F-CS-9). Each station has its own active profile, navigation, light, volume ceiling and PIN lockout.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StationSetup {
+    pub key: ConfigKey,
+    /// The profiles of the station. The active one names the screen every surface of the station starts on and goes
+    /// to with "home", and the ceiling of its volume keys. Every screen a profile names as its home is among the
+    /// setup's `screens`; the configuration's validation sees to it.
+    pub profiles: Profiles,
+    /// The output that the station's presses play on and whose volume its keys set. No two stations share one (D42).
+    pub output: ConfigKey,
+    /// How bright the station's surfaces are and whether they dim (F-CS-6). Nothing leaves them as they are.
+    pub light: Option<Light>,
 }
 
 /// A control surface attached to the node. The host gives each attached surface a handle and uses it in every
@@ -102,11 +112,13 @@ pub enum Input {
     /// its plugin instance and its serial number, and stays the same when it is unplugged and plugged in again,
     /// whereas the handle need not. A surface that attaches under the name of one that left comes back to the
     /// screen, page and history that one left with (S-26); the last [`REMEMBERED`] surfaces that left are
-    /// remembered. Another starts on the first page of the home screen.
+    /// remembered. Another starts on the first page of the home screen. The surface belongs to `station`, one of the
+    /// setup's; a surface of a station the setup does not have is refused ([`Event::SurfaceRefused`]).
     SurfaceAttached {
         surface: SurfaceId,
         grid: Grid,
         name: String,
+        station: ConfigKey,
     },
     /// The surface is gone, for example unplugged. Where it was is remembered under its name.
     SurfaceDetached { surface: SurfaceId },
@@ -162,11 +174,14 @@ pub enum Input {
     /// refused press, and is sent tiles only if they, their screen, their page or the number of pages changed.
     /// If the brightness changed, every surface is awake again and is told the new one.
     SetupChanged { setup: Box<Setup> },
-    /// Someone asked for this profile to be the station's active profile (F-PRF-2). If it is one of the station's
-    /// selectable profiles and not the active one, it becomes active and every surface goes to its home
-    /// ([`Event::ProfileSwitched`]); if it is not selectable, nothing changes ([`Event::ProfileSwitchRefused`]). Asking
-    /// for the active profile changes nothing and says nothing.
-    SwitchProfile { profile: ConfigKey },
+    /// Someone asked for this profile to be the active profile of `station` (F-PRF-2). If it is one of the station's
+    /// selectable profiles and not the active one, it becomes active and every surface of the station goes to its home
+    /// ([`Event::ProfileSwitched`]); if it is not selectable, or the setup has no such station, nothing changes
+    /// ([`Event::ProfileSwitchRefused`]). Asking for the active profile changes nothing and says nothing.
+    SwitchProfile {
+        station: ConfigKey,
+        profile: ConfigKey,
+    },
     /// This much time went by since the last such input, or since the core was created. The core has no
     /// clock of its own; whatever it does after a while, it does when it is told that the while is over: a surface
     /// dims, and a start that is not audible within [`STARTING_TIMEOUT`] is given up.
@@ -308,9 +323,10 @@ pub enum Event {
         output: ConfigKey,
         item: ItemId,
     },
-    /// The station's active profile is now `profile`, in place of `from`, for the reason `why`. Every surface shows
-    /// the first page of the new profile's home.
+    /// The active profile of `station` is now `profile`, in place of `from`, for the reason `why`. Every surface of
+    /// the station shows the first page of the new profile's home.
     ProfileSwitched {
+        station: ConfigKey,
         profile: ConfigKey,
         from: ConfigKey,
         why: Switch,
@@ -318,6 +334,7 @@ pub enum Event {
     /// Someone asked for a profile that cannot be chosen on the station, or one with a PIN while wrong PINs lock the
     /// switching to it, and the active profile stayed: on `surface`, or through the API when there is none.
     ProfileSwitchRefused {
+        station: ConfigKey,
         profile: ConfigKey,
         why: SwitchRefusal,
         surface: Option<SurfaceId>,
@@ -329,6 +346,7 @@ pub enum Event {
     },
     /// The digits entered on `surface` were not the profile's PIN; this many wrong ones came in a row.
     PinRefused {
+        station: ConfigKey,
         surface: SurfaceId,
         profile: ConfigKey,
         failures: u32,
@@ -337,12 +355,21 @@ pub enum Event {
     PinNotSet {
         profile: ConfigKey,
     },
-    /// Wrong PINs locked the station's switching to profiles with a PIN for this many seconds.
+    /// Wrong PINs locked the switching of `station` to profiles with a PIN for this many seconds.
     SwitchingLocked {
+        station: ConfigKey,
         seconds: u32,
     },
-    /// The lock that wrong PINs set is over.
-    SwitchingUnlocked,
+    /// The lock that wrong PINs set on `station` is over.
+    SwitchingUnlocked {
+        station: ConfigKey,
+    },
+    /// The host attached a surface to a station the setup does not have: it shows nothing and its presses do nothing
+    /// until it is attached to one that it has.
+    SurfaceRefused {
+        surface: SurfaceId,
+        station: ConfigKey,
+    },
     /// The output was asked for this volume, for one press on a volume key or for several summed.
     VolumeAsked {
         output: ConfigKey,
@@ -498,11 +525,35 @@ pub enum Effect {
 /// The application core of one node.
 #[derive(Debug, Clone)]
 pub struct Core {
-    navigation: Navigation,
-    /// The screens as the configuration has them; the navigation has them as the active profile sees them.
+    /// The node's stations, in the order of the setup.
+    stations: Vec<Station>,
+    /// The station each attached surface belongs to.
+    surfaces: BTreeMap<SurfaceId, ConfigKey>,
+    /// The screens as the configuration has them; each station's navigation has them as its active profile sees them.
     screens: BTreeMap<ConfigKey, Screen>,
     behaviours: Behaviours,
     playback: Playback,
+    /// What the core asked to keep in this step, given to the host as one [`Effect::Store`] at its end.
+    pending: Vec<storage::Write>,
+    /// How far each profile got in each item (ADR 0012).
+    progresses: progress::Progresses,
+    /// The presses that entered a container whose entries were asked for, by surface.
+    entering: BTreeMap<SurfaceId, Entering>,
+    household_slots: Vec<Slot>,
+    /// The number of the last PIN check asked for, on any station.
+    checks: u32,
+    /// The state of the generator that draws the order of a shuffled queue. The core has no clock and no source of
+    /// chance: the order differs from one press to the next, not from one start of the node to the next.
+    draws: u64,
+}
+
+/// A station as the core runs it: what is the station's own rather than the household's (ADR 0013).
+#[derive(Debug, Clone)]
+struct Station {
+    key: ConfigKey,
+    /// The output its presses play on.
+    output: ConfigKey,
+    navigation: Navigation,
     lights: Lights,
     volumes: Volumes,
     profiles: Profiles,
@@ -514,27 +565,67 @@ pub struct Core {
     /// The key of play and pause whose press asked the station's output to pause or go on, and the state asked
     /// for, until the output reports that state, the one it had, or that it stopped.
     toggled: Option<Toggled>,
-    /// What the core asked to keep in this step, given to the host as one [`Effect::Store`] at its end.
-    pending: Vec<storage::Write>,
-    /// How far each profile got in each item (ADR 0012).
-    progresses: progress::Progresses,
-    /// The entries of the containers whose lists a surface shows or may come back to, and where each was entered
-    /// from, so that a list is made again when the behaviours change.
+    /// The entries of the containers whose lists a surface of the station shows or may come back to, and where each
+    /// was entered from, so that a list is made again when the behaviours change.
     lists: BTreeMap<ItemId, List>,
-    /// The presses that entered a container whose entries were asked for, by surface.
-    entering: BTreeMap<SurfaceId, Entering>,
-    household_slots: Vec<Slot>,
     /// The PIN being entered on the station, if one is: one at a time, whichever surface shows its digits.
     pin: Option<PinEntry>,
     /// Wrong PINs in a row since the last right one or the last lock.
     failures: u32,
-    /// The number of the last PIN check asked for.
-    checks: u32,
     /// How long wrong PINs still lock the switching to profiles with a PIN, in milliseconds.
     locked: Option<u64>,
-    /// The state of the generator that draws the order of a shuffled queue. The core has no clock and no source of
-    /// chance: the order differs from one press to the next, not from one start of the node to the next.
-    draws: u64,
+}
+
+impl Station {
+    fn new(
+        setup: StationSetup,
+        screens: &BTreeMap<ConfigKey, Screen>,
+        behaviours: &Behaviours,
+    ) -> Self {
+        let profile = setup.profiles.default_profile().clone();
+        let shown = shown(screens, behaviours, &profile.key);
+        Self {
+            key: setup.key,
+            output: setup.output,
+            navigation: Navigation::new(shown, profile.home),
+            lights: Lights::new(setup.light),
+            volumes: Volumes::new(profile.volume_ceiling),
+            profiles: setup.profiles,
+            active: profile.key,
+            idle: 0,
+            toggled: None,
+            lists: BTreeMap::new(),
+            pin: None,
+            failures: 0,
+            locked: None,
+        }
+    }
+
+    /// The station's active profile.
+    fn active_profile(&self) -> &Profile {
+        (self.profiles.get(&self.active)).unwrap_or(self.profiles.default_profile())
+    }
+
+    /// How long the station may be left alone before it goes back to its default profile, in milliseconds: nothing
+    /// while the default is active, or when the active profile does not return.
+    fn returns_after(&self) -> Option<u64> {
+        let default = self.profiles.default_profile();
+        if self.active == default.key {
+            return None;
+        }
+        let active = self.profiles.get(&self.active)?;
+        active.return_after.map(|seconds| u64::from(seconds) * 1000)
+    }
+
+    /// Whether the station waits for time to go by: a return, a surface that may dim, a volume or a press on play and
+    /// pause waiting for an answer, or a lock.
+    fn waits(&self) -> bool {
+        self.returns_after().is_some()
+            || self.lights.wait()
+            || self.volumes.waits()
+            || self.toggled.is_some()
+            || self.locked.is_some()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -571,36 +662,47 @@ pub const TOGGLE_ANSWER: core::time::Duration = core::time::Duration::from_secs(
 
 impl Core {
     pub fn new(setup: Setup) -> Self {
-        let profile = setup.profiles.default_profile().clone();
-        let shown = shown(&setup.screens, &setup.behaviours, &profile.key);
+        let stations = (setup.stations.into_iter())
+            .map(|station| Station::new(station, &setup.screens, &setup.behaviours))
+            .collect();
         Self {
-            navigation: Navigation::new(shown, profile.home),
+            stations,
+            surfaces: BTreeMap::new(),
             screens: setup.screens,
             behaviours: setup.behaviours,
-            playback: Playback::new(setup.items, setup.default_output, setup.transformers),
-            lights: Lights::new(setup.light),
-            volumes: Volumes::new(profile.volume_ceiling),
-            profiles: setup.profiles,
-            active: profile.key,
-            idle: 0,
-            toggled: None,
+            playback: Playback::new(setup.items, setup.transformers),
             pending: Vec::new(),
             progresses: progress::Progresses::new(setup.finished_rule),
-            lists: BTreeMap::new(),
             entering: BTreeMap::new(),
             household_slots: setup.household_slots,
-            pin: None,
-            failures: 0,
             checks: 0,
-            locked: None,
             draws: 0x9E37_79B9_7F4A_7C15,
         }
     }
 
+    /// The index of a station by its key.
+    fn station(&self, key: &ConfigKey) -> Option<usize> {
+        self.stations.iter().position(|station| station.key == *key)
+    }
+
+    /// The index of the station a surface is attached to.
+    fn station_of(&self, surface: SurfaceId) -> Option<usize> {
+        self.station(self.surfaces.get(&surface)?)
+    }
+
+    /// The indexes of the stations that play on `output`: one, as no two share an output (D42), or none.
+    fn stations_on(&self, output: &ConfigKey) -> Vec<usize> {
+        (self.stations.iter().enumerate())
+            .filter(|(_, station)| station.output == *output)
+            .map(|(index, _)| index)
+            .collect()
+    }
+
     /// The name of a screen a surface can be on, as people read it: a library screen's from the configuration, and a
-    /// list's its container's, as the active profile sees it.
-    pub fn screen_name(&self, screen: &ScreenId) -> Option<&str> {
-        self.navigation.screen(screen).map(Screen::name)
+    /// list's its container's, as the active profile of the surface's station sees it.
+    pub fn screen_name(&self, surface: SurfaceId, screen: &ScreenId) -> Option<&str> {
+        let station = &self.stations[self.station_of(surface)?];
+        station.navigation.screen(screen).map(Screen::name)
     }
 
     /// Whether the core knows an item: one of the configuration's, or an entry of a list that a surface shows or may
@@ -614,70 +716,78 @@ impl Core {
         self.progresses.get(profile, item).copied()
     }
 
-    /// The station's profiles: those that can be chosen on it, and its default.
-    pub fn profiles(&self) -> &Profiles {
-        &self.profiles
+    /// The keys of the node's stations, in the order of the setup.
+    pub fn stations(&self) -> impl Iterator<Item = &ConfigKey> {
+        self.stations.iter().map(|station| &station.key)
     }
 
-    /// The station's active profile.
-    pub fn active_profile(&self) -> &Profile {
-        (self.profiles.get(&self.active)).unwrap_or(self.profiles.default_profile())
+    /// A station's profiles: those that can be chosen on it, and its default.
+    pub fn profiles(&self, station: &ConfigKey) -> Option<&Profiles> {
+        Some(&self.stations[self.station(station)?].profiles)
     }
 
-    /// Makes `profile` the active one, if it is selectable and not active already.
-    fn switch_profile(&mut self, profile: ConfigKey, why: Switch) -> Vec<Output> {
-        if profile == self.active {
+    /// A station's active profile.
+    pub fn active_profile(&self, station: &ConfigKey) -> Option<&Profile> {
+        Some(self.stations[self.station(station)?].active_profile())
+    }
+
+    /// Makes `profile` the active one of the station `s`, if it is selectable there and not active already.
+    fn switch_profile(&mut self, s: usize, profile: ConfigKey, why: Switch) -> Vec<Output> {
+        let station = &mut self.stations[s];
+        if profile == station.active {
             return Vec::new();
         }
-        let Some(chosen) = self.profiles.get(&profile) else {
+        let Some(chosen) = station.profiles.get(&profile) else {
             return vec![Output::Event(Event::ProfileSwitchRefused {
+                station: station.key.clone(),
                 profile,
                 why: SwitchRefusal::Unselectable,
                 surface: None,
             })];
         };
         let (home, ceiling) = (chosen.home.clone(), chosen.volume_ceiling);
-        let from = core::mem::replace(&mut self.active, profile.clone());
-        self.idle = 0;
-        self.volumes.set_ceiling(ceiling);
+        let from = core::mem::replace(&mut station.active, profile.clone());
+        station.idle = 0;
+        station.volumes.set_ceiling(ceiling);
         // The keys may mean something else for the new listener, so a press on play and pause no longer waits for
         // its answer, as after a change of the configuration that changes the keys.
-        self.toggled = None;
+        station.toggled = None;
         let shown = shown(&self.screens, &self.behaviours, &profile);
-        let mut outputs = vec![Output::Event(Event::ProfileSwitched { profile, from, why })];
-        outputs.extend(self.navigation.restart(home.clone()));
+        let mut outputs = vec![Output::Event(Event::ProfileSwitched {
+            station: station.key.clone(),
+            profile,
+            from,
+            why,
+        })];
+        outputs.extend(station.navigation.restart(home.clone()));
         // The new listener sees the screens without what is hidden for them, and with what is hidden only for the
         // one before. Every surface is home already, which the screens all have.
-        outputs.extend(self.navigation.set(shown, home, false));
+        outputs.extend(station.navigation.set(shown, home, false));
+        // A PIN being entered was for the profile before.
+        station.pin = None;
         // Every surface is home, so no list is shown any more; their entries are forgotten, and a container entered
         // for the listener before opens for nobody.
-        self.remake_lists();
-        self.entering.clear();
-        // A PIN being entered was for the profile before.
-        self.pin = None;
+        self.remake_lists(s);
+        let surfaces = &self.surfaces;
+        let key = &self.stations[s].key;
+        self.entering
+            .retain(|surface, _| surfaces.get(surface) != Some(key));
         outputs
     }
 
-    /// How long the station may be left alone before it goes back to its default profile, in milliseconds: nothing
-    /// while the default is active, or when the active profile does not return.
-    fn returns_after(&self) -> Option<u64> {
-        let default = self.profiles.default_profile();
-        if self.active == default.key {
-            return None;
-        }
-        let active = self.profiles.get(&self.active)?;
-        active.return_after.map(|seconds| u64::from(seconds) * 1000)
-    }
-
-    /// Whether the active profile stays while its own session plays, and it starts or plays on the station's output.
-    fn held(&self) -> bool {
-        let stays =
-            (self.profiles.get(&self.active)).is_some_and(|profile| profile.stays_while_playing);
-        let output = self.playback.default_output();
+    /// Whether the active profile of the station `s` stays while its own session plays, and it starts or plays on
+    /// the station's output.
+    fn held(&self, s: usize) -> bool {
+        let station = &self.stations[s];
+        let stays = (station.profiles.get(&station.active))
+            .is_some_and(|profile| profile.stays_while_playing);
         stays
-            && self.playback.session(output).is_some_and(|session| {
-                session.owner == self.active && session.state() != SessionState::Paused
-            })
+            && self
+                .playback
+                .session(&station.output)
+                .is_some_and(|session| {
+                    session.owner == station.active && session.state() != SessionState::Paused
+                })
     }
 
     /// The session of an output: its owner, what it plays and its state (ADR 0014, F-SES-1); nothing when the output
@@ -696,45 +806,43 @@ impl Core {
     /// may dim, a start that may time out, a mark of a start that did not play that goes after a while, or an answer an
     /// output owes. A host need not tell a core that waits for nothing how much time went by.
     pub fn waits(&self) -> bool {
-        self.returns_after().is_some()
-            || self.lights.wait()
-            || self.playback.waits()
-            || self.volumes.waits()
-            || self.toggled.is_some()
-            || self.locked.is_some()
+        self.playback.waits() || self.stations.iter().any(Station::waits)
     }
 
-    /// What a press on a key of an awake surface leads to. Every such press takes away the mark of a start that
-    /// timed out, and leaves a container that a press on the surface entered before unopened.
-    fn press(&mut self, surface: SurfaceId, key: usize) -> Vec<Output> {
-        self.playback.forget_failure();
+    /// What a press on a key of an awake surface of the station `s` leads to. Every such press takes away the mark of
+    /// a start that timed out on the station's output, and leaves a container that a press on the surface entered
+    /// before unopened.
+    fn press(&mut self, s: usize, surface: SurfaceId, key: usize) -> Vec<Output> {
+        let output = self.stations[s].output.clone();
+        self.playback.forget_failure(&output);
         self.entering.remove(&surface);
-        match self.navigation.press(surface, key) {
+        match self.stations[s].navigation.press(surface, key) {
             Pressed::Handled(outputs) => {
                 // "Back" or another screen may have left a list that no surface comes back to.
                 self.forget_lists();
                 outputs
             }
             Pressed::Volume { by } => {
-                let output = self.playback.default_output().clone();
-                let outputs = self.volumes.step(surface, &output, by);
+                let station = &mut self.stations[s];
+                let outputs = station.volumes.step(surface, &output, by);
                 if matches!(outputs[..], [Output::Event(Event::VolumeRefused { .. })]) {
-                    self.navigation.refuse(surface, key);
+                    station.navigation.refuse(surface, key);
                 }
                 outputs
             }
             Pressed::PlayPause { replay } => {
                 // While the output has not said what came of a press, another would ask the same again: it is
                 // refused, as a press that changes nothing.
-                let outputs = match self.toggled {
+                let station = &self.stations[s];
+                let outputs = match station.toggled {
                     Some(_) => vec![Output::Event(Event::PlayPauseRefused {
                         surface,
-                        output: self.playback.default_output().clone(),
+                        output: output.clone(),
                     })],
                     None => {
-                        let (progresses, active) = (&self.progresses, &self.active);
+                        let (progresses, active) = (&self.progresses, &station.active);
                         let start_of = |item| progresses.start(active, item);
-                        self.playback.play_pause(surface, replay, active, start_of)
+                        (self.playback).play_pause(&output, surface, replay, active, start_of)
                     }
                 };
                 let wanted = outputs.iter().find_map(|output| match output {
@@ -742,13 +850,15 @@ impl Core {
                     Output::Effect(Effect::Resume { .. }) => Some(Transport::Playing),
                     _ => None,
                 });
+                let play = self.playback.current_play(&output);
+                let station = &mut self.stations[s];
                 match wanted {
                     Some(wanted) => {
-                        self.toggled = Some(Toggled {
+                        station.toggled = Some(Toggled {
                             surface,
                             key,
-                            at: self.navigation.at(surface),
-                            play: self.playback.current_play(),
+                            at: station.navigation.at(surface),
+                            play,
                             wanted,
                             waited: 0,
                         });
@@ -762,7 +872,7 @@ impl Core {
                         )
                     }) =>
                     {
-                        self.navigation.refuse(surface, key)
+                        station.navigation.refuse(surface, key)
                     }
                     // The item last asked for plays again.
                     None => {}
@@ -772,11 +882,14 @@ impl Core {
             Pressed::Profile { profile } => {
                 // A device switches to a profile with a PIN only once the PIN is entered (F-PRF-4), and not at all
                 // while wrong PINs lock it (F-PRF-10).
-                let asks = (self.profiles.get(&profile))
-                    .filter(|chosen| chosen.pin && profile != self.active);
+                let station = &mut self.stations[s];
+                let asks = (station.profiles.get(&profile))
+                    .filter(|chosen| chosen.pin && profile != station.active)
+                    .cloned();
                 let outputs = match asks {
-                    Some(_) if self.locked.is_some() => {
+                    Some(_) if station.locked.is_some() => {
                         vec![Output::Event(Event::ProfileSwitchRefused {
+                            station: station.key.clone(),
                             profile,
                             why: SwitchRefusal::Locked,
                             surface: Some(surface),
@@ -784,16 +897,16 @@ impl Core {
                     }
                     Some(chosen) => {
                         let screen =
-                            pin_screen(chosen, PinShown::Entered(0), &self.household_slots);
+                            pin_screen(&chosen, PinShown::Entered(0), &self.household_slots);
                         // The digits of another profile, on another surface, are left: one PIN at a time.
-                        let other = (self.pin.as_ref())
+                        let other = (station.pin.as_ref())
                             .filter(|entry| entry.profile != profile)
                             .map(|entry| ScreenId::Pin(entry.profile.clone()));
                         let left = match other {
-                            Some(other) => self.navigation.close(&other),
+                            Some(other) => station.navigation.close(&other),
                             None => Vec::new(),
                         };
-                        self.pin = Some(PinEntry {
+                        station.pin = Some(PinEntry {
                             profile: profile.clone(),
                             surface,
                             digits: String::new(),
@@ -805,41 +918,45 @@ impl Core {
                             profile: profile.clone(),
                         })];
                         outputs.extend(left);
-                        outputs.extend((self.navigation).open(
+                        outputs.extend((station.navigation).open(
                             surface,
                             ScreenId::Pin(profile),
                             screen,
                         ));
                         outputs
                     }
-                    None => self.switch_profile(profile, Switch::Asked),
+                    None => self.switch_profile(s, profile, Switch::Asked),
                 };
                 let mut outputs = outputs;
                 if let [Output::Event(Event::ProfileSwitchRefused { surface: on, .. })] =
                     &mut outputs[..]
                 {
                     *on = Some(surface);
-                    self.navigation.refuse(surface, key);
+                    self.stations[s].navigation.refuse(surface, key);
                 }
                 outputs
             }
             // The switcher, from a slot of the template on the switcher itself, is where the surface is.
             Pressed::Switcher
-                if matches!(self.navigation.at(surface), Some((ScreenId::Profiles, _))) =>
+                if matches!(
+                    self.stations[s].navigation.at(surface),
+                    Some((ScreenId::Profiles, _))
+                ) =>
             {
                 Vec::new()
             }
             Pressed::Switcher => {
-                let screen = switcher_screen(&self.profiles, &self.household_slots);
-                self.navigation.open(surface, ScreenId::Profiles, screen)
+                let station = &mut self.stations[s];
+                let screen = switcher_screen(&station.profiles, &self.household_slots);
+                station.navigation.open(surface, ScreenId::Profiles, screen)
             }
-            Pressed::Digit { digit } => self.digit(surface, digit),
+            Pressed::Digit { digit } => self.digit(s, surface, digit),
             Pressed::Item { item, origin } => {
                 let entered = (self.playback.item(item)).filter(|known| {
-                    known.has_children && !self.plays_whole(known, origin.as_ref())
+                    known.has_children && !self.plays_whole(s, known, origin.as_ref())
                 });
                 if entered.is_some() {
-                    let at = self.navigation.at(surface);
+                    let at = self.stations[s].navigation.at(surface);
                     let from = origin;
                     self.entering.insert(
                         surface,
@@ -853,62 +970,47 @@ impl Core {
                     return vec![Output::Effect(Effect::ListEntries { surface, item })];
                 }
                 // The item that plays now, pressed again by its owner, goes on from where it is.
-                let start_ms = (self.playback.here(item, &self.active))
-                    .unwrap_or_else(|| self.progresses.start(&self.active, item));
-                let queue = self.queue(item, origin.as_ref());
-                let active = self.active.clone();
-                let outputs = (self.playback).play(surface, item, origin, &active, start_ms, queue);
+                let active = self.stations[s].active.clone();
+                let start_ms = (self.playback.here(&output, item, &active))
+                    .unwrap_or_else(|| self.progresses.start(&active, item));
+                let queue = self.queue(s, item, origin.as_ref());
+                let outputs =
+                    (self.playback).play(&output, surface, item, origin, &active, start_ms, queue);
                 if matches!(outputs[..], [Output::Event(Event::PlayRefused { .. })]) {
-                    self.navigation.refuse(surface, key);
+                    self.stations[s].navigation.refuse(surface, key);
                 }
                 outputs
             }
-            Pressed::Next => self.skip(surface, key, 1),
-            Pressed::Previous => self.skip(surface, key, -1),
+            Pressed::Next => self.skip(s, surface, key, 1),
+            Pressed::Previous => self.skip(s, surface, key, -1),
         }
     }
 
-    /// Whether a press on a container plays it as a whole rather than listing its entries: `core.on-enter` says
-    /// `play` for it where it was pressed, and its source offers it in a form that the station's output plays
-    /// (F-BEH-2). Otherwise its entries are listed, so that the press leads somewhere.
-    fn plays_whole(&self, container: &Item, from: Option<&Origin>) -> bool {
-        let context = self.context(container, from);
+    /// Whether a press on a container on the station `s` plays it as a whole rather than listing its entries:
+    /// `core.on-enter` says `play` for it where it was pressed, and its source offers it in a form that the station's
+    /// output plays (F-BEH-2). Otherwise its entries are listed, so that the press leads somewhere.
+    fn plays_whole(&self, s: usize, container: &Item, from: Option<&Origin>) -> bool {
+        let station = &self.stations[s];
+        let context = context(&station.active, container, from);
         let play = matches!(self.behaviours.value(ON_ENTER, &context), Some(Value::Text(word)) if word == PLAY);
-        play && self.playback.playable(container)
+        play && self.playback.playable(&station.output, container)
     }
 
-    /// The context of the behaviours of an item for the active profile, where it was pressed: a placement of a library
-    /// screen gives the screen's and the placement's rungs; an entry of a list gives none.
-    fn context<'a>(&'a self, item: &Item, from: Option<&'a Origin>) -> Context<'a> {
-        let screen = from.and_then(|from| from.screen.library());
-        Context {
-            profile: Some(&self.active),
-            item_type: item.item_type,
-            screen,
-            placement: from
-                .filter(|_| screen.is_some())
-                .map(|from| &from.placement),
-            item: Some(item.id),
-        }
-    }
-
-    /// A press on next (`by` 1) or previous (-1): the item next to the station's session in its queue, for the
-    /// session's owner, from where the owner left it. Previous plays the item that plays again from its start once it
-    /// has played [`PREVIOUS_RESTARTS`] since it started, or when it is the first.
-    fn skip(&mut self, surface: SurfaceId, key: usize, by: isize) -> Vec<Output> {
+    /// A press on next (`by` 1) or previous (-1) on the station `s`: the item next to the session of the station's
+    /// output in its queue, for the session's owner, from where the owner left it. Previous plays the item that plays
+    /// again from its start once it has played [`PREVIOUS_RESTARTS`] since it started, or when it is the first.
+    fn skip(&mut self, s: usize, surface: SurfaceId, key: usize, by: isize) -> Vec<Output> {
+        let output = self.stations[s].output.clone();
         let restart =
             |played: Option<u64>, first: bool| played.unwrap_or(0) >= PREVIOUS_RESTARTS || first;
-        let step = match self.playback.step_queue(0) {
+        let step = match self.playback.step_queue(&output, 0) {
             Some((here, played)) if by < 0 && restart(played, here.queue.at == 0) => Some(here),
-            Some(_) => self.playback.step_queue(by).map(|(following, _)| following),
+            Some(_) => (self.playback.step_queue(&output, by)).map(|(following, _)| following),
             None => None,
         };
         let Some(following) = step else {
-            self.navigation.refuse(surface, key);
-            return vec![Output::Event(Event::SkipRefused {
-                surface,
-                output: self.playback.default_output().clone(),
-            })];
+            self.stations[s].navigation.refuse(surface, key);
+            return vec![Output::Event(Event::SkipRefused { surface, output })];
         };
         let item = following.queue.item();
         // The next goes on where its owner left it; previous starts its item from the beginning, as players do.
@@ -917,6 +1019,7 @@ impl Core {
             false => self.progresses.start(&following.owner, item),
         };
         let outputs = (self.playback).play(
+            &output,
             surface,
             item,
             None,
@@ -925,29 +1028,31 @@ impl Core {
             Some(following.queue),
         );
         if matches!(outputs[..], [Output::Event(Event::PlayRefused { .. })]) {
-            self.navigation.refuse(surface, key);
+            self.stations[s].navigation.refuse(surface, key);
         }
         outputs
     }
 
-    /// What plays after `item` pressed at `from`: the playable entries of the list it is an entry of, in the order
-    /// the list shows them, or as `core.next` draws them (D24, D32). None for a press elsewhere.
-    fn queue(&mut self, item: ItemId, from: Option<&Origin>) -> Option<Queue> {
+    /// What plays after `item` pressed at `from` on the station `s`: the entries of the list it is an entry of that
+    /// the station's output plays, in the order the list shows them, or as `core.next` draws them (D24, D32). None for
+    /// a press elsewhere.
+    fn queue(&mut self, s: usize, item: ItemId, from: Option<&Origin>) -> Option<Queue> {
         let ScreenId::Children(container) = from?.screen else {
             return None;
         };
-        let list = self.lists.get(&container)?;
+        let station = &self.stations[s];
+        let list = station.lists.get(&container)?;
         let known = self.playback.item(container)?;
         let next = self
             .behaviours
-            .value(NEXT, &self.context(known, list.from.as_ref()));
+            .value(NEXT, &context(&station.active, known, list.from.as_ref()));
         let next = match next {
             Some(Value::Text(word)) => word.as_str(),
             _ => "",
         };
-        let mut items: Vec<ItemId> = (self.list_order(container)?.into_iter())
+        let mut items: Vec<ItemId> = (self.list_order(s, container)?.into_iter())
             .map(|(_, entry)| entry)
-            .filter(|entry| !entry.has_children && self.playback.playable(entry))
+            .filter(|entry| !entry.has_children && self.playback.playable(&station.output, entry))
             .map(|entry| entry.id)
             .collect();
         let mut at = items.iter().position(|entry| *entry == item)?;
@@ -970,12 +1075,14 @@ impl Core {
         })
     }
 
-    /// The entries of a container's list that the active profile sees, in the order the list shows them.
-    fn list_order(&self, container: ItemId) -> Option<Vec<(usize, &Item)>> {
-        let list = self.lists.get(&container)?;
+    /// The entries of a container's list on the station `s` that its active profile sees, in the order the list shows
+    /// them.
+    fn list_order(&self, s: usize, container: ItemId) -> Option<Vec<(usize, &Item)>> {
+        let station = &self.stations[s];
+        let list = station.lists.get(&container)?;
         let known = self.playback.item(container)?;
         let of = |entry: &Item| Context {
-            profile: Some(&self.active),
+            profile: Some(&station.active),
             item_type: entry.item_type,
             item: Some(entry.id),
             ..Context::default()
@@ -992,7 +1099,7 @@ impl Core {
             .collect();
         let sort = self
             .behaviours
-            .value(SORT, &self.context(known, list.from.as_ref()));
+            .value(SORT, &context(&station.active, known, list.from.as_ref()));
         if matches!(sort, Some(Value::Text(word)) if word == BY_TITLE) {
             entries.sort_by(|a, b| (&a.2, a.0).cmp(&(&b.2, b.0)));
         }
@@ -1004,13 +1111,15 @@ impl Core {
         )
     }
 
-    /// The list of a container's entries as the active profile sees it: the entries the source listed in the order
-    /// `core.sort` says for the container where it was entered, without those `core.hidden` hides, each a key that
-    /// plays or enters it, under the container's name; with the household's template, or else with "back" first.
-    fn list_screen(&self, container: ItemId) -> Option<Screen> {
-        let list = self.lists.get(&container)?;
+    /// The list of a container's entries as the active profile of the station `s` sees it: the entries the source
+    /// listed in the order `core.sort` says for the container where it was entered, without those `core.hidden`
+    /// hides, each a key that plays or enters it, under the container's name; with the household's template, or else
+    /// with "back" first.
+    fn list_screen(&self, s: usize, container: ItemId) -> Option<Screen> {
+        let station = &self.stations[s];
+        let list = station.lists.get(&container)?;
         let known = self.playback.item(container)?;
-        let entries = self.list_order(container)?;
+        let entries = self.list_order(s, container)?;
         let back = (self.household_slots.iter())
             .any(|slot| slot.content == SlotContent::Action(Action::Back));
         let placement = |key: String, order: usize, target: Target| Placement {
@@ -1030,7 +1139,7 @@ impl Core {
             );
         let title = match self
             .behaviours
-            .value(LABEL, &self.context(known, list.from.as_ref()))
+            .value(LABEL, &context(&station.active, known, list.from.as_ref()))
         {
             Some(Value::Text(label)) if !label.is_empty() => label.clone(),
             _ => known.title.clone(),
@@ -1040,47 +1149,54 @@ impl Core {
         Some(screen.with_slots(self.household_slots.iter().cloned()))
     }
 
-    /// Makes the lists that surfaces show or may come back to again, as the behaviours or the profile now say, and
-    /// forgets the entries of the others.
-    fn remake_lists(&mut self) {
+    /// Makes the lists that surfaces of the station `s` show or may come back to again, as the behaviours or the
+    /// profile now say, and forgets the entries of the others.
+    fn remake_lists(&mut self, s: usize) {
         self.forget_lists();
-        let made: Vec<ScreenId> = self.navigation.made().cloned().collect();
+        let made: Vec<ScreenId> = self.stations[s].navigation.made().cloned().collect();
         for id in made {
             let ScreenId::Children(item) = id else {
                 continue;
             };
-            let screen = self.list_screen(item);
-            self.navigation.remake(&id, screen);
+            let screen = self.list_screen(s, item);
+            self.stations[s].navigation.remake(&id, screen);
         }
     }
 
-    /// Forgets the lists that no surface shows or may come back to, and the entries in them that nothing else uses.
+    /// Forgets the lists that no surface of their station shows or may come back to, and the entries in them that
+    /// nothing else uses.
     fn forget_lists(&mut self) {
-        let navigation = &self.navigation;
-        (self.lists).retain(|item, _| navigation.made().any(|id| *id == ScreenId::Children(*item)));
-        let lists = &self.lists;
+        for station in &mut self.stations {
+            let Station {
+                navigation, lists, ..
+            } = station;
+            lists.retain(|item, _| navigation.made().any(|id| *id == ScreenId::Children(*item)));
+        }
+        let stations = &self.stations;
         self.playback.forget_listed(|item| {
-            (lists.values()).any(|list| list.entries.iter().any(|entry| entry.id == item))
+            (stations.iter().flat_map(|station| station.lists.values()))
+                .any(|list| list.entries.iter().any(|entry| entry.id == item))
         });
     }
 
-    /// A digit pressed on the screen of a PIN. The last one asks the host to check the PIN; the screen shows how many
-    /// are entered, and takes no more while the check runs.
-    fn digit(&mut self, surface: SurfaceId, digit: u8) -> Vec<Output> {
-        let Some((ScreenId::Pin(profile), _)) = self.navigation.at(surface) else {
+    /// A digit pressed on the screen of a PIN on the station `s`. The last one asks the host to check the PIN; the
+    /// screen shows how many are entered, and takes no more while the check runs.
+    fn digit(&mut self, s: usize, surface: SurfaceId, digit: u8) -> Vec<Output> {
+        let station = &mut self.stations[s];
+        let Some((ScreenId::Pin(profile), _)) = station.navigation.at(surface) else {
             return Vec::new();
         };
-        let Some(chosen) = self.profiles.get(&profile).cloned() else {
+        let Some(chosen) = station.profiles.get(&profile).cloned() else {
             return Vec::new();
         };
         // Another surface may have started a PIN for another profile since: its digits are left, and this one starts
         // again (found by the review of A3).
         let mut outputs = Vec::new();
-        if let Some(other) = (self.pin.as_ref()).filter(|entry| entry.profile != profile) {
+        if let Some(other) = (station.pin.as_ref()).filter(|entry| entry.profile != profile) {
             let other = ScreenId::Pin(other.profile.clone());
-            outputs.extend(self.navigation.close(&other));
+            outputs.extend(station.navigation.close(&other));
         }
-        let entry = self.pin.get_or_insert_with(|| PinEntry {
+        let entry = station.pin.get_or_insert_with(|| PinEntry {
             profile: profile.clone(),
             surface,
             digits: String::new(),
@@ -1103,15 +1219,18 @@ impl Core {
         entry.digits.push(char::from(b'0' + digit));
         entry.wrong = false;
         let entered = entry.digits.len();
-        let id = ScreenId::Pin(profile.clone());
-        let screen = pin_screen(&chosen, PinShown::Entered(entered), &self.household_slots);
-        self.navigation.remake(&id, Some(screen));
         if entered < profile::PIN_DIGITS {
+            let id = ScreenId::Pin(profile);
+            let screen = pin_screen(&chosen, PinShown::Entered(entered), &self.household_slots);
+            station.navigation.remake(&id, Some(screen));
             return outputs;
         }
         self.checks = self.checks.wrapping_add(1);
         entry.checking = Some(self.checks);
         let pin = core::mem::take(&mut entry.digits);
+        let id = ScreenId::Pin(profile.clone());
+        let screen = pin_screen(&chosen, PinShown::Entered(entered), &self.household_slots);
+        station.navigation.remake(&id, Some(screen));
         outputs.push(Output::Effect(Effect::CheckPin {
             profile,
             pin,
@@ -1120,71 +1239,75 @@ impl Core {
         outputs
     }
 
-    /// The host checked a PIN. The right one switches the station to its profile; a wrong one is said, and the
-    /// digits start again, until so many wrong ones in a row lock the switching for a while and every screen of a
-    /// PIN is left. A profile without a PIN kept leaves its digits, and is not counted.
+    /// The host checked a PIN. The right one switches the station where it was entered to its profile; a wrong one is
+    /// said, and the digits start again, until so many wrong ones in a row lock the station's switching for a while and
+    /// every screen of a PIN on it is left. A profile without a PIN kept leaves its digits, and is not counted.
     fn pin_checked(&mut self, profile: ConfigKey, outcome: PinOutcome, check: u32) -> Vec<Output> {
-        let checked = (self.pin.as_ref())
-            .is_some_and(|entry| entry.profile == profile && entry.checking == Some(check));
-        if !checked {
+        // The number of a check is the node's, so it names the station whose PIN it checked.
+        let Some(s) = self.stations.iter().position(|station| {
+            (station.pin.as_ref())
+                .is_some_and(|entry| entry.profile == profile && entry.checking == Some(check))
+        }) else {
             return Vec::new();
-        }
-        let Some(PinEntry { surface, .. }) = self.pin.take() else {
+        };
+        let station = &mut self.stations[s];
+        let Some(PinEntry { surface, .. }) = station.pin.take() else {
             return Vec::new();
         };
         let id = ScreenId::Pin(profile.clone());
         // Digits that every surface left while they were checked were taken back: their answer switches nothing and
         // counts for nothing (found by the review of A3).
-        if !self.navigation.shows(&id) {
+        if !station.navigation.shows(&id) {
             return Vec::new();
         }
         match outcome {
             PinOutcome::Right => {
-                let counted = self.failures > 0;
-                self.failures = 0;
+                let counted = station.failures > 0;
+                station.failures = 0;
                 if counted {
-                    self.keep_lockout();
+                    self.keep_lockout(s);
                 }
-                let mut outputs = self.switch_profile(profile, Switch::Asked);
+                let mut outputs = self.switch_profile(s, profile, Switch::Asked);
                 // A profile that can no longer be chosen leaves its digits too.
-                outputs.extend(self.navigation.close(&id));
+                outputs.extend(self.stations[s].navigation.close(&id));
                 return outputs;
             }
             PinOutcome::NotSet => {
                 let mut outputs = vec![Output::Event(Event::PinNotSet { profile })];
-                outputs.extend(self.navigation.close(&id));
+                outputs.extend(station.navigation.close(&id));
                 return outputs;
             }
             PinOutcome::Wrong => {}
         }
-        self.failures = self.failures.saturating_add(1);
+        station.failures = station.failures.saturating_add(1);
         let mut outputs = vec![Output::Event(Event::PinRefused {
+            station: station.key.clone(),
             surface,
             profile: profile.clone(),
-            failures: self.failures,
+            failures: station.failures,
         })];
-        let lockout = self.profiles.lockout();
-        if self.failures >= lockout.failures {
-            self.failures = 0;
-            self.locked = Some(u64::from(lockout.seconds) * 1000);
+        let lockout = station.profiles.lockout();
+        if station.failures >= lockout.failures {
+            station.failures = 0;
+            station.locked = Some(u64::from(lockout.seconds) * 1000);
             outputs.push(Output::Event(Event::SwitchingLocked {
+                station: station.key.clone(),
                 seconds: lockout.seconds,
             }));
-            self.keep_lockout();
-            let open: Vec<ScreenId> = (self.navigation.made())
+            let open: Vec<ScreenId> = (station.navigation.made())
                 .filter(|id| matches!(id, ScreenId::Pin(_)))
                 .cloned()
                 .collect();
             for id in open {
-                outputs.extend(self.navigation.close(&id));
+                outputs.extend(station.navigation.close(&id));
             }
+            self.keep_lockout(s);
             return outputs;
         }
-        self.keep_lockout();
-        if let Some(chosen) = self.profiles.get(&profile) {
+        if let Some(chosen) = station.profiles.get(&profile) {
             let screen = pin_screen(chosen, PinShown::Wrong, &self.household_slots);
-            self.navigation.remake(&id, Some(screen));
-            self.pin = Some(PinEntry {
+            station.navigation.remake(&id, Some(screen));
+            station.pin = Some(PinEntry {
                 profile,
                 surface,
                 digits: String::new(),
@@ -1192,113 +1315,134 @@ impl Core {
                 wrong: true,
             });
         }
+        self.keep_lockout(s);
         outputs
     }
 
-    /// Keeps the count of wrong PINs and the lock they set, so that a restart, as pulling the plug, does not lift
-    /// them (F-PRF-10). The lock is kept with the time it had when it was set: time the node is off does not count.
-    fn keep_lockout(&mut self) {
-        let locked = self
-            .locked
+    /// Keeps the count of wrong PINs on the station `s` and the lock they set, so that a restart, as pulling the plug,
+    /// does not lift them (F-PRF-10). The lock is kept with the time it had when it was set: time the node is off does
+    /// not count.
+    fn keep_lockout(&mut self, s: usize) {
+        let station = &self.stations[s];
+        let locked = (station.locked)
             .map(|left| format!("{left}"))
             .unwrap_or_default();
-        self.keep(storage::Write::Put {
+        let write = storage::Write::Put {
             collection: PIN.into(),
-            key: LOCKOUT.into(),
-            value: format!("{}:{locked}", self.failures).into_bytes(),
-        });
+            key: lockout_key(&station.key),
+            value: format!("{}:{locked}", station.failures).into_bytes(),
+        };
+        self.keep(write);
     }
 
-    /// After a change of the configuration: with no profile that has a PIN, wrong PINs count no more and lock
-    /// nothing; a lock is at most as long as the lockout is now (found by the review of A3).
-    fn settle_lockout(&mut self) -> Vec<Output> {
-        let before = (self.failures, self.locked);
+    /// After a change of the configuration of the station `s`: with no profile that has a PIN, wrong PINs count no
+    /// more and lock nothing; a lock is at most as long as the lockout is now (found by the review of A3).
+    fn settle_lockout(&mut self, s: usize) -> Vec<Output> {
+        let station = &mut self.stations[s];
+        let before = (station.failures, station.locked);
         let mut outputs = Vec::new();
-        if !self.profiles.selectable().iter().any(|profile| profile.pin) {
-            self.failures = 0;
-            if self.locked.take().is_some() {
-                outputs.push(Output::Event(Event::SwitchingUnlocked));
+        if !station
+            .profiles
+            .selectable()
+            .iter()
+            .any(|profile| profile.pin)
+        {
+            station.failures = 0;
+            if station.locked.take().is_some() {
+                outputs.push(Output::Event(Event::SwitchingUnlocked {
+                    station: station.key.clone(),
+                }));
             }
         } else {
-            let longest = u64::from(self.profiles.lockout().seconds) * 1000;
-            self.locked = self.locked.map(|left| left.min(longest));
+            let longest = u64::from(station.profiles.lockout().seconds) * 1000;
+            station.locked = station.locked.map(|left| left.min(longest));
         }
-        if (self.failures, self.locked) != before {
-            self.keep_lockout();
+        if (station.failures, station.locked) != before {
+            self.keep_lockout(s);
         }
         outputs
     }
 
-    /// Takes back the count of wrong PINs and the lock as they were kept, the lock at most as long as the lockout
-    /// is now. A record that is not understood is passed over.
+    /// Takes back the count of wrong PINs and the lock of each station as they were kept, the lock at most as long as
+    /// the station's lockout is now. A record that is not understood is passed over.
     fn restore_lockout(&mut self, records: &[storage::Record]) -> Vec<Output> {
-        let Some(record) = records.iter().find(|record| record.key == LOCKOUT) else {
-            return Vec::new();
-        };
-        let Some((failures, locked)) = core::str::from_utf8(&record.value)
-            .ok()
-            .and_then(|text| text.split_once(':'))
-        else {
-            return Vec::new();
-        };
-        let Ok(failures) = failures.parse::<u32>() else {
-            return Vec::new();
-        };
-        // With no profile that has a PIN, what was kept counts for nothing, and is kept so.
-        if !self.profiles.selectable().iter().any(|profile| profile.pin) {
-            if failures > 0 || !locked.is_empty() {
-                self.keep_lockout();
+        let mut outputs = Vec::new();
+        for s in 0..self.stations.len() {
+            let key = lockout_key(&self.stations[s].key);
+            let Some(record) = records.iter().find(|record| record.key == key) else {
+                continue;
+            };
+            let Some((failures, locked)) = core::str::from_utf8(&record.value)
+                .ok()
+                .and_then(|text| text.split_once(':'))
+            else {
+                continue;
+            };
+            let Ok(failures) = failures.parse::<u32>() else {
+                continue;
+            };
+            let station = &mut self.stations[s];
+            // With no profile that has a PIN, what was kept counts for nothing, and is kept so.
+            if !station
+                .profiles
+                .selectable()
+                .iter()
+                .any(|profile| profile.pin)
+            {
+                if failures > 0 || !locked.is_empty() {
+                    self.keep_lockout(s);
+                }
+                continue;
             }
-            return Vec::new();
+            station.failures = failures;
+            let longest = u64::from(station.profiles.lockout().seconds) * 1000;
+            station.locked = locked
+                .parse::<u64>()
+                .ok()
+                .filter(|left| *left > 0)
+                .map(|left| left.min(longest));
+            if let Some(left) = station.locked {
+                outputs.push(Output::Event(Event::SwitchingLocked {
+                    station: station.key.clone(),
+                    seconds: left.div_ceil(1000) as u32,
+                }));
+            }
         }
-        self.failures = failures;
-        let longest = u64::from(self.profiles.lockout().seconds) * 1000;
-        self.locked = locked
-            .parse::<u64>()
-            .ok()
-            .filter(|left| *left > 0)
-            .map(|left| left.min(longest));
-        match self.locked {
-            Some(left) => vec![Output::Event(Event::SwitchingLocked {
-                seconds: left.div_ceil(1000) as u32,
-            })],
-            None => Vec::new(),
-        }
+        outputs
     }
 
-    /// Makes the switcher and the screens of PINs that surfaces show or may come back to again, for the profiles as
-    /// they are now: a PIN whose profile no longer has one, or can no longer be chosen, is gone, and so is its entry.
-    fn remake_profile_screens(&mut self, profiles: &Profiles) {
-        let made: Vec<ScreenId> = self.navigation.made().cloned().collect();
+    /// Makes the switcher and the screens of PINs that surfaces of the station `s` show or may come back to again, for
+    /// its profiles as they are now: a PIN whose profile no longer has one, or can no longer be chosen, is gone, and so
+    /// is its entry.
+    fn remake_profile_screens(&mut self, s: usize, profiles: &Profiles) {
+        let station = &mut self.stations[s];
+        let made: Vec<ScreenId> = station.navigation.made().cloned().collect();
         for id in made {
             match &id {
                 ScreenId::Profiles => {
                     let screen = switcher_screen(profiles, &self.household_slots);
-                    self.navigation.remake(&id, Some(screen));
+                    station.navigation.remake(&id, Some(screen));
                 }
                 ScreenId::Pin(profile) => {
                     let chosen = profiles.get(profile).filter(|chosen| chosen.pin);
-                    let shown = match (self.pin.as_ref()).filter(|entry| entry.profile == *profile)
-                    {
-                        Some(entry) if entry.wrong => PinShown::Wrong,
-                        // The digits are taken for the check that runs.
-                        Some(entry) if entry.checking.is_some() => {
-                            PinShown::Entered(profile::PIN_DIGITS)
-                        }
-                        Some(entry) => PinShown::Entered(entry.digits.len()),
-                        None => PinShown::Entered(0),
-                    };
+                    let shown =
+                        match (station.pin.as_ref()).filter(|entry| entry.profile == *profile) {
+                            Some(entry) if entry.wrong => PinShown::Wrong,
+                            // The digits are taken for the check that runs.
+                            Some(entry) if entry.checking.is_some() => {
+                                PinShown::Entered(profile::PIN_DIGITS)
+                            }
+                            Some(entry) => PinShown::Entered(entry.digits.len()),
+                            None => PinShown::Entered(0),
+                        };
                     let screen =
                         chosen.map(|chosen| pin_screen(chosen, shown, &self.household_slots));
                     if screen.is_none()
-                        && self
-                            .pin
-                            .as_ref()
-                            .is_some_and(|entry| entry.profile == *profile)
+                        && (station.pin.as_ref()).is_some_and(|entry| entry.profile == *profile)
                     {
-                        self.pin = None;
+                        station.pin = None;
                     }
-                    self.navigation.remake(&id, screen);
+                    station.navigation.remake(&id, screen);
                 }
                 ScreenId::Library(_) | ScreenId::Children(_) => {}
             }
@@ -1314,19 +1458,24 @@ impl Core {
         else {
             return Vec::new();
         };
-        if self.navigation.at(surface) != entering.at {
+        let Some(s) = self.station_of(surface) else {
+            return Vec::new();
+        };
+        if self.stations[s].navigation.at(surface) != entering.at {
             return Vec::new();
         }
         self.playback.learn(&entries);
         let from = entering.from;
-        self.lists.insert(item, List { entries, from });
-        let outputs = match self.list_screen(item) {
-            Some(screen) => (self.navigation).open(surface, ScreenId::Children(item), screen),
+        self.stations[s].lists.insert(item, List { entries, from });
+        let screen = self.list_screen(s, item);
+        let navigation = &mut self.stations[s].navigation;
+        let outputs = match screen {
+            Some(screen) => navigation.open(surface, ScreenId::Children(item), screen),
             // The container left the configuration while its source answered: the press led nowhere, as if the
             // source had not listed it.
             None => {
-                if self.navigation.at(surface) == entering.at {
-                    self.navigation.refuse(surface, entering.key);
+                if navigation.at(surface) == entering.at {
+                    navigation.refuse(surface, entering.key);
                 }
                 vec![Output::Event(Event::EntriesNotListed { surface, item })]
             }
@@ -1349,26 +1498,106 @@ impl Core {
         else {
             return Vec::new();
         };
-        if self.navigation.at(surface) == entering.at {
-            self.navigation.refuse(surface, entering.key);
+        if let Some(s) = self.station_of(surface) {
+            let navigation = &mut self.stations[s].navigation;
+            if navigation.at(surface) == entering.at {
+                navigation.refuse(surface, entering.key);
+            }
         }
         vec![Output::Event(Event::EntriesNotListed { surface, item })]
     }
 
-    /// The output did not pause or go on as a press asked: the key is marked as refused, if the surface still shows
-    /// it where it was.
-    fn not_toggled(&mut self, output: ConfigKey) -> Vec<Output> {
-        match self.toggled.take() {
+    /// The output of the station `s` did not pause or go on as a press asked: the key is marked as refused, if the
+    /// surface still shows it where it was.
+    fn not_toggled(&mut self, s: usize, output: ConfigKey) -> Vec<Output> {
+        let station = &mut self.stations[s];
+        match station.toggled.take() {
             Some(Toggled {
                 surface, key, at, ..
             }) => {
-                if self.navigation.at(surface) == at {
-                    self.navigation.refuse(surface, key);
+                if station.navigation.at(surface) == at {
+                    station.navigation.refuse(surface, key);
                 }
                 vec![Output::Event(Event::PlayPauseRefused { surface, output })]
             }
             None => Vec::new(),
         }
+    }
+
+    /// A surface leaves its station: what waits for a press on it is dropped, and where it was is remembered under its
+    /// name.
+    fn detach(&mut self, surface: SurfaceId) -> Vec<Output> {
+        self.entering.remove(&surface);
+        let Some(s) = self.station_of(surface) else {
+            self.surfaces.remove(&surface);
+            return Vec::new();
+        };
+        self.surfaces.remove(&surface);
+        let station = &mut self.stations[s];
+        if (station.toggled.as_ref()).is_some_and(|toggled| toggled.surface == surface) {
+            station.toggled = None;
+        }
+        station.lights.detach(surface);
+        let outputs = station.navigation.detach(surface);
+        self.forget_lists();
+        outputs
+    }
+
+    /// The setup of the station `s` changed, after the household's screens, behaviours, items and template did.
+    fn station_changed(&mut self, s: usize, setup: StationSetup, same_items: bool) -> Vec<Output> {
+        let returned_after = self.stations[s].returns_after();
+        let station = &self.stations[s];
+        // The active profile stays while it can still be chosen; otherwise the station goes back to its default, as
+        // a switch would.
+        let profile = match setup.profiles.get(&station.active) {
+            Some(profile) => profile.clone(),
+            None => setup.profiles.default_profile().clone(),
+        };
+        let switched = profile.key != station.active;
+        let shown = shown(&self.screens, &self.behaviours, &profile.key);
+        let keys = switched || station.navigation.differs(&shown, &profile.home);
+        let output = setup.output != station.output;
+        // The mark of a refused press goes when what a key means or plays may be something else now.
+        let marks = !keys && !output && same_items;
+        let station = &mut self.stations[s];
+        // A press on play and pause waits for its answer while the keys and the output are as they were: items that
+        // only their sources changed, as the node finds every minute (D20), leave it.
+        if keys || output {
+            station.toggled = None;
+        }
+        let mut outputs = Vec::new();
+        // Every surface goes home first, so that the new screens find it there: settling it then moves it nowhere,
+        // and it is told once where it is.
+        if switched {
+            let from = core::mem::replace(&mut station.active, profile.key.clone());
+            station.idle = 0;
+            outputs.push(Output::Event(Event::ProfileSwitched {
+                station: station.key.clone(),
+                profile: profile.key.clone(),
+                from,
+                why: Switch::Unselectable,
+            }));
+            outputs.extend(station.navigation.restart(profile.home.clone()));
+        }
+        station.output = setup.output;
+        // The lists are made again with the new items, behaviours and template before the surfaces are settled on
+        // them, so that a list that is shorter now leaves a surface on a page it has, and one whose container is gone
+        // is left as a screen that is gone.
+        self.remake_lists(s);
+        self.remake_profile_screens(s, &setup.profiles);
+        let station = &mut self.stations[s];
+        outputs.extend(station.navigation.set(shown, profile.home.clone(), marks));
+        outputs.extend(station.lights.set(setup.light));
+        station.volumes.set_ceiling(profile.volume_ceiling);
+        station.profiles = setup.profiles;
+        outputs.extend(self.settle_lockout(s));
+        // A return that the change brought, or changed, counts from the change: time that went by while the station
+        // could not return does not send it back at once (found by the review of A2).
+        let station = &mut self.stations[s];
+        if station.returns_after() != returned_after {
+            station.idle = 0;
+        }
+        outputs
     }
 
     /// Takes one input and returns what follows from it: first the events, then the tiles that changed, then
@@ -1379,43 +1608,60 @@ impl Core {
                 surface,
                 grid,
                 name,
-            } => {
-                let mut outputs = self.navigation.attach(surface, grid, name);
-                outputs.extend(self.lights.attach(surface));
-                outputs
-            }
-            Input::SurfaceDetached { surface } => {
-                self.entering.remove(&surface);
-                if self
-                    .toggled
-                    .as_ref()
-                    .is_some_and(|toggled| toggled.surface == surface)
-                {
-                    self.toggled = None;
+                station,
+            } => match self.station(&station) {
+                Some(s) => {
+                    // A surface the host attaches again without detaching it first leaves the station it was on.
+                    let mut outputs = match self.surfaces.contains_key(&surface) {
+                        true => self.detach(surface),
+                        false => Vec::new(),
+                    };
+                    self.surfaces.insert(surface, station);
+                    let station = &mut self.stations[s];
+                    outputs.extend(station.navigation.attach(surface, grid, name));
+                    outputs.extend(station.lights.attach(surface));
+                    outputs
                 }
-                self.lights.detach(surface);
-                let outputs = self.navigation.detach(surface);
-                self.forget_lists();
-                outputs
-            }
-            Input::KeyPressed { surface, key } => {
-                // Any input on a surface is someone at the station, also a press that only wakes it.
-                self.idle = 0;
-                match self.lights.press(surface) {
-                    // The press woke the surface; whoever pressed could not see what the key was.
-                    Some(woke) => woke,
-                    None => self.press(surface, key),
+                None => vec![Output::Event(Event::SurfaceRefused { surface, station })],
+            },
+            Input::SurfaceDetached { surface } => self.detach(surface),
+            Input::KeyPressed { surface, key } => match self.station_of(surface) {
+                Some(s) => {
+                    // Any input on a surface is someone at the station, also a press that only wakes it.
+                    let station = &mut self.stations[s];
+                    station.idle = 0;
+                    match station.lights.press(surface) {
+                        // The press woke the surface; whoever pressed could not see what the key was.
+                        Some(woke) => woke,
+                        None => self.press(s, surface, key),
+                    }
                 }
-            }
-            Input::KeyChosen { surface, key } => {
-                self.idle = 0;
-                // Whoever chose saw the screen: the surface wakes and the key does what it says.
-                let mut outputs = self.lights.press(surface).unwrap_or_default();
-                outputs.extend(self.press(surface, key));
-                outputs
-            }
-            Input::BrightnessNotSet { surface } => self.lights.cannot_dim(surface),
-            Input::SwitchProfile { profile } => self.switch_profile(profile, Switch::Asked),
+                None => Vec::new(),
+            },
+            Input::KeyChosen { surface, key } => match self.station_of(surface) {
+                Some(s) => {
+                    // Whoever chose saw the screen: the surface wakes and the key does what it says.
+                    let station = &mut self.stations[s];
+                    station.idle = 0;
+                    let mut outputs = station.lights.press(surface).unwrap_or_default();
+                    outputs.extend(self.press(s, surface, key));
+                    outputs
+                }
+                None => Vec::new(),
+            },
+            Input::BrightnessNotSet { surface } => match self.station_of(surface) {
+                Some(s) => self.stations[s].lights.cannot_dim(surface),
+                None => Vec::new(),
+            },
+            Input::SwitchProfile { station, profile } => match self.station(&station) {
+                Some(s) => self.switch_profile(s, profile, Switch::Asked),
+                None => vec![Output::Event(Event::ProfileSwitchRefused {
+                    station,
+                    profile,
+                    why: SwitchRefusal::Unselectable,
+                    surface: None,
+                })],
+            },
             Input::Restored {
                 collection,
                 records,
@@ -1460,114 +1706,126 @@ impl Core {
             } => self.listed(surface, item, entries),
             Input::EntriesNotListed { surface, item } => self.not_listed(surface, item),
             Input::TimePassed { millis } => {
-                // A profile that stays while its own session plays does not count that time (F-PRF-12).
-                match self.held() {
-                    true => self.idle = 0,
-                    false => self.idle = self.idle.saturating_add(u64::from(millis)),
-                }
-                let mut outputs = match self.returns_after() {
-                    Some(after) if self.idle >= after => {
-                        let default = self.profiles.default_profile().key.clone();
-                        self.switch_profile(default, Switch::Returned)
+                let mut outputs = Vec::new();
+                for s in 0..self.stations.len() {
+                    // A profile that stays while its own session plays does not count that time (F-PRF-12).
+                    let held = self.held(s);
+                    let station = &mut self.stations[s];
+                    match held {
+                        true => station.idle = 0,
+                        false => station.idle = station.idle.saturating_add(u64::from(millis)),
                     }
-                    _ => Vec::new(),
-                };
-                if let Some(left) = self.locked {
-                    match left.checked_sub(u64::from(millis)).filter(|left| *left > 0) {
-                        Some(left) => self.locked = Some(left),
-                        None => {
-                            self.locked = None;
-                            outputs.push(Output::Event(Event::SwitchingUnlocked));
-                            // Or a lock that is over would come back with a restart (found by the review of A3).
-                            self.keep_lockout();
+                    if station
+                        .returns_after()
+                        .is_some_and(|after| station.idle >= after)
+                    {
+                        let default = station.profiles.default_profile().key.clone();
+                        outputs.extend(self.switch_profile(s, default, Switch::Returned));
+                    }
+                    let station = &mut self.stations[s];
+                    if let Some(left) = station.locked {
+                        match left.checked_sub(u64::from(millis)).filter(|left| *left > 0) {
+                            Some(left) => station.locked = Some(left),
+                            None => {
+                                station.locked = None;
+                                outputs.push(Output::Event(Event::SwitchingUnlocked {
+                                    station: station.key.clone(),
+                                }));
+                                // Or a lock that is over would come back with a restart (found by the review of A3).
+                                self.keep_lockout(s);
+                            }
                         }
                     }
+                    outputs.extend(self.stations[s].lights.pass(millis));
                 }
-                outputs.extend(self.lights.pass(millis));
                 outputs.extend(self.playback.pass(millis));
-                outputs.extend(self.volumes.pass(millis));
-                if let Some(toggled) = self.toggled.as_mut() {
-                    toggled.waited = toggled.waited.saturating_add(u64::from(millis));
-                    if toggled.waited >= TOGGLE_ANSWER.as_millis() as u64 {
-                        let output = self.playback.default_output().clone();
-                        outputs.push(Output::Event(Event::PlayPauseUnanswered {
-                            output: output.clone(),
-                        }));
-                        outputs.extend(self.not_toggled(output));
+                for s in 0..self.stations.len() {
+                    let station = &mut self.stations[s];
+                    outputs.extend(station.volumes.pass(millis));
+                    if let Some(toggled) = station.toggled.as_mut() {
+                        toggled.waited = toggled.waited.saturating_add(u64::from(millis));
+                        if toggled.waited >= TOGGLE_ANSWER.as_millis() as u64 {
+                            let output = station.output.clone();
+                            outputs.push(Output::Event(Event::PlayPauseUnanswered {
+                                output: output.clone(),
+                            }));
+                            outputs.extend(self.not_toggled(s, output));
+                        }
                     }
                 }
                 outputs
             }
             Input::SetupChanged { setup } => {
-                let setup = *setup;
-                let returned_after = self.returns_after();
-                // The active profile stays while it can still be chosen; otherwise the station goes back to its
-                // default, as a switch would.
-                let profile = match setup.profiles.get(&self.active) {
-                    Some(profile) => profile.clone(),
-                    None => setup.profiles.default_profile().clone(),
-                };
-                let switched = profile.key != self.active;
-                let shown = shown(&setup.screens, &setup.behaviours, &profile.key);
-                let keys = switched || self.navigation.differs(&shown, &profile.home);
-                let output = setup.default_output != *self.playback.default_output();
-                // A press on play and pause waits for its answer while the keys and the output are as they were:
-                // items that only their sources changed, as the node finds every minute (D20), leave it.
-                if keys || output {
-                    self.toggled = None;
-                }
-                // The mark of a refused press goes when what a key means or plays may be something else now.
-                let marks = !keys && !output && self.playback.has_items(&setup.items);
+                let Setup {
+                    screens,
+                    stations,
+                    items,
+                    transformers,
+                    behaviours,
+                    household_slots,
+                    finished_rule,
+                } = *setup;
+                let same_items = self.playback.has_items(&items);
+                // What the household shares changes first: the stations' lists and screens are made again from it.
+                self.screens = screens;
+                self.behaviours = behaviours;
+                self.household_slots = household_slots;
+                self.progresses.rule = finished_rule;
+                let played_on: Vec<ConfigKey> = (stations.iter())
+                    .map(|station| station.output.clone())
+                    .collect();
+                self.playback.set(items, &played_on, transformers);
+                // The stations follow the setup's order. One that left it goes with its surfaces, which the host
+                // attaches to a station of the new setup if they belong to one.
+                let mut before = core::mem::take(&mut self.stations);
                 let mut outputs = Vec::new();
-                if switched {
-                    let from = core::mem::replace(&mut self.active, profile.key.clone());
-                    self.idle = 0;
-                    outputs.push(Output::Event(Event::ProfileSwitched {
-                        profile: profile.key.clone(),
-                        from,
-                        why: Switch::Unselectable,
-                    }));
+                for setup in stations {
+                    match before.iter().position(|station| station.key == setup.key) {
+                        Some(at) => {
+                            self.stations.push(before.swap_remove(at));
+                            let s = self.stations.len() - 1;
+                            outputs.extend(self.station_changed(s, setup, same_items));
+                        }
+                        None => {
+                            let station = Station::new(setup, &self.screens, &self.behaviours);
+                            self.stations.push(station);
+                        }
+                    }
                 }
-                // Every surface goes home first, so that the new screens find it there: settling it then moves it
-                // nowhere, and it is told once where it is.
-                if switched {
-                    outputs.extend(self.navigation.restart(profile.home.clone()));
+                let left: Vec<ConfigKey> = before.into_iter().map(|station| station.key).collect();
+                let gone: Vec<SurfaceId> = (self.surfaces.iter())
+                    .filter(|(_, station)| left.contains(station))
+                    .map(|(surface, _)| *surface)
+                    .collect();
+                for surface in gone {
+                    self.surfaces.remove(&surface);
+                    self.entering.remove(&surface);
                 }
-                // The lists are made again with the new items, behaviours and template before the surfaces are settled
-                // on them, so that a list that is shorter now leaves a surface on a page it has, and one whose
-                // container is gone is left as a screen that is gone.
-                self.behaviours = setup.behaviours;
-                self.household_slots = setup.household_slots;
-                self.progresses.rule = setup.finished_rule;
-                self.playback
-                    .set(setup.items, setup.default_output, setup.transformers);
-                self.remake_lists();
-                self.remake_profile_screens(&setup.profiles);
-                outputs.extend(self.navigation.set(shown, profile.home.clone(), marks));
                 self.forget_lists();
-                self.screens = setup.screens;
-                outputs.extend(self.lights.set(setup.light));
-                self.volumes.set_ceiling(profile.volume_ceiling);
-                self.profiles = setup.profiles;
-                outputs.extend(self.settle_lockout());
-                // A return that the change brought, or changed, counts from the change: time that went by while
-                // the station could not return does not send it back at once (found by the review of A2).
-                if self.returns_after() != returned_after {
-                    self.idle = 0;
-                }
                 outputs
             }
             Input::OutputAttached { output, accepts } => {
-                self.volumes.attach(output.clone());
+                // Every station knows each output's volume, so that one whose output changes knows it at once.
+                for station in &mut self.stations {
+                    station.volumes.attach(output.clone());
+                }
                 self.playback.attach(output, accepts)
             }
             Input::OutputDetached { output } => {
-                self.volumes.detach(&output);
+                for station in &mut self.stations {
+                    station.volumes.detach(&output);
+                }
                 self.playback.detach(&output)
             }
-            Input::VolumeChanged { output, percent } => self.volumes.reported(&output, percent),
-            Input::VolumeNotSet { output } => self.volumes.not_set(&output),
-            Input::PlayPauseNotDone { output } => self.not_toggled(output),
+            Input::VolumeChanged { output, percent } => (self.stations.iter_mut())
+                .flat_map(|station| station.volumes.reported(&output, percent))
+                .collect(),
+            Input::VolumeNotSet { output } => (self.stations.iter_mut())
+                .flat_map(|station| station.volumes.not_set(&output))
+                .collect(),
+            Input::PlayPauseNotDone { output } => (self.stations_on(&output).into_iter())
+                .flat_map(|s| self.not_toggled(s, output.clone()))
+                .collect(),
             Input::OutputDeclared { output, accepts } => self.playback.declare(&output, accepts),
             Input::StopRequested { output } => self.playback.stop(output),
             Input::TransportChanged {
@@ -1578,19 +1836,21 @@ impl Core {
                 // What came of a press on play and pause: the state asked for, the one it had, which is a refusal
                 // the output could only say this way, or the end of what played.
                 let mut outputs = Vec::new();
-                if let Some(toggled) = self.toggled.clone()
-                    && output == *self.playback.default_output()
-                    && toggled.play == Some(play)
-                {
-                    match state {
-                        // Going on may take a while, as a station that is opened again does: it is under way.
-                        Transport::Transitioning if toggled.wanted == Transport::Playing => {
-                            self.toggled = None
+                for s in self.stations_on(&output) {
+                    let station = &mut self.stations[s];
+                    if let Some(toggled) = station.toggled.clone()
+                        && toggled.play == Some(play)
+                    {
+                        match state {
+                            // Going on may take a while, as a station that is opened again does: it is under way.
+                            Transport::Transitioning if toggled.wanted == Transport::Playing => {
+                                station.toggled = None
+                            }
+                            Transport::Transitioning => {}
+                            state if state == toggled.wanted => station.toggled = None,
+                            Transport::Stopped => station.toggled = None,
+                            _ => outputs.extend(self.not_toggled(s, output.clone())),
                         }
-                        Transport::Transitioning => {}
-                        state if state == toggled.wanted => self.toggled = None,
-                        Transport::Stopped => self.toggled = None,
-                        _ => outputs = self.not_toggled(output.clone()),
                     }
                 }
                 outputs.extend(self.playback.transport_changed(output, play, state));
@@ -1621,6 +1881,7 @@ impl Core {
             let item = following.queue.item();
             let start_ms = self.progresses.start(&following.owner, item);
             let played = (self.playback).play(
+                &following.output,
                 following.surface,
                 item,
                 None,
@@ -1635,14 +1896,18 @@ impl Core {
                 }
             }
         }
-        let profile = (self.profiles.get(&self.active)).unwrap_or(self.profiles.default_profile());
-        let tiles = self.navigation.refresh(
-            &self.playback,
-            &self.profiles,
-            profile,
-            &self.behaviours,
-            &self.progresses,
-        );
+        let mut tiles = Vec::new();
+        for station in &mut self.stations {
+            let profiles = &station.profiles;
+            let profile = (profiles.get(&station.active)).unwrap_or(profiles.default_profile());
+            tiles.extend(station.navigation.refresh(
+                self.playback.on(&station.output),
+                profiles,
+                profile,
+                &self.behaviours,
+                &self.progresses,
+            ));
+        }
         // What the step asked to keep goes last, as one batch, after what anyone sees or hears.
         let kept = (!self.pending.is_empty()).then(|| {
             Output::Effect(Effect::Store {
@@ -1683,6 +1948,26 @@ enum PinShown {
     Entered(usize),
     /// The last PIN was wrong, and none is entered.
     Wrong,
+}
+
+/// The context of the behaviours of an item for `profile`, where it was pressed: a placement of a library screen gives
+/// the screen's and the placement's rungs; an entry of a list gives none.
+fn context<'a>(profile: &'a ConfigKey, item: &Item, from: Option<&'a Origin>) -> Context<'a> {
+    let screen = from.and_then(|from| from.screen.library());
+    Context {
+        profile: Some(profile),
+        item_type: item.item_type,
+        screen,
+        placement: from
+            .filter(|_| screen.is_some())
+            .map(|from| &from.placement),
+        item: Some(item.id),
+    }
+}
+
+/// The key of the record of a station's wrong PINs and lock in [`PIN`].
+fn lockout_key(station: &ConfigKey) -> String {
+    format!("{LOCKOUT}/{station}")
 }
 
 /// "Back" first, for the switcher and the digits of a PIN, whatever the household's template has: its slot of "back"
@@ -1805,15 +2090,22 @@ mod tests {
     fn core() -> Core {
         let home: ConfigKey = "home".parse().unwrap();
         Core::new(Setup {
+            stations: vec![StationSetup {
+                key: "home".parse().unwrap(),
+                profiles: Profiles::one(Profile::new(
+                    "family".parse().unwrap(),
+                    "Family",
+                    home.clone(),
+                )),
+                output: "speaker".parse().unwrap(),
+                light: None,
+            }],
             screens: BTreeMap::from([(
                 home.clone(),
                 Screen::new(home.clone(), "Home", []).unwrap(),
             )]),
-            profiles: Profiles::one(Profile::new("family".parse().unwrap(), "Family", home)),
             items: Vec::new(),
-            default_output: "speaker".parse().unwrap(),
             transformers: Vec::new(),
-            light: None,
             behaviours: Default::default(),
             household_slots: Vec::new(),
             finished_rule: Default::default(),

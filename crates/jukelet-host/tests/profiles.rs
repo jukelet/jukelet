@@ -532,7 +532,7 @@ fn the_blocked_interactions_are_journaled_and_given() {
     store
         .apply(vec![Write::Put {
             collection: "pin".into(),
-            key: "lockout".into(),
+            key: "lockout/demo".into(),
             value: b"0:60000".to_vec(),
         }])
         .unwrap();

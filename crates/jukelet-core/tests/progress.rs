@@ -5,7 +5,9 @@
 use jukelet_core::profile::{Profile, Profiles};
 use jukelet_core::progress::{FinishedRule, Progress};
 use jukelet_core::storage::{Record, Write};
-use jukelet_core::{Core, Effect, Event, Input, Output, PlayId, Setup, SurfaceId, Transport};
+use jukelet_core::{
+    Core, Effect, Event, Input, Output, PlayId, Setup, StationSetup, SurfaceId, Transport,
+};
 use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::item::Item;
 use jukelet_domain::layout::Grid;
@@ -60,12 +62,15 @@ fn setup(rule: FinishedRule) -> Setup {
     let family = Profile::new(key("family"), "Family", key("home"));
     let leo = Profile::new(key("leo"), "Leo", key("home"));
     Setup {
+        stations: vec![StationSetup {
+            key: "home".parse().unwrap(),
+            profiles: Profiles::new(vec![family, leo], &key("family")).unwrap(),
+            output: key("speaker"),
+            light: None,
+        }],
         screens: BTreeMap::from([(key("home"), Screen::new(key("home"), "Home", home).unwrap())]),
-        profiles: Profiles::new(vec![family, leo], &key("family")).unwrap(),
         items: vec![item(STORY, "story", false), item(RADIO, "radio", true)],
-        default_output: key("speaker"),
         transformers: Vec::new(),
-        light: None,
         behaviours: Default::default(),
         household_slots: Vec::new(),
         finished_rule: rule,
@@ -78,6 +83,7 @@ fn start(rule: FinishedRule) -> Core {
         surface: DECK,
         grid: Grid::new(2, 2).unwrap(),
         name: "deck".into(),
+        station: "home".parse().unwrap(),
     });
     core.step(Input::OutputAttached {
         output: key("speaker"),
@@ -210,6 +216,7 @@ fn an_item_starts_where_its_owner_left_it_and_another_profile_from_the_start() {
     assert_eq!(start, 3 * MINUTE);
     report(&mut core, again, Transport::Playing);
     core.step(Input::SwitchProfile {
+        station: "home".parse().unwrap(),
         profile: key("leo"),
     });
     // Leo has not begun it; the family's own session is replaced and kept where it was.
@@ -387,6 +394,7 @@ fn the_item_that_plays_asked_for_again_goes_on_from_where_it_is() {
     // Another profile's press on it starts that profile's own.
     report(&mut core, again, Transport::Playing);
     core.step(Input::SwitchProfile {
+        station: "home".parse().unwrap(),
         profile: key("leo"),
     });
     assert_eq!(play(&mut core, 0).1, 0);
@@ -403,6 +411,7 @@ fn an_unavailable_item_keeps_its_progress_badge() {
         surface: DECK,
         grid: Grid::new(2, 2).unwrap(),
         name: "deck".into(),
+        station: "home".parse().unwrap(),
     });
     let outputs = core.step(Input::Restored {
         collection: "progress".into(),

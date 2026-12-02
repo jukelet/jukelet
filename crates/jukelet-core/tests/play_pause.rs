@@ -3,7 +3,9 @@
 //! last asked for when there is neither (D19), and changes nothing while an item still starts.
 
 use jukelet_core::profile::{Profile, Profiles};
-use jukelet_core::{Core, Effect, Event, Input, Output, PlayId, Setup, SurfaceId, Transport};
+use jukelet_core::{
+    Core, Effect, Event, Input, Output, PlayId, Setup, StationSetup, SurfaceId, Transport,
+};
 use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::item::Item;
 use jukelet_domain::layout::Grid;
@@ -60,16 +62,19 @@ fn setup_with(replay: Replay) -> Setup {
         Screen::new("home".parse().unwrap(), "Start", placements).unwrap(),
     )]);
     Setup {
+        stations: vec![StationSetup {
+            key: "home".parse().unwrap(),
+            profiles: Profiles::one(Profile::new(
+                "family".parse().unwrap(),
+                "Family",
+                "home".parse().unwrap(),
+            )),
+            output: speaker(),
+            light: None,
+        }],
         screens,
-        profiles: Profiles::one(Profile::new(
-            "family".parse().unwrap(),
-            "Family",
-            "home".parse().unwrap(),
-        )),
         items: vec![radio()],
-        default_output: speaker(),
         transformers: vec![],
-        light: None,
         behaviours: Default::default(),
         household_slots: Vec::new(),
         finished_rule: Default::default(),
@@ -86,6 +91,7 @@ fn node_with(replay: Replay) -> Core {
         surface: DECK,
         grid: Grid::new(1, 2).unwrap(),
         name: "deck".into(),
+        station: "home".parse().unwrap(),
     });
     core.step(Input::OutputAttached {
         output: speaker(),
@@ -342,7 +348,7 @@ fn an_item_of_another_output_is_not_played_again() {
     core.step(reported(Transport::Playing));
     core.step(reported(Transport::Stopped));
     let mut moved = setup();
-    moved.default_output = "kitchen".parse().unwrap();
+    moved.stations[0].output = "kitchen".parse().unwrap();
     core.step(Input::SetupChanged {
         setup: Box::new(moved),
     });
@@ -479,6 +485,7 @@ fn paging_keys_do_not_look_like_play_and_pause() {
         surface: DECK,
         grid: Grid::new(1, 3).unwrap(),
         name: "deck".into(),
+        station: "home".parse().unwrap(),
     }))
     .unwrap();
     let second = tiles(&core.step(press(2))).unwrap();
@@ -514,7 +521,7 @@ fn a_press_waits_for_its_answer_while_its_output_stays() {
     };
     assert!(unanswered(|setup| setup.items[0].title = "Retagged".into()));
     assert!(!unanswered(|setup| {
-        setup.default_output = "kitchen".parse().unwrap()
+        setup.stations[0].output = "kitchen".parse().unwrap()
     }));
 }
 
@@ -526,12 +533,14 @@ fn a_press_does_not_wait_for_its_answer_through_a_profile_switch() {
     let mut setup = setup();
     let family = Profile::new("family".parse().unwrap(), "Family", "home".parse().unwrap());
     let mia = Profile::new("mia".parse().unwrap(), "Mia", "home".parse().unwrap());
-    setup.profiles = Profiles::new(vec![family, mia], &"family".parse().unwrap()).unwrap();
+    setup.stations[0].profiles =
+        Profiles::new(vec![family, mia], &"family".parse().unwrap()).unwrap();
     let mut core = Core::new(setup);
     core.step(Input::SurfaceAttached {
         surface: DECK,
         grid: Grid::new(1, 2).unwrap(),
         name: "deck".into(),
+        station: "home".parse().unwrap(),
     });
     core.step(Input::OutputAttached {
         output: speaker(),
@@ -544,6 +553,7 @@ fn a_press_does_not_wait_for_its_answer_through_a_profile_switch() {
     core.step(reported(Transport::Playing));
     core.step(press(PLAY_PAUSE));
     core.step(Input::SwitchProfile {
+        station: "home".parse().unwrap(),
         profile: "mia".parse().unwrap(),
     });
     let waited = jukelet_core::TOGGLE_ANSWER.as_millis() as u32;
