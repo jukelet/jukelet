@@ -256,7 +256,10 @@ export interface components {
         };
         /** @description What a node has. */
         Described: {
-            /** @description The output that presses on the surfaces play on. It is named also while it is not attached. */
+            /**
+             * @description The output that presses on the surfaces of the node's first station play on, as `station.profile` names each
+             *     station's. It is named also while it is not attached.
+             */
             "default-output": string;
             /**
              * @description Whether the node has a place to keep changes of its configuration (ADR 0005). Without one,
@@ -333,10 +336,12 @@ export interface components {
             "item-type"?: string | null;
             /** @description A placement of the screen. Its item is the item, unless one is given. */
             placement?: string | null;
-            /** @description The listener's profile; without it, the station's active profile. */
+            /** @description The listener's profile; without it, the active profile of `station`. */
             profile?: string | null;
             /** @description The screen the item is shown on. */
             screen?: string | null;
+            /** @description The station whose active profile is the listener without `profile`; without it, the node's first station. */
+            station?: string | null;
         };
         /** @description The value of a behaviour and where it comes from. */
         Explained: {
@@ -722,6 +727,7 @@ export interface operations {
                 placement?: string | null;
                 profile?: string | null;
                 screen?: string | null;
+                station?: string | null;
             };
             header?: never;
             path?: never;

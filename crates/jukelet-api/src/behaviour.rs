@@ -16,10 +16,14 @@ use serde_json::Value;
 pub struct Explain {
     /// The behaviour's key: `core.next`.
     pub behaviour: String,
-    /// The listener's profile; without it, the station's active profile.
+    /// The listener's profile; without it, the active profile of `station`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Option<String>")]
     pub profile: Option<ConfigKey>,
+    /// The station whose active profile is the listener without `profile`; without it, the node's first station.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<String>")]
+    pub station: Option<ConfigKey>,
     /// The screen the item is shown on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Option<String>")]

@@ -567,7 +567,12 @@ fn the_journal_of_blocked_interactions_keeps_ninety_days_or_a_thousand() {
             1..=1000 => now - 200 * DAY + u64::from(seconds),
             _ => now,
         };
-        node.journal_blocked_at(Blocking::Locked { seconds }, at, &mut Vec::new());
+        node.journal_blocked_at(
+            config.stations[0].key.clone(),
+            Blocking::Locked { seconds },
+            at,
+            &mut Vec::new(),
+        );
     }
     let blocked = first(&mut node);
     assert_eq!(blocked.len(), 100);
@@ -578,7 +583,12 @@ fn the_journal_of_blocked_interactions_keeps_ninety_days_or_a_thousand() {
     let mut node = Node::start(&config, &plugins, None).unwrap();
     for seconds in 1..=1002 {
         let at = now - 10 * DAY + u64::from(seconds);
-        node.journal_blocked_at(Blocking::Locked { seconds }, at, &mut Vec::new());
+        node.journal_blocked_at(
+            config.stations[0].key.clone(),
+            Blocking::Locked { seconds },
+            at,
+            &mut Vec::new(),
+        );
     }
     assert_eq!(first(&mut node)[0].position, 1);
 
@@ -586,16 +596,31 @@ fn the_journal_of_blocked_interactions_keeps_ninety_days_or_a_thousand() {
     let mut node = Node::start(&config, &plugins, None).unwrap();
     for seconds in 1..=5 {
         let at = now - 100 * DAY + u64::from(seconds);
-        node.journal_blocked_at(Blocking::Locked { seconds }, at, &mut Vec::new());
+        node.journal_blocked_at(
+            config.stations[0].key.clone(),
+            Blocking::Locked { seconds },
+            at,
+            &mut Vec::new(),
+        );
     }
     for seconds in 6..=1003 {
         let at = now - DAY + u64::from(seconds);
-        node.journal_blocked_at(Blocking::Locked { seconds }, at, &mut Vec::new());
+        node.journal_blocked_at(
+            config.stations[0].key.clone(),
+            Blocking::Locked { seconds },
+            at,
+            &mut Vec::new(),
+        );
     }
     // 1003 entries: the three oldest go, and the other two old ones stay within the thousand.
     assert_eq!(first(&mut node)[0].position, 4);
     for seconds in 1004..=1010 {
-        node.journal_blocked_at(Blocking::Locked { seconds }, now, &mut Vec::new());
+        node.journal_blocked_at(
+            config.stations[0].key.clone(),
+            Blocking::Locked { seconds },
+            now,
+            &mut Vec::new(),
+        );
     }
     // Past them, the recent ones are not dropped.
     assert_eq!(first(&mut node)[0].position, 6);
@@ -605,21 +630,33 @@ fn the_journal_of_blocked_interactions_keeps_ninety_days_or_a_thousand() {
     // An entry from a clock that was ahead does not keep every entry behind it: it counts as old.
     let mut node = Node::start(&config, &plugins, None).unwrap();
     node.journal_blocked_at(
+        config.stations[0].key.clone(),
         Blocking::Locked { seconds: 1 },
         now + 3650 * DAY,
         &mut Vec::new(),
     );
     for seconds in 2..=1001 {
         let at = now - 200 * DAY + u64::from(seconds);
-        node.journal_blocked_at(Blocking::Locked { seconds }, at, &mut Vec::new());
+        node.journal_blocked_at(
+            config.stations[0].key.clone(),
+            Blocking::Locked { seconds },
+            at,
+            &mut Vec::new(),
+        );
     }
-    node.journal_blocked_at(Blocking::Locked { seconds: 1002 }, now, &mut Vec::new());
+    node.journal_blocked_at(
+        config.stations[0].key.clone(),
+        Blocking::Locked { seconds: 1002 },
+        now,
+        &mut Vec::new(),
+    );
     assert_eq!(first(&mut node)[0].position, 3);
 
     // A clock that has not been set keeps the thousand alone.
     let mut node = Node::start(&config, &plugins, None).unwrap();
     for seconds in 1..=1002 {
         node.journal_blocked_at(
+            config.stations[0].key.clone(),
             Blocking::Locked { seconds },
             u64::from(seconds),
             &mut Vec::new(),
@@ -638,7 +675,11 @@ fn a_blocked_interaction_not_journaled_is_said_and_told() {
     let mut node = Node::start_keeping(&folder, Box::new(Broken), &config, &plugins, None).unwrap();
     node.take_log();
     let mut failed = Vec::new();
-    node.journal_blocked(Blocking::Locked { seconds: 60 }, &mut failed);
+    node.journal_blocked(
+        config.stations[0].key.clone(),
+        Blocking::Locked { seconds: 60 },
+        &mut failed,
+    );
     assert_eq!(failed, ["the store failed: the card is gone"]);
     let log = node.take_log();
     assert!(
@@ -648,13 +689,16 @@ fn a_blocked_interaction_not_journaled_is_said_and_told() {
     );
 }
 
-/// The overview names every station of the configuration, while the queries of a station answer only for the one the
-/// core runs (row A5 of the plan of 0.2, found by its review).
+/// The node runs every station of its configuration: the overview names them, and the queries of each answer for it
+/// (row A5 of the plan of 0.2).
 #[test]
-fn the_overview_names_every_station_and_a_station_answers_for_the_core_s_only() {
+fn the_overview_names_every_station_and_each_answers_for_itself() {
     let mut config = parse(HOUSEHOLD, "home.yaml").unwrap();
     let mut kitchen = config.stations[0].clone();
     kitchen.key = "kitchen".parse().unwrap();
+    // A station of its own: no surface of the other's, and another device of the output (D42).
+    kitchen.surfaces.clear();
+    kitchen.device = "kitchen".into();
     config.stations.push(kitchen);
     let plugins = Simulated::default();
     let node = Node::start(&config, &plugins, None).unwrap();
@@ -670,9 +714,10 @@ fn the_overview_names_every_station_and_a_station_answers_for_the_core_s_only() 
             station: station.parse().unwrap(),
         })
     };
-    assert!(asked("home").is_ok());
+    assert_eq!(asked("home").unwrap().station.to_string(), "home");
+    assert_eq!(asked("kitchen").unwrap().station.to_string(), "kitchen");
     assert_eq!(
-        asked("kitchen").unwrap_err().reason.as_deref(),
+        asked("garage").unwrap_err().reason.as_deref(),
         Some("no-such-station")
     );
 }

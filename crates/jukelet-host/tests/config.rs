@@ -269,7 +269,7 @@ fn every_contradiction_is_reported_at_once() {
 }
 
 #[test]
-fn a_node_has_one_station_with_an_output_and_a_profile() {
+fn a_node_has_stations_each_with_an_output_of_its_own_and_a_profile() {
     assert_eq!(
         problems("schema: 1\n"),
         ["home.yaml: stations: a node needs a station"]
@@ -284,7 +284,6 @@ fn a_node_has_one_station_with_an_output_and_a_profile() {
         problems(&shared),
         [
             "home.yaml:19:13: stations.kitchen.output: 'browser/tab' is the output of the station 'demo' already",
-            "home.yaml:13:1: stations: a node runs one station so far; keep one"
         ]
     );
     // A station refused for another reason takes no output, and names none to another station.
@@ -294,19 +293,14 @@ fn a_node_has_one_station_with_an_output_and_a_profile() {
     );
     assert_eq!(
         problems(&refused),
-        [
-            "home.yaml:20:22: stations.aa.default-profile: there is no profile 'nobody'",
-            "home.yaml:13:1: stations: a node runs one station so far; keep one"
-        ]
+        ["home.yaml:20:22: stations.aa.default-profile: there is no profile 'nobody'",]
     );
     let two = household_with(
         "profiles:",
         "  kitchen:\n    output: browser/kitchen\n    default-profile: family\n\nprofiles:",
     );
-    assert_eq!(
-        problems(&two),
-        ["home.yaml:13:1: stations: a node runs one station so far; keep one"]
-    );
+    let config = parse(&two, "home.yaml").expect("two stations, each with its output");
+    assert_eq!(config.stations.len(), 2);
 
     let no_device = household_with("output: browser/tab", "output: browser");
     assert_eq!(
@@ -593,16 +587,17 @@ fn a_contradiction_is_reported_with_its_line() {
         "home.yaml:35:19: screens.stories.placements.fireman-sam.item.source: there is no source 'radio'"
     );
 
-    // A map is shown at its key, not at its first entry on the line below.
-    let two = household_with(
-        "profiles:",
-        "  kitchen:\n    output: browser/kitchen\n    default-profile: family\n\nprofiles:",
+    // A list is shown at its key, not at its first entry on the line below.
+    let listed = household_with(
+        "default-profile: family",
+        "default-profile: family\n    selectable-profiles:\n      - leo",
     );
-    assert_eq!(
-        parse(&two, "home.yaml").unwrap_err()[0].position,
-        Some((13, 1))
-    );
-    assert_eq!(two.lines().nth(12).unwrap(), "stations:");
+    let problems = parse(&listed, "home.yaml").unwrap_err();
+    let unlisted = (problems.iter())
+        .find(|problem| problem.to_string().contains("list it too"))
+        .unwrap();
+    assert_eq!(unlisted.position, Some((17, 5)));
+    assert_eq!(listed.lines().nth(16).unwrap(), "    selectable-profiles:");
 
     // What is missing has no place of its own; the problem is shown at what it is missing from, and at
     // nothing if that is the whole file.

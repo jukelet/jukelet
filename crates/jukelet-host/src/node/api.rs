@@ -94,7 +94,8 @@ impl Node {
     }
 
     /// `behaviour.explain`: the value of a behaviour in a context, and every place of the cascade that sets one
-    /// there (ADR 0010, F-BEH-1). Without a profile, the context is the station's active profile.
+    /// there (ADR 0010, F-BEH-1). Without a profile, the context is the active profile of the station the query names,
+    /// or of the node's first station.
     pub fn explain(&self, query: &Explain) -> Result<Explained, Error> {
         let invalid = |reason: &str, message: String| Error {
             kind: ErrorKind::Validation,
@@ -108,12 +109,13 @@ impl Node {
                 let message = format!("there is no behaviour '{}'", query.behaviour);
                 invalid("no-such-behaviour", message)
             })?;
-        let station = &super::core_station(&self.config).key;
+        let station = (query.station.as_ref()).unwrap_or(&self.config.stations[0].key);
+        self.station(station)?;
         let active = self.core.active_profile(station).map(|active| &active.key);
         let Some(profile) = query.profile.as_ref().or(active) else {
             return Err(invalid(
                 "no-such-station",
-                format!("the node runs no station '{station}'"),
+                format!("there is no station '{station}'"),
             ));
         };
         if !behaviours.has_profile(profile) {
@@ -205,7 +207,7 @@ impl Node {
     /// `station.profile`: the active profile of a station, and those that can be chosen there.
     pub fn station_profile(&self, query: &Profile) -> Result<Profiles, Error> {
         self.station(&query.station)?;
-        Ok(self.profiles())
+        Ok(self.profiles(&query.station))
     }
 
     /// `station.blocked`: the interactions the station blocked, as the node journaled them, oldest first, from at most
@@ -283,7 +285,8 @@ impl Node {
                 .map(|station| station.key.clone())
                 .collect(),
             outputs: self.playing.keys().cloned().collect(),
-            default_output: self.default_output.clone(),
+            default_output: super::station_output(&self.config, &self.config.stations[0].key)
+                .expect("the node runs only a configuration whose outputs are named"),
             keeps_changes: self.configuration.is_some(),
         }
     }
@@ -326,11 +329,9 @@ impl Node {
             })
     }
 
-    /// The node's station, by its key, or the error that it has none of that name. Only the station the core runs is
-    /// answered for, until it runs several: the queries and commands of a station act on that one (found by the
-    /// review of A5).
+    /// The node's station, by its key, or the error that it has none of that name.
     fn station(&self, name: &ConfigKey) -> Result<(), Error> {
-        match super::core_station(&self.config).key == *name {
+        match self.core.profiles(name).is_some() {
             true => Ok(()),
             false => Err(Error {
                 kind: ErrorKind::Validation,
@@ -340,13 +341,12 @@ impl Node {
         }
     }
 
-    /// The station's profiles as the core has them now.
-    pub(super) fn profiles(&self) -> Profiles {
+    /// A station's profiles as the core has them now; the node runs every station of its configuration.
+    pub(super) fn profiles(&self, station: &ConfigKey) -> Profiles {
         let named = |profile: &jukelet_core::profile::Profile| Named {
             key: profile.key.clone(),
             name: profile.name.clone(),
         };
-        let station = &super::core_station(&self.config).key;
         let profiles =
             (self.core.profiles(station)).expect("the core runs the station it was set up with");
         let active = (self.core.active_profile(station))
@@ -421,12 +421,17 @@ impl Node {
             }
         }
         self.published = self.playing.clone();
-        // The station's profiles: another one active, or another list of those that can be chosen.
-        let profiles = self.profiles();
-        if self.published_profiles.as_ref() != Some(&profiles) {
-            self.published_profiles = Some(profiles.clone());
-            self.changes
-                .push(stream::Event::ProfileChanged { profiles });
+        // Each station's profiles: another one active, or another list of those that can be chosen.
+        let stations: Vec<ConfigKey> = (self.config.stations.iter())
+            .map(|station| station.key.clone())
+            .collect();
+        for station in stations {
+            let profiles = self.profiles(&station);
+            if self.published_profiles.get(&station) != Some(&profiles) {
+                self.published_profiles.insert(station, profiles.clone());
+                self.changes
+                    .push(stream::Event::ProfileChanged { profiles });
+            }
         }
     }
 

@@ -123,7 +123,7 @@
         "description": "What a node has.",
         "properties": {
           "default-output": {
-            "description": "The output that presses on the surfaces play on. It is named also while it is not attached.",
+            "description": "The output that presses on the surfaces of the node's first station play on, as `station.profile` names each\nstation's. It is named also while it is not attached.",
             "type": "string"
           },
           "keeps-changes": {
@@ -404,7 +404,7 @@
             ]
           },
           "profile": {
-            "description": "The listener's profile; without it, the station's active profile.",
+            "description": "The listener's profile; without it, the active profile of `station`.",
             "type": [
               "string",
               "null"
@@ -412,6 +412,13 @@
           },
           "screen": {
             "description": "The screen the item is shown on.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "station": {
+            "description": "The station whose active profile is the listener without `profile`; without it, the node's first station.",
             "type": [
               "string",
               "null"
@@ -1264,7 +1271,7 @@
             "name": "profile",
             "required": false,
             "schema": {
-              "description": "The listener's profile; without it, the station's active profile.",
+              "description": "The listener's profile; without it, the active profile of `station`.",
               "type": [
                 "string",
                 "null"
@@ -1277,6 +1284,18 @@
             "required": false,
             "schema": {
               "description": "The screen the item is shown on.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "station",
+            "required": false,
+            "schema": {
+              "description": "The station whose active profile is the listener without `profile`; without it, the node's first station.",
               "type": [
                 "string",
                 "null"

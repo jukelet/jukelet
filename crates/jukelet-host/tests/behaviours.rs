@@ -54,6 +54,7 @@ fn explain(behaviour: &str) -> Explain {
     Explain {
         behaviour: behaviour.into(),
         profile: None,
+        station: None,
         screen: None,
         placement: None,
         item: None,
