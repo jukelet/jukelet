@@ -721,3 +721,55 @@ fn the_overview_names_every_station_and_each_answers_for_itself() {
         Some("no-such-station")
     );
 }
+
+/// A surface that the configuration moves to another station, or to another place among a station's surfaces, takes
+/// the place it has there now, so that two surfaces of a station never share a name (found by the review of A5).
+#[test]
+fn a_moved_surface_takes_its_new_place() {
+    let two = "
+schema: 1
+outputs: { room: { plugin: simulated-output } }
+stations:
+  home:
+    surfaces: [{ plugin: virtual-surface, settings: { n: 1 } }]
+    output: room/speaker
+    default-profile: everyone
+  kitchen:
+    surfaces: [{ plugin: virtual-surface, settings: { n: 2 } }]
+    output: room/kitchen
+    default-profile: everyone
+profiles: { everyone: { name: Everyone, home: music } }
+screens: { music: { name: Music } }
+";
+    let one = two
+        .replacen(
+            "surfaces: [{ plugin: virtual-surface, settings: { n: 1 } }]",
+            "surfaces: [{ plugin: virtual-surface, settings: { n: 1 } }, { plugin: virtual-surface, settings: { n: 2 } }]",
+            1,
+        )
+        .replacen(
+            "  kitchen:\n    surfaces: [{ plugin: virtual-surface, settings: { n: 2 } }]\n    output: room/kitchen\n    \
+             default-profile: everyone\n",
+            "",
+            1,
+        );
+    let plugins = Simulated::default();
+    let mut node = Node::start(&parse(two, "home.yaml").unwrap(), &plugins, None).unwrap();
+
+    assert_eq!(
+        node.apply(&parse(&one, "home.yaml").unwrap(), &plugins),
+        Ok(true)
+    );
+
+    let mut places: Vec<(String, String)> = (node.surfaces.values())
+        .map(|surface| (surface.station.to_string(), surface.place.clone()))
+        .collect();
+    places.sort();
+    assert_eq!(
+        places,
+        [
+            ("home".to_owned(), "virtual-surface/0".to_owned()),
+            ("home".to_owned(), "virtual-surface/1".to_owned()),
+        ]
+    );
+}

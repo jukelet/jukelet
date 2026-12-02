@@ -674,7 +674,12 @@ impl Node {
                     surface.instance == *instance && (!here || surface.station == station.key)
                 });
                 match kept {
-                    Some(kept) => moved.push((gone_surfaces.remove(kept), station.key.clone())),
+                    // Its place is the one it has among the station's surfaces now, as one made here would have.
+                    Some(kept) => moved.push((
+                        gone_surfaces.remove(kept),
+                        station.key.clone(),
+                        place(&station.surfaces, index),
+                    )),
                     None if here => unkept.push((station, index)),
                     None => {
                         let place = place(&station.surfaces, index);
@@ -751,22 +756,34 @@ impl Node {
             }
         }
 
-        for (number, station) in moved {
-            if let Some(surface) = self.surfaces.get_mut(&number) {
+        // A surface that is on another station, or at another place, now is attached again under what it is now.
+        let mut placed = Vec::new();
+        for (number, station, place) in moved {
+            if let Some(surface) = self.surfaces.get_mut(&number)
+                && (surface.station != station || surface.place != place)
+            {
                 surface.station = station;
+                surface.place = place;
+                placed.push(number);
             }
         }
         // An item that still plays keeps its title, also when no screen shows it any more.
         self.titles.extend(titles);
-        let before =
-            |station: &Station| (self.config.stations.iter()).find(|was| was.key == station.key);
-        let hidden = (config.stations.iter()).any(|station| {
-            before(station).is_some_and(|was| was.hidden_edge != station.hidden_edge)
-        });
+        // What a station's surfaces are drawn with and how they are sent, by station: a station renamed or added with
+        // another edge or shift counts as much as one whose edge or shift changed (found by the review of A5).
+        let edges = |config: &Config| -> Vec<(ConfigKey, u8)> {
+            (config.stations.iter())
+                .map(|station| (station.key.clone(), station.hidden_edge))
+                .collect()
+        };
+        let shifts = |config: &Config| -> Vec<(ConfigKey, Shift)> {
+            (config.stations.iter())
+                .map(|station| (station.key.clone(), station.shift))
+                .collect()
+        };
+        let hidden = edges(&self.config) != edges(config);
         // The shift changes what the devices are sent, not what is drawn or served.
-        let sent_elsewhere = hidden
-            || (config.stations.iter())
-                .any(|station| before(station).is_some_and(|was| was.shift != station.shift));
+        let sent_elsewhere = hidden || shifts(&self.config) != shifts(config) || !placed.is_empty();
         self.config = config.clone();
         if hidden {
             // Tiles drawn for another edge would only take memory.
@@ -795,7 +812,7 @@ impl Node {
             }),
         });
         self.restoring = false;
-        self.attach_again();
+        self.attach_again(&placed);
         self.rename_screens();
         if sent_elsewhere {
             // The core's tiles are the same; their images, or what the devices are sent of them, are not.
@@ -1822,14 +1839,17 @@ impl Node {
             .for_each(|input| self.step(input));
     }
 
-    /// Attaches again, to the station whose surface it is now, every device that the core counts among another
-    /// station's surfaces or none: those of a station that left the setup, as one that was renamed (found by the
-    /// review of A5), and those the configuration moved to another station.
-    fn attach_again(&mut self) {
+    /// Attaches again, to the station whose surface it is now and under the name it has now, every device of the
+    /// instances `placed` and every one that the core counts among another station's surfaces or none: those of a
+    /// station that left the setup, as one that was renamed, and those the configuration moved to another station or
+    /// place (found by the reviews of A5).
+    fn attach_again(&mut self, placed: &[usize]) {
         let mut inputs = Vec::new();
-        for instance in self.surfaces.values() {
+        for (number, instance) in &self.surfaces {
             for (device, (surface, keys)) in &instance.devices {
-                if self.core.station_of_surface(*surface) == Some(&instance.station) {
+                if self.core.station_of_surface(*surface) == Some(&instance.station)
+                    && !placed.contains(number)
+                {
                     continue;
                 }
                 if let Some(grid) = Grid::new(keys.rows, keys.columns) {

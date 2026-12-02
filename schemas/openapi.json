@@ -138,6 +138,14 @@
             },
             "type": "array"
           },
+          "station-details": {
+            "default": [],
+            "description": "Each station of `stations`, in that order, with its output and its attached surfaces, so that a client shows a\nsurface and follows the output its presses play on (row A5 of the plan of 0.2).",
+            "items": {
+              "$ref": "#/components/schemas/StationDetails"
+            },
+            "type": "array"
+          },
           "stations": {
             "default": [],
             "description": "The stations of the node, in the order of their names.",
@@ -147,7 +155,7 @@
             "type": "array"
           },
           "surfaces": {
-            "description": "The attached surfaces that can be named in the API, in the order of their names.",
+            "description": "The attached surfaces that can be named in the API, in the order of their names, each name once.",
             "items": {
               "type": "string"
             },
@@ -937,6 +945,32 @@
             "type": "string"
           }
         ]
+      },
+      "StationDetails": {
+        "additionalProperties": false,
+        "description": "A station of the node, as `node.overview` describes it.",
+        "properties": {
+          "output": {
+            "description": "The output that presses on its surfaces play on. It is named also while it is not attached.",
+            "type": "string"
+          },
+          "station": {
+            "type": "string"
+          },
+          "surfaces": {
+            "description": "Its attached surfaces that can be named in the API, in the order of their names.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "station",
+          "output",
+          "surfaces"
+        ],
+        "type": "object"
       },
       "Stop": {
         "additionalProperties": false,
