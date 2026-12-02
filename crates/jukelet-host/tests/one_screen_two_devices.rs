@@ -162,4 +162,14 @@ fn s_18_one_screen_two_devices() {
     assert_eq!(xl[0][0], "Story 34", "the variant still holds its place");
     let (_, stories) = every_story(&mut node, "mini");
     assert_eq!(stories, all_stories(35));
+    let users = node
+        .screen_users(&Users {
+            screen: key("stories"),
+        })
+        .unwrap();
+    assert_eq!(
+        users.profiles,
+        [key("leo"), key("mia")],
+        "after the change too"
+    );
 }

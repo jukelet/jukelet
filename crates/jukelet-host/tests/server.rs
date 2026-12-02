@@ -819,6 +819,29 @@ fn a_program_can_carry_its_pages_inside_itself() {
     }
 }
 
+/// `screen.users` over HTTP: a screen of the library, one it does not have, and none (D31).
+#[test]
+fn the_users_of_a_screen_are_asked_for_over_http() {
+    let server = serve();
+    let at = server.address();
+    let users = get(at, "/api/v1/queries/screen.users?screen=stories");
+    assert_eq!(users.status, 200);
+    assert_eq!(
+        users.json(),
+        json!({ "screen": "stories", "profiles": ["family"] })
+    );
+    let unknown = get(at, "/api/v1/queries/screen.users?screen=jazz");
+    assert_eq!(
+        (unknown.status, unknown.json()["reason"].as_str()),
+        (400, Some("no-such-screen"))
+    );
+    let none = get(at, "/api/v1/queries/screen.users");
+    assert_eq!(
+        (none.status, none.json()["reason"].as_str()),
+        (400, Some("malformed"))
+    );
+}
+
 /// `station.blocked` over HTTP: with and without `after`, and a malformed one (S-09, D31).
 #[test]
 fn the_blocked_interactions_are_asked_for_over_http() {
