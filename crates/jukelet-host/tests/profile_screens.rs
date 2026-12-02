@@ -243,3 +243,26 @@ fn a_misspelt_field_of_an_attached_screen_is_named() {
         "{found:?}"
     );
 }
+
+/// `screen.users` names the profiles that have a screen: those that attach it, and those without a list (D31).
+#[test]
+fn the_users_of_a_screen_are_the_profiles_that_have_it() {
+    use jukelet_api::screen::Users;
+    let home = household(HOUSEHOLD);
+    let users = |screen: &str| {
+        let users = home.node.screen_users(&Users {
+            screen: key(screen),
+        });
+        users.map(|used| {
+            used.profiles
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(users("stories").unwrap(), ["family", "leo", "mia"]);
+    assert_eq!(users("music").unwrap(), ["family", "leo"]);
+    let refused = users("jazz").unwrap_err();
+    assert_eq!(refused.reason.as_deref(), Some("no-such-screen"));
+    assert_eq!(refused.message, "there is no screen 'jazz'");
+}
