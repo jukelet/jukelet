@@ -139,7 +139,10 @@ fn describe(node: &str) -> Result<String, String> {
     } else {
         ", which is not attached"
     };
-    let _ = writeln!(out, "\nA press on a surface plays on {default}{attached}.");
+    let _ = writeln!(
+        out,
+        "\nA press on a surface of the first station plays on {default}{attached}."
+    );
     let _ = writeln!(
         out,
         "{}",

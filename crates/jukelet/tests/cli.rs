@@ -401,7 +401,7 @@ fn status_says_what_a_running_node_has_and_does() {
              Surfaces:\n  deck: the screen \"Bajki\" (stories), page 2 of 3, on 32 keys in 4 rows\n\n\
              Outputs:\n  speaker/kitchen: paused, \"Kind of Blue\"\n  \
              speaker/salon: the node refused playback.now-playing: there is no output 'speaker/salon'\n\n\
-             A press on a surface plays on local/speaker, which is not attached.\n\
+             A press on a surface of the first station plays on local/speaker, which is not attached.\n\
              The node keeps no changes of its configuration: it was started without a place for them.\n"
         )
     );

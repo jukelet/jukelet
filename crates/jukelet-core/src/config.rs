@@ -1597,13 +1597,6 @@ pub fn validate_with(
         };
         stations.extend(built);
     }
-    // The core runs one station; several come with the core's part of row A5 of `docs/plan-0.2.md`.
-    if document.stations.len() > 1 {
-        problem(
-            "stations".into(),
-            "a node runs one station so far; keep one".into(),
-        );
-    }
 
     // A key may switch to a profile that a station does not offer, as a screen shared by several stations will: it is
     // marked unavailable there. A profile that is not there at all is a mistake.

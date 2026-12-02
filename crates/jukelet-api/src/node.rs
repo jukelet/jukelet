@@ -32,7 +32,8 @@ pub struct Described {
     /// The attached outputs, in the order of their names.
     #[schemars(with = "Vec<String>")]
     pub outputs: Vec<ConfigKey>,
-    /// The output that presses on the surfaces play on. It is named also while it is not attached.
+    /// The output that presses on the surfaces of the node's first station play on, as `station.profile` names each
+    /// station's. It is named also while it is not attached.
     #[schemars(with = "String")]
     pub default_output: ConfigKey,
     /// Whether the node has a place to keep changes of its configuration (ADR 0005). Without one,
