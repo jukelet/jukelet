@@ -756,6 +756,8 @@ impl Node {
             .retain(|(tile, _, _), _| picture_of(tile).is_none_or(|image| in_use.contains(image)));
         self.pictures.use_only(in_use);
         self.keep_shown_images();
+        // A lock that a station which comes back takes up again was journaled when it was set.
+        self.restoring = true;
         self.step(Input::SetupChanged {
             setup: Box::new(Setup {
                 screens: config.screens.clone(),
@@ -767,6 +769,7 @@ impl Node {
                 finished_rule: config.finished_rule,
             }),
         });
+        self.restoring = false;
         self.attach_again();
         self.rename_screens();
         if sent_elsewhere {

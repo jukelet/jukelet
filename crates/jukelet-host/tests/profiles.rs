@@ -548,5 +548,28 @@ fn the_blocked_interactions_are_journaled_and_given() {
         after: None,
     });
     assert!(after.unwrap().blocked.is_empty());
+
+    // A station renamed and named back takes its lock up again, which was journaled when it was set (found by the
+    // review of A5).
+    assert!(document.contains("stations:\n  demo:"));
+    let away = document.replacen("stations:\n  demo:", "stations:\n  away:", 1);
+    assert_eq!(
+        node.apply(&parse(&away, "home.yaml").unwrap(), &plugins),
+        Ok(true)
+    );
+    assert_eq!(node.apply(&config, &plugins), Ok(true));
+    assert!(
+        (node.take_log().iter())
+            .any(|line| line.contains("lock the switching of the station 'demo'")),
+        "the lock holds again"
+    );
+    let after = node.station_blocked(&Blocked {
+        station: key("demo"),
+        after: None,
+    });
+    assert!(
+        after.unwrap().blocked.is_empty(),
+        "and is not journaled again"
+    );
     let _ = std::fs::remove_dir_all(&folder);
 }
