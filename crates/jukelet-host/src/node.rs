@@ -816,8 +816,6 @@ impl Node {
         });
         self.restoring = false;
         self.attach_again(&placed);
-        // Surfaces that left may have ended a clash of names, and new ones say theirs when they list their devices.
-        self.say_clashing_names();
         self.rename_screens();
         if sent_elsewhere {
             // The core's tiles are the same; their images, or what the devices are sent of them, are not.
@@ -832,6 +830,9 @@ impl Node {
             self.surfaces.insert(number, surface);
             self.refresh_surface(number);
         }
+        // Surfaces that left may have ended a clash of names; one that a change replaces keeps it going, and is not
+        // said again (found by the review of A4).
+        self.say_clashing_names();
         self.say_missing_pins();
         self.pump();
         Ok(true)

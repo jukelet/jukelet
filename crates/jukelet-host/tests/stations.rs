@@ -232,12 +232,35 @@ fn decks_named_alike_are_said_and_decks_named_apart_are_each_reached() {
             .count()
     };
     assert_eq!(clash(&node.take_log()), 1);
-    for deck in plugins.surfaces.borrow().iter() {
-        deck.borrow_mut().unplug("deck");
-        deck.borrow_mut().plug("deck");
-        node.pump();
-    }
+    // A change that replaces one of them keeps the clash going: it is not said again.
+    let taller = TWO_STATIONS.replacen(
+        "rows: 2, columns: 3, size: 72 } }\n    output: kitchen/tab",
+        "rows: 3, columns: 3, size: 72 } }\n    output: kitchen/tab",
+        1,
+    );
+    let config = parse(&taller, "home.yaml").unwrap();
+    assert_eq!(node.apply(&config, &plugins), Ok(true));
     assert_eq!(clash(&node.take_log()), 0, "said once while it lasts");
+    // A deck away ends it, and the deck that comes back starts it again.
+    let decks = plugins.surfaces.borrow().clone();
+    let last = decks.last().unwrap();
+    last.borrow_mut().unplug("deck");
+    node.pump();
+    assert_eq!(clash(&node.take_log()), 0);
+    last.borrow_mut().plug("deck");
+    node.pump();
+    assert_eq!(clash(&node.take_log()), 1);
+
+    // A name that is not a key is refused, as `jukeletd` refuses it.
+    let wrong = TWO_STATIONS.replacen("size: 72 } }", "size: 72, id: Kitchen } }", 1);
+    assert!(
+        Node::start(
+            &parse(&wrong, "home.yaml").unwrap(),
+            &Simulators::default(),
+            None
+        )
+        .is_err()
+    );
 
     let apart = TWO_STATIONS.replacen(
         "rows: 2, columns: 3, size: 72 } }\n    output: kitchen/tab",
