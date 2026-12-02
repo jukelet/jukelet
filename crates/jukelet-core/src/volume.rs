@@ -5,7 +5,8 @@
 //! call is not answered yet are summed, and the sum is asked for in one more call when the answer comes, so that a
 //! burst of presses is two calls at most and never jumps past what the presses add up to.
 //!
-//! The ceiling applies to the station's surfaces only; whoever sets the volume elsewhere is not held to it. A press
+//! Each output has the ceiling of the station that plays on it, which its active profile sets; an output that no
+//! station plays on has none to step to. The ceiling applies to the station's surfaces only; whoever sets the volume elsewhere is not held to it. A press
 //! that would raise a volume at or above the ceiling changes nothing, and neither does one that would lower a volume
 //! at 0, nor one on an output whose volume is not known: the key is marked as refused (F-RULE-5).
 
@@ -66,20 +67,37 @@ struct Level {
 
 #[derive(Debug, Clone)]
 pub(crate) struct Volumes {
-    ceiling: u8,
+    /// The ceiling of each station's output.
+    ceilings: BTreeMap<ConfigKey, u8>,
     outputs: BTreeMap<ConfigKey, Level>,
 }
 
 impl Volumes {
-    pub(crate) fn new(ceiling: u8) -> Self {
+    pub(crate) fn new() -> Self {
         Self {
-            ceiling: ceiling.min(LOUDEST),
+            ceilings: BTreeMap::new(),
             outputs: BTreeMap::new(),
         }
     }
 
-    pub(crate) fn set_ceiling(&mut self, ceiling: u8) {
-        self.ceiling = ceiling.min(LOUDEST);
+    /// The ceilings of the stations' outputs, as their active profiles set them now.
+    pub(crate) fn set_ceilings(&mut self, ceilings: BTreeMap<ConfigKey, u8>) {
+        self.ceilings = (ceilings.into_iter())
+            .map(|(output, ceiling)| (output, ceiling.min(LOUDEST)))
+            .collect();
+    }
+
+    fn ceiling(&self, output: &ConfigKey) -> u8 {
+        self.ceilings.get(output).copied().unwrap_or(0)
+    }
+
+    /// The output is no longer the station's whose presses its call and the presses summed meanwhile were: they
+    /// are dropped, so that no station sets the volume of another's output with them.
+    pub(crate) fn forget_call(&mut self, output: &ConfigKey) {
+        if let Some(level) = self.outputs.get_mut(output) {
+            level.asked = None;
+            level.pending = 0;
+        }
     }
 
     /// An output that attaches starts with its volume unknown, until it reports it.
@@ -101,7 +119,7 @@ impl Volumes {
                 reason,
             })]
         };
-        let ceiling = self.ceiling;
+        let ceiling = self.ceiling(output);
         let Some(level) = self.outputs.get_mut(output) else {
             return refuse(VolumeRefusal::OutputUnavailable);
         };
@@ -183,7 +201,7 @@ impl Volumes {
 
     /// Asks for the steps pressed while a call was not answered, if any; a sum that changes nothing is dropped.
     fn follow(&mut self, output: &ConfigKey) -> Vec<Output> {
-        let ceiling = self.ceiling;
+        let ceiling = self.ceiling(output);
         let Some(level) = self.outputs.get_mut(output) else {
             return Vec::new();
         };

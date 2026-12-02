@@ -767,6 +767,7 @@ impl Node {
                 finished_rule: config.finished_rule,
             }),
         });
+        self.attach_again();
         self.rename_screens();
         if sent_elsewhere {
             // The core's tiles are the same; their images, or what the devices are sent of them, are not.
@@ -1770,6 +1771,29 @@ impl Node {
             .into_iter()
             .chain(volumes)
             .for_each(|input| self.step(input));
+    }
+
+    /// Attaches again, to the station the core runs, every device that the core no longer counts among a station's
+    /// surfaces: those of a station that left the setup, as one that was renamed (found by the review of A5).
+    fn attach_again(&mut self) {
+        let station = core_station(&self.config).key.clone();
+        let mut inputs = Vec::new();
+        for instance in self.surfaces.values() {
+            for (device, (surface, keys)) in &instance.devices {
+                if self.core.station_of_surface(*surface).is_some() {
+                    continue;
+                }
+                if let Some(grid) = Grid::new(keys.rows, keys.columns) {
+                    inputs.push(Input::SurfaceAttached {
+                        surface: *surface,
+                        grid,
+                        name: format!("{}/{}", instance.place, device),
+                        station: station.clone(),
+                    });
+                }
+            }
+        }
+        inputs.into_iter().for_each(|input| self.step(input));
     }
 
     /// Asks a surface plugin for its devices and tells the core which came and which went.

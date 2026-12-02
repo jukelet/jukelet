@@ -683,3 +683,27 @@ fn the_minute_asks_a_few_items_at_each_tick() {
     home.node.advance(Duration::from_millis(20));
     assert_eq!(home.plugins.asked.get(), asked + 10);
 }
+
+#[test]
+fn a_renamed_station_keeps_its_surfaces() {
+    let mut home = Running::start();
+    let surface = home.surface();
+
+    let renamed = household_with("stations:\n  demo:", "stations:\n  living-room:");
+    assert_eq!(home.apply(&renamed), Ok(true));
+    assert!(
+        matches!(
+            &home.node.take_events()[..],
+            [Event::SurfaceAttached { .. }]
+        ),
+        "the deck is attached to the renamed station"
+    );
+
+    // The deck is the same and is the renamed station's: a press on it still plays (found by the review of A5).
+    assert!(Rc::ptr_eq(&surface, &home.surface()));
+    let events = home.press(0, 0);
+    assert!(
+        matches!(&events[..], [Event::PlayRequested { .. }]),
+        "{events:?}"
+    );
+}

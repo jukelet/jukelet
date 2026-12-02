@@ -56,8 +56,8 @@ pub struct Setup {
     /// The library screens, by key. Every screen that a placement opens is among them, and so is `home`; the
     /// configuration's validation sees to it. A reference to a screen that is not there leads nowhere.
     pub screens: BTreeMap<ConfigKey, Screen>,
-    /// The stations of the node (ADR 0013), at least one, each with its own output; a surface is attached to one of
-    /// them ([`Input::SurfaceAttached`]).
+    /// The stations of the node (ADR 0013), at least one, each with a key and an output of its own (D42); a surface is
+    /// attached to one of them ([`Input::SurfaceAttached`]). The configuration's validation sees to it.
     pub stations: Vec<StationSetup>,
     /// The items that placements may refer to.
     pub items: Vec<Item>,
@@ -533,6 +533,11 @@ pub struct Core {
     screens: BTreeMap<ConfigKey, Screen>,
     behaviours: Behaviours,
     playback: Playback,
+    /// The volumes of the outputs, each within the ceiling of the station that plays on it.
+    volumes: Volumes,
+    /// The wrong PINs and the lock of each station as they were last kept, by station: what a station that comes
+    /// with a change of the configuration starts with, as after a restart.
+    lockouts: BTreeMap<ConfigKey, Vec<u8>>,
     /// What the core asked to keep in this step, given to the host as one [`Effect::Store`] at its end.
     pending: Vec<storage::Write>,
     /// How far each profile got in each item (ADR 0012).
@@ -555,7 +560,6 @@ struct Station {
     output: ConfigKey,
     navigation: Navigation,
     lights: Lights,
-    volumes: Volumes,
     profiles: Profiles,
     /// The key of the station's active profile, always one of `profiles`.
     active: ConfigKey,
@@ -589,7 +593,6 @@ impl Station {
             output: setup.output,
             navigation: Navigation::new(shown, profile.home),
             lights: Lights::new(setup.light),
-            volumes: Volumes::new(profile.volume_ceiling),
             profiles: setup.profiles,
             active: profile.key,
             idle: 0,
@@ -617,12 +620,11 @@ impl Station {
         active.return_after.map(|seconds| u64::from(seconds) * 1000)
     }
 
-    /// Whether the station waits for time to go by: a return, a surface that may dim, a volume or a press on play and
-    /// pause waiting for an answer, or a lock.
+    /// Whether the station waits for time to go by: a return, a surface that may dim, a press on play and pause
+    /// waiting for an answer, or a lock.
     fn waits(&self) -> bool {
         self.returns_after().is_some()
             || self.lights.wait()
-            || self.volumes.waits()
             || self.toggled.is_some()
             || self.locked.is_some()
     }
@@ -665,19 +667,36 @@ impl Core {
         let stations = (setup.stations.into_iter())
             .map(|station| Station::new(station, &setup.screens, &setup.behaviours))
             .collect();
-        Self {
+        let mut core = Self {
             stations,
             surfaces: BTreeMap::new(),
             screens: setup.screens,
             behaviours: setup.behaviours,
             playback: Playback::new(setup.items, setup.transformers),
+            volumes: Volumes::new(),
+            lockouts: BTreeMap::new(),
             pending: Vec::new(),
             progresses: progress::Progresses::new(setup.finished_rule),
             entering: BTreeMap::new(),
             household_slots: setup.household_slots,
             checks: 0,
             draws: 0x9E37_79B9_7F4A_7C15,
-        }
+        };
+        core.settle_ceilings();
+        core
+    }
+
+    /// Gives each station's output the volume ceiling of the station's active profile.
+    fn settle_ceilings(&mut self) {
+        let ceilings = (self.stations.iter())
+            .map(|station| {
+                (
+                    station.output.clone(),
+                    station.active_profile().volume_ceiling,
+                )
+            })
+            .collect();
+        self.volumes.set_ceilings(ceilings);
     }
 
     /// The index of a station by its key.
@@ -716,6 +735,11 @@ impl Core {
         self.progresses.get(profile, item).copied()
     }
 
+    /// The station a surface is attached to; nothing for one that is not attached, or whose station left the setup.
+    pub fn station_of_surface(&self, surface: SurfaceId) -> Option<&ConfigKey> {
+        self.surfaces.get(&surface)
+    }
+
     /// The keys of the node's stations, in the order of the setup.
     pub fn stations(&self) -> impl Iterator<Item = &ConfigKey> {
         self.stations.iter().map(|station| &station.key)
@@ -745,10 +769,9 @@ impl Core {
                 surface: None,
             })];
         };
-        let (home, ceiling) = (chosen.home.clone(), chosen.volume_ceiling);
+        let home = chosen.home.clone();
         let from = core::mem::replace(&mut station.active, profile.clone());
         station.idle = 0;
-        station.volumes.set_ceiling(ceiling);
         // The keys may mean something else for the new listener, so a press on play and pause no longer waits for
         // its answer, as after a change of the configuration that changes the keys.
         station.toggled = None;
@@ -772,6 +795,7 @@ impl Core {
         let key = &self.stations[s].key;
         self.entering
             .retain(|surface, _| surfaces.get(surface) != Some(key));
+        self.settle_ceilings();
         outputs
     }
 
@@ -806,7 +830,7 @@ impl Core {
     /// may dim, a start that may time out, a mark of a start that did not play that goes after a while, or an answer an
     /// output owes. A host need not tell a core that waits for nothing how much time went by.
     pub fn waits(&self) -> bool {
-        self.playback.waits() || self.stations.iter().any(Station::waits)
+        self.playback.waits() || self.volumes.waits() || self.stations.iter().any(Station::waits)
     }
 
     /// What a press on a key of an awake surface of the station `s` leads to. Every such press takes away the mark of
@@ -823,10 +847,9 @@ impl Core {
                 outputs
             }
             Pressed::Volume { by } => {
-                let station = &mut self.stations[s];
-                let outputs = station.volumes.step(surface, &output, by);
+                let outputs = self.volumes.step(surface, &output, by);
                 if matches!(outputs[..], [Output::Event(Event::VolumeRefused { .. })]) {
-                    station.navigation.refuse(surface, key);
+                    self.stations[s].navigation.refuse(surface, key);
                 }
                 outputs
             }
@@ -1327,10 +1350,12 @@ impl Core {
         let locked = (station.locked)
             .map(|left| format!("{left}"))
             .unwrap_or_default();
+        let value = format!("{}:{locked}", station.failures).into_bytes();
+        self.lockouts.insert(station.key.clone(), value.clone());
         let write = storage::Write::Put {
             collection: PIN.into(),
             key: lockout_key(&station.key),
-            value: format!("{}:{locked}", station.failures).into_bytes(),
+            value,
         };
         self.keep(write);
     }
@@ -1365,50 +1390,58 @@ impl Core {
 
     /// Takes back the count of wrong PINs and the lock of each station as they were kept, the lock at most as long as
     /// the station's lockout is now. A record that is not understood is passed over.
-    fn restore_lockout(&mut self, records: &[storage::Record]) -> Vec<Output> {
-        let mut outputs = Vec::new();
-        for s in 0..self.stations.len() {
-            let key = lockout_key(&self.stations[s].key);
-            let Some(record) = records.iter().find(|record| record.key == key) else {
-                continue;
-            };
-            let Some((failures, locked)) = core::str::from_utf8(&record.value)
-                .ok()
-                .and_then(|text| text.split_once(':'))
-            else {
-                continue;
-            };
-            let Ok(failures) = failures.parse::<u32>() else {
-                continue;
-            };
-            let station = &mut self.stations[s];
-            // With no profile that has a PIN, what was kept counts for nothing, and is kept so.
-            if !station
-                .profiles
-                .selectable()
-                .iter()
-                .any(|profile| profile.pin)
-            {
-                if failures > 0 || !locked.is_empty() {
-                    self.keep_lockout(s);
-                }
-                continue;
-            }
-            station.failures = failures;
-            let longest = u64::from(station.profiles.lockout().seconds) * 1000;
-            station.locked = locked
-                .parse::<u64>()
-                .ok()
-                .filter(|left| *left > 0)
-                .map(|left| left.min(longest));
-            if let Some(left) = station.locked {
-                outputs.push(Output::Event(Event::SwitchingLocked {
-                    station: station.key.clone(),
-                    seconds: left.div_ceil(1000) as u32,
-                }));
+    fn restore_lockouts(&mut self, records: &[storage::Record]) -> Vec<Output> {
+        for record in records {
+            let station = (record.key.strip_prefix(LOCKOUT))
+                .and_then(|key| key.strip_prefix('/'))
+                .and_then(|key| key.parse::<ConfigKey>().ok());
+            if let Some(station) = station {
+                self.lockouts.insert(station, record.value.clone());
             }
         }
-        outputs
+        (0..self.stations.len())
+            .flat_map(|s| self.restore_lockout(s))
+            .collect()
+    }
+
+    /// Takes back the count of wrong PINs and the lock of the station `s` as they were last kept, if they were.
+    fn restore_lockout(&mut self, s: usize) -> Vec<Output> {
+        let Some(value) = self.lockouts.get(&self.stations[s].key) else {
+            return Vec::new();
+        };
+        let Some((failures, locked)) = core::str::from_utf8(value)
+            .ok()
+            .and_then(|text| text.split_once(':'))
+        else {
+            return Vec::new();
+        };
+        let Ok(failures) = failures.parse::<u32>() else {
+            return Vec::new();
+        };
+        let locked = locked.parse::<u64>().ok().filter(|left| *left > 0);
+        let station = &mut self.stations[s];
+        // With no profile that has a PIN, what was kept counts for nothing, and is kept so.
+        if !station
+            .profiles
+            .selectable()
+            .iter()
+            .any(|profile| profile.pin)
+        {
+            if failures > 0 || locked.is_some() {
+                self.keep_lockout(s);
+            }
+            return Vec::new();
+        }
+        station.failures = failures;
+        let longest = u64::from(station.profiles.lockout().seconds) * 1000;
+        station.locked = locked.map(|left| left.min(longest));
+        match station.locked {
+            Some(left) => vec![Output::Event(Event::SwitchingLocked {
+                station: station.key.clone(),
+                seconds: left.div_ceil(1000) as u32,
+            })],
+            None => Vec::new(),
+        }
     }
 
     /// Makes the switcher and the screens of PINs that surfaces of the station `s` show or may come back to again, for
@@ -1579,7 +1612,10 @@ impl Core {
             }));
             outputs.extend(station.navigation.restart(profile.home.clone()));
         }
-        station.output = setup.output;
+        let before = core::mem::replace(&mut station.output, setup.output);
+        if output {
+            self.volumes.forget_call(&before);
+        }
         // The lists are made again with the new items, behaviours and template before the surfaces are settled on
         // them, so that a list that is shorter now leaves a surface on a page it has, and one whose container is gone
         // is left as a screen that is gone.
@@ -1588,7 +1624,6 @@ impl Core {
         let station = &mut self.stations[s];
         outputs.extend(station.navigation.set(shown, profile.home.clone(), marks));
         outputs.extend(station.lights.set(setup.light));
-        station.volumes.set_ceiling(profile.volume_ceiling);
         station.profiles = setup.profiles;
         outputs.extend(self.settle_lockout(s));
         // A return that the change brought, or changed, counts from the change: time that went by while the station
@@ -1622,7 +1657,15 @@ impl Core {
                     outputs.extend(station.lights.attach(surface));
                     outputs
                 }
-                None => vec![Output::Event(Event::SurfaceRefused { surface, station })],
+                // A surface that was another station's leaves it: a refused one does nothing.
+                None => {
+                    let mut outputs = match self.surfaces.contains_key(&surface) {
+                        true => self.detach(surface),
+                        false => Vec::new(),
+                    };
+                    outputs.push(Output::Event(Event::SurfaceRefused { surface, station }));
+                    outputs
+                }
             },
             Input::SurfaceDetached { surface } => self.detach(surface),
             Input::KeyPressed { surface, key } => match self.station_of(surface) {
@@ -1666,7 +1709,7 @@ impl Core {
                 collection,
                 records,
             } => match collection.as_str() {
-                PIN => self.restore_lockout(&records),
+                PIN => self.restore_lockouts(&records),
                 progress::COLLECTION => {
                     let unread = self.progresses.restore(records);
                     (unread.into_iter())
@@ -1739,9 +1782,9 @@ impl Core {
                     outputs.extend(self.stations[s].lights.pass(millis));
                 }
                 outputs.extend(self.playback.pass(millis));
+                outputs.extend(self.volumes.pass(millis));
                 for s in 0..self.stations.len() {
                     let station = &mut self.stations[s];
-                    outputs.extend(station.volumes.pass(millis));
                     if let Some(toggled) = station.toggled.as_mut() {
                         toggled.waited = toggled.waited.saturating_add(u64::from(millis));
                         if toggled.waited >= TOGGLE_ANSWER.as_millis() as u64 {
@@ -1775,20 +1818,24 @@ impl Core {
                     .map(|station| station.output.clone())
                     .collect();
                 self.playback.set(items, &played_on, transformers);
-                // The stations follow the setup's order. One that left it goes with its surfaces, which the host
-                // attaches to a station of the new setup if they belong to one.
+                // The stations follow the setup's order, and are all in place before any makes its lists again, so that
+                // none forgets the entries of another's. One that left the setup goes with its surfaces, which the
+                // host attaches to a station of the new setup if they belong to one; one that comes starts as after a
+                // restart.
                 let mut before = core::mem::take(&mut self.stations);
-                let mut outputs = Vec::new();
+                let mut changed = Vec::new();
+                let mut came = Vec::new();
                 for setup in stations {
+                    let s = self.stations.len();
                     match before.iter().position(|station| station.key == setup.key) {
                         Some(at) => {
                             self.stations.push(before.swap_remove(at));
-                            let s = self.stations.len() - 1;
-                            outputs.extend(self.station_changed(s, setup, same_items));
+                            changed.push((s, setup));
                         }
                         None => {
                             let station = Station::new(setup, &self.screens, &self.behaviours);
                             self.stations.push(station);
+                            came.push(s);
                         }
                     }
                 }
@@ -1801,28 +1848,27 @@ impl Core {
                     self.surfaces.remove(&surface);
                     self.entering.remove(&surface);
                 }
+                let mut outputs = Vec::new();
+                for (s, setup) in changed {
+                    outputs.extend(self.station_changed(s, setup, same_items));
+                }
+                for s in came {
+                    outputs.extend(self.restore_lockout(s));
+                }
+                self.settle_ceilings();
                 self.forget_lists();
                 outputs
             }
             Input::OutputAttached { output, accepts } => {
-                // Every station knows each output's volume, so that one whose output changes knows it at once.
-                for station in &mut self.stations {
-                    station.volumes.attach(output.clone());
-                }
+                self.volumes.attach(output.clone());
                 self.playback.attach(output, accepts)
             }
             Input::OutputDetached { output } => {
-                for station in &mut self.stations {
-                    station.volumes.detach(&output);
-                }
+                self.volumes.detach(&output);
                 self.playback.detach(&output)
             }
-            Input::VolumeChanged { output, percent } => (self.stations.iter_mut())
-                .flat_map(|station| station.volumes.reported(&output, percent))
-                .collect(),
-            Input::VolumeNotSet { output } => (self.stations.iter_mut())
-                .flat_map(|station| station.volumes.not_set(&output))
-                .collect(),
+            Input::VolumeChanged { output, percent } => self.volumes.reported(&output, percent),
+            Input::VolumeNotSet { output } => self.volumes.not_set(&output),
             Input::PlayPauseNotDone { output } => (self.stations_on(&output).into_iter())
                 .flat_map(|s| self.not_toggled(s, output.clone()))
                 .collect(),
