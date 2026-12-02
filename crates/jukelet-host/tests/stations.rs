@@ -94,3 +94,102 @@ fn each_station_plays_on_its_own_output_for_its_own_profile() {
     assert_eq!(owner("kitchen/tab"), Some(key("mia")));
     assert_eq!(owner("browser/tab"), Some(key("family")));
 }
+
+/// Three stations whose decks have room for the digits of a PIN, each with Mia behind a PIN.
+fn three_stations() -> String {
+    let station = |name: &str, output: &str| {
+        format!(
+            "  {name}:\n    surfaces:\n      - {{ plugin: virtual-surface, settings: {{ rows: 3, columns: 4, size: 72 }} }}\n    \
+             output: {output}\n    default-profile: family\n    selectable-profiles: [family, mia]\n"
+        )
+    };
+    format!(
+        "schema: 1\nsources:\n  catalogue: {{ plugin: simulated-source }}\noutputs:\n  a: {{ plugin: simulated-output }}\n  \
+         b: {{ plugin: simulated-output }}\n  c: {{ plugin: simulated-output }}\nstations:\n{}{}{}profiles:\n  \
+         family: {{ name: Rodzina, home: stories }}\n  mia: {{ name: Mia, home: stories, switch: {{ pin: required }} }}\n\
+         screens:\n  stories:\n    name: Stories\n    placements:\n      \
+         to-mia: {{ order: 10, action: profile.switch, with: {{ profile: mia }} }}\n",
+        station("first", "a/tab"),
+        station("second", "b/tab"),
+        station("third", "c/tab"),
+    )
+}
+
+/// The PIN checks of several stations wait their turn, and none is dropped (found by the review of A5).
+#[test]
+fn the_pins_of_several_stations_are_all_checked() {
+    let plugins = Simulators::default();
+    let config = parse(&three_stations(), "home.yaml").unwrap();
+    let mut node = Node::start(&config, &plugins, None).expect("the node starts");
+    let folder = std::env::temp_dir().join(format!("jukelet-pins-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    let mut identity = jukelet_host::identity::Identity::open(&folder).unwrap();
+    identity.set_pin("mia", "2468").unwrap();
+    node.use_identity(identity);
+    let decks = plugins.surfaces.borrow().clone();
+    assert_eq!(decks.len(), 3);
+
+    // The PIN's screen has "back", what is entered, then 1 to 9 and 0, four keys to a row.
+    let at = |digit: u8| ((digit + 1) / 4, (digit + 1) % 4);
+    for deck in &decks {
+        deck.borrow_mut().press("deck", 0, 0).unwrap();
+        node.pump();
+        for digit in [2, 4, 6, 8] {
+            let (row, column) = at(digit);
+            deck.borrow_mut().press("deck", row, column).unwrap();
+            node.pump();
+        }
+    }
+    node.wait_for_pins(std::time::Duration::from_secs(30));
+
+    for station in ["first", "second", "third"] {
+        assert_eq!(active(&node, station), key("mia"), "{station}");
+    }
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+/// A station that comes with a surface like those of the others gets one of its own; theirs stay where they are (found
+/// by the review of A5).
+#[test]
+fn a_station_that_comes_leaves_the_others_their_surfaces() {
+    let plugins = Simulators::default();
+    let config = parse(TWO_STATIONS, "home.yaml").unwrap();
+    let mut node = Node::start(&config, &plugins, None).expect("the node starts");
+    node.take_events();
+    let attic = TWO_STATIONS
+        .replacen(
+            "  kitchen: { plugin: simulated-output }",
+            "  kitchen: { plugin: simulated-output }\n  attic: { plugin: simulated-output }",
+            1,
+        )
+        .replacen(
+            "  kitchen:\n    surfaces:",
+            "  attic:\n    surfaces:\n      - { plugin: virtual-surface, settings: { rows: 2, columns: 3, size: 72 } }\n    \
+             output: attic/tab\n    default-profile: family\n  kitchen:\n    surfaces:",
+            1,
+        );
+
+    assert_eq!(
+        node.apply(&parse(&attic, "home.yaml").unwrap(), &plugins),
+        Ok(true)
+    );
+
+    let events = node.take_events();
+    assert!(
+        !(events.iter()).any(|event| matches!(event, Event::SurfaceDetached { .. })),
+        "{events:?}"
+    );
+    let decks = plugins.surfaces.borrow().clone();
+    assert_eq!(decks.len(), 3, "one new deck, for the attic");
+    // The kitchen's deck, the first made, still plays on the kitchen's speaker; the new one on the attic's.
+    for (deck, output) in [(&decks[0], "kitchen/tab"), (&decks[2], "attic/tab")] {
+        node.take_events();
+        deck.borrow_mut().press("deck", 0, 0).unwrap();
+        node.pump();
+        let events = node.take_events();
+        assert!(
+            matches!(&events[..], [Event::PlayRequested { output: to, .. }] if *to == key(output)),
+            "{output}: {events:?}"
+        );
+    }
+}

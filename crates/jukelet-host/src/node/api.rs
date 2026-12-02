@@ -111,13 +111,10 @@ impl Node {
             })?;
         let station = (query.station.as_ref()).unwrap_or(&self.config.stations[0].key);
         self.station(station)?;
-        let active = self.core.active_profile(station).map(|active| &active.key);
-        let Some(profile) = query.profile.as_ref().or(active) else {
-            return Err(invalid(
-                "no-such-station",
-                format!("there is no station '{station}'"),
-            ));
-        };
+        let active = (self.core.active_profile(station))
+            .map(|active| &active.key)
+            .expect("the core has an active profile for each station it runs");
+        let profile = query.profile.as_ref().unwrap_or(active);
         if !behaviours.has_profile(profile) {
             return Err(invalid(
                 "no-such-profile",
@@ -425,6 +422,8 @@ impl Node {
         let stations: Vec<ConfigKey> = (self.config.stations.iter())
             .map(|station| station.key.clone())
             .collect();
+        // A station that left is forgotten, so that one that comes back is told again.
+        (self.published_profiles).retain(|station, _| stations.contains(station));
         for station in stations {
             let profiles = self.profiles(&station);
             if self.published_profiles.get(&station) != Some(&profiles) {
