@@ -490,11 +490,42 @@ pub struct ProfileDocument {
 }
 
 /// A screen attached to a profile, as written: its key, or the screen with the placements the profile hides on it.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(untagged)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AttachedScreenDocument {
     Screen(ConfigKey),
     Overridden(OverriddenScreenDocument),
+}
+
+impl<'de> Deserialize<'de> for AttachedScreenDocument {
+    /// A key, or a map read as [`OverriddenScreenDocument`], so that a misspelt field of the map is said by its name
+    /// (found by the review of A4).
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Attached;
+
+        impl<'de> serde::de::Visitor<'de> for Attached {
+            type Value = AttachedScreenDocument;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("the key of a screen, or { screen, hidden-placements }")
+            }
+
+            fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Self::Value, E> {
+                // Quoted as every other key that is refused is (`jukelet_domain::id`).
+                (value.parse().map(AttachedScreenDocument::Screen))
+                    .map_err(|reason| E::custom(format_args!("'{value}': {reason}")))
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                map: A,
+            ) -> Result<Self::Value, A::Error> {
+                let map = serde::de::value::MapAccessDeserializer::new(map);
+                OverriddenScreenDocument::deserialize(map).map(AttachedScreenDocument::Overridden)
+            }
+        }
+
+        deserializer.deserialize_any(Attached)
+    }
 }
 
 /// A screen attached to a profile with the placements the profile does without on it.

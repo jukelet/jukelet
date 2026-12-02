@@ -1477,9 +1477,10 @@ impl Core {
     /// Makes the switcher and the screens of PINs that surfaces of the station `s` show or may come back to again, for
     /// its profiles as they are now: a PIN whose profile no longer has one, or can no longer be chosen, is gone, and so
     /// is its entry.
-    fn remake_profile_screens(&mut self, s: usize, profiles: &Profiles) {
+    fn remake_profile_screens(&mut self, s: usize) {
         let slots = self.slots_of(s);
         let station = &mut self.stations[s];
+        let profiles = &station.profiles.clone();
         let made: Vec<ScreenId> = station.navigation.made().cloned().collect();
         for id in made {
             match &id {
@@ -1657,12 +1658,13 @@ impl Core {
         // The lists are made again with the new items, behaviours and template before the surfaces are settled on
         // them, so that a list that is shorter now leaves a surface on a page it has, and one whose container is gone
         // is left as a screen that is gone.
+        // They are made with the template of the active profile as the setup has it now (found by the review of A4).
+        self.stations[s].profiles = setup.profiles;
         self.remake_lists(s);
-        self.remake_profile_screens(s, &setup.profiles);
+        self.remake_profile_screens(s);
         let station = &mut self.stations[s];
         outputs.extend(station.navigation.set(shown, profile.home.clone(), marks));
         outputs.extend(station.lights.set(setup.light));
-        station.profiles = setup.profiles;
         outputs.extend(self.settle_lockout(s));
         // A return that the change brought, or changed, counts from the change: time that went by while the station
         // could not return does not send it back at once (found by the review of A2).
