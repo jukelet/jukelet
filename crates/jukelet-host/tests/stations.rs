@@ -219,3 +219,60 @@ fn a_station_that_comes_leaves_the_others_their_surfaces() {
         );
     }
 }
+
+/// Two virtual decks named alike work each in its own place, and the node says once that the API reaches only one of
+/// them by that name; with an `id` each, the API reaches each, and each station names its own (row A4).
+#[test]
+fn decks_named_alike_are_said_and_decks_named_apart_are_each_reached() {
+    let plugins = Simulators::default();
+    let mut node = Node::start(&parse(TWO_STATIONS, "home.yaml").unwrap(), &plugins, None).unwrap();
+    let clash = |log: &[String]| {
+        (log.iter())
+            .filter(|line| line.contains("two surfaces are named 'deck'"))
+            .count()
+    };
+    assert_eq!(clash(&node.take_log()), 1);
+    for deck in plugins.surfaces.borrow().iter() {
+        deck.borrow_mut().unplug("deck");
+        deck.borrow_mut().plug("deck");
+        node.pump();
+    }
+    assert_eq!(clash(&node.take_log()), 0, "said once while it lasts");
+
+    let apart = TWO_STATIONS.replacen(
+        "rows: 2, columns: 3, size: 72 } }\n    output: kitchen/tab",
+        "rows: 2, columns: 3, size: 72, id: kitchen-deck } }\n    output: kitchen/tab",
+        1,
+    );
+    let plugins = Simulators::default();
+    let mut node = Node::start(&parse(&apart, "home.yaml").unwrap(), &plugins, None).unwrap();
+    assert_eq!(clash(&node.take_log()), 0);
+    let overview = node.overview();
+    assert_eq!(overview.surfaces, [key("deck"), key("kitchen-deck")]);
+    let names: Vec<(ConfigKey, Vec<ConfigKey>)> = (overview.station_details.into_iter())
+        .map(|details| (details.station, details.surfaces))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            (key("kitchen"), vec![key("kitchen-deck")]),
+            (key("living-room"), vec![key("deck")]),
+        ]
+    );
+    // A press through the API on each plays on its own station's output.
+    for (surface, output) in [("kitchen-deck", "kitchen/tab"), ("deck", "browser/tab")] {
+        node.take_events();
+        let press = jukelet_api::surface::Press {
+            surface: key(surface),
+            key: 0,
+            gesture: Default::default(),
+        };
+        node.press(&press).unwrap();
+        node.pump();
+        let events = node.take_events();
+        assert!(
+            matches!(&events[..], [Event::PlayRequested { output: to, .. }] if *to == key(output)),
+            "{surface}: {events:?}"
+        );
+    }
+}

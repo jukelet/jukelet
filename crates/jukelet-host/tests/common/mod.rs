@@ -386,8 +386,10 @@ impl Plugins for Simulators {
             image_width: number("size")? as u16,
             image_height: number("size")? as u16,
         };
+        // Named as `jukeletd` names it.
+        let id = (settings.get("id").and_then(|id| id.as_str())).unwrap_or("deck");
         let device = Deck {
-            id: "deck".into(),
+            id: id.into(),
             name: "Virtual deck".into(),
             keys,
         };

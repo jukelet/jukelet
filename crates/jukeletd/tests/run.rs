@@ -401,3 +401,39 @@ fn a_query_is_asked_from_the_command_line() {
     let said = String::from_utf8_lossy(&scheme.stderr);
     assert!(said.contains("without a scheme"), "{said}");
 }
+
+/// A virtual surface is named by its setting `id`, so that two of a node are told apart, and a name that is not a key
+/// is refused when the node starts.
+#[test]
+fn a_virtual_surface_is_named_by_its_id() {
+    let surface = "- { plugin: virtual-surface, settings: { rows: 3, columns: 5, size: 72 } }";
+    let named = CONFIGURATION.replace(
+        surface,
+        "- { plugin: virtual-surface, settings: { rows: 3, columns: 5, size: 72, id: kitchen-deck } }",
+    );
+    let (_, file) = folder("run-surface-id", &named);
+    let (_program, address) = start(&file);
+    let overview = Command::new(env!("CARGO_BIN_EXE_jukeletd"))
+        .args(["query", "node.overview", "--node", &address])
+        .output()
+        .expect("the program runs");
+    let answer: serde_json::Value = serde_json::from_slice(&overview.stdout).unwrap();
+    assert_eq!(answer["surfaces"], serde_json::json!(["kitchen-deck"]));
+
+    let wrong = CONFIGURATION.replace(
+        surface,
+        "- { plugin: virtual-surface, settings: { rows: 3, columns: 5, size: 72, id: Kitchen } }",
+    );
+    let (_, file) = folder("run-surface-id-wrong", &wrong);
+    let output = Command::new(env!("CARGO_BIN_EXE_jukeletd"))
+        .args(["run", "--port", "0"])
+        .arg(&file)
+        .output()
+        .expect("the program starts");
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{said}");
+    assert!(
+        said.contains("'id' is a name of lower-case letters"),
+        "{said}"
+    );
+}

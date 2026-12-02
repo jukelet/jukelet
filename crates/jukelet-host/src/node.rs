@@ -275,6 +275,8 @@ pub struct Node {
     surfaces: BTreeMap<usize, SurfaceInstance>,
     next_instance: usize,
     next_surface: u32,
+    /// The names that devices of two surface instances have, which the log said.
+    clashing: BTreeSet<String>,
     /// The transformers this node runs (ADR 0015).
     transformers: Vec<Transformer>,
     fonts: FontSet,
@@ -480,6 +482,7 @@ impl Node {
             surfaces,
             next_instance,
             next_surface: 1,
+            clashing: BTreeSet::new(),
             transformers,
             fonts: FontSet::bundled(),
             theme: Theme::default(),
@@ -813,6 +816,8 @@ impl Node {
         });
         self.restoring = false;
         self.attach_again(&placed);
+        // Surfaces that left may have ended a clash of names, and new ones say theirs when they list their devices.
+        self.say_clashing_names();
         self.rename_screens();
         if sent_elsewhere {
             // The core's tiles are the same; their images, or what the devices are sent of them, are not.
@@ -1865,6 +1870,27 @@ impl Node {
         inputs.into_iter().for_each(|input| self.step(input));
     }
 
+    /// Says in the log, once while it lasts, a name that devices of two surface instances have: each works in its own
+    /// place, but the API reaches only one of them by that name (row A4).
+    fn say_clashing_names(&mut self) {
+        let mut seen = BTreeSet::new();
+        let mut clashing = BTreeSet::new();
+        for instance in self.surfaces.values() {
+            for name in instance.devices.keys() {
+                if !seen.insert(name) {
+                    clashing.insert(name.clone());
+                }
+            }
+        }
+        for name in clashing.difference(&self.clashing) {
+            self.log.push(format!(
+                "two surfaces are named '{name}', and the API reaches only one of them by it; give one of them \
+                 another name, a virtual surface with its setting 'id'"
+            ));
+        }
+        self.clashing = clashing;
+    }
+
     /// Asks a surface plugin for its devices and tells the core which came and which went.
     fn refresh_surface(&mut self, index: usize) {
         let Some(instance) = self.surfaces.get_mut(&index) else {
@@ -1922,6 +1948,7 @@ impl Node {
         }
         instance.devices = present;
         forget.into_iter().for_each(|surface| self.forget(surface));
+        self.say_clashing_names();
         inputs.into_iter().for_each(|input| self.step(input));
     }
 
