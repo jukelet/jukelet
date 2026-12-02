@@ -201,3 +201,45 @@ fn a_screen_taken_from_the_profile_is_left() {
     home.node.pump();
     assert_eq!(labels(&home), ["Sam", "", "", "", "", ""]);
 }
+
+/// A change of the active profile's template reaches the screens the node makes that a deck shows: here the switcher,
+/// which Leo's `false` leaves without any template (found by the review of A4).
+#[test]
+fn a_changed_profile_template_reaches_the_screens_the_node_makes() {
+    let document = HOUSEHOLD.replacen(
+        "      to-music: { order: 20, screen: music, label: Muzyka }\n",
+        "      to-music: { order: 20, screen: music, label: Muzyka }\n      \
+         who: { order: 30, action: profile.switcher }\n",
+        1,
+    );
+    let mut home = household(&document);
+    switch(&mut home, "leo");
+    home.press(0, 2);
+    assert_eq!(labels(&home)[5], "🏠");
+
+    let none = document.replacen("layout-template: kids", "layout-template: false", 1);
+    let config = parse(&none, "home.yaml").unwrap();
+    assert_eq!(home.node.apply(&config, &home.plugins), Ok(true));
+    home.node.pump();
+    let shown = home
+        .node
+        .screen(&Screen {
+            surface: key("deck"),
+        })
+        .unwrap();
+    assert_eq!(shown.screen.to_string(), "@profiles");
+    assert_ne!(labels(&home)[5], "🏠", "{:?}", labels(&home));
+}
+
+/// A misspelt field of an attached screen is said by its name.
+#[test]
+fn a_misspelt_field_of_an_attached_screen_is_named() {
+    let misspelt = HOUSEHOLD.replacen("hidden-placements: [radio]", "hidden-placement: [radio]", 1);
+    let found = parse(&misspelt, "home.yaml").unwrap_err();
+    assert!(
+        (found.iter()).any(|problem| problem
+            .to_string()
+            .contains("unknown field `hidden-placement`")),
+        "{found:?}"
+    );
+}

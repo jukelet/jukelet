@@ -1090,8 +1090,9 @@ templates:
         ),
         (
             "  family:\n    name: Rodzina\n",
-            "  family:\n    name: Rodzina\n    layout-template: Sparse\n",
-            "profiles.family.layout-template: ",
+            "  family:\n    name: Rodzina\n    layout-template: true\n",
+            "profiles.family.layout-template: invalid value: boolean `true`, expected the key of a template, or false \
+             for none",
         ),
         (
             "household:\n",
