@@ -19,7 +19,7 @@ pub mod layers;
 
 use crate::behaviour::{Behaviours, Definitions, Reader};
 use crate::light::{Dim, Light};
-use crate::profile::{Lockout, Profile, Profiles};
+use crate::profile::{Lockout, Profile, ProfileScreens, Profiles};
 use crate::progress::FinishedRule;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
@@ -476,6 +476,34 @@ pub struct ProfileDocument {
     /// How the profile is switched to on a device (F-PRF-4).
     #[serde(default)]
     pub switch: Option<SwitchDocument>,
+    /// The screens of the library attached to the profile, each by its key or with the placements the profile hides
+    /// on it (F-SCR-1). Without it, the profile has every screen of the library. A screen that is not attached is
+    /// hidden for the profile, and so is every placement that opens it; its home is among them. Their order is kept
+    /// for the panel and is not used yet.
+    #[serde(default)]
+    pub screens: Option<Vec<AttachedScreenDocument>>,
+    /// The profile's layout template, which the screens without one of their own and the screens the node makes have
+    /// while the profile is active: between the household's and a screen's own (F-SCR-3, ADR 0011). `false` is none,
+    /// also not the household's.
+    #[serde(default)]
+    pub layout_template: Option<TemplateChoice>,
+}
+
+/// A screen attached to a profile, as written: its key, or the screen with the placements the profile hides on it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum AttachedScreenDocument {
+    Screen(ConfigKey),
+    Overridden(OverriddenScreenDocument),
+}
+
+/// A screen attached to a profile with the placements the profile does without on it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct OverriddenScreenDocument {
+    pub screen: ConfigKey,
+    #[serde(default)]
+    pub hidden_placements: Vec<Slug>,
 }
 
 /// How a profile is switched to on a device, as written.
@@ -983,6 +1011,114 @@ pub(crate) fn picture_file(path: &str) -> Result<String, String> {
     }
 }
 
+/// What of the library the profile written at `at` sees: the screens attached to it, the placements it hides on them,
+/// and the slots of its layout template on the screens without one of their own, which a fixed layout of such a screen
+/// is checked against as against the household's.
+fn profile_screens(
+    at: &str,
+    profile: &ProfileDocument,
+    document: &Document,
+    (household, templates): (Option<&ConfigKey>, &BTreeMap<&ConfigKey, Vec<Slot>>),
+    problem: &mut impl FnMut(String, String),
+) -> ProfileScreens {
+    let mut view = ProfileScreens::default();
+    if let Some(attached) = &profile.screens {
+        let mut keys = BTreeSet::new();
+        for (index, entry) in attached.iter().enumerate() {
+            let at = format!("{at}.screens.{index}");
+            let (screen, hidden) = match entry {
+                AttachedScreenDocument::Screen(screen) => (screen, &[][..]),
+                AttachedScreenDocument::Overridden(written) => {
+                    (&written.screen, written.hidden_placements.as_slice())
+                }
+            };
+            let Some(written) = document.screens.get(screen) else {
+                problem(at, format!("there is no screen '{screen}'"));
+                continue;
+            };
+            if !keys.insert(screen.clone()) {
+                problem(
+                    at.clone(),
+                    format!("the screen '{screen}' is attached already"),
+                );
+            }
+            for placement in hidden {
+                if !written.placements.contains_key(placement) {
+                    problem(
+                        format!("{at}.hidden-placements"),
+                        format!("the screen '{screen}' has no placement '{placement}'"),
+                    );
+                }
+            }
+            if !hidden.is_empty() {
+                let hidden = hidden.iter().cloned();
+                view.hidden
+                    .entry(screen.clone())
+                    .or_default()
+                    .extend(hidden);
+            }
+        }
+        let home = &profile.home;
+        if document.screens.contains_key(home) && !keys.contains(home) {
+            problem(
+                format!("{at}.home"),
+                format!("the home screen '{home}' is not among the profile's screens; attach it"),
+            );
+        }
+        view.attached = Some(keys);
+    }
+
+    // The profile's template, where it is not the household's.
+    let chosen = match &profile.layout_template {
+        None => return view,
+        Some(TemplateChoice::None) => None,
+        Some(TemplateChoice::Template(template)) => {
+            if !templates.contains_key(template) {
+                problem(
+                    format!("{at}.layout-template"),
+                    format!("there is no template '{template}'"),
+                );
+                return view;
+            }
+            Some(template)
+        }
+    };
+    if chosen == household {
+        return view;
+    }
+    let slots = chosen
+        .and_then(|chosen| templates.get(chosen))
+        .cloned()
+        .unwrap_or_default();
+    for (key, screen) in &document.screens {
+        if screen.template.is_some() || !view.sees(key) {
+            continue;
+        }
+        let kept: Vec<Slot> = (slots.iter())
+            .filter(|slot| screen.slots.get(&slot.key) != Some(&false))
+            .cloned()
+            .collect();
+        if let (Some(written), Some(chosen)) = (&screen.layout, chosen) {
+            let template = Some((chosen, kept.as_slice()));
+            if let Err(found) =
+                self::layout(&format!("screens.{key}.layout"), screen, written, template)
+            {
+                for Problem { path, message } in found {
+                    problem(
+                        format!("{at}.layout-template"),
+                        format!(
+                            "on the screen '{key}', which takes the profile's template ({path}): {message}"
+                        ),
+                    );
+                }
+            }
+        }
+        view.slotted.insert(key.clone(), kept);
+    }
+    view.slots = Some(slots);
+    view
+}
+
 /// Reads a layout template, written at `at`, into its slots in the order of their keys, or says everything that is
 /// wrong with it: an anchor that is not one, two slots at one anchor, and two paging slots for one direction.
 fn template(at: &str, written: &TemplateDocument) -> Result<Vec<Slot>, Vec<Problem>> {
@@ -1389,6 +1525,13 @@ pub fn validate_with(
                 }
             }
         }
+        known = known.with_screens(profile_screens(
+            &format!("profiles.{key}"),
+            profile,
+            document,
+            (household, &templates),
+            &mut problem,
+        ));
         profiles.insert(key.clone(), known);
         if !document.screens.contains_key(&profile.home) {
             let home = &profile.home;

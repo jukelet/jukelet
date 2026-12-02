@@ -1090,8 +1090,8 @@ templates:
         ),
         (
             "  family:\n    name: Rodzina\n",
-            "  family:\n    name: Rodzina\n    layout-template: sparse\n",
-            "profiles.family.layout-template: unknown field `layout-template`",
+            "  family:\n    name: Rodzina\n    layout-template: Sparse\n",
+            "profiles.family.layout-template: ",
         ),
         (
             "household:\n",
