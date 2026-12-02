@@ -240,11 +240,11 @@ pub struct Node {
     store: Box<dyn Store>,
     /// The PINs of the profiles, kept in the node's state folder (D26); none without one.
     identity: Option<Arc<Identity>>,
-    /// The answers of the PIN checks, which run one at a time on a thread of their own; whether one runs, and the
-    /// newest that waits for it, since the core takes only the answer to its last check.
+    /// The answers of the PIN checks, which run one at a time on a thread of their own; whether one runs, and those
+    /// that wait for it, in the order they were asked for: one for each station at most that the core still waits for.
     pins: (mpsc::Sender<Input>, mpsc::Receiver<Input>),
     checking: bool,
-    waiting: Option<PinJob>,
+    waiting: VecDeque<PinJob>,
     /// Whether the node gives the core what it kept before, when a lock that comes back is not a new one.
     restoring: bool,
     /// The profiles a press was refused for on each station while the lock that holds there now holds, journaled once
@@ -464,7 +464,7 @@ impl Node {
             identity: None,
             pins: mpsc::channel(),
             checking: false,
-            waiting: None,
+            waiting: VecDeque::new(),
             restoring: false,
             refused: BTreeSet::new(),
             unspent: Duration::ZERO,
@@ -561,14 +561,21 @@ impl Node {
         }
     }
 
-    /// Gives the core the answer of the check that ran, and starts the one that waits, if one does.
+    /// Gives the core the answer of the check that ran, and starts the next that waits and that the core still waits
+    /// for: each station enters one PIN at a time, and one whose digits were left asks no more (found by the review of
+    /// A5).
     fn pin_checked(&mut self, answer: Input) {
         self.checking = false;
         self.step(answer);
-        if let Some(job) = self.waiting.take()
-            && let Some(answer) = self.start_check(job)
+        while !self.checking
+            && let Some(job) = self.waiting.pop_front()
         {
-            self.step(answer);
+            if !self.core.awaits_pin(job.check) {
+                continue;
+            }
+            if let Some(answer) = self.start_check(job) {
+                self.step(answer);
+            }
         }
     }
 
@@ -643,30 +650,42 @@ impl Node {
                 Err(problem) => problems.push(problem),
             }
         }
-        // Surfaces have no keys: one that the configuration says the same of as before is the same one, on the same
-        // station if it is there, or else moved to another: a device that a plugin instance holds is not opened twice.
+        // Surfaces have no keys: one that the configuration says the same of as before is the same one. Each station
+        // keeps its own first; one that is left over goes to a station that has a surface like it and no instance of
+        // it, as a renamed station does: a device that a plugin instance holds is not opened twice (found by the
+        // review of A5).
         let mut gone_surfaces: Vec<usize> = self.surfaces.keys().copied().collect();
         let mut moved = Vec::new();
         let mut new_surfaces = Vec::new();
-        let all = (config.stations.iter())
-            .flat_map(|station| (0..station.surfaces.len()).map(move |index| (station, index)));
-        for (station, index) in all {
-            let instance = &station.surfaces[index];
-            let same = |number: &usize, here: bool| {
-                let surface = &self.surfaces[number];
-                surface.instance == *instance && (!here || surface.station == station.key)
+        let all: Vec<(&Station, usize)> = (config.stations.iter())
+            .flat_map(|station| (0..station.surfaces.len()).map(move |index| (station, index)))
+            .collect();
+        let mut unkept = Vec::new();
+        for (here, pass) in [(true, all), (false, Vec::new())] {
+            let pass = if here {
+                pass
+            } else {
+                std::mem::take(&mut unkept)
             };
-            let kept = (gone_surfaces.iter().position(|number| same(number, true)))
-                .or_else(|| gone_surfaces.iter().position(|number| same(number, false)));
-            if let Some(kept) = kept {
-                moved.push((gone_surfaces.remove(kept), station.key.clone()));
-                continue;
-            }
-            let place = place(&station.surfaces, index);
-            let station = &station.key;
-            match new_surface(plugins, &self.queue, &mut next, station, instance, place) {
-                Ok(surface) => new_surfaces.push(surface),
-                Err(problem) => problems.push(problem),
+            for (station, index) in pass {
+                let instance = &station.surfaces[index];
+                let kept = gone_surfaces.iter().position(|number| {
+                    let surface = &self.surfaces[number];
+                    surface.instance == *instance && (!here || surface.station == station.key)
+                });
+                match kept {
+                    Some(kept) => moved.push((gone_surfaces.remove(kept), station.key.clone())),
+                    None if here => unkept.push((station, index)),
+                    None => {
+                        let place = place(&station.surfaces, index);
+                        let station = &station.key;
+                        match new_surface(plugins, &self.queue, &mut next, station, instance, place)
+                        {
+                            Ok(surface) => new_surfaces.push(surface),
+                            Err(problem) => problems.push(problem),
+                        }
+                    }
+                }
             }
         }
         problems.extend(unnamed_outputs(config));
@@ -827,10 +846,12 @@ impl Node {
             pin,
             check,
         };
-        // One at a time, since each takes the memory the hash asks for; a newer one replaces one that waits
-        // (found by the review of A3).
+        // One at a time, since each takes the memory the hash asks for; those of other stations wait their turn, and
+        // one the core no longer waits for is dropped when its turn comes (found by the reviews of A3 and A5).
         if self.checking {
-            self.waiting = Some(job);
+            self.waiting
+                .retain(|waiting| self.core.awaits_pin(waiting.check));
+            self.waiting.push_back(job);
             return None;
         }
         self.start_check(job)
@@ -1671,7 +1692,6 @@ impl Node {
         }
     }
 
-    /// The name of the device a surface is, as the API names it, while it is attached.
     /// The station whose surface `surface` is, for how its tiles are drawn and sent: the configuration's first for one
     /// the node does not know, which draws nothing that is kept.
     fn station_shown_on(&self, surface: SurfaceId) -> &Station {
@@ -1683,6 +1703,7 @@ impl Node {
             .unwrap_or(&self.config.stations[0])
     }
 
+    /// The name of the device a surface is, as the API names it, while it is attached.
     pub(crate) fn surface_name(&self, surface: SurfaceId) -> Option<String> {
         (self.surfaces.values())
             .flat_map(|instance| instance.devices.iter())

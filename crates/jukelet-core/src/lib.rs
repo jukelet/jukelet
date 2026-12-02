@@ -1535,6 +1535,14 @@ impl Core {
         outputs
     }
 
+    /// Whether a station waits for the answer to the PIN check `check`: one whose digits were left, or entered again
+    /// since, does not.
+    pub fn awaits_pin(&self, check: u32) -> bool {
+        (self.stations.iter()).any(|station| {
+            (station.pin.as_ref()).is_some_and(|entry| entry.checking == Some(check))
+        })
+    }
+
     /// Whether a press on `surface` entered the container `item` and waits for its entries.
     pub fn awaits_entries(&self, surface: SurfaceId, item: ItemId) -> bool {
         (self.entering.get(&surface)).is_some_and(|entering| entering.item == item)
