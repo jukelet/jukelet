@@ -773,3 +773,52 @@ screens: { music: { name: Music } }
         ]
     );
 }
+
+/// The answer of `station.blocked` passes over the entries of other stations and reads on until it is full or the
+/// journal ends, so that a page that is not full has all there is (found by the review of A5).
+#[test]
+fn the_blocked_interactions_of_a_station_are_found_past_those_of_others() {
+    let config = parse(HOUSEHOLD, "home.yaml").unwrap();
+    let plugins = Simulated::default();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    let (home, other) = (config.stations[0].key.clone(), "other".parse().unwrap());
+    let now = 1_800_000_000_000;
+    let mut failed = Vec::new();
+    node.journal_blocked_at(
+        home.clone(),
+        Blocking::Locked { seconds: 1 },
+        now,
+        &mut failed,
+    );
+    for seconds in 0..250 {
+        let what = Blocking::Locked { seconds };
+        node.journal_blocked_at(Clone::clone(&other), what, now, &mut failed);
+    }
+    node.journal_blocked_at(
+        home.clone(),
+        Blocking::Locked { seconds: 2 },
+        now,
+        &mut failed,
+    );
+    assert!(failed.is_empty());
+
+    let first = node
+        .station_blocked(&jukelet_api::station::Blocked {
+            station: home.clone(),
+            after: None,
+        })
+        .unwrap()
+        .blocked;
+    let seconds: Vec<u32> = (first.iter())
+        .map(|entry| match entry.what {
+            Blocking::Locked { seconds } => seconds,
+            _ => unreachable!("only locks were journaled"),
+        })
+        .collect();
+    assert_eq!(seconds, [1, 2]);
+    let after = node.station_blocked(&jukelet_api::station::Blocked {
+        station: home,
+        after: Some(first[1].position),
+    });
+    assert!(after.unwrap().blocked.is_empty());
+}

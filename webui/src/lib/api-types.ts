@@ -257,7 +257,7 @@ export interface components {
         /** @description What a node has. */
         Described: {
             /**
-             * @description The output that presses on the surfaces of the node's first station play on, as `station.profile` names each
+             * @description The output that presses on the surfaces of the node's first station play on, as `station-details` names each
              *     station's. It is named also while it is not attached.
              */
             "default-output": string;

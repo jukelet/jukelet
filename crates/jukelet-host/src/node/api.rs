@@ -207,33 +207,46 @@ impl Node {
         Ok(self.profiles(&query.station))
     }
 
-    /// `station.blocked`: the interactions the station blocked, as the node journaled them, oldest first, from at most
-    /// [`BLOCKED_AT_ONCE`] entries of the journal, which those of other stations share. An entry the node cannot read
-    /// is passed over and said in the log.
+    /// `station.blocked`: the interactions the station blocked, as the node journaled them, oldest first, at most
+    /// [`BLOCKED_AT_ONCE`] of them; the journal, which those of other stations share, is read until there are that many
+    /// or it ends. An entry the node cannot read is passed over and said in the log.
     pub fn station_blocked(&mut self, query: &Blocked) -> Result<Interactions, Error> {
         self.station(&query.station)?;
-        let from = query.after.map_or(1, |after| after.saturating_add(1));
-        let entries =
-            (self.store.read(super::BLOCKED, from, BLOCKED_AT_ONCE)).map_err(|error| Error {
-                kind: ErrorKind::Unavailable,
-                message: format!("the journal of blocked interactions cannot be read: {error}"),
-                reason: None,
-            })?;
+        let mut from = query.after.map_or(1, |after| after.saturating_add(1));
         let mut blocked = Vec::new();
-        for entry in entries {
-            match serde_json::from_slice::<super::Journaled>(&entry.entry) {
-                // Of another station of the node (found by the review of A3).
-                Ok(journaled) if journaled.station != query.station => {}
-                Ok(journaled) => blocked.push(Interaction {
-                    position: entry.position,
-                    at: utc(journaled.at),
-                    what: journaled.what,
-                }),
-                Err(error) => self.log.push(format!(
-                    "the entry {} of the journal of blocked interactions cannot be read: {error}",
-                    entry.position
-                )),
+        // Entries of other stations are passed over, and the journal is read on until the answer is full or the
+        // journal ends: an answer that is not full has all there is (found by the review of A5).
+        while blocked.len() < BLOCKED_AT_ONCE {
+            let entries =
+                (self.store.read(super::BLOCKED, from, BLOCKED_AT_ONCE)).map_err(|error| {
+                    Error {
+                        kind: ErrorKind::Unavailable,
+                        message: format!(
+                            "the journal of blocked interactions cannot be read: {error}"
+                        ),
+                        reason: None,
+                    }
+                })?;
+            let Some(last) = entries.last().map(|entry| entry.position) else {
+                break;
+            };
+            for entry in entries {
+                match serde_json::from_slice::<super::Journaled>(&entry.entry) {
+                    // Of another station of the node (found by the review of A3).
+                    Ok(journaled) if journaled.station != query.station => {}
+                    Ok(_) if blocked.len() == BLOCKED_AT_ONCE => break,
+                    Ok(journaled) => blocked.push(Interaction {
+                        position: entry.position,
+                        at: utc(journaled.at),
+                        what: journaled.what,
+                    }),
+                    Err(error) => self.log.push(format!(
+                        "the entry {} of the journal of blocked interactions cannot be read: {error}",
+                        entry.position
+                    )),
+                }
             }
+            from = last.saturating_add(1);
         }
         Ok(Interactions {
             station: query.station.clone(),
@@ -280,10 +293,16 @@ impl Node {
         surfaces.dedup();
         let station_details = (self.config.stations.iter())
             .map(|station| {
+                // A name that the API resolves to another station's surface is not this station's to give.
                 let mut surfaces: Vec<ConfigKey> = (self.surfaces.values())
                     .filter(|instance| instance.station == station.key)
-                    .flat_map(|instance| instance.devices.keys())
-                    .filter_map(|device| device.parse().ok())
+                    .flat_map(|instance| instance.devices.iter())
+                    .filter(|(name, (id, _))| {
+                        let reached = (self.surfaces.values())
+                            .find_map(|instance| instance.devices.get(*name).map(|(id, _)| *id));
+                        reached == Some(*id)
+                    })
+                    .filter_map(|(name, _)| name.parse().ok())
                     .collect();
                 surfaces.sort();
                 surfaces.dedup();

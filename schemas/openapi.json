@@ -123,7 +123,7 @@
         "description": "What a node has.",
         "properties": {
           "default-output": {
-            "description": "The output that presses on the surfaces of the node's first station play on, as `station.profile` names each\nstation's. It is named also while it is not attached.",
+            "description": "The output that presses on the surfaces of the node's first station play on, as `station-details` names each\nstation's. It is named also while it is not attached.",
             "type": "string"
           },
           "keeps-changes": {
