@@ -296,6 +296,11 @@ fn the_overview_of_a_node() {
         stations: vec!["living-room".parse().unwrap()],
         outputs: vec!["demo/browser".parse().unwrap()],
         default_output: "demo/browser".parse().unwrap(),
+        station_details: vec![jukelet_api::node::StationDetails {
+            station: "living-room".parse().unwrap(),
+            output: "demo/browser".parse().unwrap(),
+            surfaces: vec!["deck".parse().unwrap()],
+        }],
         keeps_changes: true,
     };
     is_written_as(
@@ -303,6 +308,9 @@ fn the_overview_of_a_node() {
         json!({
             "surfaces": ["deck"], "stations": ["living-room"], "outputs": ["demo/browser"],
             "default-output": "demo/browser", "keeps-changes": true,
+            "station-details": [
+                { "station": "living-room", "output": "demo/browser", "surfaces": ["deck"] },
+            ],
         }),
     );
     // A node of before the fields were there keeps none and names no station.
@@ -310,6 +318,7 @@ fn the_overview_of_a_node() {
     let older = serde_json::from_value::<Described>(older).unwrap();
     assert!(!older.keeps_changes);
     assert!(older.stations.is_empty());
+    assert!(older.station_details.is_empty());
 }
 
 #[test]

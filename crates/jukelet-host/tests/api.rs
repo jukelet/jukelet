@@ -315,6 +315,11 @@ fn a_client_learns_what_the_node_has() {
             stations: vec![key("demo")],
             outputs: vec![key("browser/tab")],
             default_output: key("browser/tab"),
+            station_details: vec![jukelet_api::node::StationDetails {
+                station: key("demo"),
+                output: key("browser/tab"),
+                surfaces: vec![key("deck")],
+            }],
             keeps_changes: false,
         }
     );

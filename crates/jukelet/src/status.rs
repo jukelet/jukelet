@@ -133,16 +133,32 @@ fn describe(node: &str) -> Result<String, String> {
             Err(problem) => writeln!(out, "  {output}: {problem}"),
         };
     }
-    let default = &has.default_output;
-    let attached = if has.outputs.contains(default) {
-        ""
-    } else {
-        ", which is not attached"
+    let attached = |output| match has.outputs.contains(output) {
+        true => "",
+        false => ", which is not attached",
     };
-    let _ = writeln!(
-        out,
-        "\nA press on a surface of the first station plays on {default}{attached}."
-    );
+    let _ = writeln!(out);
+    match &has.station_details[..] {
+        // A node of before the stations were described names the output of its one station.
+        [] => {
+            let default = &has.default_output;
+            let _ = writeln!(
+                out,
+                "A press on a surface plays on {default}{}.",
+                attached(default)
+            );
+        }
+        stations => {
+            for station in stations {
+                let (name, output) = (&station.station, &station.output);
+                let _ = writeln!(
+                    out,
+                    "A press on a surface of the station {name} plays on {output}{}.",
+                    attached(output)
+                );
+            }
+        }
+    }
     let _ = writeln!(
         out,
         "{}",

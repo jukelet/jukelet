@@ -60,10 +60,21 @@ fn each_station_plays_on_its_own_output_for_its_own_profile() {
     let mut node = Node::start(&config, &plugins, None).expect("the node starts");
     let decks = plugins.surfaces.borrow().clone();
     assert_eq!(decks.len(), 2, "a deck for each station");
+    let overview = node.overview();
+    assert_eq!(overview.stations, [key("kitchen"), key("living-room")]);
+    // Each station with its output and its deck; the decks of both report the name `deck`, which the API lists once.
+    let details: Vec<(ConfigKey, ConfigKey, Vec<ConfigKey>)> =
+        (overview.station_details.into_iter())
+            .map(|details| (details.station, details.output, details.surfaces))
+            .collect();
     assert_eq!(
-        node.overview().stations,
-        [key("kitchen"), key("living-room")]
+        details,
+        [
+            (key("kitchen"), key("kitchen/tab"), vec![key("deck")]),
+            (key("living-room"), key("browser/tab"), vec![key("deck")]),
+        ]
     );
+    assert_eq!(overview.surfaces, [key("deck")]);
     node.take_events();
 
     node.switch_profile(&SwitchProfile {
@@ -121,9 +132,9 @@ fn the_pins_of_several_stations_are_all_checked() {
     let plugins = Simulators::default();
     let config = parse(&three_stations(), "home.yaml").unwrap();
     let mut node = Node::start(&config, &plugins, None).expect("the node starts");
-    let folder = std::env::temp_dir().join(format!("jukelet-pins-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&folder);
-    let mut identity = jukelet_host::identity::Identity::open(&folder).unwrap();
+    let folder = Folder(std::env::temp_dir().join(format!("jukelet-pins-{}", std::process::id())));
+    let _ = std::fs::remove_dir_all(&folder.0);
+    let mut identity = jukelet_host::identity::Identity::open(&folder.0).unwrap();
     identity.set_pin("mia", "2468").unwrap();
     node.use_identity(identity);
     let decks = plugins.surfaces.borrow().clone();
@@ -145,7 +156,15 @@ fn the_pins_of_several_stations_are_all_checked() {
     for station in ["first", "second", "third"] {
         assert_eq!(active(&node, station), key("mia"), "{station}");
     }
-    let _ = std::fs::remove_dir_all(&folder);
+}
+
+/// A folder of the test's, taken away also when the test fails.
+struct Folder(std::path::PathBuf);
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 /// A station that comes with a surface like those of the others gets one of its own; theirs stay where they are (found

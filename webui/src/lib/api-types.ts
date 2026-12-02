@@ -270,11 +270,17 @@ export interface components {
             /** @description The attached outputs, in the order of their names. */
             outputs: string[];
             /**
+             * @description Each station of `stations`, in that order, with its output and its attached surfaces, so that a client shows a
+             *     surface and follows the output its presses play on (row A5 of the plan of 0.2).
+             * @default []
+             */
+            "station-details": components["schemas"]["StationDetails"][];
+            /**
              * @description The stations of the node, in the order of their names.
              * @default []
              */
             stations: string[];
-            /** @description The attached surfaces that can be named in the API, in the order of their names. */
+            /** @description The attached surfaces that can be named in the API, in the order of their names, each name once. */
             surfaces: string[];
         };
         /** @description One edit of the managed layer. */
@@ -541,6 +547,14 @@ export interface components {
         };
         /** @description The state of what is playing. */
         State: ("playing" | "paused") | "starting";
+        /** @description A station of the node, as `node.overview` describes it. */
+        StationDetails: {
+            /** @description The output that presses on its surfaces play on. It is named also while it is not attached. */
+            output: string;
+            station: string;
+            /** @description Its attached surfaces that can be named in the API, in the order of their names. */
+            surfaces: string[];
+        };
         /** @description `playback.stop`: stop what Jukelet plays on an output. Succeeds also when the output is silent. */
         Stop: {
             output: string;

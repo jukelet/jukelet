@@ -30,8 +30,11 @@
       if (left) {
         return;
       }
-      surface = node.surfaces[0];
-      output = node["default-output"];
+      // The first station that has a surface: the page shows that surface and follows the output its presses play
+      // on. A node of before the stations were described names its one station's output.
+      const station = (node["station-details"] ?? []).find((details) => details.surfaces.length > 0);
+      surface = station ? station.surfaces[0] : node.surfaces[0];
+      output = station ? station.output : node["default-output"];
       keeps = node["keeps-changes"] ?? false;
       if (!surface) {
         problem = "This node has no control surface to show.";

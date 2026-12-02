@@ -7,7 +7,7 @@ use super::Node;
 use jukelet_api::behaviour::{Explain, Explained, Found};
 use jukelet_api::config::{Change, Overridden};
 use jukelet_api::error::{Error, ErrorKind};
-use jukelet_api::node::Described;
+use jukelet_api::node::{Described, StationDetails};
 use jukelet_api::playback::{Now, NowPlaying, Playing, State, Stop};
 use jukelet_api::station::{
     Blocked, Interaction, Interactions, Named, Profile, Profiles, SwitchProfile,
@@ -276,6 +276,25 @@ impl Node {
         let mut surfaces: Vec<ConfigKey> =
             surfaces.filter_map(|device| device.parse().ok()).collect();
         surfaces.sort();
+        // Devices of two instances that report the same name are named once, as the API reaches one of them.
+        surfaces.dedup();
+        let station_details = (self.config.stations.iter())
+            .map(|station| {
+                let mut surfaces: Vec<ConfigKey> = (self.surfaces.values())
+                    .filter(|instance| instance.station == station.key)
+                    .flat_map(|instance| instance.devices.keys())
+                    .filter_map(|device| device.parse().ok())
+                    .collect();
+                surfaces.sort();
+                surfaces.dedup();
+                StationDetails {
+                    station: station.key.clone(),
+                    output: super::station_output(&self.config, &station.key)
+                        .expect("the node runs only a configuration whose outputs are named"),
+                    surfaces,
+                }
+            })
+            .collect();
         Described {
             surfaces,
             stations: (self.config.stations.iter())
@@ -284,6 +303,7 @@ impl Node {
             outputs: self.playing.keys().cloned().collect(),
             default_output: super::station_output(&self.config, &self.config.stations[0].key)
                 .expect("the node runs only a configuration whose outputs are named"),
+            station_details,
             keeps_changes: self.configuration.is_some(),
         }
     }
