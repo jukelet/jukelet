@@ -5,7 +5,8 @@
 use jukelet_core::light::{Dim, Light};
 use jukelet_core::profile::{Profile, Profiles};
 use jukelet_core::{
-    Core, Effect, Event, Input, Output, PlayId, STARTING_TIMEOUT, Setup, SurfaceId, Transport,
+    Core, Effect, Event, Input, Output, PlayId, STARTING_TIMEOUT, Setup, StationSetup, SurfaceId,
+    Transport,
 };
 use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::item::Item;
@@ -103,16 +104,19 @@ fn screens(sam_icon: Option<Icon>) -> BTreeMap<ConfigKey, Screen> {
 
 fn setup(screens: BTreeMap<ConfigKey, Screen>, light: Option<Light>) -> Setup {
     Setup {
+        stations: vec![StationSetup {
+            key: "home".parse().unwrap(),
+            profiles: Profiles::one(Profile::new(
+                "family".parse().unwrap(),
+                "Family",
+                key("stories"),
+            )),
+            output: speaker(),
+            light,
+        }],
         screens,
-        profiles: Profiles::one(Profile::new(
-            "family".parse().unwrap(),
-            "Family",
-            key("stories"),
-        )),
         items: vec![sam(), jazz()],
-        default_output: speaker(),
         transformers: Vec::new(),
-        light,
         behaviours: Default::default(),
         household_slots: Vec::new(),
         finished_rule: Default::default(),
@@ -138,6 +142,7 @@ fn attach(core: &mut Core, surface: SurfaceId, rows: u8, columns: u8, name: &str
         surface,
         grid: Grid::new(rows, columns).unwrap(),
         name: name.into(),
+        station: "home".parse().unwrap(),
     })
 }
 
@@ -583,7 +588,7 @@ fn the_widget_shows_the_placements_look_only_while_it_plays_the_item() {
     let mut music_home = screens(emoji("🚒"));
     music_home.remove(&key("stories"));
     let mut changed = setup(music_home, None);
-    changed.profiles = Profiles::one(Profile::new(
+    changed.stations[0].profiles = Profiles::one(Profile::new(
         "family".parse().unwrap(),
         "Family",
         key("music"),

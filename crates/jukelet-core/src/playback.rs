@@ -50,14 +50,13 @@ pub(crate) struct Playback {
     /// The entries of containers the sources listed, which a list's keys play; an item of the configuration is
     /// found among `items` first.
     listed: BTreeMap<ItemId, Item>,
-    default_output: ConfigKey,
     transformers: Vec<Transformer>,
     outputs: BTreeMap<ConfigKey, Attached>,
     /// The number of the next play request.
     next_play: u64,
-    /// The item last asked for, on which output and by which placement: what a press on play and pause plays again
-    /// when nothing of Jukelet's plays or is paused (D19).
-    last: Option<Last>,
+    /// The item last asked for on each output, and by which placement: what a press on play and pause of the
+    /// output's station plays again when nothing of Jukelet's plays or is paused there (D19).
+    last: BTreeMap<ConfigKey, Last>,
     /// Where sessions are in their items, for the progress of their owners, since the core last took them.
     notes: Vec<Note>,
     /// The next item of a session's queue, when its item came to its end, for the core to play.
@@ -92,6 +91,8 @@ impl Queue {
 /// The item that follows in a session's queue, to play for its owner.
 #[derive(Debug, Clone)]
 pub(crate) struct Following {
+    /// The output the session played on, which the next item plays on too.
+    pub(crate) output: ConfigKey,
     pub(crate) surface: SurfaceId,
     pub(crate) owner: ConfigKey,
     pub(crate) queue: Queue,
@@ -138,7 +139,6 @@ struct Attached {
 /// The item last asked for, which a press on play and pause plays again when nothing plays or is paused.
 #[derive(Debug, Clone)]
 struct Last {
-    output: ConfigKey,
     item: ItemId,
     origin: Option<Origin>,
     queue: Option<Queue>,
@@ -298,43 +298,31 @@ pub(crate) struct Now<'a> {
 }
 
 impl Playback {
-    pub(crate) fn new(
-        items: Vec<Item>,
-        default_output: ConfigKey,
-        transformers: Vec<Transformer>,
-    ) -> Self {
+    pub(crate) fn new(items: Vec<Item>, transformers: Vec<Transformer>) -> Self {
         Self {
             items: items.into_iter().map(|item| (item.id, item)).collect(),
             listed: BTreeMap::new(),
-            default_output,
             transformers,
             outputs: BTreeMap::new(),
             next_play: 1,
-            last: None,
+            last: BTreeMap::new(),
             notes: Vec::new(),
             following: None,
         }
     }
 
-    /// The items, the output that presses play on, and the transformers changed. The outputs stay attached
-    /// and go on playing what they play.
+    /// The items, the outputs of the stations, and the transformers changed. The outputs stay attached and go on
+    /// playing what they play.
     pub(crate) fn set(
         &mut self,
         items: Vec<Item>,
-        default_output: ConfigKey,
+        stations: &[ConfigKey],
         transformers: Vec<Transformer>,
     ) {
         self.items = items.into_iter().map(|item| (item.id, item)).collect();
-        // What was asked for on another output is not played again here. The placement that asked is kept: the widget
-        // takes its look only while it still stands for the item.
-        if self
-            .last
-            .as_ref()
-            .is_some_and(|last| last.output != default_output)
-        {
-            self.last = None;
-        }
-        self.default_output = default_output;
+        // What was asked for on an output that no station presses play on any more is not played again. The placement
+        // that asked is kept: the widget takes its look only while it still stands for the item.
+        self.last.retain(|output, _| stations.contains(output));
         self.transformers = transformers;
     }
 
@@ -344,14 +332,17 @@ impl Playback {
             && (items.iter()).all(|item| self.items.get(&item.id) == Some(item))
     }
 
-    /// The output that presses play on, and whose volume they set.
-    pub(crate) fn default_output(&self) -> &ConfigKey {
-        &self.default_output
+    /// What `output`, a station's, plays, as the station's tiles show it.
+    pub(crate) fn on<'a>(&'a self, output: &'a ConfigKey) -> OnOutput<'a> {
+        OnOutput {
+            playback: self,
+            output,
+        }
     }
 
-    /// Whether the default output is attached and takes one of the item's forms, directly or through a transformer.
-    pub(crate) fn playable(&self, item: &Item) -> bool {
-        (self.outputs.get(&self.default_output)).is_some_and(|attached| {
+    /// Whether `output` is attached and takes one of the item's forms, directly or through a transformer.
+    pub(crate) fn playable(&self, output: &ConfigKey, item: &Item) -> bool {
+        (self.outputs.get(output)).is_some_and(|attached| {
             resolve(&item.forms, &attached.accepts, &self.transformers).is_ok()
         })
     }
@@ -403,8 +394,10 @@ impl Playback {
     /// second press on a tile whose play command is still starting is dropped"). The progress of a replaced session
     /// is noted where it was left.
     /// `queue` is what plays after it.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn play(
         &mut self,
+        output: &ConfigKey,
         surface: SurfaceId,
         item: ItemId,
         origin: Option<Origin>,
@@ -422,7 +415,7 @@ impl Playback {
         let Some(known) = self.items.get(&item).or_else(|| self.listed.get(&item)) else {
             return refuse(Refusal::UnknownItem);
         };
-        let output = self.default_output.clone();
+        let output = output.clone();
         let Some(attached) = self.outputs.get_mut(&output) else {
             return refuse(Refusal::OutputUnavailable { output });
         };
@@ -438,13 +431,15 @@ impl Playback {
         let play = PlayId(self.next_play);
         self.next_play += 1;
         attached.failed = None;
-        self.last = Some(Last {
-            output: output.clone(),
-            item,
-            origin: origin.clone(),
-            queue: queue.clone(),
-            ending: None,
-        });
+        self.last.insert(
+            output.clone(),
+            Last {
+                item,
+                origin: origin.clone(),
+                queue: queue.clone(),
+                ending: None,
+            },
+        );
         // The output plays this request in the place of whatever it had: an ended one is over.
         attached.ended = None;
         let live = matches!(plan.form, Form::HttpStream { live: true, .. });
@@ -619,6 +614,7 @@ impl Playback {
                     .and_then(|queue| queue.moved(1))
             {
                 self.following = Some(Following {
+                    output: output.clone(),
                     surface: current.surface,
                     owner: current.owner.clone(),
                     queue,
@@ -668,10 +664,10 @@ impl Playback {
         self.notes.extend(notes);
     }
 
-    /// Where `owner`'s session on the station's output is in `item`, if it plays that item: what is stored of it
+    /// Where `owner`'s session on `output`, a station's, is in `item`, if it plays that item: what is stored of it
     /// may be up to half a minute old (found by the review of D2).
-    pub(crate) fn here(&self, item: ItemId, owner: &ConfigKey) -> Option<u64> {
-        let session = self.session(&self.default_output)?;
+    pub(crate) fn here(&self, output: &ConfigKey, item: ItemId, owner: &ConfigKey) -> Option<u64> {
+        let session = self.session(output)?;
         (session.asked.item == item && session.owner == *owner)
             .then_some(session.position_ms)
             .flatten()
@@ -684,10 +680,15 @@ impl Playback {
 
     /// Where the station's session is in its queue, moved by `by` items, with how long it has played since it
     /// started, which may have been later on in the item: for the keys of next and previous. Nothing without a session or a queue, or past either end of the queue.
-    pub(crate) fn step_queue(&self, by: isize) -> Option<(Following, Option<u64>)> {
-        let session = self.session(&self.default_output)?;
+    pub(crate) fn step_queue(
+        &self,
+        output: &ConfigKey,
+        by: isize,
+    ) -> Option<(Following, Option<u64>)> {
+        let session = self.session(output)?;
         let queue = session.queue.as_ref()?.moved(by)?;
         let following = Following {
+            output: output.clone(),
             surface: session.surface,
             owner: session.owner.clone(),
             queue,
@@ -721,9 +722,9 @@ impl Playback {
     /// Forgets the entries that sources listed except those `kept` and those an output plays, did not play or was
     /// last asked for, so that what the station shows and plays again stays known while lists come and go.
     pub(crate) fn forget_listed(&mut self, kept: impl Fn(ItemId) -> bool) {
-        let mut used: Vec<ItemId> = (self.last.iter()).map(|last| last.item).collect();
+        let mut used: Vec<ItemId> = (self.last.values()).map(|last| last.item).collect();
         // What a queue plays next must stay known, also when the list it came from is gone.
-        let queues = (self.last.iter().filter_map(|last| last.queue.as_ref()))
+        let queues = (self.last.values().filter_map(|last| last.queue.as_ref()))
             .chain(self.outputs.values().filter_map(|attached| {
                 attached
                     .playing
@@ -742,17 +743,9 @@ impl Playback {
             .retain(|item, _| kept(*item) || used.contains(item));
     }
 
-    /// How a tile that shows `item` should look, given what the default output plays.
-    pub(crate) fn live(&self, item: ItemId) -> Live {
-        match self.now() {
-            Some(now) if now.asked.item == item => now.live,
-            _ => Live::Idle,
-        }
-    }
-
-    /// What the default output plays of Jukelet's and how, or the start that timed out on it; nothing if neither.
-    pub(crate) fn now(&self) -> Option<Now<'_>> {
-        let attached = self.outputs.get(&self.default_output)?;
+    /// What `output` plays of Jukelet's and how, or the start that timed out on it; nothing if neither.
+    pub(crate) fn now(&self, output: &ConfigKey) -> Option<Now<'_>> {
+        let attached = self.outputs.get(output)?;
         if let Some(current) = &attached.playing {
             let live = match current.state() {
                 SessionState::Starting => Live::Starting,
@@ -775,15 +768,10 @@ impl Playback {
         self.outputs.get(output)?.playing.as_ref()
     }
 
-    /// The request of Jukelet's the station's output plays or has paused, if any.
-    pub(crate) fn current_play(&self) -> Option<PlayId> {
-        let attached = self.outputs.get(&self.default_output)?;
+    /// The request of Jukelet's `output` plays or has paused, if any.
+    pub(crate) fn current_play(&self, output: &ConfigKey) -> Option<PlayId> {
+        let attached = self.outputs.get(output)?;
         attached.playing.as_ref().map(|current| current.play)
-    }
-
-    /// Whether the station's output plays a request of Jukelet's, which a press on play and pause would pause.
-    pub(crate) fn plays(&self) -> bool {
-        self.now().is_some_and(|now| now.live == Live::Playing)
     }
 
     /// A press on play and pause: the station's output is told to pause what it plays of Jukelet's, or to go on
@@ -792,13 +780,14 @@ impl Playback {
     /// the press changes nothing and says so (F-RULE-5).
     pub(crate) fn play_pause(
         &mut self,
+        output: &ConfigKey,
         surface: SurfaceId,
         replay: Replay,
         owner: &ConfigKey,
         start_of: impl FnOnce(ItemId) -> u64,
     ) -> Vec<Output> {
-        let output = self.default_output.clone();
-        match self.now().map(|now| now.live) {
+        let output = output.clone();
+        match self.now(&output).map(|now| now.live) {
             Some(Live::Playing) => vec![
                 Output::Event(Event::PauseAsked {
                     output: output.clone(),
@@ -818,10 +807,16 @@ impl Playback {
             // Nothing of Jukelet's plays or is paused: the item last asked for plays again, as the key's `replay` says
             // (D19). The core does not know what others play on the output: with `always`, a press may take it from
             // them, which the owner accepted; `after-stop` does not play again what the output stopped by itself.
-            _ => match self.last.clone() {
-                Some(last) if last.output == output && replays(replay, last.ending) => {
+            _ => match self.last.get(&output).cloned() {
+                Some(last) if replays(replay, last.ending) => {
                     let start_ms = start_of(last.item);
-                    self.play(surface, last.item, last.origin, owner, start_ms, last.queue)
+                    let Last {
+                        item,
+                        origin,
+                        queue,
+                        ..
+                    } = last;
+                    self.play(&output, surface, item, origin, owner, start_ms, queue)
                 }
                 _ => vec![Output::Event(Event::PlayPauseRefused { surface, output })],
             },
@@ -884,16 +879,53 @@ impl Playback {
         outputs
     }
 
-    fn ended(last: &mut Option<Last>, output: &ConfigKey, ending: Ending) {
-        if let Some(last) = last.as_mut().filter(|last| last.output == *output) {
+    fn ended(last: &mut BTreeMap<ConfigKey, Last>, output: &ConfigKey, ending: Ending) {
+        if let Some(last) = last.get_mut(output) {
             last.ending = Some(ending);
         }
     }
 
-    /// A press: the mark of a start that timed out has said what it had to.
-    pub(crate) fn forget_failure(&mut self) {
-        for attached in self.outputs.values_mut() {
+    /// A press on the station of `output`: the mark of a start that timed out there has said what it had to.
+    pub(crate) fn forget_failure(&mut self, output: &ConfigKey) {
+        if let Some(attached) = self.outputs.get_mut(output) {
             attached.failed = None;
         }
+    }
+}
+
+/// What one station's output plays, as the station's tiles show it.
+#[derive(Clone, Copy)]
+pub(crate) struct OnOutput<'a> {
+    playback: &'a Playback,
+    output: &'a ConfigKey,
+}
+
+impl<'a> OnOutput<'a> {
+    /// The title of an item, as the sources describe it.
+    pub(crate) fn title(&self, item: ItemId) -> Option<&'a str> {
+        self.playback.title(item)
+    }
+
+    /// What the output plays of Jukelet's and how, or the start that timed out on it.
+    pub(crate) fn now(&self) -> Option<Now<'a>> {
+        self.playback.now(self.output)
+    }
+
+    /// The output's session, if it has one.
+    pub(crate) fn session(&self) -> Option<&'a Session> {
+        self.playback.session(self.output)
+    }
+
+    /// How a tile that shows `item` should look, given what the output plays.
+    pub(crate) fn live(&self, item: ItemId) -> Live {
+        match self.now() {
+            Some(now) if now.asked.item == item => now.live,
+            _ => Live::Idle,
+        }
+    }
+
+    /// Whether the output plays a request of Jukelet's, which a press on play and pause would pause.
+    pub(crate) fn plays(&self) -> bool {
+        self.now().is_some_and(|now| now.live == Live::Playing)
     }
 }

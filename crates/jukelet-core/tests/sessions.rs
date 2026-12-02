@@ -4,8 +4,8 @@
 
 use jukelet_core::profile::{Profile, Profiles};
 use jukelet_core::{
-    Core, Effect, Event, Input, Output, PlayId, SessionInfo, SessionState, Setup, SurfaceId,
-    Switch, Transport,
+    Core, Effect, Event, Input, Output, PlayId, SessionInfo, SessionState, Setup, StationSetup,
+    SurfaceId, Switch, Transport,
 };
 use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::item::Item;
@@ -63,8 +63,13 @@ fn leo() -> Profile {
 
 fn setup(selectable: Vec<Profile>) -> Setup {
     Setup {
+        stations: vec![StationSetup {
+            key: "home".parse().unwrap(),
+            profiles: Profiles::new(selectable, &key("family")).unwrap(),
+            output: key("speaker"),
+            light: None,
+        }],
         screens: screens(),
-        profiles: Profiles::new(selectable, &key("family")).unwrap(),
         items: vec![Item {
             id: story(),
             title: "Wielki pożar".into(),
@@ -77,9 +82,7 @@ fn setup(selectable: Vec<Profile>) -> Setup {
             item_type: None,
             has_children: false,
         }],
-        default_output: key("speaker"),
         transformers: Vec::new(),
-        light: None,
         behaviours: Default::default(),
         household_slots: Vec::new(),
         finished_rule: Default::default(),
@@ -92,6 +95,7 @@ fn start(selectable: Vec<Profile>) -> Core {
         surface: DECK,
         grid: Grid::new(2, 2).unwrap(),
         name: "deck".into(),
+        station: "home".parse().unwrap(),
     });
     core.step(Input::OutputAttached {
         output: key("speaker"),
@@ -109,6 +113,7 @@ fn press(key: usize) -> Input {
 
 fn switch(profile: &str) -> Input {
     Input::SwitchProfile {
+        station: "home".parse().unwrap(),
         profile: key(profile),
     }
 }
@@ -219,13 +224,20 @@ fn a_profile_that_stays_while_its_session_plays_counts_from_when_it_stops() {
     for _ in 0..10 {
         core.step(Input::TimePassed { millis: 60_000 });
     }
-    assert_eq!(core.active_profile().key, key("leo"));
+    assert_eq!(
+        core.active_profile(&"home".parse().unwrap()).unwrap().key,
+        key("leo")
+    );
     // Paused, the minute counts.
     core.step(report(started, Transport::Paused));
     core.step(Input::TimePassed { millis: 59_000 });
-    assert_eq!(core.active_profile().key, key("leo"));
+    assert_eq!(
+        core.active_profile(&"home".parse().unwrap()).unwrap().key,
+        key("leo")
+    );
     let outputs = core.step(Input::TimePassed { millis: 1_000 });
     assert!(outputs.contains(&Output::Event(Event::ProfileSwitched {
+        station: "home".parse().unwrap(),
         profile: key("family"),
         from: key("leo"),
         why: Switch::Returned,
@@ -243,7 +255,10 @@ fn only_the_profile_s_own_session_keeps_it_and_only_when_it_asks() {
     core.step(report(started, Transport::Playing));
     core.step(switch("leo"));
     core.step(Input::TimePassed { millis: 60_000 });
-    assert_eq!(core.active_profile().key, key("family"));
+    assert_eq!(
+        core.active_profile(&"home".parse().unwrap()).unwrap().key,
+        key("family")
+    );
 
     // Without the option, his own session does not keep him either.
     let mut core = start(vec![family(), leo().returning_after(60)]);
@@ -251,7 +266,10 @@ fn only_the_profile_s_own_session_keeps_it_and_only_when_it_asks() {
     let started = play(&mut core);
     core.step(report(started, Transport::Playing));
     core.step(Input::TimePassed { millis: 60_000 });
-    assert_eq!(core.active_profile().key, key("family"));
+    assert_eq!(
+        core.active_profile(&"home".parse().unwrap()).unwrap().key,
+        key("family")
+    );
 }
 
 #[test]
@@ -265,14 +283,23 @@ fn a_starting_session_keeps_the_profile_and_one_that_ends_lets_the_time_count() 
     // The output has not said anything yet: the session starts, and Leo stays.
     core.step(Input::TimePassed { millis: 10_000 });
     core.step(Input::TimePassed { millis: 60_000 });
-    assert_eq!(core.active_profile().key, key("leo"));
+    assert_eq!(
+        core.active_profile(&"home".parse().unwrap()).unwrap().key,
+        key("leo")
+    );
     core.step(report(started, Transport::Playing));
     core.step(report(started, Transport::Stopped));
     assert_eq!(session(&core), None);
     core.step(Input::TimePassed { millis: 59_000 });
-    assert_eq!(core.active_profile().key, key("leo"));
+    assert_eq!(
+        core.active_profile(&"home".parse().unwrap()).unwrap().key,
+        key("leo")
+    );
     core.step(Input::TimePassed { millis: 1_000 });
-    assert_eq!(core.active_profile().key, key("family"));
+    assert_eq!(
+        core.active_profile(&"home".parse().unwrap()).unwrap().key,
+        key("family")
+    );
 }
 
 #[test]

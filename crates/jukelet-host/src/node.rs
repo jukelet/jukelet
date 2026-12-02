@@ -23,8 +23,8 @@ use jukelet_api::surface::Shown;
 use jukelet_core::config::{Config, PluginInstance, Shift, Station};
 use jukelet_core::storage::{MemoryStore, Record, Store, StoreError};
 use jukelet_core::{
-    Core, Effect, Event, Input, Output as CoreOutput, PinOutcome, PlayId, Setup, SurfaceId,
-    Transport,
+    Core, Effect, Event, Input, Output as CoreOutput, PinOutcome, PlayId, Setup, StationSetup,
+    SurfaceId, Transport,
 };
 use jukelet_domain::id::{ConfigKey, ItemId, Slug};
 use jukelet_domain::item::{Item, ItemType};
@@ -456,11 +456,9 @@ impl Node {
             .collect();
         let core = Core::new(Setup {
             screens: config.screens.clone(),
-            profiles: station.profiles.clone(),
+            stations: vec![station_setup(station, default_output.clone())],
             items,
-            default_output: default_output.clone(),
             transformers: transformers.clone(),
-            light: station.light,
             behaviours: config.behaviours.clone(),
             household_slots: config.household_slots.clone(),
             finished_rule: config.finished_rule,
@@ -547,7 +545,12 @@ impl Node {
         let Some(identity) = &self.identity else {
             return;
         };
-        for profile in self.core.profiles().selectable() {
+        let station = &core_station(&self.config).key;
+        let profiles = self
+            .core
+            .profiles(station)
+            .map(|profiles| profiles.selectable());
+        for profile in profiles.unwrap_or_default() {
             let key = profile.key.to_string();
             if profile.pin && !identity.has_pin(&key) {
                 self.log.push(format!(
@@ -756,11 +759,9 @@ impl Node {
         self.step(Input::SetupChanged {
             setup: Box::new(Setup {
                 screens: config.screens.clone(),
-                profiles: station.profiles.clone(),
+                stations: vec![station_setup(station, default_output)],
                 items,
-                default_output,
                 transformers: self.transformers.clone(),
-                light: station.light,
                 behaviours: config.behaviours.clone(),
                 household_slots: config.household_slots.clone(),
                 finished_rule: config.finished_rule,
@@ -1020,11 +1021,9 @@ impl Node {
         let station = core_station(&self.config);
         let setup = Setup {
             screens: self.config.screens.clone(),
-            profiles: station.profiles.clone(),
+            stations: vec![station_setup(station, self.default_output.clone())],
             items,
-            default_output: self.default_output.clone(),
             transformers: self.transformers.clone(),
-            light: station.light,
             behaviours: self.config.behaviours.clone(),
             household_slots: self.config.household_slots.clone(),
             finished_rule: self.config.finished_rule,
@@ -1334,7 +1333,12 @@ impl Node {
                         Event::StateNotRead { collection, key } => self.log.push(format!(
                             "the record '{key}' of the node's {collection} could not be read and is passed over"
                         )),
-                        Event::ProfileSwitched { profile, from, why } => {
+                        Event::ProfileSwitched {
+                            station,
+                            profile,
+                            from,
+                            why,
+                        } => {
                             let why = match why {
                                 jukelet_core::Switch::Asked => "",
                                 jukelet_core::Switch::Returned => &format!(
@@ -1345,12 +1349,13 @@ impl Node {
                                 }
                             };
                             self.log.push(format!(
-                                "the station '{}' listens as the profile '{profile}' now, in place of '{from}'{why}",
-                                core_station(&self.config).key
+                                "the station '{station}' listens as the profile '{profile}' now, in place of \
+                                 '{from}'{why}"
                             ))
                         }
                         Event::PinRefused {
                             surface,
+                            station: _,
                             profile,
                             failures,
                         } => {
@@ -1363,11 +1368,10 @@ impl Node {
                                 failures: *failures,
                             });
                         }
-                        Event::SwitchingLocked { seconds } => {
+                        Event::SwitchingLocked { station, seconds } => {
                             self.log.push(format!(
-                                "wrong PINs lock the switching of the station '{}' to profiles with a PIN for \
-                                 {seconds} s",
-                                core_station(&self.config).key
+                                "wrong PINs lock the switching of the station '{station}' to profiles with a PIN \
+                                 for {seconds} s"
                             ));
                             // A lock kept from before the start was journaled when it was set.
                             if !self.restoring {
@@ -1375,8 +1379,13 @@ impl Node {
                             }
                             self.refused.clear();
                         }
-                        Event::SwitchingUnlocked => self.refused.clear(),
+                        Event::SwitchingUnlocked { .. } => self.refused.clear(),
+                        Event::SurfaceRefused { surface, station } => self.log.push(format!(
+                            "the surface '{}' belongs to the station '{station}', which the node does not run",
+                            self.surface_name(*surface).unwrap_or_default()
+                        )),
                         Event::ProfileSwitchRefused {
+                            station: _,
                             profile,
                             why: jukelet_core::SwitchRefusal::Locked,
                             surface,
@@ -1803,6 +1812,7 @@ impl Node {
                         surface: id,
                         grid,
                         name: format!("{}/{}", instance.place, device.id),
+                        station: core_station(&self.config).key.clone(),
                     });
                     id
                 }
@@ -1899,7 +1909,7 @@ impl Node {
             };
         }
         self.taken.insert(surface, taken);
-        let name = self.core.screen_name(screen);
+        let name = self.core.screen_name(surface, screen);
         let screen = Shown {
             screen: screen.clone(),
             name: name.unwrap_or_default().to_owned(),
@@ -1992,7 +2002,7 @@ impl Node {
     /// the surface keeps its images and the clients of the API are told the new name here.
     fn rename_screens(&mut self) {
         for (surface, shown) in &mut self.screens {
-            let name = self.core.screen_name(&shown.screen);
+            let name = self.core.screen_name(*surface, &shown.screen);
             let name = name.unwrap_or_default();
             if shown.name == name {
                 continue;
@@ -2193,6 +2203,16 @@ impl PinJob {
             outcome,
             check: self.check,
         }
+    }
+}
+
+/// What the core is set up with for `station`, which plays on `output`.
+fn station_setup(station: &Station, output: ConfigKey) -> StationSetup {
+    StationSetup {
+        key: station.key.clone(),
+        profiles: station.profiles.clone(),
+        output,
+        light: station.light,
     }
 }
 

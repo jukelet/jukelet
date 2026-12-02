@@ -3,7 +3,9 @@
 
 use jukelet_core::light::{Dim, Light};
 use jukelet_core::profile::{Profile, Profiles};
-use jukelet_core::{Core, Effect, Event, Input, Output, PlayId, Setup, SurfaceId, Transport};
+use jukelet_core::{
+    Core, Effect, Event, Input, Output, PlayId, Setup, StationSetup, SurfaceId, Transport,
+};
 use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::item::Item;
 use jukelet_domain::layout::Grid;
@@ -54,19 +56,22 @@ fn setup(
         target: Some(Target::Item(story(number).id)),
     });
     Setup {
+        stations: vec![StationSetup {
+            key: "home".parse().unwrap(),
+            profiles: Profiles::one(Profile::new(
+                "family".parse().unwrap(),
+                "Family",
+                key("stories"),
+            )),
+            output: key(output),
+            light,
+        }],
         screens: BTreeMap::from([(
             key("stories"),
             Screen::new(key("stories"), "Stories", placements).unwrap(),
         )]),
-        profiles: Profiles::one(Profile::new(
-            "family".parse().unwrap(),
-            "Family",
-            key("stories"),
-        )),
         items: stories.iter().map(|&number| story(number)).collect(),
-        default_output: key(output),
         transformers: Vec::new(),
-        light,
         behaviours: Default::default(),
         household_slots: Vec::new(),
         finished_rule: Default::default(),
@@ -89,6 +94,7 @@ fn attach(surface: SurfaceId) -> Input {
         surface,
         grid,
         name: format!("{surface:?}"),
+        station: "home".parse().unwrap(),
     }
 }
 
@@ -381,12 +387,12 @@ fn the_mark_of_a_refused_press_goes_only_with_what_the_keys_play() {
     });
     // Only the ceiling of the volume changes: nothing is redrawn.
     let mut ceiling = setup(&[1, 2], &[], "living-room", None);
-    ceiling.profiles = Profiles::one(
+    ceiling.stations[0].profiles = Profiles::one(
         Profile::new("family".parse().unwrap(), "Family", key("stories")).with_volume_ceiling(80),
     );
     assert!(shown(&core.step(changed(ceiling))).is_empty());
     let mut removed = setup(&[1, 2], &[], "living-room", None);
-    removed.profiles = Profiles::one(
+    removed.stations[0].profiles = Profiles::one(
         Profile::new("family".parse().unwrap(), "Family", key("stories")).with_volume_ceiling(80),
     );
     removed.items.remove(1);

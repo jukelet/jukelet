@@ -2,7 +2,9 @@
 //! after it the next playable entries, as `core.next` says; the keys of next and previous move through them.
 
 use jukelet_core::config::{Config, validate};
-use jukelet_core::{Core, Effect, Event, Input, Output, PlayId, Setup, SurfaceId, Transport};
+use jukelet_core::{
+    Core, Effect, Event, Input, Output, PlayId, Setup, StationSetup, SurfaceId, Transport,
+};
 use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::item::{Item, ItemType};
 use jukelet_domain::layout::Grid;
@@ -106,8 +108,13 @@ fn merge(into: &mut Json, from: Json) {
 
 fn setup(config: &Config) -> Setup {
     Setup {
+        stations: vec![StationSetup {
+            key: "home".parse().unwrap(),
+            profiles: config.stations[0].profiles.clone(),
+            output: config.stations[0].output.clone(),
+            light: None,
+        }],
         screens: config.screens.clone(),
-        profiles: config.stations[0].profiles.clone(),
         items: vec![
             item(ALBUM, "Album", Some(ItemType::Album), true, stream("album")),
             item(FOLDER, "Folder", Some(ItemType::Folder), true, Vec::new()),
@@ -119,9 +126,7 @@ fn setup(config: &Config) -> Setup {
                 stream("track"),
             ),
         ],
-        default_output: config.stations[0].output.clone(),
         transformers: Vec::new(),
-        light: None,
         behaviours: config.behaviours.clone(),
         household_slots: config.household_slots.clone(),
         finished_rule: config.finished_rule,
@@ -134,6 +139,7 @@ fn start(config: &Config) -> Core {
         surface: DECK,
         grid: Grid::new(3, 5).unwrap(),
         name: "deck".into(),
+        station: "home".parse().unwrap(),
     });
     core.step(Input::OutputAttached {
         output: key("speaker"),
@@ -345,6 +351,7 @@ fn next_is_refused_for_an_item_pressed_outside_a_list() {
         surface: DECK,
         grid: Grid::new(3, 5).unwrap(),
         name: "deck".into(),
+        station: "home".parse().unwrap(),
     });
     let (play, _, _) = asked(&core.step(press(key_of(&home, "Track")))).unwrap();
     report(&mut core, play, Transport::Playing);

@@ -2,7 +2,7 @@
 //! `core.sort` orders the list, `core.hidden`, `core.label` and `core.icon` apply to the entries, and "back" returns.
 
 use jukelet_core::config::{Config, validate};
-use jukelet_core::{Core, Effect, Event, Input, Output, Setup, SurfaceId};
+use jukelet_core::{Core, Effect, Event, Input, Output, Setup, StationSetup, SurfaceId};
 use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::item::{Item, ItemType};
 use jukelet_domain::layout::Grid;
@@ -99,8 +99,13 @@ fn merge(into: &mut Json, from: Json) {
 
 fn setup(config: &Config) -> Setup {
     Setup {
+        stations: vec![StationSetup {
+            key: "home".parse().unwrap(),
+            profiles: config.stations[0].profiles.clone(),
+            output: config.stations[0].output.clone(),
+            light: None,
+        }],
         screens: config.screens.clone(),
-        profiles: config.stations[0].profiles.clone(),
         items: vec![
             item(ALBUM, "Album", Some(ItemType::Album), true, stream("album")),
             item(FOLDER, "Folder", Some(ItemType::Folder), true, Vec::new()),
@@ -112,9 +117,7 @@ fn setup(config: &Config) -> Setup {
                 stream("track"),
             ),
         ],
-        default_output: config.stations[0].output.clone(),
         transformers: Vec::new(),
-        light: None,
         behaviours: config.behaviours.clone(),
         household_slots: config.household_slots.clone(),
         finished_rule: config.finished_rule,
@@ -127,6 +130,7 @@ fn start(config: &Config) -> Core {
         surface: DECK,
         grid: Grid::new(2, 3).unwrap(),
         name: "deck".into(),
+        station: "home".parse().unwrap(),
     });
     core.step(Input::OutputAttached {
         output: key("speaker"),
@@ -211,7 +215,7 @@ fn a_container_lists_its_entries_and_back_returns() {
     // Without a template of the household, the list has "back" first; the entries come in the source's order.
     assert_eq!(labels(&outputs), ["↩", "Zebra", "apple", "Mango", "Inner"]);
     assert_eq!(
-        core.screen_name(&ScreenId::Children(id(FOLDER))),
+        core.screen_name(DECK, &ScreenId::Children(id(FOLDER))),
         Some("Folder")
     );
     let back = core.step(press(0));
@@ -366,6 +370,7 @@ fn a_container_the_output_cannot_play_as_a_whole_is_listed() {
         surface: DECK,
         grid: Grid::new(2, 3).unwrap(),
         name: "deck".into(),
+        station: "home".parse().unwrap(),
     });
     core.step(Input::OutputAttached {
         output: key("speaker"),
@@ -392,6 +397,7 @@ fn a_list_entered_again_on_another_surface_is_shown_anew_on_both() {
         surface: PANEL,
         grid: Grid::new(2, 3).unwrap(),
         name: "panel".into(),
+        station: "home".parse().unwrap(),
     });
     enter_folder(&mut core);
     core.step(Input::KeyPressed {

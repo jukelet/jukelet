@@ -1,7 +1,7 @@
 //! Core scenarios for navigation: scripted inputs, assertions on events and effects (test strategy, section 2).
 
 use jukelet_core::profile::{Profile, Profiles};
-use jukelet_core::{Core, Effect, Event, Input, Output, Setup, SurfaceId};
+use jukelet_core::{Core, Effect, Event, Input, Output, Setup, StationSetup, SurfaceId};
 use jukelet_domain::layout::Grid;
 use jukelet_domain::screen::{Placement, Screen};
 use jukelet_domain::tile::{Icon, Tile};
@@ -24,16 +24,19 @@ fn home(count: usize) -> Screen {
 
 fn core(stories: usize) -> Core {
     Core::new(Setup {
+        stations: vec![StationSetup {
+            key: "home".parse().unwrap(),
+            profiles: Profiles::one(Profile::new(
+                "family".parse().unwrap(),
+                "Family",
+                "stories".parse().unwrap(),
+            )),
+            output: "living-room".parse().unwrap(),
+            light: None,
+        }],
         screens: BTreeMap::from([("stories".parse().unwrap(), home(stories))]),
-        profiles: Profiles::one(Profile::new(
-            "family".parse().unwrap(),
-            "Family",
-            "stories".parse().unwrap(),
-        )),
         items: Vec::new(),
-        default_output: "living-room".parse().unwrap(),
         transformers: Vec::new(),
-        light: None,
         behaviours: Default::default(),
         household_slots: Vec::new(),
         finished_rule: Default::default(),
@@ -49,6 +52,7 @@ fn attach(surface: SurfaceId, grid: Grid) -> Input {
         surface,
         grid,
         name: format!("{surface:?}"),
+        station: "home".parse().unwrap(),
     }
 }
 
@@ -231,6 +235,7 @@ fn a_detached_surface_takes_no_presses_and_comes_back_on_its_page() {
         surface: SurfaceId(7),
         grid: mini(),
         name: format!("{DECK:?}"),
+        station: "home".parse().unwrap(),
     });
     assert_eq!(shown(&again, SurfaceId(7))[0], "Story 5");
     // A surface of another name starts on the first page.

@@ -2,7 +2,7 @@
 
 use jukelet_core::light::{Dim, Light};
 use jukelet_core::profile::{Profile, Profiles};
-use jukelet_core::{Core, Effect, Event, Input, Output, Setup, SurfaceId};
+use jukelet_core::{Core, Effect, Event, Input, Output, Setup, StationSetup, SurfaceId};
 use jukelet_domain::layout::Grid;
 use jukelet_domain::screen::{Placement, Screen};
 use std::collections::BTreeMap;
@@ -20,19 +20,22 @@ fn core(light: Option<Light>) -> Core {
         target: None,
     });
     Core::new(Setup {
+        stations: vec![StationSetup {
+            key: "home".parse().unwrap(),
+            profiles: Profiles::one(Profile::new(
+                "family".parse().unwrap(),
+                "Family",
+                "stories".parse().unwrap(),
+            )),
+            output: "living-room".parse().unwrap(),
+            light,
+        }],
         screens: BTreeMap::from([(
             "stories".parse().unwrap(),
             Screen::new("stories".parse().unwrap(), "Stories", placements).unwrap(),
         )]),
-        profiles: Profiles::one(Profile::new(
-            "family".parse().unwrap(),
-            "Family",
-            "stories".parse().unwrap(),
-        )),
         items: Vec::new(),
-        default_output: "living-room".parse().unwrap(),
         transformers: Vec::new(),
-        light,
         behaviours: Default::default(),
         household_slots: Vec::new(),
         finished_rule: Default::default(),
@@ -53,6 +56,7 @@ fn attach(surface: SurfaceId) -> Input {
         surface,
         grid,
         name: format!("{surface:?}"),
+        station: "home".parse().unwrap(),
     }
 }
 

@@ -3,7 +3,8 @@
 
 use jukelet_core::profile::{Profile, Profiles};
 use jukelet_core::{
-    Core, Effect, Event, Input, Output, Setup, SurfaceId, VOLUME_ANSWER, VolumeRefusal,
+    Core, Effect, Event, Input, Output, Setup, StationSetup, SurfaceId, VOLUME_ANSWER,
+    VolumeRefusal,
 };
 use jukelet_domain::id::ConfigKey;
 use jukelet_domain::layout::Grid;
@@ -40,15 +41,18 @@ fn screens() -> BTreeMap<ConfigKey, Screen> {
 
 fn setup(ceiling: u8) -> Setup {
     Setup {
+        stations: vec![StationSetup {
+            key: "home".parse().unwrap(),
+            profiles: Profiles::one(
+                Profile::new("family".parse().unwrap(), "Family", "home".parse().unwrap())
+                    .with_volume_ceiling(ceiling),
+            ),
+            output: speaker(),
+            light: None,
+        }],
         screens: screens(),
-        profiles: Profiles::one(
-            Profile::new("family".parse().unwrap(), "Family", "home".parse().unwrap())
-                .with_volume_ceiling(ceiling),
-        ),
         items: vec![],
-        default_output: speaker(),
         transformers: vec![],
-        light: None,
         behaviours: Default::default(),
         household_slots: Vec::new(),
         finished_rule: Default::default(),
@@ -62,6 +66,7 @@ fn node(ceiling: u8) -> Core {
         surface: DECK,
         grid: Grid::new(1, 2).unwrap(),
         name: "deck".into(),
+        station: "home".parse().unwrap(),
     });
     core.step(Input::OutputAttached {
         output: speaker(),
@@ -216,6 +221,7 @@ fn volume_keys_have_an_icon_of_their_own() {
         surface: SurfaceId(2),
         grid: Grid::new(1, 2).unwrap(),
         name: "another".into(),
+        station: "home".parse().unwrap(),
     });
     let tiles: Vec<Tile> = (shown.iter())
         .find_map(|output| match output {

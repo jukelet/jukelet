@@ -3,7 +3,9 @@
 //! F-ACT-1).
 
 use jukelet_core::profile::{Profile, Profiles};
-use jukelet_core::{Core, Effect, Event, HISTORY, Input, Output, REMEMBERED, Setup, SurfaceId};
+use jukelet_core::{
+    Core, Effect, Event, HISTORY, Input, Output, REMEMBERED, Setup, StationSetup, SurfaceId,
+};
 use jukelet_domain::id::ConfigKey;
 use jukelet_domain::layout::Grid;
 use jukelet_domain::screen::ScreenId;
@@ -74,12 +76,15 @@ fn library() -> BTreeMap<ConfigKey, Screen> {
 
 fn setup(screens: BTreeMap<ConfigKey, Screen>, home: &str) -> Setup {
     Setup {
+        stations: vec![StationSetup {
+            key: "home".parse().unwrap(),
+            profiles: Profiles::one(Profile::new("family".parse().unwrap(), "Family", key(home))),
+            output: key("living-room"),
+            light: None,
+        }],
         screens,
-        profiles: Profiles::one(Profile::new("family".parse().unwrap(), "Family", key(home))),
         items: Vec::new(),
-        default_output: key("living-room"),
         transformers: Vec::new(),
-        light: None,
         behaviours: Default::default(),
         household_slots: Vec::new(),
         finished_rule: Default::default(),
@@ -111,6 +116,7 @@ fn attach(surface: SurfaceId, name: &str) -> Input {
         surface,
         grid: mini(),
         name: name.into(),
+        station: "home".parse().unwrap(),
     }
 }
 
@@ -356,6 +362,7 @@ fn a_surface_that_comes_back_with_another_grid_keeps_its_screen() {
         surface: DECK,
         grid: Grid::new(4, 8).unwrap(),
         name: "deck".into(),
+        station: "home".parse().unwrap(),
     });
     assert_eq!(screen(&xl, DECK), ("music".into(), 0));
     // Stories fit on one page of 32 keys; the page it left on is the last there is.

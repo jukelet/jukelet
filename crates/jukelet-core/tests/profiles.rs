@@ -3,7 +3,8 @@
 
 use jukelet_core::profile::{Profile, Profiles};
 use jukelet_core::{
-    Core, Effect, Event, Input, Output, Setup, SurfaceId, Switch, SwitchRefusal, VolumeRefusal,
+    Core, Effect, Event, Input, Output, Setup, StationSetup, SurfaceId, Switch, SwitchRefusal,
+    VolumeRefusal,
 };
 use jukelet_domain::id::ConfigKey;
 use jukelet_domain::layout::Grid;
@@ -77,12 +78,15 @@ fn pass(millis: u32) -> Input {
 /// A station whose default is the family and on which these profiles can be chosen.
 fn setup(selectable: Vec<Profile>) -> Setup {
     Setup {
+        stations: vec![StationSetup {
+            key: "home".parse().unwrap(),
+            profiles: Profiles::new(selectable, &key("family")).unwrap(),
+            output: key("living-room"),
+            light: None,
+        }],
         screens: screens(),
-        profiles: Profiles::new(selectable, &key("family")).unwrap(),
         items: Vec::new(),
-        default_output: key("living-room"),
         transformers: Vec::new(),
-        light: None,
         behaviours: Default::default(),
         household_slots: Vec::new(),
         finished_rule: Default::default(),
@@ -94,11 +98,13 @@ fn attach(surface: SurfaceId) -> Input {
         surface,
         grid: Grid::new(2, 2).unwrap(),
         name: format!("{surface:?}"),
+        station: "home".parse().unwrap(),
     }
 }
 
 fn switch(profile: &str) -> Input {
     Input::SwitchProfile {
+        station: "home".parse().unwrap(),
         profile: key(profile),
     }
 }
@@ -131,7 +137,10 @@ fn a_station_starts_with_its_default_profile_and_its_home() {
     let mut core = Core::new(setup(vec![family(), mia()]));
     let outputs = core.step(attach(DECK));
 
-    assert_eq!(core.active_profile().key, key("family"));
+    assert_eq!(
+        core.active_profile(&"home".parse().unwrap()).unwrap().key,
+        key("family")
+    );
     assert_eq!(
         sent(&outputs, DECK).unwrap().0,
         ScreenId::from(key("stories"))
@@ -153,6 +162,7 @@ fn a_switch_takes_every_surface_to_the_new_home_and_forgets_its_history() {
         events(&outputs),
         [
             &Event::ProfileSwitched {
+                station: "home".parse().unwrap(),
                 profile: key("mia"),
                 from: key("family"),
                 why: Switch::Asked,
@@ -164,7 +174,10 @@ fn a_switch_takes_every_surface_to_the_new_home_and_forgets_its_history() {
             },
         ]
     );
-    assert_eq!(core.active_profile().key, key("mia"));
+    assert_eq!(
+        core.active_profile(&"home".parse().unwrap()).unwrap().key,
+        key("mia")
+    );
     let (screen, tiles) = sent(&outputs, DECK).unwrap();
     assert_eq!(screen, ScreenId::from(key("mia")));
     // The widget shows the new profile, whatever its placement says.
@@ -233,12 +246,16 @@ fn a_profile_that_cannot_be_chosen_on_the_station_is_refused() {
     assert_eq!(
         outputs,
         [Output::Event(Event::ProfileSwitchRefused {
+            station: "home".parse().unwrap(),
             profile: key("leo"),
             why: SwitchRefusal::Unselectable,
             surface: None,
         })]
     );
-    assert_eq!(core.active_profile().key, key("family"));
+    assert_eq!(
+        core.active_profile(&"home".parse().unwrap()).unwrap().key,
+        key("family")
+    );
 }
 
 #[test]
@@ -252,7 +269,10 @@ fn a_change_that_keeps_the_profile_selectable_keeps_it_active() {
     });
 
     assert_eq!(outputs, []);
-    assert_eq!(core.active_profile().key, key("mia"));
+    assert_eq!(
+        core.active_profile(&"home".parse().unwrap()).unwrap().key,
+        key("mia")
+    );
 }
 
 #[test]
@@ -269,6 +289,7 @@ fn a_change_that_takes_the_active_profile_away_goes_back_to_the_default() {
         events(&outputs),
         [
             &Event::ProfileSwitched {
+                station: "home".parse().unwrap(),
                 profile: key("family"),
                 from: key("mia"),
                 why: Switch::Unselectable,
@@ -284,7 +305,10 @@ fn a_change_that_takes_the_active_profile_away_goes_back_to_the_default() {
         sent(&outputs, DECK).unwrap().0,
         ScreenId::from(key("stories"))
     );
-    assert_eq!(core.active_profile().key, key("family"));
+    assert_eq!(
+        core.active_profile(&"home".parse().unwrap()).unwrap().key,
+        key("family")
+    );
 }
 
 #[test]
@@ -334,6 +358,7 @@ fn a_key_of_a_profile_switches_to_it_and_one_the_station_does_not_offer_is_refus
     assert_eq!(
         events(&outputs),
         [&Event::ProfileSwitchRefused {
+            station: "home".parse().unwrap(),
             profile: key("leo"),
             why: SwitchRefusal::Unselectable,
             surface: Some(DECK),
@@ -349,6 +374,7 @@ fn a_key_of_a_profile_switches_to_it_and_one_the_station_does_not_offer_is_refus
     assert_eq!(
         events(&outputs)[0],
         &Event::ProfileSwitched {
+            station: "home".parse().unwrap(),
             profile: key("mia"),
             from: key("family"),
             why: Switch::Asked,
@@ -379,6 +405,7 @@ fn a_station_left_alone_goes_back_to_its_default_profile() {
         events(&outputs),
         [
             &Event::ProfileSwitched {
+                station: "home".parse().unwrap(),
                 profile: key("family"),
                 from: key("mia"),
                 why: Switch::Returned,
@@ -390,7 +417,10 @@ fn a_station_left_alone_goes_back_to_its_default_profile() {
             },
         ]
     );
-    assert_eq!(core.active_profile().key, key("family"));
+    assert_eq!(
+        core.active_profile(&"home".parse().unwrap()).unwrap().key,
+        key("family")
+    );
     assert!(!core.waits());
 }
 
@@ -402,7 +432,10 @@ fn a_profile_without_a_return_stays() {
 
     assert!(!core.waits());
     assert_eq!(core.step(pass(u32::MAX)), []);
-    assert_eq!(core.active_profile().key, key("mia"));
+    assert_eq!(
+        core.active_profile(&"home".parse().unwrap()).unwrap().key,
+        key("mia")
+    );
 }
 
 #[test]
@@ -418,10 +451,14 @@ fn a_return_that_a_change_brings_counts_from_the_change() {
     });
 
     assert_eq!(core.step(pass(100)), []);
-    assert_eq!(core.active_profile().key, key("mia"));
+    assert_eq!(
+        core.active_profile(&"home".parse().unwrap()).unwrap().key,
+        key("mia")
+    );
     let outputs = core.step(pass(60_000));
     assert!(
         events(&outputs).contains(&&Event::ProfileSwitched {
+            station: "home".parse().unwrap(),
             profile: key("family"),
             from: key("mia"),
             why: Switch::Returned,

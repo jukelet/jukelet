@@ -3,7 +3,7 @@
 //! under a running node (ADR 0005).
 
 use jukelet_core::profile::{Profile, Profiles};
-use jukelet_core::{Core, Effect, Event, Input, Output, Setup, SurfaceId};
+use jukelet_core::{Core, Effect, Event, Input, Output, Setup, StationSetup, SurfaceId};
 use jukelet_domain::id::ConfigKey;
 use jukelet_domain::layout::{Direction, Grid, Position};
 use jukelet_domain::screen::ScreenId;
@@ -110,16 +110,19 @@ fn templated(stories: usize, layout: Layout) -> BTreeMap<ConfigKey, Screen> {
 
 fn setup(screens: BTreeMap<ConfigKey, Screen>) -> Setup {
     Setup {
+        stations: vec![StationSetup {
+            key: "home".parse().unwrap(),
+            profiles: Profiles::one(Profile::new(
+                "family".parse().unwrap(),
+                "Family",
+                key("start"),
+            )),
+            output: key("living-room"),
+            light: None,
+        }],
         screens,
-        profiles: Profiles::one(Profile::new(
-            "family".parse().unwrap(),
-            "Family",
-            key("start"),
-        )),
         items: Vec::new(),
-        default_output: key("living-room"),
         transformers: Vec::new(),
-        light: None,
         behaviours: Default::default(),
         household_slots: Vec::new(),
         finished_rule: Default::default(),
@@ -137,6 +140,7 @@ fn attach(surface: SurfaceId, grid: Grid) -> Input {
         surface,
         grid,
         name: format!("deck-{}", surface.0),
+        station: "home".parse().unwrap(),
     }
 }
 

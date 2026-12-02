@@ -6,7 +6,8 @@
 
 use jukelet_core::profile::{Profile, Profiles};
 use jukelet_core::{
-    Core, Effect, Event, Input, Output, PlayId, STARTING_TIMEOUT, Setup, SurfaceId, Transport,
+    Core, Effect, Event, Input, Output, PlayId, STARTING_TIMEOUT, Setup, StationSetup, SurfaceId,
+    Transport,
 };
 use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::item::Item;
@@ -50,19 +51,22 @@ fn node() -> Core {
             target: Some(Target::Item(radio(name).id)),
         });
     let mut core = Core::new(Setup {
+        stations: vec![StationSetup {
+            key: "home".parse().unwrap(),
+            profiles: Profiles::one(Profile::new(
+                "family".parse().unwrap(),
+                "Family",
+                "home".parse().unwrap(),
+            )),
+            output: speaker(),
+            light: None,
+        }],
         screens: BTreeMap::from([(
             "home".parse().unwrap(),
             Screen::new("home".parse().unwrap(), "Start", placements).unwrap(),
         )]),
-        profiles: Profiles::one(Profile::new(
-            "family".parse().unwrap(),
-            "Family",
-            "home".parse().unwrap(),
-        )),
         items: vec![radio("trojka"), radio("jazz")],
-        default_output: speaker(),
         transformers: Vec::new(),
-        light: None,
         behaviours: Default::default(),
         household_slots: Vec::new(),
         finished_rule: Default::default(),
@@ -71,6 +75,7 @@ fn node() -> Core {
         surface: DECK,
         grid: Grid::new(2, 3).unwrap(),
         name: "deck".into(),
+        station: "home".parse().unwrap(),
     });
     core.step(Input::OutputAttached {
         output: speaker(),

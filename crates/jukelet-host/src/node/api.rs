@@ -108,10 +108,14 @@ impl Node {
                 let message = format!("there is no behaviour '{}'", query.behaviour);
                 invalid("no-such-behaviour", message)
             })?;
-        let profile = query
-            .profile
-            .as_ref()
-            .unwrap_or(&self.core.active_profile().key);
+        let station = &super::core_station(&self.config).key;
+        let active = self.core.active_profile(station).map(|active| &active.key);
+        let Some(profile) = query.profile.as_ref().or(active) else {
+            return Err(invalid(
+                "no-such-station",
+                format!("the node runs no station '{station}'"),
+            ));
+        };
         if !behaviours.has_profile(profile) {
             return Err(invalid(
                 "no-such-profile",
@@ -242,7 +246,11 @@ impl Node {
     /// in [`take_changes`](Self::take_changes).
     pub fn switch_profile(&mut self, switch: &SwitchProfile) -> Result<(), Error> {
         self.station(&switch.station)?;
-        if self.core.profiles().get(&switch.profile).is_none() {
+        let profiles = self.core.profiles(&switch.station);
+        if profiles
+            .and_then(|profiles| profiles.get(&switch.profile))
+            .is_none()
+        {
             return Err(Error {
                 kind: ErrorKind::Validation,
                 message: format!(
@@ -253,6 +261,7 @@ impl Node {
             });
         }
         self.step(Input::SwitchProfile {
+            station: switch.station.clone(),
             profile: switch.profile.clone(),
         });
         self.pump();
@@ -337,10 +346,14 @@ impl Node {
             key: profile.key.clone(),
             name: profile.name.clone(),
         };
-        let profiles = self.core.profiles();
+        let station = &super::core_station(&self.config).key;
+        let profiles =
+            (self.core.profiles(station)).expect("the core runs the station it was set up with");
+        let active = (self.core.active_profile(station))
+            .expect("the core runs the station it was set up with");
         Profiles {
-            station: super::core_station(&self.config).key.clone(),
-            active: named(self.core.active_profile()),
+            station: station.clone(),
+            active: named(active),
             default: profiles.default_profile().key.clone(),
             selectable: profiles.selectable().iter().map(named).collect(),
         }
