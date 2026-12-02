@@ -17,6 +17,8 @@ use std::collections::BTreeMap;
 const KITCHEN_DECK: SurfaceId = SurfaceId(1);
 const STUDY_DECK: SurfaceId = SurfaceId(2);
 const STORY: &str = "itm_0000000000000000000000000a";
+const ALBUM: &str = "itm_0000000000000000000000000b";
+const TRACK: &str = "itm_0000000000000000000000000c";
 
 fn key(text: &str) -> ConfigKey {
     text.parse().unwrap()
@@ -24,6 +26,29 @@ fn key(text: &str) -> ConfigKey {
 
 fn story() -> ItemId {
     STORY.parse().unwrap()
+}
+
+fn album() -> ItemId {
+    ALBUM.parse().unwrap()
+}
+
+fn stream(name: &str) -> Vec<Form> {
+    vec![Form::HttpStream {
+        scheme: Scheme::Http,
+        url: format!("http://files.example/{name}.mp3"),
+        encoding: Encoding::default(),
+        live: false,
+    }]
+}
+
+fn item(id: &str, title: &str, has_children: bool) -> Item {
+    Item {
+        id: id.parse().unwrap(),
+        title: title.into(),
+        forms: stream(title),
+        item_type: None,
+        has_children,
+    }
 }
 
 fn placement(key: &str, order: i32, target: Target) -> Placement {
@@ -36,12 +61,13 @@ fn placement(key: &str, order: i32, target: Target) -> Placement {
     }
 }
 
-/// The family's home has the story, a louder key and Mia; Mia's home only a way back to the family.
+/// The family's home has the story, a louder key, Mia and an album; Mia's home only a way back to the family.
 fn screens() -> BTreeMap<ConfigKey, Screen> {
     let home = [
         placement("story", 0, Target::Item(story())),
         placement("louder", 1, Target::Action(Action::Volume { by: 10 })),
         placement("to-mia", 2, Target::Profile(key("mia"))),
+        placement("album", 3, Target::Item(album())),
     ];
     let mia = [placement("to-family", 0, Target::Profile(key("family")))];
     BTreeMap::from([
@@ -69,18 +95,7 @@ fn setup(stations: Vec<StationSetup>) -> Setup {
     Setup {
         stations,
         screens: screens(),
-        items: vec![Item {
-            id: story(),
-            title: "Story".into(),
-            forms: vec![Form::HttpStream {
-                scheme: Scheme::Http,
-                url: "http://files.example/story.mp3".into(),
-                encoding: Encoding::default(),
-                live: false,
-            }],
-            item_type: None,
-            has_children: false,
-        }],
+        items: vec![item(STORY, "Story", false), item(ALBUM, "Album", true)],
         transformers: Vec::new(),
         behaviours: Default::default(),
         household_slots: Vec::new(),
@@ -299,6 +314,14 @@ fn wrong_pins_lock_only_their_station_and_are_kept_by_station() {
 fn a_station_the_setup_does_not_have_is_refused() {
     let mut core = start();
 
+    // A deck that is attached again to a station the setup does not have leaves the one it was on.
+    let outputs = core.step(attach(KITCHEN_DECK, "garage"));
+    assert!(events(&outputs).contains(&&Event::SurfaceRefused {
+        surface: KITCHEN_DECK,
+        station: key("garage"),
+    }));
+    assert!(core.step(press(KITCHEN_DECK, 0)).is_empty());
+
     let outputs = core.step(attach(SurfaceId(3), "garage"));
     assert_eq!(
         events(&outputs),
@@ -355,5 +378,115 @@ fn a_station_that_leaves_the_setup_takes_its_surfaces_along_and_one_that_comes_s
     assert_eq!(
         core.stations().collect::<Vec<_>>(),
         [&key("kitchen"), &key("garage")]
+    );
+}
+
+#[test]
+fn a_change_of_the_setup_keeps_the_lists_of_every_station() {
+    let mut core = start();
+    for deck in [KITCHEN_DECK, STUDY_DECK] {
+        core.step(press(deck, 3));
+        core.step(Input::EntriesListed {
+            surface: deck,
+            item: album(),
+            entries: vec![item(TRACK, "Track", false)],
+        });
+    }
+
+    // The sources described the items again, as they do every minute (D20).
+    core.step(Input::SetupChanged {
+        setup: Box::new(setup(vec![
+            station("kitchen", "kitchen-speaker"),
+            station("study", "study-speaker"),
+        ])),
+    });
+
+    // The list has "back" first and the track after it, on the second station as on the first.
+    for (deck, output) in [
+        (KITCHEN_DECK, "kitchen-speaker"),
+        (STUDY_DECK, "study-speaker"),
+    ] {
+        let outputs = core.step(press(deck, 1));
+        assert!(
+            (outputs.iter()).any(|played| matches!(
+                played,
+                Output::Effect(Effect::Play { output: to, item, .. })
+                    if *to == key(output) && *item == TRACK.parse().unwrap()
+            )),
+            "{outputs:?}"
+        );
+    }
+}
+
+#[test]
+fn a_station_that_comes_with_a_change_knows_the_volume_of_its_output_and_its_kept_lock() {
+    let pinned = |name: &str, output: &str| StationSetup {
+        profiles: Profiles::new(
+            vec![
+                Profile::new(key("family"), "Family", key("home")).with_volume_ceiling(50),
+                Profile::new(key("mia"), "Mia", key("mia")).with_pin(),
+            ],
+            &key("family"),
+        )
+        .unwrap(),
+        ..station(name, output)
+    };
+    let mut core = Core::new(setup(vec![pinned("kitchen", "kitchen-speaker")]));
+    core.step(Input::Restored {
+        collection: "pin".into(),
+        records: vec![Record {
+            key: "lockout/study".into(),
+            value: b"0:60000".to_vec(),
+        }],
+    });
+    core.step(Input::OutputAttached {
+        output: key("study-speaker"),
+        accepts: Accepts::default(),
+    });
+    core.step(Input::VolumeChanged {
+        output: key("study-speaker"),
+        percent: 20,
+    });
+
+    let outputs = core.step(Input::SetupChanged {
+        setup: Box::new(setup(vec![
+            pinned("kitchen", "kitchen-speaker"),
+            pinned("study", "study-speaker"),
+        ])),
+    });
+
+    assert_eq!(
+        events(&outputs),
+        [&Event::SwitchingLocked {
+            station: key("study"),
+            seconds: 60,
+        }]
+    );
+    core.step(attach(STUDY_DECK, "study"));
+    let outputs = core.step(press(STUDY_DECK, 1));
+    assert!(outputs.contains(&Output::Effect(Effect::SetVolume {
+        output: key("study-speaker"),
+        percent: 30,
+    })));
+}
+
+#[test]
+fn presses_summed_for_an_output_that_another_station_takes_are_dropped() {
+    let mut core = start();
+    core.step(press(STUDY_DECK, 1));
+    core.step(press(STUDY_DECK, 1));
+
+    // The study's speaker goes to the kitchen, and the study gets another.
+    core.step(Input::SetupChanged {
+        setup: Box::new(setup(vec![
+            station("kitchen", "study-speaker"),
+            station("study", "kitchen-speaker"),
+        ])),
+    });
+    let outputs = core.step(Input::TimePassed { millis: 5_000 });
+
+    assert!(
+        !(outputs.iter()).any(|output| matches!(output, Output::Effect(Effect::SetVolume { .. }))),
+        "{outputs:?}"
     );
 }

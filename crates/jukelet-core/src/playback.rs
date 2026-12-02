@@ -59,7 +59,9 @@ pub(crate) struct Playback {
     last: BTreeMap<ConfigKey, Last>,
     /// Where sessions are in their items, for the progress of their owners, since the core last took them.
     notes: Vec<Note>,
-    /// The next item of a session's queue, when its item came to its end, for the core to play.
+    /// The next item of a session's queue, when its item came to its end, for the core to play. One is enough: each
+    /// input reports about one output, so at most one session ends in a step; an input that ends several at once
+    /// would need a list.
     following: Option<Following>,
 }
 
