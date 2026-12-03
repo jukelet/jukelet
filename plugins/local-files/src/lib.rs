@@ -8,13 +8,17 @@
 //! A file is audio if its extension says so, which also gives its encoding as far as the extension tells it. Its
 //! title, artist, length and picture come from its tags, read with Symphonia's format readers and read again when the
 //! file changes (row C5 of the plan for milestone 0.1); a file without tags is named by its file name.
+//!
+//! The source offers the tree of its folders too ([`tree`]).
 
 use jukelet_plugin_api::source::Source;
+use jukelet_plugin_api::tree_provider::TreeProvider;
 use jukelet_plugin_api::types::{
     Artwork, Encoding, Error, ExternalId, Item, ItemKind, ItemPage, LocalFile, Page, Picture,
     PlayableForm,
 };
 mod tags;
+pub mod tree;
 
 use std::cell::RefCell;
 use std::cmp::Ordering;
@@ -254,19 +258,7 @@ impl Source for LocalFiles {
         } else {
             Vec::new()
         };
-        let start = match &page.cursor {
-            None => 0,
-            Some(cursor) => cursor
-                .parse::<usize>()
-                .ok()
-                .filter(|start| *start <= children.len())
-                .ok_or_else(|| {
-                    Error::Other(format!("'{cursor}' is not a cursor of this source"))
-                })?,
-        };
-        let end = children
-            .len()
-            .min(start.saturating_add(page.limit as usize));
+        let (start, end) = tree::window(&page, children.len())?;
         Ok(ItemPage {
             items: self.describe_all(&path, Some(&identifier(&id)), &children[start..end]),
             next: (end < children.len()).then(|| end.to_string()),
@@ -300,6 +292,10 @@ impl Source for LocalFiles {
             media_type: picture.media_type.into(),
             bytes: picture.bytes,
         })
+    }
+
+    fn tree(&mut self) -> Option<&mut dyn TreeProvider> {
+        Some(self)
     }
 }
 

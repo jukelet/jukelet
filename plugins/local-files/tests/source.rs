@@ -1,6 +1,7 @@
 //! The local-files source over a real folder.
 
 use jukelet_plugin_api::source::Source;
+use jukelet_plugin_api::tree_provider::NodeKind;
 use jukelet_plugin_api::types::{Encoding, Error, Item, ItemKind, LocalFile, Page, PlayableForm};
 use jukelet_plugin_local_files::LocalFiles;
 use std::fs;
@@ -360,4 +361,108 @@ fn links_are_described_as_listed() {
     let shared = roots.iter().find(|item| item.external == "Shared").unwrap();
     assert!(!shared.has_children, "{shared:?}");
     jukelet_sdk::source::check(&mut source, "nowhere.mp3");
+}
+
+fn tree_of(source: &mut LocalFiles) -> &mut dyn jukelet_plugin_api::tree_provider::TreeProvider {
+    source
+        .tree()
+        .expect("the source offers its folders as a tree")
+}
+
+fn page() -> Page {
+    Page {
+        cursor: None,
+        limit: 100,
+    }
+}
+
+#[test]
+fn it_passes_the_tree_suite() {
+    let root = library("tree-suite");
+    jukelet_sdk::tree::check(&mut LocalFiles::new(&root), "Stories/no such folder");
+    jukelet_sdk::tree::check(&mut LocalFiles::new(folder("tree-suite-empty")), "anything");
+}
+
+#[test]
+fn folders_are_nodes_and_audio_files_their_entries() {
+    let root = library("tree");
+    let mut source = LocalFiles::new(&root);
+    let tree = tree_of(&mut source);
+
+    // The files at the top have a node of their own, named after the media folder, after the folders.
+    let roots = tree.roots().unwrap();
+    let named: Vec<(&str, &str, NodeKind)> = (roots.iter())
+        .map(|node| (node.key.as_str(), node.name.as_str(), node.kind))
+        .collect();
+    assert_eq!(
+        named,
+        [
+            ("Empty", "Empty", NodeKind::Listing),
+            ("Music", "Music", NodeKind::Category),
+            ("Stories", "Stories", NodeKind::Category),
+            (".", "tree", NodeKind::Listing),
+        ]
+    );
+    assert_eq!(
+        titles(&tree.entries(".".into(), page()).unwrap().items),
+        ["kołysanka"]
+    );
+    assert_eq!(tree.child_nodes(".".into(), page()).unwrap().nodes, []);
+
+    let stories = tree.child_nodes("Stories".into(), page()).unwrap();
+    assert_eq!(stories.nodes.len(), 1);
+    assert_eq!(stories.nodes[0].key, "Stories/Strażak Sam");
+    assert_eq!(stories.nodes[0].name, "Strażak Sam");
+    assert_eq!(
+        titles(&tree.entries("Stories".into(), page()).unwrap().items),
+        ["Mól książkowy"],
+        "a folder's entries are its audio files, without its folders"
+    );
+    let episodes = tree
+        .entries("Stories/Strażak Sam".into(), page())
+        .unwrap()
+        .items;
+    assert_eq!(
+        episodes[0].external,
+        "Stories/Strażak Sam/01 Wielki pożar.mp3"
+    );
+    assert_eq!(
+        episodes[0],
+        source.get(episodes[0].external.clone()).unwrap()
+    );
+}
+
+#[test]
+fn a_tree_has_no_node_for_a_file_or_for_what_is_outside() {
+    let root = library("tree-keys");
+    let mut source = LocalFiles::new(&root);
+    let tree = tree_of(&mut source);
+    for key in ["kołysanka.ogg", "", "..", ".hidden", "Stories/..", "/"] {
+        assert_eq!(
+            tree.entries(key.into(), page()),
+            Err(Error::NotFound),
+            "'{key}' is no node"
+        );
+        assert_eq!(
+            tree.child_nodes(key.into(), page()).map(|page| page.nodes),
+            Err(Error::NotFound),
+            "'{key}' is no node"
+        );
+    }
+    assert_eq!(
+        tree.entries_by_prefix("Stories".into(), "m".into(), page()),
+        Err(Error::NotSupported),
+        "the core filters the entries itself"
+    );
+}
+
+#[test]
+fn a_tree_without_its_media_folder_is_out_of_reach() {
+    let mut source = LocalFiles::new(folder("tree-gone").join("not there"));
+    let tree = tree_of(&mut source);
+    assert!(matches!(tree.roots(), Err(Error::Unreachable(_))));
+    assert!(matches!(
+        tree.entries(".".into(), page()),
+        Err(Error::Unreachable(_))
+    ));
 }
