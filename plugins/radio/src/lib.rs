@@ -445,6 +445,8 @@ fn configured(station: &Station) -> Item {
         playable: true,
         has_children: false,
         kind: Some(ItemKind::Station),
+        number: None,
+        released: None,
     }
 }
 
@@ -459,6 +461,8 @@ fn directory() -> Item {
         has_children: true,
         // A category of the directory, which is none of the kinds of the domain model.
         kind: None,
+        number: None,
+        released: None,
     }
 }
 
@@ -473,6 +477,8 @@ fn country(country: &Country) -> Item {
         has_children: true,
         // A category of the directory, which is none of the kinds of the domain model.
         kind: None,
+        number: None,
+        released: None,
     }
 }
 
@@ -491,6 +497,8 @@ fn listed(listed: &Listed) -> Item {
         playable: playable_address(listed).is_some(),
         has_children: false,
         kind: Some(ItemKind::Station),
+        number: None,
+        released: None,
     }
 }
 

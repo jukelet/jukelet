@@ -1,6 +1,7 @@
 //! What an audio file says of itself: its title and artist, its length, and whether it carries a picture, read with
 //! Symphonia's format readers (ID3, Vorbis comments, MP4 and RIFF metadata) without decoding the sound.
 
+use jukelet_plugin_api::types::ItemNumber;
 use std::fs::File;
 use std::path::Path;
 use std::time::Duration;
@@ -17,6 +18,8 @@ pub struct Tags {
     pub duration: Option<Duration>,
     /// Whether the file carries a picture in a type the contract hands over: PNG or JPEG.
     pub picture: bool,
+    /// The track and the disc, if the tags give a track.
+    pub number: Option<ItemNumber>,
 }
 
 /// A picture a file carries, with the media type its bytes are.
@@ -138,6 +141,7 @@ fn each_revision(
 }
 
 fn take(tags: &mut Tags, revision: &MetadataRevision) {
+    let (mut track, mut disc) = (None, None);
     for tag in revision.tags() {
         let value = tag.value.to_string().trim().to_owned();
         if value.is_empty() {
@@ -146,8 +150,15 @@ fn take(tags: &mut Tags, revision: &MetadataRevision) {
         match tag.std_key {
             Some(StandardTagKey::TrackTitle) if tags.title.is_none() => tags.title = Some(value),
             Some(StandardTagKey::Artist) if tags.artist.is_none() => tags.artist = Some(value),
+            Some(StandardTagKey::TrackNumber) if track.is_none() => track = leading_number(&value),
+            Some(StandardTagKey::DiscNumber) if disc.is_none() => disc = leading_number(&value),
             _ => {}
         }
+    }
+    if tags.number.is_none()
+        && let Some(track) = track
+    {
+        tags.number = Some(ItemNumber { disc, track });
     }
     // Only a picture that `picture` hands over counts, so that an item never says it has one it cannot give.
     if revision
@@ -156,5 +167,33 @@ fn take(tags: &mut Tags, revision: &MetadataRevision) {
         .any(|visual| visual.data.len() <= LARGEST_PICTURE && picture_type(&visual.data).is_some())
     {
         tags.picture = true;
+    }
+}
+
+/// The number a track or disc tag starts with: ID3 writes "3/12" for the third of twelve, others "3" or "03".
+fn leading_number(value: &str) -> Option<u32> {
+    let digits = value
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(value.len());
+    value[..digits].parse().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_number_is_read_as_tags_write_it() {
+        assert_eq!(leading_number("3"), Some(3));
+        assert_eq!(leading_number("03"), Some(3));
+        assert_eq!(leading_number("3/12"), Some(3));
+        assert_eq!(leading_number("12 of 70"), Some(12));
+        assert_eq!(leading_number("A1"), None);
+        assert_eq!(leading_number(""), None);
+        assert_eq!(
+            leading_number("99999999999"),
+            None,
+            "more than a number of tracks"
+        );
     }
 }

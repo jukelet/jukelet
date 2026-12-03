@@ -65,6 +65,8 @@ impl Node {
             playable: !self.forms.is_empty(),
             has_children: !self.children.is_empty(),
             kind: self.kind,
+            number: None,
+            released: None,
         }
     }
 

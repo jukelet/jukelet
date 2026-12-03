@@ -1,7 +1,7 @@
 //! The tags of local files (F-SRC-2): title, artist, picture, and a file read again when it changes.
 
 use jukelet_plugin_api::source::Source;
-use jukelet_plugin_api::types::{Artwork, Error};
+use jukelet_plugin_api::types::{Artwork, Error, ItemNumber};
 use jukelet_plugin_local_files::LocalFiles;
 use std::path::PathBuf;
 
@@ -69,6 +69,8 @@ fn tagged() -> Vec<u8> {
     mp3(&[
         text("TIT2", "Wielki pożar"),
         text("TPE1", "Strażak Sam"),
+        text("TRCK", "3/12"),
+        text("TPOS", "2"),
         frame("APIC", &picture),
     ])
 }
@@ -84,6 +86,14 @@ fn a_file_is_described_by_its_tags_and_hands_over_its_picture() {
     assert_eq!(item.title, "Wielki pożar");
     assert_eq!(item.subtitle.as_deref(), Some("Strażak Sam"));
     assert_eq!(item.artwork, Some(Artwork::FromSource));
+    // The third track of the second disc, as a series orders it (F-PRG-8).
+    assert_eq!(
+        item.number,
+        Some(ItemNumber {
+            disc: Some(2),
+            track: 3
+        })
+    );
     // 40 frames of 1152 samples at 44.1 kHz.
     assert!(
         item.duration_ms
@@ -107,6 +117,7 @@ fn a_file_is_described_by_its_tags_and_hands_over_its_picture() {
         ),
         ("bare", None, None)
     );
+    assert_eq!(bare.number, None);
     assert_eq!(source.artwork("bare.mp3".into()), Err(Error::NotFound));
 
     // The listing describes the item as `get` does.
