@@ -23,7 +23,7 @@
 //! outputs report.
 
 use crate::{Effect, Event, Output, PlayId, Refusal, SurfaceId, Transport};
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -63,6 +63,11 @@ pub(crate) struct Playback {
     /// input reports about one output, so at most one session ends in a step; an input that ends several at once
     /// would need a list.
     following: Option<Following>,
+    /// What the host knows of its connections (ADR 0018): whether the internet can be reached, and the items whose
+    /// sources could not be reached when they were last asked for. The internet counts as there until the host says
+    /// otherwise.
+    internet_away: bool,
+    unreached: BTreeSet<ItemId>,
 }
 
 /// What plays after a session's item, in order (D24: the queue is the core's, which hands the output one item at a
@@ -310,6 +315,27 @@ impl Playback {
             last: BTreeMap::new(),
             notes: Vec::new(),
             following: None,
+            internet_away: false,
+            unreached: BTreeSet::new(),
+        }
+    }
+
+    /// What the host knows of its connections now, in place of what it said before.
+    pub(crate) fn connect(&mut self, internet: bool, unreached: BTreeSet<ItemId>) {
+        self.internet_away = !internet;
+        self.unreached = unreached;
+    }
+
+    /// Whether the item needs a connection that is away: its source could not be reached, so the node does not know
+    /// it, or every form of it needs the internet and the internet cannot be reached (NF-OFF-2).
+    pub(crate) fn offline(&self, item: ItemId) -> bool {
+        match self.item(item) {
+            None => self.unreached.contains(&item),
+            Some(known) => {
+                self.internet_away
+                    && !known.forms.is_empty()
+                    && known.forms.iter().all(Form::needs_internet)
+            }
         }
     }
 
@@ -414,6 +440,10 @@ impl Playback {
                 reason,
             })]
         };
+        // A press on what needs a connection that is away is refused at once, not after the start times out.
+        if self.offline(item) {
+            return refuse(Refusal::Offline);
+        }
         let Some(known) = self.items.get(&item).or_else(|| self.listed.get(&item)) else {
             return refuse(Refusal::UnknownItem);
         };
@@ -906,6 +936,11 @@ impl<'a> OnOutput<'a> {
     /// The title of an item, as the sources describe it.
     pub(crate) fn title(&self, item: ItemId) -> Option<&'a str> {
         self.playback.title(item)
+    }
+
+    /// Whether the item needs a connection that is away (ADR 0018).
+    pub(crate) fn offline(&self, item: ItemId) -> bool {
+        self.playback.offline(item)
     }
 
     /// What the output plays of Jukelet's and how, or the start that timed out on it.

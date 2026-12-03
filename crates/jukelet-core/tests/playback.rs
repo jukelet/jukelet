@@ -603,3 +603,82 @@ fn the_tile_of_an_item_its_source_does_not_have_is_marked_unavailable() {
     assert_eq!(lives(&pressed), only(3, Live::Refused));
     assert_eq!(badges(&pressed).unwrap()[3], unavailable);
 }
+
+/// Connectivity (ADR 0018, NF-OFF-2): while the internet is away, the tiles of items that need it show the offline
+/// badge and a press on them is refused at once; a file on the node plays on. An item whose source could not be
+/// reached is offline, not unavailable. When the connection is back, the badges go.
+#[test]
+fn what_needs_a_connection_that_is_away_is_offline_and_refused_at_once() {
+    use jukelet_domain::tile::{Badge, BadgeKind, Corner};
+
+    let badges = |outputs: &[Output]| {
+        outputs.iter().find_map(|output| match output {
+            Output::Effect(Effect::ShowTiles {
+                surface: DECK,
+                tiles,
+                ..
+            }) => Some(
+                tiles
+                    .iter()
+                    .map(|tile| tile.badges.clone())
+                    .collect::<Vec<_>>(),
+            ),
+            _ => None,
+        })
+    };
+    let badge = |kind| {
+        vec![Badge {
+            kind,
+            corner: Corner::TopRight,
+        }]
+    };
+    let mut core = with_deck_and_speaker();
+    let away = core.step(Input::Connectivity {
+        internet: false,
+        unreached: vec![missing()],
+    });
+    // The file, the radio station and the album that need the internet, and the item whose source is out of reach.
+    assert_eq!(
+        badges(&away),
+        Some(vec![
+            vec![],
+            badge(BadgeKind::Offline),
+            badge(BadgeKind::Offline),
+            badge(BadgeKind::Offline),
+            vec![],
+            vec![]
+        ])
+    );
+    for key in [1, 3] {
+        let pressed = core.step(press(key));
+        assert!(
+            pressed.iter().any(|output| matches!(
+                output,
+                Output::Event(Event::PlayRefused {
+                    reason: Refusal::Offline,
+                    ..
+                })
+            )),
+            "{pressed:?}"
+        );
+        assert!(
+            !pressed
+                .iter()
+                .any(|output| matches!(output, Output::Effect(Effect::Play { .. })))
+        );
+    }
+    let file = core.step(press(0));
+    assert!(
+        file.iter()
+            .any(|output| matches!(output, Output::Effect(Effect::Play { .. })))
+    );
+
+    // Back: the station plays again, and the item that is still not known is unavailable.
+    let back = core.step(Input::Connectivity {
+        internet: true,
+        unreached: Vec::new(),
+    });
+    let shown = badges(&back).expect("the tiles are made again");
+    assert_eq!(shown[1], vec![]);
+    assert_eq!(shown[3], badge(BadgeKind::Unavailable));
+}
