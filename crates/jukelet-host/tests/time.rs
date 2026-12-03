@@ -139,3 +139,21 @@ fn a_time_zone_the_database_does_not_have_is_refused_with_the_configuration() {
         "{problems:?}"
     );
 }
+
+/// The offset comes from the time the node reports, not from the system's clock: a board that starts in summer
+/// without a network and with its clock at 1970 has the summer's offset of its zone (found by the review of A1).
+#[test]
+fn an_uncertain_start_takes_the_offset_at_the_kept_time() {
+    let folder = folder("summer");
+    // 2026-07-10 20:30 UTC.
+    let summer = 1_783_715_400_000;
+    let mut first = node(&folder, &Set::new(summer, true));
+    first.shut_down();
+    drop(first);
+
+    let second = node(&folder, &Set::new(0, false));
+    let now = second.time().unwrap();
+    assert_eq!((now.unix_ms, now.offset_s), (summer, 7200));
+    // 22:30 in Warsaw: still the 10th.
+    assert_eq!(now.date.to_string(), "2026-07-10");
+}
