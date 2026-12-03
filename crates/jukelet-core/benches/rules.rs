@@ -41,15 +41,15 @@ fn item(name: &str) -> ItemId {
     ItemId::derive(&"bench".parse::<Slug>().unwrap(), name)
 }
 
-/// The condition of the rule `index`: windows of the time of day under `all`, `any` and `not`, three levels deep. Every
-/// other one holds at noon.
+/// The condition of the rule `index`: windows of the time of day under `all`, `any` and `not`, three levels deep. Those of
+/// every other group of four hold at noon, so that rules of both kinds apply.
 fn condition(index: usize) -> Json {
     let window = |from: &str, to: &str| json!({ "time-between": [from, to] });
     let holds = json!({ "all": [
         { "any": [ window("08:00", "18:00"), { "not": window("11:00", "13:00") } ] },
         { "not": { "all": [ window("20:00", "07:00"), window("21:00", "06:00") ] } }
     ] });
-    match index % 2 {
+    match (index / 4) % 2 {
         0 => holds,
         _ => json!({ "not": holds }),
     }
@@ -208,8 +208,9 @@ fn main() -> ExitCode {
         let mut core = core(&config);
         let station = &config.stations[0].key;
         let explained = (core.explain_rules(station, &"a".parse().unwrap(), None)).unwrap();
-        // Every other rule holds at noon: the gate evaluates them all, and half apply.
+        // Half the rules hold at noon: the gate evaluates them all, and a ceiling of a rule holds.
         assert_eq!(explained.applying.len(), rules / 2);
+        assert_eq!(explained.ceiling_rule.is_some(), rules > 0);
         let samples = measure(&mut core);
         let ms = |duration: Duration| duration.as_secs_f64() * 1000.0;
         let p95 = percentile(&samples, 95);
