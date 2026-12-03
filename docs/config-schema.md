@@ -222,14 +222,14 @@ screens:
         collection: lullabies
         gestures:
           press:
-            - { do: output.set-volume, with: { percent: 20 } }
+            - { do: volume.set, with: { percent: 20 } }
             - { do: tile.default }
       party:
         order: 50
         icon: { emoji: "🎉" }
         gestures:
           press:
-            - { do: output.set-volume, with: { percent: 45 } }
+            - { do: volume.set, with: { percent: 45 } }
             - do: play.item
               with: { item: { source: spotify, uri: "spotify:playlist:37i9dQZF1DXa2PvUpywmrr" }, shuffle: true }
             - { do: http.call, with: { request: party-lights }, on-error: continue }
@@ -319,7 +319,7 @@ rules:
     scope: { station: mia }
     when: { time: "20:00" }
     then:
-      - do: output.set-volume
+      - do: volume.set
         with: { percent: 20 }
       - do: mode.start
         with: { mode: evening, until: "07:00" }
@@ -658,9 +658,23 @@ What the first meeting with a YAML reader (`serde-saphyr` 2.2.0, 2026-11-29) set
   `surface.screen` says of each key whether it binds a double press (`double-press`), and gives the household's times
   (`long-press-ms`, `double-press-ms`), so that the WebUI's virtual surface waits only on those keys, dimmed meanwhile,
   and with those times; it sends the primary button held for the time of a long press as a long press, and a click on
-  another key while one waits ends the wait as a press and does nothing more. The draft's
-  `press` of its own, `turn` and `turn-press` and lists of steps are not read: lists of steps and `tile.default` come
-  with row E2, and a placement with a `press` in its `gestures` is refused as an unknown field.
+  another key while one waits ends the wait as a press and does nothing more. The draft's `turn` and `turn-press` are
+  not read.
+  Lists of steps as built (row E2, F-ACT-15, ADR 0009): `press`, `long-press` and `double-press` of a placement's or a
+  slot's `gestures` each take one `{ action, with }` or a list of 1 to 16 steps `{ do, with }`; a `press` there replaces
+  what a press on the key does, and the key still shows its item, series or screen. A step is any action a gesture
+  takes, `volume.set` with `{ percent }` from 0 to 100, or `tile.default`, which does what the key does without its
+  gestures and is refused on a key that does nothing of its own and as a placement's own `action`. A step that switches
+  the profile (`profile.switch`, `profile.switcher`) is the last of its list, since every step of a press acts for one
+  profile. A press first runs its steps on a copy of the core: if a step would be refused (the item does not play on the
+  output, the series has nothing left, the volume of the output is unknown, nothing to play or pause, no queue to skip
+  in, the profile is locked), the press is refused as a whole with that step's feedback and `StepsRefused`, and no step
+  runs. A ceiling is no refusal: `volume.set` above the station's ceiling sets the ceiling, marks the key as a volume
+  key at the ceiling is and says `VolumeCapped`, and a `volume.step` at the ceiling changes nothing; the steps after
+  them run. The steps' effects are carried out in the order written, each when the one before it was handed to its
+  device, so a volume set before a play is the output's before the first sound. Not read yet: `on-error` (a step that
+  fails at run time), the other actions of the draft (`play.item`, `http.call`, `scene.run`), scenes, lists on cards and
+  dials, and `volume.set` as a slot's own action.
 - The device in `<output>/<device>` is the identifier the output plugin reports, and it must have the form of a
   configuration key. The draft's `outputs.<key>.devices` with `match`, which gives a device a key of the
   household's choosing, and `match` on surfaces are not read yet.
