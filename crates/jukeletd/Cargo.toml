@@ -30,4 +30,5 @@ ureq = { workspace = true }
 
 [dev-dependencies]
 jukelet-core = { workspace = true }
+jukelet-sdk = { workspace = true }
 rusqlite = { workspace = true }

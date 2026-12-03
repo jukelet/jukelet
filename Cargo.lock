@@ -1109,6 +1109,7 @@ dependencies = [
  "jukelet-plugin-simulators",
  "jukelet-plugin-sonos",
  "jukelet-plugin-streamdeck",
+ "jukelet-sdk",
  "rpassword",
  "rusqlite",
  "serde_json",
