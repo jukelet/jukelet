@@ -116,10 +116,14 @@ pub fn start(
             Some(path) => Box::new(open_state(path)?),
             None => Box::new(MemoryStore::default()),
         };
-        let (cache, unopened) = match cache {
-            Some(Ok(cache)) => (Some(cache), None),
-            Some(Err(reason)) => (None, Some(reason)),
-            None => (None, None),
+        // Said before the node starts, so that it is not lost when the node does not.
+        let cache = match cache {
+            Some(Ok(cache)) => Some(cache),
+            Some(Err(reason)) => {
+                crate::say(&format!("{reason}; the node runs without its cache"));
+                None
+            }
+            None => None,
         };
         let mut node = match cache {
             Some(cache) => {
@@ -127,9 +131,6 @@ pub fn start(
             }
             None => Node::start_keeping(&folder, store, &config, &*plugins, Some(media))?,
         };
-        if let Some(reason) = unopened {
-            crate::say(&format!("{reason}; the node runs without its cache"));
-        }
         if let Some(identity) = identity {
             node.use_identity(identity);
         }
