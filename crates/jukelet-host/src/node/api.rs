@@ -786,6 +786,7 @@ pub(super) fn key(tile: &Tile, hash: String) -> Key {
             BadgeKind::InProgress => "in progress".to_owned(),
             BadgeKind::Count { done, total } => format!("{done} of {total} finished"),
             BadgeKind::Favourite => "favourite".to_owned(),
+            BadgeKind::Max => "at the ceiling".to_owned(),
         })
         .collect();
     // A widget says what it is, and what it shows: "now playing, Fireman Sam, playing". While it shows nothing it

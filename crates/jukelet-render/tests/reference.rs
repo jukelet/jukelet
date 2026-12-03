@@ -274,6 +274,19 @@ fn cases() -> Vec<(&'static str, Tile, Option<Picture>)> {
         ("key-favourite-marked", tile(Some("❤️"), ""), None),
     ]);
 
+    // A volume key that goes no higher (F-RULE-5, ADR 0009): the word "max" in its top right corner.
+    cases.push((
+        "badge-max",
+        Tile {
+            badges: vec![Badge {
+                kind: BadgeKind::Max,
+                corner: Corner::TopRight,
+            }],
+            ..tile(Some("🔊"), "")
+        },
+        None,
+    ));
+
     // Progress on an item's tile (F-PRG-7): finished, and begun, in the top left corner, beside a badge of the top
     // right one.
     let progressed = |kind: BadgeKind| Tile {

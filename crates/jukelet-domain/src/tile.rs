@@ -67,6 +67,9 @@ pub enum BadgeKind {
     Count { done: u32, total: u32 },
     /// The item is a favourite of the active profile (F-ACT-14, D67).
     Favourite,
+    /// A volume key goes no higher: the volume is at the station's ceiling, which the active profile or a rule sets,
+    /// or the volume a key sets is above it (F-RULE-5, ADR 0009). Drawn as the word "max".
+    Max,
 }
 
 /// How an owner badge draws its profile: the profile's emoji, or, for a profile without one, the first letter of its
