@@ -210,8 +210,8 @@ screens:
 
 - An `item` is given as a Jukelet identifier or as a source reference, which is resolved to an identifier when
   the configuration is applied.
-- A placement has either an `item`, a `collection`, a `series`, a `screen` (jump) or a bare `action`. The default
-  action for an item comes from the behaviour `core.on-enter`.
+- A placement has either an `item`, a `collection`, a `series`, a `screen` (jump), a node of a tree to `explore` or a
+  bare `action`. The default action for an item comes from the behaviour `core.on-enter`.
 - `gestures` binds `press`, `long-press`, `double-press`, `turn`, `turn-press` to actions (C-02).
 - A gesture takes one action or an ordered list of steps (F-ACT-15, ADR 0009). The step `tile.default` runs what
   the tile would do without the binding, so the tile keeps its item, artwork and badges:
@@ -462,7 +462,8 @@ and folders are its items (open point 6) |
 | `household` | `layout-template`: the template of every screen that does not choose its own; `finished-rule` (milestone 0.2, row D2; F-PRG-4): exactly one of `listened-share` (from 0.001 to 1) and `remaining` (a time as `30s`), `{ listened-share: 0.9 }` without it, as "Progress as built" says; `gestures: { long-press-after, double-press-within }` (milestone 0.2, row E1; D59): how long a key is held before its press is a long one, from 300 ms to 2 s, 600 ms without it, and how soon a second press must follow to make a double press, from 150 to 600 ms, 300 ms without it, each written as `600ms` or `1s`; `oops-within` (milestone 0.2, row E3; D71): how long after a press an oops undoes it, from 30 s to 30 min, 5 min without it, written as `90s` or `5m`; `timezone` (milestone 0.3, row A1; ADR 0018): the household's time zone by its name in the IANA time zone database, as `Europe/Warsaw`, whose date and times of day the household's are; the zone of the system the node runs on without it; a name the database of the node's machine does not have is refused |
 | `profiles` | `name`, `home`, `icon` (`emoji`, `file`, or both, as a placement's; what the active-profile widget shows beside the name; milestone 0.2, row A1), `return: { after-inactivity, stay-while-own-session-plays }` (a time as `30m` or `4h`: how long nobody touches a surface of a station before it goes back to its default profile from this one; the profile stays without it; row A2; and `true` or `false`, `false` without it: whether the time stops while the profile's own session plays; row D1), `volume: { max }` (0 to 100 per cent, the highest volume the volume keys of a station ask for while the profile is active there; 100 without it; a press that would raise a volume at or above it changes nothing, and the key is marked as refused; row C2) and `behaviours` (ADR 0010, rungs 4 and 5; milestone 0.2, row C1), and `switch: { pin: required }` (a device switches to the profile only with its PIN, four digits set with `jukeletd pin <profile> --state <folder>` and kept as an Argon2id hash in `identity.json` in the state folder, never in the configuration; a switch through the API asks for none; a key of the profile opens the screen of its digits, `@pin/<profile>`, which takes the PIN at its fourth digit; F-PRF-4, F-PRF-10, D26), `screens` (the library screens attached to the profile, each a screen's key or `{ screen, hidden-placements }` with keys of the screen's placements the profile does without; a screen that is not attached is hidden for the profile, and so is every placement that opens it; the profile's `home` is among them; without the list the profile has every screen; their order is kept for the panel and not used yet; the API's query `screen.users` names the profiles that have a screen, among those selectable on a station; F-SCR-1, row A4) and `layout-template` (a template's key, or `false` for none: the template of the screens without one of their own and of the screens the node makes while the profile is active, also the digits of another profile's PIN, between the household's and a screen's own; a fixed layout of such a screen is checked against it as against the household's; F-SCR-3, row A4) |
 | `templates` | `slots`, each with an `anchor` and either an `action` (`nav.back`, `nav.home`, `nav.previous-page`, `nav.next-page` or `profile.switcher`, without `with`, or `volume.step` with `with: { by }`, or `playback.play-pause` with the optional `with: { replay }`, or `playback.next` or `playback.previous`, without `with`, milestone 0.2, row D3, or `favourite.toggle`, without `with`, row G1, or `playback.oops`, without `with`, row E3) or a `widget` (`now-playing`), and `gestures` (`long-press` and `double-press`, each one `{ action, with }` of the slot's actions; milestone 0.2, row E1) |
-| `screens` | `name`, `placements` with `order`, `label`, `icon` (`emoji`, `file`, or both) and at most one of `item`, `collection` (the key of a collection, row G2, as "Collections as built" says), `screen` (the key of a screen a press opens), `action` (`nav.back`, `nav.home` or `profile.switcher`, a key that opens the switcher of the station's profiles, milestone 0.2, row A3, without `with`, or `profile.switch` with `with: { profile }`, a key that makes that profile the station's active one, named and drawn as the profile unless the placement gives a `label` or an `icon`, and marked unavailable on a station that does not offer the profile, milestone 0.2, row A2; or `volume.step` with `with: { by }`, from -100 to 100 points and not 0: presses while the output has not answered are summed into one call, and the station's ceiling holds; row C2; or `playback.play-pause`, with the optional `with: { replay: always | after-stop | never }`, row C9 and D19; or `playback.next` or `playback.previous`, without `with`, milestone 0.2, row D3; or `favourite.toggle`, without `with` and without an `icon`, row G1, as "Favourites as built" says; or `playback.oops`, without `with`, row E3, as "Oops as built" says) and `widget` (`now-playing`), and `gestures` (`long-press` and `double-press`, each one `{ action, with }` of a placement's actions; milestone 0.2, row E1), `layout` with `mode` (`automatic`, the default, or `fixed`) and the `variants` of a fixed layout, `template` (a template's key, or `false` for none) and `slots` (the slots of the template the screen drops, each with `false`); `behaviours` on a screen and on a placement (ADR 0010, rungs 6 to 9; milestone 0.2, row C1). Not read: the layout's `sort` and `new-placement` |
+| `screens` | `name`, `placements` with `order`, `label`, `icon` (`emoji`, `file`, or both) and at most one of `item`, `collection` (the key of a collection, row G2, as "Collections as built" says), `screen` (the key of a screen a press opens), `explore` (a node of a source's tree, `<source>/<node key>`, or the tree's
+roots, `<source>`, whose screen a press opens; milestone 0.3, row E1a, as "Trees as built" says), `action` (`nav.back`, `nav.home` or `profile.switcher`, a key that opens the switcher of the station's profiles, milestone 0.2, row A3, without `with`, or `profile.switch` with `with: { profile }`, a key that makes that profile the station's active one, named and drawn as the profile unless the placement gives a `label` or an `icon`, and marked unavailable on a station that does not offer the profile, milestone 0.2, row A2; or `volume.step` with `with: { by }`, from -100 to 100 points and not 0: presses while the output has not answered are summed into one call, and the station's ceiling holds; row C2; or `playback.play-pause`, with the optional `with: { replay: always | after-stop | never }`, row C9 and D19; or `playback.next` or `playback.previous`, without `with`, milestone 0.2, row D3; or `favourite.toggle`, without `with` and without an `icon`, row G1, as "Favourites as built" says; or `playback.oops`, without `with`, row E3, as "Oops as built" says) and `widget` (`now-playing`), and `gestures` (`long-press` and `double-press`, each one `{ action, with }` of a placement's actions; milestone 0.2, row E1), `layout` with `mode` (`automatic`, the default, or `fixed`) and the `variants` of a fixed layout, `template` (a template's key, or `false` for none) and `slots` (the slots of the template the screen drops, each with `false`); `behaviours` on a screen and on a placement (ADR 0010, rungs 6 to 9; milestone 0.2, row C1). Not read: the layout's `sort` and `new-placement` |
 | `behaviours` | Behaviour values for the household and by item type (ADR 0010, rungs 2 and 3; milestone 0.2, row C1), as the bullets on behaviours below say |
 | `series` | Series made from a source's structure (milestone 0.2, row D4): `name`, `recipe` with `from`, `order` and `title-pattern`, and `corrections`, as "Series as built" says; a placement takes one with `series: <key>` |
 | `collections` | Static and smart collections (milestone 0.2, row G2): `name`, exactly one of `static` and `smart`, and `behaviours`, as "Collections as built" says; a placement takes one with `collection: <key>` |
@@ -991,6 +992,35 @@ series:
   between nodes will read; `series.refresh` has the series listed now. A series, a profile that no station offers, or an
   item the node does not know is refused with `no-such-series`, `no-such-profile` or `unknown-item`. Each change of a
   record says `ProgressCorrected`, and the keys show it at once.
+
+### Trees as built
+
+Since milestone 0.3, row E1a (2026-12-03), a placement opens a source's category tree (ADR 0016, ADR 0032, D49):
+
+```yaml
+screens:
+  home:
+    placements:
+      stories: { order: 10, explore: files/Bajki }
+      everything: { order: 20, explore: files, label: Wszystko }
+```
+
+- `explore` names a source of the household's and, after a `/`, the key of a node of its tree: for the local files
+  source, a folder's path below the media folder, as an item's identifier is; the files at the top of the media folder
+  are the node `.`. Without a node it opens the tree's roots. A source that is not in `sources` is an error; a node the
+  tree does not have, or a source that offers no tree, is found when the key is pressed: the key is marked as refused
+  and the log says why.
+- Without a `label` the key is named after the node key's last part, or after the source's key.
+- A press opens a screen the node makes, `@tree/<source>/<node key>` (`@tree/<source>` for the roots), paged as the
+  list of a container's entries is: "back" first unless the template has it, then the node's child nodes in the tree's
+  order, each a key that opens it under its name, then the node's entries in the tree's order, each a key that plays or
+  enters its item as the behaviours of its type say (F-BEH-3). An entry hidden for the active profile (`core.hidden`)
+  is left out. The node asks the tree for at most 500 child nodes and 500 entries.
+- An entry pressed there is followed by the entries after it on the screen, as `core.next` says for the household and
+  the profile (`container`, `shuffle`, `series` or `none`); a node is no item, so the rungs of item types and items do
+  not apply to it.
+- Not yet: the section `trees` (row E2), the cache of nodes and entries (row E3), letter search (row E4), a profile's
+  `exploration` (row E5), the icons of nodes, and sorting a node's entries by title.
 
 ### Layers as built
 
