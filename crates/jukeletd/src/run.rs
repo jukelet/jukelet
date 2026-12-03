@@ -120,6 +120,8 @@ pub fn start(
             true => SystemClock::untrusted(),
             false => SystemClock::new(),
         }));
+        // The connectivity service looks at the system's network on a thread of its own (ADR 0018).
+        node.use_probe(Box::new(jukelet_host::connectivity::SystemProbe::new()));
         // What went wrong at the start is worth a line: a device that is not there, a file that is missing.
         for line in node.take_log() {
             crate::say(&line);

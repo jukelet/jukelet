@@ -488,6 +488,19 @@ pub fn unavailable(label: &str, live: Live) -> Option<Image> {
     })
 }
 
+/// The image of the tile of an item that needs a connection that is away: with the offline badge (ADR 0018).
+pub fn offline(label: &str, live: Live) -> Option<Image> {
+    drawn_tile(&Tile {
+        label: label.into(),
+        live,
+        badges: vec![Badge {
+            kind: BadgeKind::Offline,
+            corner: Corner::TopRight,
+        }],
+        ..Tile::default()
+    })
+}
+
 /// The image the renderer makes of a tile at the deck's size.
 pub fn drawn_tile(tile: &Tile) -> Option<Image> {
     let image = render(
