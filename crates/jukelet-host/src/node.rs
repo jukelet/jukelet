@@ -3116,7 +3116,8 @@ impl Node {
             }
             .map_err(|error| format!("the output '{output}' refused to play: {error:?}")),
         };
-        if result.is_ok() {
+        // An overlay plays beside the output's request, whose stream clients go on fetching.
+        if result.is_ok() && overlay.is_none() {
             self.handed(output, stream);
         }
         if let Err(reason) = result {

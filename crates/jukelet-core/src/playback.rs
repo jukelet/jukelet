@@ -643,17 +643,16 @@ impl Playback {
         let Some(attached) = self.outputs.get_mut(&output) else {
             return Vec::new();
         };
-        // A session that an announcement interrupted is not played again: it ends now, as one that was stopped, and
-        // the output is told to stop the clip or the restore. One that the output no longer holds ends the same way.
-        if (attached.playing.as_ref())
-            .is_some_and(|current| current.interrupted || current.detached)
+        // A session whose request a clip replaced on the output, or that is being played again after one, is not
+        // played again: it ends now, as one that was stopped, and the output is told to stop the clip or the restore.
+        // A session that an overlay interrupts is still the output's request, and is stopped as any.
+        let restoring = attached.restoring.map(|restoring| restoring.play());
+        if restoring.is_some()
+            || (attached.playing.as_ref()).is_some_and(|current| current.detached)
         {
-            attached.forget_restore();
-            if let Some(current) = attached.playing.take() {
-                self.notes.extend(current.note(true));
-            }
-            Self::ended(&mut self.last, &output, Ending::Stopped);
-            return vec![Output::Effect(Effect::Stop { output })];
+            let mut outputs = self.end_replaced(&output, restoring);
+            outputs.push(Output::Effect(Effect::Stop { output }));
+            return outputs;
         }
         match attached.playing.take() {
             Some(current) if current.starting() => {
@@ -1042,7 +1041,7 @@ impl Playback {
                 let mut outputs = vec![Output::Event(Event::ResumeAsked {
                     output: output.clone(),
                 })];
-                outputs.extend(self.play_again(&output));
+                outputs.extend(self.play_again(&output, surface));
                 return outputs;
             }
             _ => {}

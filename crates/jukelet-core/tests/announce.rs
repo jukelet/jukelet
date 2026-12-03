@@ -533,3 +533,91 @@ fn an_output_that_is_gone_or_declares_nothing_cannot_speak() {
         [Unspoken::OutputUnavailable]
     );
 }
+
+/// A stop asked for just before a clip takes the output's place is not undone: the session ends as stopped, and
+/// nothing plays again after the clip.
+#[test]
+fn a_stop_asked_for_before_the_clip_is_not_undone() {
+    let mut core = node(all());
+    let song_play = playing(&mut core, SONG, 30_000);
+    core.step(Input::StopRequested { output: speaker() });
+    let outputs = announce(&mut core, "now-playing", 1);
+    let (play, strategy, _) = clip(&outputs).expect("the clip is handed over");
+    assert_eq!(strategy, None);
+    assert!(events(&outputs).contains(&&Event::PlaybackChanged {
+        output: speaker(),
+        item: song().id,
+        state: Transport::Stopped,
+    }));
+    assert_eq!(state(&core), None);
+    reported(&mut core, song_play, Transport::Stopped);
+    reported(&mut core, play, Transport::Playing);
+    let outputs = reported(&mut core, play, Transport::Stopped);
+    assert_eq!(played(&outputs), None);
+}
+
+/// A stop while the session is being played again after a clip ends it, and a late start of that request is stopped.
+#[test]
+fn a_stop_during_the_restore_stops_a_late_start_of_it() {
+    let mut core = node(all());
+    playing(&mut core, SONG, 30_000);
+    let (play, ..) = clip(&announce(&mut core, "now-playing", 1)).unwrap();
+    reported(&mut core, play, Transport::Playing);
+    let (again, ..) = played(&reported(&mut core, play, Transport::Stopped)).unwrap();
+    let outputs = core.step(Input::StopRequested { output: speaker() });
+    assert!(effects(&outputs).contains(&&Effect::Stop { output: speaker() }));
+    assert_eq!(state(&core), None);
+    let outputs = reported(&mut core, again, Transport::Playing);
+    assert_eq!(effects(&outputs), [&Effect::Stop { output: speaker() }]);
+}
+
+/// A paused session that cannot be played again says so on the surface that pressed, not on the one that started it.
+#[test]
+fn a_refused_resume_is_said_on_the_surface_that_pressed() {
+    let mut core = node(Strategies {
+        when_silent: true,
+        ..Strategies::default()
+    });
+    let other = SurfaceId(2);
+    core.step(Input::SurfaceAttached {
+        surface: other,
+        grid: Grid::new(1, 4).unwrap(),
+        name: "second deck".into(),
+        station: "home".parse().unwrap(),
+    });
+    let story_play = playing(&mut core, STORY, 42_000);
+    reported(&mut core, story_play, Transport::Paused);
+    let (play, ..) = clip(&announce(&mut core, "hello", 1)).unwrap();
+    reported(&mut core, play, Transport::Playing);
+    reported(&mut core, play, Transport::Stopped);
+    // The output no longer takes what the story is had in.
+    core.step(Input::OutputDeclared {
+        output: speaker(),
+        accepts: Accepts::default(),
+    });
+    let outputs = core.step(Input::KeyPressed {
+        surface: other,
+        key: PLAY_PAUSE,
+    });
+    assert!(events(&outputs).contains(&&Event::PlayPauseRefused {
+        surface: other,
+        output: speaker(),
+    }));
+}
+
+/// A stop over an overlay stops the output, which ends the clip too; the next announcement then plays.
+#[test]
+fn a_stop_over_an_overlay_lets_the_next_announcement_play() {
+    let mut core = node(all());
+    let story_play = playing(&mut core, STORY, 0);
+    let (overlay, ..) = clip(&announce(&mut core, "first", 1)).unwrap();
+    assert_eq!(announce(&mut core, "second", 1), []);
+    let outputs = core.step(Input::StopRequested { output: speaker() });
+    assert_eq!(effects(&outputs), [&Effect::Stop { output: speaker() }]);
+    reported(&mut core, story_play, Transport::Stopped);
+    let outputs = reported(&mut core, overlay, Transport::Stopped);
+    assert_eq!(
+        clip(&outputs).map(|(.., title)| title),
+        Some("second".into())
+    );
+}
