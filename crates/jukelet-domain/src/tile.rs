@@ -59,6 +59,8 @@ pub enum BadgeKind {
     Finished,
     /// The active profile began the item and has not finished it (F-PRG-7).
     InProgress,
+    /// How many entries of a series the active profile finished, of how many it has: "12/70" (F-PRG-7).
+    Count { done: u32, total: u32 },
 }
 
 /// How an owner badge draws its profile: the profile's emoji, or, for a profile without one, the first letter of its
