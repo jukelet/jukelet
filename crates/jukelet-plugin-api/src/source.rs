@@ -5,6 +5,7 @@
 //! `playable` exactly if `forms` returns at least one form, and an item without children has an empty first
 //! page. The source suite of `jukelet-sdk` checks these rules.
 
+use crate::tree_provider::TreeProvider;
 use crate::types::{Error, ExternalId, Item, ItemPage, Page, Picture, PlayableForm};
 use alloc::vec::Vec;
 
@@ -18,4 +19,9 @@ pub trait Source {
     /// The picture of an item whose artwork is [`Artwork::FromSource`](crate::types::Artwork::FromSource);
     /// [`Error::NotFound`] for any other.
     fn artwork(&mut self, id: ExternalId) -> Result<Picture, Error>;
+    /// The category tree the source offers, if it offers one (ADR 0032); none by default. This is not a function of
+    /// the WIT interface: a sandboxed source offers a tree by being built for the world `tree-source-plugin`.
+    fn tree(&mut self) -> Option<&mut dyn TreeProvider> {
+        None
+    }
 }

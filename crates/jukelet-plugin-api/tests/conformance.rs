@@ -14,7 +14,19 @@ use syn::{FnArg, GenericArgument, Item, Pat, PathArguments, ReturnType, TraitIte
 use wit_parser::{Resolve, Type, TypeDefKind};
 
 /// The interfaces of the contract; each has the module `src/<name with underscores>.rs`.
-const INTERFACES: [&str; 5] = ["types", "source", "output", "surface", "host-events"];
+const INTERFACES: [&str; 6] = [
+    "types",
+    "source",
+    "tree-provider",
+    "output",
+    "surface",
+    "host-events",
+];
+
+/// Methods of a trait that stand for a world rather than a function of its interface, each with the trait it is of:
+/// a linked source hands over its tree with `tree`, where a sandboxed one is built for the world `tree-source-plugin`
+/// (ADR 0032). Such a method has a body, which gives what a plugin without it offers.
+const OF_A_WORLD: [(&str, &str); 1] = [("source", "tree")];
 
 #[test]
 fn the_rust_traits_match_the_wit_contract() {
@@ -213,6 +225,14 @@ fn describe_rust(interface: &str, source: &str) -> Vec<String> {
                     let TraitItem::Fn(method) = item else {
                         panic!("the trait of `{interface}` has something that is not a function")
                     };
+                    let name = kebab(&method.sig.ident);
+                    if OF_A_WORLD.contains(&(interface, name.as_str())) {
+                        assert!(
+                            method.default.is_some(),
+                            "`{name}` of `{interface}` gives what a plugin without it offers"
+                        );
+                        continue;
+                    }
                     let parameters: Vec<String> = method
                         .sig
                         .inputs

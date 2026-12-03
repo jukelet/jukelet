@@ -1,7 +1,7 @@
 //! The Jukelet plugin SDK.
 //!
 //! For now it holds the **contract suites** (NF-TEST-1, F-PLG-6): one per extension point, in [`source`],
-//! [`output`] and [`surface`]. A suite takes a plugin through the contract and panics, as a test does, at the
+//! [`tree`], [`output`] and [`surface`]. A suite takes a plugin through the contract and panics, as a test does, at the
 //! first thing the plugin gets wrong. Every plugin of a kind passes the same suite, a simulator and a real
 //! integration alike, which is what lets the core treat them the same.
 //!
@@ -13,6 +13,7 @@
 pub mod output;
 pub mod source;
 pub mod surface;
+pub mod tree;
 
 use jukelet_plugin_api::host_events::HostEvents;
 use jukelet_plugin_api::output::{NowPlaying, Position, Transport};
