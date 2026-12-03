@@ -439,18 +439,29 @@ impl AllSeries {
 
     /// The entries the lists kept that their sources still list, as the items that play them: what the node knows of
     /// them after a restart, before their sources are asked.
-    pub(crate) fn kept_items(&self) -> Vec<Item> {
-        (self.kept.values().flat_map(|kept| kept.entries.iter()))
-            .filter(|entry| !entry.lost)
-            .map(|entry| Item {
-                id: entry.item,
-                title: entry.title.clone(),
-                forms: entry.forms.clone(),
-                item_type: None,
-                has_children: false,
-                artwork: false,
-            })
-            .collect()
+    pub(crate) fn kept_items(&self) -> Vec<(Vec<ItemId>, Vec<Item>)> {
+        let mut listings = Vec::new();
+        for (key, kept) in &self.kept {
+            let from = self.setups.get(key).map(|setup| setup.from.id);
+            // Each entry with the containers it was listed through: its season, if the list still has it, and the
+            // series' container.
+            let mut by_season: BTreeMap<usize, Vec<Item>> = BTreeMap::new();
+            for entry in kept.entries.iter().filter(|entry| !entry.lost) {
+                by_season.entry(entry.season).or_default().push(Item {
+                    id: entry.item,
+                    title: entry.title.clone(),
+                    forms: entry.forms.clone(),
+                    item_type: None,
+                    has_children: false,
+                    artwork: false,
+                });
+            }
+            for (season, entries) in by_season {
+                let season = kept.seasons.get(season).map(|season| season.item);
+                listings.push((season.into_iter().chain(from).collect(), entries));
+            }
+        }
+        listings
     }
 
     /// The entries of a series that can be played, in its order: those its source still lists, after the

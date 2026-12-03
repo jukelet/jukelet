@@ -26,14 +26,17 @@ const WOLF: &str = "itm_0000000000000000000000001a";
 const BEAR: &str = "itm_0000000000000000000000001b";
 const INNER: &str = "itm_0000000000000000000000001c";
 const OWL: &str = "itm_0000000000000000000000002a";
-/// The keys of the deck of 1 × 6: the folder of stories, a song, an episode, a volume key up, a key that sets the volume
-/// to 60, and a key that sets 20 and plays the song.
+/// The keys of the deck of 1 × 8: the folder of stories, a song, an episode, a volume key up, a key that sets the volume
+/// to 60, a key that sets 20 and plays the song, the folder inside the stories, and play and pause that always plays
+/// the last item again.
 const STORIES_KEY: usize = 0;
 const SONG_KEY: usize = 1;
 const EPISODE_KEY: usize = 2;
 const UP_KEY: usize = 3;
 const SET_KEY: usize = 4;
 const QUIET_SONG_KEY: usize = 5;
+const INNER_KEY: usize = 6;
+const TOGGLE_KEY: usize = 7;
 
 /// 2026-12-03 in Warsaw (UTC+1): 12:00 and 20:30.
 const NOON: u64 = 1_796_295_600_000;
@@ -70,9 +73,8 @@ fn item(item: &str, title: &str, item_type: ItemType, children: bool) -> Item {
     }
 }
 
-/// Mia, the default profile, with a ceiling of 50, and Dad, who can be chosen; a screen with a folder of stories, a
-/// song, an episode, a volume key up, `volume.set` to 60, and a key that sets 20 and plays the song. `rules` are the
-/// document's rules.
+/// Mia, the default profile, with a ceiling of 50, and Dad, who can be chosen; a screen with the keys of the deck.
+/// `rules` are the document's rules.
 fn document(rules: Json) -> Json {
     json!({
         "schema": 1,
@@ -102,7 +104,9 @@ fn document(rules: Json) -> Json {
                             { "do": "volume.set", "with": { "percent": 20 } },
                             { "do": "tile.default" }
                         ] }
-                    }
+                    },
+                    "inner": { "order": 7, "item": INNER },
+                    "toggle": { "order": 8, "action": "playback.play-pause", "with": { "replay": "always" } }
                 }
             }
         },
@@ -140,6 +144,7 @@ fn setup(config: &Config) -> Setup {
             item(STORIES, "Stories", ItemType::Folder, true),
             item(SONG, "Song", ItemType::Track, false),
             item(EPISODE, "Episode", ItemType::Episode, false),
+            item(INNER, "Inner", ItemType::Folder, true),
         ],
         transformers: Vec::new(),
         behaviours: config.behaviours.clone(),
@@ -173,7 +178,7 @@ fn start(config: &Config) -> Core {
     });
     core.step(Input::SurfaceAttached {
         surface: DECK,
-        grid: Grid::new(1, 6).unwrap(),
+        grid: Grid::new(1, 8).unwrap(),
         name: "deck".into(),
         station: key("hall"),
     });
@@ -554,20 +559,66 @@ fn what_plays_again_passes_the_gate() {
         profile: key("mia"),
     });
     // The song was the last asked for; play and pause would play it again for Mia.
-    let mut with_play_pause = document(json!({
-        "mia-no-songs": { "scope": { "profile": "mia" }, "then": [ { "restrict": { "play": "deny", "items": [SONG] } } ] }
-    }));
-    with_play_pause["screens"]["home"]["placements"]["set"] =
-        json!({ "order": 5, "action": "playback.play-pause", "with": { "replay": "always" } });
-    let config = validate(&serde_json::from_value(with_play_pause).unwrap()).unwrap();
-    core.step(Input::SetupChanged {
-        setup: Box::new(setup(&config)),
-    });
-    let outputs = press(&mut core, SET_KEY);
+    let outputs = press(&mut core, TOGGLE_KEY);
     assert_eq!(played(&outputs), None);
     assert_eq!(
         refusal(&outputs),
         Some(&restricted("mia-no-songs", FeedbackBadge::Lock))
+    );
+}
+
+/// Found by the review of B1: play and pause resumes what is paused only if the rules still let it play, as when quiet
+/// hours begin while it is paused.
+#[test]
+fn a_paused_item_that_a_rule_denies_since_is_not_resumed() {
+    let config = config(json!({
+        "no-songs-at-night": {
+            "scope": "household",
+            "if": { "time-between": ["20:00", "07:00"] },
+            "then": [ { "restrict": { "play": "deny", "items": [SONG] } } ]
+        }
+    }));
+    let mut core = start(&config);
+    let (play, _) = played(&press(&mut core, SONG_KEY)).expect("at noon the song plays");
+    report(&mut core, play, Transport::Playing);
+    report(&mut core, play, Transport::Paused);
+    clock(&mut core, EVENING);
+    let outputs = press(&mut core, TOGGLE_KEY);
+    assert!(!outputs.contains(&Output::Effect(Effect::Resume { output: output() })));
+    assert_eq!(
+        refusal(&outputs),
+        Some(&restricted("no-songs-at-night", FeedbackBadge::Lock))
+    );
+    // Pausing what plays is never refused: at noon the next day it resumes.
+    clock(&mut core, EVENING + 16 * 3_600_000);
+    let outputs = press(&mut core, TOGGLE_KEY);
+    assert!(outputs.contains(&Output::Effect(Effect::Resume { output: output() })));
+}
+
+/// Found by the review of B1: a folder remembers what it was listed through after its list is gone, so that what is
+/// listed through it again, from a key of its own, is still selected by a rule on a folder above it (D95).
+#[test]
+fn a_folder_entered_again_from_its_own_key_keeps_the_folder_it_was_listed_through() {
+    let config = config(json!({
+        "no-stories": { "scope": "household", "then": [ { "restrict": { "play": "deny", "items": [STORIES] } } ] }
+    }));
+    let mut core = start(&config);
+    let list = enter_stories(&mut core);
+    // Back home: the list of the stories, and the folder inside it as its entry, are forgotten.
+    assert_eq!(list[0].label, "", "\"back\" is the first key");
+    press(&mut core, 0);
+    press(&mut core, INNER_KEY);
+    let inner = core.step(Input::EntriesListed {
+        surface: DECK,
+        item: id(INNER),
+        entries: vec![item(OWL, "Owl", ItemType::File, false)],
+        released: Default::default(),
+    });
+    let inner = tiles(&inner).expect("the inner list is shown");
+    let outputs = press(&mut core, key_of(&inner, "Owl"));
+    assert_eq!(
+        refusal(&outputs),
+        Some(&restricted("no-stories", FeedbackBadge::Lock))
     );
 }
 

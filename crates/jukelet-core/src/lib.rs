@@ -1527,8 +1527,9 @@ impl Core {
                 // While the output has not said what came of a press, another would ask the same again: it is
                 // refused, as a press that changes nothing.
                 let station = &self.stations[s];
-                // The item played again passes the gate as any press that plays (D19, ADR 0009).
-                let denied = (self.playback.replays(&output, replay))
+                // The item resumed or played again passes the gate as any press that plays (D19, ADR 0009): a rule
+                // may deny it since it was paused, or deny the profile acting now.
+                let denied = (self.playback.would_play(&output, replay))
                     .and_then(|item| Some((item, self.denial(s, &station.active, item)?)));
                 let outputs = match station.toggled {
                     Some(_) => vec![Output::Event(Event::PlayPauseRefused {
@@ -3116,10 +3117,13 @@ impl Core {
                             self.pending.extend(writes);
                             // The entries kept play before their sources list them again, as they were last listed
                             // (D62); what a source listed since is newer and stays.
-                            let kept: Vec<Item> = (self.series.kept_items().into_iter())
-                                .filter(|entry| self.playback.item(entry.id).is_none())
-                                .collect();
-                            self.playback.learn(&kept);
+                            // Each through its season and the series' container, as when they were listed (D95).
+                            for (containers, kept) in self.series.kept_items() {
+                                let kept: Vec<Item> = (kept.into_iter())
+                                    .filter(|entry| self.playback.item(entry.id).is_none())
+                                    .collect();
+                                self.playback.learn_through(&kept, &containers);
+                            }
                             unread
                         }
                         time::COLLECTION => self.clock.restore(records),
@@ -3200,15 +3204,19 @@ impl Core {
                 at,
                 seasons,
             } => {
-                let entries: Vec<Item> = (seasons.iter())
-                    .flat_map(|season| season.entries.iter().map(|entry| entry.item.clone()))
+                // The entries are listed through their season and the container of the series' recipe (D95).
+                let from = self.series.setup(&series).map(|setup| setup.from.id);
+                let listings: Vec<(Vec<ItemId>, Vec<Item>)> = (seasons.iter())
+                    .map(|season| {
+                        let containers = core::iter::once(season.item).chain(from).collect();
+                        let entries = season.entries.iter().map(|entry| entry.item.clone());
+                        (containers, entries.collect())
+                    })
                     .collect();
                 match self.series.listed(&series, at, seasons) {
                     Some((write, refreshed)) => {
-                        // The entries are listed through the container of the series' recipe (D95).
-                        match self.series.setup(&series).map(|setup| setup.from.id) {
-                            Some(container) => self.playback.learn_in(&entries, container),
-                            None => self.playback.learn(&entries),
+                        for (containers, entries) in &listings {
+                            self.playback.learn_through(entries, containers);
                         }
                         self.pending.push(write);
                         vec![Output::Event(Event::SeriesRefreshed {
