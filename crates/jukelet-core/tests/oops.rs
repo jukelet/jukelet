@@ -812,3 +812,96 @@ fn a_press_that_waited_for_entries_keeps_nothing_after_a_later_oops() {
     assert_eq!(asked(&outputs), [], "the folder's press was undone already");
     assert!(outputs.contains(&Output::Event(Event::OopsRefused { surface: DECK })));
 }
+
+/// A press that waits for a container's entries does not replace, once they start, the state that a later press on
+/// another surface of the station kept.
+#[test]
+fn a_press_that_waited_for_entries_keeps_nothing_after_a_later_press() {
+    let (mut core, party) = with_folder(json!([{ "do": "tile.default" }]));
+    attach_other(&mut core);
+    press(&mut core, 5);
+    plays(&mut core, party, 3 * MINUTE);
+    core.step(Input::KeyDown {
+        surface: OTHER,
+        key: QUIET_KEY,
+    });
+    let quiet = core.step(Input::KeyUp {
+        surface: OTHER,
+        key: QUIET_KEY,
+    });
+    assert_eq!(
+        asked(&quiet),
+        [Asked::Volume(20), Asked::Play(id(LULLABY), 0)]
+    );
+    volume(&mut core, 20);
+
+    let listed = core.step(Input::EntriesListed {
+        surface: DECK,
+        item: id(FOLDER),
+        entries: vec![item(STORY, "Story", Scheme::Http)],
+        released: Default::default(),
+    });
+    plays(&mut core, play_of(&listed), 10_000);
+    assert_eq!(
+        asked(&press(&mut core, OOPS_KEY)),
+        [Asked::Volume(45), Asked::Play(id(PARTY), 3 * MINUTE)],
+        "what played before the later press, not before the folder's"
+    );
+}
+
+/// The household's time for an oops runs from the press, also while the press waits for a container's entries.
+#[test]
+fn the_time_of_oops_runs_from_a_press_that_waited_for_entries() {
+    let (mut core, _) = with_folder(json!([{ "do": "tile.default" }]));
+    press(&mut core, 5);
+    core.step(Input::TimePassed { millis: 240_000 });
+    let listed = core.step(Input::EntriesListed {
+        surface: DECK,
+        item: id(FOLDER),
+        entries: vec![item(STORY, "Story", Scheme::Http)],
+        released: Default::default(),
+    });
+    plays(&mut core, play_of(&listed), 10_000);
+    core.step(Input::TimePassed { millis: 120_000 });
+    assert!(
+        press(&mut core, OOPS_KEY).contains(&Output::Event(Event::OopsRefused { surface: DECK })),
+        "six minutes after the press"
+    );
+}
+
+/// A press that waits for a container's entries while the station is given another output keeps nothing of the
+/// output it had.
+#[test]
+fn a_press_that_waited_for_entries_keeps_nothing_of_an_output_the_station_left() {
+    let mut document = document();
+    document["screens"]["home"]["placements"]["folder"] =
+        json!({ "order": 6, "item": FOLDER, "gestures": { "press": [{ "do": "tile.default" }] } });
+    document["behaviours"] = json!({ "folder": { "core.on-enter": "play" } });
+    let config = config(document);
+    let mut core = start(&config);
+    let party = play_of(&press(&mut core, PARTY_KEY));
+    plays(&mut core, party, 2 * MINUTE);
+    press(&mut core, 5);
+    let mut moved = setup(&config);
+    moved.stations[0].output = key("kitchen");
+    core.step(Input::SetupChanged {
+        setup: Box::new(moved),
+    });
+    core.step(Input::OutputAttached {
+        output: key("kitchen"),
+        accepts: Accepts {
+            schemes: vec![Scheme::Http],
+            ..Accepts::default()
+        },
+    });
+    let listed = core.step(Input::EntriesListed {
+        surface: DECK,
+        item: id(FOLDER),
+        entries: vec![item(STORY, "Story", Scheme::Http)],
+        released: Default::default(),
+    });
+    assert_eq!(asked(&listed), [Asked::Play(id(STORY), 0)]);
+    let outputs = press(&mut core, OOPS_KEY);
+    assert_eq!(asked(&outputs), []);
+    assert!(outputs.contains(&Output::Event(Event::OopsRefused { surface: DECK })));
+}

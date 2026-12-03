@@ -2587,9 +2587,11 @@ impl Core {
         if keys || output {
             station.toggled = None;
         }
-        // What an oops would restore belongs to the output the station had.
+        // What an oops would restore belongs to the output the station had, and so does the state of a press that
+        // waits for a container's entries: only a press after this one is kept.
         if output {
             station.before = None;
+            station.kept_press = self.presses + 1;
         }
         let mut outputs = Vec::new();
         // Every surface goes home first, so that the new screens find it there: settling it then moves it nowhere,
@@ -2900,6 +2902,17 @@ impl Core {
                     if let Some(s) = self.station_of(surface) {
                         self.stations[s].idle = 0;
                         self.stations[s].lights.touch(surface);
+                    }
+                }
+                // The state of a press that waits for a container's entries ages from the press, as a kept one does
+                // (D71).
+                let within = u64::from(self.timings.oops_ms);
+                for entering in self.entering.values_mut() {
+                    if let Some(before) = &mut entering.before {
+                        before.age = before.age.saturating_add(u64::from(millis));
+                        if before.age > within {
+                            entering.before = None;
+                        }
                     }
                 }
                 for s in 0..self.stations.len() {
