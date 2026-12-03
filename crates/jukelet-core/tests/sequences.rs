@@ -10,7 +10,7 @@ use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::item::Item;
 use jukelet_domain::layout::Grid;
 use jukelet_domain::playback::{Accepts, Encoding, Form, Scheme};
-use jukelet_domain::tile::Tile;
+use jukelet_domain::tile::{Live, Tile};
 use serde_json::{Value as Json, json};
 
 const DECK: SurfaceId = SurfaceId(1);
@@ -393,4 +393,102 @@ fn a_one_step_list_is_one_action() {
         asked(&press(&mut core, QUIET_KEY)),
         [(None, Some(id(LULLABY)))]
     );
+}
+
+/// A `volume.set` while an earlier call waits for its answer asks at once, so that the volume goes out before the play.
+#[test]
+fn a_volume_set_while_a_call_waits_asks_before_the_play() {
+    let config = config(document());
+    let mut core = start(&config);
+    assert_eq!(asked(&press(&mut core, SET_KEY)), [(Some(30), None)]);
+    let outputs = press(&mut core, QUIET_KEY);
+    assert_eq!(
+        asked(&outputs),
+        [(Some(20), None), (None, Some(id(LULLABY)))]
+    );
+    // The answer to the first call is no answer to the second.
+    let outputs = core.step(Input::VolumeChanged {
+        output: key("speaker"),
+        percent: 30,
+    });
+    assert_eq!(asked(&outputs), []);
+}
+
+/// `tile.default` on a key that switches the profile switches it, and is therefore the last step.
+#[test]
+fn tile_default_of_a_key_that_switches_the_profile_is_the_last_step() {
+    let mut written = document();
+    written["profiles"]["tom"] = json!({ "name": "Tom", "home": "home" });
+    written["stations"]["hall"]["selectable-profiles"] = json!(["mia", "tom"]);
+    written["screens"]["home"]["placements"]["set"] = json!({
+        "order": 4,
+        "action": "profile.switch",
+        "with": { "profile": "tom" },
+        "gestures": {
+            "press": [{ "do": "tile.default" }, { "do": "volume.set", "with": { "percent": 80 } }]
+        }
+    });
+    assert_eq!(
+        problems(written),
+        [(
+            "screens.home.placements.set.gestures.press[0].do".into(),
+            "a step that switches the profile is the last of its list: every step of a press acts for one profile"
+                .into()
+        )]
+    );
+}
+
+/// A wrong action of a key's own is said once: `tile.default` in its gestures is not said to do nothing.
+#[test]
+fn a_wrong_action_of_a_key_is_said_once() {
+    let mut written = document();
+    written["screens"]["home"]["placements"]["set"] = json!({
+        "order": 4,
+        "action": "volume.set",
+        "with": { "percent": 120 },
+        "gestures": { "press": [{ "do": "tile.default" }] }
+    });
+    assert_eq!(
+        problems(written),
+        [(
+            "screens.home.placements.set.with.percent".into(),
+            "a volume is from 0 to 100 per cent; found 120".into()
+        )]
+    );
+}
+
+/// A list that moves the surface leaves no mark of the ceiling on a key of the screen it moved to.
+#[test]
+fn a_list_that_moves_the_surface_marks_no_key_it_did_not_press() {
+    let mut written = document();
+    written["screens"]["home"]["placements"]["set"] = json!({
+        "order": 4,
+        "screen": "more",
+        "gestures": { "press": [{ "do": "tile.default" }, { "do": "volume.step", "with": { "by": 10 } }] }
+    });
+    let placements: serde_json::Map<String, Json> = (0..4)
+        .map(|index| {
+            (
+                format!("song-{index}"),
+                json!({ "order": index, "item": LULLABY }),
+            )
+        })
+        .collect();
+    written["screens"]["more"] =
+        json!({ "name": "More", "template": "deck", "placements": placements });
+    let config = config(written);
+    let mut core = start(&config);
+    core.step(Input::VolumeChanged {
+        output: key("speaker"),
+        percent: 50,
+    });
+    let outputs = press(&mut core, SET_KEY);
+    assert!(
+        outputs
+            .iter()
+            .any(|output| matches!(output, Output::Event(Event::ScreenShown { .. }))),
+        "{outputs:?}"
+    );
+    let tiles = tiles(&outputs).expect("the surface shows the other screen");
+    assert_ne!(tiles[SET_KEY].live, Live::Refused);
 }
