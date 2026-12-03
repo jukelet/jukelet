@@ -901,9 +901,10 @@ D73 of `plan-0.2.md`):
   nothing does (D70, narrowed by the owner on 2026-12-03). A press on a container whose entries play (D74, row G2), a
   collection among them, also through a list of steps, takes the state at the press and keeps it once the first entry
   starts, which may be after the source lists the entries; if none starts, nothing is kept, unless the list moved the
-  volume. A paused item is kept as nothing played.
-  One state is kept per station: a later press replaces it, a refused press keeps the one before, and an oops keeps
-  none. What another client plays on the output is not kept, and a station given another output keeps nothing.
+  volume. If another surface of the station kept a press or ran an oops meanwhile, the waiting press is not kept. A
+  paused item is kept as nothing played. One state is kept per station: a later press replaces it, a refused press
+  keeps the one before, and an oops keeps none. What another client plays on the output is not kept, and a station
+  given another output keeps nothing.
 - The action `playback.oops`, without `with`, on a placement, in a slot or as the last step of a list, plays the
   kept item again from its position, with its queue, for its owner, unless it still plays in the same request: a
   list that only set the volume leaves it as it is. With nothing kept as playing, it stops the output while the
