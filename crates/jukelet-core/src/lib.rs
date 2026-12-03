@@ -1657,6 +1657,8 @@ impl Core {
         if !seen && let Some(woke) = station.lights.press(surface) {
             return woke;
         }
+        // A key that was down kept the surface lit (see `TimePassed`); its release is someone at it too.
+        station.lights.touch(surface);
         let view = self.settle_keys(s, surface);
         let binds = self.stations[s].navigation.binds(surface, key);
         let timings = self.timings;
@@ -1930,6 +1932,19 @@ impl Core {
             Input::EntriesNotListed { surface, item } => self.not_listed(surface, item),
             Input::TimePassed { millis } => {
                 let mut outputs = Vec::new();
+                // A key that is down or waits for a second press is someone at the station: its surface does not dim
+                // under the finger and the station does not go back to its default profile, so that the gesture acts
+                // on what was seen when the key went down.
+                let pressing: Vec<SurfaceId> = (self.keys.iter())
+                    .filter(|(_, keys)| keys.waits())
+                    .map(|(surface, _)| *surface)
+                    .collect();
+                for surface in pressing {
+                    if let Some(s) = self.station_of(surface) {
+                        self.stations[s].idle = 0;
+                        self.stations[s].lights.touch(surface);
+                    }
+                }
                 for s in 0..self.stations.len() {
                     // A profile that stays while its own session plays does not count that time (F-PRF-12).
                     let held = self.held(s);
