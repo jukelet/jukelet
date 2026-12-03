@@ -1008,12 +1008,15 @@ impl Node {
             return;
         };
         let wall = clock.read();
-        let reading = jukelet_core::time::Reading {
+        let mut reading = jukelet_core::time::Reading {
             running_ms: u64::try_from(self.running.as_millis()).unwrap_or(u64::MAX),
             unix_ms: wall.unix_ms,
             synchronised: wall.synchronised,
-            offset_s: self.zone.offset_s(wall.unix_ms),
+            offset_s: 0,
         };
+        // The offset at the time the core will report, which under uncertain time is not the system's: a board that
+        // starts in summer with its clock at 1970 must not get the winter's offset (found by the review of A1).
+        reading.offset_s = self.zone.offset_s(self.core.time_for(&reading));
         let before = self.core.now().map(|now| now.confidence);
         self.step(Input::ClockRead { reading });
         // A time that cannot be relied on is worth a line, and so is one that can be again; a node that starts with
@@ -1444,7 +1447,6 @@ impl Node {
                 CoreOutput::Event(event) => {
                     // Not swallowed: the tiles say that it did not play, and the log says why.
                     match &event {
-
                         Event::PlayPauseUnanswered { output } => {
                             let seconds = jukelet_core::TOGGLE_ANSWER.as_secs();
                             self.log.push(format!(
