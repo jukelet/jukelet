@@ -355,6 +355,7 @@ fn the_household_sets_the_times_of_the_gestures() {
         Timings {
             long_press_ms: 1000,
             double_press_ms: 150,
+            ..Timings::default()
         }
     );
     let mut core = start(&config);

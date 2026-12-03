@@ -122,6 +122,9 @@ pub enum Action {
     /// `volume.step`: the volume of the station's output up or down by this many points, within the station's
     /// ceiling.
     Volume { by: i8 },
+    /// `playback.oops`: back to what the station's output played, and at what volume, before the last press that
+    /// started something there, within the household's time (F-ACT-3, D70 to D73).
+    Oops,
     /// `volume.set`: the volume of the station's output to this per cent, or to the station's ceiling where it is
     /// lower.
     VolumeSet { percent: u8 },

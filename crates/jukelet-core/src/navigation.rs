@@ -195,6 +195,8 @@ pub(crate) enum Pressed {
     Digit {
         digit: u8,
     },
+    /// The key undoes what the last press that started something on the station changed (D70 to D73).
+    Oops,
     /// The key plays the next item of the station's session, or the one before.
     Next,
     Previous,
@@ -594,6 +596,7 @@ impl Navigation {
             Some(Target::Action(Action::Next)) => return Pressed::Next,
             Some(Target::Action(Action::Previous)) => return Pressed::Previous,
             Some(Target::Action(Action::Favourite)) => return Pressed::Favourite,
+            Some(Target::Action(Action::Oops)) => return Pressed::Oops,
             Some(Target::Screen(to)) if self.screens.library.contains_key(&to) => {
                 trail.visit(ScreenId::Library(to))
             }
@@ -1063,6 +1066,7 @@ fn tile(
         Some(Target::Action(Action::Volume { by })) if *by < 0 => (None, Some("🔉")),
         Some(Target::Action(Action::Volume { .. })) => (None, Some("🔊")),
         Some(Target::Action(Action::VolumeSet { .. })) => (None, Some("🔈")),
+        Some(Target::Action(Action::Oops)) => (None, Some("⏪")),
         // What a press does: pause while the station's output plays, else play.
         Some(Target::Action(Action::PlayPause { .. })) if playback.plays() => (None, Some("⏸")),
         Some(Target::Action(Action::PlayPause { .. })) => (None, Some("▶️")),

@@ -322,7 +322,7 @@ fn a_list_is_checked_when_the_configuration_is_applied() {
         [
             (
                 format!("{at}[0].do"),
-                "a step that switches the profile is the last of its list: every step of a press acts for one profile"
+                "a step that switches the profile or undoes a press is the last of its list: every step of a press acts for one profile, and an oops undoes the steps before it"
                     .into()
             ),
             (
@@ -432,7 +432,7 @@ fn tile_default_of_a_key_that_switches_the_profile_is_the_last_step() {
         problems(written),
         [(
             "screens.home.placements.set.gestures.press[0].do".into(),
-            "a step that switches the profile is the last of its list: every step of a press acts for one profile"
+            "a step that switches the profile or undoes a press is the last of its list: every step of a press acts for one profile, and an oops undoes the steps before it"
                 .into()
         )]
     );

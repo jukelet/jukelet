@@ -527,6 +527,14 @@ pub enum Event {
         output: ConfigKey,
         reason: VolumeRefusal,
     },
+    /// "Oops" undid what the last press that started something on the station changed (D72).
+    Undone {
+        surface: SurfaceId,
+    },
+    /// "Oops" had nothing to undo: no press was kept, or the household's time passed (D73). The key is marked.
+    OopsRefused {
+        surface: SurfaceId,
+    },
     /// A press that runs a list of steps was refused as a whole, since its step at `step`, counted from 0, would be
     /// refused: no step ran (ADR 0009). The step's own refusal comes with it.
     StepsRefused {
@@ -721,6 +729,21 @@ struct Station {
     failures: u32,
     /// How long wrong PINs still lock the switching to profiles with a PIN, in milliseconds.
     locked: Option<u64>,
+    /// What the last press that started something on the station changed, for "oops" (D70).
+    before: Option<Before>,
+}
+
+/// What a station's output played and at what volume before a press that started something there, and the record
+/// its owner had of the item the press started (D70, D72).
+#[derive(Debug, Clone)]
+struct Before {
+    /// Milliseconds since the press.
+    age: u64,
+    /// What played of Jukelet's, or was starting; nothing if nothing did or something was paused.
+    played: Option<playback::Left>,
+    volume: Option<u8>,
+    /// The item the press started, its owner, and the owner's record of it before the press.
+    started: Option<(ConfigKey, ItemId, Option<progress::Progress>)>,
 }
 
 impl Station {
@@ -744,6 +767,7 @@ impl Station {
             pin: None,
             failures: 0,
             locked: None,
+            before: None,
         }
     }
 
@@ -1057,7 +1081,80 @@ impl Core {
         self.playback.forget_failure(&output);
         self.entering.remove(&surface);
         let pressed = self.stations[s].navigation.press(surface, key, gesture);
-        self.pressed(s, surface, key, pressed)
+        // What the press may change is kept for "oops", unless it is an oops (D70).
+        let keeps = match &pressed {
+            Pressed::Steps { steps, .. } => !steps.contains(&Target::Action(Action::Oops)),
+            Pressed::Item { .. }
+            | Pressed::Series { .. }
+            | Pressed::Next
+            | Pressed::Previous
+            | Pressed::PlayPause { .. } => true,
+            _ => false,
+        };
+        let steps = matches!(pressed, Pressed::Steps { .. });
+        let output = self.stations[s].output.clone();
+        let before = keeps.then(|| Before {
+            age: 0,
+            played: self
+                .playback
+                .session(&output)
+                .and_then(playback::Session::left),
+            volume: self.volumes.heading(&output),
+            started: None,
+        });
+        let outputs = self.pressed(s, surface, key, pressed);
+        if let Some(mut before) = before {
+            let started = outputs.iter().find_map(|output| match output {
+                Output::Effect(Effect::Play { item, .. }) => Some(*item),
+                _ => None,
+            });
+            let refused = outputs.iter().any(refuses);
+            if started.is_some() || (steps && !refused) {
+                before.started = started.and_then(|item| {
+                    let owner = self.playback.session(&output)?.owner.clone();
+                    let record = self.progresses.get(&owner, item).copied();
+                    Some((owner, item, record))
+                });
+                self.stations[s].before = Some(before);
+            }
+        }
+        outputs
+    }
+
+    /// "Oops" on the station `s` (D70 to D73): what the station's output played before the last press that started
+    /// something there plays again from where it was, for its owner, or the output stops if nothing played; the volume
+    /// goes back to what it was, within the ceiling now; and the progress of the item the press started is put back,
+    /// and no more of it is noted. Refused when no press is kept, or the household's time has passed.
+    fn oops(&mut self, s: usize, surface: SurfaceId, key: usize) -> Vec<Output> {
+        let Some(before) = self.stations[s].before.take() else {
+            self.stations[s].navigation.refuse(surface, key);
+            return vec![Output::Event(Event::OopsRefused { surface })];
+        };
+        let output = self.stations[s].output.clone();
+        let mut outputs = Vec::new();
+        if let Some((owner, item, record)) = &before.started {
+            self.playback.untrack(&output, *item, owner);
+            if let Some(write) = self.progresses.put_back(owner, *item, *record) {
+                self.pending.push(write);
+            }
+        }
+        if let Some(volume) = before.volume {
+            outputs.extend(self.volumes.set(surface, &output, volume));
+        }
+        match before.played {
+            Some(left) => outputs.extend(self.playback.play(
+                &output,
+                surface,
+                left.item,
+                left.origin,
+                &left.owner,
+                left.position_ms,
+                left.queue,
+            )),
+            None => outputs.extend(self.playback.stop(output)),
+        }
+        outputs.push(Output::Event(Event::Undone { surface }));
+        outputs
     }
 
     /// What a press that navigation turned into `pressed` leads to on the station `s`.
@@ -1096,6 +1193,7 @@ impl Core {
                 outputs
             }
             Pressed::Steps { steps, origin } => self.steps(s, surface, key, steps, origin),
+            Pressed::Oops => self.oops(s, surface, key),
             Pressed::PlayPause { replay } => {
                 // While the output has not said what came of a press, another would ask the same again: it is
                 // refused, as a press that changes nothing.
@@ -2440,6 +2538,14 @@ impl Core {
                     match held {
                         true => station.idle = 0,
                         false => station.idle = station.idle.saturating_add(u64::from(millis)),
+                    }
+                    // What a press changed can be undone for the household's time (D71).
+                    let within = u64::from(self.timings.oops_ms);
+                    if let Some(before) = &mut station.before {
+                        before.age = before.age.saturating_add(u64::from(millis));
+                        if before.age > within {
+                            station.before = None;
+                        }
                     }
                     if station
                         .returns_after()

@@ -157,6 +157,9 @@ pub struct HouseholdDocument {
     /// The times of a long and a double press (F-ACT-7, D59).
     #[serde(default)]
     pub gestures: Option<GestureTimesDocument>,
+    /// How long after a press "oops" undoes it, as `5m` or `90s` (D71).
+    #[serde(default)]
+    pub oops_within: Option<String>,
     /// The household's time zone, by its name in the IANA time zone database: `Europe/Warsaw`. The household date and
     /// times of day are those of this zone (ADR 0018); without it, the zone of the system the node runs on. The core
     /// has no time zone database: the host checks the name and gives the core the zone's offset with each reading
@@ -553,6 +556,8 @@ pub enum SlotActionDocument {
     Previous,
     #[serde(rename = "favourite.toggle")]
     FavouriteToggle,
+    #[serde(rename = "playback.oops")]
+    Oops,
 }
 
 /// The template a screen chooses: a template's key, or `false` for none at all.
@@ -888,6 +893,9 @@ pub enum ActionDocument {
     /// Marks what the station's output plays as a favourite of the active profile, or takes the mark away (D66).
     #[serde(rename = "favourite.toggle")]
     FavouriteToggle,
+    /// Undoes what the last press that started something on the station changed (F-ACT-3, D73).
+    #[serde(rename = "playback.oops")]
+    Oops,
 }
 
 /// An item, by its Jukelet identifier or by where a source has it.
@@ -1096,8 +1104,8 @@ enum Own {
     Nothing,
     /// Plays, opens, or does an action that keeps the profile.
     Acts,
-    /// Switches the profile, or opens the screen of the profiles.
-    Switches,
+    /// Ends a list: switches the profile, opens the screen of the profiles, or undoes the last press.
+    Last,
 }
 
 /// What a key does for its gestures, from what is written at `at`. A slot takes the actions a slot does, and not
@@ -1170,14 +1178,16 @@ fn binding(
     for (index, written) in steps.iter().enumerate() {
         let at = format!("{at}[{index}]");
         let switching = match written.action {
-            ActionDocument::ProfileSwitch | ActionDocument::ProfileSwitcher => true,
-            ActionDocument::TileDefault => own == Own::Switches,
+            ActionDocument::ProfileSwitch
+            | ActionDocument::ProfileSwitcher
+            | ActionDocument::Oops => true,
+            ActionDocument::TileDefault => own == Own::Last,
             _ => false,
         };
         if switching && index + 1 < steps.len() {
             problem(
                 format!("{at}.do"),
-                "a step that switches the profile is the last of its list: every step of a press acts for one profile"
+                "a step that switches the profile or undoes a press is the last of its list: every step of a press acts for one profile, and an oops undoes the steps before it"
                     .into(),
             );
             wrong = true;
@@ -1223,6 +1233,7 @@ fn step(
         ActionDocument::Next => Action::Next,
         ActionDocument::Previous => Action::Previous,
         ActionDocument::FavouriteToggle => Action::Favourite,
+        ActionDocument::Oops => Action::Oops,
         ActionDocument::ProfileSwitcher => Action::Switcher,
         ActionDocument::VolumeStep => {
             return volume_step(true, taking, with, at, problem)
@@ -1672,6 +1683,7 @@ fn template(at: &str, written: &TemplateDocument) -> Result<Vec<Slot>, Vec<Probl
             }
             (Some(SlotActionDocument::Next), None) => SlotContent::Action(Action::Next),
             (Some(SlotActionDocument::Previous), None) => SlotContent::Action(Action::Previous),
+            (Some(SlotActionDocument::Oops), None) => SlotContent::Action(Action::Oops),
             (Some(SlotActionDocument::FavouriteToggle), None) => {
                 SlotContent::Action(Action::Favourite)
             }
@@ -1722,7 +1734,7 @@ fn template(at: &str, written: &TemplateDocument) -> Result<Vec<Slot>, Vec<Probl
         }
         // A widget shows and a paging key turns pages; only an action is something `tile.default` can do.
         let own = match content {
-            SlotContent::Action(Action::Switcher) => Own::Switches,
+            SlotContent::Action(Action::Switcher | Action::Oops) => Own::Last,
             SlotContent::Action(_) => Own::Acts,
             SlotContent::Paging(_) | SlotContent::Widget(_) => Own::Nothing,
         };
@@ -1834,10 +1846,21 @@ pub fn validate_with(
             }
         },
     };
-    let gesture_timings = gesture_times(
+    let mut gesture_timings = gesture_times(
         (document.household.as_ref()).and_then(|household| household.gestures.as_ref()),
         &mut problem,
     );
+    if let Some(written) =
+        (document.household.as_ref()).and_then(|household| household.oops_within.as_ref())
+    {
+        match seconds(written).and_then(|seconds| seconds.checked_mul(1000)) {
+            Some(ms) if gesture::OOPS_RANGE.contains(&ms) => gesture_timings.oops_ms = ms,
+            _ => problem(
+                "household.oops-within".into(),
+                format!("a time from 30s to 30m, written as '90s' or '5m'; found '{written}'"),
+            ),
+        }
+    }
     let household =
         (document.household.as_ref()).and_then(|household| household.layout_template.as_ref());
     if let Some(key) = household
@@ -1956,6 +1979,7 @@ pub fn validate_with(
                 }
                 (None, Some(ActionDocument::Next), _) => Some(Target::Action(Action::Next)),
                 (None, Some(ActionDocument::Previous), _) => Some(Target::Action(Action::Previous)),
+                (None, Some(ActionDocument::Oops), _) => Some(Target::Action(Action::Oops)),
                 (None, Some(ActionDocument::FavouriteToggle), _) => {
                     Some(Target::Action(Action::Favourite))
                 }
@@ -2002,9 +2026,11 @@ pub fn validate_with(
             }
             // As written, so that a target that is wrong is said once, where it is written.
             let own = match placement.action {
-                Some(ActionDocument::ProfileSwitch | ActionDocument::ProfileSwitcher) => {
-                    Own::Switches
-                }
+                Some(
+                    ActionDocument::ProfileSwitch
+                    | ActionDocument::ProfileSwitcher
+                    | ActionDocument::Oops,
+                ) => Own::Last,
                 Some(_) => Own::Acts,
                 None if placement.item.is_some()
                     || placement.screen.is_some()
