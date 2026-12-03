@@ -234,6 +234,19 @@ fn draw(
                 )?;
                 continue;
             }
+            // The ceiling of the volume is a word, as the PoC's volume key has it: a pill as a count is.
+            if let BadgeKind::Max = &badge.kind {
+                draw_count(
+                    &mut image,
+                    ["max", "max"],
+                    badge.corner,
+                    margin,
+                    side,
+                    theme,
+                    fonts,
+                )?;
+                continue;
+            }
             let mark = match &badge.kind {
                 BadgeKind::Unavailable => Mark {
                     sign: "⚠",
@@ -263,7 +276,7 @@ fn draw(
                     colour: theme.warning,
                     text: false,
                 },
-                BadgeKind::Count { .. } => unreachable!("a count is drawn above"),
+                BadgeKind::Count { .. } | BadgeKind::Max => unreachable!("drawn above"),
                 BadgeKind::Owner { mark, .. } => match mark {
                     OwnerMark::Emoji(emoji) => Mark {
                         sign: emoji,
