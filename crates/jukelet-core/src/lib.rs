@@ -740,6 +740,9 @@ struct Station {
 struct Before {
     /// Milliseconds since the press.
     age: u64,
+    /// The request the output played or had paused at the press, which an oops finds still there if the press left
+    /// it.
+    play: Option<PlayId>,
     /// What played of Jukelet's, or was starting; nothing if nothing did or something was paused.
     played: Option<playback::Left>,
     volume: Option<u8>,
@@ -795,6 +798,7 @@ impl Station {
             || self.lights.wait()
             || self.toggled.is_some()
             || self.locked.is_some()
+            || self.before.is_some()
     }
 }
 
@@ -1096,6 +1100,7 @@ impl Core {
         let output = self.stations[s].output.clone();
         let before = keeps.then(|| Before {
             age: 0,
+            play: self.playback.current_play(&output),
             played: self
                 .playback
                 .session(&output)
@@ -1139,11 +1144,10 @@ impl Core {
         };
         let output = self.stations[s].output.clone();
         let session = self.playback.session(&output);
-        // Whether the item that played before plays still, for the same owner: the press did not replace it.
-        let kept = (before.played.as_ref()).is_some_and(|left| {
-            session
-                .is_some_and(|session| session.item() == left.item && session.owner == left.owner)
-        });
+        // Whether what played before plays still, in the same request: the press did not replace it.
+        let kept = before.played.is_some()
+            && before.play.is_some()
+            && self.playback.current_play(&output) == before.play;
         // Whether the output still plays, or has paused, what the press started, or an entry of its queue after it.
         let still = !kept
             && (before.started.as_ref()).is_some_and(|(owner, item, _)| {
@@ -1169,6 +1173,14 @@ impl Core {
             None if still => self.playback.stop(output.clone()),
             None => Vec::new(),
         };
+        // The volume goes before what plays again, so that it is not heard at the volume of the mistake. It is asked
+        // for only once nothing else was refused, and is refused itself only when the output is gone.
+        if !outputs.iter().any(refuses)
+            && let Some(volume) = before.volume
+        {
+            let volume = self.volumes.set(surface, &output, volume);
+            outputs.splice(0..0, volume);
+        }
         if outputs.iter().any(refuses) {
             if still {
                 self.playback.track(&output, true);
@@ -1183,11 +1195,6 @@ impl Core {
             && let Some(write) = self.progresses.put_back(owner, *item, *record)
         {
             self.pending.push(write);
-        }
-        // The volume first, so that what plays again is not heard at the volume of the mistake.
-        if let Some(volume) = before.volume {
-            let volume = self.volumes.set(surface, &output, volume);
-            outputs.splice(0..0, volume);
         }
         outputs.push(Output::Event(Event::Undone { surface }));
         outputs
