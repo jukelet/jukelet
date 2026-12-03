@@ -580,3 +580,56 @@ fn a_page_whose_last_episode_left_the_feed_continues_from_where_it_was() {
     let ids: Vec<String> = second.items.into_iter().map(|item| item.external).collect();
     assert_eq!(ids, ["episode/stories/b", "episode/stories/a"]);
 }
+
+#[test]
+fn the_podcast_tree_passes_the_tree_suite() {
+    let feeds = Feeds::with(&[(STORIES, STORIES_FEED), (NEWS, NEWS_FEED)]);
+    jukelet_sdk::tree::check(&mut source(&feeds, HOUR), "feed/elsewhere");
+    jukelet_sdk::tree::check(
+        &mut Podcasts::answering_at_once(Vec::new(), feeds.fetch(), HOUR),
+        "feed/stories",
+    );
+}
+
+#[test]
+fn a_feed_is_a_node_of_the_tree_with_its_episodes() {
+    let feeds = Feeds::with(&[(STORIES, STORIES_FEED), (NEWS, NEWS_FEED)]);
+    let mut source = source(&feeds, HOUR);
+    let episodes: Vec<String> = all(&mut source, "feed/stories")
+        .into_iter()
+        .map(|item| item.external)
+        .collect();
+    let tree = source.tree().expect("the podcasts offer a tree");
+    let roots: Vec<(String, String)> =
+        (jukelet_plugin_api::tree_provider::TreeProvider::roots(tree).unwrap())
+            .into_iter()
+            .map(|node| (node.key, node.name))
+            .collect();
+    assert_eq!(
+        roots,
+        [
+            ("feed/stories".to_owned(), "Bedtime Stories".to_owned()),
+            ("feed/news".to_owned(), "News".to_owned())
+        ]
+    );
+    let page = || Page {
+        cursor: None,
+        limit: 100,
+    };
+    let entries: Vec<String> = (tree.entries("feed/stories".into(), page()).unwrap().items)
+        .into_iter()
+        .map(|item| item.external)
+        .collect();
+    assert_eq!(entries, episodes);
+    assert!(
+        tree.child_nodes("feed/stories".into(), page())
+            .unwrap()
+            .nodes
+            .is_empty()
+    );
+    assert_eq!(
+        tree.entries(episodes[0].clone(), page()).unwrap_err(),
+        Error::NotFound,
+        "an episode is no node"
+    );
+}
