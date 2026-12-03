@@ -2,6 +2,7 @@
 
 use crate::demo::pages;
 use crate::plugins::{Changes, Linked};
+use jukelet_host::clock::SystemClock;
 use jukelet_host::config::managed::Managed;
 use jukelet_host::config::watch::Watcher;
 use jukelet_host::config::{Layers, folder_of};
@@ -26,9 +27,10 @@ pub fn run(
     managed: Option<&Path>,
     port: u16,
     media: Option<SocketAddr>,
+    untrusted_clock: bool,
 ) -> Result<(), Vec<String>> {
     let ending = crate::listen_for_the_end();
-    let server = start(files, state, managed, port, media)?;
+    let server = start(files, state, managed, port, media, untrusted_clock)?;
     ending.serving();
     let media = server.media_address().map(|media| media.to_string());
     let banner = banner(
@@ -71,13 +73,15 @@ fn banner(address: &str, files: &Path, managed: Option<&Path>, media: Option<&st
 /// Reads the configuration and starts a server with the node on this machine. The configuration is the
 /// layers of ADR 0005: `files` is a file or the documents of a folder, `managed` a file that need not exist.
 /// With `state`, the node keeps its state in the database `state.db` in that folder (ADR 0006, ADR 0028), which is
-/// created with the folder when there is none; without it, the node keeps its state in memory.
+/// created with the folder when there is none; without it, the node keeps its state in memory. The node reads the
+/// machine's clock, and never trusts it with `untrusted_clock` (ADR 0018).
 pub fn start(
     files: &Path,
     state: Option<&Path>,
     managed: Option<&Path>,
     port: u16,
     media: Option<SocketAddr>,
+    untrusted_clock: bool,
 ) -> Result<Server, Vec<String>> {
     let said = |problems: Vec<_>| problems.iter().map(ToString::to_string).collect::<Vec<_>>();
     let layers = Layers::read(files, managed).map_err(said)?;
@@ -112,6 +116,10 @@ pub fn start(
         if let Some(identity) = identity {
             node.use_identity(identity);
         }
+        node.use_clock(Box::new(match untrusted_clock {
+            true => SystemClock::untrusted(),
+            false => SystemClock::new(),
+        }));
         // What went wrong at the start is worth a line: a device that is not there, a file that is missing.
         for line in node.take_log() {
             crate::say(&line);

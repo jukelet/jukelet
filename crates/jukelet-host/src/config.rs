@@ -295,8 +295,16 @@ impl Layers {
         let effective = Value::Object(merged.document.clone());
         match serde_path_to_error::deserialize::<_, Document>(effective) {
             Ok(document) => match validate(&document) {
-                Ok(config) if diagnostics.is_empty() => return Ok(config),
-                Ok(_) => {}
+                // The core has no time zone database: the name of the household's zone is checked here (ADR 0018).
+                Ok(config) => match crate::clock::Zone::named(config.timezone.as_deref()) {
+                    Ok(_) if diagnostics.is_empty() => return Ok(config),
+                    Ok(_) => {}
+                    Err(message) => diagnostics.push(found.diagnostic(
+                        None,
+                        "household.timezone".into(),
+                        message,
+                    )),
+                },
                 Err(problems) => diagnostics.extend(
                     problems
                         .into_iter()
