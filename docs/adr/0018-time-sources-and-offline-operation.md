@@ -1,6 +1,6 @@
 # 0018. Time sources and offline operation
 
-- Status: proposed (source list to be confirmed by the risk analysis)
+- Status: accepted (2026-12-03, by the project owner; the source list confirmed by R-13 of `risks.md`)
 - Date: 2026-11-29
 - Requirements: NF-OFF-1 to NF-OFF-5, NF-OFF-7, NF-REL-2, F-RULE-1, F-RULE-2, scenarios S-16, S-27
 

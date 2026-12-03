@@ -1,6 +1,6 @@
 # 0021. Announcements and speech
 
-- Status: proposed
+- Status: accepted (2026-12-03, by the project owner)
 - Date: 2026-11-29
 - Requirements: F-OUT-7, F-OUT-8, F-ACT-8 to F-ACT-11, F-PRG-9, F-RULE-5, NF-OFF-1, NF-I18N-1; decisions Q-01, Q-10
 
