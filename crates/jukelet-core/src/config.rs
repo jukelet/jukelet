@@ -1387,6 +1387,15 @@ fn template(at: &str, written: &TemplateDocument) -> Result<Vec<Slot>, Vec<Probl
             }
         };
         if let SlotContent::Paging(direction) = content {
+            // A paging key is a key of the layout, which turns the page whatever the gesture (F-ACT-7).
+            if slot.gestures.is_some() {
+                problem(
+                    format!("{at}.gestures"),
+                    "a key to the next or the previous page turns the page and binds no gestures"
+                        .into(),
+                );
+                continue;
+            }
             let next = direction == Direction::Next;
             if let Some(other) = paging.insert(next, key) {
                 let way = if next { "next" } else { "previous" };
