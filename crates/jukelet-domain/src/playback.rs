@@ -14,9 +14,12 @@ use crate::id::Slug;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
+use serde::{Deserialize, Serialize};
 
-/// One way a source can deliver an item.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+/// One way a source can deliver an item. A node keeps the forms of a series' entries in its state (row D4), so
+/// that a series plays from the list it kept while its source does not answer.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "form", rename_all = "kebab-case")]
 pub enum Form {
     /// An identifier that only a client of the named service can play, such as a Spotify track URI.
     ServiceUri { service: Slug, uri: String },
@@ -33,7 +36,8 @@ pub enum Form {
 }
 
 /// The scheme of an HTTP stream. Many network speakers fetch plain HTTP only.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum Scheme {
     Http,
     Https,
@@ -41,9 +45,11 @@ pub enum Scheme {
 
 /// How the sound of a stream or a file is stored: its container, such as `mp4` or `hls`, and its codec, such as
 /// `aac`, in the words of `docs/plugin-api.md`, section 14. Either is unknown where the source does not say.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub struct Encoding {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub container: Option<Slug>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codec: Option<Slug>,
 }
 

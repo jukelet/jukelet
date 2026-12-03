@@ -19,6 +19,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::item::Item;
+use jukelet_domain::playback::Form;
 use serde::{Deserialize, Serialize};
 
 use crate::config::ItemAtSource;
@@ -225,6 +226,9 @@ pub struct KeptEntry {
     /// The source no longer lists it.
     #[serde(default, skip_serializing_if = "core::ops::Not::not")]
     pub lost: bool,
+    /// How its source last delivered it, so that it plays from the list kept while the source does not answer.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub forms: Vec<Form>,
 }
 
 /// An entry of a series as the household sees it: after the corrections.
@@ -433,6 +437,21 @@ impl AllSeries {
         })
     }
 
+    /// The entries the lists kept that their sources still list, as the items that play them: what the node knows of
+    /// them after a restart, before their sources are asked.
+    pub(crate) fn kept_items(&self) -> Vec<Item> {
+        (self.kept.values().flat_map(|kept| kept.entries.iter()))
+            .filter(|entry| !entry.lost)
+            .map(|entry| Item {
+                id: entry.item,
+                title: entry.title.clone(),
+                forms: entry.forms.clone(),
+                item_type: None,
+                has_children: false,
+            })
+            .collect()
+    }
+
     /// The entries of a series that can be played, in its order: those its source still lists, after the
     /// corrections. Nothing for a series the configuration does not have.
     pub(crate) fn playable(&self, key: &ConfigKey) -> Option<Vec<ItemId>> {
@@ -463,18 +482,22 @@ impl AllSeries {
         Some((done as u32, entries.len() as u32))
     }
 
-    /// What "continue series" plays for `profile` (ADR 0012): the series' entries that can be played and the place of
-    /// the one to play. `next` takes the first entry the profile has not finished; `resume` the unfinished entry it
-    /// played last, if it began one, or else the first unfinished. Nothing when every entry is finished, the series has
-    /// none, or the configuration does not have it.
+    /// What "continue series" plays for `profile` (ADR 0012): the series' entries that `usable` lets play, such as
+    /// those the station's output plays and the profile sees, and the place of the one to play. `next` takes the first
+    /// entry the profile has not finished; `resume` the unfinished entry it played last, if it began one, or else the
+    /// first unfinished. Of records that do not say when they were played, as those kept before the count, the first
+    /// begun counts as the last. Nothing when every such entry is finished, the series has none, or the configuration
+    /// does not have it.
     pub(crate) fn to_play(
         &self,
         key: &ConfigKey,
         progresses: &Progresses,
         profile: &ConfigKey,
         resume: bool,
+        usable: impl Fn(ItemId) -> bool,
     ) -> Option<(Vec<ItemId>, usize)> {
-        let entries = self.playable(key)?;
+        let mut entries = self.playable(key)?;
+        entries.retain(|item| usable(*item));
         let unfinished = |item: &ItemId| {
             !progresses
                 .get(profile, *item)
@@ -484,10 +507,10 @@ impl AllSeries {
             .filter(|(_, item)| unfinished(item))
             .filter_map(|(at, item)| {
                 let progress = progresses.get(profile, *item)?;
-                (progress.position_ms > 0).then_some((progress.played, at))
+                (progress.position_ms > 0).then_some((progress.played, core::cmp::Reverse(at)))
             })
             .max()
-            .map(|(_, at)| at);
+            .map(|(_, core::cmp::Reverse(at))| at);
         let at = match resume {
             true => begun.or_else(|| entries.iter().position(unfinished)),
             false => entries.iter().position(unfinished),
@@ -495,11 +518,18 @@ impl AllSeries {
         Some((entries, at))
     }
 
-    /// The entries that can be played of the first series, in the order of the keys, that has `item` among them.
-    pub(crate) fn containing(&self, item: ItemId) -> Option<Vec<ItemId>> {
-        (self.setups.keys())
+    /// The entries of the first series, in the order of the keys, that has `item` among them, that `usable` lets
+    /// play, and `item` itself.
+    pub(crate) fn containing(
+        &self,
+        item: ItemId,
+        usable: impl Fn(ItemId) -> bool,
+    ) -> Option<Vec<ItemId>> {
+        let mut entries = (self.setups.keys())
             .filter_map(|key| self.playable(key))
-            .find(|entries| entries.contains(&item))
+            .find(|entries| entries.contains(&item))?;
+        entries.retain(|entry| *entry == item || usable(*entry));
+        Some(entries)
     }
 
     /// Whether an item is an entry of a series' list, lost or not.
@@ -548,6 +578,7 @@ fn generate(order: &Order, seasons: &[ListedSeason]) -> (Vec<KeptSeason>, Vec<Ke
                     title: entry.item.title.clone(),
                     season: index,
                     lost: false,
+                    forms: entry.item.forms.clone(),
                 });
             }
         }
