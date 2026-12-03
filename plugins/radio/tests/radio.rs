@@ -1,6 +1,7 @@
 //! The radio source (F-SRC-3): stations of the configuration and of a directory, read through a fetch the test gives.
 
 use jukelet_plugin_api::source::Source;
+use jukelet_plugin_api::tree_provider::NodeKind;
 use jukelet_plugin_api::types::{Artwork, Encoding, Error, HttpStream, Page, PlayableForm};
 use jukelet_plugin_radio::{Fetch, Radio, Station};
 use serde_json::{Value, json};
@@ -12,7 +13,9 @@ fn station(uuid: &str, name: &str, country: &str, url: &str, codec: &str, hls: u
     json!({
         "stationuuid": uuid, "name": name, "countrycode": country, "url": url, "url_resolved": url,
         "favicon": if hls == 0 { "https://example.test/icon.png" } else { "" },
-        "codec": codec, "bitrate": 128, "hls": hls, "lastcheckok": 1, "tags": "news,talk",
+        "codec": codec, "bitrate": 128, "hls": hls, "lastcheckok": 1,
+        "tags": if hls == 0 { "news,talk" } else { "news,classic rock" },
+        "language": match country { "PL" if hls == 0 => "polish", "PL" => "polish,english", _ => "german" },
     })
 }
 
@@ -83,19 +86,50 @@ fn directory() -> (Fetch, Arc<Mutex<Vec<String>>>) {
                         .collect(),
                 )
             }
-            _ => match path.strip_prefix("/json/stations/bycountrycodeexact/") {
-                Some(code) => {
-                    let offset: usize = parameter("offset").unwrap().parse().unwrap();
-                    let limit: usize = parameter("limit").unwrap().parse().unwrap();
-                    let of: Vec<Value> = (stations().into_iter())
-                        .filter(|s| s["countrycode"] == code)
-                        .skip(offset)
-                        .take(limit)
-                        .collect();
-                    Value::Array(of)
-                }
-                None => return Err(format!("no such path: {path}")),
-            },
+            "/json/languages" => json!([
+                { "name": "polish", "iso_639": "pl", "stationcount": 3 },
+                { "name": "german", "iso_639": "de", "stationcount": 1 },
+                { "name": "english", "iso_639": null, "stationcount": 1 },
+                { "name": "klingon", "iso_639": null, "stationcount": 0 },
+                { "name": " padded", "iso_639": null, "stationcount": 2 },
+            ]),
+            "/json/tags" => {
+                assert_eq!(parameter("limit").as_deref(), Some("1000"));
+                json!([
+                    { "name": "news", "stationcount": 4 },
+                    { "name": "talk", "stationcount": 3 },
+                    { "name": "classic rock", "stationcount": 1 },
+                    { "name": "news", "stationcount": 4 },
+                ])
+            }
+            _ => {
+                let by = [
+                    ("/json/stations/bycountrycodeexact/", "countrycode"),
+                    ("/json/stations/bylanguageexact/", "language"),
+                    ("/json/stations/bytagexact/", "tags"),
+                ];
+                let Some((term, field)) = (by.iter())
+                    .find_map(|(prefix, field)| Some((path.strip_prefix(prefix)?, *field)))
+                else {
+                    return Err(format!("no such path: {path}"));
+                };
+                let term = term.replace("%20", " ");
+                assert!(!term.contains('%'), "{term}");
+                let offset: usize = parameter("offset").unwrap().parse().unwrap();
+                let limit: usize = parameter("limit").unwrap().parse().unwrap();
+                let of: Vec<Value> = (stations().into_iter())
+                    .filter(|s| {
+                        s[field]
+                            .as_str()
+                            .unwrap()
+                            .split(',')
+                            .any(|value| value == term)
+                    })
+                    .skip(offset)
+                    .take(limit)
+                    .collect();
+                Value::Array(of)
+            }
         };
         Ok(answer.to_string().into_bytes())
     };
@@ -430,4 +464,148 @@ fn an_entry_left_out_does_not_upset_the_pages() {
         )
         .unwrap();
     assert_eq!(page.items.len(), 1);
+}
+
+#[test]
+fn the_radio_tree_passes_the_tree_suite() {
+    let (mut source, _) = radio();
+    jukelet_sdk::tree::check(&mut source, "country/XX");
+    let (fetch, _) = directory();
+    jukelet_sdk::tree::check(
+        &mut Radio::answering_at_once(Vec::new(), Some((BASE.into(), fetch))),
+        "stations",
+    );
+    jukelet_sdk::tree::check(
+        &mut Radio::answering_at_once(configured(), None),
+        "countries",
+    );
+}
+
+fn tree_of(source: &mut Radio) -> &mut dyn jukelet_plugin_api::tree_provider::TreeProvider {
+    source.tree().expect("the radio offers a tree")
+}
+
+fn nodes(source: &mut Radio, key: &str) -> Vec<(String, String)> {
+    let page = Page {
+        cursor: None,
+        limit: 50,
+    };
+    let nodes = tree_of(source).child_nodes(key.into(), page).unwrap().nodes;
+    nodes
+        .into_iter()
+        .map(|node| (node.key, node.name))
+        .collect()
+}
+
+fn entries(source: &mut Radio, key: &str) -> Vec<String> {
+    let page = Page {
+        cursor: None,
+        limit: 50,
+    };
+    let items = tree_of(source).entries(key.into(), page).unwrap().items;
+    items.into_iter().map(|item| item.title).collect()
+}
+
+#[test]
+fn the_tree_has_the_configured_stations_and_the_directory_by_country_language_and_tag() {
+    let (mut source, asked) = radio();
+    let roots: Vec<(String, NodeKind)> = (tree_of(&mut source).roots().unwrap().into_iter())
+        .map(|node| (node.key, node.kind))
+        .collect();
+    assert_eq!(
+        roots,
+        [
+            ("stations".into(), NodeKind::Listing),
+            ("countries".into(), NodeKind::Category),
+            ("languages".into(), NodeKind::Category),
+            ("tags".into(), NodeKind::Category),
+        ]
+    );
+    assert!(
+        asked.lock().unwrap().is_empty(),
+        "the roots ask the directory nothing"
+    );
+    assert_eq!(entries(&mut source, "stations"), ["Trójka"]);
+
+    let pair = |key: &str, name: &str| (key.to_owned(), name.to_owned());
+    assert_eq!(
+        nodes(&mut source, "countries"),
+        [pair("country/PL", "Poland"), pair("country/DE", "Germany")]
+    );
+    assert_eq!(
+        nodes(&mut source, "languages"),
+        [
+            pair("language/polish", "Polish"),
+            pair("language/german", "German"),
+            pair("language/english", "English")
+        ],
+        "a language without stations, or with a name a key cannot hold, is left out"
+    );
+    assert_eq!(
+        nodes(&mut source, "tags"),
+        [
+            pair("tag/news", "news"),
+            pair("tag/talk", "talk"),
+            pair("tag/classic rock", "classic rock")
+        ]
+    );
+    assert_eq!(entries(&mut source, "country/DE"), ["Radio Vier"]);
+    assert_eq!(entries(&mut source, "language/english"), ["Radio Trzy"]);
+    assert_eq!(
+        entries(&mut source, "tag/talk"),
+        ["Radio Jeden", "Radio Dwa", "Radio Vier"]
+    );
+    assert_eq!(entries(&mut source, "tag/classic rock"), ["Radio Trzy"]);
+    assert!(
+        (asked.lock().unwrap().iter())
+            .any(|url| url.contains("/json/stations/bytagexact/classic%20rock?")),
+        "a term is escaped in the path"
+    );
+    let unknown = tree_of(&mut source).entries(
+        "tag/jazz".into(),
+        Page {
+            cursor: None,
+            limit: 5,
+        },
+    );
+    assert_eq!(unknown.unwrap_err(), Error::NotFound);
+}
+
+#[test]
+fn an_hls_station_of_the_tree_says_it_is_hls() {
+    // D46: the output that cannot play it marks it not playable, with the reason, as it does a configured one.
+    let (mut source, _) = radio();
+    let page = Page {
+        cursor: None,
+        limit: 50,
+    };
+    let trzy = (tree_of(&mut source)
+        .entries("language/english".into(), page)
+        .unwrap()
+        .items)
+        .remove(0);
+    let forms = source.forms(trzy.external).unwrap();
+    let [PlayableForm::HttpStream(HttpStream { encoding, .. })] = &forms[..] else {
+        panic!("{forms:?}");
+    };
+    assert_eq!(encoding.container.as_deref(), Some("hls"));
+}
+
+#[test]
+fn a_tree_without_a_directory_has_only_the_configured_stations() {
+    let mut source = Radio::answering_at_once(configured(), None);
+    let roots: Vec<String> = (tree_of(&mut source).roots().unwrap().into_iter())
+        .map(|node| node.key)
+        .collect();
+    assert_eq!(roots, ["stations"]);
+    let page = Page {
+        cursor: None,
+        limit: 5,
+    };
+    assert_eq!(
+        tree_of(&mut source)
+            .child_nodes("countries".into(), page)
+            .unwrap_err(),
+        Error::NotFound
+    );
 }
