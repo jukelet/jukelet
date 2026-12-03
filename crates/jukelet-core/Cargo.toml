@@ -28,3 +28,7 @@ required-features = ["storage-suite"]
 [[bench]]
 name = "behaviours"
 harness = false
+
+[[bench]]
+name = "rules"
+harness = false
