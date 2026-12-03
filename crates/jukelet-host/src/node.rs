@@ -285,8 +285,8 @@ pub struct Node {
     listing_series: BTreeMap<ConfigKey, Duration>,
     /// The items whose sources could not reach them, or had not answered yet, when they were last asked for.
     unreached: BTreeSet<ItemId>,
-    /// Of [`Self::unreached`], the items whose sources said they could not reach them and that the cache did not have:
-    /// their tiles are offline.
+    /// Of [`Self::unreached`], the items whose sources said they could not reach them: their tiles are offline, with
+    /// what the cache kept of them, if anything.
     away: BTreeSet<ItemId>,
     /// The persistent cache of what the sources said of their items (NF-OFF-3), if the program gave the node one.
     cache: Option<Cache>,
@@ -902,6 +902,8 @@ impl Node {
                 let at = config.items.iter().find(|item| item.id == **id);
                 at.is_some_and(|item| !new_sources.contains_key(&item.source))
             })
+            // What the cache gave is asked for again, as the sweep of the unreached would.
+            .filter(|(id, _)| !self.from_cache.contains(id))
             .map(|(id, item)| (*id, item.clone()))
             .collect();
         self.sources.append(&mut new_sources);
@@ -1259,13 +1261,13 @@ impl Node {
     /// not reached; what was found is handed to the core as the configuration's items.
     fn describe_unreached(&mut self) {
         // What the cache gave is asked for again too.
+        let only = std::mem::take(&mut self.unreached);
         let known: BTreeMap<ItemId, Item> = (self.items.iter())
-            .filter(|(id, _)| !self.from_cache.contains(id))
+            .filter(|(id, _)| !(self.from_cache.contains(id) && only.contains(id)))
             .map(|(id, item)| (*id, item.clone()))
             .collect();
         let config = self.config.clone();
         let mut said = Vec::new();
-        let only = std::mem::take(&mut self.unreached);
         let Described {
             items,
             unreached,
@@ -1327,15 +1329,14 @@ impl Node {
             &mut said,
             self.cache.as_ref(),
         );
-        for id in batch {
-            match kept.contains(id) {
-                true => self.from_cache.insert(*id),
-                false => self.from_cache.remove(id),
-            };
-        }
+        // What the cache gives an item the node knows is no newer than what the node knows: the node keeps its own,
+        // and an item that came from the cache stays so until its source says it.
         let mut now = self.items.clone();
         for id in batch {
-            match items.iter().find(|item| item.id == *id) {
+            if !kept.contains(id) {
+                self.from_cache.remove(id);
+            }
+            match (items.iter()).find(|item| item.id == *id && !kept.contains(id)) {
                 Some(item) => {
                     now.insert(*id, item.clone());
                 }
@@ -3066,9 +3067,7 @@ fn describe(
                 let far = matches!(error, PluginError::Unreachable(_));
                 if far {
                     unreached.insert(item.id);
-                    if !cached {
-                        away.insert(item.id);
-                    }
+                    away.insert(item.id);
                 }
                 if error == PluginError::NotFound {
                     missing.insert(item.id);
@@ -3131,7 +3130,7 @@ impl Default for Told {
 fn from_the_cache(kept: &BTreeSet<ItemId>) -> Option<String> {
     (!kept.is_empty()).then(|| {
         format!(
-            "items shown as the cache kept them, as their sources cannot say them now: {}",
+            "items shown as the cache kept them until their sources say them: {}",
             kept.len()
         )
     })
@@ -3139,8 +3138,7 @@ fn from_the_cache(kept: &BTreeSet<ItemId>) -> Option<String> {
 
 /// What the sources said of the items they were asked for: the items described, in the configuration's order; those
 /// whose sources could not reach them or had not answered yet; of those, the ones whose sources said they could not
-/// reach them and that the cache did not have (the rest are still waited for, or shown as the cache kept them); and
-/// those the sources do not have.
+/// reach them (the rest are still waited for); and those the sources do not have.
 struct Described {
     items: Vec<Item>,
     unreached: BTreeSet<ItemId>,
