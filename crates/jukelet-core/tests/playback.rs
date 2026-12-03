@@ -606,7 +606,8 @@ fn the_tile_of_an_item_its_source_does_not_have_is_marked_unavailable() {
 
 /// Connectivity (ADR 0018, NF-OFF-2): while the internet is away, the tiles of items that need it show the offline
 /// badge and a press on them is refused at once; a file on the node plays on. An item whose source could not be
-/// reached is offline, not unavailable. When the connection is back, the badges go.
+/// reached is offline, not unavailable, and so is one the node knows whose source cannot reach it. When the
+/// connection is back, the badges go.
 #[test]
 fn what_needs_a_connection_that_is_away_is_offline_and_refused_at_once() {
     use jukelet_domain::tile::{Badge, BadgeKind, Corner};
@@ -673,6 +674,26 @@ fn what_needs_a_connection_that_is_away_is_offline_and_refused_at_once() {
     assert!(
         file.iter()
             .any(|output| matches!(output, Output::Effect(Effect::Play { .. })))
+    );
+
+    // The file, known to the node, as from a cache, whose source says it cannot reach it: offline whatever its forms,
+    // as a folder on a drive that is not mounted names files that are not there.
+    let unmounted = core.step(Input::Connectivity {
+        network: true,
+        internet: false,
+        unreached: vec![missing(), bookworm().id],
+    });
+    assert_eq!(badges(&unmounted).unwrap()[0], badge(BadgeKind::Offline));
+    let pressed = core.step(press(0));
+    assert!(
+        pressed.iter().any(|output| matches!(
+            output,
+            Output::Event(Event::PlayRefused {
+                reason: Refusal::Offline,
+                ..
+            })
+        )),
+        "{pressed:?}"
     );
 
     // Back: the station plays again, and the item that is still not known is unavailable.

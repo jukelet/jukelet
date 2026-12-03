@@ -343,7 +343,9 @@ impl Playback {
     /// reach it, whether or not the node knows the item from before, as from a cache; or the output would play it, but
     /// not from the forms that need no connection that is away; or, without a network, only through a transformer,
     /// which the output fetches from over the network. An output that is not attached is judged by the forms alone.
-    /// An item that the output cannot play anyway is not offline: its tile says why not, as it did before.
+    /// An item whose source reaches it and that the output cannot play anyway is not offline: its tile says why not,
+    /// as it did before. An item whose source cannot reach it is offline whatever its forms, as the source is what
+    /// knows whether they still play: a folder on a drive that is not mounted names files that are not there.
     pub(crate) fn offline(&self, output: &ConfigKey, item: ItemId) -> bool {
         if self.unreached.contains(&item) {
             return true;
