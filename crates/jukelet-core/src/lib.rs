@@ -568,8 +568,14 @@ pub enum Event {
     ClockConfidenceChanged {
         confidence: time::Confidence,
     },
-    /// The household date is this day from now on: the first one the node knows, or the next. It only moves forward
-    /// (ADR 0018).
+    /// A trusted time replaced an uncertain one that was ahead of it, and the time went back by this many milliseconds
+    /// (ADR 0033): the clock was set ahead, with nothing better at start. Said before the household date it brings.
+    TimeWentBack {
+        by_ms: u64,
+    },
+    /// The household date is this day from now on: the first one the node knows, or the next. It moves forward only
+    /// (ADR 0018), but for once when a trusted time replaces an uncertain one that was never trusted and was ahead
+    /// of it (ADR 0033): the date of the trusted time, after [`Event::TimeWentBack`].
     HouseholdDateChanged {
         date: time::Date,
     },
@@ -2776,9 +2782,12 @@ impl Core {
                 self.pending.extend(write);
                 let confidence = (changes.confidence.into_iter())
                     .map(|confidence| Event::ClockConfidenceChanged { confidence });
+                let back = (changes.back_ms.into_iter()).map(|by_ms| Event::TimeWentBack { by_ms });
                 let date =
                     (changes.date.into_iter()).map(|date| Event::HouseholdDateChanged { date });
-                confidence.chain(date).map(Output::Event).collect()
+                (confidence.chain(back).chain(date))
+                    .map(Output::Event)
+                    .collect()
             }
             Input::StoreFailed { reason } => vec![Output::Event(Event::StateNotKept { reason })],
             Input::PinChecked {
