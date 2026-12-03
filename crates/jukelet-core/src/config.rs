@@ -38,6 +38,7 @@ use jukelet_domain::screen::{
     Target, Variant,
 };
 use jukelet_domain::tile::{Icon, ImageRef, Widget};
+use jukelet_domain::tree::NodeAt;
 use serde::{Deserialize, Deserializer};
 
 /// The schema version this program reads.
@@ -864,7 +865,8 @@ pub enum LayoutMode {
 }
 
 /// A placement stands for at most one thing: an `item`, a `collection`, a `series`, a `screen` that a press opens, a
-/// bare `action`, or a `widget`, which shows its `label` and `icon` while it has nothing to show.
+/// node of a source's tree to `explore`, a bare `action`, or a `widget`, which shows its `label` and `icon` while it
+/// has nothing to show.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct PlacementDocument {
@@ -881,6 +883,10 @@ pub struct PlacementDocument {
     /// The key of a collection, which the placement shows as an item (F-COL-1).
     #[serde(default)]
     pub collection: Option<ConfigKey>,
+    /// A node of a source's tree, `<source>/<node key>`, or the top of the tree, `<source>`, whose screen a press opens
+    /// (D49).
+    #[serde(default)]
+    pub explore: Option<String>,
     #[serde(default)]
     pub action: Option<ActionDocument>,
     /// What the action is done with: `by` for `volume.step`.
@@ -1978,18 +1984,39 @@ pub fn validate_with(
                     format!("there is no collection '{collection}'"),
                 );
             }
+            let explored =
+                (placement.explore.as_ref()).and_then(|written| match written.parse::<NodeAt>() {
+                    Ok(node) if document.sources.contains_key(&node.source) => Some(node),
+                    Ok(node) => {
+                        problem(
+                            format!("{at}.explore"),
+                            format!("there is no source '{}'", node.source),
+                        );
+                        None
+                    }
+                    Err(error) => {
+                        problem(
+                            format!("{at}.explore"),
+                            format!(
+                                "'{written}' is not `<source>` or `<source>/<node key>`: {error}"
+                            ),
+                        );
+                        None
+                    }
+                });
             let targets = [
                 placement.item.is_some(),
                 placement.collection.is_some(),
                 placement.screen.is_some(),
                 placement.series.is_some(),
+                placement.explore.is_some(),
                 placement.action.is_some(),
                 placement.widget.is_some(),
             ];
             if targets.into_iter().filter(|&target| target).count() > 1 {
                 problem(
                     at.clone(),
-                    "a placement has an item, a collection, a screen, a series, an action or a widget, not several"
+                    "a placement has an item, a collection, a screen, a series, a node to explore, an action or a widget, not several"
                         .into(),
                 );
             }
@@ -2020,6 +2047,7 @@ pub fn validate_with(
             };
             let target = match (&placement.screen, placement.action, placement.widget) {
                 _ if placement.series.is_some() => placement.series.clone().map(Target::Series),
+                _ if placement.explore.is_some() => explored.clone().map(Target::Explore),
                 _ if placement.collection.is_some() => {
                     (placement.collection.as_ref()).map(|key| Target::Item(collection::id(key)))
                 }
@@ -2067,6 +2095,13 @@ pub fn validate_with(
             // with the profile's icon is said once, where the profile writes it.
             let mut label = placement.label.clone();
             let mut icon = icon;
+            // A key into a tree is named after its node's key, or its source's, unless the placement says otherwise.
+            if let Some(node) = &explored {
+                label.get_or_insert_with(|| match &node.node {
+                    Some(key) => key.rsplit('/').next().unwrap_or(key).into(),
+                    None => format!("{}", node.source),
+                });
+            }
             if let Some(Target::Profile(profile)) = &target
                 && let Some(written) = document.profiles.get(profile)
             {
@@ -2088,7 +2123,8 @@ pub fn validate_with(
                 None if placement.item.is_some()
                     || placement.collection.is_some()
                     || placement.screen.is_some()
-                    || placement.series.is_some() =>
+                    || placement.series.is_some()
+                    || placement.explore.is_some() =>
                 {
                     Own::Acts
                 }

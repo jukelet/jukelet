@@ -16,3 +16,4 @@ pub mod layout;
 pub mod playback;
 pub mod screen;
 pub mod tile;
+pub mod tree;

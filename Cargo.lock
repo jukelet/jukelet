@@ -1024,6 +1024,7 @@ dependencies = [
  "jukelet-domain",
  "jukelet-host",
  "jukelet-plugin-api",
+ "jukelet-plugin-local-files",
  "jukelet-plugin-podcasts",
  "jukelet-plugin-simulators",
  "jukelet-render",

@@ -40,15 +40,17 @@ use jukelet_domain::playback::{
 };
 use jukelet_domain::screen::ScreenId;
 use jukelet_domain::tile::{Icon, ImageRef, Tile};
+use jukelet_domain::tree::{Node as TreeNode, NodeAt};
 use jukelet_plugin_api::host_events::HostEvents;
 use jukelet_plugin_api::output::{
     AcceptedForms, NowPlaying, Output, PlayRequest, Position, Transport as Reported,
 };
 use jukelet_plugin_api::source::Source;
 use jukelet_plugin_api::surface::{Image, KeyGrid, Surface};
+use jukelet_plugin_api::tree_provider::Node as PluginNode;
 use jukelet_plugin_api::types::{
     Artwork as PluginArtwork, Encoding as PluginEncoding, Error as PluginError, HttpStream,
-    ItemKind, LocalFile, Page, PlayableForm, ServiceUri,
+    ItemKind, ItemPage, LocalFile, Page, PlayableForm, ServiceUri,
 };
 use jukelet_render::{FontSet, Picture, Profile, Theme, render};
 use std::cell::RefCell;
@@ -284,6 +286,9 @@ pub struct Node {
     /// The containers whose sources have not answered yet whether they have entries, by the surface whose press entered
     /// them, with how long the node has waited; they are asked again as time goes by.
     listing: BTreeMap<SurfaceId, (ItemId, Duration)>,
+    /// The nodes of trees whose sources have not answered yet what is below them, by the surface whose press opened
+    /// them, with how long the node has waited; they are asked again as time goes by.
+    listing_nodes: BTreeMap<SurfaceId, (NodeAt, Duration)>,
     /// The series whose source answered `timeout`, with how long they have been waited for.
     listing_series: BTreeMap<ConfigKey, Duration>,
     /// The items whose sources could not reach them, or had not answered yet, when they were last asked for.
@@ -616,6 +621,7 @@ impl Node {
             titles,
             entries_at: BTreeMap::new(),
             listing: BTreeMap::new(),
+            listing_nodes: BTreeMap::new(),
             listing_series: BTreeMap::new(),
             screens: BTreeMap::new(),
             playing: BTreeMap::new(),
@@ -1193,6 +1199,11 @@ impl Node {
             // A press elsewhere, a profile switch or the surface leaving gave the list up: nobody waits for it.
             if self.core.awaits_entries(surface, item) {
                 self.list_entries(surface, item, waited + elapsed);
+            }
+        }
+        for (surface, (node, waited)) in std::mem::take(&mut self.listing_nodes) {
+            if self.core.awaits_node(surface, &node) {
+                self.list_node(surface, node, waited + elapsed);
             }
         }
         for (series, waited) in std::mem::take(&mut self.listing_series) {
@@ -2003,6 +2014,9 @@ impl Node {
                 CoreOutput::Effect(Effect::ListEntries { surface, item }) => {
                     self.list_entries(surface, item, Duration::ZERO);
                 }
+                CoreOutput::Effect(Effect::ListNode { surface, node }) => {
+                    self.list_node(surface, node, Duration::ZERO);
+                }
                 CoreOutput::Effect(Effect::ListSeries { series }) => {
                     self.list_series(series, Duration::ZERO);
                 }
@@ -2048,7 +2062,7 @@ impl Node {
         };
         let mut said = Vec::new();
         let listed = match self.sources.get_mut(&source) {
-            Some(instance) => entries(instance, &external, &mut said),
+            Some(instance) => children(instance, &external, &mut said),
             None => Err(Listing::Failed(format!(
                 "there is no source '{source}' any more"
             ))),
@@ -2071,19 +2085,7 @@ impl Node {
         );
         match listed {
             Ok(listed) => {
-                let mut entries = Vec::with_capacity(listed.len());
-                let mut released = BTreeMap::new();
-                for entry in listed {
-                    self.titles.insert(entry.item.id, entry.item.title.clone());
-                    let url = BTreeMap::from([(entry.item.id, entry.artwork_url)]);
-                    self.learn_artwork_urls(url);
-                    self.entries_at
-                        .insert(entry.item.id, (source.clone(), entry.external));
-                    if let Some(when) = entry.released {
-                        released.insert(entry.item.id, when);
-                    }
-                    entries.push(entry.item);
-                }
+                let (entries, released) = self.take_entries(&source, listed);
                 self.step(Input::EntriesListed {
                     surface,
                     item,
@@ -2096,6 +2098,86 @@ impl Node {
                     "source '{source}' did not list the entries of '{title}': {reason}"
                 ));
                 self.step(Input::EntriesNotListed { surface, item });
+            }
+        }
+    }
+
+    /// Takes what a source listed as entries: their titles, the addresses of their artwork and where they are at the
+    /// source are kept, and they are returned as the core's items, with the moments of release of those that are dated.
+    fn take_entries(
+        &mut self,
+        source: &ConfigKey,
+        listed: Vec<Listed>,
+    ) -> (Vec<Item>, BTreeMap<ItemId, i64>) {
+        let mut entries = Vec::with_capacity(listed.len());
+        let mut released = BTreeMap::new();
+        for entry in listed {
+            self.titles.insert(entry.item.id, entry.item.title.clone());
+            let url = BTreeMap::from([(entry.item.id, entry.artwork_url)]);
+            self.learn_artwork_urls(url);
+            self.entries_at
+                .insert(entry.item.id, (source.clone(), entry.external));
+            if let Some(when) = entry.released {
+                released.insert(entry.item.id, when);
+            }
+            entries.push(entry.item);
+        }
+        (entries, released)
+    }
+
+    /// Asks the tree of a node's source for what is below the node, or for the tree's roots, and gives the core what
+    /// it says: at most [`ENTRIES`] child nodes and as many entries, each entry with the forms its source offers it in.
+    /// A source without a tree, or whose tree cannot list them, is said in the log, and the core marks the key that was
+    /// pressed.
+    ///
+    /// A tree that answers `timeout` is asked again as time goes by, for [`LISTING_WAIT`] since the press, as the
+    /// entries of a container are.
+    fn list_node(&mut self, surface: SurfaceId, node: NodeAt, waited: Duration) {
+        self.listing_nodes.remove(&surface);
+        self.forget_entries();
+        let source = node.source.clone();
+        let mut said = Vec::new();
+        let listed = match self.sources.get_mut(&source) {
+            Some(instance) => below(instance, node.node.as_deref(), &mut said),
+            None => Err(Listing::Failed(format!(
+                "there is no source '{source}' any more"
+            ))),
+        };
+        let listed = match listed {
+            Err(Listing::Wait) if waited < LISTING_WAIT => {
+                self.listing_nodes.insert(surface, (node, waited));
+                return;
+            }
+            Err(Listing::Wait) => Err(format!(
+                "it did not answer within {} s",
+                LISTING_WAIT.as_secs()
+            )),
+            Err(Listing::Failed(reason)) => Err(reason),
+            Ok(listed) => Ok(listed),
+        };
+        (self.log).extend(
+            said.into_iter()
+                .map(|line| format!("source '{source}', {line}")),
+        );
+        match listed {
+            Ok((nodes, listed)) => {
+                let (entries, _) = self.take_entries(&source, listed);
+                self.step(Input::NodeListed {
+                    surface,
+                    node,
+                    nodes,
+                    entries,
+                });
+            }
+            Err(reason) => {
+                let what = match &node.node {
+                    Some(key) => format!("the node '{key}'"),
+                    None => "the roots".to_owned(),
+                };
+                self.log.push(format!(
+                    "the tree of source '{source}' did not list {what}: {reason}"
+                ));
+                self.step(Input::NodeNotListed { surface, node });
             }
         }
     }
@@ -3593,8 +3675,9 @@ enum Listing {
 /// How many entries are asked of a source at once.
 const ENTRIES_AT_ONCE: u32 = 100;
 
-/// The entries of a container at its source, at most [`ENTRIES`], as the core's items, each with its identifier at
-/// the source; or why the source could not list them. An entry whose forms the source cannot give is listed without
+/// The entries a source lists in the pages that `pages` asks for, of a container or of a node of its tree, at most
+/// [`ENTRIES`], as the core's items, each with its identifier at the source; or why the source could not list them.
+/// `what` names what they are the entries of in what is said. An entry whose forms the source cannot give is listed without
 /// them, so that its key says that it cannot be played, as an item of the configuration's would; why is added to
 /// `said`.
 ///
@@ -3603,15 +3686,12 @@ const ENTRIES_AT_ONCE: u32 = 100;
 /// source reads the file's name), not by asking a service again for each.
 fn entries(
     instance: &mut SourceInstance,
-    external: &str,
+    what: &str,
     said: &mut Vec<String>,
+    mut pages: impl FnMut(&mut dyn Source, Page) -> Result<ItemPage, PluginError>,
 ) -> Result<Vec<Listed>, Listing> {
-    let failed = |error: PluginError| match error {
-        PluginError::Timeout => Listing::Wait,
-        error => Listing::Failed(format!("{error:?}")),
-    };
     let kind = &instance.instance.plugin;
-    let source = &mut instance.plugin;
+    let source = &mut *instance.plugin;
     let mut found = Vec::new();
     let mut cursor = None;
     let mut more = false;
@@ -3620,7 +3700,7 @@ fn entries(
             cursor: cursor.take(),
             limit: ENTRIES_AT_ONCE,
         };
-        let listed = (source.children(external.to_owned(), page)).map_err(failed)?;
+        let listed = pages(source, page).map_err(failed)?;
         let empty = listed.items.is_empty();
         found.extend(listed.items);
         match listed.next {
@@ -3634,7 +3714,7 @@ fn entries(
     }
     if more || found.len() > ENTRIES {
         said.push(format!(
-            "container '{external}': only its first {ENTRIES} entries are listed"
+            "{what}: only its first {ENTRIES} entries are listed"
         ));
     }
     found.truncate(ENTRIES);
@@ -3677,6 +3757,82 @@ fn entries(
     Ok(listed)
 }
 
+/// The entries of a container at its source, as [`entries`] lists them.
+fn children(
+    instance: &mut SourceInstance,
+    external: &str,
+    said: &mut Vec<String>,
+) -> Result<Vec<Listed>, Listing> {
+    let what = format!("container '{external}'");
+    entries(instance, &what, said, |source, page| {
+        source.children(external.to_owned(), page)
+    })
+}
+
+/// Why a call that lists failed: a source that answers `timeout` is waited for.
+fn failed(error: PluginError) -> Listing {
+    match error {
+        PluginError::Timeout => Listing::Wait,
+        error => Listing::Failed(format!("{error:?}")),
+    }
+}
+
+/// What the tree of a source has below the node with the key `node`, or the tree's roots for none: at most [`ENTRIES`]
+/// child nodes, then at most as many entries, as [`entries`] lists them.
+fn below(
+    instance: &mut SourceInstance,
+    node: Option<&str>,
+    said: &mut Vec<String>,
+) -> Result<(Vec<TreeNode>, Vec<Listed>), Listing> {
+    let Some(tree) = instance.plugin.tree() else {
+        return Err(Listing::Failed("it offers no tree".into()));
+    };
+    let named = |node: PluginNode| TreeNode {
+        key: node.key,
+        name: node.name,
+    };
+    let Some(key) = node else {
+        let mut roots = tree.roots().map_err(failed)?;
+        if roots.len() > ENTRIES {
+            said.push(format!("the roots: only the first {ENTRIES} are listed"));
+            roots.truncate(ENTRIES);
+        }
+        return Ok((roots.into_iter().map(named).collect(), Vec::new()));
+    };
+    let mut nodes = Vec::new();
+    let mut cursor = None;
+    loop {
+        let page = Page {
+            cursor: cursor.take(),
+            limit: ENTRIES_AT_ONCE,
+        };
+        let listed = tree.child_nodes(key.to_owned(), page).map_err(failed)?;
+        let empty = listed.nodes.is_empty();
+        nodes.extend(listed.nodes.into_iter().map(named));
+        match listed.next {
+            Some(next) if !empty && nodes.len() < ENTRIES => cursor = Some(next),
+            Some(_) if !empty => {
+                said.push(format!(
+                    "node '{key}': only its first {ENTRIES} child nodes are listed"
+                ));
+                break;
+            }
+            _ => break,
+        }
+    }
+    nodes.truncate(ENTRIES);
+    let listed = entries(
+        instance,
+        &format!("node '{key}'"),
+        said,
+        |source, page| match source.tree() {
+            Some(tree) => tree.entries(key.to_owned(), page),
+            None => Err(PluginError::NotSupported),
+        },
+    )?;
+    Ok((nodes, listed))
+}
+
 /// An entry of a container as its source lists it: as the core's item, with its identifier at the source and what a
 /// series orders by (contract 0.5).
 struct Listed {
@@ -3701,7 +3857,7 @@ fn seasons(
     name: &str,
     said: &mut Vec<String>,
 ) -> Result<(Vec<ListedSeason>, Vec<At>), Listing> {
-    let top = entries(instance, &from.external, said)?;
+    let top = children(instance, &from.external, said)?;
     let mut at = Vec::new();
     let mut seasons = Vec::new();
     let season =
@@ -3729,7 +3885,7 @@ fn seasons(
     }
     for container in containers {
         let (inner, deeper): (Vec<Listed>, Vec<Listed>) =
-            (entries(instance, &container.external, said)?)
+            (children(instance, &container.external, said)?)
                 .into_iter()
                 .partition(|entry| !entry.item.has_children);
         // A container in a season, such as the folder of one disc, is not an episode: it is left out, and said.

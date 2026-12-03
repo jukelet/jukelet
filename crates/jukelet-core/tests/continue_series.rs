@@ -518,7 +518,7 @@ fn a_placement_of_a_series_names_one_the_configuration_has_and_nothing_else() {
         problems(json!({ "series": "sam", "screen": "home" })),
         [(
             "screens.home.placements.sam".to_owned(),
-            "a placement has an item, a collection, a screen, a series, an action or a widget, not several"
+            "a placement has an item, a collection, a screen, a series, a node to explore, an action or a widget, not several"
                 .to_owned()
         )]
     );

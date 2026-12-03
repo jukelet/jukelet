@@ -33,6 +33,7 @@ use jukelet_domain::screen::{
 use jukelet_domain::tile::{
     Badge, BadgeKind, Corner, Icon, ImageRef, Live, OwnerMark, Tile, Widget,
 };
+use jukelet_domain::tree::NodeAt;
 
 /// How many screens a history holds. Opening one more forgets the oldest, so a loop of screens that lead to
 /// each other cannot grow it without end; going back that far is not something a household does.
@@ -209,6 +210,10 @@ pub(crate) enum Pressed {
         item: ItemId,
         origin: Option<Origin>,
     },
+    /// The key opens this node of a source's tree, or the top of the tree (D49).
+    Explore {
+        node: NodeAt,
+    },
     /// The key continues this series, from this placement.
     Series {
         series: ConfigKey,
@@ -235,7 +240,9 @@ impl Screens {
     fn get(&self, id: &ScreenId) -> Option<&Screen> {
         match id {
             ScreenId::Library(key) => self.library.get(key),
-            ScreenId::Children(_) | ScreenId::Profiles | ScreenId::Pin(_) => self.made.get(id),
+            ScreenId::Children(_) | ScreenId::Profiles | ScreenId::Pin(_) | ScreenId::Tree(_) => {
+                self.made.get(id)
+            }
         }
     }
 }
@@ -585,6 +592,7 @@ impl Navigation {
         let to = match target {
             Some(Target::Item(item)) => return Pressed::Item { item, origin },
             Some(Target::Series(series)) => return Pressed::Series { series, origin },
+            Some(Target::Explore(node)) => return Pressed::Explore { node },
             Some(Target::Profile(profile)) => return Pressed::Profile { profile },
             Some(Target::Action(Action::Volume { by })) => return Pressed::Volume { by },
             Some(Target::Action(Action::VolumeSet { percent })) => {
@@ -1060,6 +1068,8 @@ fn tile(
         ),
         // The configuration names a key of a profile after the profile, and gives it the profile's icon.
         Some(Target::Profile(_)) => (None, None),
+        // A key into a tree is named by its placement: the node's name on a screen of the tree.
+        Some(Target::Explore(_)) => (None, None),
         Some(Target::Action(Action::Back)) => (None, Some("↩")),
         Some(Target::Action(Action::Home)) => (None, Some("🏠")),
         Some(Target::Action(Action::Switcher)) => (None, Some("👥")),

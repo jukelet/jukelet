@@ -51,6 +51,7 @@ use jukelet_domain::layout::Grid;
 use jukelet_domain::playback::{Accepts, NotPlayable, Plan, Transformer};
 use jukelet_domain::screen::{Action, Placement, Screen, ScreenId, Slot, SlotContent, Target};
 use jukelet_domain::tile::Tile;
+use jukelet_domain::tree::{Node, NodeAt};
 use light::{Light, Lights};
 use navigation::{Navigation, Pressed};
 use playback::{Origin, PREVIOUS_RESTARTS, Playback, Queue};
@@ -241,6 +242,21 @@ pub enum Input {
     /// The source did not list the entries: the key that was pressed is marked as refused, if the surface still shows
     /// it.
     EntriesNotListed { surface: SurfaceId, item: ItemId },
+    /// The tree of a source listed what is below a node that a press on `surface` opened, as [`Effect::ListNode`]
+    /// asked: its child nodes and its entries, each in the provider's order, the entries described as the setup's
+    /// items are. They are shown on a screen of their own ([`ScreenId::Tree`]): the child nodes first, each a key that
+    /// opens it, then the entries that the active profile sees (`core.hidden`), each a key that plays or enters it as
+    /// its type says (F-BEH-3). A surface that went elsewhere since the press is left where it is, and so is one that
+    /// pressed something else since.
+    NodeListed {
+        surface: SurfaceId,
+        node: NodeAt,
+        nodes: Vec<Node>,
+        entries: Vec<Item>,
+    },
+    /// The tree did not list what is below the node: the key that was pressed is marked as refused, if the surface
+    /// still shows it.
+    NodeNotListed { surface: SurfaceId, node: NodeAt },
     /// What the source of a series' recipe listed at `at` (seconds since 1970 in UTC, as the host's clock has it), as
     /// [`Effect::ListSeries`] asked: the list kept is refreshed and kept again ([`Event::SeriesRefreshed`]).
     SeriesListed {
@@ -529,6 +545,11 @@ pub enum Event {
         surface: SurfaceId,
         item: ItemId,
     },
+    /// A press opened a node of a tree whose source did not list what is below it.
+    NodeNotListed {
+        surface: SurfaceId,
+        node: NodeAt,
+    },
     /// A press entered a collection that has nothing in it now: none of its items is known, its profile has no
     /// favourites, or its container no entries that play. The key is marked as refused.
     CollectionEmpty {
@@ -669,6 +690,9 @@ pub enum Effect {
     /// Ask the source of a container for its entries, described as the setup's items are, and answer with
     /// [`Input::EntriesListed`] or [`Input::EntriesNotListed`]. A press on `surface` entered it.
     ListEntries { surface: SurfaceId, item: ItemId },
+    /// Ask the tree of the node's source for what is below the node, or for the roots of the tree, and answer with
+    /// [`Input::NodeListed`] or [`Input::NodeNotListed`]. A press on `surface` opened it.
+    ListNode { surface: SurfaceId, node: NodeAt },
     /// Set the output's volume, in per cent. The output reports the volume it took with [`Input::VolumeChanged`].
     SetVolume { output: ConfigKey, percent: u8 },
     /// List the container of the series' recipe and, for each of its entries that is a container, that entry's
@@ -718,6 +742,8 @@ pub struct Core {
     series: series::AllSeries,
     /// The presses that entered a container whose entries were asked for, by surface.
     entering: BTreeMap<SurfaceId, Entering>,
+    /// The presses that opened a node of a tree whose child nodes and entries were asked for, by surface.
+    exploring: BTreeMap<SurfaceId, Exploring>,
     household_slots: Vec<Slot>,
     /// The keys that are down or wait for a second press, by surface.
     keys: BTreeMap<SurfaceId, Keys>,
@@ -754,6 +780,8 @@ struct Station {
     /// The entries of the containers whose lists a surface of the station shows or may come back to, and where each
     /// was entered from, so that a list is made again when the behaviours change.
     lists: BTreeMap<ItemId, List>,
+    /// What is below the nodes of trees whose screens a surface of the station shows or may come back to.
+    trees: BTreeMap<NodeAt, Branch>,
     /// The PIN being entered on the station, if one is: one at a time, whichever surface shows its digits.
     pin: Option<PinEntry>,
     /// Wrong PINs in a row since the last right one or the last lock.
@@ -818,6 +846,7 @@ impl Station {
             idle: 0,
             toggled: None,
             lists: BTreeMap::new(),
+            trees: BTreeMap::new(),
             pin: None,
             failures: 0,
             locked: None,
@@ -857,6 +886,25 @@ impl Station {
 struct List {
     entries: Vec<Item>,
     from: Option<Origin>,
+}
+
+/// What a tree listed below one of its nodes.
+#[derive(Debug, Clone)]
+struct Branch {
+    /// The node's name, which its screen is named by.
+    name: String,
+    nodes: Vec<Node>,
+    entries: Vec<Item>,
+}
+
+/// A press that opened a node of a tree, while the tree lists what is below it.
+#[derive(Debug, Clone)]
+struct Exploring {
+    node: NodeAt,
+    name: String,
+    key: usize,
+    /// The screen and page the surface showed: the node's screen opens, or the key is marked, only while it is the same.
+    at: Option<(ScreenId, usize)>,
 }
 
 #[derive(Debug, Clone)]
@@ -927,6 +975,7 @@ impl Core {
             collections: by_item(setup.collections),
             series: series::AllSeries::new(setup.series),
             entering: BTreeMap::new(),
+            exploring: BTreeMap::new(),
             household_slots: setup.household_slots,
             keys: BTreeMap::new(),
             timings: setup.gestures,
@@ -1095,6 +1144,8 @@ impl Core {
         let key = &self.stations[s].key;
         self.entering
             .retain(|surface, _| surfaces.get(surface) != Some(key));
+        self.exploring
+            .retain(|surface, _| surfaces.get(surface) != Some(key));
         self.settle_ceilings();
         outputs
     }
@@ -1162,6 +1213,7 @@ impl Core {
         let output = self.stations[s].output.clone();
         self.playback.forget_failure(&output);
         self.entering.remove(&surface);
+        self.exploring.remove(&surface);
         self.presses += 1;
         let pressed = self.stations[s].navigation.press(surface, key, gesture);
         // What the press may change is kept for "oops", unless it is an oops (D70).
@@ -1507,6 +1559,20 @@ impl Core {
                 let queue = self.queue(s, item, origin.as_ref());
                 self.start(s, surface, key, item, origin, queue)
             }
+            Pressed::Explore { node } => {
+                let at = self.stations[s].navigation.at(surface);
+                let name = self.node_name(s, &node);
+                self.exploring.insert(
+                    surface,
+                    Exploring {
+                        node: node.clone(),
+                        name,
+                        key,
+                        at,
+                    },
+                );
+                vec![Output::Effect(Effect::ListNode { surface, node })]
+            }
             Pressed::Series { series, origin } => {
                 let active = self.stations[s].active.clone();
                 let context = Context {
@@ -1685,12 +1751,7 @@ impl Core {
             .and_then(|(list, known)| {
                 (self.behaviours).value(NEXT, &context(&station.active, known, list.from.as_ref()))
             });
-        match value {
-            Some(Value::Text(word)) => (NEXTS.into_iter())
-                .find(|next| next == word)
-                .unwrap_or(CONTAINER),
-            _ => CONTAINER,
-        }
+        next_word(value)
     }
 
     /// A number below `below`, which is not zero, drawn from the core's sequence. The core has no source of chance:
@@ -1743,30 +1804,56 @@ impl Core {
     /// the station's output plays, in the order the list shows them, or as `core.next` draws them (D24, D32). None for
     /// a press elsewhere.
     fn queue(&mut self, s: usize, item: ItemId, from: Option<&Origin>) -> Option<Queue> {
-        let ScreenId::Children(container) = from?.screen else {
-            return None;
-        };
-        self.queue_in(s, container, item)
+        match &from?.screen {
+            ScreenId::Children(container) => self.queue_in(s, *container, item),
+            ScreenId::Tree(node) => {
+                let listed = (self.tree_order(s, node)?.into_iter())
+                    .map(|entry| entry.id)
+                    .collect();
+                let context = Context {
+                    profile: Some(&self.stations[s].active),
+                    ..Context::default()
+                };
+                let next = next_word(self.behaviours.value(NEXT, &context));
+                self.queue_among(s, item, next, listed)
+            }
+            _ => None,
+        }
     }
 
     /// What plays after `item` of the list of `container` that the station `s` has: the entries the station's output
     /// plays, in the order the list shows them, or as `core.next` draws them (D24, D32).
     fn queue_in(&mut self, s: usize, container: ItemId, item: ItemId) -> Option<Queue> {
-        let station = &self.stations[s];
-        station.lists.get(&container)?;
+        self.stations[s].lists.get(&container)?;
         let next = self.next_of(s, container);
-        // `series` follows the series the entry is in, in the series' order, and else the container's list.
+        let listed = (self.list_order(s, container)?.into_iter())
+            .map(|(_, entry)| entry.id)
+            .collect();
+        self.queue_among(s, item, next, listed)
+    }
+
+    /// What plays after `item` of the entries `listed` on the station `s`, in their order, as `next` says (D24, D32):
+    /// those the station's output plays, or the series the entry is in.
+    fn queue_among(
+        &mut self,
+        s: usize,
+        item: ItemId,
+        next: &str,
+        listed: Vec<ItemId>,
+    ) -> Option<Queue> {
+        let station = &self.stations[s];
+        // `series` follows the series the entry is in, in the series' order, and else the list.
         let series = (next == SERIES)
             .then(|| (self.series).containing(item, |entry| self.usable(s, entry)))
             .flatten();
         let mut items: Vec<ItemId> = match series {
             Some(entries) => entries,
-            None => (self.list_order(s, container)?.into_iter())
-                .map(|(_, entry)| entry)
+            None => (listed.into_iter())
                 .filter(|entry| {
-                    !entry.has_children && self.playback.playable(&station.output, entry)
+                    self.playback.item(*entry).is_some_and(|entry| {
+                        !entry.has_children && self.playback.playable(&station.output, entry)
+                    })
                 })
-                .map(|entry| entry.id)
                 .collect(),
         };
         let mut at = items.iter().position(|entry| *entry == item)?;
@@ -1887,16 +1974,153 @@ impl Core {
         Some(screen.with_slots(slots))
     }
 
+    /// The entries of a node of a tree on the station `s` that its active profile sees, in the provider's order.
+    fn tree_order(&self, s: usize, node: &NodeAt) -> Option<Vec<&Item>> {
+        let station = &self.stations[s];
+        let branch = station.trees.get(node)?;
+        let hidden = |entry: &Item| {
+            let context = Context {
+                profile: Some(&station.active),
+                item_type: entry.item_type,
+                item: Some(entry.id),
+                ..Context::default()
+            };
+            self.behaviours.value(HIDDEN, &context) == Some(&Value::Boolean(true))
+        };
+        Some(
+            branch
+                .entries
+                .iter()
+                .filter(|entry| !hidden(entry))
+                .collect(),
+        )
+    }
+
+    /// The screen of a node of a tree as the active profile of the station `s` sees it (D49): the node's child nodes,
+    /// each a key that opens it, then its entries without those `core.hidden` hides, each a key that plays or enters
+    /// it, under the node's name; with the household's template, or else with "back" first.
+    fn tree_screen(&self, s: usize, node: &NodeAt) -> Option<Screen> {
+        let branch = self.stations[s].trees.get(node)?;
+        let entries = self.tree_order(s, node)?;
+        let slots = self.slots_of(s);
+        let back = (slots.iter()).any(|slot| slot.content == SlotContent::Action(Action::Back));
+        let placement = |key: String, order: usize, label: &str, target: Target| Placement {
+            key: key.parse().expect("a key of a tree's screen is a slug"),
+            order: order as i32,
+            label: label.into(),
+            icon: None,
+            target: Some(target),
+            gestures: Default::default(),
+        };
+        let back = (!back).then(|| placement("back".into(), 0, "", Target::Action(Action::Back)));
+        let below = (branch.nodes.iter()).map(|child| {
+            Target::Explore(NodeAt {
+                source: node.source.clone(),
+                node: Some(child.key.clone()),
+            })
+        });
+        let nodes = (branch.nodes.iter().zip(below).enumerate()).map(|(index, (child, target))| {
+            placement(format!("node-{index}"), index + 1, &child.name, target)
+        });
+        let first = branch.nodes.len() + 1;
+        let entries = (entries.into_iter().enumerate()).map(|(index, entry)| {
+            placement(
+                format!("entry-{index}"),
+                first + index,
+                "",
+                Target::Item(entry.id),
+            )
+        });
+        let placements = back.into_iter().chain(nodes).chain(entries);
+        let key = "tree".parse().expect("a valid key");
+        let screen = Screen::new(key, branch.name.clone(), placements).ok()?;
+        Some(screen.with_slots(slots))
+    }
+
+    /// The name a node of a tree is known by on the station `s`: as a screen of the station's lists it among the child
+    /// nodes of another, and else its key's last part, or the source's key for the top of the tree.
+    fn node_name(&self, s: usize, node: &NodeAt) -> String {
+        let listed = (self.stations[s].trees.values())
+            .flat_map(|branch| branch.nodes.iter())
+            .find(|child| Some(&child.key) == node.node.as_ref());
+        match (listed, &node.node) {
+            (Some(child), _) => child.name.clone(),
+            (None, Some(key)) => key.rsplit('/').next().unwrap_or(key).into(),
+            (None, None) => format!("{}", node.source),
+        }
+    }
+
+    /// A tree listed what is below a node that a press on `surface` opened: the node's screen opens.
+    fn explored(
+        &mut self,
+        surface: SurfaceId,
+        node: NodeAt,
+        nodes: Vec<Node>,
+        entries: Vec<Item>,
+    ) -> Vec<Output> {
+        let Some(exploring) =
+            (self.exploring.remove(&surface)).filter(|pressed| pressed.node == node)
+        else {
+            return Vec::new();
+        };
+        let Some(s) = self.station_of(surface) else {
+            return Vec::new();
+        };
+        if self.stations[s].navigation.at(surface) != exploring.at {
+            return Vec::new();
+        }
+        self.playback.learn(&entries);
+        let branch = Branch {
+            name: exploring.name,
+            nodes,
+            entries,
+        };
+        self.stations[s].trees.insert(node.clone(), branch);
+        let screen = self.tree_screen(s, &node);
+        let navigation = &mut self.stations[s].navigation;
+        let outputs = match screen {
+            Some(screen) => navigation.open(surface, ScreenId::Tree(node), screen),
+            None => {
+                navigation.refuse(surface, exploring.key);
+                vec![Output::Event(Event::NodeNotListed { surface, node })]
+            }
+        };
+        self.forget_lists();
+        outputs
+    }
+
+    /// A tree did not list what is below a node that a press on `surface` opened: the key is marked as refused.
+    fn not_explored(&mut self, surface: SurfaceId, node: NodeAt) -> Vec<Output> {
+        let Some(exploring) =
+            (self.exploring.remove(&surface)).filter(|pressed| pressed.node == node)
+        else {
+            return Vec::new();
+        };
+        if let Some(s) = self.station_of(surface) {
+            let navigation = &mut self.stations[s].navigation;
+            if navigation.at(surface) == exploring.at {
+                navigation.refuse(surface, exploring.key);
+            }
+        }
+        vec![Output::Event(Event::NodeNotListed { surface, node })]
+    }
+
+    /// Whether a press on `surface` opened the node and waits for what is below it.
+    pub fn awaits_node(&self, surface: SurfaceId, node: &NodeAt) -> bool {
+        (self.exploring.get(&surface)).is_some_and(|pressed| pressed.node == *node)
+    }
+
     /// Makes the lists that surfaces of the station `s` show or may come back to again, as the behaviours or the
     /// profile now say, and forgets the entries of the others.
     fn remake_lists(&mut self, s: usize) {
         self.forget_lists();
         let made: Vec<ScreenId> = self.stations[s].navigation.made().cloned().collect();
         for id in made {
-            let ScreenId::Children(item) = id else {
-                continue;
+            let screen = match &id {
+                ScreenId::Children(item) => self.list_screen(s, *item),
+                ScreenId::Tree(node) => self.tree_screen(s, node),
+                ScreenId::Library(_) | ScreenId::Profiles | ScreenId::Pin(_) => continue,
             };
-            let screen = self.list_screen(s, item);
             self.stations[s].navigation.remake(&id, screen);
         }
     }
@@ -1906,9 +2130,15 @@ impl Core {
     fn forget_lists(&mut self) {
         for station in &mut self.stations {
             let Station {
-                navigation, lists, ..
+                navigation,
+                lists,
+                trees,
+                ..
             } = station;
             lists.retain(|item, _| navigation.made().any(|id| *id == ScreenId::Children(*item)));
+            trees.retain(|node, _| {
+                (navigation.made()).any(|id| matches!(id, ScreenId::Tree(shown) if shown == node))
+            });
         }
         let stations = &self.stations;
         let series = &self.series;
@@ -1916,6 +2146,8 @@ impl Core {
             series.has(item)
                 || (stations.iter().flat_map(|station| station.lists.values()))
                     .any(|list| list.entries.iter().any(|entry| entry.id == item))
+                || (stations.iter().flat_map(|station| station.trees.values()))
+                    .any(|branch| branch.entries.iter().any(|entry| entry.id == item))
         });
     }
 
@@ -2215,7 +2447,7 @@ impl Core {
                     }
                     station.navigation.remake(&id, screen);
                 }
-                ScreenId::Library(_) | ScreenId::Children(_) => {}
+                ScreenId::Library(_) | ScreenId::Children(_) | ScreenId::Tree(_) => {}
             }
         }
     }
@@ -2560,6 +2792,7 @@ impl Core {
     /// name.
     fn detach(&mut self, surface: SurfaceId) -> Vec<Output> {
         self.entering.remove(&surface);
+        self.exploring.remove(&surface);
         self.keys.remove(&surface);
         let Some(s) = self.station_of(surface) else {
             self.surfaces.remove(&surface);
@@ -2811,6 +3044,13 @@ impl Core {
                 released,
             } => self.listed(surface, item, entries, &released),
             Input::EntriesNotListed { surface, item } => self.not_listed(surface, item),
+            Input::NodeListed {
+                surface,
+                node,
+                nodes,
+                entries,
+            } => self.explored(surface, node, nodes, entries),
+            Input::NodeNotListed { surface, node } => self.not_explored(surface, node),
             Input::SeriesListed {
                 series,
                 at,
@@ -3210,6 +3450,16 @@ enum PinShown {
 
 /// The context of the behaviours of an item for `profile`, where it was pressed: a placement of a library screen gives
 /// the screen's and the placement's rungs; an entry of a list gives none.
+/// What `core.next` says, as one of its words; `container` for a value that is none of them.
+fn next_word(value: Option<&Value>) -> &'static str {
+    match value {
+        Some(Value::Text(word)) => (NEXTS.into_iter())
+            .find(|next| next == word)
+            .unwrap_or(CONTAINER),
+        _ => CONTAINER,
+    }
+}
+
 fn context<'a>(profile: &'a ConfigKey, item: &Item, from: Option<&'a Origin>) -> Context<'a> {
     let screen = from.and_then(|from| from.screen.library());
     Context {
