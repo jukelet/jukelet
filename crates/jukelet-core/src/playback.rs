@@ -280,6 +280,11 @@ impl Session {
             .is_some_and(|duration| position.saturating_add(crate::progress::END_SEEN) >= duration)
     }
 
+    /// Whether `item` is an entry of the queue it plays from.
+    pub(crate) fn queued(&self, item: ItemId) -> bool {
+        (self.queue.as_ref()).is_some_and(|queue| queue.items.contains(&item))
+    }
+
     /// What it is now, for "oops" to play it again, if it plays or is starting: a paused one is not played again.
     pub(crate) fn left(&self) -> Option<Left> {
         (self.state() != SessionState::Paused).then(|| Left {
@@ -853,20 +858,11 @@ impl Playback {
         })
     }
 
-    /// Whether where the session of `output` is goes to its owner's progress from now on, if it plays `item` for
-    /// `owner`: not once "oops" undid it (D72).
-    pub(crate) fn track(
-        &mut self,
-        output: &ConfigKey,
-        item: ItemId,
-        owner: &ConfigKey,
-        tracked: bool,
-    ) {
+    /// Whether where the session of `output` is goes to its owner's progress from now on: not once "oops" undid it
+    /// (D72).
+    pub(crate) fn track(&mut self, output: &ConfigKey, tracked: bool) {
         let session = (self.outputs.get_mut(output)).and_then(|attached| attached.playing.as_mut());
-        if let Some(session) = session
-            && session.asked.item == item
-            && session.owner == *owner
-        {
+        if let Some(session) = session {
             session.tracked = tracked;
         }
     }

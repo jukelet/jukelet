@@ -828,23 +828,26 @@ Since milestone 0.2, row G1 (2026-12-03), a profile has favourites (F-ACT-14, de
 
 ### Oops as built
 
-Since milestone 0.2, row E3 (2026-12-03), a household may undo a press made by mistake (F-ACT-3, decisions D70 to D73 of
-`plan-0.2.md`):
+Since milestone 0.2, row E3 (2026-12-03), a household may undo a press made by mistake (F-ACT-3, decisions D70 to
+D73 of `plan-0.2.md`):
 
-- Before a press that starts an item on a station's output (an item's key, "continue series", next, previous, or play
-  and pause that plays again) and before every list of steps that is not refused, the station keeps what its output
-  played of Jukelet's (the item, its queue, its position and its owner) and its volume. A paused item is kept as
-  nothing played. One state is kept per station: a later press replaces it, a refused press keeps the one before, and
-  an oops keeps none. What another client plays on the output is not kept.
-- The action `playback.oops`, without `with`, on a placement, in a slot or as the last step of a list, plays the kept
-  item again from its position, with its queue, for its owner; with nothing kept as playing, it stops the output if
-  the output still plays what the press started, and leaves alone what another client plays since. The volume goes
-  back to what it was, within the station's ceiling now. The progress of the item that the press started is put back
-  as it was before the press, and no more of it is noted. The key shows ⏪.
-- The state is kept for `household.oops-within`, 5 minutes without it. With nothing kept, or after that time, a press
-  is refused and marks the key; so is one whose item cannot play again, which changes nothing and keeps the state. A
-  list that ends in a refused oops is refused as a whole. A step `playback.oops` that is not the last of its list is refused, as a step that
-  switches the profile is. The API has no command of its own for it.
+- Before a press that starts an item on a station's output (an item's key, "continue series", next, previous, or
+  play and pause that plays again) and before every list of steps that is not refused, the station keeps what its
+  output played of Jukelet's (the item, its queue, its position and its owner) and its volume. A paused item is
+  kept as nothing played. One state is kept per station: a later press replaces it, a refused press keeps the one
+  before, and an oops keeps none. What another client plays on the output is not kept, and a station given another
+  output keeps nothing.
+- The action `playback.oops`, without `with`, on a placement, in a slot or as the last step of a list, plays the
+  kept item again from its position, with its queue, for its owner, unless it still plays: a list that only set the
+  volume leaves it as it is. With nothing kept as playing, it stops the output while the output still plays what
+  the press started or an entry of its queue, and leaves alone what another client plays since. The volume goes
+  back to what it was, within the station's ceiling now. While the output still plays what the press started, its
+  owner's record of that item is put back as it was before the press and no more of it is noted; an item that has
+  ended keeps its record, which another station may have changed since. The key shows ⏪.
+- The state is kept for `household.oops-within`, 5 minutes without it. With nothing kept, or after that time, a
+  press is refused and marks the key; so is one whose item cannot play again, which changes nothing and keeps the
+  state. A list that ends in a refused oops is refused as a whole. A step `playback.oops` that is not the last of
+  its list is refused, as a step that switches the profile is. The API has no command of its own for it.
 
 ### Series as built
 

@@ -488,3 +488,21 @@ fn oops_plays_an_entry_again_with_its_queue() {
     let (_, item, _) = asked(&ends(&mut core, again)).expect("the next of the queue follows");
     assert_eq!(item, id(MANGO));
 }
+
+/// An entry started in silence whose queue has gone on to the next is still what the press started: "oops" stops it.
+#[test]
+fn oops_stops_the_queue_that_a_press_in_silence_started() {
+    let mut core = start(&with_keys(json!({ "templates": { "player": { "slots": {
+        "oops": { "anchor": "row 1, last", "action": "playback.oops" }
+    } } } })));
+    let (apple, list) = play_entry(&mut core, "apple");
+    let (_, item, _) = asked(&ends(&mut core, apple)).expect("the next of the queue follows");
+    assert_eq!(item, id(MANGO));
+    let outputs = core.step(press(key_of(&list, "⏪")));
+    assert!(
+        effects(&outputs).contains(&&Effect::Stop {
+            output: key("speaker")
+        }),
+        "{outputs:?}"
+    );
+}
