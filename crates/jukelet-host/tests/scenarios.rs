@@ -1,0 +1,393 @@
+//! The scenarios of milestone 0.2 (row H1 of `plan-0.2.md`) as tests of a node with the simulators of demo mode: a
+//! virtual Stream Deck XL of 32 keys, a simulated speaker whose volume can be set and a simulated source. Each test
+//! is named after its scenario and covers the criteria of 0.2; the criteria of 0.3 (limits, rules holding a ceiling)
+//! and of the card readers (S-02) wait for their milestones. S-18 is `one_screen_two_devices.rs`.
+
+mod common;
+
+use common::*;
+use jukelet_api::series::{Entries, Finish};
+use jukelet_api::station::{Blocked, Blocking};
+use jukelet_api::surface::{Gesture, Press, Screen};
+use jukelet_domain::id::ConfigKey;
+use jukelet_host::config::parse;
+use jukelet_host::node::Node;
+use jukelet_plugin_api::output::Output;
+use jukelet_plugin_simulators::{Node as Entry, SimulatedOutput, SimulatedSource};
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::Duration;
+
+/// Mia's room: her XL, a speaker, Mia and Leo, who switches with a PIN; a series of 70 episodes, a song, lullabies
+/// that set the volume to 20 before they play, an oops key and a louder key.
+const HOUSEHOLD: &str = r#"
+schema: 1
+sources:
+  catalogue: { plugin: simulated-source }
+outputs:
+  room: { plugin: simulated-output, settings: { volume: true } }
+stations:
+  mia-room:
+    surfaces: [{ plugin: virtual-surface, settings: { rows: 4, columns: 8, size: 72, id: xl } }]
+    output: room/tab
+    default-profile: mia
+    selectable-profiles: [mia, leo]
+profiles:
+  mia: { name: Mia, home: home, volume: { max: 60 } }
+  leo: { name: Leo, home: home, switch: { pin: required } }
+screens:
+  home:
+    name: Home
+    placements:
+      sam: { order: 1, series: sam, label: Strażak Sam }
+      party: { order: 2, item: { source: catalogue, path: party }, label: Party }
+      quiet:
+        order: 3
+        label: Quiet lullabies
+        item: { source: catalogue, path: lullabies }
+        gestures:
+          press:
+            - { do: volume.set, with: { percent: 20 } }
+            - { do: tile.default }
+      plain: { order: 4, item: { source: catalogue, path: lullabies }, label: Quiet lullabies }
+      oops: { order: 5, action: playback.oops, label: Oops }
+      louder: { order: 6, action: volume.step, with: { by: 5 }, label: Louder }
+      leo: { order: 7, action: profile.switch, with: { profile: leo } }
+series:
+  sam:
+    name: Strażak Sam
+    recipe: { from: { source: catalogue, path: sam } }
+"#;
+
+/// Ten minutes, the length of every item of the catalogue.
+const LENGTH: u64 = 600_000;
+
+/// The catalogue of the scenarios: "Strażak Sam" with 70 episodes, a party song and lullabies.
+fn catalogue() -> SimulatedSource {
+    let track = |id: &str, title: &str| {
+        Entry::track(id, title, stream(&format!("http://files.example/{id}.mp3")))
+    };
+    let episodes = (1..=70)
+        .map(|n| track(&format!("sam/{n}"), &format!("Odcinek {n}")))
+        .collect();
+    SimulatedSource::new(vec![
+        Entry::folder("sam", "Strażak Sam", episodes),
+        track("party", "Party"),
+        track("lullabies", "Kołysanki"),
+    ])
+}
+
+struct Room {
+    node: Node,
+    speaker: Rc<RefCell<SimulatedOutput>>,
+    plugins: Simulators,
+}
+
+fn key(text: &str) -> ConfigKey {
+    text.parse().unwrap()
+}
+
+/// The room of `document`, with its series listed and the speaker at `volume`.
+fn room(document: &str, volume: u8) -> Room {
+    let config = parse(document, "home.yaml").expect("the document is valid");
+    let plugins = Simulators::default();
+    plugins.changed.set(Some(catalogue));
+    let mut node = Node::start(&config, &plugins, None).expect("the node starts");
+    for _ in 0..4 {
+        node.advance(Duration::from_millis(100));
+    }
+    let speaker = plugins
+        .output
+        .borrow()
+        .clone()
+        .expect("the speaker was made");
+    speaker
+        .borrow_mut()
+        .set_volume("tab".into(), volume)
+        .unwrap();
+    node.pump();
+    node.take_log();
+    Room {
+        node,
+        speaker,
+        plugins,
+    }
+}
+
+impl Room {
+    fn keys(&self) -> Vec<jukelet_api::surface::Key> {
+        (self.node.screen(&Screen { surface: key("xl") }))
+            .expect("the XL is there")
+            .keys
+    }
+
+    /// Presses the key whose label is `label`.
+    fn press(&mut self, label: &str) {
+        let at = (self.keys().iter())
+            .position(|shown| shown.label == label || shown.text == label)
+            .unwrap_or_else(|| panic!("no key {label:?} among {:?}", self.labels()));
+        self.press_at(at);
+    }
+
+    fn press_at(&mut self, at: usize) {
+        (self.node)
+            .press(&Press {
+                surface: key("xl"),
+                key: at as u32,
+                gesture: Gesture::Press,
+            })
+            .unwrap();
+        self.node.pump();
+    }
+
+    fn labels(&self) -> Vec<String> {
+        self.keys().into_iter().map(|shown| shown.text).collect()
+    }
+
+    /// The text of the key labelled `label`.
+    fn text(&self, label: &str) -> String {
+        (self.keys().into_iter())
+            .find(|shown| shown.label == label)
+            .unwrap_or_else(|| panic!("no key {label:?}"))
+            .text
+    }
+
+    fn volume(&self) -> u8 {
+        self.speaker.borrow_mut().volume("tab".into()).unwrap()
+    }
+
+    /// Whether the speaker makes a sound.
+    fn sounds(&self) -> bool {
+        (self.speaker.borrow().current("tab")).is_some_and(|(_, playing)| playing)
+    }
+
+    /// The title of what the speaker was last asked to play, and where from.
+    fn asked(&self) -> Option<(String, u64)> {
+        (self.speaker.borrow().taken("tab"))
+            .map(|request| (request.title.clone(), request.start_ms))
+    }
+
+    /// The speaker takes its steps until it plays.
+    fn plays(&mut self) {
+        for _ in 0..4 {
+            self.speaker.borrow_mut().tick();
+            self.node.pump();
+        }
+        assert!(self.sounds(), "the speaker plays");
+    }
+
+    /// The speaker is at `at` of what it plays.
+    fn at(&mut self, at: u64) {
+        self.speaker
+            .borrow_mut()
+            .report_position("tab", at, Some(LENGTH));
+        self.node.pump();
+    }
+
+    /// What plays comes to its end.
+    fn ends(&mut self) {
+        self.at(LENGTH - 500);
+        self.speaker.borrow_mut().finish("tab").unwrap();
+        self.node.pump();
+    }
+}
+
+/// S-01, "Continue a series", without its limit criterion (0.3).
+#[test]
+fn s_01_continue_a_series() {
+    let mut room = room(HOUSEHOLD, 30);
+    let sam = key("sam");
+    let entries = (room.node)
+        .series_entries(&Entries {
+            series: sam.clone(),
+            profile: None,
+        })
+        .expect("the series is listed");
+    assert_eq!(entries.entries.len(), 70);
+    // A series of 70 episodes in mode next with 11 finished for Mia, as a parent sets them through the API.
+    for n in 1..=11 {
+        (room.node)
+            .finish_progress(&Finish {
+                profile: key("mia"),
+                item: item(&format!("sam/{n}")),
+            })
+            .unwrap();
+    }
+    room.node.pump();
+
+    // Pressing the tile on Mia's surface starts episode 12 from its beginning.
+    room.press("Strażak Sam");
+    room.plays();
+    assert_eq!(room.asked(), Some(("Odcinek 12".into(), 0)));
+    // Once it finishes the tile says 12 of 70, and the next episode starts, as `core.next` of a series says.
+    room.ends();
+    let text = room.text("Strażak Sam");
+    assert!(text.contains("12 of 70 finished"), "{text}");
+    room.plays();
+    assert_eq!(room.asked(), Some(("Odcinek 13".into(), 0)));
+
+    // In mode resume, with episode 12 interrupted at 4:10, pressing the tile starts it at 4:10.
+    let resume = HOUSEHOLD.replace(
+        "sam: { order: 1, series: sam, label: Strażak Sam }",
+        "sam: { order: 1, series: sam, label: Strażak Sam, behaviours: { core.series.mode: resume } }",
+    );
+    let mut room = self::room(&resume, 30);
+    for n in 1..=11 {
+        (room.node)
+            .finish_progress(&Finish {
+                profile: key("mia"),
+                item: item(&format!("sam/{n}")),
+            })
+            .unwrap();
+    }
+    room.press("Strażak Sam");
+    room.plays();
+    room.at(250_000);
+    // Something else interrupts it, and the press on the tile comes back to it.
+    room.press("Party");
+    room.plays();
+    room.press("Strażak Sam");
+    room.plays();
+    assert_eq!(room.asked(), Some(("Odcinek 12".into(), 250_000)));
+
+    // Leo's progress in the same series is unaffected.
+    let leo = (room.node)
+        .series_entries(&Entries {
+            series: sam,
+            profile: Some(key("leo")),
+        })
+        .unwrap();
+    assert!(leo.entries.iter().all(|entry| entry.progress.is_none()));
+}
+
+/// S-09, "PIN-protected profile", without its card criterion (S-02): the digits laid out for the XL, a wrong PIN, the
+/// lock after three, and the blocked interactions as the API gives them (D31).
+#[test]
+fn s_09_pin_protected_profile() {
+    let mut room = room(HOUSEHOLD, 30);
+    let folder = std::env::temp_dir().join(format!("jukelet-s-09-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    let mut identity = jukelet_host::identity::Identity::open(&folder).unwrap();
+    identity.set_pin("leo", "2468").unwrap();
+    room.node.use_identity(identity);
+
+    // Selecting "Leo" opens a screen of digits laid out for the device's keys: all ten on one page of the XL.
+    room.press("Leo");
+    let screen = room.node.screen(&Screen { surface: key("xl") }).unwrap();
+    assert_eq!(screen.screen.to_string(), "@pin/leo");
+    assert_eq!(screen.pages, 1);
+    let labels = room.labels();
+    for digit in 0..=9 {
+        assert!(labels.contains(&digit.to_string()), "{labels:?}");
+    }
+
+    // Three wrong PINs, each with its feedback; after them, the switching to Leo is locked.
+    // A wrong PIN leaves the digits on the screen for another try.
+    for _ in 1..=3 {
+        for _ in 0..4 {
+            room.press("1");
+        }
+        room.node.wait_for_pins(Duration::from_secs(10));
+        let log = room.node.take_log();
+        assert!(
+            log.iter()
+                .any(|line| line.contains("a wrong PIN for the profile 'leo'")),
+            "{log:?}"
+        );
+    }
+    room.press("Leo");
+    room.press("Leo, cannot be played");
+    let screen = room.node.screen(&Screen { surface: key("xl") }).unwrap();
+    assert_eq!(screen.screen.to_string(), "home", "the switcher is locked");
+
+    // The attempts are recorded as blocked interactions.
+    let blocked = (room.node)
+        .station_blocked(&Blocked {
+            station: key("mia-room"),
+            after: None,
+        })
+        .unwrap()
+        .blocked;
+    let what: Vec<Blocking> = blocked
+        .into_iter()
+        .map(|interaction| interaction.what)
+        .collect();
+    let xl = Some("xl".to_owned());
+    let wrong = |failures| Blocking::WrongPin {
+        profile: key("leo"),
+        surface: xl.clone(),
+        failures,
+    };
+    assert_eq!(
+        what,
+        [
+            wrong(1),
+            wrong(2),
+            wrong(3),
+            Blocking::Locked { seconds: 300 },
+            Blocking::Refused {
+                profile: key("leo"),
+                surface: xl.clone()
+            },
+        ]
+    );
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+/// S-31, "One press, several actions", without its limit criterion (0.3) and its card criterion (S-02). The
+/// lullabies are one item, since collections come with row G2; the ceiling criterion is met with the profile's
+/// `volume.max`, as row E3 of the plan says, until rules hold the ceiling (0.3).
+#[test]
+fn s_31_one_press_several_actions() {
+    // The speaker stands at volume 45. Mia presses the tile: the volume is 20 before the first sound, and the
+    // lullabies play.
+    let mut room = room(HOUSEHOLD, 45);
+    room.press("Quiet lullabies");
+    assert_eq!(room.volume(), 20);
+    assert!(!room.sounds(), "no sound yet");
+    room.plays();
+    assert_eq!(room.asked(), Some(("Kołysanki".into(), 0)));
+    // The tile looks as any tile of the lullabies does.
+    let keys = room.keys();
+    let (quiet, plain) = (&keys[2], &keys[3]);
+    assert_eq!(
+        (quiet.label.as_str(), plain.label.as_str()),
+        ("Quiet lullabies", "Quiet lullabies")
+    );
+    assert_eq!(quiet.tile, plain.tile);
+    // After the lullabies end the volume is still 20; a volume key changes it as usual.
+    room.ends();
+    assert_eq!(room.volume(), 20);
+    room.press("Louder");
+    assert_eq!(room.volume(), 25);
+
+    // With a ceiling of 15 the press sets 15, says so, and plays.
+    let mut room = self::room(
+        &HOUSEHOLD.replace("volume: { max: 60 }", "volume: { max: 15 }"),
+        10,
+    );
+    room.press("Quiet lullabies");
+    assert_eq!(room.volume(), 15);
+    let log = room.node.take_log();
+    assert!(
+        log.iter()
+            .any(|line| line.contains("asked for the volume 20") && line.contains("15")),
+        "{log:?}"
+    );
+    room.plays();
+    assert_eq!(room.asked(), Some(("Kołysanki".into(), 0)));
+
+    // "Oops" after an accidental press returns the previous track, its position and volume 45.
+    let mut room = self::room(HOUSEHOLD, 45);
+    room.press("Party");
+    room.plays();
+    room.at(120_000);
+    room.press("Quiet lullabies");
+    room.plays();
+    assert_eq!(room.volume(), 20);
+    room.press("Oops");
+    assert_eq!(room.volume(), 45);
+    room.plays();
+    assert_eq!(room.asked(), Some(("Party".into(), 120_000)));
+    drop(room.plugins);
+}
