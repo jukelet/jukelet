@@ -145,6 +145,48 @@ fn items_from_the_cache_are_asked_for_again_after_a_change_of_the_configuration(
     assert_eq!(key(0, 2), drawn(None, "Kind of Blue (Legacy)", Live::Idle));
 }
 
+/// A cache that cannot be written is said once, even when what fails is the rewrite of an item that did not change,
+/// whose life is half gone (found by the third review of A3).
+#[cfg(unix)]
+#[test]
+fn a_cache_that_cannot_be_written_is_said_when_an_unchanged_item_is_kept_again() {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = folder("unchanged");
+    let plugins = Simulators::default();
+    let mut node = node(&folder, &plugins);
+    node.take_log();
+    let items = folder.join("cache/items");
+    let days_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(20 * 24 * 3600);
+    let days_ago = days_ago
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    for file in std::fs::read_dir(&items).unwrap() {
+        let path = file.unwrap().path();
+        let mut kept: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        kept["kept-s"] = days_ago.into();
+        std::fs::write(&path, serde_json::to_vec(&kept).unwrap()).unwrap();
+    }
+    let writable = |yes: bool| {
+        let mode = if yes { 0o755 } else { 0o555 };
+        std::fs::set_permissions(&items, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    writable(false);
+    if std::fs::write(items.join("probe"), b"").is_ok() {
+        writable(true);
+        return;
+    }
+    node.advance(DESCRIBE_EVERY);
+    node.advance(DESCRIBE_EVERY);
+    writable(true);
+    let said = node.take_log();
+    let failures = (said.iter())
+        .filter(|line| line.contains("cannot be written"))
+        .count();
+    assert_eq!(failures, 1, "{said:?}");
+}
+
 /// What the node knows of an item is never replaced by an older description from the cache, as one it could not
 /// write: when the source is away a minute, the tile keeps what the source last said.
 #[cfg(unix)]

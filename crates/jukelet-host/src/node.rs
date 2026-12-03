@@ -517,6 +517,7 @@ impl Node {
             unreached,
             away,
             kept,
+            unwritten,
             ..
         } = describe(
             &mut sources,
@@ -527,6 +528,7 @@ impl Node {
             cache.as_ref(),
         );
         log.extend(said.into_iter().map(|(_, line)| line));
+        log.extend(unwritten);
         log.extend(from_the_cache(&kept));
         let titles = titles_of(&items);
         let described = by_id(&items);
@@ -913,6 +915,7 @@ impl Node {
             unreached,
             away,
             mut kept,
+            unwritten,
             ..
         } = describe(
             &mut self.sources,
@@ -924,6 +927,7 @@ impl Node {
         );
         self.keep_from_before(config, &unreached, &mut items, &mut kept);
         (self.log).extend(said.into_iter().map(|(_, line)| line));
+        (self.log).extend(unwritten);
         (self.log).extend(from_the_cache(&kept));
         self.describe_again = (!unreached.is_empty()).then_some(DESCRIBE_SOON);
         self.unreached = unreached;
@@ -1274,6 +1278,7 @@ impl Node {
             unreached,
             away,
             mut kept,
+            unwritten,
             ..
         } = describe(
             &mut self.sources,
@@ -1284,6 +1289,7 @@ impl Node {
             self.cache.as_ref(),
         );
         self.keep_from_before(&config, &unreached, &mut items, &mut kept);
+        self.log.extend(unwritten);
         self.describe_again = (!unreached.is_empty()).then_some(DESCRIBE_AGAIN);
         self.unreached = unreached;
         self.away = away;
@@ -1347,6 +1353,7 @@ impl Node {
             away,
             missing,
             kept,
+            unwritten,
         } = describe(
             &mut self.sources,
             &config,
@@ -1355,8 +1362,10 @@ impl Node {
             &mut said,
             self.cache.as_ref(),
         );
+        self.log.extend(unwritten);
         // What the cache gives an item the node knows is no newer than what the node knows: the node keeps its own,
-        // and an item that came from the cache stays so until its source says it.
+        // and an item that came from the cache stays so until its source says it. An item the node does not know is
+        // taken from the cache, and asked for again, as at the start.
         let mut now = self.items.clone();
         for id in batch {
             // Only what the source says now makes an item its own again; a source still away whose item the cache
@@ -1373,12 +1382,20 @@ impl Node {
                 None if missing.contains(id) => {
                     now.remove(id);
                 }
+                None if kept.contains(id) && !self.items.contains_key(id) => {
+                    if let Some(item) = items.iter().find(|item| item.id == *id) {
+                        now.insert(*id, item.clone());
+                        self.from_cache.insert(*id);
+                        self.unreached.insert(*id);
+                        self.describe_again.get_or_insert(DESCRIBE_AGAIN);
+                    }
+                }
                 None => {}
             }
         }
-        // Of the items asked for again soon, those still out of reach stay so; this adds none, as an item it cannot
-        // reach now was described, or found missing, before. What became of the others is said once, as the retry
-        // of C4 says it.
+        // Of the items asked for again soon, those still out of reach stay so; this adds none but those the cache gave
+        // above, as an item it cannot reach now was described, or found missing, before. What became of the others is
+        // said once, as the retry of C4 says it.
         let settled: BTreeSet<ItemId> = (batch.iter())
             .filter(|id| self.unreached.contains(id) && !unreached.contains(id))
             .copied()
@@ -3029,6 +3046,7 @@ fn describe(
     let mut away = BTreeSet::new();
     let mut missing = BTreeSet::new();
     let mut kept = BTreeSet::new();
+    let mut unwritten = None;
     let now = SystemTime::now();
     for item in &config.items {
         if let Some(known) = known.get(&item.id) {
@@ -3072,7 +3090,7 @@ fn describe(
                     && let Err(error) = cache.keep(&described, now)
                     && cache.first_failure()
                 {
-                    log.push((item.id, error));
+                    unwritten = Some(error);
                 }
                 items.push(described);
             }
@@ -3131,6 +3149,7 @@ fn describe(
         away,
         missing,
         kept,
+        unwritten,
     }
 }
 
@@ -3176,6 +3195,9 @@ struct Described {
     missing: BTreeSet<ItemId>,
     /// Of `items`, those the cache gave, as their sources could not say them now.
     kept: BTreeSet<ItemId>,
+    /// Why the cache could not keep what a source said, the first time since it last could: said whatever became of
+    /// the item, as it is of the cache, not of the item.
+    unwritten: Option<String>,
 }
 
 fn unavailable(kind: &str, key: &ConfigKey, instance: &PluginInstance, reason: &str) -> String {
