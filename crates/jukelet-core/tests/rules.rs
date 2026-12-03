@@ -1,0 +1,774 @@
+//! Rules as standing restrictions in the command gate (ADR 0009, row B1 of the plan for 0.3): the section `rules` checked
+//! when the configuration is applied; `play: deny` with an item filter (D95) and `volume.max`, which takes over a
+//! profile's ceiling and shows the "max" badge (D97); the scope that says whom a rule binds; a condition on the time
+//! of day (D98); a list of steps refused as a whole or clamped (S-31's ceiling criterion); what the rules say, for the
+//! API (D96).
+
+use jukelet_core::config::{Config, Problem, validate};
+use jukelet_core::rules::{Feedback, FeedbackBadge};
+use jukelet_core::time::Reading;
+use jukelet_core::{
+    Core, Effect, Event, Input, Output, PlayId, Refusal, Setup, StationSetup, SurfaceId, Transport,
+    VolumeRefusal,
+};
+use jukelet_domain::id::{ConfigKey, ItemId};
+use jukelet_domain::item::{Item, ItemType};
+use jukelet_domain::layout::Grid;
+use jukelet_domain::playback::{Accepts, Encoding, Form, Scheme};
+use jukelet_domain::tile::{Badge, BadgeKind, Corner, Live, Tile};
+use serde_json::{Value as Json, json};
+
+const DECK: SurfaceId = SurfaceId(1);
+const STORIES: &str = "itm_0000000000000000000000000a";
+const SONG: &str = "itm_0000000000000000000000000b";
+const EPISODE: &str = "itm_0000000000000000000000000c";
+const WOLF: &str = "itm_0000000000000000000000001a";
+const BEAR: &str = "itm_0000000000000000000000001b";
+const INNER: &str = "itm_0000000000000000000000001c";
+const OWL: &str = "itm_0000000000000000000000002a";
+/// The keys of the deck of 1 × 6: the folder of stories, a song, an episode, a volume key up, a key that sets the volume
+/// to 60, and a key that sets 20 and plays the song.
+const STORIES_KEY: usize = 0;
+const SONG_KEY: usize = 1;
+const EPISODE_KEY: usize = 2;
+const UP_KEY: usize = 3;
+const SET_KEY: usize = 4;
+const QUIET_SONG_KEY: usize = 5;
+
+/// 2026-12-03 in Warsaw (UTC+1): 12:00 and 20:30.
+const NOON: u64 = 1_796_295_600_000;
+const EVENING: u64 = NOON + 8 * 3_600_000 + 30 * 60_000;
+
+fn id(text: &str) -> ItemId {
+    text.parse().unwrap()
+}
+
+fn key(text: &str) -> ConfigKey {
+    text.parse().unwrap()
+}
+
+fn stream(name: &str) -> Vec<Form> {
+    vec![Form::HttpStream {
+        scheme: Scheme::Http,
+        url: format!("http://files.example/{name}.mp3"),
+        encoding: Encoding::default(),
+        live: false,
+    }]
+}
+
+fn item(item: &str, title: &str, item_type: ItemType, children: bool) -> Item {
+    Item {
+        id: id(item),
+        title: title.into(),
+        forms: match children {
+            true => Vec::new(),
+            false => stream(title),
+        },
+        item_type: Some(item_type),
+        has_children: children,
+        artwork: false,
+    }
+}
+
+/// Mia, the default profile, with a ceiling of 50, and Dad, who can be chosen; a screen with a folder of stories, a
+/// song, an episode, a volume key up, `volume.set` to 60, and a key that sets 20 and plays the song. `rules` are the
+/// document's rules.
+fn document(rules: Json) -> Json {
+    json!({
+        "schema": 1,
+        "outputs": { "speaker": { "plugin": "simulated-output" } },
+        "stations": { "hall": {
+            "output": "speaker/one",
+            "default-profile": "mia",
+            "selectable-profiles": ["mia", "dad"]
+        } },
+        "profiles": {
+            "mia": { "name": "Mia", "home": "home", "volume": { "max": 50 } },
+            "dad": { "name": "Dad", "home": "home" }
+        },
+        "screens": {
+            "home": {
+                "name": "Home",
+                "placements": {
+                    "stories": { "order": 1, "item": STORIES },
+                    "song": { "order": 2, "item": SONG },
+                    "episode": { "order": 3, "item": EPISODE },
+                    "up": { "order": 4, "action": "volume.step", "with": { "by": 10 } },
+                    "set": { "order": 5, "action": "volume.set", "with": { "percent": 60 } },
+                    "quiet-song": {
+                        "order": 6,
+                        "item": SONG,
+                        "gestures": { "press": [
+                            { "do": "volume.set", "with": { "percent": 20 } },
+                            { "do": "tile.default" }
+                        ] }
+                    }
+                }
+            }
+        },
+        "rules": rules
+    })
+}
+
+fn config(rules: Json) -> Config {
+    validate(&serde_json::from_value(document(rules)).unwrap()).expect("the document is valid")
+}
+
+fn problems(rules: Json) -> Vec<(String, String)> {
+    match serde_json::from_value(document(rules)) {
+        Err(error) => vec![(String::new(), error.to_string())],
+        Ok(document) => match validate(&document) {
+            Ok(_) => Vec::new(),
+            Err(problems) => (problems.into_iter())
+                .map(|Problem { path, message }| (path, message))
+                .collect(),
+        },
+    }
+}
+
+fn setup(config: &Config) -> Setup {
+    Setup {
+        stations: vec![StationSetup {
+            key: config.stations[0].key.clone(),
+            profiles: config.stations[0].profiles.clone(),
+            // As the host names it: the output instance and its device (`speaker/one`), which a rule's scope writes.
+            output: output(),
+            light: None,
+        }],
+        screens: config.screens.clone(),
+        items: vec![
+            item(STORIES, "Stories", ItemType::Folder, true),
+            item(SONG, "Song", ItemType::Track, false),
+            item(EPISODE, "Episode", ItemType::Episode, false),
+        ],
+        transformers: Vec::new(),
+        behaviours: config.behaviours.clone(),
+        household_slots: config.household_slots.clone(),
+        finished_rule: config.finished_rule,
+        gestures: config.gestures,
+        series: Vec::new(),
+        collections: Vec::new(),
+        rules: config.rules.clone(),
+    }
+}
+
+fn output() -> ConfigKey {
+    key("speaker/one")
+}
+
+/// The node at noon with the speaker at 45.
+fn start(config: &Config) -> Core {
+    let mut core = Core::new(setup(config));
+    clock(&mut core, NOON);
+    core.step(Input::OutputAttached {
+        output: output(),
+        accepts: Accepts {
+            schemes: vec![Scheme::Http],
+            ..Accepts::default()
+        },
+    });
+    core.step(Input::VolumeChanged {
+        output: output(),
+        percent: 45,
+    });
+    core.step(Input::SurfaceAttached {
+        surface: DECK,
+        grid: Grid::new(1, 6).unwrap(),
+        name: "deck".into(),
+        station: key("hall"),
+    });
+    core
+}
+
+fn clock(core: &mut Core, unix_ms: u64) -> Vec<Output> {
+    core.step(Input::ClockRead {
+        reading: Reading {
+            running_ms: unix_ms - NOON + 1_000,
+            unix_ms,
+            synchronised: true,
+            offset_s: 3600,
+        },
+    })
+}
+
+fn press(core: &mut Core, key: usize) -> Vec<Output> {
+    core.step(Input::KeyPressed { surface: DECK, key })
+}
+
+fn played(outputs: &[Output]) -> Option<(PlayId, ItemId)> {
+    outputs.iter().find_map(|output| match output {
+        Output::Effect(Effect::Play { play, item, .. }) => Some((*play, *item)),
+        _ => None,
+    })
+}
+
+fn volumes(outputs: &[Output]) -> Vec<u8> {
+    (outputs.iter())
+        .filter_map(|output| match output {
+            Output::Effect(Effect::SetVolume { percent, .. }) => Some(*percent),
+            _ => None,
+        })
+        .collect()
+}
+
+fn refusal(outputs: &[Output]) -> Option<&Refusal> {
+    outputs.iter().find_map(|output| match output {
+        Output::Event(Event::PlayRefused { reason, .. }) => Some(reason),
+        _ => None,
+    })
+}
+
+fn restricted(rule: &str, badge: FeedbackBadge) -> Refusal {
+    Refusal::Restricted {
+        rule: key(rule),
+        feedback: Feedback { badge },
+    }
+}
+
+fn tiles(outputs: &[Output]) -> Option<Vec<Tile>> {
+    outputs.iter().rev().find_map(|output| match output {
+        Output::Effect(Effect::ShowTiles { tiles, .. }) => Some(tiles.clone()),
+        _ => None,
+    })
+}
+
+fn max() -> Badge {
+    Badge {
+        kind: BadgeKind::Max,
+        corner: Corner::TopRight,
+    }
+}
+
+/// Enters the folder of stories and answers with its entries: the wolf, the bear and a folder inside it. Returns the
+/// list's tiles: "back" first, then the entries.
+fn enter_stories(core: &mut Core) -> Vec<Tile> {
+    let asked = press(core, STORIES_KEY);
+    assert!(asked.contains(&Output::Effect(Effect::ListEntries {
+        surface: DECK,
+        item: id(STORIES),
+    })));
+    let listed = core.step(Input::EntriesListed {
+        surface: DECK,
+        item: id(STORIES),
+        entries: vec![
+            item(WOLF, "Wolf", ItemType::File, false),
+            item(BEAR, "Bear", ItemType::File, false),
+            item(INNER, "Inner", ItemType::Folder, true),
+        ],
+        released: Default::default(),
+    });
+    tiles(&listed).expect("the list is shown")
+}
+
+fn key_of(tiles: &[Tile], label: &str) -> usize {
+    (tiles.iter().position(|tile| tile.label == label)).unwrap_or_else(|| panic!("no key {label}"))
+}
+
+#[test]
+fn a_document_with_rules_is_read_in_the_order_of_their_keys() {
+    let config = config(json!({
+        "quiet-hours": {
+            "scope": { "output": "speaker/one" },
+            "if": { "any": [ { "time-between": ["20:00", "07:00"] }, { "not": { "all": [] } } ] },
+            "then": [ { "restrict": { "volume.max": 25 }, "feedback": { "badge": "max" } } ]
+        },
+        "mia-no-stories": {
+            "scope": { "profile": "mia" },
+            "then": [ { "restrict": { "play": "deny", "items": [STORIES], "types": ["episode"] } } ]
+        },
+        "everything": { "scope": "household", "then": [ { "restrict": { "play": "deny" } } ] },
+        "hall": { "scope": { "station": "hall" }, "then": [ { "restrict": { "volume.max": 0 } } ] }
+    }));
+    let keys: Vec<String> = config
+        .rules
+        .iter()
+        .map(|rule| rule.key.to_string())
+        .collect();
+    assert_eq!(
+        keys,
+        ["everything", "hall", "mia-no-stories", "quiet-hours"]
+    );
+}
+
+#[test]
+fn what_is_wrong_with_a_rule_is_said_where_it_is() {
+    let found = |rules: Json| {
+        let problems = problems(rules);
+        assert!(!problems.is_empty(), "the rule is refused");
+        problems
+    };
+    let at = |rules: Json, path: &str| {
+        let problems = found(rules);
+        assert!(
+            problems.iter().any(|(at, _)| at == path),
+            "a problem at {path}: {problems:?}"
+        );
+    };
+    let deny = json!([ { "restrict": { "play": "deny" } } ]);
+    at(
+        json!({ "r": { "scope": { "profile": "nobody" }, "then": deny } }),
+        "rules.r.scope.profile",
+    );
+    at(
+        json!({ "r": { "scope": { "station": "attic" }, "then": deny } }),
+        "rules.r.scope.station",
+    );
+    at(
+        json!({ "r": { "scope": { "output": "speaker/two" }, "then": deny } }),
+        "rules.r.scope.output",
+    );
+    at(
+        json!({ "r": { "scope": "everyone", "then": deny } }),
+        "rules.r.scope",
+    );
+    at(
+        json!({ "r": { "scope": { "profile": "mia", "station": "hall" }, "then": deny } }),
+        "rules.r.scope",
+    );
+    at(
+        json!({ "r": { "scope": "household", "then": [] } }),
+        "rules.r.then",
+    );
+    let with_if =
+        |condition: Json| json!({ "r": { "scope": "household", "if": condition, "then": deny } });
+    at(
+        with_if(json!({ "time-between": ["8:00", "20:00"] })),
+        "rules.r.if.time-between",
+    );
+    at(
+        with_if(json!({ "time-between": ["24:00", "07:00"] })),
+        "rules.r.if.time-between",
+    );
+    at(
+        with_if(json!({ "time-between": ["20:00", "20:00"] })),
+        "rules.r.if.time-between",
+    );
+    at(
+        with_if(json!({ "time-between": ["20:00"] })),
+        "rules.r.if.time-between",
+    );
+    at(
+        with_if(json!({ "all": [ { "any": [ { "time-between": ["x", "y"] } ] } ] })),
+        "rules.r.if.all.0.any.0.time-between",
+    );
+    at(with_if(json!({ "all": [], "any": [] })), "rules.r.if");
+    let mut deep = json!({ "all": [] });
+    for _ in 0..8 {
+        deep = json!({ "not": deep });
+    }
+    at(with_if(deep), "rules.r.if.not.not.not.not.not.not.not.not");
+    let restrict = |restrict: Json| json!({ "r": { "scope": "household", "then": [ { "restrict": restrict } ] } });
+    at(
+        restrict(json!({ "play": "deny", "volume.max": 20 })),
+        "rules.r.then.0.restrict",
+    );
+    at(restrict(json!({})), "rules.r.then.0.restrict");
+    at(
+        restrict(json!({ "volume.max": 101 })),
+        "rules.r.then.0.restrict.volume.max",
+    );
+    at(
+        restrict(json!({ "volume.max": 20, "types": ["track"] })),
+        "rules.r.then.0.restrict",
+    );
+    at(
+        restrict(json!({ "play": "deny", "types": ["story"] })),
+        "rules.r.then.0.restrict.types.0",
+    );
+    at(
+        restrict(json!({ "play": "deny", "items": [ { "source": "nowhere", "path": "x" } ] })),
+        "rules.r.then.0.restrict.items.0.source",
+    );
+    at(
+        json!({ "r": { "scope": "household", "then": [ { "restrict": { "play": "deny" }, "feedback": { "badge": "moon" } } ] } }),
+        "rules.r.then.0.feedback.badge",
+    );
+    // What later rows bring is refused until then, rather than ignored: a trigger and a one-off action (B2), a spoken
+    // message (D4), a template (B4).
+    found(json!({ "r": { "scope": "household", "when": { "time": "20:00" }, "then": deny } }));
+    found(
+        json!({ "r": { "scope": "household", "then": [ { "do": "volume.set", "with": { "percent": 20 } } ] } }),
+    );
+    found(
+        json!({ "r": { "scope": "household", "then": [ { "restrict": { "play": "deny" }, "feedback": { "badge": "lock", "say": "core.limit" } } ] } }),
+    );
+    found(json!({ "r": { "template": "daily-count-limit", "scope": "household", "then": deny } }));
+    found(
+        json!({ "r": { "scope": "household", "then": [ { "restrict": { "play": "allow" } } ] } }),
+    );
+}
+
+#[test]
+fn a_denied_item_is_refused_with_its_rule_and_its_key_is_marked() {
+    let config = config(json!({
+        "mia-no-songs": {
+            "scope": { "profile": "mia" },
+            "then": [ { "restrict": { "play": "deny", "items": [SONG] }, "feedback": { "badge": "limit" } } ]
+        }
+    }));
+    let mut core = start(&config);
+    let outputs = press(&mut core, SONG_KEY);
+    assert_eq!(played(&outputs), None);
+    assert_eq!(
+        refusal(&outputs),
+        Some(&restricted("mia-no-songs", FeedbackBadge::Limit))
+    );
+    assert_eq!(tiles(&outputs).unwrap()[SONG_KEY].live, Live::Refused);
+    // What the rule does not name plays.
+    assert!(played(&press(&mut core, EPISODE_KEY)).is_some());
+}
+
+#[test]
+fn a_rule_of_a_profile_binds_while_the_profile_acts_on_the_station() {
+    let config = config(json!({
+        "mia-no-songs": { "scope": { "profile": "mia" }, "then": [ { "restrict": { "play": "deny", "items": [SONG] } } ] }
+    }));
+    let mut core = start(&config);
+    assert_eq!(
+        refusal(&press(&mut core, SONG_KEY)),
+        Some(&restricted("mia-no-songs", FeedbackBadge::Lock)),
+        "without feedback written, a lock",
+    );
+    core.step(Input::SwitchProfile {
+        station: key("hall"),
+        profile: key("dad"),
+    });
+    assert_eq!(
+        played(&press(&mut core, SONG_KEY)).map(|(_, item)| item),
+        Some(id(SONG))
+    );
+}
+
+#[test]
+fn rules_of_the_household_the_station_and_the_output_bind_every_profile() {
+    for scope in [
+        json!("household"),
+        json!({ "station": "hall" }),
+        json!({ "output": "speaker/one" }),
+    ] {
+        let config = config(json!({
+            "no-songs": { "scope": scope, "then": [ { "restrict": { "play": "deny", "items": [SONG] } } ] }
+        }));
+        let mut core = start(&config);
+        core.step(Input::SwitchProfile {
+            station: key("hall"),
+            profile: key("dad"),
+        });
+        assert_eq!(
+            refusal(&press(&mut core, SONG_KEY)),
+            Some(&restricted("no-songs", FeedbackBadge::Lock)),
+            "{scope}",
+        );
+    }
+}
+
+/// D95: a folder named by a rule denies what is listed through it, at any depth, and a type denies every item of it.
+#[test]
+fn a_filter_selects_what_was_listed_through_its_items_and_its_types() {
+    let config = config(json!({
+        "no-stories": { "scope": "household", "then": [ { "restrict": { "play": "deny", "items": [STORIES] } } ] },
+        "no-episodes": { "scope": "household", "then": [ { "restrict": { "play": "deny", "types": ["episode"] } } ] }
+    }));
+    let mut core = start(&config);
+    let list = enter_stories(&mut core);
+    let outputs = press(&mut core, key_of(&list, "Wolf"));
+    assert_eq!(
+        refusal(&outputs),
+        Some(&restricted("no-stories", FeedbackBadge::Lock))
+    );
+    // The folder inside: its entries are listed through it and through the stories.
+    press(&mut core, key_of(&list, "Inner"));
+    let inner = core.step(Input::EntriesListed {
+        surface: DECK,
+        item: id(INNER),
+        entries: vec![item(OWL, "Owl", ItemType::File, false)],
+        released: Default::default(),
+    });
+    let inner = tiles(&inner).expect("the inner list is shown");
+    let outputs = press(&mut core, key_of(&inner, "Owl"));
+    assert_eq!(
+        refusal(&outputs),
+        Some(&restricted("no-stories", FeedbackBadge::Lock))
+    );
+    // Back home: the episode is of a denied type, the song is not.
+    core.step(Input::SwitchProfile {
+        station: key("hall"),
+        profile: key("dad"),
+    });
+    assert_eq!(
+        refusal(&press(&mut core, EPISODE_KEY)),
+        Some(&restricted("no-episodes", FeedbackBadge::Lock))
+    );
+    assert!(played(&press(&mut core, SONG_KEY)).is_some());
+}
+
+/// F-RULE-1: what a rule denies does not start by itself either; the queue ends there.
+#[test]
+fn a_queue_does_not_go_on_to_a_denied_entry() {
+    let config = config(json!({
+        "no-bear": { "scope": { "profile": "mia" }, "then": [ { "restrict": { "play": "deny", "items": [BEAR] } } ] }
+    }));
+    let mut core = start(&config);
+    let list = enter_stories(&mut core);
+    let (play, item) = played(&press(&mut core, key_of(&list, "Wolf"))).expect("the wolf plays");
+    assert_eq!(item, id(WOLF));
+    report(&mut core, play, Transport::Playing);
+    core.step(Input::PositionChanged {
+        output: output(),
+        play,
+        elapsed_ms: 59_000,
+        duration_ms: Some(60_000),
+    });
+    let ended = report(&mut core, play, Transport::Stopped);
+    assert_eq!(played(&ended), None, "the bear does not start");
+    assert_eq!(
+        refusal(&ended),
+        Some(&restricted("no-bear", FeedbackBadge::Lock))
+    );
+}
+
+fn report(core: &mut Core, play: PlayId, state: Transport) -> Vec<Output> {
+    core.step(Input::TransportChanged {
+        output: output(),
+        play,
+        state,
+    })
+}
+
+/// "Oops" and play and pause play again only what the rules let the profile acting now play.
+#[test]
+fn what_plays_again_passes_the_gate() {
+    let config = config(json!({
+        "mia-no-songs": { "scope": { "profile": "mia" }, "then": [ { "restrict": { "play": "deny", "items": [SONG] } } ] }
+    }));
+    let mut core = start(&config);
+    core.step(Input::SwitchProfile {
+        station: key("hall"),
+        profile: key("dad"),
+    });
+    let (play, _) = played(&press(&mut core, SONG_KEY)).expect("Dad plays the song");
+    report(&mut core, play, Transport::Playing);
+    report(&mut core, play, Transport::Stopped);
+    core.step(Input::SwitchProfile {
+        station: key("hall"),
+        profile: key("mia"),
+    });
+    // The song was the last asked for; play and pause would play it again for Mia.
+    let mut with_play_pause = document(json!({
+        "mia-no-songs": { "scope": { "profile": "mia" }, "then": [ { "restrict": { "play": "deny", "items": [SONG] } } ] }
+    }));
+    with_play_pause["screens"]["home"]["placements"]["set"] =
+        json!({ "order": 5, "action": "playback.play-pause", "with": { "replay": "always" } });
+    let config = validate(&serde_json::from_value(with_play_pause).unwrap()).unwrap();
+    core.step(Input::SetupChanged {
+        setup: Box::new(setup(&config)),
+    });
+    let outputs = press(&mut core, SET_KEY);
+    assert_eq!(played(&outputs), None);
+    assert_eq!(
+        refusal(&outputs),
+        Some(&restricted("mia-no-songs", FeedbackBadge::Lock))
+    );
+}
+
+#[test]
+fn a_lower_volume_max_of_a_rule_takes_over_the_profiles_ceiling_and_names_its_rule() {
+    let config = config(json!({
+        "low": { "scope": { "output": "speaker/one" }, "then": [ { "restrict": { "volume.max": 40 } } ] },
+        "high": { "scope": "household", "then": [ { "restrict": { "volume.max": 90 } } ] }
+    }));
+    let mut core = start(&config);
+    // At 45, above 40: up changes nothing, and says which rule holds it.
+    let outputs = press(&mut core, UP_KEY);
+    assert!(outputs.contains(&Output::Event(Event::VolumeRefused {
+        surface: DECK,
+        output: output(),
+        reason: VolumeRefusal::Ceiling,
+        rule: Some(key("low")),
+    })));
+    // A rule's ceiling above the profile's leaves the profile's: Dad has none, so 90 holds for him.
+    core.step(Input::SwitchProfile {
+        station: key("hall"),
+        profile: key("dad"),
+    });
+    let outputs = press(&mut core, SET_KEY);
+    assert_eq!(volumes(&outputs), [40]);
+    assert!(outputs.contains(&Output::Event(Event::VolumeCapped {
+        surface: DECK,
+        output: output(),
+        asked: 60,
+        ceiling: 40,
+        rule: Some(key("low")),
+    })));
+}
+
+/// F-RULE-5, D97: a volume key that goes no higher shows "max", whichever ceiling holds it.
+#[test]
+fn the_volume_keys_show_max_at_the_ceiling() {
+    let config = config(json!({}));
+    let mut core = start(&config);
+    let shown = |outputs: &[Output]| tiles(outputs).expect("the keys change");
+    // Mia's ceiling is 50: at it, up goes no higher; 60 would be capped whatever the volume.
+    let at_ceiling = core.step(Input::VolumeChanged {
+        output: output(),
+        percent: 50,
+    });
+    let tiles_now = shown(&at_ceiling);
+    assert_eq!(tiles_now[UP_KEY].badges, [max()]);
+    assert_eq!(tiles_now[SET_KEY].badges, [max()]);
+    let below = core.step(Input::VolumeChanged {
+        output: output(),
+        percent: 44,
+    });
+    let tiles_now = shown(&below);
+    assert!(tiles_now[UP_KEY].badges.is_empty());
+    assert_eq!(tiles_now[SET_KEY].badges, [max()]);
+    // Dad has no ceiling: neither key shows it.
+    let switched = core.step(Input::SwitchProfile {
+        station: key("hall"),
+        profile: key("dad"),
+    });
+    let tiles_now = shown(&switched);
+    assert!(tiles_now[UP_KEY].badges.is_empty());
+    assert!(tiles_now[SET_KEY].badges.is_empty());
+}
+
+/// D98 and ADR 0018: a condition on the time of day follows the time service; the ceiling and its badge change when
+/// the evening comes, without a press.
+#[test]
+fn quiet_hours_hold_in_their_window_of_the_households_time() {
+    let config = config(json!({
+        "quiet-hours": {
+            "scope": { "output": "speaker/one" },
+            "if": { "time-between": ["20:00", "07:00"] },
+            "then": [ { "restrict": { "volume.max": 25 } } ]
+        },
+        "no-songs-at-night": {
+            "scope": "household",
+            "if": { "time-between": ["20:00", "07:00"] },
+            "then": [ { "restrict": { "play": "deny", "items": [SONG] }, "feedback": { "badge": "limit" } } ]
+        }
+    }));
+    let mut core = start(&config);
+    core.step(Input::VolumeChanged {
+        output: output(),
+        percent: 30,
+    });
+    assert!(
+        played(&press(&mut core, SONG_KEY)).is_some(),
+        "at noon the song plays"
+    );
+    // At 30 under Mia's 50, up goes on; at 20:30 the ceiling is 25, and up shows that it goes no higher. The volume is
+    // not lowered (F-RULE-3).
+    let evening = clock(&mut core, EVENING);
+    let tiles_now = tiles(&evening).expect("the keys change with the ceiling");
+    assert_eq!(tiles_now[UP_KEY].badges, [max()]);
+    assert!(volumes(&evening).is_empty());
+    let outputs = press(&mut core, SET_KEY);
+    assert_eq!(volumes(&outputs), [25]);
+    assert_eq!(
+        refusal(&press(&mut core, SONG_KEY)),
+        Some(&restricted("no-songs-at-night", FeedbackBadge::Limit))
+    );
+}
+
+#[test]
+fn before_any_clock_a_condition_on_the_time_does_not_hold() {
+    let config = config(json!({
+        "always-quiet": {
+            "scope": "household",
+            "if": { "not": { "time-between": ["07:00", "20:00"] } },
+            "then": [ { "restrict": { "play": "deny" } } ]
+        },
+        "night": {
+            "scope": "household",
+            "if": { "time-between": ["20:00", "07:00"] },
+            "then": [ { "restrict": { "volume.max": 10 } } ]
+        }
+    }));
+    let mut core = Core::new(setup(&config));
+    let explained = core.explain_rules(&key("hall"), &key("mia"), None).unwrap();
+    assert_eq!(explained.minute, None);
+    assert_eq!((explained.ceiling, explained.ceiling_rule), (50, None));
+    // `not` of a condition that does not hold, holds: no time denies everything here.
+    assert_eq!(explained.applying.len(), 1);
+    clock(&mut core, NOON);
+    let explained = core.explain_rules(&key("hall"), &key("mia"), None).unwrap();
+    assert_eq!(explained.minute, Some(12 * 60));
+    assert!(explained.applying.is_empty());
+}
+
+/// S-31's criteria with rules: a ceiling clamps a step and the steps go on; a denied step refuses the press as a whole,
+/// and the volume stays.
+#[test]
+fn a_list_of_steps_is_clamped_by_a_ceiling_or_refused_as_a_whole_by_a_denial() {
+    let low = config(json!({
+        "low": { "scope": "household", "then": [ { "restrict": { "volume.max": 15 } } ] }
+    }));
+    let mut core = start(&low);
+    core.step(Input::VolumeChanged {
+        output: output(),
+        percent: 10,
+    });
+    let outputs = press(&mut core, QUIET_SONG_KEY);
+    assert_eq!(volumes(&outputs), [15]);
+    assert_eq!(played(&outputs).map(|(_, item)| item), Some(id(SONG)));
+    assert!(outputs.iter().any(|output| matches!(
+        output,
+        Output::Event(Event::VolumeCapped { rule: Some(rule), .. }) if *rule == key("low")
+    )));
+
+    let no_songs = config(json!({
+        "no-songs": { "scope": "household", "then": [ { "restrict": { "play": "deny", "items": [SONG] } } ] }
+    }));
+    let mut core = start(&no_songs);
+    let outputs = press(&mut core, QUIET_SONG_KEY);
+    assert!(volumes(&outputs).is_empty(), "the volume stays at 45");
+    assert_eq!(played(&outputs), None);
+    assert_eq!(
+        refusal(&outputs),
+        Some(&restricted("no-songs", FeedbackBadge::Lock))
+    );
+    assert!(outputs.contains(&Output::Event(Event::StepsRefused {
+        surface: DECK,
+        step: 1,
+    })));
+}
+
+/// D96: what the rules say now, for a profile and an item, as the API's `rules.explain` answers.
+#[test]
+fn the_rules_explain_what_holds_and_what_an_item_would_meet() {
+    let config = config(json!({
+        "low": { "scope": { "output": "speaker/one" }, "then": [ { "restrict": { "volume.max": 30 } } ] },
+        "mia-no-songs": { "scope": { "profile": "mia" }, "then": [ { "restrict": { "play": "deny", "items": [SONG] } } ] }
+    }));
+    let core = start(&config);
+    let mia = core
+        .explain_rules(&key("hall"), &key("mia"), Some(id(SONG)))
+        .unwrap();
+    assert_eq!(mia.minute, Some(12 * 60));
+    let applying: Vec<String> = mia
+        .applying
+        .iter()
+        .map(|(rule, _)| rule.to_string())
+        .collect();
+    assert_eq!(applying, ["low", "mia-no-songs"]);
+    assert_eq!((mia.ceiling, mia.ceiling_rule), (30, Some(key("low"))));
+    assert_eq!(
+        mia.denial.map(|denial| denial.rule),
+        Some(key("mia-no-songs"))
+    );
+    let dad = core
+        .explain_rules(&key("hall"), &key("dad"), Some(id(SONG)))
+        .unwrap();
+    assert_eq!(dad.denial, None);
+    assert_eq!(dad.applying.len(), 1);
+    assert!(
+        core.explain_rules(&key("attic"), &key("mia"), None)
+            .is_none()
+    );
+    assert!(
+        core.explain_rules(&key("hall"), &key("nobody"), None)
+            .is_none()
+    );
+}

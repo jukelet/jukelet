@@ -43,6 +43,7 @@ fn setup(lockout: Lockout) -> Setup {
         .with_icon(Icon::Emoji("🦄".into()))
         .with_pin();
     Setup {
+        rules: Default::default(),
         stations: vec![StationSetup {
             key: "home".parse().unwrap(),
             profiles: Profiles::new(vec![family, mia_profile], &key("family"))

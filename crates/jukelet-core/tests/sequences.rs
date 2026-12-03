@@ -121,6 +121,7 @@ fn problems_of(gestures: Json) -> Vec<(String, String)> {
 
 fn setup(config: &Config) -> Setup {
     Setup {
+        rules: Default::default(),
         stations: vec![StationSetup {
             key: config.stations[0].key.clone(),
             profiles: config.stations[0].profiles.clone(),
@@ -221,6 +222,7 @@ fn a_ceiling_clamps_the_volume_and_the_steps_go_on() {
         output: key("speaker"),
         asked: 80,
         ceiling: 50,
+        rule: None,
     })));
 }
 
@@ -281,6 +283,7 @@ fn a_volume_step_at_the_ceiling_does_not_stop_a_list() {
         surface: DECK,
         output: key("speaker"),
         reason: VolumeRefusal::Ceiling,
+        rule: None,
     })));
     assert_eq!(asked(&outputs), [(None, Some(id(LULLABY)))]);
 }

@@ -21,6 +21,7 @@ fn core(light: Option<Light>) -> Core {
         gestures: Default::default(),
     });
     Core::new(Setup {
+        rules: Default::default(),
         stations: vec![StationSetup {
             key: "home".parse().unwrap(),
             profiles: Profiles::one(Profile::new(

@@ -71,6 +71,7 @@ fn start() -> Core {
     let mia = Profile::new(key("mia"), "Mia", key("home"));
     let leo = Profile::new(key("leo"), "Leo", key("home"));
     let mut core = Core::new(Setup {
+        rules: Default::default(),
         stations: vec![StationSetup {
             key: key("room"),
             profiles: Profiles::new(vec![mia, leo], &key("mia")).unwrap(),

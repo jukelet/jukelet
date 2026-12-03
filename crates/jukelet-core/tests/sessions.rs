@@ -64,6 +64,7 @@ fn leo() -> Profile {
 
 fn setup(selectable: Vec<Profile>) -> Setup {
     Setup {
+        rules: Default::default(),
         stations: vec![StationSetup {
             key: "home".parse().unwrap(),
             profiles: Profiles::new(selectable, &key("family")).unwrap(),

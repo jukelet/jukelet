@@ -77,6 +77,7 @@ fn library() -> BTreeMap<ConfigKey, Screen> {
 
 fn setup(screens: BTreeMap<ConfigKey, Screen>, home: &str) -> Setup {
     Setup {
+        rules: Default::default(),
         stations: vec![StationSetup {
             key: "home".parse().unwrap(),
             profiles: Profiles::one(Profile::new("family".parse().unwrap(), "Family", key(home))),

@@ -64,6 +64,7 @@ fn setup_with(replay: Replay) -> Setup {
         Screen::new("home".parse().unwrap(), "Start", placements).unwrap(),
     )]);
     Setup {
+        rules: Default::default(),
         stations: vec![StationSetup {
             key: "home".parse().unwrap(),
             profiles: Profiles::one(Profile::new(

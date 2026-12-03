@@ -23,8 +23,13 @@ use crate::gesture::{self, Timings};
 use crate::light::{Dim, Light};
 use crate::profile::{Lockout, Profile, ProfileScreens, Profiles};
 use crate::progress::FinishedRule;
+use crate::rules::{
+    Condition, Feedback, FeedbackBadge, ItemFilter, Limit, Restriction, Rule as RuleSetup, Rules,
+    Scope,
+};
 use crate::series::{Correction, Order, Pattern, SeriesSetup};
 use crate::volume::LOUDEST;
+use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -32,6 +37,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt;
 use jukelet_domain::id::{ConfigKey, ItemId, Slug};
+use jukelet_domain::item::ItemType;
 use jukelet_domain::layout::{self, Anchor, Direction, Grid, Position, Slots};
 use jukelet_domain::screen::{
     Action, Gestures, Layout, MOST_STEPS, Placement, Replay, Screen, Slot, SlotContent, Step,
@@ -77,6 +83,103 @@ pub struct Document {
     /// Lists of items the household makes, static or by a rule (F-COL-1).
     #[serde(default)]
     pub collections: BTreeMap<ConfigKey, CollectionDocument>,
+    /// The household's rules (ADR 0009): so far standing restrictions, `play: deny` and `volume.max` (row B1 of 0.3).
+    #[serde(default)]
+    pub rules: BTreeMap<ConfigKey, RuleDocument>,
+}
+
+/// A rule as written (ADR 0009): whom it binds, when it holds and what it sets. Triggers (`when`), one-off actions
+/// (`do`), counters and templates are not read yet: they come with rows B2 to B4 of 0.3, and are refused until then.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct RuleDocument {
+    /// `household`, or one of `{ profile: … }`, `{ station: … }` and `{ output: <output>/<device> }`.
+    pub scope: ScopeDocument,
+    /// The condition; without it, the rule holds always.
+    #[serde(default, rename = "if")]
+    pub condition: Option<ConditionDocument>,
+    /// What the rule sets while it holds, at least one effect.
+    pub then: Vec<EffectDocument>,
+}
+
+/// A rule's scope as written.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum ScopeDocument {
+    /// `household`.
+    Word(String),
+    Named(NamedScopeDocument),
+}
+
+/// A scope that names a profile, a station or an output: exactly one of them.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct NamedScopeDocument {
+    #[serde(default)]
+    pub profile: Option<ConfigKey>,
+    #[serde(default)]
+    pub station: Option<ConfigKey>,
+    /// `<output instance>/<device>`, as a station names its output.
+    #[serde(default)]
+    pub output: Option<String>,
+}
+
+/// A condition as written: exactly one of its fields.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct ConditionDocument {
+    #[serde(default)]
+    pub all: Option<Vec<ConditionDocument>>,
+    #[serde(default)]
+    pub any: Option<Vec<ConditionDocument>>,
+    #[serde(default)]
+    pub not: Option<Box<ConditionDocument>>,
+    /// The household's time of day from the first, up to the second, as `HH:MM`; over midnight when the second is
+    /// earlier.
+    #[serde(default)]
+    pub time_between: Option<Vec<String>>,
+}
+
+/// An effect of a rule as written: a standing restriction, and the feedback shown when it bites.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct EffectDocument {
+    pub restrict: RestrictDocument,
+    /// Without it, a lock for `play: deny` and "max" for `volume.max`.
+    #[serde(default)]
+    pub feedback: Option<FeedbackDocument>,
+}
+
+/// A restriction as written: one key, `play` or `volume.max`, and for `play` the items it selects (D95).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct RestrictDocument {
+    #[serde(default)]
+    pub play: Option<PlayDocument>,
+    /// The ceiling in per cent. Read wide, so that any whole number out of range is refused with the range.
+    #[serde(default, rename = "volume.max")]
+    pub volume_max: Option<i64>,
+    /// The items `play` selects, with every entry the node lists through them.
+    #[serde(default)]
+    pub items: Option<Vec<ItemReference>>,
+    /// The item types `play` selects, as `episode`.
+    #[serde(default)]
+    pub types: Option<Vec<String>>,
+}
+
+/// The value of `play`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PlayDocument {
+    Deny,
+}
+
+/// What a restriction shows when it bites (F-RULE-5, D97). Spoken messages (`say`) come with row D4 of 0.3.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct FeedbackDocument {
+    /// `limit`, `lock` or `max`.
+    pub badge: String,
 }
 
 /// A collection as written: its name, and either the items it lists (`static`) or the rule that makes them (`smart`).
@@ -999,6 +1102,8 @@ pub struct Config {
     pub series: Vec<SeriesSetup>,
     /// The collections, in the order of their keys (F-COL-1).
     pub collections: Vec<CollectionSetup>,
+    /// The rules, in the order of their keys (ADR 0009).
+    pub rules: Rules,
     /// The household's time zone as written, `Europe/Warsaw`; nothing for the system's (ADR 0018).
     pub timezone: Option<String>,
 }
@@ -2490,6 +2595,7 @@ pub fn validate_with(
 
     let series = series_setups(document, &mut problem);
     let collections = collection_setups(document, &mut items, &mut problem);
+    let rules = rule_setups(document, &mut problem);
 
     match problems.is_empty() {
         true => Ok(Config {
@@ -2506,11 +2612,298 @@ pub fn validate_with(
             gestures: gesture_timings,
             series,
             collections,
+            rules,
             timezone: (document.household.as_ref())
                 .and_then(|household| household.timezone.clone()),
         }),
         false => Err(problems),
     }
+}
+
+/// The rules of the document, each with its scope, condition and restrictions read (ADR 0009, D95 to D98). One with a
+/// problem is left out.
+fn rule_setups(document: &Document, problem: &mut impl FnMut(String, String)) -> Rules {
+    let mut rules = Vec::new();
+    for (key, written) in &document.rules {
+        let at = format!("rules.{key}");
+        let mut fine = true;
+        let mut wrong = |path: String, message: String| {
+            fine = false;
+            problem(path, message);
+        };
+        let scope = rule_scope(document, &format!("{at}.scope"), &written.scope, &mut wrong);
+        let condition = (written.condition.as_ref())
+            .map(|condition| rule_condition(&format!("{at}.if"), condition, 0, &mut wrong));
+        if written.then.is_empty() {
+            wrong(
+                format!("{at}.then"),
+                "a rule sets at least one restriction".into(),
+            );
+        }
+        let mut restrictions = Vec::new();
+        for (index, effect) in written.then.iter().enumerate() {
+            let at = format!("{at}.then.{index}");
+            if let Some(restriction) = restriction(document, &at, effect, &mut wrong) {
+                restrictions.push(restriction);
+            }
+        }
+        if let (true, Some(scope)) = (fine, scope) {
+            rules.push(RuleSetup {
+                key: key.clone(),
+                scope,
+                condition,
+                restrictions,
+            });
+        }
+    }
+    Rules::new(rules)
+}
+
+/// The deepest a condition nests: `all`, `any` and `not` within one another.
+const CONDITION_DEPTH: usize = 8;
+
+fn rule_scope(
+    document: &Document,
+    at: &str,
+    written: &ScopeDocument,
+    problem: &mut impl FnMut(String, String),
+) -> Option<Scope> {
+    match written {
+        ScopeDocument::Word(word) if word == "household" => Some(Scope::Household),
+        ScopeDocument::Word(word) => {
+            problem(
+                at.into(),
+                format!(
+                    "a scope is 'household', or names a profile, a station or an output; found '{word}'"
+                ),
+            );
+            None
+        }
+        ScopeDocument::Named(named) => match (&named.profile, &named.station, &named.output) {
+            (Some(profile), None, None) if document.profiles.contains_key(profile) => {
+                Some(Scope::Profile(profile.clone()))
+            }
+            (Some(profile), None, None) => {
+                problem(
+                    format!("{at}.profile"),
+                    format!("there is no profile '{profile}'"),
+                );
+                None
+            }
+            (None, Some(station), None) if document.stations.contains_key(station) => {
+                Some(Scope::Station(station.clone()))
+            }
+            (None, Some(station), None) => {
+                problem(
+                    format!("{at}.station"),
+                    format!("there is no station '{station}'"),
+                );
+                None
+            }
+            (None, None, Some(output)) => {
+                let played = (document.stations.values()).any(|station| station.output == *output);
+                match output.parse::<ConfigKey>() {
+                    Ok(key) if played => Some(Scope::Output(key)),
+                    _ => {
+                        problem(
+                            format!("{at}.output"),
+                            format!(
+                                "no station plays on '{output}'; an output is written as a station writes it, \
+                                 '<output>/<device>'"
+                            ),
+                        );
+                        None
+                    }
+                }
+            }
+            _ => {
+                problem(
+                    at.into(),
+                    "a scope names exactly one of a profile, a station and an output".into(),
+                );
+                None
+            }
+        },
+    }
+}
+
+/// A condition at `at`, `depth` levels into another; `Condition::All` of nothing stands in for one that is wrong, and
+/// the problem is said.
+fn rule_condition(
+    at: &str,
+    written: &ConditionDocument,
+    depth: usize,
+    problem: &mut dyn FnMut(String, String),
+) -> Condition {
+    let wrong = Condition::All(Vec::new());
+    if depth >= CONDITION_DEPTH {
+        problem(
+            at.into(),
+            format!("conditions nest at most {CONDITION_DEPTH} deep"),
+        );
+        return wrong;
+    }
+    let ConditionDocument {
+        all,
+        any,
+        not,
+        time_between,
+    } = written;
+    let given = [
+        all.is_some(),
+        any.is_some(),
+        not.is_some(),
+        time_between.is_some(),
+    ];
+    if given.iter().filter(|given| **given).count() != 1 {
+        problem(
+            at.into(),
+            "a condition is exactly one of all, any, not and time-between".into(),
+        );
+        return wrong;
+    }
+    let list =
+        |field: &str, conditions: &[ConditionDocument], problem: &mut dyn FnMut(String, String)| {
+            (conditions.iter().enumerate())
+                .map(|(index, condition)| {
+                    let at = format!("{at}.{field}.{index}");
+                    rule_condition(&at, condition, depth + 1, problem)
+                })
+                .collect()
+        };
+    if let Some(all) = all {
+        return Condition::All(list("all", all, problem));
+    }
+    if let Some(any) = any {
+        return Condition::Any(list("any", any, problem));
+    }
+    if let Some(not) = not {
+        let inner = rule_condition(&format!("{at}.not"), not, depth + 1, problem);
+        return Condition::Not(Box::new(inner));
+    }
+    let at = format!("{at}.time-between");
+    let window = time_between.as_deref().unwrap_or_default();
+    let minutes: Vec<Option<u16>> = window.iter().map(|written| minute(written)).collect();
+    match minutes[..] {
+        [Some(from), Some(to)] if from != to => Condition::TimeBetween { from, to },
+        [Some(_), Some(_)] => {
+            problem(
+                at,
+                "a window of time ends at another time than it starts".into(),
+            );
+            wrong
+        }
+        [_, _] => {
+            problem(
+                at,
+                "a time of day is written as HH:MM, from 00:00 to 23:59".into(),
+            );
+            wrong
+        }
+        _ => {
+            problem(
+                at,
+                "a window of time is two times of day, its start and its end".into(),
+            );
+            wrong
+        }
+    }
+}
+
+/// A time of day written `HH:MM`, in minutes after midnight.
+fn minute(written: &str) -> Option<u16> {
+    let (hours, minutes) = written.split_once(':')?;
+    let digits = |part: &str| {
+        (part.len() == 2 && part.bytes().all(|byte| byte.is_ascii_digit()))
+            .then(|| part.parse::<u16>().ok())
+            .flatten()
+    };
+    let (hours, minutes) = (digits(hours)?, digits(minutes)?);
+    (hours < 24 && minutes < 60).then_some(hours * 60 + minutes)
+}
+
+fn restriction(
+    document: &Document,
+    at: &str,
+    written: &EffectDocument,
+    problem: &mut impl FnMut(String, String),
+) -> Option<Restriction> {
+    let restrict = &written.restrict;
+    let at_restrict = format!("{at}.restrict");
+    let limit = match (restrict.play, restrict.volume_max) {
+        (Some(PlayDocument::Deny), None) => {
+            let mut items = BTreeSet::new();
+            for (index, reference) in restrict.items.iter().flatten().enumerate() {
+                let at = format!("{at_restrict}.items.{index}");
+                items.extend(reference_id(document, &at, reference, problem));
+            }
+            let mut types = BTreeSet::new();
+            for (index, written) in restrict.types.iter().flatten().enumerate() {
+                match written.parse::<ItemType>() {
+                    Ok(kind) => {
+                        types.insert(kind);
+                    }
+                    Err(()) => {
+                        let names: Vec<&str> =
+                            ItemType::ALL.iter().map(|kind| kind.as_str()).collect();
+                        let names = names.join(", ");
+                        problem(
+                            format!("{at_restrict}.types.{index}"),
+                            format!("there is no item type '{written}'; the types are {names}"),
+                        );
+                    }
+                }
+            }
+            Limit::PlayDeny(ItemFilter { items, types })
+        }
+        (None, Some(percent)) => {
+            if restrict.items.is_some() || restrict.types.is_some() {
+                problem(
+                    at_restrict.clone(),
+                    "items and types select what play denies; volume.max takes neither".into(),
+                );
+            }
+            match u8::try_from(percent)
+                .ok()
+                .filter(|percent| *percent <= LOUDEST)
+            {
+                Some(percent) => Limit::VolumeMax(percent),
+                None => {
+                    problem(
+                        format!("{at_restrict}.volume.max"),
+                        format!("a volume is from 0 to {LOUDEST} per cent; found {percent}"),
+                    );
+                    return None;
+                }
+            }
+        }
+        _ => {
+            problem(
+                at_restrict,
+                "a restriction sets exactly one key: play or volume.max".into(),
+            );
+            return None;
+        }
+    };
+    let feedback = match &written.feedback {
+        None => Feedback::default_for(&limit),
+        Some(feedback) => {
+            let badge =
+                (FeedbackBadge::ALL.into_iter()).find(|badge| badge.as_str() == feedback.badge);
+            match badge {
+                Some(badge) => Feedback { badge },
+                None => {
+                    let found = &feedback.badge;
+                    problem(
+                        format!("{at}.feedback.badge"),
+                        format!("a badge is limit, lock or max; found '{found}'"),
+                    );
+                    return None;
+                }
+            }
+        }
+    };
+    Some(Restriction { limit, feedback })
 }
 
 /// The item a reference at `at` names: its identifier, or the one derived from where a source has it. Nothing, and a

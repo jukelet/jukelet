@@ -85,6 +85,7 @@ fn node() -> Core {
             gestures: Default::default(),
         });
     Core::new(Setup {
+        rules: Default::default(),
         stations: vec![StationSetup {
             key: "home".parse().unwrap(),
             profiles: Profiles::one(Profile::new(
@@ -750,6 +751,7 @@ fn a_form_that_needs_what_is_away_is_passed_over_and_a_transformer_needs_the_net
         gestures: Default::default(),
     };
     let mut core = Core::new(Setup {
+        rules: Default::default(),
         stations: vec![StationSetup {
             key: "home".parse().unwrap(),
             profiles: Profiles::one(Profile::new(

@@ -533,11 +533,12 @@ fn a_profile_may_return_the_station_to_its_default_after_a_while_alone() {
 
 #[test]
 fn what_the_program_does_not_support_yet_is_refused_not_ignored() {
-    // `rules` is in the schema draft and not built: a document that sets limits must not load without them.
-    let with_rules = format!("{HOUSEHOLD}\nrules:\n  bedtime: {{ template: quiet-hours }}\n");
-    let reported = problems(&with_rules);
+    // Templates of rules are in the schema draft and not built yet (row B4): a document that sets limits with one must
+    // not load without them.
+    let with_template = format!("{HOUSEHOLD}\nrules:\n  bedtime: {{ template: quiet-hours }}\n");
+    let reported = problems(&with_template);
     assert!(
-        reported[0].contains("unknown field `rules`"),
+        reported[0].contains("rules.bedtime.template: unknown field `template`"),
         "{reported:?}"
     );
 }

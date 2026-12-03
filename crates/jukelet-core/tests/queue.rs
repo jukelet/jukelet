@@ -109,6 +109,7 @@ fn merge(into: &mut Json, from: Json) {
 
 fn setup(config: &Config) -> Setup {
     Setup {
+        rules: Default::default(),
         stations: vec![StationSetup {
             key: "home".parse().unwrap(),
             profiles: config.stations[0].profiles.clone(),

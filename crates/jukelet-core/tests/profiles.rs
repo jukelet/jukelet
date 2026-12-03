@@ -79,6 +79,7 @@ fn pass(millis: u32) -> Input {
 /// A station whose default is the family and on which these profiles can be chosen.
 fn setup(selectable: Vec<Profile>) -> Setup {
     Setup {
+        rules: Default::default(),
         stations: vec![StationSetup {
             key: "home".parse().unwrap(),
             profiles: Profiles::new(selectable, &key("family")).unwrap(),
@@ -228,6 +229,7 @@ fn the_active_profile_sets_the_volume_ceiling() {
             surface: DECK,
             output: key("living-room"),
             reason: VolumeRefusal::Ceiling,
+            rule: None,
         }]
     );
 }
