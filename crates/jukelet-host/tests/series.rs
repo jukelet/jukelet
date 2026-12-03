@@ -103,7 +103,7 @@ fn a_series_is_listed_when_the_node_starts_and_kept_across_a_restart() {
     );
 }
 
-/// "Strażak Sam" as a folder of two seasons, each a folder, with a loose special beside them.
+/// "Strażak Sam" as a folder of two seasons, each a folder, with a loose special beside them and a folder in the second.
 fn seasons() -> SimulatedSource {
     let track =
         |id: &str, title: &str| Entry::track(id, title, stream(&format!("http://files/{id}.mp3")));
@@ -117,7 +117,14 @@ fn seasons() -> SimulatedSource {
                 vec![track("sam/1/1", "Pożar"), track("sam/1/2", "Kot")],
             ),
             track("sam/special", "Święta"),
-            Entry::folder("sam/2", "Sezon 2", vec![track("sam/2/1", "Śnieg")]),
+            Entry::folder(
+                "sam/2",
+                "Sezon 2",
+                vec![
+                    track("sam/2/1", "Śnieg"),
+                    Entry::folder("sam/2/cd", "CD", vec![track("sam/2/cd/1", "Lód")]),
+                ],
+            ),
         ],
     )])
 }
@@ -149,8 +156,15 @@ fn a_folder_of_folders_is_a_series_of_seasons_and_a_slow_or_unreachable_source_i
     let of: Vec<usize> = series.entries.iter().map(|entry| entry.season).collect();
     assert_eq!(of, [0, 1, 1, 2]);
 
+    // A folder within a season is not an episode, and the log says so.
+    let log = node.take_log();
+    assert!(
+        log.iter()
+            .any(|line| line.contains("'sam/2/cd' is in the season 'Sezon 2'")),
+        "{log:?}"
+    );
+
     // An hour later the source cannot be reached: the node says so and keeps the list.
-    node.take_log();
     plugins.offline.set(true);
     for _ in 0..36_001 {
         node.advance(Duration::from_millis(100));
