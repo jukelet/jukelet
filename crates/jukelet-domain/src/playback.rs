@@ -7,7 +7,8 @@
 //!
 //! This is the vocabulary of plugin contract 0.2: service URIs, HTTP streams by scheme and local files, each
 //! stream and file with the container and the codec it is stored in, and the file server and the stream proxy.
-//! Accounts, speech, content policy and connectivity are added with the first source or output that needs them.
+//! Accounts, speech and content policy are added with the first source or output that needs them. Whether a form
+//! needs the internet ([`Form::needs_internet`]) is what the connectivity service of ADR 0018 asks of it.
 
 use crate::id::Slug;
 use alloc::string::String;
@@ -195,6 +196,19 @@ impl fmt::Display for NotPlayable {
 impl core::error::Error for NotPlayable {}
 
 impl Form {
+    /// Whether playing the form needs the internet, as far as the form tells: a service's URI does, and so does a
+    /// stream at a host that is not on the local network. A host is local when it is `localhost`, an address of a
+    /// private, loopback or link-local range, a name of one label, such as `nas`, or a name under `.local`, `.lan`,
+    /// `.home.arpa` or `.internal`; every other name is taken for one of the internet, which a household that names its own servers otherwise can see
+    /// as an offline badge while the internet is away. A file on the node never does.
+    pub fn needs_internet(&self) -> bool {
+        match self {
+            Form::ServiceUri { .. } => true,
+            Form::HttpStream { url, .. } => !host_is_local(host_of(url)),
+            Form::LocalFile { .. } => false,
+        }
+    }
+
     /// How the stream or the file is stored; nothing for a service URI, which the service's client plays.
     pub fn encoding(&self) -> Option<&Encoding> {
         match self {
@@ -260,8 +274,91 @@ pub fn resolve(
     })
 }
 
+/// The host of a URL: what follows the scheme, without a user, a port, a path, a query or a fragment.
+fn host_of(url: &str) -> &str {
+    let rest = (url.split_once("://").map(|(_, rest)| rest))
+        .or_else(|| url.strip_prefix("//"))
+        .unwrap_or(url);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    match host.strip_prefix('[') {
+        Some(bracketed) => bracketed.split(']').next().unwrap_or(""),
+        None => host.split(':').next().unwrap_or(""),
+    }
+}
+
+fn host_is_local(host: &str) -> bool {
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    if host.is_empty() || host == "localhost" {
+        return true;
+    }
+    if [".localhost", ".local", ".lan", ".home.arpa", ".internal"]
+        .iter()
+        .any(|suffix| host.ends_with(suffix))
+    {
+        return true;
+    }
+    if let Ok(ip) = host.parse::<core::net::Ipv4Addr>() {
+        return ip.is_private() || ip.is_loopback() || ip.is_link_local() || ip.is_unspecified();
+    }
+    if let Ok(ip) = host.parse::<core::net::Ipv6Addr>() {
+        let first = ip.segments()[0];
+        // Unique local (fc00::/7) and link-local (fe80::/10) addresses, and the loopback.
+        return ip.is_loopback() || (first & 0xfe00) == 0xfc00 || (first & 0xffc0) == 0xfe80;
+    }
+    // A name of one label is found on the local network: the internet has no such names.
+    !host.contains('.')
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_form_needs_the_internet_unless_it_is_on_the_node_or_the_local_network() {
+        let stream = |url: &str| Form::HttpStream {
+            scheme: Scheme::Http,
+            url: url.into(),
+            encoding: Encoding::default(),
+            live: true,
+        };
+        for url in [
+            "http://stream.example.com/radio.mp3",
+            "https://user@icecast.example.org:8000/live?x=1",
+            "http://203.0.113.7/stream",
+            "http://[2001:db8::1]:8000/a",
+            "//stream.example/trojka.aac",
+        ] {
+            assert!(stream(url).needs_internet(), "{url}");
+        }
+        for url in [
+            "http://localhost:7878/media/abc",
+            "http://192.168.1.20:8000/radio",
+            "http://10.0.0.5/a",
+            "http://172.16.4.1/a",
+            "http://127.0.0.1/a",
+            "http://169.254.1.1/a",
+            "http://[fe80::1]/a",
+            "http://[fd00::5]:80/a",
+            "http://nas.local/music.mp3",
+            "http://Music.LAN./a",
+            "http://server.home.arpa/a",
+            "http://nas:8080/a",
+        ] {
+            assert!(!stream(url).needs_internet(), "{url}");
+        }
+        let service = Form::ServiceUri {
+            service: "spotify".parse().unwrap(),
+            uri: "spotify:track:1".into(),
+        };
+        assert!(service.needs_internet());
+        let file = Form::LocalFile {
+            path: "/media/a.mp3".into(),
+            encoding: Encoding::default(),
+        };
+        assert!(!file.needs_internet());
+    }
+
     use super::*;
     use alloc::string::ToString;
     use alloc::vec;
