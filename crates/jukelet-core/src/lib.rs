@@ -40,8 +40,8 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 use behaviour::{
-    BY_TITLE, Behaviours, Context, HIDDEN, LABEL, LONG_PRESS, NEXT, NONE, ON_ENTER, PLAY, RESUME,
-    SERIES, SERIES_MODE, SHUFFLE, SORT, Value,
+    BY_TITLE, Behaviours, CONTAINER, Context, HIDDEN, LABEL, LONG_PRESS, NEXT, NEXTS, NONE,
+    ON_ENTER, PLAY, RESUME, SERIES, SERIES_MODE, SHUFFLE, SORT, Value,
 };
 use gesture::{Formed, Keys};
 use jukelet_domain::id::{ConfigKey, ItemId};
@@ -224,8 +224,9 @@ pub enum Input {
     },
     /// The source listed the entries of a container that a press on `surface` entered, as [`Effect::ListEntries`]
     /// asked: they are shown on a list of their own (`core.on-enter`, F-BEH-2), in the order `core.sort` says and
-    /// without those hidden for the active profile (`core.hidden`). A surface that went elsewhere since the press is
-    /// left where it is, and so is one that pressed something else since.
+    /// without those hidden for the active profile (`core.hidden`), or, where `core.on-enter` says `play`, the first
+    /// of them plays with the others after it (D74). A surface that went elsewhere since the press is left where it is,
+    /// and so is one that pressed something else since.
     EntriesListed {
         surface: SurfaceId,
         item: ItemId,
@@ -830,6 +831,19 @@ struct Entering {
     /// The screen and page the surface showed: the list opens, or the key is marked, only while it is the same.
     at: Option<(ScreenId, usize)>,
     from: Option<Origin>,
+    /// What comes of the entries: a list, or the first of them playing ([`Enter::List`], [`Enter::Entries`]).
+    then: Enter,
+}
+
+/// What a press on a container does (`core.on-enter`, F-BEH-2; D74).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Enter {
+    /// Its entries are shown on a list of their own.
+    List,
+    /// It plays as a whole, in a form its source offers it in.
+    Whole,
+    /// Its entries play one after another from the first that plays, as `core.next` says.
+    Entries,
 }
 
 #[derive(Debug, Clone)]
@@ -1390,10 +1404,10 @@ impl Core {
             }
             Pressed::Digit { digit } => self.digit(s, surface, digit),
             Pressed::Item { item, origin } => {
-                let entered = (self.playback.item(item)).filter(|known| {
-                    known.has_children && !self.plays_whole(s, known, origin.as_ref())
-                });
-                if entered.is_some() {
+                let enter = (self.playback.item(item))
+                    .filter(|known| known.has_children)
+                    .map(|known| self.enter(s, known, origin.as_ref()));
+                if let Some(then @ (Enter::List | Enter::Entries)) = enter {
                     let at = self.stations[s].navigation.at(surface);
                     let from = origin;
                     self.entering.insert(
@@ -1403,21 +1417,13 @@ impl Core {
                             key,
                             at,
                             from,
+                            then,
                         },
                     );
                     return vec![Output::Effect(Effect::ListEntries { surface, item })];
                 }
-                // The item that plays now, pressed again by its owner, goes on from where it is.
-                let active = self.stations[s].active.clone();
-                let start_ms = (self.playback.here(&output, item, &active))
-                    .unwrap_or_else(|| self.progresses.start(&active, item));
                 let queue = self.queue(s, item, origin.as_ref());
-                let outputs =
-                    (self.playback).play(&output, surface, item, origin, &active, start_ms, queue);
-                if matches!(outputs[..], [Output::Event(Event::PlayRefused { .. })]) {
-                    self.stations[s].navigation.refuse(surface, key);
-                }
-                outputs
+                self.start(s, surface, key, item, origin, queue)
             }
             Pressed::Series { series, origin } => {
                 let active = self.stations[s].active.clone();
@@ -1534,14 +1540,84 @@ impl Core {
         outputs
     }
 
-    /// Whether a press on a container on the station `s` plays it as a whole rather than listing its entries:
-    /// `core.on-enter` says `play` for it where it was pressed, and its source offers it in a form that the station's
-    /// output plays (F-BEH-2). Otherwise its entries are listed, so that the press leads somewhere.
-    fn plays_whole(&self, s: usize, container: &Item, from: Option<&Origin>) -> bool {
+    /// What a press on a container on the station `s` does (F-BEH-2, D74). Where `core.on-enter` says `play` for it,
+    /// it plays as a whole if its source offers it in a form that the station's output plays, and its entries play one
+    /// after another otherwise, as a folder's files do. Its entries are listed where `core.on-enter` says `list`, and
+    /// while the station's output is away, so that the press leads somewhere.
+    fn enter(&self, s: usize, container: &Item, from: Option<&Origin>) -> Enter {
         let station = &self.stations[s];
         let context = context(&station.active, container, from);
         let play = matches!(self.behaviours.value(ON_ENTER, &context), Some(Value::Text(word)) if word == PLAY);
-        play && self.playback.playable(&station.output, container)
+        match play {
+            true if self.playback.playable(&station.output, container) => Enter::Whole,
+            true if self.playback.attached(&station.output) => Enter::Entries,
+            _ => Enter::List,
+        }
+    }
+
+    /// Plays `item`, pressed with `key` on `surface` of the station `s`, with the queue that follows it, for the
+    /// station's active profile. The item that plays now, pressed again by its owner, goes on from where it is; another
+    /// starts where the profile left it. A press the output cannot take marks its key.
+    fn start(
+        &mut self,
+        s: usize,
+        surface: SurfaceId,
+        key: usize,
+        item: ItemId,
+        origin: Option<Origin>,
+        queue: Option<Queue>,
+    ) -> Vec<Output> {
+        let output = self.stations[s].output.clone();
+        let active = self.stations[s].active.clone();
+        let start_ms = (self.playback.here(&output, item, &active))
+            .unwrap_or_else(|| self.progresses.start(&active, item));
+        let outputs =
+            (self.playback).play(&output, surface, item, origin, &active, start_ms, queue);
+        if matches!(outputs[..], [Output::Event(Event::PlayRefused { .. })]) {
+            self.stations[s].navigation.refuse(surface, key);
+        }
+        outputs
+    }
+
+    /// The entry a container entered on the station `s` to play its entries (D74) starts with: the first of its list
+    /// that the station's output plays, or one of them drawn now where `core.next` says `shuffle`. None if none plays.
+    fn first_entry(&mut self, s: usize, container: ItemId) -> Option<ItemId> {
+        let output = &self.stations[s].output;
+        let entries: Vec<ItemId> = (self.list_order(s, container)?.into_iter())
+            .map(|(_, entry)| entry)
+            .filter(|entry| !entry.has_children && self.playback.playable(output, entry))
+            .map(|entry| entry.id)
+            .collect();
+        match self.next_of(s, container) {
+            SHUFFLE if !entries.is_empty() => Some(entries[self.draw(entries.len())]),
+            _ => entries.first().copied(),
+        }
+    }
+
+    /// What `core.next` says for a container whose list the station `s` has, for the station's active profile where
+    /// the container was entered.
+    fn next_of(&self, s: usize, container: ItemId) -> &'static str {
+        let station = &self.stations[s];
+        let value = (station.lists.get(&container))
+            .zip(self.playback.item(container))
+            .and_then(|(list, known)| {
+                (self.behaviours).value(NEXT, &context(&station.active, known, list.from.as_ref()))
+            });
+        match value {
+            Some(Value::Text(word)) => (NEXTS.into_iter())
+                .find(|next| next == word)
+                .unwrap_or(CONTAINER),
+            _ => CONTAINER,
+        }
+    }
+
+    /// A number below `below`, which is not zero, drawn from the core's sequence. The core has no source of chance:
+    /// the numbers drawn after each start of the node are the same.
+    fn draw(&mut self, below: usize) -> usize {
+        self.draws ^= self.draws << 13;
+        self.draws ^= self.draws >> 7;
+        self.draws ^= self.draws << 17;
+        (self.draws % below as u64) as usize
     }
 
     /// A press on next (`by` 1) or previous (-1) on the station `s`: the item next to the session of the station's
@@ -1588,16 +1664,15 @@ impl Core {
         let ScreenId::Children(container) = from?.screen else {
             return None;
         };
+        self.queue_in(s, container, item)
+    }
+
+    /// What plays after `item` of the list of `container` that the station `s` has: the entries the station's output
+    /// plays, in the order the list shows them, or as `core.next` draws them (D24, D32).
+    fn queue_in(&mut self, s: usize, container: ItemId, item: ItemId) -> Option<Queue> {
         let station = &self.stations[s];
-        let list = station.lists.get(&container)?;
-        let known = self.playback.item(container)?;
-        let next = self
-            .behaviours
-            .value(NEXT, &context(&station.active, known, list.from.as_ref()));
-        let next = match next {
-            Some(Value::Text(word)) => word.as_str(),
-            _ => "",
-        };
+        station.lists.get(&container)?;
+        let next = self.next_of(s, container);
         // `series` follows the series the entry is in, in the series' order, and else the container's list.
         let series = (next == SERIES)
             .then(|| (self.series).containing(item, |entry| self.usable(s, entry)))
@@ -1618,10 +1693,7 @@ impl Core {
             items.swap(0, at);
             at = 0;
             for last in (2..items.len()).rev() {
-                self.draws ^= self.draws << 13;
-                self.draws ^= self.draws >> 7;
-                self.draws ^= self.draws << 17;
-                let other = 1 + (self.draws % last as u64) as usize;
+                let other = 1 + self.draw(last);
                 items.swap(last, other);
             }
         }
@@ -2083,7 +2155,23 @@ impl Core {
         }
         self.playback.learn(&entries);
         let from = entering.from;
-        self.stations[s].lists.insert(item, List { entries, from });
+        self.stations[s].lists.insert(
+            item,
+            List {
+                entries,
+                from: from.clone(),
+            },
+        );
+        // A container entered to play its entries plays the first; if none plays on the station's output, its list
+        // shows what is there, so that the press leads somewhere.
+        if entering.then == Enter::Entries
+            && let Some(first) = self.first_entry(s, item)
+        {
+            let queue = self.queue_in(s, item, first);
+            let outputs = self.start(s, surface, entering.key, first, from, queue);
+            self.forget_lists();
+            return outputs;
+        }
         let screen = self.list_screen(s, item);
         let navigation = &mut self.stations[s].navigation;
         let outputs = match screen {

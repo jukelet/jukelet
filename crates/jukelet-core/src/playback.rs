@@ -438,6 +438,11 @@ impl Playback {
         })
     }
 
+    /// Whether `output` is attached: it takes what Jukelet plays.
+    pub(crate) fn attached(&self, output: &ConfigKey) -> bool {
+        self.outputs.contains_key(output)
+    }
+
     /// An output that attaches again starts with nothing playing: what it did meanwhile was not Jukelet's.
     pub(crate) fn attach(&mut self, output: ConfigKey, accepts: Accepts) -> Vec<Output> {
         self.outputs.insert(
