@@ -707,7 +707,7 @@ external-programs: []
 
 The WIT in this document is a draft of the whole contract. The part that exists is
 `crates/jukelet-plugin-api/wit/plugin.wit`, version 0.5.0: the interfaces `types`, `source`, `output`, `surface`
-and `host-events`, each cut down to what milestone 0.1 uses. When the draft first met `wasm-tools` 1.252.0
+and `host-events`, each cut down to what milestones 0.1 and 0.2 use. When the draft first met `wasm-tools` 1.252.0
 on 2026-11-29 it did not parse as one package: the worlds import host interfaces (`host-log`, `host-store` and
 others) that section 10 shows only as a selection. The contract therefore imports `host-events` alone.
 

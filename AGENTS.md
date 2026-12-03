@@ -5,13 +5,14 @@ a household, with profiles, limits and plugins. It is written from scratch in Ru
 
 ## State of the project
 
-- The specification and architecture are written, and the code of milestone **M0** in `docs/roadmap.md` exists:
-  a walking skeleton with simulators and no real devices. `cargo demo` starts it; `README.md` and
+- The specification and architecture are written, and the code of milestones **M0**, **0.1** and **0.2** in
+  `docs/roadmap.md` exists: a walking skeleton with simulators, then real devices (Stream Deck, Sonos, the node's
+  own audio), profiles, series, favourites, gestures and collections. `cargo demo` starts the demo; `README.md` and
   `CONTRIBUTING.md` say how to build, test and run every part. What M0 still lacks is in the open work of
-  `docs/README.md`. The next milestone is **0.1**, the first with real devices.
-- `docs/plan-0.1.md` orders the work of 0.1 into stages. A session works on one stage: it starts from that plan,
-  marks what it finished, and writes into the repository whatever the next session must know. Nothing carries
-  over in a conversation.
+  `docs/README.md`. The milestone under way is **0.3**.
+- `docs/plan-0.3.md` orders the work of 0.3 into stages, as `plan-0.1.md` and `plan-0.2.md` did for theirs. A
+  session works on one stage: it starts from that plan, marks what it finished, and writes into the repository
+  whatever the next session must know. Nothing carries over in a conversation.
 - `docs/README.md` is the entry point: reading order, new requirement identifiers and open work.
 - `spikes/` holds throwaway checks made for ADR 0002. They are evidence, not a base to build on, and each has its
   own workspace. Do not add them to the production workspace.
