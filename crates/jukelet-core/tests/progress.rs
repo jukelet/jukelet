@@ -76,6 +76,7 @@ fn setup(rule: FinishedRule) -> Setup {
         household_slots: Vec::new(),
         finished_rule: rule,
         gestures: Default::default(),
+        series: Vec::new(),
     }
 }
 

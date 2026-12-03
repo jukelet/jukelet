@@ -58,6 +58,7 @@ fn setup(ceiling: u8) -> Setup {
         household_slots: Vec::new(),
         finished_rule: Default::default(),
         gestures: Default::default(),
+        series: Vec::new(),
     }
 }
 

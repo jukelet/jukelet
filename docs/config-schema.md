@@ -786,6 +786,46 @@ Since milestone 0.2, row D2 (2026-12-01), a node keeps how far each profile got 
 - Not built: the draft's `progress: false` on a profile, the settable interval, and editing progress (F-PRG-5, with
   series in row D4).
 
+### Series as built
+
+Since milestone 0.2, row D4 (2026-12-03), the section `series` makes series from a source's structure (ADR 0012,
+F-PRG-2, F-PRG-8, decisions D61 to D64):
+
+```yaml
+series:
+  sam:
+    name: Strażak Sam
+    recipe:
+      from: { source: files, path: Strażak Sam }
+      order: number                    # source (the default), number, released or title-pattern
+      # title-pattern: "S{season}E{episode}"   with order: title-pattern
+    corrections:
+      - { hide: { source: files, path: Strażak Sam/intro.mp3 } }
+      - { rename: itm_…, name: "1. W górach" }
+      - { move: itm_…, after: itm_… }  # without after: to the front
+```
+
+- The recipe's `from` is a container at a source. Each of its entries that is a container is a season of that entry's
+  entries; the entries that are not containers are a season of their own, named after the series and first. A
+  container without containers in it is one season (D64). Seasons keep their source's order, and the entries of each
+  are ordered as `order` says: `source`, as the source lists them; `number`, by disc and track from the files' tags, an
+  entry without a disc on the first; `released`, by the moment of release, the earliest first; `title-pattern`, by the
+  season and episode numbers that the pattern finds anywhere in a title, without regard to case. The pattern has
+  `{episode}` once, `{season}` at most once, and text between two numbers. Entries that an order has nothing for come
+  after the others; entries it cannot tell apart keep the source's order. The draft's `order: [album-date,
+  track-number]` list and `kind: albums` are not read: a container's own structure says what its seasons are.
+- The list a recipe made is kept in the node's state, the collection `series` (D62), with the time it was last
+  refreshed. It is listed when the node starts, when the series' recipe changes, and every hour while the node runs
+  (D63); the API's `series.refresh` comes with the commands of row D4. A refresh keeps the entries in their order,
+  appends new ones in the recipe's order, and keeps an entry that its source no longer lists as lost. A recipe that
+  changed makes the list anew. A source that cannot be reached leaves the list as it was kept, and the log says so.
+- Corrections name entries by identifier or at their source and are applied in order to the kept list, each time:
+  `hide` leaves an entry out of the series, `rename` shows it with another name, `move` puts it after another entry
+  or, without `after`, to the front. One that names an entry the list does not have changes nothing. The draft's
+  insert and remove are not built: a hidden entry is removed, and an item that is not at the recipe's source is not an
+  entry.
+- Not built yet: the "continue series" tile, the modes, the badge, and the API's commands (the rest of row D4).
+
 ### Layers as built
 
 Since milestone 0.1 (2026-11-30) a configuration is read as the layers `defaults`, `files` and `managed`

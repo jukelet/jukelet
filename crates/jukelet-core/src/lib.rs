@@ -22,6 +22,7 @@ mod navigation;
 mod playback;
 pub mod profile;
 pub mod progress;
+pub mod series;
 pub mod storage;
 mod volume;
 
@@ -78,6 +79,8 @@ pub struct Setup {
     pub finished_rule: progress::FinishedRule,
     /// How long a key is held for a long press, and how soon a second press makes a double one (D27, D59).
     pub gestures: Timings,
+    /// The series, made by their recipes from what the host lists ([`Effect::ListSeries`]).
+    pub series: Vec<series::SeriesSetup>,
 }
 
 /// What a station is set up with: a place in the home with its surfaces, its output and the profiles that listen there
@@ -229,6 +232,18 @@ pub enum Input {
     /// The source did not list the entries: the key that was pressed is marked as refused, if the surface still shows
     /// it.
     EntriesNotListed { surface: SurfaceId, item: ItemId },
+    /// What the source of a series' recipe listed at `at` (seconds since 1970 in UTC, as the host's clock has it), as
+    /// [`Effect::ListSeries`] asked: the list kept is refreshed and kept again ([`Event::SeriesRefreshed`]).
+    SeriesListed {
+        series: ConfigKey,
+        at: i64,
+        seasons: Vec<series::ListedSeason>,
+    },
+    /// The source of a series' recipe did not list it: the series plays from the list it kept, and is asked again
+    /// after [`series::REFRESH_EVERY`].
+    SeriesNotListed { series: ConfigKey },
+    /// Someone asked for a series to be listed now (D63): the host is asked, unless it was and has not answered.
+    RefreshSeries { series: ConfigKey },
 }
 
 /// One request to an output to play something. The core numbers its requests, and the output names the request
@@ -427,6 +442,14 @@ pub enum Event {
         collection: String,
         key: String,
     },
+    /// A series' list was made or refreshed from its source: it has `entries` before the corrections, lost ones
+    /// included, `added` of them new and `lost` no longer listed by the source.
+    SeriesRefreshed {
+        series: ConfigKey,
+        entries: usize,
+        added: usize,
+        lost: usize,
+    },
     /// A press entered a container whose source did not list its entries.
     EntriesNotListed {
         surface: SurfaceId,
@@ -523,6 +546,10 @@ pub enum Effect {
     ListEntries { surface: SurfaceId, item: ItemId },
     /// Set the output's volume, in per cent. The output reports the volume it took with [`Input::VolumeChanged`].
     SetVolume { output: ConfigKey, percent: u8 },
+    /// List the container of the series' recipe and, for each of its entries that is a container, that entry's
+    /// entries, each a season (D64); a container without such entries is one season. Answer with
+    /// [`Input::SeriesListed`] or [`Input::SeriesNotListed`].
+    ListSeries { series: ConfigKey },
     /// Apply these writes to the node's store, all of them or none (ADR 0006). The writes of one step are one batch,
     /// which keeps, say, a journal entry and the record it changes in step when the power is cut (NF-REL-2). A store
     /// that does not take them is answered with [`Input::StoreFailed`].
@@ -558,6 +585,8 @@ pub struct Core {
     pending: Vec<storage::Write>,
     /// How far each profile got in each item (ADR 0012).
     progresses: progress::Progresses,
+    /// The series and the lists their recipes made (ADR 0012).
+    series: series::AllSeries,
     /// The presses that entered a container whose entries were asked for, by surface.
     entering: BTreeMap<SurfaceId, Entering>,
     household_slots: Vec<Slot>,
@@ -696,6 +725,7 @@ impl Core {
             lockouts: BTreeMap::new(),
             pending: Vec::new(),
             progresses: progress::Progresses::new(setup.finished_rule),
+            series: series::AllSeries::new(setup.series),
             entering: BTreeMap::new(),
             household_slots: setup.household_slots,
             keys: BTreeMap::new(),
@@ -749,6 +779,22 @@ impl Core {
     /// come back to, or that an output plays or may play again.
     pub fn knows(&self, item: ItemId) -> bool {
         self.playback.item(item).is_some()
+    }
+
+    /// A series as the household sees it: its list, with the corrections applied; nothing for a series the
+    /// configuration does not have.
+    pub fn series(&self, key: &ConfigKey) -> Option<series::Series> {
+        self.series.series(key)
+    }
+
+    /// The setup of a series, with its recipe.
+    pub fn series_setup(&self, key: &ConfigKey) -> Option<&series::SeriesSetup> {
+        self.series.setup(key)
+    }
+
+    /// The keys of the configuration's series.
+    pub fn series_keys(&self) -> impl Iterator<Item = &ConfigKey> {
+        self.series.keys()
     }
 
     /// How far `profile` got in `item` (F-PRG-1), if it began it.
@@ -858,12 +904,13 @@ impl Core {
 
     /// Whether anything the core does depends on time going by: a profile that returns to the default, a surface that
     /// may dim, a start that may time out, a mark of a start that did not play that goes after a while, or an answer an
-    /// output owes. A host need not tell a core that waits for nothing how much time went by.
+    /// output owes, or a series to list again. A host need not tell a core that waits for nothing how much time went by.
     pub fn waits(&self) -> bool {
         self.playback.waits()
             || self.volumes.waits()
             || self.stations.iter().any(Station::waits)
             || self.keys.values().any(Keys::waits)
+            || self.series.waits()
     }
 
     /// Whether a key that is down or waits for a second press counts the time (F-ACT-7): the times of its gestures
@@ -1237,9 +1284,11 @@ impl Core {
             lists.retain(|item, _| navigation.made().any(|id| *id == ScreenId::Children(*item)));
         }
         let stations = &self.stations;
+        let series = &self.series;
         self.playback.forget_listed(|item| {
-            (stations.iter().flat_map(|station| station.lists.values()))
-                .any(|list| list.entries.iter().any(|entry| entry.id == item))
+            series.has(item)
+                || (stations.iter().flat_map(|station| station.lists.values()))
+                    .any(|list| list.entries.iter().any(|entry| entry.id == item))
         });
     }
 
@@ -1892,8 +1941,11 @@ impl Core {
                 records,
             } => match collection.as_str() {
                 PIN => self.restore_lockouts(&records),
-                progress::COLLECTION => {
-                    let unread = self.progresses.restore(records);
+                progress::COLLECTION | series::COLLECTION => {
+                    let unread = match collection.as_str() {
+                        series::COLLECTION => self.series.restore(records),
+                        _ => self.progresses.restore(records),
+                    };
                     (unread.into_iter())
                         .map(|key| {
                             Output::Event(Event::StateNotRead {
@@ -1930,8 +1982,40 @@ impl Core {
                 entries,
             } => self.listed(surface, item, entries),
             Input::EntriesNotListed { surface, item } => self.not_listed(surface, item),
+            Input::SeriesListed {
+                series,
+                at,
+                seasons,
+            } => {
+                let entries: Vec<Item> = (seasons.iter())
+                    .flat_map(|season| season.entries.iter().map(|entry| entry.item.clone()))
+                    .collect();
+                match self.series.listed(&series, at, seasons) {
+                    Some((write, refreshed)) => {
+                        self.playback.learn(&entries);
+                        self.pending.push(write);
+                        vec![Output::Event(Event::SeriesRefreshed {
+                            series,
+                            entries: refreshed.entries,
+                            added: refreshed.added,
+                            lost: refreshed.lost,
+                        })]
+                    }
+                    None => Vec::new(),
+                }
+            }
+            Input::SeriesNotListed { series } => {
+                self.series.not_listed(&series);
+                Vec::new()
+            }
+            Input::RefreshSeries { series } => match self.series.refresh(&series) {
+                Some(true) => vec![Output::Effect(Effect::ListSeries { series })],
+                _ => Vec::new(),
+            },
             Input::TimePassed { millis } => {
-                let mut outputs = Vec::new();
+                let mut outputs: Vec<Output> = (self.series.pass(millis).into_iter())
+                    .map(|series| Output::Effect(Effect::ListSeries { series }))
+                    .collect();
                 // A key that is down or waits for a second press is someone at the station: its surface does not dim
                 // under the finger and the station does not go back to its default profile, so that the gesture acts
                 // on what was seen when the key went down.
@@ -2013,7 +2097,9 @@ impl Core {
                     household_slots,
                     finished_rule,
                     gestures,
+                    series,
                 } = *setup;
+                self.series.set(series);
                 let same_items = self.playback.has_items(&items);
                 // What the household shares changes first: the stations' lists and screens are made again from it.
                 self.screens = screens;
@@ -2303,7 +2389,7 @@ fn pin_screen(profile: &Profile, shown: PinShown, slots: &[Slot]) -> Screen {
 
 /// The collections the core keeps across a restart: the host reads each one whole when the core is created and gives
 /// it with [`Input::Restored`]. Journals are not read at the start; history is read where it is shown.
-pub const RESTORED: &[&str] = &[PIN, progress::COLLECTION];
+pub const RESTORED: &[&str] = &[PIN, progress::COLLECTION, series::COLLECTION];
 
 /// The collection of what wrong PINs did: a record `lockout/<station>` for each station, the count of wrong PINs in a
 /// row on it and the time the lock they set still has, in milliseconds, as `2:` or `0:300000`. A record `lockout`
@@ -2361,6 +2447,7 @@ mod tests {
             household_slots: Vec::new(),
             finished_rule: Default::default(),
             gestures: Default::default(),
+            series: Vec::new(),
         })
     }
 
