@@ -24,6 +24,7 @@ pub mod profile;
 pub mod progress;
 pub mod series;
 pub mod storage;
+pub mod time;
 mod volume;
 
 pub use gesture::{Gesture, Timings};
@@ -244,6 +245,10 @@ pub enum Input {
     SeriesNotListed { series: ConfigKey },
     /// Someone asked for a series to be listed now (D63): the host is asked, unless it was and has not answered.
     RefreshSeries { series: ConfigKey },
+    /// What the host's clock says now (ADR 0018): the core's only clock. The host reads it when the node starts, after
+    /// the core's collections are restored, and again every few seconds while it runs; the time service of
+    /// [`time`] makes of it the time it reports, with its confidence, and the household date.
+    ClockRead { reading: time::Reading },
 }
 
 /// One request to an output to play something. The core numbers its requests, and the output names the request
@@ -461,6 +466,15 @@ pub enum Event {
         output: ConfigKey,
         reason: VolumeRefusal,
     },
+    /// The time is trusted or uncertain from now on (ADR 0018); said with the first reading of the clock too.
+    ClockConfidenceChanged {
+        confidence: time::Confidence,
+    },
+    /// The household date is this day from now on: the first one the node knows, or the next. It only moves forward
+    /// (ADR 0018).
+    HouseholdDateChanged {
+        date: time::Date,
+    },
 }
 
 /// What came of checking a PIN.
@@ -595,6 +609,8 @@ pub struct Core {
     timings: Timings,
     /// The number of the last PIN check asked for, on any station.
     checks: u32,
+    /// The time service (ADR 0018).
+    clock: time::Clock,
     /// The state of the generator that draws the order of a shuffled queue. The core has no clock and no source of
     /// chance: the order differs from one press to the next, not from one start of the node to the next.
     draws: u64,
@@ -731,6 +747,7 @@ impl Core {
             keys: BTreeMap::new(),
             timings: setup.gestures,
             checks: 0,
+            clock: time::Clock::default(),
             draws: 0x9E37_79B9_7F4A_7C15,
         };
         core.settle_ceilings();
@@ -900,6 +917,12 @@ impl Core {
             state: session.state(),
             surface: session.surface,
         })
+    }
+
+    /// What the time service says now (ADR 0018): the time of the last [`Input::ClockRead`], with its confidence, and the
+    /// household date; nothing before the first reading.
+    pub fn now(&self) -> Option<time::Now> {
+        self.clock.now()
     }
 
     /// Whether anything the core does depends on time going by: a profile that returns to the default, a surface that
@@ -1941,13 +1964,14 @@ impl Core {
                 records,
             } => match collection.as_str() {
                 PIN => self.restore_lockouts(&records),
-                progress::COLLECTION | series::COLLECTION => {
+                progress::COLLECTION | series::COLLECTION | time::COLLECTION => {
                     let unread = match collection.as_str() {
                         series::COLLECTION => {
                             let (unread, writes) = self.series.restore(records);
                             self.pending.extend(writes);
                             unread
                         }
+                        time::COLLECTION => self.clock.restore(records),
                         _ => self.progresses.restore(records),
                     };
                     (unread.into_iter())
@@ -1972,7 +1996,17 @@ impl Core {
             }
             Input::ShuttingDown => {
                 self.playback.shut_down();
+                self.pending.extend(self.clock.keep());
                 Vec::new()
+            }
+            Input::ClockRead { reading } => {
+                let (changes, write) = self.clock.read(reading);
+                self.pending.extend(write);
+                let confidence = (changes.confidence.into_iter())
+                    .map(|confidence| Event::ClockConfidenceChanged { confidence });
+                let date =
+                    (changes.date.into_iter()).map(|date| Event::HouseholdDateChanged { date });
+                confidence.chain(date).map(Output::Event).collect()
             }
             Input::StoreFailed { reason } => vec![Output::Event(Event::StateNotKept { reason })],
             Input::PinChecked {
@@ -2394,7 +2428,12 @@ fn pin_screen(profile: &Profile, shown: PinShown, slots: &[Slot]) -> Screen {
 
 /// The collections the core keeps across a restart: the host reads each one whole when the core is created and gives
 /// it with [`Input::Restored`]. Journals are not read at the start; history is read where it is shown.
-pub const RESTORED: &[&str] = &[PIN, progress::COLLECTION, series::COLLECTION];
+pub const RESTORED: &[&str] = &[
+    PIN,
+    progress::COLLECTION,
+    series::COLLECTION,
+    time::COLLECTION,
+];
 
 /// The collection of what wrong PINs did: a record `lockout/<station>` for each station, the count of wrong PINs in a
 /// row on it and the time the lock they set still has, in milliseconds, as `2:` or `0:300000`. A record `lockout`
