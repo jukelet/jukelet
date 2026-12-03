@@ -2095,12 +2095,9 @@ pub fn validate_with(
             // with the profile's icon is said once, where the profile writes it.
             let mut label = placement.label.clone();
             let mut icon = icon;
-            // A key into a tree is named after its node's key, or its source's, unless the placement says otherwise.
+            // A key into a tree is named after its node, unless the placement says otherwise.
             if let Some(node) = &explored {
-                label.get_or_insert_with(|| match &node.node {
-                    Some(key) => key.rsplit('/').next().unwrap_or(key).into(),
-                    None => format!("{}", node.source),
-                });
+                label.get_or_insert_with(|| node.short_name());
             }
             if let Some(Target::Profile(profile)) = &target
                 && let Some(written) = document.profiles.get(profile)

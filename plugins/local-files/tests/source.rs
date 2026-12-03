@@ -397,7 +397,7 @@ fn folders_are_nodes_and_audio_files_their_entries() {
     assert_eq!(
         named,
         [
-            ("Empty", "Empty", NodeKind::Listing),
+            ("Empty", "Empty", NodeKind::Category),
             ("Music", "Music", NodeKind::Category),
             ("Stories", "Stories", NodeKind::Category),
             (".", "tree", NodeKind::Listing),

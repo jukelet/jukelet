@@ -34,22 +34,18 @@ impl LocalFiles {
         Ok(names)
     }
 
-    /// The node of a folder with this identifier.
+    /// The node of a folder with this identifier. A folder is a category, whether or not it holds folders: telling
+    /// would read every folder of a page of nodes, for a hint.
     fn node(&self, id: String, path: &Path) -> Node {
         let named = path
             .file_name()
             .and_then(|name| name.to_str())
             .unwrap_or(&id);
-        let has_folders = (self.names_of(path, true)).is_ok_and(|folders| !folders.is_empty());
         Node {
             name: composed(named),
             key: id,
             icon: None,
-            kind: if has_folders {
-                NodeKind::Category
-            } else {
-                NodeKind::Listing
-            },
+            kind: NodeKind::Category,
             explicit: None,
         }
     }

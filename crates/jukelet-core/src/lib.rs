@@ -2038,15 +2038,15 @@ impl Core {
     }
 
     /// The name a node of a tree is known by on the station `s`: as a screen of the station's lists it among the child
-    /// nodes of another, and else its key's last part, or the source's key for the top of the tree.
+    /// nodes of another of the same source, and else as [`NodeAt::short_name`] says.
     fn node_name(&self, s: usize, node: &NodeAt) -> String {
-        let listed = (self.stations[s].trees.values())
-            .flat_map(|branch| branch.nodes.iter())
+        let listed = (self.stations[s].trees.iter())
+            .filter(|(at, _)| at.source == node.source)
+            .flat_map(|(_, branch)| branch.nodes.iter())
             .find(|child| Some(&child.key) == node.node.as_ref());
-        match (listed, &node.node) {
-            (Some(child), _) => child.name.clone(),
-            (None, Some(key)) => key.rsplit('/').next().unwrap_or(key).into(),
-            (None, None) => format!("{}", node.source),
+        match listed {
+            Some(child) => child.name.clone(),
+            None => node.short_name(),
         }
     }
 
@@ -3448,8 +3448,6 @@ enum PinShown {
     Wrong,
 }
 
-/// The context of the behaviours of an item for `profile`, where it was pressed: a placement of a library screen gives
-/// the screen's and the placement's rungs; an entry of a list gives none.
 /// What `core.next` says, as one of its words; `container` for a value that is none of them.
 fn next_word(value: Option<&Value>) -> &'static str {
     match value {
@@ -3460,6 +3458,8 @@ fn next_word(value: Option<&Value>) -> &'static str {
     }
 }
 
+/// The context of the behaviours of an item for `profile`, where it was pressed: a placement of a library screen gives
+/// the screen's and the placement's rungs; an entry of a list gives none.
 fn context<'a>(profile: &'a ConfigKey, item: &Item, from: Option<&'a Origin>) -> Context<'a> {
     let screen = from.and_then(|from| from.screen.library());
     Context {
