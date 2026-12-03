@@ -2,7 +2,8 @@
 
 > Bootstrap set, version 0.1 (draft, 2026-11-29). Produced from `requirements.md` 0.9 by following
 > `bootstrap-prompt.md`. Everything here is a proposal until the project owner accepts it. Since 2026-11-30 the
-> code of milestone M0 exists next to these documents; where it met a draft, the draft says what changed.
+> code exists next to these documents: milestones M0, 0.1 and 0.2 are built, and 0.3 is under way; where the code
+> met a draft, the draft says what changed.
 
 Read in this order:
 
@@ -53,9 +54,9 @@ To be merged into the next revision of `requirements.md`.
 
 ## Open work before the set is final
 
-1. ADRs 0002 to 0007, 0010 to 0015, 0019, 0020, 0022 and 0026 to 0031 are accepted; the other ADRs await the
-   owner's acceptance.
-2. The WIT in `plugin-api.md` is a draft; the part that is built, contract 0.2, is valid WIT in
+1. ADRs 0002 to 0007, 0009 to 0016, 0018 to 0022, 0024 and 0026 to 0033 are accepted; 0001, 0008, 0017, 0023 and
+   0025 await the owner's acceptance.
+2. The WIT in `plugin-api.md` is a draft; the part that is built, contract 0.5, is valid WIT in
    `crates/jukelet-plugin-api/wit/`. The schema in `config-schema.md` is a draft; the part that is read is listed
    in its section 10, and no JSON Schema file of the configuration is generated yet. The OpenAPI and AsyncAPI
    documents in `schemas/` are generated from the API's types. `openapi.json` is read by the generator of the
@@ -70,6 +71,12 @@ To be merged into the next revision of `requirements.md`.
      source;
    - the demo plays generated tunes; a demo pack with real public-domain content is not chosen;
    - the API listens on the node's own machine only until sign-in exists (ADR 0023), which is narrower than
-     NF-SEC-8 and keeps a network speaker from fetching local files;
+     NF-SEC-8; since milestone 0.1 a network speaker fetches local files from a second listener,
+     `jukeletd run --media`, which serves those files and nothing else;
    - a plugin that hangs or panics is not contained (F-PLG-4): the server survives it, the node does not;
    - `requirements.md` has not been revised to 1.0 with the decisions and identifiers of this set (M-1).
+5. Milestones 0.1 and 0.2: every row of [`plan-0.1.md`](plan-0.1.md) and [`plan-0.2.md`](plan-0.2.md) is merged.
+   Their exit criteria were shown: 0.1's by hand on the project's devices on 2026-12-03 (row F1); 0.2's scenarios
+   S-01, S-09, S-18 and S-31 in `crates/jukelet-host/tests/scenarios.rs` (row H1, without the criteria the roadmap
+   moves), the power cut in `crates/jukeletd/tests/power_cut.rs` (row B2), and a run by hand on the deck and the
+   speaker on 2026-12-03 (row H2). What each postponed is in `roadmap.md`, and what each leaves open in its plan.

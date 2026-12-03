@@ -99,6 +99,9 @@ which speaks an older protocol, until the project has a device to try it on; pro
 its self-hosted runner and the nightly measurement on a Raspberry Pi 4 (0.5; moved by the owner on 2026-12-01, so that
 replacing the PoC in 0.4 comes first).
 
+**State**: built; its last row, the run by hand of its exit criterion, was recorded on 2026-12-03 in
+[`plan-0.1.md`](plan-0.1.md).
+
 ## 0.2 Listeners
 
 **Scope**
@@ -125,6 +128,9 @@ is "new play replaces" without resume (0.5); card readers (F-CS-5), with S-02, t
 S-31 and the profile card (F-PRF-11), until the project has a reader – in a milestone before 1.0 if one arrives,
 otherwise after 1.0 (moved by the owner on 2026-12-01, because the project has no reader; see the re-tagging
 table).
+
+**State**: built on 2026-12-03; its scenarios run in CI and its run on the project's devices is recorded in
+[`plan-0.2.md`](plan-0.2.md).
 
 ## 0.3 Rules and voice
 
