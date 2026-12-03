@@ -35,10 +35,11 @@ hand on the project's devices and records the run in section 4 of this document.
 
 ## 2. Decisions the plan waits for
 
-Only the owner decides these. A stage that depends on an open decision stops at it and asks. The numbers continue
-those of `plan-0.1.md`, so that a decision number names one decision in the whole project. D77 to D84 were numbered
-D35 to D42 until 2026-12-03, numbers that `plan-0.3.md` also gave to its own decisions; they were renumbered then,
-and the commits and pull requests made before that day cite them by the old numbers.
+Only the owner decides these. A stage that depends on an open decision stops at it and asks. A decision number names
+one decision in the whole project: the first of this plan continued those of `plan-0.1.md`, and a new one takes the
+number after the highest one in all of `docs/plan-*.md`, as section 2 of `plan-0.3.md` says. D77 to D84 were
+numbered D35 to D42 until 2026-12-03, numbers that `plan-0.3.md` also gave to its own decisions; they were
+renumbered then, and the commits and pull requests made before that day cite them by the old numbers.
 
 On 2026-12-01 the owner took the card readers out of 0.2: "czytniki kart rfid powinny wylecieć do wersji 1.0 lub
 później, aktualnie nie mam takiego urządzenia" (the RFID card readers should go to 1.0 or later; I do not have such a
