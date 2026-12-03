@@ -14,6 +14,7 @@ pub use api::Media;
 #[cfg(test)]
 mod tests;
 
+use crate::clock::{Clock, Zone};
 use crate::identity::Identity;
 use crate::pictures::{self as named, Pictures};
 use jukelet_api::playback::Now;
@@ -23,6 +24,7 @@ use jukelet_api::surface::Shown;
 use jukelet_core::config::{Config, ItemAtSource, PluginInstance, Shift, Station};
 use jukelet_core::series::{ListedEntry, ListedSeason};
 use jukelet_core::storage::{MemoryStore, Record, Store, StoreError};
+use jukelet_core::time::Confidence;
 use jukelet_core::{
     Core, Effect, Event, Input, Output as CoreOutput, PinOutcome, PlayId, Setup, StationSetup,
     SurfaceId, Transport,
@@ -266,6 +268,12 @@ pub struct Node {
     refused: BTreeSet<(ConfigKey, ConfigKey)>,
     /// Time that went by and has not been handed to the core yet.
     unspent: Duration,
+    /// The clock the core's time service reads (ADR 0018), if the program gave the node one; the household's time zone;
+    /// how long the node has run by the time it was told; and how long until the clock is read again.
+    clock: Option<Box<dyn Clock>>,
+    zone: Zone,
+    running: Duration,
+    read_clock_in: Duration,
     /// How long until the items that sources could not reach are asked for again, while there are any.
     describe_again: Option<Duration>,
     /// The containers whose sources have not answered yet whether they have entries, by the surface whose press entered
@@ -452,9 +460,12 @@ impl Node {
             }
         }
         problems.extend(unnamed_outputs(config));
-        if !problems.is_empty() {
+        let zone = (Zone::named(config.timezone.as_deref()))
+            .map_err(|problem| problems.push(problem))
+            .ok();
+        let Some(zone) = zone.filter(|_| problems.is_empty()) else {
             return Err(problems);
-        }
+        };
 
         let mut said = Vec::new();
         let (items, unreached, _) =
@@ -488,6 +499,10 @@ impl Node {
             restoring: false,
             refused: BTreeSet::new(),
             unspent: Duration::ZERO,
+            clock: None,
+            zone,
+            running: Duration::ZERO,
+            read_clock_in: READ_CLOCK_EVERY,
             describe_again: (!unreached.is_empty()).then_some(DESCRIBE_SOON),
             unreached,
             describe_all: DESCRIBE_EVERY,
@@ -647,6 +662,9 @@ impl Node {
         self.pump();
         let mut problems = Vec::new();
         let mut next = self.next_instance;
+        let zone = (Zone::named(config.timezone.as_deref()))
+            .map_err(|problem| problems.push(problem))
+            .ok();
 
         let mut new_sources = BTreeMap::new();
         for (key, instance) in &config.sources {
@@ -807,6 +825,11 @@ impl Node {
         // The shift changes what the devices are sent, not what is drawn or served.
         let sent_elsewhere = hidden || shifts(&self.config) != shifts(config) || !placed.is_empty();
         self.config = config.clone();
+        if let Some(zone) = zone {
+            // The core is told the offset of the new zone at the next tick.
+            self.zone = zone;
+            self.read_clock_in = Duration::ZERO;
+        }
         if hidden {
             // Tiles drawn for another edge would only take memory.
             (self.rendered).retain(|(_, profile, _), _| {
@@ -929,6 +952,11 @@ impl Node {
     /// times to within one call.
     pub fn advance(&mut self, elapsed: Duration) {
         const STEP: Duration = Duration::from_millis(100);
+        self.running += elapsed;
+        match self.read_clock_in.checked_sub(elapsed) {
+            Some(left) if !left.is_zero() => self.read_clock_in = left,
+            _ => self.read_clock(),
+        }
         // The pictures in use are read again now and then, whatever the core waits for.
         self.pictures.advance(elapsed);
         if let Some(left) = self.describe_again {
@@ -970,6 +998,51 @@ impl Node {
         if self.unspent >= STEP || self.core.waits_for_keys() {
             self.pass_unspent();
         }
+    }
+
+    /// Reads the clock and gives the reading to the core's time service (ADR 0018), with the offset of the household's
+    /// time zone and the time the node has run by what it was told. The next reading is due in [`READ_CLOCK_EVERY`].
+    fn read_clock(&mut self) {
+        self.read_clock_in = READ_CLOCK_EVERY;
+        let Some(clock) = &self.clock else {
+            return;
+        };
+        let wall = clock.read();
+        let reading = jukelet_core::time::Reading {
+            running_ms: u64::try_from(self.running.as_millis()).unwrap_or(u64::MAX),
+            unix_ms: wall.unix_ms,
+            synchronised: wall.synchronised,
+            offset_s: self.zone.offset_s(wall.unix_ms),
+        };
+        let before = self.core.now().map(|now| now.confidence);
+        self.step(Input::ClockRead { reading });
+        // A time that cannot be relied on is worth a line, and so is one that can be again; a node that starts with
+        // a synchronised clock says nothing.
+        let after = self.core.now().map(|now| now.confidence);
+        match (before, after) {
+            (before, Some(Confidence::Uncertain)) if before != after => self.log.push(
+                "the clock is not synchronised: the time is uncertain, and the household date moves on only by the \
+                 time the node runs"
+                    .into(),
+            ),
+            (Some(Confidence::Uncertain), Some(Confidence::Trusted)) => {
+                self.log.push("the clock is synchronised again: the time is trusted".into())
+            }
+            _ => {}
+        }
+    }
+
+    /// Gives the node the clock its time service reads (ADR 0018): the machine's ([`crate::clock::SystemClock`]), or a
+    /// test's. It is read at once, and every [`READ_CLOCK_EVERY`] of the time [`Node::advance`] is told from then on.
+    /// A node without a clock has no time: the household date is not known, and nothing that needs it can happen.
+    pub fn use_clock(&mut self, clock: Box<dyn Clock>) {
+        self.clock = Some(clock);
+        self.read_clock();
+    }
+
+    /// What the core's time service says now (ADR 0018): nothing before the node has a clock.
+    pub fn time(&self) -> Option<jukelet_core::time::Now> {
+        self.core.now()
     }
 
     /// Tells the core the time that went by and that it was not told yet.
@@ -1371,6 +1444,7 @@ impl Node {
                 CoreOutput::Event(event) => {
                     // Not swallowed: the tiles say that it did not play, and the log says why.
                     match &event {
+
                         Event::PlayPauseUnanswered { output } => {
                             let seconds = jukelet_core::TOGGLE_ANSWER.as_secs();
                             self.log.push(format!(
@@ -2664,6 +2738,10 @@ fn titles_of(items: &[Item]) -> BTreeMap<ItemId, String> {
 /// How long the node waits before it asks sources again for items they could not reach: a moment the first time,
 /// as a source that asks on a thread of its own has its answer by then, and then every 30 s.
 pub const DESCRIBE_SOON: Duration = Duration::from_secs(2);
+
+/// How often the node reads its clock for the core's time service: a jump of the system's clock, a clock that becomes
+/// synchronised and midnight are seen within this time.
+pub const READ_CLOCK_EVERY: Duration = Duration::from_secs(5);
 pub const DESCRIBE_AGAIN: Duration = Duration::from_secs(30);
 
 /// How often the node asks its sources again for every item of its screens, so that a tile follows a file that was

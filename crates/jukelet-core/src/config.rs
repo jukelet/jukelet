@@ -155,6 +155,12 @@ pub struct HouseholdDocument {
     /// The times of a long and a double press (F-ACT-7, D59).
     #[serde(default)]
     pub gestures: Option<GestureTimesDocument>,
+    /// The household's time zone, by its name in the IANA time zone database: `Europe/Warsaw`. The household date and
+    /// times of day are those of this zone (ADR 0018); without it, the zone of the system the node runs on. The core
+    /// has no time zone database: the host checks the name and gives the core the zone's offset with each reading
+    /// of its clock.
+    #[serde(default)]
+    pub timezone: Option<String>,
 }
 
 /// The household's times of the gestures, as written: `600ms`, `1s`.
@@ -826,6 +832,8 @@ pub struct Config {
     pub gestures: Timings,
     /// The series, in the order of their keys.
     pub series: Vec<SeriesSetup>,
+    /// The household's time zone as written, `Europe/Warsaw`; nothing for the system's (ADR 0018).
+    pub timezone: Option<String>,
 }
 
 /// A station of the node: a place with its surfaces, its output and the profiles that listen there (ADR 0013).
@@ -2088,6 +2096,8 @@ pub fn validate_with(
             finished_rule,
             gestures: gesture_timings,
             series,
+            timezone: (document.household.as_ref())
+                .and_then(|household| household.timezone.clone()),
         }),
         false => Err(problems),
     }

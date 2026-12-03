@@ -16,6 +16,7 @@ use std::process::ExitCode;
 const USAGE: &str = "\
 Usage: jukeletd demo [--port <port>] [--dir <folder>]
        jukeletd run <configuration> [--state <folder>] [--port <port>] [--media <address>:<port>]
+                    [--untrusted-clock]
        jukeletd pin <profile> --state <folder> [--clear]
        jukeletd query <name> [<key>=<value> ...] [--node <address>:<port>]
        jukeletd --version
@@ -38,6 +39,11 @@ Usage: jukeletd demo [--port <port>] [--dir <folder>]
                  network too, and nothing else there; 0.0.0.0 is every interface, named to the speakers by
                  the first private IPv4 address of an interface that is up. Without it, only outputs on this
                  machine can fetch them.
+  --untrusted-clock
+                 Never trust the clock of this machine, as if it were not synchronised: the time is the
+                 last one the node kept, moved on by the time it runs, and the household's day changes
+                 only by that count. On Linux the node asks the kernel whether the clock is
+                 synchronised; elsewhere it trusts the clock unless told this.
   --dir <folder> Where the demo keeps its sound files (default: a folder in the system's temporary directory).
   pin            Set the PIN of a profile whose configuration says `switch: { pin: required }`: four
                  digits, read from the first line of standard input, not shown when that is a
@@ -66,6 +72,8 @@ enum Command {
         managed: Option<PathBuf>,
         port: u16,
         media: Option<std::net::SocketAddr>,
+        /// Whether the machine's clock is never to be trusted (D44 of the plan of 0.3).
+        untrusted_clock: bool,
     },
     Version,
     Help,
@@ -155,6 +163,7 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
         Some("run") => {
             let (mut port, mut file, mut managed, mut state, mut media) =
                 (7878, None, None, None, None);
+            let mut untrusted_clock = false;
             while let Some(argument) = arguments.next() {
                 match argument {
                     "--managed" => {
@@ -177,6 +186,7 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
                             format!("'{text}' is not an address and a port, as 0.0.0.0:7879")
                         })?);
                     }
+                    "--untrusted-clock" => untrusted_clock = true,
                     option if option.starts_with('-') => {
                         return Err(format!("run has no option '{option}'"));
                     }
@@ -199,6 +209,7 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
                 managed,
                 port,
                 media,
+                untrusted_clock,
             })
         }
         Some(other) => Err(format!("there is no command '{other}'")),
@@ -291,10 +302,16 @@ fn main() -> ExitCode {
             managed,
             port,
             media,
+            untrusted_clock,
         }) => {
-            if let Err(problems) =
-                run::run(&files, state.as_deref(), managed.as_deref(), port, media)
-            {
+            if let Err(problems) = run::run(
+                &files,
+                state.as_deref(),
+                managed.as_deref(),
+                port,
+                media,
+                untrusted_clock,
+            ) {
                 for problem in problems {
                     eprintln!("jukeletd: {problem}");
                 }
@@ -444,7 +461,8 @@ mod tests {
                 state: None,
                 managed: None,
                 port: 7878,
-                media: None
+                media: None,
+                untrusted_clock: false,
             })
         );
         assert_eq!(
@@ -454,7 +472,19 @@ mod tests {
                 state: None,
                 managed: Some("state/managed.yaml".into()),
                 port: 0,
-                media: None
+                media: None,
+                untrusted_clock: false,
+            })
+        );
+        assert_eq!(
+            command("run home.yaml --untrusted-clock"),
+            Ok(Command::Run {
+                files: "home.yaml".into(),
+                state: None,
+                managed: None,
+                port: 7878,
+                media: None,
+                untrusted_clock: true,
             })
         );
         assert_eq!(
@@ -465,6 +495,7 @@ mod tests {
                 managed: None,
                 port: 7878,
                 media: Some("0.0.0.0:7879".parse().unwrap()),
+                untrusted_clock: false,
             })
         );
         assert_eq!(
@@ -482,7 +513,8 @@ mod tests {
                 state: Some("/var/lib/jukelet".into()),
                 managed: Some("/var/lib/jukelet/managed.yaml".into()),
                 port: 7878,
-                media: None
+                media: None,
+                untrusted_clock: false,
             })
         );
         assert_eq!(
@@ -492,7 +524,8 @@ mod tests {
                 state: Some("state".into()),
                 managed: Some("elsewhere.yaml".into()),
                 port: 7878,
-                media: None
+                media: None,
+                untrusted_clock: false,
             })
         );
         assert_eq!(

@@ -44,6 +44,11 @@ jpeg-encoder = { version = "0.7.1", default-features = false }
 # Opens picture files on Unix folder by folder without following links (`openat`), safely. Already in the build
 # through `ctrlc`; the feature `fs` is added.
 nix = { version = "0.30.1", default-features = false, features = ["fs", "net"] }
+# The household's time zone (ADR 0018): the system's time zone database by name, and the offset of a zone at a time;
+# Unlicense OR MIT.
+jiff = "1.1.0"
+# The kernel's flag of a synchronised clock (`adjtimex`, D44 of the plan of 0.3). Already in the build.
+libc = "0.2.191"
 # The secret of the names the node serves local files under, drawn from the system once its generator is seeded.
 # Already in the build.
 getrandom = "0.3.4"
