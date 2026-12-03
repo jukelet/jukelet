@@ -49,6 +49,7 @@ fn node() -> Core {
             label: String::new(),
             icon: None,
             target: Some(Target::Item(radio(name).id)),
+            gestures: Default::default(),
         });
     let mut core = Core::new(Setup {
         stations: vec![StationSetup {
@@ -70,6 +71,7 @@ fn node() -> Core {
         behaviours: Default::default(),
         household_slots: Vec::new(),
         finished_rule: Default::default(),
+        gestures: Default::default(),
     });
     core.step(Input::SurfaceAttached {
         surface: DECK,

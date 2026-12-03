@@ -27,6 +27,7 @@ fn placement(key: &str, order: i32, label: &str, target: Option<Target>) -> Plac
         label: label.into(),
         icon: None,
         target,
+        gestures: Default::default(),
     }
 }
 
@@ -88,6 +89,7 @@ fn setup(screens: BTreeMap<ConfigKey, Screen>, home: &str) -> Setup {
         behaviours: Default::default(),
         household_slots: Vec::new(),
         finished_rule: Default::default(),
+        gestures: Default::default(),
     }
 }
 
@@ -514,6 +516,7 @@ fn a_change_to_another_screen_with_the_same_tiles_is_shown() {
     let one = core.step(Input::KeyChosen {
         surface: DECK,
         key: 1,
+        gesture: Default::default(),
     });
     assert_eq!(one, [], "an empty key");
     let two = core.step(press(DECK, 0));

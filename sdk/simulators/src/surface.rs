@@ -39,9 +39,22 @@ impl VirtualSurface {
 
     /// Presses and releases a key, as a finger would.
     pub fn press(&mut self, device: &str, row: u8, column: u8) -> Result<(), Error> {
+        self.hold(device, row, column)?;
+        self.release(device, row, column)
+    }
+
+    /// Presses a key and keeps it down, as a finger that holds it, until [`release`](Self::release).
+    pub fn hold(&mut self, device: &str, row: u8, column: u8) -> Result<(), Error> {
         let known = self.find(device)?;
         index(&known.device, row, column)?;
         self.host.key_down(device.into(), row, column);
+        Ok(())
+    }
+
+    /// Lets a key come up.
+    pub fn release(&mut self, device: &str, row: u8, column: u8) -> Result<(), Error> {
+        let known = self.find(device)?;
+        index(&known.device, row, column)?;
         self.host.key_up(device.into(), row, column);
         Ok(())
     }

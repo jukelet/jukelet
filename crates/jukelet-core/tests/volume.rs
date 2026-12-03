@@ -32,6 +32,7 @@ fn screens() -> BTreeMap<ConfigKey, Screen> {
             label: String::new(),
             icon: None,
             target: Some(Target::Action(Action::Volume { by })),
+            gestures: Default::default(),
         });
     BTreeMap::from([(
         "home".parse().unwrap(),
@@ -56,6 +57,7 @@ fn setup(ceiling: u8) -> Setup {
         behaviours: Default::default(),
         household_slots: Vec::new(),
         finished_rule: Default::default(),
+        gestures: Default::default(),
     }
 }
 

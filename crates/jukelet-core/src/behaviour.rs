@@ -318,6 +318,12 @@ pub const BY_TITLE: &str = "title";
 /// entries in an order drawn when the press started them, and `series`, which until the series of row D4 is
 /// `container`. The keys of `playback.next` and `playback.previous` go through the same order, whatever it says.
 pub const NEXT: &str = "core.next";
+/// `core.gesture.long-press`: what a long press does on a key that binds none of its own (F-ACT-7, D57): `press`, what a
+/// press does, on the key's release, or `none`, nothing, so that a child who holds a key does not start it. `speak-name`
+/// comes with speech (F-ACT-8).
+pub const LONG_PRESS: &str = "core.gesture.long-press";
+/// The values of [`LONG_PRESS`], its default first.
+pub const AS_A_PRESS: &str = "press";
 /// The values of [`NEXT`], its default first.
 pub const CONTAINER: &str = "container";
 pub const NONE: &str = "none";
@@ -337,8 +343,8 @@ pub const CONTAINERS: [ItemType; 4] = [
 pub struct Definitions(BTreeMap<BehaviourKey, Definition>);
 
 impl Definitions {
-    /// The behaviours of this program: the overrides of an item's name, icon and visibility (F-SRC-6), and what
-    /// entering a container does and in which order its entries are listed (F-BEH-2).
+    /// The behaviours of this program: the overrides of an item's name, icon and visibility (F-SRC-6), what entering a
+    /// container does and in which order its entries are listed (F-BEH-2), and what a long press does (F-ACT-7).
     pub fn built_in() -> Self {
         let on_items = Places {
             household: false,
@@ -370,6 +376,10 @@ impl Definitions {
             .with(Definition {
                 kind: Kind::OneOf(NEXTS.map(String::from).to_vec()),
                 ..containers(NEXT, [CONTAINER, NONE])
+            })
+            .with(Definition {
+                applies_to: vec![],
+                ..containers(LONG_PRESS, [AS_A_PRESS, NONE])
             })
     }
 

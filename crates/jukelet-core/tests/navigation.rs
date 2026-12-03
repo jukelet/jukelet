@@ -18,6 +18,7 @@ fn home(count: usize) -> Screen {
         label: format!("Story {number}"),
         icon: Some(Icon::Emoji("📖".into())),
         target: None,
+        gestures: Default::default(),
     });
     Screen::new("stories".parse().unwrap(), "Stories", placements).unwrap()
 }
@@ -40,6 +41,7 @@ fn core(stories: usize) -> Core {
         behaviours: Default::default(),
         household_slots: Vec::new(),
         finished_rule: Default::default(),
+        gestures: Default::default(),
     })
 }
 

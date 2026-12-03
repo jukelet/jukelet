@@ -33,12 +33,14 @@ fn shown() -> Shown {
                 label: "Strażak Sam".into(),
                 live: Live::Playing,
                 text: "Strażak Sam, playing".into(),
+                double_press: true,
             },
             Key {
                 tile: "06285bd1355d6429".into(),
                 label: String::new(),
                 live: Live::Idle,
                 text: String::new(),
+                double_press: false,
             },
         ],
     }
@@ -102,8 +104,9 @@ fn a_screen() {
             "rows": 1, "columns": 2, "page": 0, "pages": 1,
             "keys": [
                 { "tile": "9a240d53e21a598c", "label": "Strażak Sam", "live": "playing",
-                  "text": "Strażak Sam, playing" },
-                { "tile": "06285bd1355d6429", "label": "", "live": "idle", "text": "" },
+                  "text": "Strażak Sam, playing", "double-press": true },
+                { "tile": "06285bd1355d6429", "label": "", "live": "idle", "text": "",
+                  "double-press": false },
             ],
         }),
     );

@@ -22,6 +22,10 @@ pub struct Tile {
     /// The widget the tile is, if it is one: its words say so, also when it shows nothing. The renderer draws it as
     /// any other tile.
     pub widget: Option<Widget>,
+    /// The key binds a double press, so that a press on the device waits to see whether a second one follows
+    /// (F-ACT-7). Not drawn: a client that shows the key elsewhere reads it to know whether a click may be the first of
+    /// two.
+    pub double_press: bool,
 }
 
 /// A tile whose content changes by itself (F-ACT-6). Others of F-ACT-6 (clock, timer, remaining limit, series
@@ -89,6 +93,10 @@ pub enum Live {
     /// The item was asked for and did not play: the core gave its start up. The mark goes after a few seconds, or with
     /// the next press or request. Drawn as a refused press is, with a sign of warning in its corner; its words differ.
     Failed,
+    /// The key was pressed, and its action waits to see whether a second press follows within the window of a double
+    /// press (D27, D58). Drawn dimmed, as a dimmed surface is, until the action's own look replaces it or the window
+    /// passes without one, so that the press has its feedback at once.
+    Pressed,
 }
 
 /// The picture on a tile.

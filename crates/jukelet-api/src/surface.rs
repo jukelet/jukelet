@@ -30,12 +30,16 @@ impl Operation for Press {
     type Output = ();
 }
 
-/// How a key was pressed. Long and double presses are added with gestures (F-ACT-7).
+/// How a key was pressed (F-ACT-7). A key does for a long or a double press what it binds for it; a long press on a
+/// key that binds none does what `core.gesture.long-press` says there, and a double press on such a key does what a
+/// press does, once.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum Gesture {
     #[default]
     Press,
+    LongPress,
+    DoublePress,
 }
 
 /// `surface.screen`: what a surface shows now.
@@ -85,10 +89,14 @@ pub struct Key {
     /// The tile in words, for assistive technology and as the accessible name of the button: "Fireman Sam,
     /// playing". Empty for an empty key.
     pub text: String,
+    /// The key does something of its own for a double press (F-ACT-7). A client sends a single click on such a key as
+    /// a press only once the window of a double press has passed without a second one, and two as a double press.
+    pub double_press: bool,
 }
 
-/// The live state of a tile: `refused` when a press on it was refused because the item cannot be played now, and
-/// `failed` when its item was asked for and did not play, because the node gave its start up.
+/// The live state of a tile: `refused` when a press on it was refused because the item cannot be played now,
+/// `failed` when its item was asked for and did not play, because the node gave its start up, and `pressed` while a
+/// key that has a double press waits to see whether a second press follows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum Live {
@@ -99,6 +107,8 @@ pub enum Live {
     Paused,
     Refused,
     Failed,
+    /// The key was pressed and waits to see whether a second press follows, as a key with a double press does.
+    Pressed,
 }
 
 impl From<jukelet_domain::tile::Live> for Live {
@@ -111,6 +121,7 @@ impl From<jukelet_domain::tile::Live> for Live {
             Domain::Paused => Self::Paused,
             Domain::Refused => Self::Refused,
             Domain::Failed => Self::Failed,
+            Domain::Pressed => Self::Pressed,
         }
     }
 }

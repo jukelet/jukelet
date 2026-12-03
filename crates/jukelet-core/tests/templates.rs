@@ -35,6 +35,7 @@ fn placement(key: &str, order: i32, label: &str, target: Option<Target>) -> Plac
         label: label.into(),
         icon: None,
         target,
+        gestures: Default::default(),
     }
 }
 
@@ -43,6 +44,7 @@ fn slot(key: &str, anchor: &str, content: SlotContent) -> Slot {
         key: key.parse().unwrap(),
         anchor: anchor.parse().unwrap(),
         content,
+        gestures: Default::default(),
     }
 }
 
@@ -126,6 +128,7 @@ fn setup(screens: BTreeMap<ConfigKey, Screen>) -> Setup {
         behaviours: Default::default(),
         household_slots: Vec::new(),
         finished_rule: Default::default(),
+        gestures: Default::default(),
     }
 }
 

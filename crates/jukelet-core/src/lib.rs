@@ -16,6 +16,7 @@ extern crate alloc;
 
 pub mod behaviour;
 pub mod config;
+pub mod gesture;
 pub mod light;
 mod navigation;
 mod playback;
@@ -24,6 +25,7 @@ pub mod progress;
 pub mod storage;
 mod volume;
 
+pub use gesture::{Gesture, Timings};
 pub use navigation::{HISTORY, REMEMBERED};
 pub use playback::{FAILED_SHOWN, STARTING_TIMEOUT, STOPS_AFTER_END, SessionState};
 pub use volume::{LOUDEST, VOLUME_ANSWER, VolumeRefusal};
@@ -35,8 +37,10 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 use behaviour::{
-    BY_TITLE, Behaviours, Context, HIDDEN, LABEL, NEXT, NONE, ON_ENTER, PLAY, SHUFFLE, SORT, Value,
+    BY_TITLE, Behaviours, Context, HIDDEN, LABEL, LONG_PRESS, NEXT, NONE, ON_ENTER, PLAY, SHUFFLE,
+    SORT, Value,
 };
+use gesture::{Formed, Keys};
 use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::item::Item;
 use jukelet_domain::layout::Grid;
@@ -72,6 +76,8 @@ pub struct Setup {
     pub household_slots: Vec<Slot>,
     /// When an item counts as finished (F-PRG-4).
     pub finished_rule: progress::FinishedRule,
+    /// How long a key is held for a long press, and how soon a second press makes a double one (D27, D59).
+    pub gestures: Timings,
 }
 
 /// What a station is set up with: a place in the home with its surfaces, its output and the profiles that listen there
@@ -122,12 +128,22 @@ pub enum Input {
     },
     /// The surface is gone, for example unplugged. Where it was is remembered under its name.
     SurfaceDetached { surface: SurfaceId },
-    /// A key was pressed and released on the device. Keys are counted along the rows from the top left, as in
-    /// [`Grid::position`]. On a dimmed surface the press only wakes it.
+    /// A key went down on the device. Keys are counted along the rows from the top left, as in [`Grid::position`].
+    /// On a dimmed surface the press only wakes it, and its release does nothing. What the press is, a press, a long
+    /// press or a double press, is known when the key comes up or when time passes ([`gesture`]).
+    KeyDown { surface: SurfaceId, key: usize },
+    /// A key came up on the device. A release whose press the core did not see is a press.
+    KeyUp { surface: SurfaceId, key: usize },
+    /// A key went down and came up again at once: [`Input::KeyDown`] and [`Input::KeyUp`] in one.
     KeyPressed { surface: SurfaceId, key: usize },
-    /// A key was chosen by someone who sees the surface's screen somewhere else, as a client of the API does.
-    /// It does what the key says, also on a dimmed surface, which it wakes.
-    KeyChosen { surface: SurfaceId, key: usize },
+    /// A key was chosen with this gesture by someone who sees the surface's screen somewhere else, as a client of the
+    /// API does. It does what the key does for the gesture, at once, also on a dimmed surface, which it wakes. A
+    /// double press on a key without one does what a press does, once (D60).
+    KeyChosen {
+        surface: SurfaceId,
+        key: usize,
+        gesture: Gesture,
+    },
     /// The surface did not take the brightness it was told, or has none to set. It is not dimmed again, so
     /// that no press is spent on waking a surface that never went dark.
     BrightnessNotSet { surface: SurfaceId },
@@ -545,6 +561,9 @@ pub struct Core {
     /// The presses that entered a container whose entries were asked for, by surface.
     entering: BTreeMap<SurfaceId, Entering>,
     household_slots: Vec<Slot>,
+    /// The keys that are down or wait for a second press, by surface.
+    keys: BTreeMap<SurfaceId, Keys>,
+    timings: Timings,
     /// The number of the last PIN check asked for, on any station.
     checks: u32,
     /// The state of the generator that draws the order of a shuffled queue. The core has no clock and no source of
@@ -679,6 +698,8 @@ impl Core {
             progresses: progress::Progresses::new(setup.finished_rule),
             entering: BTreeMap::new(),
             household_slots: setup.household_slots,
+            keys: BTreeMap::new(),
+            timings: setup.gestures,
             checks: 0,
             draws: 0x9E37_79B9_7F4A_7C15,
         };
@@ -839,17 +860,20 @@ impl Core {
     /// may dim, a start that may time out, a mark of a start that did not play that goes after a while, or an answer an
     /// output owes. A host need not tell a core that waits for nothing how much time went by.
     pub fn waits(&self) -> bool {
-        self.playback.waits() || self.volumes.waits() || self.stations.iter().any(Station::waits)
+        self.playback.waits()
+            || self.volumes.waits()
+            || self.stations.iter().any(Station::waits)
+            || self.keys.values().any(Keys::waits)
     }
 
     /// What a press on a key of an awake surface of the station `s` leads to. Every such press takes away the mark of
     /// a start that timed out on the station's output, and leaves a container that a press on the surface entered
     /// before unopened.
-    fn press(&mut self, s: usize, surface: SurfaceId, key: usize) -> Vec<Output> {
+    fn press(&mut self, s: usize, surface: SurfaceId, key: usize, gesture: Gesture) -> Vec<Output> {
         let output = self.stations[s].output.clone();
         self.playback.forget_failure(&output);
         self.entering.remove(&surface);
-        match self.stations[s].navigation.press(surface, key) {
+        match self.stations[s].navigation.press(surface, key, gesture) {
             Pressed::Handled(outputs) => {
                 // "Back" or another screen may have left a list that no surface comes back to.
                 self.forget_lists();
@@ -1161,6 +1185,7 @@ impl Core {
             label: String::new(),
             icon: None,
             target: Some(target),
+            gestures: Default::default(),
         };
         let back = (!back).then(|| placement("back".into(), 0, Target::Action(Action::Back)));
         let placements = back
@@ -1598,8 +1623,113 @@ impl Core {
 
     /// A surface leaves its station: what waits for a press on it is dropped, and where it was is remembered under its
     /// name.
+    /// A key went down on a surface (F-ACT-7).
+    fn key_down(&mut self, surface: SurfaceId, key: usize) -> Vec<Output> {
+        let Some(s) = self.station_of(surface) else {
+            return Vec::new();
+        };
+        // Any input on a surface is someone at the station, also a press that only wakes it.
+        let station = &mut self.stations[s];
+        station.idle = 0;
+        if let Some(woke) = station.lights.press(surface) {
+            // The press woke the surface; whoever pressed could not see what the key was.
+            self.keys.entry(surface).or_default().woke(key);
+            return woke;
+        }
+        self.settle_wait(s, surface);
+        let binds = self.stations[s].navigation.binds(surface, key);
+        let formed = self.keys.entry(surface).or_default().down(key, binds);
+        self.formed(s, surface, formed)
+    }
+
+    /// A key came up on a surface. One whose press the core did not see is a press, which may wake the surface.
+    fn key_up(&mut self, surface: SurfaceId, key: usize) -> Vec<Output> {
+        let Some(s) = self.station_of(surface) else {
+            return Vec::new();
+        };
+        let station = &mut self.stations[s];
+        station.idle = 0;
+        let seen = (self.keys.get(&surface)).is_some_and(|keys| keys.holds(key));
+        if !seen && let Some(woke) = station.lights.press(surface) {
+            return woke;
+        }
+        self.settle_wait(s, surface);
+        let binds = self.stations[s].navigation.binds(surface, key);
+        let timings = self.timings;
+        let formed = (self.keys.entry(surface).or_default()).up(key, binds, timings);
+        self.formed(s, surface, formed)
+    }
+
+    /// Forgets a key that waits for a second press when the surface no longer shows it as pressed: its screen or
+    /// page changed, or its configuration did, so that the key may stand for something else now.
+    fn settle_wait(&mut self, s: usize, surface: SurfaceId) {
+        let shown = self.stations[s].navigation.pressed(surface);
+        if let Some(keys) = self.keys.get_mut(&surface)
+            && keys.waiting() != shown
+        {
+            keys.forget_waiting();
+        }
+    }
+
+    /// Ends the wait of a key for a second press as a press.
+    fn finish_wait(&mut self, s: usize, surface: SurfaceId) -> Vec<Output> {
+        self.settle_wait(s, surface);
+        match self.keys.get_mut(&surface).and_then(Keys::forget_waiting) {
+            Some(key) => self.act(s, surface, key, Gesture::Press),
+            None => Vec::new(),
+        }
+    }
+
+    /// Does what the keys of a surface formed.
+    fn formed(&mut self, s: usize, surface: SurfaceId, formed: Vec<Formed>) -> Vec<Output> {
+        let mut outputs = Vec::new();
+        for formed in formed {
+            match formed {
+                Formed::Act { key, gesture } => outputs.extend(self.act(s, surface, key, gesture)),
+                Formed::Waits { key } => self.stations[s].navigation.wait(surface, key),
+            }
+        }
+        outputs
+    }
+
+    /// What a key does for a gesture: what it binds for it, or else, for a long press, what `core.gesture.long-press`
+    /// says where the key is (D57), and for a double press what a press does (D60).
+    fn act(&mut self, s: usize, surface: SurfaceId, key: usize, gesture: Gesture) -> Vec<Output> {
+        let binds = self.stations[s].navigation.binds(surface, key);
+        let gesture = match gesture {
+            Gesture::LongPress if !binds.long_press => match self.long_press(s, surface, key) {
+                true => Gesture::Press,
+                // The long press does nothing, so that a child who holds a key does not start it.
+                false => return Vec::new(),
+            },
+            Gesture::DoublePress if !binds.double_press => Gesture::Press,
+            gesture => gesture,
+        };
+        self.press(s, surface, key, gesture)
+    }
+
+    /// Whether a long press on a key without one of its own does what a press does (`core.gesture.long-press`), for the
+    /// station's active profile, where the key is.
+    fn long_press(&self, s: usize, surface: SurfaceId, key: usize) -> bool {
+        let station = &self.stations[s];
+        let place = station.navigation.place(surface, key);
+        let (screen, placement, item) = place.unwrap_or((None, None, None));
+        let item_type = item
+            .and_then(|item| self.playback.item(item))
+            .and_then(|item| item.item_type);
+        let context = Context {
+            profile: Some(&station.active),
+            item_type,
+            screen: screen.as_ref(),
+            placement: placement.as_ref(),
+            item,
+        };
+        !matches!(self.behaviours.value(LONG_PRESS, &context), Some(Value::Text(word)) if word == NONE)
+    }
+
     fn detach(&mut self, surface: SurfaceId) -> Vec<Output> {
         self.entering.remove(&surface);
+        self.keys.remove(&surface);
         let Some(s) = self.station_of(surface) else {
             self.surfaces.remove(&surface);
             return Vec::new();
@@ -1708,26 +1838,27 @@ impl Core {
                 }
             },
             Input::SurfaceDetached { surface } => self.detach(surface),
-            Input::KeyPressed { surface, key } => match self.station_of(surface) {
-                Some(s) => {
-                    // Any input on a surface is someone at the station, also a press that only wakes it.
-                    let station = &mut self.stations[s];
-                    station.idle = 0;
-                    match station.lights.press(surface) {
-                        // The press woke the surface; whoever pressed could not see what the key was.
-                        Some(woke) => woke,
-                        None => self.press(s, surface, key),
-                    }
-                }
-                None => Vec::new(),
-            },
-            Input::KeyChosen { surface, key } => match self.station_of(surface) {
+            Input::KeyDown { surface, key } => self.key_down(surface, key),
+            Input::KeyUp { surface, key } => self.key_up(surface, key),
+            Input::KeyPressed { surface, key } => {
+                let mut outputs = self.key_down(surface, key);
+                outputs.extend(self.key_up(surface, key));
+                outputs
+            }
+            Input::KeyChosen {
+                surface,
+                key,
+                gesture,
+            } => match self.station_of(surface) {
                 Some(s) => {
                     // Whoever chose saw the screen: the surface wakes and the key does what it says.
                     let station = &mut self.stations[s];
                     station.idle = 0;
                     let mut outputs = station.lights.press(surface).unwrap_or_default();
-                    outputs.extend(self.press(s, surface, key));
+                    // A key that waited for a second press on the device acts first, as a press on another key would
+                    // make it.
+                    outputs.extend(self.finish_wait(s, surface));
+                    outputs.extend(self.act(s, surface, key, gesture));
                     outputs
                 }
                 None => Vec::new(),
@@ -1823,6 +1954,16 @@ impl Core {
                 }
                 outputs.extend(self.playback.pass(millis));
                 outputs.extend(self.volumes.pass(millis));
+                let pressing: Vec<SurfaceId> = self.keys.keys().copied().collect();
+                for surface in pressing {
+                    if let Some(s) = self.station_of(surface) {
+                        self.settle_wait(s, surface);
+                        let timings = self.timings;
+                        let formed =
+                            (self.keys.entry(surface).or_default()).time_passed(millis, timings);
+                        outputs.extend(self.formed(s, surface, formed));
+                    }
+                }
                 for s in 0..self.stations.len() {
                     let station = &mut self.stations[s];
                     if let Some(toggled) = station.toggled.as_mut() {
@@ -1847,6 +1988,7 @@ impl Core {
                     behaviours,
                     household_slots,
                     finished_rule,
+                    gestures,
                 } = *setup;
                 let same_items = self.playback.has_items(&items);
                 // What the household shares changes first: the stations' lists and screens are made again from it.
@@ -1854,6 +1996,7 @@ impl Core {
                 self.behaviours = behaviours;
                 self.household_slots = household_slots;
                 self.progresses.rule = finished_rule;
+                self.timings = gestures;
                 let played_on: Vec<ConfigKey> = (stations.iter())
                     .map(|station| station.output.clone())
                     .collect();
@@ -2067,6 +2210,7 @@ fn back() -> Placement {
         label: String::new(),
         icon: None,
         target: Some(Target::Action(Action::Back)),
+        gestures: Default::default(),
     }
 }
 
@@ -2079,6 +2223,7 @@ fn switcher_screen(profiles: &Profiles, slots: &[Slot]) -> Screen {
         label: profile.name.clone(),
         icon: profile.icon.clone(),
         target: Some(Target::Profile(profile.key.clone())),
+        gestures: Default::default(),
     });
     let placements = [back()].into_iter().chain(keys);
     Screen::new(
@@ -2109,6 +2254,7 @@ fn pin_screen(profile: &Profile, shown: PinShown, slots: &[Slot]) -> Screen {
         label: entered,
         icon: profile.icon.clone(),
         target: None,
+        gestures: Default::default(),
     };
     let digits = [1u8, 2, 3, 4, 5, 6, 7, 8, 9, 0]
         .into_iter()
@@ -2119,6 +2265,7 @@ fn pin_screen(profile: &Profile, shown: PinShown, slots: &[Slot]) -> Screen {
             label: format!("{digit}"),
             icon: None,
             target: Some(Target::Action(Action::Digit { digit })),
+            gestures: Default::default(),
         });
     let placements = [back()].into_iter().chain([progress]).chain(digits);
     Screen::new(
@@ -2189,6 +2336,7 @@ mod tests {
             behaviours: Default::default(),
             household_slots: Vec::new(),
             finished_rule: Default::default(),
+            gestures: Default::default(),
         })
     }
 

@@ -28,6 +28,36 @@ pub struct Placement {
     pub icon: Option<Icon>,
     /// What a press on the placement does; nothing for a placement that only shows a label or an icon.
     pub target: Option<Target>,
+    /// What a long and a double press on the placement do, where they do something of their own (F-ACT-7).
+    pub gestures: Gestures<Target>,
+}
+
+/// What a key does for a long press and for a double press (F-ACT-7), one action each where the configuration binds
+/// one. A key without a long press of its own does what `core.gesture.long-press` says; a double press is formed
+/// only on a key that has one, since only such a key waits after a press to see whether a second follows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Gestures<T> {
+    pub long_press: Option<T>,
+    pub double_press: Option<T>,
+}
+
+impl<T> Default for Gestures<T> {
+    fn default() -> Self {
+        Self {
+            long_press: None,
+            double_press: None,
+        }
+    }
+}
+
+impl<T> Gestures<T> {
+    /// The same bindings, each made into another kind of target.
+    pub fn map<U>(self, mut into: impl FnMut(T) -> U) -> Gestures<U> {
+        Gestures {
+            long_press: self.long_press.map(&mut into),
+            double_press: self.double_press.map(into),
+        }
+    }
 }
 
 impl Placement {
@@ -124,6 +154,8 @@ pub struct Slot {
     pub key: Slug,
     pub anchor: Anchor,
     pub content: SlotContent,
+    /// What a long and a double press on the slot's key do, where they do something of their own (F-ACT-7).
+    pub gestures: Gestures<Target>,
 }
 
 /// What a slot shows and does. The other contents of the schema draft (volume, "what's this song", the active
@@ -401,6 +433,7 @@ mod tests {
             label: key.to_string(),
             icon: None,
             target: None,
+            gestures: Default::default(),
         }
     }
 
@@ -585,6 +618,7 @@ mod tests {
             key: key.parse().unwrap(),
             anchor: anchor.parse().unwrap(),
             content,
+            gestures: Default::default(),
         }
     }
 

@@ -61,6 +61,7 @@ fn placement(key: &str, order: i32, icon: Option<Icon>, label: &str, target: Tar
         label: label.into(),
         icon,
         target: Some(target),
+        gestures: Default::default(),
     }
 }
 
@@ -72,6 +73,7 @@ fn screens(sam_icon: Option<Icon>) -> BTreeMap<ConfigKey, Screen> {
         key: "now".parse().unwrap(),
         anchor: "bottom-right".parse().unwrap(),
         content: SlotContent::Widget(Widget::NowPlaying),
+        gestures: Default::default(),
     };
     let stories = Screen::new(
         key("stories"),
@@ -120,6 +122,7 @@ fn setup(screens: BTreeMap<ConfigKey, Screen>, light: Option<Light>) -> Setup {
         behaviours: Default::default(),
         household_slots: Vec::new(),
         finished_rule: Default::default(),
+        gestures: Default::default(),
     }
 }
 
@@ -390,6 +393,7 @@ fn a_dimmed_surface_shows_the_widget_change_without_waking() {
     core.step(Input::KeyChosen {
         surface: DECK,
         key: 0,
+        gesture: Default::default(),
     });
     let outputs = core.step(Input::TimePassed { millis: 10_000 });
     assert!(outputs.contains(&Output::Event(Event::SurfaceDimmed { surface: DECK })));
@@ -437,6 +441,7 @@ fn the_widget_slot_is_on_every_page() {
         key: "now".parse().unwrap(),
         anchor: "bottom-right".parse().unwrap(),
         content: SlotContent::Widget(Widget::NowPlaying),
+        gestures: Default::default(),
     };
     // Eight stations on a deck of six keys: two pages, the widget at the bottom right of both.
     let items: Vec<Item> = (0..8)

@@ -394,10 +394,12 @@ export interface components {
             value: unknown;
         };
         /**
-         * @description How a key was pressed. Long and double presses are added with gestures (F-ACT-7).
+         * @description How a key was pressed (F-ACT-7). A key does for a long or a double press what it binds for it; a long press on a
+         *     key that binds none does what `core.gesture.long-press` says there, and a double press on such a key does what a
+         *     press does, once.
          * @enum {string}
          */
-        Gesture: "press";
+        Gesture: "press" | "long-press" | "double-press";
         /**
          * @description An interaction the station blocked: its position in the journal, when, as the node's clock had it, in UTC as RFC
          *     3339 writes it, and what it was.
@@ -415,6 +417,11 @@ export interface components {
         };
         /** @description What one key shows. */
         Key: {
+            /**
+             * @description The key does something of its own for a double press (F-ACT-7). A client sends a single click on such a key as
+             *     a press only once the window of a double press has passed without a second one, and two as a double press.
+             */
+            "double-press": boolean;
             /** @description The label on the tile; empty if it has none. */
             label: string;
             live: components["schemas"]["Live"];
@@ -427,11 +434,11 @@ export interface components {
             tile: string;
         };
         /**
-         * @description The live state of a tile: `refused` when a press on it was refused because the item cannot be played now, and
-         *     `failed` when its item was asked for and did not play, because the node gave its start up.
-         * @enum {string}
+         * @description The live state of a tile: `refused` when a press on it was refused because the item cannot be played now,
+         *     `failed` when its item was asked for and did not play, because the node gave its start up, and `pressed` while a
+         *     key that has a double press waits to see whether a second press follows.
          */
-        Live: "idle" | "starting" | "playing" | "paused" | "refused" | "failed";
+        Live: ("idle" | "starting" | "playing" | "paused" | "refused" | "failed") | "pressed";
         /** @description From the server: something the client follows has changed. */
         Message: {
             event: components["schemas"]["Event"];

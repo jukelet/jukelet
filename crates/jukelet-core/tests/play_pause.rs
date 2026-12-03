@@ -56,6 +56,7 @@ fn setup_with(replay: Replay) -> Setup {
         label: String::new(),
         icon: None,
         target: Some(target),
+        gestures: Default::default(),
     });
     let screens = BTreeMap::from([(
         "home".parse().unwrap(),
@@ -78,6 +79,7 @@ fn setup_with(replay: Replay) -> Setup {
         behaviours: Default::default(),
         household_slots: Vec::new(),
         finished_rule: Default::default(),
+        gestures: Default::default(),
     }
 }
 
@@ -474,6 +476,7 @@ fn paging_keys_do_not_look_like_play_and_pause() {
         target: Some(Target::Action(Action::PlayPause {
             replay: Replay::Always,
         })),
+        gestures: Default::default(),
     });
     let mut setup = setup();
     setup.screens = BTreeMap::from([(
