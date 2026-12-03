@@ -65,6 +65,10 @@ jobs:
         os: [ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.os }}
     steps:
+      # The build, the LazyFS state and the save of the cache did not fit on the runner's disk any more (2026-12-03,
+      # "No space left on device" when the cache was saved): the toolchains of other languages that the image brings
+      # are taken away first, which leaves tens of gigabytes.
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL && df -h /
       - uses: actions/checkout@v7
       - run: rustup toolchain install
       # cpal, under the node's own audio output (ADR 0030), builds against ALSA on Linux.
