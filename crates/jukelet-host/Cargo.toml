@@ -63,6 +63,8 @@ jukelet-plugin-simulators = { workspace = true }
 jukelet-plugin-podcasts = { workspace = true }
 # A real source with a tree, for the test that its folders are explored.
 jukelet-plugin-local-files = { workspace = true }
+# A real source with a directory, for the test that an HLS station found in its tree says why it does not play.
+jukelet-plugin-radio = { workspace = true }
 tower = { workspace = true }
 
 # Benchmarks print their own table and check the budgets of docs/architecture/performance-budgets.md.

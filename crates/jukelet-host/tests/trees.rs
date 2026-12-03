@@ -54,7 +54,7 @@ fn the_roots_of_a_tree_open_a_node_whose_entry_plays() {
     home.press(0, 0);
     let roots = shown(&home);
     assert_eq!(roots.screen.to_string(), "@tree/catalogue");
-    assert_eq!(roots.name, "catalogue");
+    assert_eq!(roots.name, "Everything", "named as the key that opened it");
     assert_eq!(labels(&roots), ["Strażak Sam"]);
     // The node is the second key, after "back".
     home.press(0, 1);
