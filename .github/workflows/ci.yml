@@ -72,6 +72,56 @@ jobs:
       # Compiled dependencies, kept between runs (v2.9.3).
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       - run: cargo test --locked --workspace --all-features
+      # The power-cut test (row B2 of docs/plan-0.2.md, NF-REL-2, decision D34) once more, with the state on
+      # LazyFS: a FUSE file system that holds what is written until it is synced and drops it when told to, as a
+      # power cut does and SIGKILL does not. It runs as a separate program (MIT licence), built from release 0.3.1
+      # and kept between runs. One runner suffices: what it checks is SQLite's syncing, not the processor.
+      - if: matrix.os == 'ubuntu-24.04'
+        id: lazyfs
+        uses: actions/cache@v5
+        with:
+          path: ~/lazyfs
+          key: lazyfs-${{ runner.os }}-${{ runner.arch }}-045a0b3a1126725e693934e29d3ba15e08cc39ec
+      - if: matrix.os == 'ubuntu-24.04'
+        run: sudo apt-get install --yes --no-install-recommends g++ cmake libfuse3-dev fuse3
+      - if: matrix.os == 'ubuntu-24.04' && steps.lazyfs.outputs.cache-hit != 'true'
+        run: |
+          git init --quiet ~/lazyfs
+          cd ~/lazyfs
+          git fetch --quiet --depth 1 https://github.com/dsrhaslab/lazyfs 045a0b3a1126725e693934e29d3ba15e08cc39ec
+          git checkout --quiet FETCH_HEAD
+          (cd libs/libpcache && ./build.sh)
+          (cd lazyfs && ./build.sh)
+      - if: matrix.os == 'ubuntu-24.04'
+        timeout-minutes: 10
+        env:
+          JUKELET_POWER_CUT_STATE: ${{ runner.temp }}/lazyfs.mnt/state
+          JUKELET_POWER_CUT_FIFO: ${{ runner.temp }}/lazyfs-faults.fifo
+          JUKELET_POWER_CUT_DONE: ${{ runner.temp }}/lazyfs-done.fifo
+          JUKELET_POWER_CUT_KILLS: 12
+        run: |
+          mkdir -p "$RUNNER_TEMP/lazyfs.mnt" "$RUNNER_TEMP/lazyfs.root"
+          cat > "$RUNNER_TEMP/lazyfs.toml" <<EOF
+          [faults]
+          fifo_path="$JUKELET_POWER_CUT_FIFO"
+          fifo_path_completed="$JUKELET_POWER_CUT_DONE"
+          [cache]
+          apply_eviction=false
+          [cache.simple]
+          custom_size="1gb"
+          blocks_per_page=1
+          [filesystem]
+          log_all_operations=false
+          logfile=""
+          EOF
+          ~/lazyfs/lazyfs/build/lazyfs "$RUNNER_TEMP/lazyfs.mnt" --config-path "$RUNNER_TEMP/lazyfs.toml" \
+            -o modules=subdir -o subdir="$RUNNER_TEMP/lazyfs.root" -f > "$RUNNER_TEMP/lazyfs.out" 2>&1 &
+          for _ in $(seq 50); do mountpoint -q "$RUNNER_TEMP/lazyfs.mnt" && break; sleep 0.2; done
+          mountpoint "$RUNNER_TEMP/lazyfs.mnt" || { cat "$RUNNER_TEMP/lazyfs.out"; exit 1; }
+          status=0
+          cargo test --locked -p jukeletd --test power_cut -- --nocapture || status=$?
+          fusermount3 -u "$RUNNER_TEMP/lazyfs.mnt" || true
+          [ "$status" -eq 0 ] || { tail -50 "$RUNNER_TEMP/lazyfs.out"; exit "$status"; }
       # A renderer test that fails leaves the expected image, the image it drew and their difference.
       - if: failure()
         uses: actions/upload-artifact@v7
