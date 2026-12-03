@@ -156,3 +156,45 @@ fn without_its_artwork_an_item_is_drawn_as_without_an_icon() {
         offline("", Live::Idle)
     );
 }
+
+/// Artwork that could not be had when its tile was first drawn is shown once its source is back, without a restart
+/// (NF-OFF-5; found by the review of A3's artwork): here the cache kept the album's description but not its cover.
+#[test]
+fn artwork_that_could_not_be_had_is_shown_once_its_source_is_back() {
+    let folder = folder("back");
+    let first = Simulators::default();
+    first.changed.set(Some(with_cover));
+    let mut node = cached(&folder, &first);
+    node.wait_for_pictures(PATIENCE);
+    drop(node);
+    for file in std::fs::read_dir(folder.join("cache/items")).unwrap() {
+        let path = file.unwrap().path();
+        if path
+            .extension()
+            .is_some_and(|extension| extension == "picture")
+        {
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+
+    let plugins = Simulators::default();
+    plugins.changed.set(Some(with_cover));
+    plugins.offline.set(true);
+    let mut node = cached(&folder, &plugins);
+    node.wait_for_pictures(PATIENCE);
+    let surface = plugins.surface.borrow().clone().unwrap();
+    assert_eq!(
+        surface.borrow().image("deck", 0, 2).cloned(),
+        offline("Kind of Blue", Live::Idle)
+    );
+
+    plugins.offline.set(false);
+    for _ in 0..13 {
+        node.advance(jukelet_host::pictures::LOOK);
+        node.wait_for_pictures(PATIENCE);
+    }
+    assert_eq!(
+        surface.borrow().image("deck", 0, 2).cloned(),
+        covered(Vec::new())
+    );
+}

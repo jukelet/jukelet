@@ -97,8 +97,8 @@ pub fn read(folder: &Path, image: &ImageRef) -> Result<Picture, String> {
     match read_file(folder, path, Seen::default(), true) {
         Outcome::Read { picture, .. } => Ok(picture),
         Outcome::Failed { reason, .. } => Err(reason),
-        Outcome::Same { .. } => {
-            unreachable!("a picture read in full and never seen is never the same")
+        Outcome::Same { .. } | Outcome::Retry => {
+            unreachable!("a file read in full and never seen is read, or not")
         }
     }
 }
@@ -168,6 +168,8 @@ struct Job {
 
 /// What became of a job.
 enum Outcome {
+    /// A picture of an item that could not be had is asked for again: its tiles are to be drawn again.
+    Retry,
     /// The picture is as it was; what was seen of the file now.
     Same {
         seen: Seen,
@@ -216,6 +218,11 @@ pub(crate) struct Pictures {
     cache: Option<Cache>,
     /// The artwork of items asked for, the oldest first, so that no more than [`ARTWORKS`] are kept.
     artworks: std::collections::VecDeque<ImageRef>,
+    /// The numbers of pictures of items that were forgotten, whose drawn tiles are no longer of use.
+    forgotten: Vec<u64>,
+    /// The pictures of items that could not be had and are asked for again, with why they could not: said again
+    /// only when the reason changes.
+    retried: BTreeMap<ImageRef, String>,
     /// How many jobs were handed to the worker, for the tests.
     #[cfg(test)]
     jobs: usize,
@@ -235,6 +242,8 @@ impl Pictures {
             next_number: 0,
             cache: None,
             artworks: Default::default(),
+            forgotten: Vec::new(),
+            retried: BTreeMap::new(),
             #[cfg(test)]
             jobs: 0,
         }
@@ -260,8 +269,10 @@ impl Pictures {
         }
         self.artworks.push_back(image.clone());
         while self.artworks.len() > ARTWORKS {
-            if let Some(old) = self.artworks.pop_front() {
-                self.known.remove(&old);
+            if let Some(old) = self.artworks.pop_front()
+                && let Some(Known::Read { number, .. }) = self.known.remove(&old)
+            {
+                self.forgotten.push(number);
             }
         }
         let cache = self.cache.clone();
@@ -290,6 +301,11 @@ impl Pictures {
         }
     }
 
+    /// The numbers of the pictures of items forgotten since the last call: the tiles drawn with them are of no use.
+    pub(crate) fn take_forgotten(&mut self) -> Vec<u64> {
+        std::mem::take(&mut self.forgotten)
+    }
+
     /// Says which pictures the configuration names: those not read yet are asked for, so that a screen opened
     /// later finds them read, and those it no longer names are forgotten.
     pub(crate) fn use_only(&mut self, images: BTreeSet<ImageRef>) {
@@ -314,6 +330,24 @@ impl Pictures {
         self.since_look = Duration::ZERO;
         self.looks += 1;
         let full = self.looks.is_multiple_of(FULL_LOOK);
+        // The artwork of an item that could not be had is forgotten once a minute and its tiles drawn again, which
+        // asks for it again: it is shown once its source, or the network, is back (NF-OFF-5).
+        if full {
+            let failed: Vec<ImageRef> = (self.known.iter())
+                .filter(|(image, known)| {
+                    matches!(image, ImageRef::Artwork(_)) && matches!(known, Known::Failed { .. })
+                })
+                .map(|(image, _)| image.clone())
+                .collect();
+            for image in failed {
+                if let Some(Known::Failed { reason, .. }) = self.known.remove(&image) {
+                    self.retried.insert(image.clone(), reason);
+                }
+                self.artworks.retain(|asked| *asked != image);
+                // Its tiles are drawn again, which asks for it.
+                self.answered.push((image, Outcome::Retry));
+            }
+        }
         let again: Vec<(ImageRef, Seen)> = (self.in_use.iter())
             .filter_map(|image| match self.known.get(image) {
                 Some(known @ (Known::Read { .. } | Known::Failed { .. })) => {
@@ -381,6 +415,13 @@ impl Pictures {
         let mut log = Vec::new();
         for (image, outcome) in answers {
             // A picture the configuration no longer names is not kept.
+            if matches!(outcome, Outcome::Retry) {
+                changed.push(Changed {
+                    image,
+                    before: None,
+                });
+                continue;
+            }
             let Some(known) = self.known.get_mut(&image) else {
                 continue;
             };
@@ -390,9 +431,10 @@ impl Pictures {
             };
             let failed_before = match known {
                 Known::Failed { reason, .. } => Some(reason.clone()),
-                _ => None,
+                _ => self.retried.remove(&image),
             };
             match outcome {
+                Outcome::Retry => {}
                 // Looked at again and found as it was; what was seen of it is kept for the next look.
                 Outcome::Same { seen: now } => match known {
                     Known::Read { seen, .. } | Known::Failed { seen, .. } => *seen = now,
@@ -611,8 +653,8 @@ fn read_artwork(item: ItemId, origin: Origin, cache: Option<&Cache>) -> Outcome 
     let bytes = match had {
         Ok(bytes) => {
             if let Some(cache) = cache {
-                // A picture that cannot be kept is shown all the same; the cache says why when it keeps an item.
-                let _ = cache.keep_artwork(item, &bytes);
+                // A picture that cannot be kept is shown all the same; the node says why, once.
+                cache.keep_artwork(item, &bytes);
             }
             bytes
         }

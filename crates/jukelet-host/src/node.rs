@@ -295,6 +295,8 @@ pub struct Node {
     /// Where the artwork of items is on the network, as their sources said; an item with artwork that is not here
     /// has it from its source ([`Source::artwork`]), or from the cache.
     artwork_urls: BTreeMap<ItemId, String>,
+    /// The items whose tiles were drawn without their artwork, which is not asked for yet.
+    wanted_artwork: BTreeSet<ItemId>,
     /// The connectivity service (ADR 0018), if the program gave the node one; without it the internet counts as there.
     probe: Option<Box<dyn Probe>>,
     /// What the core and the log were last told of the connections.
@@ -533,7 +535,9 @@ impl Node {
         );
         log.extend(said.into_iter().map(|(_, line)| line));
         log.extend(unwritten);
-        let artwork_urls = urls;
+        let artwork_urls = (urls.into_iter())
+            .filter_map(|(item, url)| Some((item, url?)))
+            .collect();
         log.extend(from_the_cache(&kept));
         let titles = titles_of(&items);
         let described = by_id(&items);
@@ -573,6 +577,7 @@ impl Node {
             cache,
             from_cache: kept,
             artwork_urls,
+            wanted_artwork: BTreeSet::new(),
             probe: None,
             told: Told::default(),
             describe_all: DESCRIBE_EVERY,
@@ -938,7 +943,12 @@ impl Node {
         self.keep_from_before(config, &unreached, &mut items, &mut kept);
         (self.log).extend(said.into_iter().map(|(_, line)| line));
         (self.log).extend(unwritten);
-        self.artwork_urls.extend(urls);
+        self.learn_artwork_urls(urls);
+        // An item the configuration no longer has, and no list shows, needs no address.
+        let entries_at = &self.entries_at;
+        (self.artwork_urls).retain(|item, _| {
+            config.items.iter().any(|known| known.id == *item) || entries_at.contains_key(item)
+        });
         (self.log).extend(from_the_cache(&kept));
         self.describe_again = (!unreached.is_empty()).then_some(DESCRIBE_SOON);
         self.unreached = unreached;
@@ -1146,6 +1156,7 @@ impl Node {
         }
         // The pictures in use are read again now and then, whatever the core waits for.
         self.pictures.advance(elapsed);
+        self.fetch_artwork(ARTWORK_AT_ONCE);
         if let Some(left) = self.describe_again {
             match left.checked_sub(elapsed) {
                 Some(left) if !left.is_zero() => self.describe_again = Some(left),
@@ -1302,7 +1313,7 @@ impl Node {
         );
         self.keep_from_before(&config, &unreached, &mut items, &mut kept);
         self.log.extend(unwritten);
-        self.artwork_urls.extend(urls);
+        self.learn_artwork_urls(urls);
         self.describe_again = (!unreached.is_empty()).then_some(DESCRIBE_AGAIN);
         self.unreached = unreached;
         self.away = away;
@@ -1377,7 +1388,7 @@ impl Node {
             self.cache.as_ref(),
         );
         self.log.extend(unwritten);
-        self.artwork_urls.extend(urls);
+        self.learn_artwork_urls(urls);
         // What the cache gives an item the node knows is no newer than what the node knows: the node keeps its own,
         // and an item that came from the cache stays so until its source says it. An item the node does not know is
         // taken from the cache, and asked for again, as at the start.
@@ -1483,6 +1494,7 @@ impl Node {
     /// Handles everything the plugins have reported, and what follows from it, until nothing is left. Returns
     /// how many reports were handled.
     pub fn pump(&mut self) -> usize {
+        self.fetch_artwork(ARTWORK_AT_ONCE);
         self.take_pictures();
         self.take_pin_checks();
         let mut handled = 0;
@@ -1602,6 +1614,7 @@ impl Node {
     /// the node's thread, and a program has no need of it, because [`Node::pump`] draws what has been read.
     #[cfg(any(test, feature = "test-support"))]
     pub fn wait_for_pictures(&mut self, timeout: Duration) -> bool {
+        self.fetch_artwork(usize::MAX);
         let all = self.pictures.wait(timeout);
         self.pump();
         all
@@ -1612,6 +1625,18 @@ impl Node {
     fn take_pictures(&mut self) {
         let (changed, log) = self.pictures.take();
         self.log.extend(log);
+        if let Some(reason) = self.cache.as_ref().and_then(Cache::take_unsaid) {
+            self.log.push(reason);
+        }
+        // Tiles drawn with a picture of an item that was forgotten would only take memory; the keys that show them
+        // keep what they show until they are drawn again.
+        let forgotten: BTreeSet<u64> = self.pictures.take_forgotten().into_iter().collect();
+        if !forgotten.is_empty() {
+            (self.rendered).retain(|(_, _, number), _| {
+                number.is_none_or(|number| !forgotten.contains(&number))
+            });
+            self.keep_shown_images();
+        }
         if changed.is_empty() {
             return;
         }
@@ -2576,6 +2601,27 @@ impl Node {
         self.sent.insert(surface, tiles);
     }
 
+    /// Takes where the artwork of items described now is: an item whose source gives no address any more has none.
+    fn learn_artwork_urls(&mut self, urls: BTreeMap<ItemId, Option<String>>) {
+        for (item, url) in urls {
+            match url {
+                Some(url) => self.artwork_urls.insert(item, url),
+                None => self.artwork_urls.remove(&item),
+            };
+        }
+    }
+
+    /// Asks the image service for the artwork of the items whose tiles were drawn without it, at most `most` at once:
+    /// the rest are asked at the next pump or tick, so that the sources that hand their pictures over, which the
+    /// node asks on its own thread as it asks them everything, do not hold up a press for a whole screen.
+    fn fetch_artwork(&mut self, most: usize) {
+        let wanted: Vec<ItemId> = self.wanted_artwork.iter().take(most).copied().collect();
+        for item in wanted {
+            self.wanted_artwork.remove(&item);
+            self.ask_artwork(item);
+        }
+    }
+
     /// Asks the image service for the artwork of an item, unless it knows it: from the address its source gave, or
     /// as its source hands it over, or from the cache alone when the source cannot give it now.
     fn ask_artwork(&mut self, item: ItemId) {
@@ -2618,8 +2664,11 @@ impl Node {
     /// key keeps its place on the surface and still shows what plays there; the log says why, once, because
     /// what cannot be rendered is kept like what can. The API still gives the key its label and its words.
     fn draw(&mut self, tile: &Tile, profile: Profile) -> (Image, String) {
-        if let Some(ImageRef::Artwork(item)) = picture_of(tile) {
-            self.ask_artwork(*item);
+        // An item's artwork is asked for after the drawing, as asking its source may take a moment.
+        if let Some(ImageRef::Artwork(item)) = picture_of(tile)
+            && !self.pictures.knows(&ImageRef::Artwork(*item))
+        {
+            self.wanted_artwork.insert(*item);
         }
         // A picture that has not been read is asked for, and the tile is drawn with what stands in for it; an item's
         // artwork that is not had is drawn as no icon, as the tile was before its source gave one.
@@ -3185,9 +3234,13 @@ fn describe(
                     has_children: described.has_children,
                     artwork: described.artwork.is_some(),
                 };
-                if let Some(PluginArtwork::Url(url)) = described_artwork {
-                    urls.insert(item.id, url);
-                }
+                urls.insert(
+                    item.id,
+                    match described_artwork {
+                        Some(PluginArtwork::Url(url)) => Some(url),
+                        _ => None,
+                    },
+                );
                 if let Some(cache) = cache
                     && let Err(error) = cache.keep(&described, now)
                     && cache.first_failure()
@@ -3301,8 +3354,9 @@ struct Described {
     /// Why the cache could not keep what a source said, the first time since it last could: said whatever became of
     /// the item, as it is of the cache, not of the item.
     unwritten: Option<String>,
-    /// Of `items` the source described now, where their artwork is on the network, if their sources give addresses.
-    urls: BTreeMap<ItemId, String>,
+    /// Of `items`, those the source described now, with where their artwork is on the network, if their sources give
+    /// an address.
+    urls: BTreeMap<ItemId, Option<String>>,
 }
 
 fn unavailable(kind: &str, key: &ConfigKey, instance: &PluginInstance, reason: &str) -> String {
@@ -3434,6 +3488,9 @@ fn item_type(kind: ItemKind) -> ItemType {
         ItemKind::Folder => ItemType::Folder,
     }
 }
+
+/// How many pictures of items the node asks for at each pump or tick.
+pub const ARTWORK_AT_ONCE: usize = 4;
 
 /// How many entries of a container a list shows at most. A folder or an album has far fewer; a directory of radio
 /// stations may have tens of thousands, which no surface pages through.
