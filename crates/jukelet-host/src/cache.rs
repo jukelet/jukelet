@@ -233,6 +233,11 @@ impl Cache {
         }
     }
 
+    /// Whether the cache has the artwork of an item.
+    pub fn has_artwork(&self, id: ItemId) -> bool {
+        self.picture(id).is_file()
+    }
+
     /// Why a picture could not be kept, if that was not said yet.
     pub fn take_unsaid(&self) -> Option<String> {
         self.unsaid

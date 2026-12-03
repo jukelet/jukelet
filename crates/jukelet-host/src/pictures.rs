@@ -63,6 +63,8 @@ const RETRIED_AFTER_AT_MOST: u32 = 60;
 pub(crate) enum Origin {
     /// From its address on the network.
     Url(String),
+    /// From the cache, and from its address when the cache has none: a picture fetched before in this run.
+    KeptOr(String),
     /// The bytes its source handed over.
     Bytes(Vec<u8>),
     /// From the cache alone, as its source cannot give it now.
@@ -231,6 +233,9 @@ pub(crate) struct Pictures {
     failures: BTreeMap<ImageRef, (u32, u32)>,
     /// The pictures of items asked for in a way their source no longer gives, whose answers are dropped.
     stale: BTreeSet<ImageRef>,
+    /// The items whose artwork was had in this run: asked for again, after the bound forgot it, it is taken from the
+    /// cache first. A new run fetches it again, which shows a cover that changed.
+    had: BTreeSet<ItemId>,
     /// How many jobs were handed to the worker, for the tests.
     #[cfg(test)]
     jobs: usize,
@@ -254,6 +259,7 @@ impl Pictures {
             retried: BTreeMap::new(),
             failures: BTreeMap::new(),
             stale: BTreeSet::new(),
+            had: BTreeSet::new(),
             #[cfg(test)]
             jobs: 0,
         }
@@ -300,6 +306,45 @@ impl Pictures {
         self.answered.push((image, Outcome::Retry));
     }
 
+    /// Forgets the decoded pictures of items drawn longest ago while more than [`ARTWORKS`] are kept. Only decoded
+    /// pictures take room worth bounding: one being read is not forgotten, as its answer would find nothing to change
+    /// and its tiles would stay without it, and one that failed stays, so that it is asked for again (found by the
+    /// reviews of A3's artwork).
+    fn bound_artworks(&mut self) {
+        let known = &self.known;
+        let mut decoded = (self.artworks.iter())
+            .filter(|asked| matches!(known.get(*asked), Some(Known::Read { .. })))
+            .count();
+        while decoded > ARTWORKS {
+            let known = &self.known;
+            let Some(oldest) = (self.artworks.iter())
+                .position(|asked| matches!(known.get(asked), Some(Known::Read { .. })))
+            else {
+                break;
+            };
+            if let Some(old) = self.artworks.remove(oldest)
+                && let Some(Known::Read { number, .. }) = self.known.remove(&old)
+            {
+                self.forgotten.push(number);
+            }
+            decoded -= 1;
+        }
+    }
+
+    /// How the artwork of an item is had: from the cache first when it was had before in this run, as after the bound
+    /// forgot it, so that it is not fetched again (found by the review of A3's artwork).
+    fn origin(&self, item: ItemId, origin: Origin) -> Origin {
+        match origin {
+            Origin::Url(url) if self.had.contains(&item) => Origin::KeptOr(url),
+            other => other,
+        }
+    }
+
+    /// Whether the artwork of the item was had in this run.
+    pub(crate) fn had(&self, item: ItemId) -> bool {
+        self.had.contains(&item)
+    }
+
     /// Whether the service knows the picture: read, being read, or failed.
     pub(crate) fn knows(&self, image: &ImageRef) -> bool {
         self.known.contains_key(image)
@@ -313,6 +358,7 @@ impl Pictures {
         if self.known.contains_key(&image) {
             return;
         }
+        let origin = self.origin(item, origin);
         let cache = self.cache.clone();
         self.send(Job {
             image: image.clone(),
@@ -322,22 +368,7 @@ impl Pictures {
             artwork: Some((origin, cache)),
         });
         self.artworks.push_back(image);
-        // A picture being read is not forgotten, as its answer would find nothing to change and its tiles would stay
-        // without it (found by the review of A3's artwork); while all are being read, more than the bound are known.
-        while self.artworks.len() > ARTWORKS {
-            let known = &self.known;
-            let Some(oldest) = (self.artworks.iter())
-                .position(|asked| !matches!(known.get(asked), Some(Known::Reading)))
-            else {
-                break;
-            };
-            let Some(old) = self.artworks.remove(oldest) else {
-                break;
-            };
-            if let Some(Known::Read { number, .. }) = self.known.remove(&old) {
-                self.forgotten.push(number);
-            }
-        }
+        self.bound_artworks();
     }
 
     /// The picture, with its number, if it has been read. A picture the service does not know yet is asked for.
@@ -501,6 +532,9 @@ impl Pictures {
                     }
                     Outcome::Read { .. } => {
                         self.failures.remove(&image);
+                        if let ImageRef::Artwork(item) = image {
+                            self.had.insert(item);
+                        }
                     }
                     Outcome::Same { .. } | Outcome::Retry => {}
                 }
@@ -557,6 +591,7 @@ impl Pictures {
                 }
             }
         }
+        self.bound_artworks();
         (changed, log)
     }
 
@@ -778,6 +813,10 @@ fn decoded(bytes: &[u8], seen: Seen) -> Outcome {
 fn read_artwork(item: ItemId, origin: Origin, cache: Option<&Cache>) -> Outcome {
     let kept = || cache.and_then(|cache| cache.artwork(item));
     let had = match origin {
+        Origin::KeptOr(url) => match kept() {
+            Some(bytes) => return decoded(&bytes, Seen::default()),
+            None => return read_artwork(item, Origin::Url(url), cache),
+        },
         Origin::Url(url) => crate::http::fetch(&url)
             .map_err(|error| format!("it cannot be fetched from {url}: {error}")),
         Origin::Bytes(bytes) => Ok(bytes),
@@ -1141,24 +1180,26 @@ mod tests {
     }
 
     #[test]
-    fn no_more_artwork_is_kept_than_the_bound() {
+    fn no_more_artwork_is_kept_decoded_than_the_bound() {
         let mut pictures = Pictures::new(None);
         let source = "radio".parse().unwrap();
-        let ask = |pictures: &mut Pictures, numbers: std::ops::Range<usize>| {
-            for number in numbers {
-                let item = ItemId::derive(&source, &number.to_string());
-                pictures.ask_artwork(item, Origin::Kept);
-            }
-        };
-        // Pictures being read are not forgotten.
-        ask(&mut pictures, 0..ARTWORKS + 2);
-        assert_eq!(pictures.known.len(), ARTWORKS + 2);
-        assert!(pictures.wait(Duration::from_secs(20)));
-        pictures.take();
-        ask(&mut pictures, ARTWORKS + 2..ARTWORKS + 6);
-        assert_eq!(pictures.known.len(), ARTWORKS);
-        // The first ones asked for are those forgotten.
-        assert!(!pictures.knows(&ImageRef::Artwork(ItemId::derive(&source, "0"))));
+        let ask =
+            |pictures: &mut Pictures, numbers: std::ops::Range<usize>, origin: fn() -> Origin| {
+                for number in numbers {
+                    let item = ItemId::derive(&source, &number.to_string());
+                    pictures.ask_artwork(item, origin());
+                }
+                assert!(pictures.wait(Duration::from_secs(20)));
+                pictures.take();
+            };
+        // Pictures that failed are kept, to be asked for again.
+        ask(&mut pictures, 0..4, || Origin::Kept);
+        ask(&mut pictures, 4..ARTWORKS + 10, || Origin::Bytes(dot()));
+        assert_eq!(pictures.known.len(), ARTWORKS + 4);
+        assert!(pictures.knows(&ImageRef::Artwork(ItemId::derive(&source, "0"))));
+        // Of the decoded ones, the first asked for are those forgotten.
+        assert!(!pictures.knows(&ImageRef::Artwork(ItemId::derive(&source, "4"))));
+        assert!(pictures.knows(&ImageRef::Artwork(ItemId::derive(&source, "10"))));
     }
 
     #[test]
@@ -1206,7 +1247,9 @@ mod tests {
         assert!(pictures.wait(Duration::from_secs(20)));
         pictures.take();
         assert!(pictures.get(&ImageRef::Artwork(item(0))).is_some());
-        pictures.ask_artwork(item(ARTWORKS), Origin::Kept);
+        pictures.ask_artwork(item(ARTWORKS), Origin::Bytes(dot()));
+        assert!(pictures.wait(Duration::from_secs(20)));
+        pictures.take();
         assert!(pictures.knows(&ImageRef::Artwork(item(0))));
         assert!(!pictures.knows(&ImageRef::Artwork(item(1))));
     }
@@ -1241,5 +1284,34 @@ mod tests {
                 .any(|change| change.image == ImageRef::Artwork(moved)),
             "its tiles are drawn again"
         );
+    }
+
+    #[test]
+    fn artwork_had_in_this_run_is_taken_from_the_cache_first() {
+        let folder = std::env::temp_dir().join(format!("jukelet-had-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let cache = Cache::open(&folder).unwrap();
+        let mut pictures = Pictures::new(None);
+        pictures.use_cache(cache.clone());
+        let item = ItemId::derive(&"radio".parse().unwrap(), "trojka");
+        pictures.ask_artwork(item, Origin::Bytes(dot()));
+        assert!(pictures.wait(Duration::from_secs(20)));
+        pictures.take();
+        assert!(pictures.had(item));
+        // Forgotten and asked for again by its address: from the cache, without fetching it.
+        let url = || Origin::Url("https://covers.example/trojka.png".into());
+        assert!(matches!(pictures.origin(item, url()), Origin::KeptOr(_)));
+        assert!(matches!(
+            read_artwork(
+                item,
+                Origin::KeptOr("https://127.0.0.1:9/logo.png".into()),
+                Some(&cache)
+            ),
+            Outcome::Read { .. }
+        ));
+        // An item not had in this run is fetched.
+        let other = ItemId::derive(&"radio".parse().unwrap(), "other");
+        assert!(matches!(pictures.origin(other, url()), Origin::Url(_)));
+        let _ = std::fs::remove_dir_all(&folder);
     }
 }
