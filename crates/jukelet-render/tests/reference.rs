@@ -304,6 +304,22 @@ fn cases() -> Vec<(&'static str, Tile, Option<Picture>)> {
             },
             None,
         ),
+        // A count too wide for the pill even in the smallest size: the finished entries alone, and nothing outside
+        // the pill.
+        (
+            "badge-count-overflow",
+            Tile {
+                badges: vec![Badge {
+                    kind: BadgeKind::Count {
+                        done: 1_234_567,
+                        total: 9_999_999,
+                    },
+                    corner: Corner::TopRight,
+                }],
+                ..tile(Some("🚒"), "Strażak Sam")
+            },
+            None,
+        ),
     ]);
     cases
 }

@@ -4,8 +4,8 @@
 
 use jukelet_core::config::{Config, validate};
 use jukelet_core::progress::{COLLECTION as PROGRESS, Progress};
-use jukelet_core::series::{ListedEntry, ListedSeason};
-use jukelet_core::storage::Record;
+use jukelet_core::series::{COLLECTION as SERIES, ListedEntry, ListedSeason};
+use jukelet_core::storage::{Record, Write};
 use jukelet_core::{
     Core, Effect, Event, Input, Output, PlayId, Setup, StationSetup, SurfaceId, Transport,
 };
@@ -92,7 +92,57 @@ fn setup(config: &Config) -> Setup {
 /// A node whose series "Fireman Sam" has `episodes` entries, with the progress records of `kept`, on a deck whose
 /// first key continues the series.
 fn start(behaviours: Json, episodes: u32, kept: &[(&str, u32, Progress)]) -> Core {
+    start_with(behaviours, (1..=episodes).map(entry).collect(), kept).0
+}
+
+/// A node whose series has `items` as its entries, in their order, with the progress records of `kept`; and what the
+/// listing of the series asked to keep.
+fn start_with(
+    behaviours: Json,
+    items: Vec<Item>,
+    kept: &[(&str, u32, Progress)],
+) -> (Core, Vec<Record>) {
     let mut core = Core::new(setup(&config(behaviours)));
+    restore_progress(&mut core, kept);
+    let entries = (items.into_iter().enumerate())
+        .map(|(index, item)| ListedEntry {
+            item,
+            number: Some((None, index as u32 + 1)),
+            released: None,
+        })
+        .collect();
+    let listed = core.step(Input::SeriesListed {
+        series: key("sam"),
+        at: 1_796_000_000,
+        seasons: vec![ListedSeason {
+            item: ItemId::derive(&"local-files".parse::<Slug>().unwrap(), "Sam"),
+            title: "Fireman Sam".into(),
+            entries,
+        }],
+    });
+    let series = (listed.iter())
+        .filter_map(|output| match output {
+            Output::Effect(Effect::Store { batch }) => Some(batch),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|write| match write {
+            Write::Put {
+                collection,
+                key,
+                value,
+            } if collection == SERIES => Some(Record {
+                key: key.clone(),
+                value: value.clone(),
+            }),
+            _ => None,
+        })
+        .collect();
+    attach(&mut core);
+    (core, series)
+}
+
+fn restore_progress(core: &mut Core, kept: &[(&str, u32, Progress)]) {
     let records = (kept.iter())
         .map(|(profile, number, progress)| Record {
             key: format!("{profile}/{}", episode(*number)),
@@ -103,33 +153,10 @@ fn start(behaviours: Json, episodes: u32, kept: &[(&str, u32, Progress)]) -> Cor
         collection: PROGRESS.into(),
         records,
     });
-    let entries = (1..=episodes)
-        .map(|number| ListedEntry {
-            item: Item {
-                id: episode(number),
-                title: format!("Episode {number}"),
-                forms: vec![Form::HttpStream {
-                    scheme: Scheme::Http,
-                    url: format!("http://files.example/sam-{number}.mp3"),
-                    encoding: Encoding::default(),
-                    live: false,
-                }],
-                item_type: None,
-                has_children: false,
-            },
-            number: Some((None, number)),
-            released: None,
-        })
-        .collect();
-    core.step(Input::SeriesListed {
-        series: key("sam"),
-        at: 1_796_000_000,
-        seasons: vec![ListedSeason {
-            item: ItemId::derive(&"local-files".parse::<Slug>().unwrap(), "Sam"),
-            title: "Fireman Sam".into(),
-            entries,
-        }],
-    });
+}
+
+/// Attaches the speaker, which plays HTTP and not HTTPS, and the deck.
+fn attach(core: &mut Core) {
     core.step(Input::OutputAttached {
         output: key("speaker"),
         accepts: Accepts {
@@ -143,7 +170,6 @@ fn start(behaviours: Json, episodes: u32, kept: &[(&str, u32, Progress)]) -> Cor
         name: "deck".into(),
         station: key("hall"),
     });
-    core
 }
 
 fn progress(position_ms: u64, finished: bool, played: u64) -> Progress {
@@ -278,9 +304,7 @@ fn resume_plays_the_entry_played_last_where_it_was_left() {
         })
         .flatten()
         .filter_map(|write| match write {
-            jukelet_core::storage::Write::Put { key, value, .. }
-                if *key == format!("mia/{}", episode(12)) =>
-            {
+            Write::Put { key, value, .. } if *key == format!("mia/{}", episode(12)) => {
                 Some(serde_json::from_slice(value).unwrap())
             }
             _ => None,
@@ -509,4 +533,81 @@ fn a_placement_of_a_series_names_one_the_configuration_has_and_nothing_else() {
     })
     .unwrap();
     assert!(validate(&document).is_err());
+}
+
+#[test]
+fn a_press_on_the_key_while_its_entry_plays_goes_on_from_where_it_is() {
+    let mut core = start(json!({}), 3, &[]);
+    let (play, item, _) = asked(&press(&mut core)).expect("an episode plays");
+    report(&mut core, play, Transport::Playing);
+    core.step(Input::PositionChanged {
+        output: key("speaker"),
+        play,
+        elapsed_ms: 5 * MINUTE,
+        duration_ms: Some(10 * MINUTE),
+    });
+    let again = press(&mut core);
+    let (_, again, from) = asked(&again).expect("the episode is asked for again");
+    assert_eq!((again, from), (item, 5 * MINUTE), "not from its start");
+}
+
+#[test]
+fn after_a_restart_the_series_plays_from_the_list_kept_before_its_source_answers() {
+    let (_, series) = start_with(json!({}), (1..=3).map(entry).collect(), &[]);
+    let mut core = Core::new(setup(&config(json!({}))));
+    restore_progress(&mut core, &finished([1]));
+    core.step(Input::Restored {
+        collection: SERIES.into(),
+        records: series,
+    });
+    attach(&mut core);
+    let (_, item, from) = asked(&press(&mut core)).expect("the kept episode plays");
+    assert_eq!((item, from), (episode(2), 0));
+}
+
+#[test]
+fn an_entry_the_output_cannot_play_or_the_profile_does_not_see_is_passed_over() {
+    // Episode 2 is over HTTPS only, which the speaker does not play; episode 3 is hidden from Mia.
+    let mut items: Vec<Item> = (1..=4).map(entry).collect();
+    items[1].forms = vec![Form::HttpStream {
+        scheme: Scheme::Https,
+        url: "https://files.example/sam-2.mp3".into(),
+        encoding: Encoding::default(),
+        live: false,
+    }];
+    let mut changes = json!({});
+    changes["items"] =
+        json!({ episode(3).to_string(): { "profiles": { "mia": { "core.hidden": true } } } });
+    let document = config_with(changes);
+    let mut core = Core::new(setup(&document));
+    restore_progress(&mut core, &finished([1]));
+    core.step(Input::SeriesListed {
+        series: key("sam"),
+        at: 1_796_000_000,
+        seasons: vec![ListedSeason {
+            item: ItemId::derive(&"local-files".parse::<Slug>().unwrap(), "Sam"),
+            title: "Fireman Sam".into(),
+            entries: (items.into_iter())
+                .map(|item| ListedEntry {
+                    item,
+                    number: None,
+                    released: None,
+                })
+                .collect(),
+        }],
+    });
+    attach(&mut core);
+    let (_, item, _) = asked(&press(&mut core)).expect("an episode plays");
+    assert_eq!(item, episode(4), "episodes 2 and 3 are passed over");
+}
+
+#[test]
+fn of_records_kept_before_the_count_the_first_begun_counts_as_played_last() {
+    let kept = [
+        ("mia", 30, progress(MINUTE, false, 0)),
+        ("mia", 12, progress(2 * MINUTE, false, 0)),
+    ];
+    let mut core = start(json!({ "core.series.mode": "resume" }), 40, &kept);
+    let (_, item, from) = asked(&press(&mut core)).expect("an episode plays");
+    assert_eq!((item, from), (episode(12), 2 * MINUTE));
 }

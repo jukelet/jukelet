@@ -70,8 +70,8 @@ impl Placement {
     }
 }
 
-/// What a placement stands for (`docs/config-schema.md`, section 4): an item, another screen, or a bare action.
-/// Collections and series come with their features.
+/// What a placement stands for (`docs/config-schema.md`, section 4): an item, another screen, a series, a profile, a
+/// widget or a bare action. Collections come with their feature.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
     /// An item, which a press plays.

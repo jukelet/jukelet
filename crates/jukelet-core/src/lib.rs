@@ -1141,30 +1141,25 @@ impl Core {
                 };
                 let resume = word(SERIES_MODE) == RESUME;
                 let goes_on = word(NEXT) != NONE;
-                let Some((entries, at)) =
-                    (self.series).to_play(&series, &self.progresses, &active, resume)
+                // An entry the output cannot play, or that the profile does not see, is passed over: by the choice of
+                // what plays as by the queue.
+                let usable = |entry: ItemId| self.usable(s, entry);
+                let Some((items, at)) =
+                    (self.series).to_play(&series, &self.progresses, &active, resume, usable)
                 else {
                     self.stations[s].navigation.refuse(surface, key);
                     return vec![Output::Event(Event::SeriesRefused { surface, series })];
                 };
-                let item = entries[at];
-                // The queue is the series' entries the output can play, from the one that plays: those before it are
-                // what `playback.previous` goes back to.
-                let station = &self.stations[s];
-                let items: Vec<ItemId> = (entries.into_iter())
-                    .filter(|entry| {
-                        *entry == item
-                            || (self.playback.item(*entry))
-                                .is_some_and(|known| self.playback.playable(&station.output, known))
-                    })
-                    .collect();
-                let at = items.iter().position(|entry| *entry == item).unwrap_or(0);
+                let item = items[at];
+                // The queue is those entries, from the one that plays: those before it are what `playback.previous`
+                // goes back to.
                 let queue = Some(Queue { items, at, goes_on });
-                // `next` starts the entry from its beginning, `resume` where the profile left it.
-                let start_ms = match resume {
-                    true => (self.playback.here(&output, item, &active))
-                        .unwrap_or_else(|| self.progresses.start(&active, item)),
-                    false => 0,
+                // The entry that plays now, pressed again by its owner, goes on from where it is, as an item's key
+                // does. Otherwise `next` starts it from its beginning, `resume` where the profile left it.
+                let start_ms = match self.playback.here(&output, item, &active) {
+                    Some(here) => here,
+                    None if resume => self.progresses.start(&active, item),
+                    None => 0,
                 };
                 let outputs =
                     (self.playback).play(&output, surface, item, origin, &active, start_ms, queue);
@@ -1244,17 +1239,10 @@ impl Core {
         };
         // `series` follows the series the entry is in, in the series' order, and else the container's list.
         let series = (next == SERIES)
-            .then(|| self.series.containing(item))
+            .then(|| (self.series).containing(item, |entry| self.usable(s, entry)))
             .flatten();
         let mut items: Vec<ItemId> = match series {
-            Some(entries) => (entries.into_iter())
-                .filter(|entry| {
-                    *entry == item
-                        || (self.playback.item(*entry)).is_some_and(|known| {
-                            !known.has_children && self.playback.playable(&station.output, known)
-                        })
-                })
-                .collect(),
+            Some(entries) => entries,
             None => (self.list_order(s, container)?.into_iter())
                 .map(|(_, entry)| entry)
                 .filter(|entry| {
@@ -1280,6 +1268,23 @@ impl Core {
             items,
             at,
             goes_on: next != NONE,
+        })
+    }
+
+    /// Whether an entry of a series plays on the station `s`: the core knows it, it is no container, the station's
+    /// output plays it, and the active profile sees it (`core.hidden`, F-SRC-6).
+    fn usable(&self, s: usize, entry: ItemId) -> bool {
+        let station = &self.stations[s];
+        (self.playback.item(entry)).is_some_and(|known| {
+            let context = Context {
+                profile: Some(&station.active),
+                item_type: known.item_type,
+                item: Some(entry),
+                ..Context::default()
+            };
+            !known.has_children
+                && self.playback.playable(&station.output, known)
+                && self.behaviours.value(HIDDEN, &context) != Some(&Value::Boolean(true))
         })
     }
 
@@ -2045,6 +2050,12 @@ impl Core {
                         series::COLLECTION => {
                             let (unread, writes) = self.series.restore(records);
                             self.pending.extend(writes);
+                            // The entries kept play before their sources list them again, as they were last listed
+                            // (D62); what a source listed since is newer and stays.
+                            let kept: Vec<Item> = (self.series.kept_items().into_iter())
+                                .filter(|entry| self.playback.item(entry.id).is_none())
+                                .collect();
+                            self.playback.learn(&kept);
                             unread
                         }
                         time::COLLECTION => self.clock.restore(records),

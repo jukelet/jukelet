@@ -733,12 +733,13 @@ read at these places:
     plays nothing more; `shuffle` plays the entry pressed and then the others, each once, in an order drawn at the press
     (the core has no source of chance, so the orders drawn after each start of the node are the same); `series` plays
     the entries that follow the one pressed in the first series, by key, that has it, in the series' order, and is
-    `container` for an entry of no series (row D4). An entry that is itself a container, or that the station's output cannot
-    play, is passed over. The queue is the core's (D24): it hands the output one item at a time, and the next when the
-    output says the last one ended by itself within 10 s of its end; an item Jukelet stopped, that failed, or that the
-    speaker stopped midway, for someone else's playback or at its own stop button, is not followed. An item whose length
-    the output does not say is not followed either: its end cannot be told from someone else's playback. The next item
-    starts where the session's owner left it (row D2).
+    `container` for an entry of no series (row D4). An entry that is itself a container, that the station's output
+    cannot play, or, in a series, that the active profile does not see (`core.hidden`), is passed over. The queue is the
+    core's (D24): it hands the output one item at a time, and the next when the output says the last one ended by itself
+    within 10 s of its end; an item Jukelet stopped, that failed, or that the speaker stopped midway, for someone else's
+    playback or at its own stop button, is not followed. An item whose length the output does not say is not followed
+    either: its end cannot be told from someone else's playback. The next item starts where the session's owner left it
+    (row D2).
 
   The keys `playback.next` and `playback.previous`, in a slot or on a placement, move through the same queue whatever
   `core.next` says, for the session's owner: next plays the following entry from where its owner left it, previous plays
@@ -836,7 +837,11 @@ series:
   milestone 0.3's and is refused. The mode, like `core.next`, is set for everyone or a profile, on the item type
   `series`, a screen or the placement. After the entry, the series' next entries play, also those finished before,
   unless `core.next` is `none` there; `playback.previous` goes back through those before it. An entry its source no
-  longer lists is passed over.
+  longer lists, that the station's output cannot play or that the active profile does not see is passed over, by the
+  choice of what plays as by what follows. A press on the key while its entry plays goes on from where it is, in either
+  mode, as a press on an item's key does. Records kept before the count read as 0, and of those the first begun in the
+  series counts as played last. The list kept has each entry's forms, so that after a restart the series plays from it
+  before its source answers (D62).
 - The key is named after the series unless the placement has a label, shows that it plays while an entry of the series
   plays, and has the badge "12/70" in its top right corner: how many entries that can be played the active profile
   finished, of how many there are (F-PRG-7). A press when every entry is finished, or before the series has any, plays
