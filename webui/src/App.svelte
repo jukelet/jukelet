@@ -61,10 +61,10 @@
     };
   });
 
-  function press(key: number): void {
+  function press(key: number, gesture: api.Gesture): void {
     problem = undefined;
     if (surface) {
-      api.press(surface, key).catch(say);
+      api.press(surface, key, gesture).catch(say);
     }
   }
 

@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/svelte";
 import { describe, expect, it, vi } from "vitest";
 import type { Shown } from "./api";
-import Surface from "./Surface.svelte";
+import Surface, { DOUBLE_PRESS_MS, LONG_PRESS_MS } from "./Surface.svelte";
 
 const shown: Shown = {
   screen: "tunes",
@@ -91,7 +91,75 @@ describe("a control surface in the browser", () => {
     render(Surface, { shown, onpress });
     await fireEvent.click(screen.getByRole("button", { name: "Scale" }));
     await fireEvent.click(screen.getByRole("button", { name: "Empty key" }));
-    expect(onpress.mock.calls).toEqual([[1], [3]]);
+    expect(onpress.mock.calls).toEqual([
+      [1, "press"],
+      [3, "press"],
+    ]);
+  });
+
+  it("sends a key held for the time of a long press as a long press while it is held, and nothing on its click", async () => {
+    vi.useFakeTimers();
+    try {
+      const onpress = vi.fn();
+      render(Surface, { shown, onpress });
+      const key = screen.getByRole("button", { name: "Scale" });
+      await fireEvent.pointerDown(key);
+      vi.advanceTimersByTime(LONG_PRESS_MS - 1);
+      expect(onpress).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(onpress.mock.calls).toEqual([[1, "long-press"]]);
+      await fireEvent.click(key);
+      expect(onpress.mock.calls).toEqual([[1, "long-press"]]);
+      // A key let go of before the time is a press.
+      await fireEvent.pointerDown(key);
+      vi.advanceTimersByTime(LONG_PRESS_MS / 2);
+      await fireEvent.click(key);
+      vi.advanceTimersByTime(LONG_PRESS_MS);
+      expect(onpress.mock.calls).toEqual([
+        [1, "long-press"],
+        [1, "press"],
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("waits on a key with a double press for a second click, and sends one click as a press after the wait", async () => {
+    vi.useFakeTimers();
+    try {
+      const onpress = vi.fn();
+      const doubled: Shown = {
+        ...shown,
+        keys: shown.keys.map((key, index) => ({
+          ...key,
+          "double-press": index === 1,
+        })),
+      };
+      render(Surface, { shown: doubled, onpress });
+      const key = screen.getByRole("button", { name: "Scale" });
+      await fireEvent.click(key);
+      await fireEvent.click(key);
+      expect(onpress.mock.calls).toEqual([[1, "double-press"]]);
+      await fireEvent.click(key);
+      vi.advanceTimersByTime(DOUBLE_PRESS_MS - 1);
+      expect(onpress.mock.calls).toEqual([[1, "double-press"]]);
+      vi.advanceTimersByTime(1);
+      expect(onpress.mock.calls).toEqual([
+        [1, "double-press"],
+        [1, "press"],
+      ]);
+      // A click on another key ends the wait as a press first; a key without a double press does not wait.
+      await fireEvent.click(key);
+      await fireEvent.click(
+        screen.getByRole("button", { name: "Twinkle, Twinkle, playing" }),
+      );
+      expect(onpress.mock.calls.slice(2)).toEqual([
+        [1, "press"],
+        [0, "press"],
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("marks a key whose item is starting as busy, and no other", () => {
