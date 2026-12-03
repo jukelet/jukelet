@@ -1084,14 +1084,25 @@ fn gesture_times(
     timings
 }
 
+/// What a key does without its gestures, which the step `tile.default` does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Own {
+    /// Nothing: it shows a label, an icon or a widget, or turns pages.
+    Nothing,
+    /// Plays, opens, or does an action that keeps the profile.
+    Acts,
+    /// Switches the profile, or opens the screen of the profiles.
+    Switches,
+}
+
 /// What a key does for its gestures, from what is written at `at`. A slot takes the actions a slot does, and not
 /// `profile.switch`, whose profile is checked with the station of a placement. `own` says whether the key does
-/// something without its gestures, which the step `tile.default` does.
+/// something without its gestures, and what, which the step `tile.default` does.
 fn gestures(
     written: Option<&GesturesDocument>,
     at: &str,
     slot: bool,
-    own: bool,
+    own: Own,
     switches: &mut Vec<(String, ConfigKey)>,
     problem: &mut impl FnMut(String, String),
 ) -> Gestures<Target> {
@@ -1117,7 +1128,7 @@ fn binding(
     binding: &BindingDocument,
     at: &str,
     slot: bool,
-    own: bool,
+    own: Own,
     switches: &mut Vec<(String, ConfigKey)>,
     problem: &mut impl FnMut(String, String),
 ) -> Option<Target> {
@@ -1129,7 +1140,7 @@ fn binding(
                 at,
                 "action",
                 slot,
-                own,
+                own != Own::Nothing,
                 switches,
                 problem,
             )? {
@@ -1153,10 +1164,11 @@ fn binding(
     let mut wrong = false;
     for (index, written) in steps.iter().enumerate() {
         let at = format!("{at}[{index}]");
-        let switching = matches!(
-            written.action,
-            ActionDocument::ProfileSwitch | ActionDocument::ProfileSwitcher
-        );
+        let switching = match written.action {
+            ActionDocument::ProfileSwitch | ActionDocument::ProfileSwitcher => true,
+            ActionDocument::TileDefault => own == Own::Switches,
+            _ => false,
+        };
         if switching && index + 1 < steps.len() {
             problem(
                 format!("{at}.do"),
@@ -1172,7 +1184,7 @@ fn binding(
             &at,
             "do",
             slot,
-            own,
+            own != Own::Nothing,
             switches,
             problem,
         ) {
@@ -1700,7 +1712,11 @@ fn template(at: &str, written: &TemplateDocument) -> Result<Vec<Slot>, Vec<Probl
             }
         }
         // A widget shows and a paging key turns pages; only an action is something `tile.default` can do.
-        let own = matches!(content, SlotContent::Action(_));
+        let own = match content {
+            SlotContent::Action(Action::Switcher) => Own::Switches,
+            SlotContent::Action(_) => Own::Acts,
+            SlotContent::Paging(_) | SlotContent::Widget(_) => Own::Nothing,
+        };
         slots.push(Slot {
             key: key.clone(),
             anchor,
@@ -1964,9 +1980,20 @@ pub fn validate_with(
                         .and_then(|written| self::icon("", written, &mut quiet));
                 }
             }
-            let own = target
-                .as_ref()
-                .is_some_and(|target| !matches!(target, Target::Widget(_)));
+            // As written, so that a target that is wrong is said once, where it is written.
+            let own = match placement.action {
+                Some(ActionDocument::ProfileSwitch | ActionDocument::ProfileSwitcher) => {
+                    Own::Switches
+                }
+                Some(_) => Own::Acts,
+                None if placement.item.is_some()
+                    || placement.screen.is_some()
+                    || placement.series.is_some() =>
+                {
+                    Own::Acts
+                }
+                None => Own::Nothing,
+            };
             placements.push(Placement {
                 key: placement_key.clone(),
                 order: placement.order,

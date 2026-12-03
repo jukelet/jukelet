@@ -508,7 +508,8 @@ impl Navigation {
     /// a key the grid does not have, on a placement without a target, on a widget, on a key that leads nowhere or
     /// on an unknown surface does nothing. Every press clears the mark of an earlier refusal.
     ///
-    /// A long or a double press does what the key binds for it, and what a press does where it binds nothing.
+    /// A press, a long or a double press does what the key binds for it, and what the key stands for where it binds
+    /// nothing; a list of steps is handed back as such, with `tile.default` made into the key's own target.
     pub(crate) fn press(&mut self, surface: SurfaceId, key: usize, gesture: Gesture) -> Pressed {
         let Some(shown) = self.surfaces.get_mut(&surface) else {
             return Pressed::Handled(Vec::new());
@@ -686,6 +687,14 @@ impl Navigation {
     }
 
     /// Marks the key as refused, as feedback on the surface that asked (invariant 5).
+    /// Takes away the mark of a refused key on a surface: a list of steps that moved the surface elsewhere leaves no
+    /// mark on a key that was not pressed.
+    pub(crate) fn forget_refusal(&mut self, surface: SurfaceId) {
+        if let Some(shown) = self.surfaces.get_mut(&surface) {
+            shown.refused = None;
+        }
+    }
+
     pub(crate) fn refuse(&mut self, surface: SurfaceId, key: usize) {
         if let Some(shown) = self.surfaces.get_mut(&surface) {
             shown.refused = Some(key);
@@ -772,7 +781,7 @@ impl Navigation {
     }
 }
 
-/// What a key binds for `gesture`: nothing for a press, whose action is the key's own.
+/// What a key binds for `gesture`; nothing where it binds none, and the key's own target is what it does.
 fn bound(gestures: &Gestures<Target>, gesture: Gesture) -> Option<Target> {
     match gesture {
         Gesture::Press => gestures.press.clone(),

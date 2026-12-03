@@ -148,7 +148,9 @@ impl Volumes {
     }
 
     /// The volume of `output` set to `percent` by `volume.set` on `surface`, or to the station's ceiling where that is
-    /// lower, which is said (ADR 0009). While a call waits for its answer, the volume is asked for once it comes.
+    /// lower, which is said (ADR 0009). It is asked for at once, also while an earlier call waits for its answer, so
+    /// that a step after it finds the output at that volume; the earlier call is answered by this one, and what was
+    /// pressed meanwhile is forgotten.
     pub(crate) fn set(
         &mut self,
         surface: SurfaceId,
@@ -173,11 +175,14 @@ impl Volumes {
                 ceiling: to,
             }));
         }
-        match (level.asked, level.known) {
-            (Some(asked), _) => level.pending = i32::from(to) - i32::from(asked.target),
-            (None, Some(known)) if known == to => {}
-            (None, known) => outputs.extend(ask(output, level, known.unwrap_or(to), to)),
+        level.pending = 0;
+        // The volume the output goes from: the one an earlier call asked for, whose late answer is then no answer to
+        // this call, or the one it last reported.
+        let from = (level.asked.map(|asked| asked.target)).or(level.known);
+        if level.asked.is_none() && level.known == Some(to) {
+            return outputs;
         }
+        outputs.extend(ask(output, level, from.unwrap_or(to), to));
         outputs
     }
 

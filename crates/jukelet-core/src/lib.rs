@@ -1277,6 +1277,7 @@ impl Core {
     ) -> Vec<Output> {
         let mut trial = self.clone();
         let mut outputs = Vec::new();
+        let at = self.stations[s].navigation.at(surface);
         for (step, target) in steps.into_iter().enumerate() {
             let pressed = (trial.stations[s].navigation).go(surface, Some(target), origin.clone());
             let done = trial.pressed(s, surface, key, pressed);
@@ -1291,6 +1292,10 @@ impl Core {
                 return refusals;
             }
             outputs.extend(done);
+        }
+        // A mark of a ceiling is for the key pressed, which a step that moved the surface took away.
+        if trial.stations[s].navigation.at(surface) != at {
+            trial.stations[s].navigation.forget_refusal(surface);
         }
         *self = trial;
         outputs
