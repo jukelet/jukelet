@@ -176,10 +176,11 @@ impl Node {
     }
 
     /// `favourite.set`: marks an item as a favourite of a profile, or takes the mark away (D68). Only an item the node
-    /// knows is marked; a mark is taken away also from one it no longer knows.
+    /// knows or an entry of a series is marked, as `progress.finish` takes them, so that a parent can mark an episode no
+    /// key shows; a mark is taken away also from one it no longer knows.
     pub fn set_favourite(&mut self, set: &SetFavourite) -> Result<(), Error> {
         self.known_profile(&set.profile)?;
-        if set.favourite && !self.core.knows(set.item) {
+        if set.favourite && !self.core.knows(set.item) && !self.core.in_series(set.item) {
             return Err(Error {
                 kind: ErrorKind::Validation,
                 message: format!("the node does not know the item '{}'", set.item),

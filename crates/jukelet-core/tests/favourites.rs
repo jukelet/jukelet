@@ -4,7 +4,7 @@
 
 use jukelet_core::profile::{Profile, Profiles};
 use jukelet_core::storage::{Record, Write};
-use jukelet_core::{Core, Effect, Event, Input, Output, Setup, StationSetup, SurfaceId};
+use jukelet_core::{Core, Effect, Event, Input, Output, Setup, StationSetup, SurfaceId, Transport};
 use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::item::Item;
 use jukelet_domain::layout::Grid;
@@ -231,6 +231,39 @@ fn a_favourite_is_the_active_profiles_also_while_anothers_session_plays() {
     let shown = tiles(&outputs).unwrap();
     assert_eq!(heart(&shown), emoji("🤍"));
     assert!(shown[STORY_KEY].badges.is_empty());
+}
+
+#[test]
+fn a_start_that_did_not_play_shows_no_heart_on_the_widget_as_the_key_refuses_it() {
+    let mut core = start();
+    core.step(Input::SetFavourite {
+        profile: key("mia"),
+        item: id(STORY),
+        favourite: true,
+    });
+    let outputs = press(&mut core, STORY_KEY);
+    let play = (outputs.iter())
+        .find_map(|output| match output {
+            Output::Effect(Effect::Play { play, .. }) => Some(*play),
+            _ => None,
+        })
+        .expect("the story was asked to play");
+    // The speaker refuses it before it is ever audible.
+    let outputs = core.step(Input::TransportChanged {
+        output: key("speaker"),
+        play,
+        state: Transport::Stopped,
+    });
+    let shown = tiles(&outputs).expect("the start is marked as failed");
+    assert_eq!(shown[NOW_PLAYING].live, Live::Failed);
+    assert!(
+        !shown[NOW_PLAYING]
+            .badges
+            .contains(&favourite(Corner::TopLeft))
+    );
+    assert_eq!(heart(&shown), emoji("🤍"));
+    // The story's own key still says it is a favourite.
+    assert_eq!(shown[STORY_KEY].badges, [favourite(Corner::TopRight)]);
 }
 
 #[test]

@@ -806,7 +806,8 @@ Since milestone 0.2, row G1 (2026-12-03), a profile has favourites (F-ACT-14, de
   source account: that is an option per source and waits for a source that has favourites (milestone 0.4).
 - The API's query `profile.favourites` lists a profile's favourites, the one marked last first, with the title of each
   item the node knows; its command `favourite.set` with `{ profile, item, favourite }` marks one or takes the mark
-  away. An item the node does not know is not marked (`unknown-item`), but a mark can be taken away from one. A list
+  away. An item the node does not know is not marked (`unknown-item`), unless it is an entry of a series, as for
+  `progress.finish`; a mark can be taken away from any. A list
   of favourites to play is a collection of row G2 (`favourites-of`).
 
 ### Series as built

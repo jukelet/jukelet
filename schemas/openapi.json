@@ -1113,7 +1113,7 @@
       },
       "SetFavourite": {
         "additionalProperties": false,
-        "description": "`favourite.set`: mark an item as a favourite of a profile, or take the mark away (D68). Marking an item the node does\nnot know is refused with `unknown-item`; taking a mark away is not, so that a favourite whose item is gone can be\ntaken away. Asking for what is so already changes nothing and succeeds.",
+        "description": "`favourite.set`: mark an item as a favourite of a profile, or take the mark away (D68). The item is one the node\nknows or an entry of a series, as for `progress.finish`; marking another is refused with `unknown-item`. Taking a mark\naway is never refused, so that a favourite whose item is gone can be taken away. Asking for what is so already\nchanges nothing and succeeds.",
         "properties": {
           "favourite": {
             "type": "boolean"
