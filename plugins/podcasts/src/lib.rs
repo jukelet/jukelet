@@ -320,6 +320,8 @@ impl Podcasts {
             playable: false,
             has_children: true,
             kind: Some(ItemKind::Podcast),
+            number: None,
+            released: None,
         }
     }
 
@@ -463,6 +465,8 @@ fn episode(key: &str, episode: &Episode) -> Item {
         playable: true,
         has_children: false,
         kind: Some(ItemKind::Episode),
+        number: None,
+        released: episode.released.as_ref().map(|(_, moment)| *moment),
     }
 }
 

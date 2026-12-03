@@ -21,6 +21,18 @@ pub struct Item {
     pub has_children: bool,
     /// What kind of thing the item is, if the source knows; behaviours are set by it (ADR 0010).
     pub kind: Option<ItemKind>,
+    /// Where the item stands in its album, as its tags say: a series orders by it (F-PRG-8).
+    pub number: Option<ItemNumber>,
+    /// When the item was released, in seconds since 1970 in UTC, as an episode's feed says: a series orders by it
+    /// (F-PRG-8).
+    pub released: Option<i64>,
+}
+
+/// The disc and the track of an item in its album.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ItemNumber {
+    pub disc: Option<u32>,
+    pub track: u32,
 }
 
 /// The kinds of items a source offers (`docs/domain-model.md`, section 2).

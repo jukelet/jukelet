@@ -88,6 +88,8 @@ fn folders_open_and_audio_files_play() {
             playable: false,
             has_children: true,
             kind: Some(ItemKind::Folder),
+            number: None,
+            released: None,
         }
     );
     assert_eq!(
@@ -101,6 +103,8 @@ fn folders_open_and_audio_files_play() {
             playable: true,
             has_children: false,
             kind: Some(ItemKind::File),
+            number: None,
+            released: None,
         }
     );
     assert!(

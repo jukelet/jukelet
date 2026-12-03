@@ -123,6 +123,7 @@ fn wit_type(resolve: &Resolve, ty: &Type) -> String {
             Type::U16 => "u16",
             Type::U32 => "u32",
             Type::U64 => "u64",
+            Type::S64 => "s64",
             Type::String => "string",
             other => panic!("this check does not know the type {other:?} yet; teach it"),
         }
@@ -264,6 +265,7 @@ fn rust_type(ty: &syn::Type) -> String {
             match (last.ident.to_string().as_str(), arguments.as_slice()) {
                 ("String", []) => "string".to_owned(),
                 ("bool" | "u8" | "u16" | "u32" | "u64", []) => last.ident.to_string(),
+                ("i64", []) => "s64".to_owned(),
                 ("Vec", [element]) => format!("list<{element}>"),
                 ("Option", [some]) => format!("option<{some}>"),
                 ("Result", [ok, error]) => format!("result<{ok}, {error}>"),

@@ -195,6 +195,8 @@ impl LocalFiles {
             } else {
                 ItemKind::File
             }),
+            number: tags.number,
+            released: None,
         }
     }
 

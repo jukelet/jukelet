@@ -219,6 +219,13 @@ fn episodes_come_newest_first_with_their_day_length_picture_and_file() {
             .iter()
             .all(|item| item.playable && !item.has_children)
     );
+    // The moment of release, in seconds since 1970 in UTC, for a series to order by (F-PRG-8).
+    let released: Vec<_> = episodes.iter().map(|item| item.released).collect();
+    assert_eq!(
+        released,
+        [Some(1796061600), Some(1795543200), Some(1795197600), None]
+    );
+    assert!(episodes.iter().all(|item| item.number.is_none()));
     // An episode's own picture, else the feed's.
     assert_eq!(
         episodes[0].artwork,
