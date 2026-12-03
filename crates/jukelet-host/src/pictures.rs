@@ -16,7 +16,9 @@
 //! The artwork of an item (NF-OFF-3) is had as its source says: fetched from its address with the node's HTTP
 //! client, within that client's limits, or the bytes its source handed over. It is kept in the node's cache, which
 //! gives it while the source cannot, after a restart too, and is decoded with the same limits as a file. It is not
-//! looked at again while the node runs; at most [`ARTWORKS`] are kept decoded, those asked for last.
+//! looked at again while the node runs: asked for again in the same run, it is taken from the cache first. At most
+//! [`ARTWORKS`] are kept decoded, those drawn longest ago forgotten first; one that failed is kept, to be asked for
+//! again after a wait that grows.
 
 use crate::cache::Cache;
 use jukelet_core::config::Config;
@@ -68,7 +70,7 @@ pub(crate) enum Origin {
     /// The bytes its source handed over.
     Bytes(Vec<u8>),
     /// From the cache alone, as its source cannot give it now.
-    Kept,
+    Kept(&'static str),
 }
 
 /// How often the pictures in use are read again.
@@ -350,9 +352,9 @@ impl Pictures {
         self.known.contains_key(image)
     }
 
-    /// Asks for the artwork of an item, had as `origin` says, unless the service knows it. The artwork asked for
-    /// longest ago is forgotten when more than [`ARTWORKS`] are known; its tiles ask for it again when they are
-    /// drawn.
+    /// Asks for the artwork of an item, had as `origin` says, unless the service knows it. When more than
+    /// [`ARTWORKS`] are kept decoded, those drawn longest ago are forgotten ([`Pictures::bound_artworks`]); their
+    /// tiles ask for them again when they are drawn.
     pub(crate) fn ask_artwork(&mut self, item: ItemId, origin: Origin) {
         let image = ImageRef::Artwork(item);
         if self.known.contains_key(&image) {
@@ -820,7 +822,7 @@ fn read_artwork(item: ItemId, origin: Origin, cache: Option<&Cache>) -> Outcome 
         Origin::Url(url) => crate::http::fetch(&url)
             .map_err(|error| format!("it cannot be fetched from {url}: {error}")),
         Origin::Bytes(bytes) => Ok(bytes),
-        Origin::Kept => Err("its source cannot give it now".into()),
+        Origin::Kept(why) => Err(why.into()),
     };
     let reason = match had {
         Ok(bytes) => match decoded(&bytes, Seen::default()) {
@@ -1159,7 +1161,7 @@ mod tests {
             Outcome::Read { .. }
         ));
         assert!(matches!(
-            read_artwork(item, Origin::Kept, Some(&cache)),
+            read_artwork(item, Origin::Kept("away"), Some(&cache)),
             Outcome::Read { .. }
         ));
         // Bytes that are no picture do not take the place of the picture the cache has, which is shown.
@@ -1193,7 +1195,7 @@ mod tests {
                 pictures.take();
             };
         // Pictures that failed are kept, to be asked for again.
-        ask(&mut pictures, 0..4, || Origin::Kept);
+        ask(&mut pictures, 0..4, || Origin::Kept("away"));
         ask(&mut pictures, 4..ARTWORKS + 10, || Origin::Bytes(dot()));
         assert_eq!(pictures.known.len(), ARTWORKS + 4);
         assert!(pictures.knows(&ImageRef::Artwork(ItemId::derive(&source, "0"))));
@@ -1209,7 +1211,7 @@ mod tests {
         let image = ImageRef::Artwork(item);
         // How many minutes pass, a full look each, until the failed picture is asked for again.
         let waited = |pictures: &mut Pictures| {
-            pictures.ask_artwork(item, Origin::Kept);
+            pictures.ask_artwork(item, Origin::Kept("away"));
             assert!(pictures.wait(Duration::from_secs(20)));
             pictures.take();
             let mut minutes = 0;
@@ -1229,7 +1231,7 @@ mod tests {
         let waits: Vec<u32> = (0..8).map(|_| waited(&mut pictures)).collect();
         assert_eq!(waits, [1, 2, 4, 8, 16, 32, 60, 60]);
         // Unless its source says another way to have it.
-        pictures.ask_artwork(item, Origin::Kept);
+        pictures.ask_artwork(item, Origin::Kept("away"));
         assert!(pictures.wait(Duration::from_secs(20)));
         pictures.take();
         pictures.renew(item);
@@ -1260,7 +1262,7 @@ mod tests {
         let source = "radio".parse().unwrap();
         let away = ItemId::derive(&source, "away");
         let moved = ItemId::derive(&source, "moved");
-        pictures.ask_artwork(away, Origin::Kept);
+        pictures.ask_artwork(away, Origin::Kept("away"));
         assert!(pictures.wait(Duration::from_secs(20)));
         pictures.take();
         // The network is back: asked for again without its wait.
