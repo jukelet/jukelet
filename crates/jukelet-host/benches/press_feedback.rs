@@ -8,6 +8,8 @@
 //! - **command accept**: from the same key event to the play request being handed to the output.
 //!
 //! Each is measured *warm*, when the tile has been drawn before, and *cold*, on a node that has never drawn it.
+//! *Warm, steps* is warm on keys whose press runs a list of two steps, the volume and then the item (F-ACT-15), which
+//! the core first runs on a copy of itself.
 //! The pressed key is the last one of a full screen. The node sends a surface only the keys whose image changed,
 //! in key order, but it composes and compares every tile of the page first.
 //!
@@ -260,6 +262,14 @@ screens:
         );
     }
     document
+}
+
+/// A household as [`household`] whose every key runs two steps: the volume to 30, then its item (F-ACT-15).
+fn with_steps(keys: usize) -> String {
+    household(keys, None).replace(
+        "icon: { emoji: \"📖\" }",
+        "icon: { emoji: \"📖\" }, gestures: { press: [{ do: volume.set, with: { percent: 30 } }, { do: tile.default }] }",
+    )
 }
 
 /// A household as [`household`] with one placement fewer, and a template whose slot at the bottom right holds the
@@ -626,29 +636,35 @@ fn main() -> ExitCode {
         applies.push((grid, "warm", warm));
         applies.push((grid, "cold", cold));
 
-        // Warm: the same two keys in turn, so every tile state has been drawn before.
-        let mut running = start(grid);
-        for key in [last, (0, 0), last, (0, 0)] {
-            running.press(key.0, key.1);
-            running.settle();
-        }
-        let mut warm = Sample {
-            grid,
-            cache: "warm",
-            feedback: Vec::new(),
-            accept: Vec::new(),
-        };
-        for index in 0..WARM_SAMPLES {
-            let key = if index % 2 == 0 { last } else { (0, 0) };
-            let (feedback, accept) = running.press(key.0, key.1);
-            // Only presses on the last key count: it is handed its image after all the others.
-            if key == last {
-                warm.feedback.push(feedback);
-                warm.accept.push(accept);
+        // Warm: the same two keys in turn, so every tile state has been drawn before. Then the same where every key
+        // runs a list of steps, which the core first runs on a copy of itself (F-ACT-15).
+        for (cache, document) in [
+            ("warm", household(keys, None)),
+            ("warm, steps", with_steps(keys)),
+        ] {
+            let mut running = start_with(grid, &document);
+            for key in [last, (0, 0), last, (0, 0)] {
+                running.press(key.0, key.1);
+                running.settle();
             }
-            running.settle();
+            let mut warm = Sample {
+                grid,
+                cache,
+                feedback: Vec::new(),
+                accept: Vec::new(),
+            };
+            for index in 0..WARM_SAMPLES {
+                let key = if index % 2 == 0 { last } else { (0, 0) };
+                let (feedback, accept) = running.press(key.0, key.1);
+                // Only presses on the last key count: it is handed its image after all the others.
+                if key == last {
+                    warm.feedback.push(feedback);
+                    warm.accept.push(accept);
+                }
+                running.settle();
+            }
+            samples.push(warm);
         }
-        samples.push(warm);
 
         // Cold: a node that has drawn the screen once and never a "starting" tile.
         let mut cold = Sample {
