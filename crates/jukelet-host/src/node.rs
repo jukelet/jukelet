@@ -1834,9 +1834,21 @@ impl Node {
                             "a press was refused at its step {}, and none of its steps ran",
                             step + 1
                         )),
-                        Event::TimeWentBack { by_ms } => self.log.push(format!(
+                        Event::TimeWentBack {
+                            by_ms,
+                            since_trusted: false,
+                        } => self.log.push(format!(
                             "the clock is synchronised and {} behind the uncertain time the node had, which was \
                              never trusted: the time goes back to it, and the household date with it (ADR 0033)",
+                            span(*by_ms)
+                        )),
+                        Event::TimeWentBack {
+                            by_ms,
+                            since_trusted: true,
+                        } => self.log.push(format!(
+                            "the clock is synchronised: the time goes back {}, as the system's clock was ahead when \
+                             the node started, but no further than the last trusted time moved on by the time the \
+                             node ran; the household date stays (ADR 0033)",
                             span(*by_ms)
                         )),
                         Event::StartFailed { output, item } => {
@@ -3737,11 +3749,13 @@ fn seasons(
     Ok((seasons, at))
 }
 
-/// A span of time as the log says it, in its largest unit and the next: `3 days 4 h`, `2 h 5 min`, `40 s`.
+/// A span of time as the log says it, in its largest unit and the next: `3 days 4 h`, `2 h 5 min`, `40 s`,
+/// `400 ms`.
 fn span(ms: u64) -> String {
     let seconds = ms / 1000;
     let (days, hours, minutes) = (seconds / 86_400, seconds / 3600 % 24, seconds / 60 % 60);
     match (days, hours, minutes) {
+        (0, 0, 0) if seconds == 0 => format!("{ms} ms"),
         (0, 0, 0) => format!("{seconds} s"),
         (0, 0, _) => format!("{minutes} min {} s", seconds % 60),
         (0, _, _) => format!("{hours} h {minutes} min"),
