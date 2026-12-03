@@ -638,13 +638,14 @@ fn what_needs_a_connection_that_is_away_is_offline_and_refused_at_once() {
         internet: false,
         unreached: vec![missing()],
     });
-    // The file, the radio station and the album that need the internet, and the item whose source is out of reach.
+    // The radio station that needs the internet, and the item whose source is out of reach; the file plays on, and the
+    // album is one the speaker cannot play in any case.
     assert_eq!(
         badges(&away),
         Some(vec![
             vec![],
             badge(BadgeKind::Offline),
-            badge(BadgeKind::Offline),
+            vec![],
             badge(BadgeKind::Offline),
             vec![],
             vec![]
@@ -684,14 +685,112 @@ fn what_needs_a_connection_that_is_away_is_offline_and_refused_at_once() {
     assert_eq!(shown[1], vec![]);
     assert_eq!(shown[3], badge(BadgeKind::Unavailable));
 
-    // Without a network, whatever needs one is offline, whatever the host says of the internet; a file on the node is
-    // not (found by the review of A2).
+    // Without a network, whatever needs one is offline, whatever the host says of the internet: the station, and the
+    // file too, which the speaker would fetch from the node's file server (found by the reviews of A2).
     let none = core.step(Input::Connectivity {
         network: false,
         internet: true,
         unreached: Vec::new(),
     });
     let shown = badges(&none).expect("the tiles are made again");
-    assert_eq!(shown[0], vec![]);
+    assert_eq!(shown[0], badge(BadgeKind::Offline));
     assert_eq!(shown[1], badge(BadgeKind::Offline));
+}
+
+/// An item with forms on the internet and on the node plays from the node while the internet is away; one that the
+/// speaker can take only through the node's file server is offline without a network (found by the review of A2).
+#[test]
+fn a_form_that_needs_what_is_away_is_passed_over_and_a_transformer_needs_the_network() {
+    let both = item(
+        "radio",
+        "both",
+        "Both",
+        vec![
+            Form::HttpStream {
+                scheme: Scheme::Http,
+                url: "http://stream.example.org/a.mp3".into(),
+                encoding: Encoding::default(),
+                live: false,
+            },
+            Form::LocalFile {
+                path: "stories/a.mp3".into(),
+                encoding: Encoding::default(),
+            },
+        ],
+    );
+    let placement = |index: i32, id| Placement {
+        key: format!("tile-{index}").parse().unwrap(),
+        order: index,
+        label: String::new(),
+        icon: None,
+        target: Some(Target::Item(id)),
+        gestures: Default::default(),
+    };
+    let mut core = Core::new(Setup {
+        stations: vec![StationSetup {
+            key: "home".parse().unwrap(),
+            profiles: Profiles::one(Profile::new(
+                "family".parse().unwrap(),
+                "Family",
+                "home".parse().unwrap(),
+            )),
+            output: living_room(),
+            light: None,
+        }],
+        screens: BTreeMap::from([(
+            "home".parse().unwrap(),
+            Screen::new(
+                "home".parse().unwrap(),
+                "Start",
+                [placement(0, both.id), placement(1, bookworm().id)],
+            )
+            .unwrap(),
+        )]),
+        items: vec![both, bookworm()],
+        transformers: vec![Transformer::FileServer, Transformer::StreamProxy],
+        behaviours: Default::default(),
+        household_slots: Vec::new(),
+        finished_rule: Default::default(),
+        gestures: Default::default(),
+        series: Vec::new(),
+    });
+    core.step(Input::SurfaceAttached {
+        surface: DECK,
+        grid: Grid::new(2, 3).unwrap(),
+        name: format!("{:?}", DECK),
+        station: "home".parse().unwrap(),
+    });
+    core.step(Input::OutputAttached {
+        output: living_room(),
+        accepts: speaker(),
+    });
+    core.step(Input::Connectivity {
+        network: true,
+        internet: false,
+        unreached: Vec::new(),
+    });
+    let pressed = core.step(press(0));
+    let form = pressed.iter().find_map(|output| match output {
+        Output::Effect(Effect::Play { plan, .. }) => Some(plan.form.clone()),
+        _ => None,
+    });
+    assert!(matches!(form, Some(Form::LocalFile { .. })), "{pressed:?}");
+
+    // Without a network, the speaker cannot fetch the file from the node's file server.
+    core.step(Input::Connectivity {
+        network: false,
+        internet: false,
+        unreached: Vec::new(),
+    });
+    let pressed = core.step(press(1));
+    assert!(
+        pressed.iter().any(|output| matches!(
+            output,
+            Output::Event(Event::PlayRefused {
+                reason: Refusal::Offline,
+                ..
+            })
+        )),
+        "{pressed:?}"
+    );
 }

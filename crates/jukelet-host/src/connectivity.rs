@@ -93,7 +93,11 @@ struct State {
     found: Option<Reach>,
     hosts: Vec<Host>,
     asked: bool,
+    /// The hosts changed since the last look: the next look is due at once.
+    aimed: bool,
     stopped: bool,
+    /// The thread ended.
+    ended: bool,
 }
 
 impl SystemProbe {
@@ -137,15 +141,28 @@ impl Probe for SystemProbe {
         self.shared.wake.notify_all();
     }
 
+    /// Hosts other than those given before are looked at at once: the first look, made when the probe started, may
+    /// have had none (found by the review of A2).
     fn aim(&self, hosts: Vec<Host>) {
-        if let Ok(mut state) = self.shared.state.lock() {
+        if let Ok(mut state) = self.shared.state.lock()
+            && state.hosts != hosts
+        {
             state.hosts = hosts;
+            state.aimed = true;
+            self.shared.wake.notify_all();
         }
     }
 }
 
 /// The probe's thread: looks, then waits for its interval or to be asked, until the probe is dropped.
 fn look(shared: &Shared) {
+    looking(shared);
+    if let Ok(mut state) = shared.state.lock() {
+        state.ended = true;
+    }
+}
+
+fn looking(shared: &Shared) {
     let mut last: Option<Instant> = None;
     let mut tried = Tried::default();
     loop {
@@ -162,6 +179,7 @@ fn look(shared: &Shared) {
                     _ => AWAY,
                 };
                 let due = match (last, state.asked) {
+                    _ if state.aimed => Duration::ZERO,
                     (None, _) => Duration::ZERO,
                     (Some(at), true) => SOON.saturating_sub(at.elapsed()),
                     (Some(at), false) => every.saturating_sub(at.elapsed()),
@@ -175,6 +193,7 @@ fn look(shared: &Shared) {
                 };
             }
             state.asked = false;
+            state.aimed = false;
             state.hosts.clone()
         };
         last = Some(Instant::now());
@@ -339,8 +358,16 @@ mod tests {
     #[test]
     fn a_probe_ends_its_thread_when_it_is_dropped() {
         let probe = SystemProbe::new();
-        probe.aim(Vec::new());
         probe.ask();
+        let shared = Arc::clone(&probe.shared);
         drop(probe);
+        let given = Instant::now();
+        while !shared.state.lock().unwrap().ended {
+            assert!(
+                given.elapsed() < Duration::from_secs(10),
+                "the thread still runs"
+            );
+            std::thread::yield_now();
+        }
     }
 }

@@ -329,16 +329,37 @@ impl Playback {
         self.unreached = unreached;
     }
 
-    /// Whether the item needs a connection that is away: its source could not be reached, so the node does not know
-    /// it, or every form of it needs a network that is away, the internet or any at all (NF-OFF-2).
-    pub(crate) fn offline(&self, item: ItemId) -> bool {
+    /// The forms that need no connection that is away: the internet, or any network at all (ADR 0018).
+    fn near(&self, forms: &[Form]) -> Vec<Form> {
         let away = |form: &Form| {
             (self.network_away && form.needs_network())
                 || (self.internet_away && form.needs_internet())
         };
-        match self.item(item) {
-            None => self.unreached.contains(&item),
-            Some(known) => !known.forms.is_empty() && known.forms.iter().all(away),
+        (forms.iter()).filter(|form| !away(form)).cloned().collect()
+    }
+
+    /// Whether the item cannot play on `output` for a connection that is away (NF-OFF-2): its source could not be
+    /// reached, so the node does not know it; or the output would play it, but not from the forms that need no
+    /// connection that is away; or, without a network, only through a transformer, which the output fetches from over
+    /// the network. An output that is not attached is judged by the forms alone. An item that the output cannot play
+    /// anyway is not offline: its tile says why not, as it did before.
+    pub(crate) fn offline(&self, output: &ConfigKey, item: ItemId) -> bool {
+        let Some(known) = self.item(item) else {
+            return self.unreached.contains(&item);
+        };
+        if known.forms.is_empty() {
+            return false;
+        }
+        let near = self.near(&known.forms);
+        let Some(attached) = self.outputs.get(output) else {
+            return near.is_empty();
+        };
+        if resolve(&known.forms, &attached.accepts, &self.transformers).is_err() {
+            return false;
+        }
+        match resolve(&near, &attached.accepts, &self.transformers) {
+            Err(_) => true,
+            Ok(plan) => self.network_away && plan.via.is_some(),
         }
     }
 
@@ -444,12 +465,14 @@ impl Playback {
             })]
         };
         // A press on what needs a connection that is away is refused at once, not after the start times out.
-        if self.offline(item) {
+        if self.offline(output, item) {
             return refuse(Refusal::Offline);
         }
         let Some(known) = self.items.get(&item).or_else(|| self.listed.get(&item)) else {
             return refuse(Refusal::UnknownItem);
         };
+        // A form that needs a connection that is away is not chosen while another will do.
+        let near = self.near(&known.forms);
         let output = output.clone();
         let Some(attached) = self.outputs.get_mut(&output) else {
             return refuse(Refusal::OutputUnavailable { output });
@@ -459,7 +482,9 @@ impl Playback {
         {
             return Vec::new();
         }
-        let plan = match resolve(&known.forms, &attached.accepts, &self.transformers) {
+        let plan = (resolve(&near, &attached.accepts, &self.transformers))
+            .or_else(|_| resolve(&known.forms, &attached.accepts, &self.transformers));
+        let plan = match plan {
             Ok(plan) => plan,
             Err(reason) => return refuse(Refusal::NotPlayable(reason)),
         };
@@ -943,7 +968,7 @@ impl<'a> OnOutput<'a> {
 
     /// Whether the item needs a connection that is away (ADR 0018).
     pub(crate) fn offline(&self, item: ItemId) -> bool {
-        self.playback.offline(item)
+        self.playback.offline(self.output, item)
     }
 
     /// What the output plays of Jukelet's and how, or the start that timed out on it.
