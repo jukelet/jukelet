@@ -18,6 +18,7 @@ fn core(light: Option<Light>) -> Core {
         label: format!("Story {number}"),
         icon: None,
         target: None,
+        gestures: Default::default(),
     });
     Core::new(Setup {
         stations: vec![StationSetup {
@@ -39,6 +40,7 @@ fn core(light: Option<Light>) -> Core {
         behaviours: Default::default(),
         household_slots: Vec::new(),
         finished_rule: Default::default(),
+        gestures: Default::default(),
     })
 }
 
@@ -222,6 +224,7 @@ fn a_key_chosen_by_someone_who_sees_the_screen_wakes_the_surface_and_acts() {
     let chosen = core.step(Input::KeyChosen {
         surface: DECK,
         key: 5,
+        gesture: Default::default(),
     });
     assert_eq!(
         events(&chosen),
@@ -240,6 +243,7 @@ fn a_key_chosen_by_someone_who_sees_the_screen_wakes_the_surface_and_acts() {
     core.step(Input::KeyChosen {
         surface: DECK,
         key: 0,
+        gesture: Default::default(),
     });
     assert_eq!(core.step(seconds(100)), []);
 }

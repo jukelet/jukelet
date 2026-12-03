@@ -14,7 +14,7 @@ use jukelet_api::station::{
     Blocked, Interaction, Interactions, Named, Profile, Profiles, SwitchProfile,
 };
 use jukelet_api::stream;
-use jukelet_api::surface::{Key, Live, Press, Screen, Shown};
+use jukelet_api::surface::{Gesture, Key, Live, Press, Screen, Shown};
 use jukelet_core::behaviour::{BehaviourKey, Context};
 use jukelet_core::{Event, Input, SurfaceId, Transport};
 use jukelet_domain::id::ConfigKey;
@@ -26,8 +26,9 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 impl Node {
-    /// `surface.press`: a key of a surface was pressed by a client that sees its screen. What it leads to shows
-    /// on the surface and in [`take_changes`](Self::take_changes). A dimmed surface wakes and the key acts.
+    /// `surface.press`: a key of a surface was pressed by a client that sees its screen, with a gesture. What it leads
+    /// to shows on the surface and in [`take_changes`](Self::take_changes). A dimmed surface wakes and the key acts at
+    /// once: a client says which gesture it means, so no key waits for a second press.
     pub fn press(&mut self, press: &Press) -> Result<(), Error> {
         let (surface, keys) = self.surface(&press.surface)?;
         let count = u32::from(keys.rows) * u32::from(keys.columns);
@@ -46,6 +47,11 @@ impl Node {
         self.step(Input::KeyChosen {
             surface,
             key: press.key as usize,
+            gesture: match press.gesture {
+                Gesture::Press => jukelet_core::Gesture::Press,
+                Gesture::LongPress => jukelet_core::Gesture::LongPress,
+                Gesture::DoublePress => jukelet_core::Gesture::DoublePress,
+            },
         });
         self.pump();
         Ok(())
@@ -620,6 +626,7 @@ pub(super) fn key(tile: &Tile, hash: String) -> Key {
         TileLive::Paused => "paused",
         TileLive::Refused => "cannot be played",
         TileLive::Failed => "did not play",
+        TileLive::Pressed => "pressed",
     };
     // An owner badge says whose session it is: "now playing, Fireman Sam, playing, for Mia" (F-SES-6).
     let badges: Vec<String> = (tile.badges.iter())
@@ -650,6 +657,7 @@ pub(super) fn key(tile: &Tile, hash: String) -> Key {
         label: tile.label.clone(),
         live,
         text,
+        double_press: tile.double_press,
     }
 }
 

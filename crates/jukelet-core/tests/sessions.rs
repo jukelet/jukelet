@@ -33,6 +33,7 @@ fn placement(key: &str, order: i32, target: Target) -> Placement {
         label: String::new(),
         icon: None,
         target: Some(target),
+        gestures: Default::default(),
     }
 }
 
@@ -86,6 +87,7 @@ fn setup(selectable: Vec<Profile>) -> Setup {
         behaviours: Default::default(),
         household_slots: Vec::new(),
         finished_rule: Default::default(),
+        gestures: Default::default(),
     }
 }
 

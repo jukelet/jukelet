@@ -292,6 +292,7 @@ fn draw(
         Live::Playing => Some((theme.accent, FULL)),
         Live::Paused => Some((theme.accent, HALF)),
         Live::Refused | Live::Failed => Some((theme.warning, FULL)),
+        Live::Pressed => None,
     };
     if let Some((colour, coverage)) = frame {
         let thickness = (round(side * FRAME) as u16).max(2);
@@ -301,6 +302,16 @@ fn draw(
                 if from_edge < thickness {
                     image.blend(x, y, colour, coverage);
                 }
+            }
+        }
+    }
+
+    // A key whose action waits for the window of a double press is dimmed as a whole, as a dimmed surface is: the
+    // press shows at once, and the tile is still the one it was (D58).
+    if tile.live == Live::Pressed {
+        for y in 0..pixels {
+            for x in 0..pixels {
+                image.blend(x, y, Rgb(0, 0, 0), HALF);
             }
         }
     }

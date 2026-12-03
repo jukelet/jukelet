@@ -105,11 +105,13 @@ pub trait Configuration {
 /// Something a plugin reported, with the plugin it came from.
 enum Report {
     DevicesChanged(Origin),
-    KeyUp {
+    /// A key of a surface's device went down (`down`) or came up.
+    Key {
         surface: usize,
         device: String,
         row: u8,
         column: u8,
+        down: bool,
     },
     Transport {
         output: usize,
@@ -152,16 +154,27 @@ impl HostEvents for Sink {
             .push_back(Report::DevicesChanged(self.origin));
     }
 
-    /// The core takes whole presses for now; a press counts when the key is released.
-    fn key_down(&mut self, _device: String, _row: u8, _column: u8) {}
-
-    fn key_up(&mut self, device: String, row: u8, column: u8) {
+    /// The core forms the gestures from the moments a key goes down and comes up (F-ACT-7).
+    fn key_down(&mut self, device: String, row: u8, column: u8) {
         if let Origin::Surface(surface) = self.origin {
-            self.queue.borrow_mut().push_back(Report::KeyUp {
+            self.queue.borrow_mut().push_back(Report::Key {
                 surface,
                 device,
                 row,
                 column,
+                down: true,
+            });
+        }
+    }
+
+    fn key_up(&mut self, device: String, row: u8, column: u8) {
+        if let Origin::Surface(surface) = self.origin {
+            self.queue.borrow_mut().push_back(Report::Key {
+                surface,
+                device,
+                row,
+                column,
+                down: false,
             });
         }
     }
@@ -459,6 +472,7 @@ impl Node {
             behaviours: config.behaviours.clone(),
             household_slots: config.household_slots.clone(),
             finished_rule: config.finished_rule,
+            gestures: config.gestures,
         });
         let mut node = Self {
             core,
@@ -812,6 +826,7 @@ impl Node {
                 behaviours: config.behaviours.clone(),
                 household_slots: config.household_slots.clone(),
                 finished_rule: config.finished_rule,
+                gestures: config.gestures,
             }),
         });
         self.restoring = false;
@@ -1080,6 +1095,7 @@ impl Node {
             behaviours: self.config.behaviours.clone(),
             household_slots: self.config.household_slots.clone(),
             finished_rule: self.config.finished_rule,
+            gestures: self.config.gestures,
         };
         self.step(Input::SetupChanged {
             setup: Box::new(setup),
@@ -1101,11 +1117,12 @@ impl Node {
             match report {
                 Report::DevicesChanged(Origin::Output(output)) => self.refresh_output(output),
                 Report::DevicesChanged(Origin::Surface(surface)) => self.refresh_surface(surface),
-                Report::KeyUp {
+                Report::Key {
                     surface,
                     device,
                     row,
                     column,
+                    down,
                 } => {
                     let known = self.surfaces.get(&surface);
                     let Some(&(id, keys)) = known.and_then(|known| known.devices.get(&device))
@@ -1115,7 +1132,10 @@ impl Node {
                     if row < keys.rows && column < keys.columns {
                         let key =
                             usize::from(row) * usize::from(keys.columns) + usize::from(column);
-                        self.step(Input::KeyPressed { surface: id, key });
+                        self.step(match down {
+                            true => Input::KeyDown { surface: id, key },
+                            false => Input::KeyUp { surface: id, key },
+                        });
                     }
                 }
                 Report::Volume {

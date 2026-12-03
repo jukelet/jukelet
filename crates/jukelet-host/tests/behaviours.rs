@@ -216,7 +216,7 @@ fn a_behaviour_this_program_does_not_have_is_refused_at_its_line() {
         [
             format!(
                 "home.yaml:{}:18: behaviours.album.core.repeat: there is no behaviour 'core.repeat'; there are \
-                 core.hidden, core.icon, core.label, core.next, core.on-enter and core.sort",
+                 core.gesture.long-press, core.hidden, core.icon, core.label, core.next, core.on-enter and core.sort",
                 lines + 3
             ),
             format!(

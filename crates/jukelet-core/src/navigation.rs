@@ -13,6 +13,7 @@
 //! surface that shows it goes back to the newest screen of its history that is left, or home.
 
 use crate::behaviour::{Behaviours, Context, ICON, LABEL, Value};
+use crate::gesture::{Binds, Gesture};
 use crate::playback::{OnOutput, Origin};
 use crate::profile::{Profile, Profiles};
 use crate::progress::{Progress, Progresses};
@@ -21,9 +22,12 @@ use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+use jukelet_domain::id::Slug;
 use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::layout::{Cell, Direction, Grid, Page, Turn};
-use jukelet_domain::screen::{Action, Placement, Replay, Screen, ScreenId, SlotContent, Target};
+use jukelet_domain::screen::{
+    Action, Gestures, Placement, Replay, Screen, ScreenId, SlotContent, Target,
+};
 use jukelet_domain::tile::{Badge, BadgeKind, Corner, Icon, Live, OwnerMark, Tile, Widget};
 
 /// How many screens a history holds. Opening one more forgets the oldest, so a loop of screens that lead to
@@ -144,6 +148,9 @@ struct Shown {
     /// The key whose last press was refused. The mark stays until the next press on the surface; the core counts
     /// time now (for starts that time out), but letting the mark fade by itself is not built.
     refused: Option<usize>,
+    /// The key that was pressed and waits to see whether a second press follows (D58); drawn as pressed until it acts
+    /// or the surface's screen changes.
+    pressed: Option<usize>,
     /// What the surface was last sent, so that it is sent tiles only when something changes: the screen, the
     /// page, the number of pages, and the tiles. The screen and the number of pages can change while the tiles
     /// stay.
@@ -240,6 +247,7 @@ impl Navigation {
         for (&surface, shown) in &mut self.surfaces {
             if !marks {
                 shown.refused = None;
+                shown.pressed = None;
             }
             let moved = shown.trail.settle(&self.screens, &self.home);
             let at = &mut shown.trail.at;
@@ -275,6 +283,7 @@ impl Navigation {
             return Vec::new();
         };
         shown.refused = None;
+        shown.pressed = None;
         let to = shown.trail.visit(id.clone());
         let mut events = vec![Output::Event(Event::ScreenShown {
             surface,
@@ -317,6 +326,7 @@ impl Navigation {
                 continue;
             }
             shown.refused = None;
+            shown.pressed = None;
             let mut to = shown.trail.leave(&self.home);
             if let Some((_, page)) = resolve(&self.screens, &to, shown.grid) {
                 to.page = page.number;
@@ -388,6 +398,7 @@ impl Navigation {
         let mut events = Vec::new();
         for (&surface, shown) in &mut self.surfaces {
             shown.refused = None;
+            shown.pressed = None;
             if at_home(&shown.trail, &self.home) {
                 continue;
             }
@@ -424,6 +435,7 @@ impl Navigation {
                 grid,
                 trail,
                 refused: None,
+                pressed: None,
                 sent: None,
             },
         );
@@ -454,11 +466,14 @@ impl Navigation {
     /// slot of the screen's template alike. A press on an empty key, on
     /// a key the grid does not have, on a placement without a target, on a widget, on a key that leads nowhere or
     /// on an unknown surface does nothing. Every press clears the mark of an earlier refusal.
-    pub(crate) fn press(&mut self, surface: SurfaceId, key: usize) -> Pressed {
+    ///
+    /// A long or a double press does what the key binds for it, and what a press does where it binds nothing.
+    pub(crate) fn press(&mut self, surface: SurfaceId, key: usize, gesture: Gesture) -> Pressed {
         let Some(shown) = self.surfaces.get_mut(&surface) else {
             return Pressed::Handled(Vec::new());
         };
         shown.refused = None;
+        shown.pressed = None;
         let Some((screen, current)) = resolve(&self.screens, &shown.trail.at, shown.grid) else {
             return Pressed::Handled(Vec::new());
         };
@@ -477,13 +492,16 @@ impl Navigation {
                     screen: shown.trail.at.screen.clone(),
                     placement: placement.key.clone(),
                 });
-                placement.target.clone()
+                bound(&placement.gestures, gesture).or_else(|| placement.target.clone())
             }
-            Some(Cell::Slot(index)) => match screen.slots()[*index].content {
-                SlotContent::Action(action) => Some(Target::Action(action)),
-                // A widget shows; a press on it does nothing.
-                SlotContent::Paging(_) | SlotContent::Widget(_) => None,
-            },
+            Some(Cell::Slot(index)) => {
+                let slot = &screen.slots()[*index];
+                bound(&slot.gestures, gesture).or(match slot.content {
+                    SlotContent::Action(action) => Some(Target::Action(action)),
+                    // A widget shows; a press on it does nothing.
+                    SlotContent::Paging(_) | SlotContent::Widget(_) => None,
+                })
+            }
             _ => None,
         };
         let trail = &mut shown.trail;
@@ -541,6 +559,58 @@ impl Navigation {
         Some((at.screen.clone(), at.page))
     }
 
+    /// The gestures the key the surface shows at `key` has actions of its own for.
+    pub(crate) fn binds(&self, surface: SurfaceId, key: usize) -> Binds {
+        let gestures = self.gestures(surface, key);
+        Binds {
+            long_press: gestures.is_some_and(|gestures| gestures.long_press.is_some()),
+            double_press: gestures.is_some_and(|gestures| gestures.double_press.is_some()),
+        }
+    }
+
+    /// The gestures of the placement or the slot the surface shows at `key`.
+    fn gestures(&self, surface: SurfaceId, key: usize) -> Option<&Gestures<Target>> {
+        let shown = self.surfaces.get(&surface)?;
+        let (screen, page) = resolve(&self.screens, &shown.trail.at, shown.grid)?;
+        match page.cells.get(key)? {
+            Cell::Entry(index) => Some(&screen.placements()[*index].gestures),
+            Cell::Slot(index) => Some(&screen.slots()[*index].gestures),
+            _ => None,
+        }
+    }
+
+    /// Where the behaviours of the key the surface shows at `key` are looked up: the library screen and its placement,
+    /// and the placement's item. A slot of the template and a key of a screen the core made have no placement.
+    pub(crate) fn place(
+        &self,
+        surface: SurfaceId,
+        key: usize,
+    ) -> Option<(Option<ConfigKey>, Option<Slug>, Option<ItemId>)> {
+        let shown = self.surfaces.get(&surface)?;
+        let (screen, page) = resolve(&self.screens, &shown.trail.at, shown.grid)?;
+        let library = shown.trail.at.screen.library().cloned();
+        match page.cells.get(key)? {
+            Cell::Entry(index) => {
+                let placement = &screen.placements()[*index];
+                let at = library.is_some().then(|| placement.key.clone());
+                Some((library, at, placement.item()))
+            }
+            _ => Some((library, None, None)),
+        }
+    }
+
+    /// Marks the key as pressed while it waits to see whether a second press follows (D58).
+    pub(crate) fn wait(&mut self, surface: SurfaceId, key: usize) {
+        if let Some(shown) = self.surfaces.get_mut(&surface) {
+            shown.pressed = Some(key);
+        }
+    }
+
+    /// The key the surface shows as waiting for a second press.
+    pub(crate) fn pressed(&self, surface: SurfaceId) -> Option<usize> {
+        self.surfaces.get(&surface)?.pressed
+    }
+
     /// Marks the key as refused, as feedback on the surface that asked (invariant 5).
     pub(crate) fn refuse(&mut self, surface: SurfaceId, key: usize) {
         if let Some(shown) = self.surfaces.get_mut(&surface) {
@@ -577,14 +647,32 @@ impl Navigation {
                     };
                     let tiles = (page.cells.iter().enumerate())
                         .map(|(key, cell)| {
-                            compose(
+                            let tile = compose(
                                 &trail.at.screen,
                                 screen,
                                 cell,
                                 shown.refused == Some(key),
                                 &lead,
                                 playback,
-                            )
+                            );
+                            let double_press = match cell {
+                                Cell::Entry(index) => {
+                                    screen.placements()[*index].gestures.double_press.is_some()
+                                }
+                                Cell::Slot(index) => {
+                                    screen.slots()[*index].gestures.double_press.is_some()
+                                }
+                                _ => false,
+                            };
+                            let live = match shown.pressed == Some(key) {
+                                true => Live::Pressed,
+                                false => tile.live,
+                            };
+                            Tile {
+                                live,
+                                double_press,
+                                ..tile
+                            }
                         })
                         .collect();
                     (page.number, page.count, tiles)
@@ -605,6 +693,15 @@ impl Navigation {
             }
         }
         effects
+    }
+}
+
+/// What a key binds for `gesture`: nothing for a press, whose action is the key's own.
+fn bound(gestures: &Gestures<Target>, gesture: Gesture) -> Option<Target> {
+    match gesture {
+        Gesture::Press => None,
+        Gesture::LongPress => gestures.long_press.clone(),
+        Gesture::DoublePress => gestures.double_press.clone(),
     }
 }
 
@@ -790,6 +887,7 @@ fn shows(
                     live: now.live,
                     badges: owner(lead, playback).into_iter().collect(),
                     widget: Some(widget),
+                    double_press: false,
                 }
             }
         },
@@ -912,5 +1010,6 @@ fn tile(
         live,
         badges,
         widget: None,
+        double_press: false,
     }
 }

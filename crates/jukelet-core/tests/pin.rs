@@ -27,6 +27,7 @@ fn placement(key: &str, order: i32, target: Target) -> Placement {
         label: String::new(),
         icon: None,
         target: Some(target),
+        gestures: Default::default(),
     }
 }
 
@@ -59,6 +60,7 @@ fn setup(lockout: Lockout) -> Setup {
         behaviours: Default::default(),
         household_slots: Vec::new(),
         finished_rule: Default::default(),
+        gestures: Default::default(),
     }
 }
 
@@ -478,6 +480,7 @@ fn the_switcher_key_on_the_switcher_stays_where_it_is() {
         key: "who".parse().unwrap(),
         anchor: "bottom-right".parse().unwrap(),
         content: SlotContent::Action(Action::Switcher),
+        gestures: Default::default(),
     }];
     let mut core = Core::new(setup);
     core.step(Input::SurfaceAttached {

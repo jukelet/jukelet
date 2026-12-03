@@ -81,6 +81,7 @@ fn node() -> Core {
             label: String::new(),
             icon: None,
             target: Some(Target::Item(id)),
+            gestures: Default::default(),
         });
     Core::new(Setup {
         stations: vec![StationSetup {
@@ -102,6 +103,7 @@ fn node() -> Core {
         behaviours: Default::default(),
         household_slots: Vec::new(),
         finished_rule: Default::default(),
+        gestures: Default::default(),
     })
 }
 

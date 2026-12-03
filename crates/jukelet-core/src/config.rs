@@ -18,6 +18,7 @@
 pub mod layers;
 
 use crate::behaviour::{Behaviours, Definitions, Reader};
+use crate::gesture::{self, Timings};
 use crate::light::{Dim, Light};
 use crate::profile::{Lockout, Profile, ProfileScreens, Profiles};
 use crate::progress::FinishedRule;
@@ -30,7 +31,7 @@ use core::fmt;
 use jukelet_domain::id::{ConfigKey, ItemId, Slug};
 use jukelet_domain::layout::{self, Anchor, Direction, Grid, Position, Slots};
 use jukelet_domain::screen::{
-    Action, Layout, Placement, Replay, Screen, Slot, SlotContent, Target, Variant,
+    Action, Gestures, Layout, Placement, Replay, Screen, Slot, SlotContent, Target, Variant,
 };
 use jukelet_domain::tile::{Icon, ImageRef, Widget};
 use serde::{Deserialize, Deserializer};
@@ -82,6 +83,41 @@ pub struct HouseholdDocument {
     /// When an item counts as finished (F-PRG-4): exactly one of `listened-share` and `remaining`.
     #[serde(default)]
     pub finished_rule: Option<FinishedRuleDocument>,
+    /// The times of a long and a double press (F-ACT-7, D59).
+    #[serde(default)]
+    pub gestures: Option<GestureTimesDocument>,
+}
+
+/// The household's times of the gestures, as written: `600ms`, `1s`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct GestureTimesDocument {
+    /// How long a key is held before its press is a long one, from 300 ms to 2 s; 600 ms without it.
+    #[serde(default)]
+    pub long_press_after: Option<String>,
+    /// How soon after a release a second press makes a double press, from 150 to 600 ms; 300 ms without it.
+    #[serde(default)]
+    pub double_press_within: Option<String>,
+}
+
+/// What a key does for a long and a double press (F-ACT-7), one action each. A `press` of its own and lists of steps
+/// come with action sequences (F-ACT-15, D60).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct GesturesDocument {
+    #[serde(default)]
+    pub long_press: Option<BindingDocument>,
+    #[serde(default)]
+    pub double_press: Option<BindingDocument>,
+}
+
+/// One action of a gesture, as a placement writes its own: `{ action: volume.step, with: { by: 5 } }`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct BindingDocument {
+    pub action: ActionDocument,
+    #[serde(default)]
+    pub with: Option<WithDocument>,
 }
 
 /// The household's rule for a finished item, as written.
@@ -118,6 +154,9 @@ pub struct SlotDocument {
     pub with: Option<WithDocument>,
     #[serde(default)]
     pub widget: Option<WidgetDocument>,
+    /// What a long and a double press on the slot's key do (F-ACT-7).
+    #[serde(default)]
+    pub gestures: Option<GesturesDocument>,
 }
 
 /// The arguments of an action, as written: `{ by: 5 }` for `volume.step`, `{ replay: after-stop }` for
@@ -634,6 +673,9 @@ pub struct PlacementDocument {
     /// Behaviour values on this placement, for everyone and by profile (ADR 0010, rungs 8 and 9).
     #[serde(default)]
     pub behaviours: BehavioursDocument,
+    /// What a long and a double press on the placement do (F-ACT-7).
+    #[serde(default)]
+    pub gestures: Option<GesturesDocument>,
 }
 
 /// A bare action of a placement, as written. Only navigation is read so far; the other actions of the schema
@@ -711,6 +753,8 @@ pub struct Config {
     pub household_slots: Vec<Slot>,
     /// When an item counts as finished (F-PRG-4): the household's `finished-rule`, nine tenths listened to without it.
     pub finished_rule: FinishedRule,
+    /// The household's times of a long and a double press (D59).
+    pub gestures: Timings,
 }
 
 /// A station of the node: a place with its surfaces, its output and the profiles that listen there (ADR 0013).
@@ -796,6 +840,130 @@ fn icon(
             problem(at.into(), "an icon has an emoji, a file, or both".into());
             None
         }
+    }
+}
+
+/// A short time as configuration writes it, in milliseconds: a whole number and `ms` or `s`, as in `600ms` or `1s`.
+fn millis(written: &str) -> Option<u32> {
+    let (digits, factor) = match written.strip_suffix("ms") {
+        Some(digits) => (digits, 1),
+        None => (written.strip_suffix('s')?, 1000),
+    };
+    // Digits only: the number parser would also take a sign.
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse::<u32>().ok()?.checked_mul(factor)
+}
+
+/// The household's times of the gestures, each within its range (D59), or the defaults where a time is not written or
+/// is wrong, which is a problem.
+fn gesture_times(
+    written: Option<&GestureTimesDocument>,
+    problem: &mut impl FnMut(String, String),
+) -> Timings {
+    let mut timings = Timings::default();
+    let Some(written) = written else {
+        return timings;
+    };
+    let times = [
+        (
+            "long-press-after",
+            &written.long_press_after,
+            gesture::LONG_PRESS_RANGE,
+            &mut timings.long_press_ms,
+        ),
+        (
+            "double-press-within",
+            &written.double_press_within,
+            gesture::DOUBLE_PRESS_RANGE,
+            &mut timings.double_press_ms,
+        ),
+    ];
+    for (name, written, range, into) in times {
+        let Some(written) = written else { continue };
+        match millis(written) {
+            Some(ms) if range.contains(&ms) => *into = ms,
+            _ => problem(
+                format!("household.gestures.{name}"),
+                format!(
+                    "a time from {} to {} ms, written as '600ms' or '1s'; found '{written}'",
+                    range.start(),
+                    range.end()
+                ),
+            ),
+        }
+    }
+    timings
+}
+
+/// What a key does for its gestures, from what is written at `at`. A slot takes the actions a slot does, and not
+/// `profile.switch`, whose profile is checked with the station of a placement.
+fn gestures(
+    written: Option<&GesturesDocument>,
+    at: &str,
+    slot: bool,
+    switches: &mut Vec<(String, ConfigKey)>,
+    problem: &mut impl FnMut(String, String),
+) -> Gestures<Target> {
+    let Some(written) = written else {
+        return Gestures::default();
+    };
+    let mut bind = |name: &str, binding: &Option<BindingDocument>| {
+        let at = format!("{at}.gestures.{name}");
+        binding
+            .as_ref()
+            .and_then(|binding| bound(binding, &at, slot, switches, &mut *problem))
+    };
+    Gestures {
+        long_press: bind("long-press", &written.long_press),
+        double_press: bind("double-press", &written.double_press),
+    }
+}
+
+/// The target of one action of a gesture, written at `at`, or none if it is wrong, which is a problem.
+fn bound(
+    binding: &BindingDocument,
+    at: &str,
+    slot: bool,
+    switches: &mut Vec<(String, ConfigKey)>,
+    problem: &mut impl FnMut(String, String),
+) -> Option<Target> {
+    let with = binding.with.as_ref();
+    let taking = match slot {
+        true => SLOT_ACTIONS_WITH,
+        false => PLACEMENT_ACTIONS_WITH,
+    };
+    let plain = match binding.action {
+        ActionDocument::Back => Action::Back,
+        ActionDocument::Home => Action::Home,
+        ActionDocument::Next => Action::Next,
+        ActionDocument::Previous => Action::Previous,
+        ActionDocument::ProfileSwitcher => Action::Switcher,
+        ActionDocument::VolumeStep => {
+            return volume_step(true, taking, with, at, problem).map(Target::Action);
+        }
+        ActionDocument::PlayPause => return play_pause(with, at, problem).map(Target::Action),
+        ActionDocument::ProfileSwitch if slot => {
+            problem(
+                format!("{at}.action"),
+                "a slot of a template does not switch to a profile; a placement does".into(),
+            );
+            return None;
+        }
+        ActionDocument::ProfileSwitch => {
+            let profile = profile_switch(with, at, problem)?;
+            switches.push((format!("{at}.with.profile"), profile.clone()));
+            return Some(Target::Profile(profile));
+        }
+    };
+    // The other actions take no `with`, which `volume_step` says of every action but its own.
+    match with {
+        Some(_) => {
+            volume_step(false, taking, with, at, problem);
+            None
+        }
+        None => Some(Target::Action(plain)),
     }
 }
 
@@ -1236,6 +1404,13 @@ fn template(at: &str, written: &TemplateDocument) -> Result<Vec<Slot>, Vec<Probl
             key: key.clone(),
             anchor,
             content,
+            gestures: gestures(
+                slot.gestures.as_ref(),
+                &at,
+                true,
+                &mut Vec::new(),
+                &mut problem,
+            ),
         });
     }
     match problems.is_empty() {
@@ -1332,6 +1507,10 @@ pub fn validate_with(
             }
         },
     };
+    let gesture_timings = gesture_times(
+        (document.household.as_ref()).and_then(|household| household.gestures.as_ref()),
+        &mut problem,
+    );
     let household =
         (document.household.as_ref()).and_then(|household| household.layout_template.as_ref());
     if let Some(key) = household
@@ -1467,6 +1646,13 @@ pub fn validate_with(
                 label: label.unwrap_or_default(),
                 icon,
                 target,
+                gestures: gestures(
+                    placement.gestures.as_ref(),
+                    &at,
+                    false,
+                    &mut switches,
+                    &mut problem,
+                ),
             });
         }
         // The screen's template, or the household's, without the slots the screen drops. A slot that no template
@@ -1818,6 +2004,7 @@ pub fn validate_with(
                 .cloned()
                 .unwrap_or_default(),
             finished_rule,
+            gestures: gesture_timings,
         }),
         false => Err(problems),
     }

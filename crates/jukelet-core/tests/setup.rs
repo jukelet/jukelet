@@ -54,6 +54,7 @@ fn setup(
             .map_or_else(|| format!("Story {number}"), |(_, name)| (*name).into()),
         icon: None,
         target: Some(Target::Item(story(number).id)),
+        gestures: Default::default(),
     });
     Setup {
         stations: vec![StationSetup {
@@ -75,6 +76,7 @@ fn setup(
         behaviours: Default::default(),
         household_slots: Vec::new(),
         finished_rule: Default::default(),
+        gestures: Default::default(),
     }
 }
 

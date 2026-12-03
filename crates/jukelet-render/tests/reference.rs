@@ -71,6 +71,7 @@ fn cases() -> Vec<(&'static str, Tile, Option<Picture>)> {
         ("live-paused", live(Live::Paused)),
         ("live-refused", live(Live::Refused)),
         ("live-failed", live(Live::Failed)),
+        ("live-pressed", live(Live::Pressed)),
         (
             "live-failed-label",
             Tile {

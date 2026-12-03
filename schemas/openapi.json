@@ -497,9 +497,11 @@
         "type": "object"
       },
       "Gesture": {
-        "description": "How a key was pressed. Long and double presses are added with gestures (F-ACT-7).",
+        "description": "How a key was pressed (F-ACT-7). A key does for a long or a double press what it binds for it; a long press on a\nkey that binds none does what `core.gesture.long-press` says there, and a double press on such a key does what a\npress does, once.",
         "enum": [
-          "press"
+          "press",
+          "long-press",
+          "double-press"
         ],
         "type": "string"
       },
@@ -550,6 +552,10 @@
         "additionalProperties": false,
         "description": "What one key shows.",
         "properties": {
+          "double-press": {
+            "description": "The key does something of its own for a double press (F-ACT-7). A client sends a single click on such a key as\na press only once the window of a double press has passed without a second one, and two as a double press.",
+            "type": "boolean"
+          },
           "label": {
             "description": "The label on the tile; empty if it has none.",
             "type": "string"
@@ -570,21 +576,31 @@
           "tile",
           "label",
           "live",
-          "text"
+          "text",
+          "double-press"
         ],
         "type": "object"
       },
       "Live": {
-        "description": "The live state of a tile: `refused` when a press on it was refused because the item cannot be played now, and\n`failed` when its item was asked for and did not play, because the node gave its start up.",
-        "enum": [
-          "idle",
-          "starting",
-          "playing",
-          "paused",
-          "refused",
-          "failed"
-        ],
-        "type": "string"
+        "description": "The live state of a tile: `refused` when a press on it was refused because the item cannot be played now,\n`failed` when its item was asked for and did not play, because the node gave its start up, and `pressed` while a\nkey that has a double press waits to see whether a second press follows.",
+        "oneOf": [
+          {
+            "enum": [
+              "idle",
+              "starting",
+              "playing",
+              "paused",
+              "refused",
+              "failed"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "pressed",
+            "description": "The key was pressed and waits to see whether a second press follows, as a key with a double press does.",
+            "type": "string"
+          }
+        ]
       },
       "Message": {
         "additionalProperties": false,

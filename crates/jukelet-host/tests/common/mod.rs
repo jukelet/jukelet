@@ -523,6 +523,7 @@ impl IntoDomain for jukelet_api::surface::Live {
             Self::Paused => Live::Paused,
             Self::Refused => Live::Refused,
             Self::Failed => Live::Failed,
+            Self::Pressed => Live::Pressed,
         }
     }
 }

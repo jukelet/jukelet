@@ -11,18 +11,42 @@ const shown: Shown = {
   page: 0,
   pages: 1,
   keys: [
-    { tile: "aaaa", label: "Twinkle, Twinkle", live: "playing", text: "Twinkle, Twinkle, playing" },
-    { tile: "bbbb", label: "Scale", live: "idle", text: "Scale" },
-    { tile: "cccc", label: "", live: "idle", text: "➡" },
-    { tile: "dddd", label: "", live: "idle", text: "" },
+    {
+      tile: "aaaa",
+      label: "Twinkle, Twinkle",
+      live: "playing",
+      text: "Twinkle, Twinkle, playing",
+      "double-press": false,
+    },
+    {
+      tile: "bbbb",
+      label: "Scale",
+      live: "idle",
+      text: "Scale",
+      "double-press": false,
+    },
+    { tile: "cccc", label: "", live: "idle", text: "➡", "double-press": false },
+    { tile: "dddd", label: "", live: "idle", text: "", "double-press": false },
   ],
 };
 
 const starting: Shown = {
   ...shown,
   keys: [
-    { tile: "eeee", label: "Scale", live: "starting", text: "Scale, starting" },
-    { tile: "ffff", label: "Scale", live: "starting", text: "now playing, Scale, starting" },
+    {
+      tile: "eeee",
+      label: "Scale",
+      live: "starting",
+      text: "Scale, starting",
+      "double-press": false,
+    },
+    {
+      tile: "ffff",
+      label: "Scale",
+      live: "starting",
+      text: "now playing, Scale, starting",
+      "double-press": false,
+    },
     ...shown.keys.slice(1, 3),
   ],
 };
@@ -30,8 +54,15 @@ const starting: Shown = {
 describe("a control surface in the browser", () => {
   it("shows every key as a button named by the tile's text", () => {
     render(Surface, { shown, onpress: () => {} });
-    const names = screen.getAllByRole("button").map((button) => button.getAttribute("aria-label"));
-    expect(names).toEqual(["Twinkle, Twinkle, playing", "Scale", "➡", "Empty key"]);
+    const names = screen
+      .getAllByRole("button")
+      .map((button) => button.getAttribute("aria-label"));
+    expect(names).toEqual([
+      "Twinkle, Twinkle, playing",
+      "Scale",
+      "➡",
+      "Empty key",
+    ]);
     expect(screen.getByRole("group", { name: "Control surface" })).toBeTruthy();
   });
 
@@ -44,7 +75,9 @@ describe("a control surface in the browser", () => {
       "/api/v1/tiles/cccc",
       "/api/v1/tiles/dddd",
     ]);
-    expect(images.every((image) => image.getAttribute("alt") === "")).toBe(true);
+    expect(images.every((image) => image.getAttribute("alt") === "")).toBe(
+      true,
+    );
   });
 
   it("lays the keys out in the device's columns", () => {
@@ -63,12 +96,17 @@ describe("a control surface in the browser", () => {
 
   it("marks a key whose item is starting as busy, and no other", () => {
     render(Surface, { shown: starting, onpress: () => {} });
-    const busy = screen.getAllByRole("button").map((button) => button.getAttribute("aria-busy"));
+    const busy = screen
+      .getAllByRole("button")
+      .map((button) => button.getAttribute("aria-busy"));
     expect(busy).toEqual(["true", "true", null, null]);
   });
 
   it("says which page it is when there are several", () => {
-    const { container, rerender } = render(Surface, { shown, onpress: () => {} });
+    const { container, rerender } = render(Surface, {
+      shown,
+      onpress: () => {},
+    });
     expect(container.querySelector(".page")).toBeNull();
     return rerender({ shown: { ...shown, page: 1, pages: 3 } }).then(() => {
       expect(container.querySelector(".page")?.textContent).toBe("Page 2 of 3");
