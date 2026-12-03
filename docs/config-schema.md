@@ -467,6 +467,7 @@ and folders are its items (open point 6) |
 | `series` | Series made from a source's structure (milestone 0.2, row D4): `name`, `recipe` with `from`, `order` and `title-pattern`, and `corrections`, as "Series as built" says; a placement takes one with `series: <key>` |
 | `collections` | Static and smart collections (milestone 0.2, row G2): `name`, exactly one of `static` and `smart`, and `behaviours`, as "Collections as built" says; a placement takes one with `collection: <key>` |
 | `items` | Behaviour values for single items, by their identifier, wherever they appear (ADR 0010, rungs 8 and 9; milestone 0.2, row C1): so far the overrides `core.label`, `core.icon` and `core.hidden` (F-SRC-6; row C2), as "Behaviours as built" says |
+| `rules` | Standing restrictions (milestone 0.3, row B1; ADR 0009): `scope`, `if` and `then` with `restrict` and `feedback`, as "Rules as built" says. Not read: `when`, `do`, `template`, `counter`, `grace`, `when-uncertain`, `catch-up` and `say` |
 
 Everything else in this document, and every unknown key, is refused with an error. A document never means less
 than it says: one that sets a limit must not load without the limit.
@@ -1026,6 +1027,55 @@ screens:
   not apply to it.
 - Not yet: the section `trees` (row E2), the cache of nodes and entries (row E3), letter search (row E4), a profile's
   `exploration` (row E5), the icons of nodes, and sorting a node's entries by title.
+
+### Rules as built
+
+Since milestone 0.3, row B1 (2026-12-03), a household writes standing restrictions, checked on every command that
+starts an item or changes the volume (ADR 0009; D95 to D98 of `plan-0.3.md`):
+
+```yaml
+rules:
+  quiet-hours-hall:
+    scope: { output: sonos/hall }
+    if: { time-between: ["20:00", "07:00"] }
+    then:
+      - restrict: { volume.max: 25 }
+        feedback: { badge: max }
+  mia-no-scary-stories:
+    scope: { profile: mia }
+    then:
+      - restrict: { play: deny, items: [ { source: files, path: Bajki/Straszne } ], types: [episode] }
+        feedback: { badge: lock }
+```
+
+- `scope` says whom a rule binds and is required: `household`, or exactly one of `profile` (a profile's key: the rule
+  binds while that profile acts on a station), `station` (a station's key) and `output` (`<output>/<device>`, as a
+  station's `output` writes it; one that no station uses is an error).
+- `if` is optional, exactly one of `all` and `any` (lists of conditions; an empty `all` holds, an empty `any` does
+  not), `not` (one condition) and `time-between` (two times of day as `HH:MM`, which differ; a window whose start is
+  later than its end runs over midnight, and the end is not in it). Conditions nest at most 8 deep. The time of day is
+  the household's (its `timezone`), from the time service (ADR 0018): an uncertain time is used as it is, and before
+  the node has read any clock a `time-between` does not hold (D98), so its `not` does.
+- `then` is a list of at least one effect, each a `restrict` with exactly one of:
+  - `play: deny`, with an optional item filter (D95): `items`, references to items as a placement's `item` writes
+    them, and `types`, item types (`track`, `album`, `folder`, `episode`, …). An item named selects itself and every
+    entry the node listed through it, at any depth; a type selects every item of that type; without either the
+    restriction selects every item. Entries of a source's tree (row E1a) are not listed through a container, and are
+    selected by their type only;
+  - `volume.max`, from 0 to 100 per cent.
+- `feedback: { badge }` is `limit`, `lock` or `max`; without it `lock` for `play` and `max` for `volume.max` (D97).
+- Several restrictions on one key: any `play: deny` that selects an item refuses it, and the lowest `volume.max`
+  holds; the rule named is the first by key order. A press on a denied item is refused (`Refusal::Restricted` with
+  the rule and its feedback), the key is marked as refused and the log names the rule; a list of steps that would
+  start a denied item is refused as a whole before any step runs. A denied entry does not start by itself either: a
+  queue going on stops there.
+- The ceiling of a station's volume keys is the lower of the active profile's `volume.max` and the lowest
+  `volume.max` of the rules that apply; it is settled again after every step, so a window that opens changes it
+  without a press. A ceiling that falls below the volume does not lower it (F-RULE-3). A volume key that goes no
+  higher, and a `volume.set` above the ceiling, show the badge `max`.
+- The API's query `rules.explain` says what holds now for a station, a profile and optionally an item (D96).
+- Not yet: triggers (`when`) and one-off actions (`do`, row B2), counters (row B3), templates and spoken feedback
+  (`template`, `say`; rows B4 and D4), modes (row B5) and `when-uncertain`; each is refused with an error.
 
 ### Layers as built
 
