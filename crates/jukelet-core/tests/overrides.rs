@@ -95,6 +95,7 @@ fn setup(config: &Config) -> Setup {
         household_slots: config.household_slots.clone(),
         finished_rule: config.finished_rule,
         gestures: Default::default(),
+        series: Vec::new(),
     }
 }
 

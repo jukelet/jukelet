@@ -20,7 +20,8 @@ use jukelet_api::playback::Now;
 use jukelet_api::station::Blocking;
 use jukelet_api::stream;
 use jukelet_api::surface::Shown;
-use jukelet_core::config::{Config, PluginInstance, Shift, Station};
+use jukelet_core::config::{Config, ItemAtSource, PluginInstance, Shift, Station};
+use jukelet_core::series::{ListedEntry, ListedSeason};
 use jukelet_core::storage::{MemoryStore, Record, Store, StoreError};
 use jukelet_core::{
     Core, Effect, Event, Input, Output as CoreOutput, PinOutcome, PlayId, Setup, StationSetup,
@@ -270,6 +271,8 @@ pub struct Node {
     /// The containers whose sources have not answered yet whether they have entries, by the surface whose press entered
     /// them, with how long the node has waited; they are asked again as time goes by.
     listing: BTreeMap<SurfaceId, (ItemId, Duration)>,
+    /// The series whose source answered `timeout`, with how long they have been waited for.
+    listing_series: BTreeMap<ConfigKey, Duration>,
     /// The items whose sources could not reach them, or had not answered yet, when they were last asked for.
     unreached: BTreeSet<ItemId>,
     /// How long until every item of the screens is asked for again (D20).
@@ -473,6 +476,7 @@ impl Node {
             household_slots: config.household_slots.clone(),
             finished_rule: config.finished_rule,
             gestures: config.gestures,
+            series: config.series.clone(),
         });
         let mut node = Self {
             core,
@@ -515,6 +519,7 @@ impl Node {
             titles,
             entries_at: BTreeMap::new(),
             listing: BTreeMap::new(),
+            listing_series: BTreeMap::new(),
             screens: BTreeMap::new(),
             playing: BTreeMap::new(),
             published: BTreeMap::new(),
@@ -827,6 +832,7 @@ impl Node {
                 household_slots: config.household_slots.clone(),
                 finished_rule: config.finished_rule,
                 gestures: config.gestures,
+                series: config.series.clone(),
             }),
         });
         self.restoring = false;
@@ -944,6 +950,9 @@ impl Node {
             if self.core.awaits_entries(surface, item) {
                 self.list_entries(surface, item, waited + elapsed);
             }
+        }
+        for (series, waited) in std::mem::take(&mut self.listing_series) {
+            self.list_series(series, waited + elapsed);
         }
         if !self.sweep.is_empty() {
             let count = self.sweep.len().min(DESCRIBE_AT_ONCE);
@@ -1111,6 +1120,7 @@ impl Node {
             household_slots: self.config.household_slots.clone(),
             finished_rule: self.config.finished_rule,
             gestures: self.config.gestures,
+            series: self.config.series.clone(),
         };
         self.step(Input::SetupChanged {
             setup: Box::new(setup),
@@ -1421,6 +1431,15 @@ impl Node {
                                 "the output '{output}' plays '{title}', which Jukelet had ended; {then}"
                             ));
                         }
+                        Event::SeriesRefreshed {
+                            series,
+                            entries,
+                            added,
+                            lost,
+                        } if *added > 0 || *lost > 0 => self.log.push(format!(
+                            "the series '{series}' was listed: {entries} entries, {added} of them new, {lost} no \
+                             longer at its source"
+                        )),
                         Event::StateNotRead { collection, key } => self.log.push(format!(
                             "the record '{key}' of the node's {collection} could not be read and is passed over"
                         )),
@@ -1533,6 +1552,9 @@ impl Node {
                 CoreOutput::Effect(Effect::ListEntries { surface, item }) => {
                     self.list_entries(surface, item, Duration::ZERO);
                 }
+                CoreOutput::Effect(Effect::ListSeries { series }) => {
+                    self.list_series(series, Duration::ZERO);
+                }
             }
         }
         for (station, what) in blocked {
@@ -1597,10 +1619,13 @@ impl Node {
                 .map(|line| format!("source '{source}', {line}")),
         );
         match listed {
-            Ok((entries, at)) => {
-                for (entry, external) in entries.iter().zip(at) {
-                    self.titles.insert(entry.id, entry.title.clone());
-                    self.entries_at.insert(entry.id, (source.clone(), external));
+            Ok(listed) => {
+                let mut entries = Vec::with_capacity(listed.len());
+                for entry in listed {
+                    self.titles.insert(entry.item.id, entry.item.title.clone());
+                    self.entries_at
+                        .insert(entry.item.id, (source.clone(), entry.external));
+                    entries.push(entry.item);
                 }
                 self.step(Input::EntriesListed {
                     surface,
@@ -1613,6 +1638,74 @@ impl Node {
                     "source '{source}' did not list the entries of '{title}': {reason}"
                 ));
                 self.step(Input::EntriesNotListed { surface, item });
+            }
+        }
+    }
+
+    /// A series as the household sees it, with its list after the corrections; nothing for a series the
+    /// configuration does not have.
+    pub fn series(&self, key: &ConfigKey) -> Option<jukelet_core::series::Series> {
+        self.core.series(key)
+    }
+
+    /// Lists the container of a series' recipe and its seasons (D64) and gives the core what the source says, with
+    /// the time of the node's clock. A source that answers `timeout` is asked again as time goes by, for
+    /// [`LISTING_WAIT`]; one that cannot list it is said in the log, and the series plays from the list it kept.
+    fn list_series(&mut self, series: ConfigKey, waited: Duration) {
+        self.listing_series.remove(&series);
+        let Some(setup) = self.core.series_setup(&series).cloned() else {
+            return;
+        };
+        let from = &setup.from;
+        let mut said = Vec::new();
+        let listed = match self.sources.get_mut(&from.source) {
+            Some(instance) => seasons(instance, from, &setup.name, &mut said),
+            None => Err(Listing::Failed(format!(
+                "there is no source '{}' any more",
+                from.source
+            ))),
+        };
+        let listed = match listed {
+            Err(Listing::Wait) if waited < LISTING_WAIT => {
+                self.listing_series.insert(series, waited);
+                return;
+            }
+            Err(Listing::Wait) => Err(format!(
+                "it did not answer within {} s",
+                LISTING_WAIT.as_secs()
+            )),
+            Err(Listing::Failed(reason)) => Err(reason),
+            Ok(listed) => Ok(listed),
+        };
+        let source = from.source.clone();
+        (self.log).extend(
+            said.into_iter()
+                .map(|line| format!("source '{source}', {line}")),
+        );
+        match listed {
+            Ok((seasons, at)) => {
+                for season in &seasons {
+                    for entry in &season.entries {
+                        self.titles.insert(entry.item.id, entry.item.title.clone());
+                    }
+                }
+                for (item, external) in at {
+                    self.entries_at.insert(item, (source.clone(), external));
+                }
+                let at = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |since| since.as_secs() as i64);
+                self.step(Input::SeriesListed {
+                    series,
+                    at,
+                    seasons,
+                });
+            }
+            Err(reason) => {
+                self.log.push(format!(
+                    "source '{source}' did not list the series '{series}': {reason}; it plays from the list kept"
+                ));
+                self.step(Input::SeriesNotListed { series });
             }
         }
     }
@@ -2831,7 +2924,7 @@ fn entries(
     instance: &mut SourceInstance,
     external: &str,
     said: &mut Vec<String>,
-) -> Result<(Vec<Item>, Vec<String>), Listing> {
+) -> Result<Vec<Listed>, Listing> {
     let failed = |error: PluginError| match error {
         PluginError::Timeout => Listing::Wait,
         error => Listing::Failed(format!("{error:?}")),
@@ -2854,8 +2947,7 @@ fn entries(
         }
     }
     found.truncate(ENTRIES);
-    let mut items = Vec::with_capacity(found.len());
-    let mut at = Vec::with_capacity(found.len());
+    let mut listed = Vec::with_capacity(found.len());
     for entry in found {
         let forms = match entry.playable {
             // One that answers `timeout` for an entry it has just listed is said and listed as one without forms, so
@@ -2873,14 +2965,77 @@ fn entries(
                 None
             }
         });
-        items.push(Item {
-            id: ItemId::derive(kind, &entry.external),
-            title: entry.title,
-            forms: forms.collect(),
-            item_type: entry.kind.map(item_type),
-            has_children: entry.has_children,
+        listed.push(Listed {
+            item: Item {
+                id: ItemId::derive(kind, &entry.external),
+                title: entry.title,
+                forms: forms.collect(),
+                item_type: entry.kind.map(item_type),
+                has_children: entry.has_children,
+            },
+            external: entry.external,
+            number: (entry.number).map(|number| (number.disc, number.track)),
+            released: entry.released,
         });
-        at.push(entry.external);
     }
-    Ok((items, at))
+    Ok(listed)
+}
+
+/// An entry of a container as its source lists it: as the core's item, with its identifier at the source and what a
+/// series orders by (contract 0.5).
+struct Listed {
+    item: Item,
+    external: String,
+    number: Option<(Option<u32>, u32)>,
+    released: Option<i64>,
+}
+
+/// An entry and where it is at its source.
+type At = (ItemId, String);
+
+/// The seasons of a series' recipe (D64): each entry of its container that is itself a container is a season of its
+/// own entries, and the entries that are not containers are a season of the container's, first; a container without
+/// containers in it is one season. Each comes with where its entries are at the source.
+fn seasons(
+    instance: &mut SourceInstance,
+    from: &ItemAtSource,
+    name: &str,
+    said: &mut Vec<String>,
+) -> Result<(Vec<ListedSeason>, Vec<At>), Listing> {
+    let top = entries(instance, &from.external, said)?;
+    let mut at = Vec::new();
+    let mut seasons = Vec::new();
+    let season =
+        |item: ItemId, title: String, listed: Vec<Listed>, at: &mut Vec<(ItemId, String)>| {
+            let entries = (listed.into_iter())
+                .map(|entry| {
+                    at.push((entry.item.id, entry.external));
+                    ListedEntry {
+                        item: entry.item,
+                        number: entry.number,
+                        released: entry.released,
+                    }
+                })
+                .collect();
+            ListedSeason {
+                item,
+                title,
+                entries,
+            }
+        };
+    let (containers, loose): (Vec<Listed>, Vec<Listed>) =
+        top.into_iter().partition(|entry| entry.item.has_children);
+    if !loose.is_empty() || containers.is_empty() {
+        seasons.push(season(from.id, name.to_owned(), loose, &mut at));
+    }
+    for container in containers {
+        let inner = entries(instance, &container.external, said)?;
+        seasons.push(season(
+            container.item.id,
+            container.item.title,
+            inner,
+            &mut at,
+        ));
+    }
+    Ok((seasons, at))
 }

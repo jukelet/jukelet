@@ -22,6 +22,7 @@ use crate::gesture::{self, Timings};
 use crate::light::{Dim, Light};
 use crate::profile::{Lockout, Profile, ProfileScreens, Profiles};
 use crate::progress::FinishedRule;
+use crate::series::{Correction, Order, Pattern, SeriesSetup};
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -66,6 +67,74 @@ pub struct Document {
     /// Behaviour values for single items, wherever they appear (ADR 0010, rungs 8 and 9).
     #[serde(default)]
     pub items: BTreeMap<ItemId, BehavioursDocument>,
+    /// Series made from a source's structure (ADR 0012, F-PRG-2, F-PRG-8).
+    #[serde(default)]
+    pub series: BTreeMap<ConfigKey, SeriesDocument>,
+}
+
+/// A series as written: its name, the recipe it is made by, and the corrections by hand.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct SeriesDocument {
+    pub name: String,
+    pub recipe: RecipeDocument,
+    #[serde(default)]
+    pub corrections: Vec<CorrectionDocument>,
+}
+
+/// The container a series is made from, at its source, and how its entries are ordered (D61).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct RecipeDocument {
+    pub from: SourceReference,
+    /// `source` without it.
+    #[serde(default)]
+    pub order: Option<OrderDocument>,
+    /// The pattern of `order: title-pattern`, such as `S{season}E{episode}`.
+    #[serde(default)]
+    pub title_pattern: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum OrderDocument {
+    Source,
+    Number,
+    Released,
+    TitlePattern,
+}
+
+/// A correction of a series' list as written: `{ hide: … }`, `{ rename: …, name: … }` or `{ move: …, after: … }`,
+/// each naming entries by identifier or at their source.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum CorrectionDocument {
+    Hide(HideDocument),
+    Rename(RenameDocument),
+    Move(MoveDocument),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct HideDocument {
+    pub hide: ItemReference,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct RenameDocument {
+    pub rename: ItemReference,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct MoveDocument {
+    #[serde(rename = "move")]
+    pub moved: ItemReference,
+    /// The entry it moves after; to the front without it.
+    #[serde(default)]
+    pub after: Option<ItemReference>,
 }
 
 /// A map of behaviour values as written (ADR 0010): behaviours by their keys (`core.next: none`), and, depending on
@@ -755,6 +824,8 @@ pub struct Config {
     pub finished_rule: FinishedRule,
     /// The household's times of a long and a double press (D59).
     pub gestures: Timings,
+    /// The series, in the order of their keys.
+    pub series: Vec<SeriesSetup>,
 }
 
 /// A station of the node: a place with its surfaces, its output and the profiles that listen there (ADR 0013).
@@ -2001,6 +2072,8 @@ pub fn validate_with(
         behaviours.set_item(*item, reader.item(&format!("items.{item}"), written));
     }
 
+    let series = series_setups(document, &mut problem);
+
     match problems.is_empty() {
         true => Ok(Config {
             sources: document.sources.clone(),
@@ -2014,7 +2087,138 @@ pub fn validate_with(
                 .unwrap_or_default(),
             finished_rule,
             gestures: gesture_timings,
+            series,
         }),
         false => Err(problems),
     }
+}
+
+/// The item a reference at `at` names: its identifier, or the one derived from where a source has it. Nothing, and a
+/// problem, for a source the document does not have or a reference with neither or both of a path and a URI.
+fn at_source(
+    document: &Document,
+    at: &str,
+    reference: &SourceReference,
+    problem: &mut impl FnMut(String, String),
+) -> Option<ItemAtSource> {
+    let source = document.sources.get(&reference.source);
+    if source.is_none() {
+        let name = &reference.source;
+        problem(
+            format!("{at}.source"),
+            format!("there is no source '{name}'"),
+        );
+    }
+    let external = match (&reference.path, &reference.uri) {
+        (Some(external), None) | (None, Some(external)) => Some(external),
+        _ => {
+            problem(
+                at.into(),
+                "an item at a source has either a path or a uri".into(),
+            );
+            None
+        }
+    };
+    source.zip(external).map(|(source, external)| ItemAtSource {
+        id: ItemId::derive(&source.plugin, external),
+        source: reference.source.clone(),
+        external: external.clone(),
+    })
+}
+
+fn reference_id(
+    document: &Document,
+    at: &str,
+    reference: &ItemReference,
+    problem: &mut impl FnMut(String, String),
+) -> Option<ItemId> {
+    match reference {
+        ItemReference::Identifier(id) => Some(*id),
+        ItemReference::AtSource(reference) => {
+            at_source(document, at, reference, problem).map(|item| item.id)
+        }
+    }
+}
+
+/// The series of the document, each with its recipe and corrections read (D61). One with a problem is left out.
+fn series_setups(
+    document: &Document,
+    problem: &mut impl FnMut(String, String),
+) -> Vec<SeriesSetup> {
+    let mut setups = Vec::new();
+    for (key, written) in &document.series {
+        let at = format!("series.{key}");
+        let from = at_source(
+            document,
+            &format!("{at}.recipe.from"),
+            &written.recipe.from,
+            problem,
+        );
+        let pattern = written.recipe.title_pattern.as_deref();
+        let order = match (written.recipe.order, pattern) {
+            (None | Some(OrderDocument::Source), None) => Some(Order::Source),
+            (Some(OrderDocument::Number), None) => Some(Order::Number),
+            (Some(OrderDocument::Released), None) => Some(Order::Released),
+            (Some(OrderDocument::TitlePattern), Some(pattern)) => match Pattern::parse(pattern) {
+                Ok(pattern) => Some(Order::TitlePattern(pattern)),
+                Err(message) => {
+                    problem(format!("{at}.recipe.title-pattern"), message);
+                    None
+                }
+            },
+            (Some(OrderDocument::TitlePattern), None) => {
+                problem(
+                    format!("{at}.recipe"),
+                    "an order by title pattern needs a title-pattern".into(),
+                );
+                None
+            }
+            (_, Some(_)) => {
+                problem(
+                    format!("{at}.recipe.title-pattern"),
+                    "a title-pattern is read only with order: title-pattern".into(),
+                );
+                None
+            }
+        };
+        let mut corrections = Vec::new();
+        for (index, correction) in written.corrections.iter().enumerate() {
+            let at = format!("{at}.corrections.{index}");
+            let mut id = |field: &str, reference: &ItemReference| {
+                reference_id(document, &format!("{at}.{field}"), reference, problem)
+            };
+            let read = match correction {
+                CorrectionDocument::Hide(HideDocument { hide }) => {
+                    id("hide", hide).map(Correction::Hide)
+                }
+                CorrectionDocument::Rename(RenameDocument { rename, name }) => {
+                    id("rename", rename).map(|item| Correction::Rename(item, name.clone()))
+                }
+                CorrectionDocument::Move(MoveDocument { moved, after }) => {
+                    let item = id("move", moved);
+                    match after {
+                        None => item.map(|item| Correction::Move { item, after: None }),
+                        Some(after) => {
+                            let after = id("after", after);
+                            item.zip(after).map(|(item, after)| Correction::Move {
+                                item,
+                                after: Some(after),
+                            })
+                        }
+                    }
+                }
+            };
+            corrections.extend(read);
+        }
+        if let (Some(from), Some(order)) = (from, order) {
+            setups.push(SeriesSetup {
+                key: key.clone(),
+                name: written.name.clone(),
+                from,
+                order,
+                corrections,
+            });
+        }
+    }
+    setups
 }
