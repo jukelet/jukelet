@@ -267,22 +267,30 @@ impl Pictures {
         if self.known.contains_key(&image) {
             return;
         }
-        self.artworks.push_back(image.clone());
-        while self.artworks.len() > ARTWORKS {
-            if let Some(old) = self.artworks.pop_front()
-                && let Some(Known::Read { number, .. }) = self.known.remove(&old)
-            {
-                self.forgotten.push(number);
-            }
-        }
         let cache = self.cache.clone();
         self.send(Job {
-            image,
+            image: image.clone(),
             folder: None,
             seen: Seen::default(),
             full: true,
             artwork: Some((origin, cache)),
         });
+        self.artworks.push_back(image);
+        // A picture being read is not forgotten, as its answer would find nothing to change and its tiles would stay
+        // without it (found by the review of A3's artwork); while all are being read, more than the bound are known.
+        while self.artworks.len() > ARTWORKS {
+            let known = &self.known;
+            let Some(oldest) = (self.artworks.iter())
+                .position(|asked| !matches!(known.get(asked), Some(Known::Reading)))
+            else {
+                break;
+            };
+            if let Some(old) = self.artworks.remove(oldest)
+                && let Some(Known::Read { number, .. }) = self.known.remove(&old)
+            {
+                self.forgotten.push(number);
+            }
+        }
     }
 
     /// The picture, with its number, if it has been read. A picture the service does not know yet is asked for.
@@ -555,33 +563,67 @@ impl Pictures {
     }
 }
 
-/// Starts the thread that reads pictures. It ends when the node drops its end of the jobs; nobody waits for it,
-/// so that a file system that stopped answering cannot hold the program when it ends.
+/// Starts the threads that read pictures: one for the files of the configuration and one for the artwork of items,
+/// which may wait for the network as long as the node's HTTP client lets it, so that a changed icon is not held up
+/// behind covers that take their time (found by the review of A3's artwork). The second is handed its jobs by the
+/// first and ends after it. Both end when the node drops its end of the jobs; nobody waits for them, so that a file
+/// system or a server that stopped answering cannot hold the program when it ends.
 fn start() -> std::io::Result<Worker> {
     let (jobs, inbox) = mpsc::channel::<Job>();
     let (outbox, done) = mpsc::channel();
+    let (fetches, fetched) = mpsc::channel::<Job>();
+    let fetcher = outbox.clone();
+    // Without its own thread the artwork is read on the first one, as the files are.
+    let fetches = std::thread::Builder::new()
+        .name("jukelet-artwork".into())
+        .spawn(move || {
+            while let Ok(job) = fetched.recv() {
+                let outcome = answer(&job.image, job.folder, job.seen, job.full, job.artwork);
+                if fetcher.send((job.image, outcome)).is_err() {
+                    return;
+                }
+            }
+        })
+        .is_ok()
+        .then_some(fetches);
     std::thread::Builder::new()
         .name("jukelet-pictures".into())
         .spawn(move || {
             while let Ok(job) = inbox.recv() {
-                let outcome = match (&job.image, job.folder, job.artwork) {
-                    (ImageRef::File(path), Some(folder), _) => {
-                        read_file(&folder, path, job.seen, job.full)
-                    }
-                    (ImageRef::Artwork(item), _, Some((origin, cache))) => {
-                        read_artwork(*item, origin, cache.as_ref())
-                    }
-                    _ => Outcome::Failed {
-                        reason: "the picture was asked for without saying where it is".into(),
-                        seen: Seen::default(),
+                let job = match (&job.image, &fetches) {
+                    (ImageRef::Artwork(_), Some(fetches)) => match fetches.send(job) {
+                        Ok(()) => continue,
+                        Err(mpsc::SendError(back)) => back,
                     },
+                    _ => job,
                 };
+                let outcome = answer(&job.image, job.folder, job.seen, job.full, job.artwork);
                 if outbox.send((job.image, outcome)).is_err() {
                     return;
                 }
             }
         })?;
     Ok(Worker { jobs, done })
+}
+
+/// Reads a picture as its job says.
+fn answer(
+    image: &ImageRef,
+    folder: Option<PathBuf>,
+    seen: Seen,
+    full: bool,
+    artwork: Option<(Origin, Option<Cache>)>,
+) -> Outcome {
+    match (image, folder, artwork) {
+        (ImageRef::File(path), Some(folder), _) => read_file(&folder, path, seen, full),
+        (ImageRef::Artwork(item), _, Some((origin, cache))) => {
+            read_artwork(*item, origin, cache.as_ref())
+        }
+        _ => Outcome::Failed {
+            reason: "the picture was asked for without saying where it is".into(),
+            seen: Seen::default(),
+        },
+    }
 }
 
 /// Reads and decodes the picture file at `path` below `folder`. Unless `full`, a file whose stamp is the one
@@ -652,11 +694,14 @@ fn read_artwork(item: ItemId, origin: Origin, cache: Option<&Cache>) -> Outcome 
     };
     let bytes = match had {
         Ok(bytes) => {
-            if let Some(cache) = cache {
+            let outcome = decoded(&bytes, Seen::default());
+            // Only a picture is kept: bytes that are none, as a page a portal answers with, would take the place of
+            // the cover the cache has.
+            if let (Outcome::Read { .. }, Some(cache)) = (&outcome, cache) {
                 // A picture that cannot be kept is shown all the same; the node says why, once.
                 cache.keep_artwork(item, &bytes);
             }
-            bytes
+            return outcome;
         }
         Err(reason) => match kept() {
             Some(bytes) => bytes,
@@ -987,11 +1032,12 @@ mod tests {
             read_artwork(item, Origin::Kept, Some(&cache)),
             Outcome::Read { .. }
         ));
-        // Bytes that are no picture are said, not shown.
+        // Bytes that are no picture are said, not shown, and do not take the place of the picture the cache has.
         assert!(matches!(
-            read_artwork(item, Origin::Bytes(b"not a picture".to_vec()), None),
+            read_artwork(item, Origin::Bytes(b"not a picture".to_vec()), Some(&cache)),
             Outcome::Failed { .. }
         ));
+        assert_eq!(cache.artwork(item), Some(dot()));
         let _ = std::fs::remove_dir_all(&folder);
     }
 
@@ -999,10 +1045,18 @@ mod tests {
     fn no_more_artwork_is_kept_than_the_bound() {
         let mut pictures = Pictures::new(None);
         let source = "radio".parse().unwrap();
-        for number in 0..ARTWORKS + 6 {
-            let item = ItemId::derive(&source, &number.to_string());
-            pictures.ask_artwork(item, Origin::Kept);
-        }
+        let ask = |pictures: &mut Pictures, numbers: std::ops::Range<usize>| {
+            for number in numbers {
+                let item = ItemId::derive(&source, &number.to_string());
+                pictures.ask_artwork(item, Origin::Kept);
+            }
+        };
+        // Pictures being read are not forgotten.
+        ask(&mut pictures, 0..ARTWORKS + 2);
+        assert_eq!(pictures.known.len(), ARTWORKS + 2);
+        assert!(pictures.wait(Duration::from_secs(20)));
+        pictures.take();
+        ask(&mut pictures, ARTWORKS + 2..ARTWORKS + 6);
         assert_eq!(pictures.known.len(), ARTWORKS);
         // The first ones asked for are those forgotten.
         assert!(!pictures.knows(&ImageRef::Artwork(ItemId::derive(&source, "0"))));

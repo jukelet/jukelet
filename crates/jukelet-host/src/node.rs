@@ -297,6 +297,8 @@ pub struct Node {
     artwork_urls: BTreeMap<ItemId, String>,
     /// The items whose tiles were drawn without their artwork, which is not asked for yet.
     wanted_artwork: BTreeSet<ItemId>,
+    /// What the log said of items whose sources refused their artwork, said again only when it changes.
+    artwork_refused: BTreeMap<ItemId, String>,
     /// The connectivity service (ADR 0018), if the program gave the node one; without it the internet counts as there.
     probe: Option<Box<dyn Probe>>,
     /// What the core and the log were last told of the connections.
@@ -578,6 +580,7 @@ impl Node {
             from_cache: kept,
             artwork_urls,
             wanted_artwork: BTreeSet::new(),
+            artwork_refused: BTreeMap::new(),
             probe: None,
             told: Told::default(),
             describe_all: DESCRIBE_EVERY,
@@ -946,9 +949,11 @@ impl Node {
         self.learn_artwork_urls(urls);
         // An item the configuration no longer has, and no list shows, needs no address.
         let entries_at = &self.entries_at;
-        (self.artwork_urls).retain(|item, _| {
+        let still = |item: &ItemId| {
             config.items.iter().any(|known| known.id == *item) || entries_at.contains_key(item)
-        });
+        };
+        (self.artwork_urls).retain(|item, _| still(item));
+        (self.artwork_refused).retain(|item, _| still(item));
         (self.log).extend(from_the_cache(&kept));
         self.describe_again = (!unreached.is_empty()).then_some(DESCRIBE_SOON);
         self.unreached = unreached;
@@ -2629,6 +2634,8 @@ impl Node {
             return;
         }
         let origin = match self.artwork_urls.get(&item) {
+            // While the internet is away the cache alone gives it, so that its fetches do not wait in vain.
+            Some(_) if !self.told.internet => Had::Kept,
             Some(url) => Had::Url(url.clone()),
             None => {
                 let at = (self.config.items.iter())
@@ -2638,13 +2645,21 @@ impl Node {
                 let handed = at.and_then(|(source, external)| {
                     let instance = self.sources.get_mut(&source)?;
                     match instance.plugin.artwork(external.clone()) {
-                        Ok(picture) => Some(picture.bytes),
+                        Ok(picture) => {
+                            self.artwork_refused.remove(&item);
+                            Some(picture.bytes)
+                        }
                         // Said when it is not the source being away, whose tiles say so.
                         Err(PluginError::Unreachable(_) | PluginError::Timeout) => None,
                         Err(error) => {
-                            self.log.push(format!(
+                            // Said once, not each time the artwork is asked for again.
+                            let line = format!(
                                 "source '{source}' did not give the artwork of '{external}' ({error:?})"
-                            ));
+                            );
+                            if self.artwork_refused.get(&item) != Some(&line) {
+                                self.log.push(line.clone());
+                                self.artwork_refused.insert(item, line);
+                            }
                             None
                         }
                     }
