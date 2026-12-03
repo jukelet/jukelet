@@ -83,7 +83,8 @@ fn while_the_internet_is_away_its_tiles_are_offline_and_refused_at_once_and_come
     probe.set(false);
     home.node.advance(TICK);
     assert_eq!(home.key(0, 1), offline("Radio", Live::Idle));
-    assert_eq!(home.key(0, 2), offline("Kind of Blue", Live::Idle));
+    // The album is a service's, which this output does not play in any case: not offline.
+    assert_eq!(home.key(0, 2), drawn(None, "Kind of Blue", Live::Idle));
     assert_eq!(
         home.key(0, 0),
         drawn(Some("🚒"), "Wielki pożar", Live::Idle)

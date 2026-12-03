@@ -561,6 +561,8 @@ impl Node {
         node.pictures.use_only(named::in_config(config));
         // What the core kept before, before anything shows or plays.
         node.restore(jukelet_core::RESTORED);
+        // The items whose sources could not reach them are offline from the first image on (found by the review of A2).
+        node.connect();
         for output in node.outputs.keys().copied().collect::<Vec<_>>() {
             node.refresh_output(output);
         }
@@ -580,6 +582,10 @@ impl Node {
     /// internet for there. The probe is told the hosts of the items that need the internet, and what it found is
     /// handed to the core at once.
     pub fn use_probe(&mut self, probe: Box<dyn Probe>) {
+        // Sources that could not reach their service before the probe came are a reason to look soon.
+        if !self.away.is_empty() {
+            probe.ask();
+        }
         self.probe = Some(probe);
         self.aim_probe();
         self.connect();
