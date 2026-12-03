@@ -1,7 +1,9 @@
 //! The power-cut test (row B2 of `plan-0.2.md`, NF-REL-2, D34): `jukeletd run` plays an item and is killed with
 //! SIGKILL at a random moment, again and again. After each kill the state database must open whole, and the progress
 //! kept in it may be behind where the item had got to by at most one interval of writing ([`WRITE_EVERY`]). The next
-//! start resumes from there.
+//! start must resume from there: the test cannot see where an output starts from outside the program, so it checks
+//! that through what is written, which after a start from anywhere else would fall behind what was kept, or too far
+//! behind where the item got.
 //!
 //! SIGKILL ends the program but leaves what the operating system holds and has not yet written to the disk; a power
 //! cut loses that too. With `JUKELET_POWER_CUT_STATE`, `JUKELET_POWER_CUT_FIFO` and `JUKELET_POWER_CUT_DONE` the same
@@ -253,6 +255,13 @@ fn progress_survives_a_kill_at_any_moment_less_at_most_one_interval() {
             now >= kept,
             "kept {now} ms, behind the {kept} ms kept before this run"
         );
+        // A run that played longer than an interval and the slack wrote, and wrote past what it started from.
+        if SPEED * moment.as_millis() as u64 > WRITE_EVERY + SLACK {
+            assert!(
+                now > kept,
+                "a run of {moment:?} wrote nothing past the {kept} ms it started from"
+            );
+        }
         kept = now;
     }
     assert!(kept > 0, "the runs wrote progress at all");
