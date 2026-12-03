@@ -1104,7 +1104,8 @@ impl Core {
         });
         let outputs = self.pressed(s, surface, key, pressed);
         if let Some(mut before) = before {
-            let started = outputs.iter().find_map(|output| match output {
+            // The item left playing: the last of those a list started.
+            let started = outputs.iter().rev().find_map(|output| match output {
                 Output::Effect(Effect::Play { item, .. }) => Some(*item),
                 _ => None,
             });
@@ -1122,27 +1123,29 @@ impl Core {
     }
 
     /// "Oops" on the station `s` (D70 to D73): what the station's output played before the last press that started
-    /// something there plays again from where it was, for its owner, or the output stops if nothing played; the volume
-    /// goes back to what it was, within the ceiling now; and the progress of the item the press started is put back,
-    /// and no more of it is noted. Refused when no press is kept, or the household's time has passed.
+    /// something there plays again from where it was, for its owner; if nothing played, the output stops, as long as it
+    /// still plays what the press started, so that what another client plays since is left alone. The volume goes back
+    /// to what it was, within the ceiling now; the progress of the item the press started is put back, and no more of
+    /// it is noted. Refused, with the key marked, when no press is kept, the household's time has passed, or what played
+    /// cannot play again; in the last case nothing changes and the press stays kept.
     fn oops(&mut self, s: usize, surface: SurfaceId, key: usize) -> Vec<Output> {
         let Some(before) = self.stations[s].before.take() else {
             self.stations[s].navigation.refuse(surface, key);
             return vec![Output::Event(Event::OopsRefused { surface })];
         };
         let output = self.stations[s].output.clone();
-        let mut outputs = Vec::new();
-        if let Some((owner, item, record)) = &before.started {
-            self.playback.untrack(&output, *item, owner);
-            if let Some(write) = self.progresses.put_back(owner, *item, *record) {
-                self.pending.push(write);
-            }
+        // Whether the output still plays, or has paused, what the press started, for the same owner.
+        let started = before.started.as_ref();
+        let still = started.is_some_and(|(owner, item, _)| {
+            (self.playback.session(&output))
+                .is_some_and(|session| session.item() == *item && session.owner == *owner)
+        });
+        // Taken from its owner's progress before it is replaced, which would note where it was.
+        if let (true, Some((owner, item, _))) = (still, started) {
+            self.playback.track(&output, *item, owner, false);
         }
-        if let Some(volume) = before.volume {
-            outputs.extend(self.volumes.set(surface, &output, volume));
-        }
-        match before.played {
-            Some(left) => outputs.extend(self.playback.play(
+        let mut outputs = match before.played.clone() {
+            Some(left) => self.playback.play(
                 &output,
                 surface,
                 left.item,
@@ -1150,8 +1153,28 @@ impl Core {
                 &left.owner,
                 left.position_ms,
                 left.queue,
-            )),
-            None => outputs.extend(self.playback.stop(output)),
+            ),
+            None if still => self.playback.stop(output.clone()),
+            None => Vec::new(),
+        };
+        if outputs.iter().any(refuses) {
+            if let (true, Some((owner, item, _))) = (still, started) {
+                self.playback.track(&output, *item, owner, true);
+            }
+            self.stations[s].before = Some(before);
+            self.stations[s].navigation.refuse(surface, key);
+            outputs.push(Output::Event(Event::OopsRefused { surface }));
+            return outputs;
+        }
+        if let Some((owner, item, record)) = &before.started
+            && let Some(write) = self.progresses.put_back(owner, *item, *record)
+        {
+            self.pending.push(write);
+        }
+        // The volume first, so that what plays again is not heard at the volume of the mistake.
+        if let Some(volume) = before.volume {
+            let volume = self.volumes.set(surface, &output, volume);
+            outputs.splice(0..0, volume);
         }
         outputs.push(Output::Event(Event::Undone { surface }));
         outputs
@@ -2950,7 +2973,8 @@ fn refuses(output: &Output) -> bool {
             | Event::SeriesRefused { .. }
             | Event::PlayPauseRefused { .. }
             | Event::SkipRefused { .. }
-            | Event::ProfileSwitchRefused { .. },
+            | Event::ProfileSwitchRefused { .. }
+            | Event::OopsRefused { .. },
         ) => true,
         _ => false,
     }

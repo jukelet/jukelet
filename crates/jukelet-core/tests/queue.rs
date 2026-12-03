@@ -467,3 +467,24 @@ fn an_entry_of_unknown_length_is_not_followed() {
     });
     assert_eq!(asked(&report(&mut core, play, Transport::Stopped)), None);
 }
+
+/// "Oops" (D72) plays the entry again with its queue: after it, the next of the list follows.
+#[test]
+fn oops_plays_an_entry_again_with_its_queue() {
+    let mut core = start(&with_keys(json!({ "templates": { "player": { "slots": {
+        "oops": { "anchor": "row 1, last", "action": "playback.oops" }
+    } } } })));
+    let (apple, list) = play_entry(&mut core, "apple");
+    at(&mut core, apple, 10_000);
+    let outputs = core.step(press(key_of(&list, "Zebra")));
+    let (zebra, item, _) = asked(&outputs).expect("Zebra was asked to play");
+    assert_eq!(item, id(ZEBRA));
+    report(&mut core, zebra, Transport::Playing);
+
+    let outputs = core.step(press(key_of(&list, "⏪")));
+    let (again, item, start_ms) = asked(&outputs).expect("apple plays again");
+    assert_eq!((item, start_ms), (id(APPLE), 10_000));
+    report(&mut core, again, Transport::Playing);
+    let (_, item, _) = asked(&ends(&mut core, again)).expect("the next of the queue follows");
+    assert_eq!(item, id(MANGO));
+}
