@@ -1,4 +1,4 @@
-//! `jukeletd query`: asks a running node's API one of its queries and prints the answer (D40 of the plan of 0.2).
+//! `jukeletd query`: asks a running node's API one of its queries and prints the answer (D82 of the plan of 0.2).
 //! It is the command line's way to what the panel will show, as the blocked interactions of a station.
 
 use std::time::Duration;

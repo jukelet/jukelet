@@ -64,7 +64,7 @@ pub struct Setup {
     /// The library screens, by key. Every screen that a placement opens is among them, and so is `home`; the
     /// configuration's validation sees to it. A reference to a screen that is not there leads nowhere.
     pub screens: BTreeMap<ConfigKey, Screen>,
-    /// The stations of the node (ADR 0013), at least one, each with a key and an output of its own (D42); a surface is
+    /// The stations of the node (ADR 0013), at least one, each with a key and an output of its own (D84); a surface is
     /// attached to one of them ([`Input::SurfaceAttached`]). The configuration's validation sees to it.
     pub stations: Vec<StationSetup>,
     /// The items that placements may refer to.
@@ -97,7 +97,7 @@ pub struct StationSetup {
     /// to with "home", and the ceiling of its volume keys. Every screen a profile names as its home is among the
     /// setup's `screens`; the configuration's validation sees to it.
     pub profiles: Profiles,
-    /// The output that the station's presses play on and whose volume its keys set. No two stations share one (D42).
+    /// The output that the station's presses play on and whose volume its keys set. No two stations share one (D84).
     pub output: ConfigKey,
     /// How bright the station's surfaces are and whether they dim (F-CS-6). Nothing leaves them as they are.
     pub light: Option<Light>,
@@ -951,7 +951,7 @@ impl Core {
         self.station(self.surfaces.get(&surface)?)
     }
 
-    /// The indexes of the stations that play on `output`: one, as no two share an output (D42), or none.
+    /// The indexes of the stations that play on `output`: one, as no two share an output (D84), or none.
     fn stations_on(&self, output: &ConfigKey) -> Vec<usize> {
         (self.stations.iter().enumerate())
             .filter(|(_, station)| station.output == *output)

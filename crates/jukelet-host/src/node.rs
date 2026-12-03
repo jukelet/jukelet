@@ -2198,7 +2198,7 @@ impl Node {
     }
 
     /// Journals an interaction the station blocked, with the time of the node's clock and the station, and keeps the
-    /// journal as D41 of the plan of 0.2 says: every entry of the last [`BLOCKED_DAYS`] days, and older ones only while
+    /// journal as D83 of the plan of 0.2 says: every entry of the last [`BLOCKED_DAYS`] days, and older ones only while
     /// the journal has no more than [`BLOCKED_KEPT`] entries in all. An entry the store does not take is lost: it is
     /// said in the log and told to the core as every state not kept is, through `failed`; older entries that could not
     /// be dropped are said alone, since nothing is lost. The core has no clock of the day: the time an entry was
@@ -2240,7 +2240,7 @@ impl Node {
             return;
         };
         // A clock that has not been set, as on a board without one before it reaches a time server, keeps no day:
-        // the thousand alone holds (found by the review of D41).
+        // the thousand alone holds (found by the review of D83).
         let since = match at >= CLOCK_SET {
             true => at - BLOCKED_DAYS * 24 * 60 * 60 * 1000,
             false => u64::MAX,
@@ -2267,7 +2267,7 @@ impl Node {
     /// `over` that were written before `since`, the time in milliseconds since 1970. Entries are journaled in time
     /// order, so the first that is not that old ends them. One that cannot be read is taken as old, and so is one
     /// written after `now`, by a clock that was ahead, which would otherwise keep every entry behind it for as long
-    /// (found by the review of D41). Nothing when no entry is to be dropped.
+    /// (found by the review of D83). Nothing when no entry is to be dropped.
     fn blocked_before(&self, over: u64, since: u64, now: u64) -> Result<Option<u64>, StoreError> {
         let mut from = 1;
         let mut before = None;
@@ -3062,9 +3062,9 @@ pub(crate) fn station_output(config: &Config, key: &ConfigKey) -> Option<ConfigK
 
 /// The journal of the interactions the station blocked (S-09), each entry a [`Journaled`] written as JSON.
 pub(crate) const BLOCKED: &str = "blocked";
-/// How many entries of [`BLOCKED`] are kept in all, unless more are of the last [`BLOCKED_DAYS`] days (D41).
+/// How many entries of [`BLOCKED`] are kept in all, unless more are of the last [`BLOCKED_DAYS`] days (D83).
 const BLOCKED_KEPT: u64 = 1000;
-/// How many days of entries of [`BLOCKED`] are kept, however many they are (D41).
+/// How many days of entries of [`BLOCKED`] are kept, however many they are (D83).
 const BLOCKED_DAYS: u64 = 90;
 /// 2020-01-01 in milliseconds since 1970: a clock before it has not been set.
 const CLOCK_SET: u64 = 1_577_836_800_000;
