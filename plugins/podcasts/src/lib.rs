@@ -9,11 +9,15 @@
 //!   when it gives none. It plays its enclosure, the file the feed names, as an HTTP stream that is not live
 //!   (ADR 0015), and says the day it was released as its second line.
 //!
+//! The source offers a tree too (ADR 0032): a node per feed, keyed `feed/<key>` and named as its item is, whose
+//! entries are its episodes, the newest first. It has no child nodes, and it does not search.
+//!
 //! A feed is asked on a thread of the source's own (ADR 0031), so that the node never waits for it, and read again
 //! when it is older than the interval it was given; until the new answer comes, and when it fails, the episodes read
 //! before are what the feed has.
 
 use jukelet_plugin_api::source::Source;
+use jukelet_plugin_api::tree_provider::{Node, NodeKind, NodePage, TreeProvider};
 use jukelet_plugin_api::types::{
     Artwork, Encoding, Error, ExternalId, HttpStream, Item, ItemKind, ItemPage, Page, Picture,
     PlayableForm,
@@ -438,6 +442,63 @@ impl Source for Podcasts {
         match self.get(id) {
             Ok(_) | Err(Error::NotFound) => Err(Error::NotFound),
             Err(error) => Err(error),
+        }
+    }
+
+    fn tree(&mut self) -> Option<&mut dyn TreeProvider> {
+        Some(self)
+    }
+}
+
+impl TreeProvider for Podcasts {
+    /// The feeds, in the configuration's order. Listing them starts reading those not read yet, as the roots of the
+    /// source do.
+    fn roots(&mut self) -> Result<Vec<Node>, Error> {
+        Ok((0..self.feeds.len())
+            .map(|index| {
+                let item = self.feed_item(index);
+                Node {
+                    key: item.external,
+                    name: item.title,
+                    icon: item.artwork,
+                    kind: NodeKind::Listing,
+                    explicit: None,
+                }
+            })
+            .collect())
+    }
+
+    fn child_nodes(&mut self, key: String, _page: Page) -> Result<NodePage, Error> {
+        self.feed_of(&key)?;
+        Ok(NodePage {
+            nodes: Vec::new(),
+            next: None,
+        })
+    }
+
+    /// The episodes, as the feed's children are given, with the same cursors.
+    fn entries(&mut self, key: String, page: Page) -> Result<ItemPage, Error> {
+        self.feed_of(&key)?;
+        self.children(key, page)
+    }
+
+    fn entries_by_prefix(
+        &mut self,
+        key: String,
+        _prefix: String,
+        _page: Page,
+    ) -> Result<ItemPage, Error> {
+        self.feed_of(&key)?;
+        Err(Error::NotSupported)
+    }
+}
+
+impl Podcasts {
+    /// The index of the feed whose node has this key.
+    fn feed_of(&self, key: &str) -> Result<usize, Error> {
+        match parse(key) {
+            Some(Id::Feed(feed)) => self.index(feed),
+            _ => Err(Error::NotFound),
         }
     }
 }
