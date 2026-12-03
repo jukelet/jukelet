@@ -561,3 +561,35 @@ fn a_station_given_another_output_keeps_no_press() {
         press(&mut core, OOPS_KEY).contains(&Output::Event(Event::OopsRefused { surface: DECK }))
     );
 }
+
+/// A kept press is something the core waits for, so that the host tells it the time and the press ages: without that,
+/// an oops could undo a press long after the household's time.
+#[test]
+fn a_kept_press_makes_the_core_wait_for_time() {
+    let config = config(document());
+    let mut core = start(&config);
+    let party = play_of(&press(&mut core, PARTY_KEY));
+    plays(&mut core, party, MINUTE);
+    assert!(core.waits());
+    core.step(Input::TimePassed { millis: 300_001 });
+    assert!(!core.waits(), "nothing else waits here");
+}
+
+/// A press that started the same item again, in a new request, replaced what played: an oops plays it again from
+/// where it was.
+#[test]
+fn an_oops_after_the_same_item_was_started_again_plays_it_from_where_it_was() {
+    let config = config(document());
+    let mut core = start(&config);
+    let party = play_of(&press(&mut core, PARTY_KEY));
+    plays(&mut core, party, 4 * MINUTE);
+    core.step(Input::TimePassed { millis: 300_001 });
+    let again = play_of(&press(&mut core, PARTY_KEY));
+    assert_ne!(again, party);
+    plays(&mut core, again, 4 * MINUTE + 10_000);
+    assert_eq!(
+        asked(&press(&mut core, OOPS_KEY)),
+        [Asked::Play(id(PARTY), 4 * MINUTE)],
+        "the volume did not change"
+    );
+}

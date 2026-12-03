@@ -110,6 +110,14 @@ fn pass(millis: u64) -> Input {
 
 const TIMEOUT: u64 = STARTING_TIMEOUT.as_millis() as u64;
 
+/// Whether the core waits for nothing but the press kept for "oops", which it forgets after the household's time,
+/// 5 minutes here (D70, D71).
+fn waits_for_nothing(core: &Core) -> bool {
+    let mut later = core.clone();
+    later.step(pass(300_001));
+    !later.waits()
+}
+
 /// The live states of the two stations' tiles, if these outputs send the deck tiles.
 fn lives(outputs: &[Output]) -> Option<[Live; 2]> {
     outputs.iter().find_map(|output| match output {
@@ -155,7 +163,7 @@ fn the_busy_indicator_shows_at_once_and_ends_when_the_sound_comes() {
     // Sound: the indicator goes, and the core waits for nothing.
     let outputs = core.step(report(1, Transport::Playing));
     assert_eq!(lives(&outputs), Some([Live::Playing, Live::Idle]));
-    assert!(!core.waits());
+    assert!(waits_for_nothing(&core));
     assert_eq!(core.step(pass(10 * TIMEOUT)), Vec::new());
 }
 
@@ -190,7 +198,7 @@ fn a_start_that_is_not_audible_in_time_is_given_up_and_says_so() {
     let shown = jukelet_core::FAILED_SHOWN.as_millis() as u64;
     assert_eq!(core.step(pass(shown - 1)), Vec::new());
     assert_eq!(lives(&core.step(pass(1))), Some([Live::Idle, Live::Idle]));
-    assert!(!core.waits());
+    assert!(waits_for_nothing(&core));
     let outputs = core.step(press(0));
     assert_eq!(plays(&outputs), 1);
     assert_eq!(lives(&outputs), Some([Live::Starting, Live::Idle]));
@@ -252,7 +260,7 @@ fn transitioning_after_it_was_audible_is_not_a_start_and_is_never_given_up() {
     // after 15 s; ADR 0014 has no way back from playing to starting).
     let outputs = core.step(report(1, Transport::Transitioning));
     assert_eq!(lives(&outputs), None, "the tiles are as they were");
-    assert!(!core.waits());
+    assert!(waits_for_nothing(&core));
     assert_eq!(core.step(pass(10 * TIMEOUT)), Vec::new());
     assert_eq!(lives(&core.step(report(1, Transport::Playing))), None);
 
@@ -268,7 +276,7 @@ fn a_paused_item_does_not_time_out() {
     let mut core = node();
     core.step(press(0));
     core.step(report(1, Transport::Paused));
-    assert!(!core.waits());
+    assert!(waits_for_nothing(&core));
     assert_eq!(core.step(pass(10 * TIMEOUT)), Vec::new());
 }
 
@@ -278,7 +286,7 @@ fn an_output_that_leaves_while_starting_takes_the_indicator_with_it() {
     core.step(press(0));
     let outputs = core.step(Input::OutputDetached { output: speaker() });
     assert_eq!(lives(&outputs), Some([Live::Idle, Live::Idle]));
-    assert!(!core.waits());
+    assert!(waits_for_nothing(&core));
 }
 
 #[test]
@@ -308,7 +316,7 @@ fn a_stop_asked_for_while_starting_ends_the_start_without_a_mark() {
     );
     assert!(outputs.contains(&Output::Effect(Effect::Stop { output: speaker() })));
     assert_eq!(lives(&outputs), Some([Live::Idle, Live::Idle]));
-    assert!(!core.waits());
+    assert!(waits_for_nothing(&core));
     assert_eq!(
         core.step(pass(TIMEOUT)),
         Vec::new(),
