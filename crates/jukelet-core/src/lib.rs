@@ -531,7 +531,8 @@ pub enum Event {
     Undone {
         surface: SurfaceId,
     },
-    /// "Oops" had nothing to undo: no press was kept, or the household's time passed (D73). The key is marked.
+    /// "Oops" undid nothing: no press was kept, the household's time passed (D73), or what played before cannot play
+    /// again, and then the press stays kept. The key is marked.
     OopsRefused {
         surface: SurfaceId,
     },
@@ -1122,29 +1123,40 @@ impl Core {
         outputs
     }
 
-    /// "Oops" on the station `s` (D70 to D73): what the station's output played before the last press that started
-    /// something there plays again from where it was, for its owner; if nothing played, the output stops, as long as it
-    /// still plays what the press started, so that what another client plays since is left alone. The volume goes back
-    /// to what it was, within the ceiling now; the progress of the item the press started is put back, and no more of
-    /// it is noted. Refused, with the key marked, when no press is kept, the household's time has passed, or what played
-    /// cannot play again; in the last case nothing changes and the press stays kept.
+    /// "Oops" on the station `s` (D70 to D73). What the station's output played before the last press that started
+    /// something there plays again from where it was, for its owner, unless it still plays: a list that only set the
+    /// volume left it so. If nothing played, the output stops, as long as it still plays what the press started or an
+    /// entry of its queue, so that what another client plays since is left alone. The volume goes back to what it was,
+    /// within the ceiling now. While the output still plays what the press started, the owner's record of that item
+    /// is put back as it was before the press, and no more of what plays is noted; once it has ended, its record is
+    /// left, as it may have been changed since on another station. Refused, with the key marked, when no press is
+    /// kept, the household's time has passed, or what played cannot play again; in the last case nothing changes and
+    /// the press stays kept.
     fn oops(&mut self, s: usize, surface: SurfaceId, key: usize) -> Vec<Output> {
         let Some(before) = self.stations[s].before.take() else {
             self.stations[s].navigation.refuse(surface, key);
             return vec![Output::Event(Event::OopsRefused { surface })];
         };
         let output = self.stations[s].output.clone();
-        // Whether the output still plays, or has paused, what the press started, for the same owner.
-        let started = before.started.as_ref();
-        let still = started.is_some_and(|(owner, item, _)| {
-            (self.playback.session(&output))
-                .is_some_and(|session| session.item() == *item && session.owner == *owner)
+        let session = self.playback.session(&output);
+        // Whether the item that played before plays still, for the same owner: the press did not replace it.
+        let kept = (before.played.as_ref()).is_some_and(|left| {
+            session
+                .is_some_and(|session| session.item() == left.item && session.owner == left.owner)
         });
+        // Whether the output still plays, or has paused, what the press started, or an entry of its queue after it.
+        let still = !kept
+            && (before.started.as_ref()).is_some_and(|(owner, item, _)| {
+                session.is_some_and(|session| {
+                    session.owner == *owner && (session.item() == *item || session.queued(*item))
+                })
+            });
         // Taken from its owner's progress before it is replaced, which would note where it was.
-        if let (true, Some((owner, item, _))) = (still, started) {
-            self.playback.track(&output, *item, owner, false);
+        if still {
+            self.playback.track(&output, false);
         }
         let mut outputs = match before.played.clone() {
+            Some(_) if kept => Vec::new(),
             Some(left) => self.playback.play(
                 &output,
                 surface,
@@ -1158,15 +1170,16 @@ impl Core {
             None => Vec::new(),
         };
         if outputs.iter().any(refuses) {
-            if let (true, Some((owner, item, _))) = (still, started) {
-                self.playback.track(&output, *item, owner, true);
+            if still {
+                self.playback.track(&output, true);
             }
             self.stations[s].before = Some(before);
             self.stations[s].navigation.refuse(surface, key);
             outputs.push(Output::Event(Event::OopsRefused { surface }));
             return outputs;
         }
-        if let Some((owner, item, record)) = &before.started
+        if still
+            && let Some((owner, item, record)) = &before.started
             && let Some(write) = self.progresses.put_back(owner, *item, *record)
         {
             self.pending.push(write);
@@ -2243,6 +2256,10 @@ impl Core {
         // only their sources changed, as the node finds every minute (D20), leave it.
         if keys || output {
             station.toggled = None;
+        }
+        // What an oops would restore belongs to the output the station had.
+        if output {
+            station.before = None;
         }
         let mut outputs = Vec::new();
         // Every surface goes home first, so that the new screens find it there: settling it then moves it nowhere,

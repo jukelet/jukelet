@@ -23,6 +23,7 @@ const PARTY_KEY: usize = 0;
 const QUIET_KEY: usize = 1;
 const FAR_KEY: usize = 2;
 const OOPS_KEY: usize = 3;
+const SOFTER_KEY: usize = 4;
 const MINUTE: u64 = 60_000;
 
 fn key(text: &str) -> ConfigKey {
@@ -81,7 +82,12 @@ fn document() -> Json {
                             ]
                         }
                     },
-                    "oops": { "order": 4, "action": "playback.oops" }
+                    "oops": { "order": 4, "action": "playback.oops" },
+                    "softer": {
+                        "order": 5,
+                        "label": "Softer",
+                        "gestures": { "press": [{ "do": "volume.set", "with": { "percent": 30 } }] }
+                    }
                 }
             }
         }
@@ -521,4 +527,37 @@ fn an_oops_after_the_started_item_ended_does_not_stop_the_output() {
     let outputs = press(&mut core, OOPS_KEY);
     assert_eq!(asked(&outputs), [Asked::Volume(45)]);
     assert!(outputs.contains(&Output::Event(Event::Undone { surface: DECK })));
+    assert!(
+        core.progress(&key("mia"), id(LULLABY)).is_some(),
+        "an item that has ended keeps its record, which another station may have changed since"
+    );
+}
+
+/// A list that started nothing leaves what plays alone: an oops puts back only the volume.
+#[test]
+fn an_oops_after_a_list_that_only_set_the_volume_leaves_what_plays() {
+    let config = config(document());
+    let mut core = start(&config);
+    let party = play_of(&press(&mut core, PARTY_KEY));
+    plays(&mut core, party, 2 * MINUTE);
+    assert_eq!(asked(&press(&mut core, SOFTER_KEY)), [Asked::Volume(30)]);
+    volume(&mut core, 30);
+    plays(&mut core, party, 6 * MINUTE);
+    assert_eq!(asked(&press(&mut core, OOPS_KEY)), [Asked::Volume(45)]);
+}
+
+/// What an oops would restore belongs to the station's output: a station given another output keeps none.
+#[test]
+fn a_station_given_another_output_keeps_no_press() {
+    let config = config(document());
+    let mut core = start(&config);
+    press(&mut core, PARTY_KEY);
+    let mut moved = setup(&config);
+    moved.stations[0].output = key("kitchen");
+    core.step(Input::SetupChanged {
+        setup: Box::new(moved),
+    });
+    assert!(
+        press(&mut core, OOPS_KEY).contains(&Output::Event(Event::OopsRefused { surface: DECK }))
+    );
 }
