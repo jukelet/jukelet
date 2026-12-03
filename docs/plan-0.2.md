@@ -156,7 +156,7 @@ an action or a sequence of E2, and "it's me" is `profile.switch` of A2.
 | No. | Pull request | Hardware | Done |
 |---|---|---|---|
 | H1 | The scenarios as tests in demo mode: S-01, S-09, S-18 and S-31 without their criteria of 0.3 and of the card readers, each test named after its scenario | no | yes (#142): `crates/jukelet-host/tests/scenarios.rs` has `s_01_continue_a_series`, `s_09_pin_protected_profile` and `s_31_one_press_several_actions` on a node with the simulators of demo mode (an XL of 32 keys, a speaker with a volume, a simulated source); S-18 is `one_screen_two_devices.rs`. Left for their milestones: S-01's limit, S-31's limit and its ceiling held by a rule (0.3; the ceiling is met with the profile's `volume.max`), the card criteria of S-09 and S-31 (S-02); S-31's lullabies are one item until the collections of G2 |
-| H2 | The run by hand on the project's devices (the XL and the Sonos speaker): a series resumed at its position, next and previous, a long and a double press, a sequence with its volume before the first sound, the PIN screen; recorded in section 4 | yes | |
+| H2 | The run by hand on the project's devices (the XL and the Sonos speaker): a series resumed at its position, next and previous, a long and a double press, a sequence with its volume before the first sound, the PIN screen; recorded in section 4 | yes | yes (#144): run on 2026-12-03, recorded in section 4 |
 | H3 | The documents: the roadmap and `docs/README.md` (identifiers, open work), section 10 of `config-schema.md` with what is read, `plugin-api.md` with contract 0.4, the statuses of the ADRs | no | |
 
 ## 4. Runs on the project's devices
@@ -193,3 +193,22 @@ seen.
   the row: the node had been started without `--media`, so the speaker was handed an address on `127.0.0.1` and
   refused it with UPnP error 701, and the key was marked as not played; with the Mac's address it played. The owner
   raised the volume to 12 during the run; the speaker was left stopped at 2, where it was before.
+- **H2, the run of 0.2 on the deck and the speaker, 2026-12-03.** A Stream Deck XL on the owner's MacBook and the
+  Sonos SYMFONISK Bookshelf, firmware as they were that day; `jukeletd run` built from `main` after #142, with
+  `--media` on the Mac's address and a household of one station: a series of five tone recordings of three minutes
+  in mode `resume`, a song, lullabies behind a list of `volume.set` 15 and `tile.default`, previous, next, oops, two
+  volume keys, a double press bound to `playback.play-pause` on the series and a long press bound to
+  `profile.switcher` on the song, and Leo behind a PIN; the profiles' ceiling at 30, the volume the owner allowed for
+  the run. The keys were pressed through the API's `surface.press`, with the gesture, while the deck showed the
+  screens; what the speaker did was read from its own UPnP state. The series started episode 1 from 0:00; after
+  35 s the song replaced it, and a press on the series brought episode 1 back at about 0:33. Next played episodes 2
+  and 3, each from its start; previous within two seconds went back to episode 2, and previous after ten seconds
+  started episode 2 again from its start. A double press on the series paused episode 2 at 0:14 and a second one
+  resumed it there. A long press on the song opened the switcher of profiles and did not start the song. "Leo"
+  opened the screen of his PIN with all ten digits on one page of the XL; a wrong PIN kept the screen, was logged and
+  was journaled by `station.blocked`; the right one made Leo the station's profile. With episode 2 at 1:01 and the
+  speaker at 25, the lullabies' key set the volume to 15: the speaker's first state that showed the lullabies'
+  recording, at 0:00, showed 15 too, read 0.34 s after the press with polls about 0.3 s apart, so the order was seen
+  by the speaker's state, not heard. Oops then played episode 2 again from 1:01 for Mia, its owner, at 25; a second
+  oops was refused and logged. The speaker had been paused at 40 before the run, with the owner's leave to replace
+  what it held; it was left stopped at 40.
