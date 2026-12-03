@@ -1,6 +1,7 @@
 //! Category trees (ADR 0016, ADR 0032): the nodes that exploration screens are made from.
 
 use crate::id::{ConfigKey, ParseKeyError, Slug};
+use alloc::format;
 use alloc::string::String;
 use core::fmt;
 use core::str::FromStr;
@@ -15,6 +16,18 @@ pub struct NodeAt {
     pub source: ConfigKey,
     /// The node's key in the source's tree; none for the top, whose nodes are the tree's roots.
     pub node: Option<String>,
+}
+
+impl NodeAt {
+    /// A name for the node where its provider's is not known: its key's last part, or the source's key for the top of
+    /// the tree and for a node whose key's last part is `.`, which names no folder.
+    pub fn short_name(&self) -> String {
+        let last = (self.node.as_deref()).and_then(|key| key.rsplit('/').next());
+        match last {
+            Some(part) if !part.is_empty() && part != "." => part.into(),
+            _ => format!("{}", self.source),
+        }
+    }
 }
 
 impl fmt::Display for NodeAt {
@@ -66,6 +79,9 @@ mod tests {
         assert_eq!(folder.source.to_string(), "music");
         assert_eq!(folder.node.as_deref(), Some("Stories/Strażak Sam"));
         assert_eq!(folder.to_string(), "music/Stories/Strażak Sam");
+        assert_eq!(folder.short_name(), "Strażak Sam");
+        assert_eq!(top.short_name(), "music");
+        assert_eq!("music/.".parse::<NodeAt>().unwrap().short_name(), "music");
         for wrong in ["", "music/", "Music/Stories", "/Stories"] {
             assert!(wrong.parse::<NodeAt>().is_err(), "'{wrong}'");
         }

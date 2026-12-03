@@ -716,10 +716,10 @@ external-programs: []
 ## 14. Contract 0.6 as built
 
 The WIT in this document is a draft of the whole contract. The part that exists is
-`crates/jukelet-plugin-api/wit/plugin.wit`, version 0.6.0: the interfaces `types`, `source`, `tree-provider`,
-`output`, `surface` and `host-events`, each cut down to what milestones 0.1 to 0.3 use so far. When the draft first met `wasm-tools` 1.252.0
-on 2026-11-29 it did not parse as one package: the worlds import host interfaces (`host-log`, `host-store` and
-others) that section 10 shows only as a selection. The contract therefore imports `host-events` alone.
+`crates/jukelet-plugin-api/wit/plugin.wit`, version 0.6.0: the interfaces `types`, `source`, `tree-provider`, `output`,
+`surface` and `host-events`, each cut down to what milestones 0.1 to 0.3 use so far. When the draft first met
+`wasm-tools` 1.252.0 on 2026-11-29 it did not parse as one package: the worlds import host interfaces (`host-log`,
+`host-store` and others) that section 10 shows only as a selection. The contract therefore imports `host-events` alone.
 
 What the contract changed with respect to the draft above, in 0.1 (the walking skeleton), in 0.2 (row C1 of
 [`plan-0.1.md`](plan-0.1.md), 2026-12-01), in 0.3 (row C9, the same day) and in 0.4 (milestone 0.2: row C3 of
@@ -741,7 +741,7 @@ tree provider port of ADR 0032):
 | `image-ref { uri, width, height }` | `artwork`: `url(string)` or `from-source`, and `source.artwork(id)` returning a `picture` (media type and bytes) (0.2) | A URL is fetched by the host with the limits of threat model 4.11 (D12); a picture embedded in a file has no address, so the source hands it over when asked |
 | `http-stream` with container, codec, bitrate, live, seekable, inline metadata; `local-file` with container, codec | `encoding { container, codec }` on both, and `live` on `http-stream` (0.2) | What resolution matches (ADR 0015); a speaker plays a live stream as radio and a stream with an end as a track; bitrate and seekable are added with the first part of the core that acts on them |
 | `accepted-forms` with `http-live`, `hls`, containers, codecs, services with accounts | `containers` and `codecs` (0.2); HLS is the container `hls` | One way to say what a device plays; accounts come with the first service |
-| `tree-provider` with `node-name` (text or a message key) and `icon: option<image-ref>`; exported by every source plugin | `name: string` and `icon: option<artwork>`; the world `tree-source-plugin`, and `Source::tree()` for a linked source (0.6) | ADR 0032 (D48). A node's name is text until the message catalogue exists (ADR 0024). Its icon is an `artwork` as an item's is; the host fetches one at an address and does not ask for one `from-source`, which no function of the interface hands over yet. A source without a tree is not made to have one. The local files source offers its folders: each folder is a node keyed by its identifier as an item, its folders its child nodes and its audio files its entries; the files at the top of the media folder are a node of their own, keyed `.` and named after the media folder. It does not search, so `entries-by-prefix` answers `not-supported` |
+| `tree-provider` with `node-name` (text or a message key) and `icon: option<image-ref>`; exported by every source plugin | `name: string` and `icon: option<artwork>`; the world `tree-source-plugin`, and `Source::tree()` for a linked source (0.6) | ADR 0032 (D48). A node's name is text until the message catalogue exists (ADR 0024). Its icon is an `artwork` as an item's is; the host fetches one at an address and does not ask for one `from-source`, which no function of the interface hands over yet. A source without a tree is not made to have one. The local files source offers its folders: each folder is a node keyed by its identifier as an item, its folders its child nodes and its audio files its entries; the files at the top of the media folder are a node of their own, keyed `.` and named after the media folder. A folder is a `category` and the node `.` a `listing`, so that no folder is read for a hint. It does not search, so `entries-by-prefix` answers `not-supported` |
 | `surface.device.keys` optional, with `has-display` | `keys` required (0.1) | Only key grids with displays exist so far |
 | `surface.set-brightness(device, percent)` | The same, added on 2026-11-30 within 0.1 | The first contract change after M0 |
 | Accounts, paging totals, content policy | Left out | Added with the first plugin that needs each |
