@@ -1559,9 +1559,9 @@ impl Core {
                 let queue = self.queue(s, item, origin.as_ref());
                 self.start(s, surface, key, item, origin, queue)
             }
-            Pressed::Explore { node } => {
+            Pressed::Explore { node, origin } => {
                 let at = self.stations[s].navigation.at(surface);
-                let name = self.node_name(s, &node);
+                let name = self.node_name(s, &node, origin.as_ref());
                 self.exploring.insert(
                     surface,
                     Exploring {
@@ -2038,15 +2038,24 @@ impl Core {
     }
 
     /// The name a node of a tree is known by on the station `s`: as a screen of the station's lists it among the child
-    /// nodes of another of the same source, and else as [`NodeAt::short_name`] says.
-    fn node_name(&self, s: usize, node: &NodeAt) -> String {
+    /// nodes of another of the same source; else as the key pressed to open it is labelled, `origin`, since a
+    /// placement names a node its tree has not listed yet; and else as [`NodeAt::short_name`] says.
+    fn node_name(&self, s: usize, node: &NodeAt, origin: Option<&Origin>) -> String {
         let listed = (self.stations[s].trees.iter())
             .filter(|(at, _)| at.source == node.source)
             .flat_map(|(_, branch)| branch.nodes.iter())
             .find(|child| Some(&child.key) == node.node.as_ref());
+        let labelled = || {
+            let origin = origin?;
+            let screen = self.stations[s].navigation.screen(&origin.screen)?;
+            (screen.placements().iter())
+                .find(|placement| placement.key == origin.placement)
+                .map(|placement| placement.label.clone())
+                .filter(|label| !label.is_empty())
+        };
         match listed {
             Some(child) => child.name.clone(),
-            None => node.short_name(),
+            None => labelled().unwrap_or_else(|| node.short_name()),
         }
     }
 

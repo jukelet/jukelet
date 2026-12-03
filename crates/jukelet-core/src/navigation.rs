@@ -210,9 +210,10 @@ pub(crate) enum Pressed {
         item: ItemId,
         origin: Option<Origin>,
     },
-    /// The key opens this node of a source's tree, or the top of the tree (D49).
+    /// The key opens this node of a source's tree, or the top of the tree (D49), from this placement.
     Explore {
         node: NodeAt,
+        origin: Option<Origin>,
     },
     /// The key continues this series, from this placement.
     Series {
@@ -592,7 +593,7 @@ impl Navigation {
         let to = match target {
             Some(Target::Item(item)) => return Pressed::Item { item, origin },
             Some(Target::Series(series)) => return Pressed::Series { series, origin },
-            Some(Target::Explore(node)) => return Pressed::Explore { node },
+            Some(Target::Explore(node)) => return Pressed::Explore { node, origin },
             Some(Target::Profile(profile)) => return Pressed::Profile { profile },
             Some(Target::Action(Action::Volume { by })) => return Pressed::Volume { by },
             Some(Target::Action(Action::VolumeSet { percent })) => {

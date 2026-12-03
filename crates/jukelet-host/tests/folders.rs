@@ -120,7 +120,7 @@ fn the_folders_of_the_media_folder_are_explored() {
         shown(&node),
         (
             "@tree/files".into(),
-            "files".into(),
+            "Wszystko".into(),
             vec!["Bajki".into(), "explored-media".into()]
         )
     );
