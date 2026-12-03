@@ -3,7 +3,7 @@
 //! left paused; requests wait per output by priority, a newer one of a kind replaces one that waits, and one that
 //! waited too long is dropped; an announcement that cannot be spoken says so.
 
-use jukelet_core::announce::{Clip, Request, Strategies, Strategy, Unspoken};
+use jukelet_core::announce::{Clip, HEARD_AT_MOST, Request, Strategies, Strategy, Unspoken};
 use jukelet_core::profile::{Profile, Profiles};
 use jukelet_core::{
     Core, Effect, Event, Input, Output, PlayId, STARTING_TIMEOUT, SessionState, Setup,
@@ -603,6 +603,12 @@ fn a_refused_resume_is_said_on_the_surface_that_pressed() {
         surface: other,
         output: speaker(),
     }));
+    assert!(
+        !events(&outputs)
+            .iter()
+            .any(|event| matches!(event, Event::ResumeAsked { .. })),
+        "no resume was asked that did not happen"
+    );
 }
 
 /// A stop over an overlay stops the output, which ends the clip too; the next announcement then plays.
@@ -619,5 +625,86 @@ fn a_stop_over_an_overlay_lets_the_next_announcement_play() {
     assert_eq!(
         clip(&outputs).map(|(.., title)| title),
         Some("second".into())
+    );
+}
+
+/// A stop while only a clip sounds on the output stops it.
+#[test]
+fn a_stop_while_only_a_clip_sounds_stops_it() {
+    let mut core = node(Strategies {
+        when_silent: true,
+        ..Strategies::default()
+    });
+    let (play, ..) = clip(&announce(&mut core, "hello", 1)).unwrap();
+    reported(&mut core, play, Transport::Playing);
+    let outputs = core.step(Input::StopRequested { output: speaker() });
+    assert_eq!(effects(&outputs), [&Effect::Stop { output: speaker() }]);
+    let outputs = reported(&mut core, play, Transport::Stopped);
+    assert_eq!(events(&outputs), [&Event::Announced { output: speaker() }]);
+}
+
+/// A press that plays something in the place of a clip ends the clip, and nothing stops the new item later, though
+/// the output never says that the clip stopped.
+#[test]
+fn a_press_in_the_place_of_a_clip_is_not_stopped_when_the_clip_times_out() {
+    let mut core = node(Strategies {
+        when_silent: true,
+        ..Strategies::default()
+    });
+    let (play, ..) = clip(&announce(&mut core, "hello", 1)).unwrap();
+    reported(&mut core, play, Transport::Playing);
+    let outputs = core.step(Input::KeyPressed {
+        surface: DECK,
+        key: STORY,
+    });
+    assert!(events(&outputs).contains(&&Event::Announced { output: speaker() }));
+    let (story_play, ..) = played(&outputs).unwrap();
+    reported(&mut core, story_play, Transport::Playing);
+    let outputs = core.step(Input::TimePassed {
+        millis: 2 * HEARD_AT_MOST.as_millis() as u32,
+    });
+    assert!(effects(&outputs).is_empty(), "{outputs:?}");
+    assert_eq!(state(&core), Some(SessionState::Playing));
+}
+
+/// A clip given up because it was not heard in time is stopped again when it starts late.
+#[test]
+fn a_clip_given_up_is_stopped_again_when_it_starts_late() {
+    let mut core = node(Strategies {
+        when_silent: true,
+        ..Strategies::default()
+    });
+    let (play, ..) = clip(&announce(&mut core, "hello", 1)).unwrap();
+    let outputs = core.step(Input::TimePassed {
+        millis: STARTING_TIMEOUT.as_millis() as u32,
+    });
+    assert_eq!(not_spoken(&outputs), [Unspoken::NotHeard]);
+    let outputs = reported(&mut core, play, Transport::Playing);
+    assert_eq!(effects(&outputs), [&Effect::Stop { output: speaker() }]);
+    reported(&mut core, play, Transport::Stopped);
+    assert_eq!(
+        effects(&reported(&mut core, play, Transport::Playing)),
+        Vec::<&Effect>::new()
+    );
+}
+
+/// A restore that the end of a clip starts in a long step of time is not charged that step.
+#[test]
+fn a_restore_begun_in_a_long_step_is_not_charged_for_it() {
+    let mut core = node(all());
+    playing(&mut core, SONG, 30_000);
+    let (play, ..) = clip(&announce(&mut core, "now-playing", 1)).unwrap();
+    reported(&mut core, play, Transport::Playing);
+    let outputs = core.step(Input::TimePassed {
+        millis: HEARD_AT_MOST.as_millis() as u32,
+    });
+    let plays: Vec<_> = (effects(&outputs).into_iter())
+        .filter(|effect| matches!(effect, Effect::Play { .. }))
+        .collect();
+    assert_eq!(plays.len(), 1, "played again once: {outputs:?}");
+    assert!(
+        !events(&outputs)
+            .iter()
+            .any(|event| matches!(event, Event::RestoreFailed { .. }))
     );
 }

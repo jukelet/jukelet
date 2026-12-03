@@ -157,6 +157,8 @@ struct Attached {
     waiting: Vec<announce::Waiting>,
     /// The request that plays the interrupted session again, while it is not audible yet.
     restoring: Option<announce::Restoring>,
+    /// The clip given up as a request that was not heard in time: told to stop again if it starts late.
+    given_up: Option<PlayId>,
 }
 
 /// The item last asked for, which a press on play and pause plays again when nothing plays or is paused.
@@ -483,6 +485,7 @@ impl Playback {
                 announcing: None,
                 waiting: Vec::new(),
                 restoring: None,
+                given_up: None,
             },
         );
         vec![Output::Event(Event::OutputAttached { output })]
@@ -594,8 +597,10 @@ impl Playback {
         if let Some(replaced) = &attached.playing {
             self.notes.extend(replaced.note(true));
         }
-        // What an announcement interrupted is replaced, and not played again after it.
+        // What an announcement interrupted is replaced, and not played again after it; a clip that the output plays
+        // as a request is replaced with it.
         attached.forget_restore();
+        let clip = attached.replace_clip(&output);
         attached.playing = Some(Session {
             play,
             asked: Asked {
@@ -619,7 +624,8 @@ impl Playback {
             interrupted: false,
             detached: false,
         });
-        vec![
+        let mut outputs: Vec<Output> = clip.into_iter().collect();
+        outputs.extend([
             Output::Event(Event::PlayRequested {
                 surface,
                 output: output.clone(),
@@ -632,7 +638,8 @@ impl Playback {
                 plan,
                 start_ms,
             }),
-        ]
+        ]);
+        outputs
     }
 
     /// Asks the output to stop. Of an item the output has made audible nothing is recorded as stopped here: the
@@ -678,7 +685,10 @@ impl Playback {
             // A request the core ended may have started late: a stop a person asks for reaches the output while it stays
             // attached. One that leaves and comes back starts with nothing of Jukelet's, and is not stopped: what it
             // plays then may not be Jukelet's (ADR 0014's foreign sessions are not built).
-            None if attached.ended.is_some() => vec![Output::Effect(Effect::Stop { output })],
+            // An announcement's clip is stopped as well: the output reports it over, and the next one may play.
+            None if attached.ended.is_some() || attached.announcing.is_some() => {
+                vec![Output::Effect(Effect::Stop { output })]
+            }
             None => Vec::new(),
         }
     }
@@ -1038,10 +1048,17 @@ impl Playback {
             }
             // A paused session that the output no longer holds plays again from where it is.
             Some((SessionState::Paused, true)) => {
-                let mut outputs = vec![Output::Event(Event::ResumeAsked {
-                    output: output.clone(),
-                })];
-                outputs.extend(self.play_again(&output, surface));
+                let mut outputs = self.play_again(&output, surface);
+                if (outputs.iter())
+                    .any(|output| matches!(output, Output::Effect(Effect::Play { .. })))
+                {
+                    outputs.insert(
+                        0,
+                        Output::Event(Event::ResumeAsked {
+                            output: output.clone(),
+                        }),
+                    );
+                }
                 return outputs;
             }
             _ => {}

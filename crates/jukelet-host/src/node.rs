@@ -3121,8 +3121,11 @@ impl Node {
             self.handed(output, stream);
         }
         if let Err(reason) = result {
-            // A start that failed may be the first to see the network go (ADR 0018).
-            if let Some(probe) = &self.probe {
+            // A start that failed may be the first to see the network go (ADR 0018); an overlay refused is the
+            // device's answer, not the network's.
+            if overlay.is_none()
+                && let Some(probe) = &self.probe
+            {
                 probe.ask();
             }
             // The core takes the request for a start that failed, and the log line of that names the reason.

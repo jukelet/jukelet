@@ -76,6 +76,20 @@ impl Attached {
         }
         self.restoring = None;
     }
+
+    /// A request of Jukelet's takes the output's place: a clip the output plays as a request is over with it, and
+    /// is said to be, without a stop that would end the new request.
+    pub(super) fn replace_clip(&mut self, output: &ConfigKey) -> Option<Output> {
+        let active = (self
+            .announcing
+            .take_if(|active| !active.strategy.overlays()))?;
+        Some(match active.heard {
+            true => Output::Event(Event::Announced {
+                output: output.clone(),
+            }),
+            false => not_spoken(output, active.surface(), Unspoken::NotHeard),
+        })
+    }
 }
 
 impl Playback {
@@ -301,6 +315,19 @@ impl Playback {
                 }
             });
         }
+        // A clip given up that starts late is told to stop again, until it says that it stopped.
+        if attached.given_up == Some(play) {
+            return Some(match state {
+                Transport::Playing | Transport::Paused => vec![Output::Effect(Effect::Stop {
+                    output: output.clone(),
+                })],
+                Transport::Stopped => {
+                    attached.given_up = None;
+                    Vec::new()
+                }
+                Transport::Transitioning => Vec::new(),
+            });
+        }
         let restoring = attached
             .restoring
             .filter(|restoring| restoring.play == play)?;
@@ -477,10 +504,12 @@ impl Playback {
         };
         let play = PlayId(self.next_play);
         self.next_play += 1;
-        let Some(session) =
-            (self.outputs.get_mut(output)).and_then(|attached| attached.playing.as_mut())
-        else {
+        let Some(attached) = self.outputs.get_mut(output) else {
             return Vec::new();
+        };
+        let mut outputs: Vec<Output> = attached.replace_clip(output).into_iter().collect();
+        let Some(session) = attached.playing.as_mut() else {
+            return outputs;
         };
         session.play = play;
         session.detached = false;
@@ -489,13 +518,14 @@ impl Playback {
         session.waited = 0;
         session.stopping = false;
         let start_ms = if session.live { 0 } else { position_ms };
-        vec![Output::Effect(Effect::Play {
+        outputs.push(Output::Effect(Effect::Play {
             output: output.clone(),
             play,
             item,
             plan,
             start_ms,
-        })]
+        }));
+        outputs
     }
 
     /// Time went by: announcements that waited too long are dropped, a clip that is not heard within
@@ -526,6 +556,8 @@ impl Playback {
             outputs.extend(
                 (late.into_iter()).map(|surface| not_spoken(&output, surface, Unspoken::TooLate)),
             );
+            // A restore that the clip's end starts below has had none of this time.
+            let restored_before = attached.restoring.is_some();
             if let Some(active) = &mut attached.announcing {
                 active.waited = active.waited.saturating_add(millis);
                 let over = match active.heard {
@@ -535,6 +567,7 @@ impl Playback {
                 if over && let Some(active) = attached.announcing.take() {
                     // A clip the output plays as a request is stopped; an overlay is the output's to end.
                     if !active.strategy.overlays() {
+                        attached.given_up = Some(active.play);
                         outputs.push(Output::Effect(Effect::Stop {
                             output: output.clone(),
                         }));
@@ -545,7 +578,7 @@ impl Playback {
             let Some(attached) = self.outputs.get_mut(&output) else {
                 continue;
             };
-            if let Some(restoring) = &mut attached.restoring {
+            if let Some(restoring) = (attached.restoring.as_mut()).filter(|_| restored_before) {
                 restoring.waited = restoring.waited.saturating_add(millis);
                 if restoring.waited >= timeout {
                     let restoring = *restoring;
