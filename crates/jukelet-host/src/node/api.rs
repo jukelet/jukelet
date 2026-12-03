@@ -632,6 +632,7 @@ pub(super) fn key(tile: &Tile, hash: String) -> Key {
     let badges: Vec<String> = (tile.badges.iter())
         .map(|badge| match &badge.kind {
             BadgeKind::Unavailable => "unavailable".to_owned(),
+            BadgeKind::Offline => "offline".to_owned(),
             BadgeKind::Owner { name, .. } => format!("for {name}"),
             BadgeKind::Finished => "finished".to_owned(),
             BadgeKind::InProgress => "in progress".to_owned(),
