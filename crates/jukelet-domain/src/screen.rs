@@ -9,6 +9,7 @@
 use crate::id::{ConfigKey, ItemId, Slug};
 use crate::layout::{Anchor, Direction, Grid, Page, Pinned, Position, Slots};
 use crate::tile::{Icon, Widget};
+use crate::tree::NodeAt;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -94,6 +95,9 @@ pub enum Target {
     /// A series, by its key in the configuration: "continue series" (F-PRG-3, ADR 0012). A press plays the entry
     /// that comes next for the active profile; the key shows how many of its entries the profile finished.
     Series(ConfigKey),
+    /// A node of a source's tree, or the top of the tree (`explore`, D49): a press opens the screen the core makes of
+    /// it ([`ScreenId::Tree`]).
+    Explore(NodeAt),
     /// Several steps under one press (F-ACT-15, ADR 0009), in the order written, at most [`MOST_STEPS`]. Only a
     /// gesture binds one; the placement or slot keeps its own target, which the step [`Step::Default`] does.
     Steps(Vec<Step>),
@@ -352,12 +356,14 @@ impl Screen {
 }
 
 /// What a surface shows: a screen of the configuration's library, or one that the core makes itself: the list of a
-/// container's entries (row C3 of the plan of 0.2), the profile switcher and the PIN digits (row A3). Each is a
+/// container's entries (row C3 of the plan of 0.2), the profile switcher and the PIN digits (row A3), and a node of a
+/// source's tree (row E1a of the plan of 0.3). Each is a
 /// variant; code that tells screens apart names every variant, so that a new one is handled where it must be.
 ///
 /// It is written as text, as the API shows it: a library screen as its configuration key (`stories`,
 /// `classic-tales/stories`). Screens that the core makes are written so that they can be no configuration key: a
-/// list as the item's identifier (`itm_…`), the switcher as `@profiles`, and the PIN of a profile as `@pin/<key>`.
+/// list as the item's identifier (`itm_…`), the switcher as `@profiles`, the PIN of a profile as `@pin/<key>`, and a
+/// node of a tree as `@tree/<source>/<node key>`, or `@tree/<source>` for the top of the tree.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ScreenId {
     Library(ConfigKey),
@@ -368,6 +374,9 @@ pub enum ScreenId {
     /// The digits that ask for the PIN of this profile before a device switches to it (F-PRF-4, F-PRF-10). It is a
     /// dialogue: leaving it, or the surface's leaving, goes back to the screen before it.
     Pin(ConfigKey),
+    /// A node of a source's tree, or the top of the tree: its child nodes, each a key that opens it, then its entries
+    /// (D49, F-EXP-1).
+    Tree(NodeAt),
 }
 
 impl ScreenId {
@@ -377,7 +386,9 @@ impl ScreenId {
     pub fn library(&self) -> Option<&ConfigKey> {
         match self {
             ScreenId::Library(key) => Some(key),
-            ScreenId::Children(_) | ScreenId::Profiles | ScreenId::Pin(_) => None,
+            ScreenId::Children(_) | ScreenId::Profiles | ScreenId::Pin(_) | ScreenId::Tree(_) => {
+                None
+            }
         }
     }
 
@@ -386,7 +397,10 @@ impl ScreenId {
     pub fn dialogue(&self) -> bool {
         match self {
             ScreenId::Pin(_) => true,
-            ScreenId::Library(_) | ScreenId::Children(_) | ScreenId::Profiles => false,
+            ScreenId::Library(_)
+            | ScreenId::Children(_)
+            | ScreenId::Profiles
+            | ScreenId::Tree(_) => false,
         }
     }
 }
@@ -395,6 +409,8 @@ impl ScreenId {
 const PROFILES: &str = "@profiles";
 /// How the PIN screen of a profile begins.
 const PIN: &str = "@pin/";
+/// How a screen of a tree begins.
+const TREE: &str = "@tree/";
 
 impl From<ConfigKey> for ScreenId {
     fn from(key: ConfigKey) -> Self {
@@ -409,6 +425,7 @@ impl fmt::Display for ScreenId {
             ScreenId::Children(item) => item.fmt(f),
             ScreenId::Profiles => f.write_str(PROFILES),
             ScreenId::Pin(profile) => write!(f, "{PIN}{profile}"),
+            ScreenId::Tree(node) => write!(f, "{TREE}{node}"),
         }
     }
 }
@@ -424,6 +441,9 @@ impl core::str::FromStr for ScreenId {
         }
         if let Some(profile) = text.strip_prefix(PIN) {
             return profile.parse().map(ScreenId::Pin);
+        }
+        if let Some(node) = text.strip_prefix(TREE) {
+            return node.parse().map(ScreenId::Tree);
         }
         match text.parse::<ItemId>() {
             Ok(item) => Ok(ScreenId::Children(item)),
@@ -767,5 +787,17 @@ mod tests {
         .with_slots([back("top-left")])
         .with_layout(fixed);
         assert_eq!(other_way, screen);
+    }
+
+    #[test]
+    fn a_screen_of_a_tree_is_written_so_that_it_is_no_key() {
+        for text in ["@tree/music", "@tree/music/Stories/Strażak Sam"] {
+            let id: ScreenId = text.parse().unwrap();
+            assert!(matches!(id, ScreenId::Tree(_)), "{text}");
+            assert_eq!(id.to_string(), text);
+            assert_eq!(id.library(), None);
+            assert!(!id.dialogue());
+        }
+        assert!("@tree/".parse::<ScreenId>().is_err());
     }
 }

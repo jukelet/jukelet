@@ -61,8 +61,9 @@ impl Operation for Screen {
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct Shown {
     /// The screen the surface shows: a library screen's configuration key, the identifier of the container whose
-    /// entries it lists (`itm_…`), the switcher of the station's profiles (`@profiles`), or the digits that ask for
-    /// the PIN of a profile (`@pin/<profile>`). Other screens that the node makes itself are added to this text with
+    /// entries it lists (`itm_…`), the switcher of the station's profiles (`@profiles`), the digits that ask for
+    /// the PIN of a profile (`@pin/<profile>`), or a node of a source's tree (`@tree/<source>/<node key>`, or
+    /// `@tree/<source>` for the tree's roots). Other screens that the node makes itself are added to this text with
     /// the rows that make them, in a form that can be no configuration key.
     #[schemars(with = "String")]
     pub screen: ScreenId,

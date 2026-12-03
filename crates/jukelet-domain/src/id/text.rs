@@ -65,7 +65,7 @@ mod tests {
             screen
         );
 
-        // The screens the core makes of profiles start with `@`, which no key has.
+        // The screens the core makes of profiles and of trees start with `@`, which no key has.
         for (screen, written) in [
             (ScreenId::Profiles, r#""@profiles""#),
             (ScreenId::Pin("mia".parse().unwrap()), r#""@pin/mia""#),
@@ -73,6 +73,11 @@ mod tests {
                 ScreenId::Pin("family/parent".parse().unwrap()),
                 r#""@pin/family/parent""#,
             ),
+            (
+                ScreenId::Tree("music/Stories/Strażak Sam".parse().unwrap()),
+                r#""@tree/music/Stories/Strażak Sam""#,
+            ),
+            (ScreenId::Tree("radio".parse().unwrap()), r#""@tree/radio""#),
         ] {
             assert_eq!(serde_json::to_string(&screen).unwrap(), written);
             assert_eq!(serde_json::from_str::<ScreenId>(written).unwrap(), screen);

@@ -767,7 +767,7 @@ fn a_placement_opens_a_screen_that_is_there_and_stands_for_one_thing() {
         problems(&document),
         [
             "home.yaml:35:7: screens.stories.placements.again: a placement has an item, a collection, a screen, a \
-             series, an action or a widget, not several",
+             series, a node to explore, an action or a widget, not several",
             "home.yaml:42:17: screens.stories.placements.clock.screen: there is no screen 'nowhere'",
         ]
     );
@@ -1407,7 +1407,7 @@ templates:
             "home.yaml:47:7: templates.wrong.slots.both: a slot has an action or a widget, not both",
             "home.yaml:48:7: templates.wrong.slots.neither: a slot has an action or a widget",
             "home.yaml:35:7: screens.stories.placements.again: a placement has an item, a collection, a screen, a \
-             series, an action or a widget, not several",
+             series, a node to explore, an action or a widget, not several",
         ]
     );
 

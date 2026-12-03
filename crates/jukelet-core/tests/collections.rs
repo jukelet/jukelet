@@ -368,8 +368,8 @@ fn a_collection_is_read_with_its_rule_and_each_mistake_is_said_where_it_is() {
         .collect();
     for expected in [
         "screens.home.placements.nowhere.collection: there is no collection 'missing'",
-        "screens.home.placements.both: a placement has an item, a collection, a screen, a series, an action or a \
-         widget, not several",
+        "screens.home.placements.both: a placement has an item, a collection, a screen, a series, a node to explore, \
+         an action or a widget, not several",
         "collections.empty.static: a static collection lists at least one item",
         "collections.either: a collection is either static or smart",
         "collections.two-rules.smart: a smart collection has one of latest-children-of, random-of and favourites-of",

@@ -13,6 +13,7 @@ use jukelet_plugin_api::host_events::HostEvents;
 use jukelet_plugin_api::output::{AcceptedForms, Device as Speaker, Output, PlayRequest};
 use jukelet_plugin_api::source::Source;
 use jukelet_plugin_api::surface::{Device as Deck, Image, KeyGrid, Surface};
+use jukelet_plugin_api::tree_provider::TreeProvider;
 use jukelet_plugin_api::types::{Error, HttpStream, PlayableForm, ServiceUri};
 use jukelet_plugin_simulators::{Node as Entry, SimulatedOutput, SimulatedSource, VirtualSurface};
 use jukelet_render::{FontSet, Profile, Theme, render};
@@ -242,7 +243,7 @@ impl Remote {
 
 impl Source for Remote {
     fn roots(&mut self) -> Result<Vec<jukelet_plugin_api::types::Item>, Error> {
-        self.reach()?.roots()
+        Source::roots(self.reach()?)
     }
     fn get(
         &mut self,
@@ -273,6 +274,42 @@ impl Source for Remote {
         id: jukelet_plugin_api::types::ExternalId,
     ) -> Result<jukelet_plugin_api::types::Picture, Error> {
         self.reach()?.artwork(id)
+    }
+    fn tree(&mut self) -> Option<&mut dyn TreeProvider> {
+        Some(self)
+    }
+}
+
+/// The catalogue's tree, out of reach and slow to answer as the catalogue is.
+impl TreeProvider for Remote {
+    fn roots(&mut self) -> Result<Vec<jukelet_plugin_api::tree_provider::Node>, Error> {
+        TreeProvider::roots(self.reach()?)
+    }
+    fn child_nodes(
+        &mut self,
+        key: String,
+        page: jukelet_plugin_api::types::Page,
+    ) -> Result<jukelet_plugin_api::tree_provider::NodePage, Error> {
+        if self.waiting.get() > 0 {
+            self.waiting.set(self.waiting.get() - 1);
+            return Err(Error::Timeout);
+        }
+        self.reach()?.child_nodes(key, page)
+    }
+    fn entries(
+        &mut self,
+        key: String,
+        page: jukelet_plugin_api::types::Page,
+    ) -> Result<jukelet_plugin_api::types::ItemPage, Error> {
+        self.reach()?.entries(key, page)
+    }
+    fn entries_by_prefix(
+        &mut self,
+        key: String,
+        prefix: String,
+        page: jukelet_plugin_api::types::Page,
+    ) -> Result<jukelet_plugin_api::types::ItemPage, Error> {
+        self.reach()?.entries_by_prefix(key, prefix, page)
     }
 }
 
