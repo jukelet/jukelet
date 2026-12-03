@@ -636,17 +636,26 @@ What the first meeting with a YAML reader (`serde-saphyr` 2.2.0, 2026-11-29) set
 - Gestures (milestone 0.2, row E1; F-ACT-7, D27, D57 to D60). A key held for `household.gestures.long-press-after`
   is a long press, and a second press within `double-press-within` of a release is a double press. A placement and a
   slot bind `long-press` and `double-press`, each to one `{ action, with }` of the actions it may take itself, checked
-  as they are (a slot does not switch to a profile, as it does not for a press either). A key that binds a long press
+  as they are (a slot does not switch to a profile, as it does not for a press either); a slot with `nav.next-page` or
+  `nav.previous-page` turns the page and binds none. A key that binds a long press
   does it while it is held, once the time is reached, and its release does nothing more; on any other key a long press
   does what `core.gesture.long-press` says, on the release. Only a key that binds a double press waits after its
   release for a second press: it is drawn at once as pressed, dimmed as a dimmed surface is, and acts as a press when
   the window passes; a second press does the double press at once, and a press on another key ends the wait as a
-  press first. Every other key acts on its release, as before. A wait is forgotten, without its press, when the
-  surface shows something else at the key meanwhile (another screen, a switched profile, a changed configuration).
+  press first, and so does a key that went down before the wait and comes up, or makes its long press, during it.
+  Every other key acts on its release, as before. A gesture acts only if the surface's keys still stand for what they
+  stood for when its key went down: a press that waited and opened another screen leaves the key pressed after it
+  with nothing to do, and a key held while the screen, the page, the profile or the configuration changes does nothing
+  on its release or for its long press. A wait is then forgotten without its press. The node tells the core the time
+  that went by before a key moves, and while a key is down or waits it tells it at every turn of its loop (20 ms)
+  rather than in tenths of a second, so that the gestures keep the household's times to within that.
   The API's `surface.press` takes `gesture` (`press`, the default, `long-press` or `double-press`) and acts at once:
-  it is the client that waited; a double press on a key that binds none does what a press does, once. The API's
-  `surface.screen` says of each key whether it binds a double press (`double-press`), so that the WebUI's virtual
-  surface waits only on those keys, with the default times; it sends a click held 600 ms as a long press. The draft's
+  it is the client that waited; a double press on a key that binds none does what a press does, once, and a key
+  chosen while a key of the device waits does nothing if the waiting press changed what the keys stand for. The API's
+  `surface.screen` says of each key whether it binds a double press (`double-press`), and gives the household's times
+  (`long-press-ms`, `double-press-ms`), so that the WebUI's virtual surface waits only on those keys, dimmed meanwhile,
+  and with those times; it sends a click held for the time of a long press as a long press, and a click on another
+  key while one waits ends the wait as a press and does nothing more. The draft's
   `press` of its own, `turn` and `turn-press` and lists of steps are not read: lists of steps and `tile.default` come
   with row E2, and a placement with a `press` in its `gestures` is refused as an unknown field.
 - The device in `<output>/<device>` is the identifier the output plugin reports, and it must have the form of a
