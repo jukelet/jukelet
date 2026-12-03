@@ -832,8 +832,9 @@ Since milestone 0.2, row G1 (2026-12-03), a profile has favourites (F-ACT-14, de
 - The record of a favourite keeps the item as the node knew it when it was marked: its title, the forms it plays in, its
   type and whether it has entries, so that a collection of favourites plays one after a restart before its source
   describes it again, as a series plays the entries it kept (D62). Records written before G2 keep only the mark: such an
-  item is passed over while no source describes it, and is kept with its record when the mark is set again with
-  `favourite.set` while the node knows it (the key would take it away).
+  item is passed over while no source describes it. A mark set again with `favourite.set` while the node knows the item
+  keeps the item as it is now, if the record keeps none or another, and leaves the favourite where it was in the order;
+  the key would take the mark away.
 
 ### Collections as built
 
