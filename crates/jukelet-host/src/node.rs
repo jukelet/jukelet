@@ -918,7 +918,9 @@ impl Node {
     /// Tells the node that time went by. The core has no clock: surfaces dim, a start that is not audible in time
     /// is given up, and whatever else waits for a while, when the program that runs the node says how long it has
     /// been. Time is handed on in tenths of a second, which is finer than anything a household notices, and only
-    /// while the core waits for something; a tenth of a second in which nothing changes sends no image.
+    /// while the core waits for something; a tenth of a second in which nothing changes sends no image. While a key is
+    /// down or waits for a second press, time is handed on at every call, so that its gesture keeps the household's
+    /// times to within one call.
     pub fn advance(&mut self, elapsed: Duration) {
         const STEP: Duration = Duration::from_millis(100);
         // The pictures in use are read again now and then, whatever the core waits for.
@@ -954,9 +956,22 @@ impl Node {
             return;
         }
         self.unspent += elapsed;
-        if self.unspent >= STEP {
-            let millis = u32::try_from(self.unspent.as_millis()).unwrap_or(u32::MAX);
-            self.unspent = Duration::ZERO;
+        // A key's gestures are timed to the call: a key that is down or waits for a second press is told every bit of
+        // time, so that a long press or the window of a double press ends within one call of its time.
+        if self.unspent >= STEP || self.core.waits_for_keys() {
+            self.pass_unspent();
+        }
+    }
+
+    /// Tells the core the time that went by and that it was not told yet.
+    fn pass_unspent(&mut self) {
+        if self.unspent.is_zero() {
+            return;
+        }
+        let millis = u32::try_from(self.unspent.as_millis()).unwrap_or(u32::MAX);
+        // Less than a millisecond stays for the next call.
+        self.unspent -= Duration::from_millis(u64::from(millis));
+        if millis > 0 {
             self.step(Input::TimePassed { millis });
         }
     }
@@ -1132,6 +1147,8 @@ impl Node {
                     if row < keys.rows && column < keys.columns {
                         let key =
                             usize::from(row) * usize::from(keys.columns) + usize::from(column);
+                        // The time that went by before the key moved counts before it, not towards its gesture.
+                        self.pass_unspent();
                         self.step(match down {
                             true => Input::KeyDown { surface: id, key },
                             false => Input::KeyUp { surface: id, key },

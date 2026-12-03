@@ -866,6 +866,12 @@ impl Core {
             || self.keys.values().any(Keys::waits)
     }
 
+    /// Whether a key that is down or waits for a second press counts the time (F-ACT-7): the times of its gestures
+    /// want to be told time in finer steps than anything else waits for.
+    pub fn waits_for_keys(&self) -> bool {
+        self.keys.values().any(Keys::waits)
+    }
+
     /// What a press on a key of an awake surface of the station `s` leads to. Every such press takes away the mark of
     /// a start that timed out on the station's output, and leaves a container that a press on the surface entered
     /// before unopened.
