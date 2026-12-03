@@ -63,6 +63,7 @@
   - [0029. An own client for Sonos speakers](adr/0029-sonos-client.md)
   - [0030. The node's own audio output](adr/0030-local-audio-output.md)
   - [0031. The node's HTTPS client](adr/0031-https-client.md)
+  - [0032. The tree provider port in the plugin contract](adr/0032-tree-provider-port.md)
 
 # About
 
