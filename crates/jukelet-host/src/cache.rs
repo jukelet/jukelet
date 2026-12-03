@@ -102,12 +102,13 @@ impl Cache {
     }
 
     fn remove(&self, path: &Path) {
+        // Under the count's lock, so that a trim of the other thread counts the folder before or after, not between.
+        let mut total = self
+            .total
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let size = fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
         if fs::remove_file(path).is_ok() {
-            let mut total = self
-                .total
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
             *total = total.saturating_sub(size);
         }
     }
@@ -141,12 +142,19 @@ impl Cache {
         let mut fresh = path.as_os_str().to_owned();
         fresh.push(".new");
         let fresh = PathBuf::from(fresh);
-        let before = fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
         let written = fs::File::create(&fresh).and_then(|mut file| {
             file.write_all(text)?;
             file.sync_all()
         });
+        // The file is put in place under the count's lock, so that a trim of the other thread counts the folder
+        // before or after, not between (found by the review of A3's artwork).
+        let mut held = self
+            .total
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let before = fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
         if let Err(error) = written.and_then(|()| fs::rename(&fresh, path)) {
+            drop(held);
             // What was written of it would hold the room a full card lacks.
             let _ = fs::remove_file(&fresh);
             return Err(format!(
@@ -154,16 +162,11 @@ impl Cache {
                 path.display()
             ));
         }
-        self.said.store(false, Ordering::Relaxed);
         let size = text.len() as u64;
-        let total = {
-            let mut total = self
-                .total
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            *total = (*total + size).saturating_sub(before);
-            *total
-        };
+        *held = (*held + size).saturating_sub(before);
+        let total = *held;
+        drop(held);
+        self.said.store(false, Ordering::Relaxed);
         let trimmed = self.trimmed.load(Ordering::Relaxed);
         if total > self.bound || seconds(SystemTime::now()).abs_diff(trimmed) > USED.as_secs() {
             self.trim();

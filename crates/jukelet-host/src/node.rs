@@ -2034,10 +2034,8 @@ impl Node {
                 let mut entries = Vec::with_capacity(listed.len());
                 for entry in listed {
                     self.titles.insert(entry.item.id, entry.item.title.clone());
-                    match entry.artwork_url {
-                        Some(url) => self.artwork_urls.insert(entry.item.id, url),
-                        None => self.artwork_urls.remove(&entry.item.id),
-                    };
+                    let url = BTreeMap::from([(entry.item.id, entry.artwork_url)]);
+                    self.learn_artwork_urls(url);
                     self.entries_at
                         .insert(entry.item.id, (source.clone(), entry.external));
                     entries.push(entry.item);
@@ -2645,6 +2643,10 @@ impl Node {
             // While the internet is away the cache alone gives what is on it, so that its fetches do not wait in vain;
             // what is on the local network is fetched.
             Some(url) if !self.told.internet && address_needs_internet(url) => Had::Kept,
+            // An item shown as the cache kept it has not been described by its source since the node started, so the
+            // node does not know whether the source hands its picture over: the cache gives it until the source
+            // describes the item (found by the review of A3's artwork).
+            None if self.from_cache.contains(&item) => Had::Kept,
             Some(url) => Had::Url(url.clone()),
             None => {
                 let at = (self.config.items.iter())
