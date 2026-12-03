@@ -35,7 +35,8 @@ interface types {
         released: option<s64>,
     }
 
-    /// The disc and the track of an item in its album.
+    /// The disc and the track of an item in its album. An item without a disc is on the first: one whose album has
+    /// a single disc rarely says so.
     record item-number {
         disc: option<u32>,
         track: u32,

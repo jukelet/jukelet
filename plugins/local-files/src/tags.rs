@@ -18,8 +18,20 @@ pub struct Tags {
     pub duration: Option<Duration>,
     /// Whether the file carries a picture in a type the contract hands over: PNG or JPEG.
     pub picture: bool,
-    /// The track and the disc, if the tags give a track.
-    pub number: Option<ItemNumber>,
+    /// The track and the disc, each from the first revision of the metadata that gives it.
+    pub track: Option<u32>,
+    pub disc: Option<u32>,
+}
+
+impl Tags {
+    /// Where the file stands in its album, if its tags give a track.
+    pub fn number(&self) -> Option<ItemNumber> {
+        let track = self.track?;
+        Some(ItemNumber {
+            disc: self.disc,
+            track,
+        })
+    }
 }
 
 /// A picture a file carries, with the media type its bytes are.
@@ -141,7 +153,6 @@ fn each_revision(
 }
 
 fn take(tags: &mut Tags, revision: &MetadataRevision) {
-    let (mut track, mut disc) = (None, None);
     for tag in revision.tags() {
         let value = tag.value.to_string().trim().to_owned();
         if value.is_empty() {
@@ -150,15 +161,14 @@ fn take(tags: &mut Tags, revision: &MetadataRevision) {
         match tag.std_key {
             Some(StandardTagKey::TrackTitle) if tags.title.is_none() => tags.title = Some(value),
             Some(StandardTagKey::Artist) if tags.artist.is_none() => tags.artist = Some(value),
-            Some(StandardTagKey::TrackNumber) if track.is_none() => track = leading_number(&value),
-            Some(StandardTagKey::DiscNumber) if disc.is_none() => disc = leading_number(&value),
+            Some(StandardTagKey::TrackNumber) if tags.track.is_none() => {
+                tags.track = leading_number(&value)
+            }
+            Some(StandardTagKey::DiscNumber) if tags.disc.is_none() => {
+                tags.disc = leading_number(&value)
+            }
             _ => {}
         }
-    }
-    if tags.number.is_none()
-        && let Some(track) = track
-    {
-        tags.number = Some(ItemNumber { disc, track });
     }
     // Only a picture that `picture` hands over counts, so that an item never says it has one it cannot give.
     if revision
@@ -170,12 +180,13 @@ fn take(tags: &mut Tags, revision: &MetadataRevision) {
     }
 }
 
-/// The number a track or disc tag starts with: ID3 writes "3/12" for the third of twelve, others "3" or "03".
+/// The number a track or disc tag starts with: ID3 writes "3/12" for the third of twelve, others "3" or "03". Taggers
+/// write 0 for a number they do not know, so 0 is none.
 fn leading_number(value: &str) -> Option<u32> {
     let digits = value
         .find(|c: char| !c.is_ascii_digit())
         .unwrap_or(value.len());
-    value[..digits].parse().ok()
+    value[..digits].parse().ok().filter(|number| *number > 0)
 }
 
 #[cfg(test)]
@@ -190,6 +201,8 @@ mod tests {
         assert_eq!(leading_number("12 of 70"), Some(12));
         assert_eq!(leading_number("A1"), None);
         assert_eq!(leading_number(""), None);
+        assert_eq!(leading_number("0"), None, "unknown");
+        assert_eq!(leading_number("0/12"), None, "unknown");
         assert_eq!(
             leading_number("99999999999"),
             None,

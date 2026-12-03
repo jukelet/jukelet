@@ -28,8 +28,9 @@ pub struct Item {
     pub released: Option<i64>,
 }
 
-/// The disc and the track of an item in its album.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+/// The disc and the track of an item in its album. An item without a disc is on the first: one whose album has a
+/// single disc rarely says so.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ItemNumber {
     pub disc: Option<u32>,
     pub track: u32,

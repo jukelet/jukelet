@@ -175,6 +175,7 @@ impl LocalFiles {
         };
         let named = composed(name.and_then(|name| name.to_str()).unwrap_or(&id));
         let tags = tags.unwrap_or_default();
+        let number = tags.number();
         Item {
             title: tags.title.unwrap_or(named),
             external: id,
@@ -195,7 +196,7 @@ impl LocalFiles {
             } else {
                 ItemKind::File
             }),
-            number: tags.number,
+            number,
             released: None,
         }
     }
