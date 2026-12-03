@@ -178,3 +178,107 @@ fn a_folder_of_folders_is_a_series_of_seasons_and_a_slow_or_unreachable_source_i
     );
     assert_eq!(titles(&node), ["Święta", "Pożar", "Kot", "Śnieg"]);
 }
+
+/// The API's operations on series through a node (F-PRG-5, D63, D65): the list and a profile's progress, the
+/// corrections, a refresh, and what each says of a series, a profile or an item the node does not have.
+#[test]
+fn a_parent_reads_and_corrects_a_series_through_the_api() {
+    use jukelet_api::series::{Entries, Finish, Progress, Refresh, Restart, StepBack};
+    let folder = folder("api");
+    let plugins = Simulators::default();
+    let mut node = node(&folder, &plugins);
+    node.advance(Duration::from_millis(100));
+    let sam: ConfigKey = "sam".parse().unwrap();
+    let family: ConfigKey = "family".parse().unwrap();
+    let entries = |node: &Node| {
+        node.series_entries(&Entries {
+            series: sam.clone(),
+            profile: Some(family.clone()),
+        })
+        .expect("the series is there")
+    };
+    let listed = entries(&node);
+    assert_eq!(
+        (
+            listed.name.as_str(),
+            listed.seasons.len(),
+            listed.entries.len()
+        ),
+        ("Strażak Sam", 1, 1)
+    );
+    let item = listed.entries[0].item;
+    assert_eq!(listed.entries[0].progress, None);
+
+    node.finish_progress(&Finish {
+        profile: family.clone(),
+        item,
+    })
+    .expect("it is marked finished");
+    assert_eq!(
+        entries(&node).entries[0].progress,
+        Some(Progress {
+            position_ms: 0,
+            finished: true
+        })
+    );
+    node.step_back_series(&StepBack {
+        series: sam.clone(),
+        profile: family.clone(),
+    })
+    .expect("it steps back");
+    assert_eq!(
+        entries(&node).entries[0]
+            .progress
+            .map(|progress| progress.finished),
+        Some(false)
+    );
+    node.restart_series(&Restart {
+        series: sam.clone(),
+        profile: family.clone(),
+    })
+    .expect("it restarts");
+    node.refresh_series(&Refresh {
+        series: sam.clone(),
+    })
+    .expect("it is listed again");
+
+    let reason = |error: jukelet_api::error::Error| error.reason.unwrap_or_default();
+    let nowhere: ConfigKey = "nowhere".parse().unwrap();
+    assert_eq!(
+        reason(
+            node.series_entries(&Entries {
+                series: nowhere.clone(),
+                profile: None
+            })
+            .unwrap_err()
+        ),
+        "no-such-series"
+    );
+    assert_eq!(
+        reason(
+            node.refresh_series(&Refresh { series: nowhere })
+                .unwrap_err()
+        ),
+        "no-such-series"
+    );
+    assert_eq!(
+        reason(
+            node.finish_progress(&Finish {
+                profile: "grandma".parse().unwrap(),
+                item
+            })
+            .unwrap_err()
+        ),
+        "no-such-profile"
+    );
+    assert_eq!(
+        reason(
+            node.finish_progress(&Finish {
+                profile: family,
+                item: "itm_0000000000000000000000000z".parse().unwrap()
+            })
+            .unwrap_err()
+        ),
+        "unknown-item"
+    );
+}

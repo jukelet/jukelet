@@ -47,6 +47,7 @@ use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::node::Overview;
 use jukelet_api::playback::{NowPlaying, Stop};
 use jukelet_api::screen::Users;
+use jukelet_api::series::{Entries, Finish, Refresh, Restart, StepBack};
 use jukelet_api::station::{Blocked, Profile, SwitchProfile};
 use jukelet_api::stream::{Event, Message, Subscribe, Topic};
 use jukelet_api::surface::{Press, Screen};
@@ -90,6 +91,11 @@ pub enum Pages {
 enum Ask {
     Press(Press, oneshot::Sender<Result<(), Error>>),
     Stop(Stop, oneshot::Sender<Result<(), Error>>),
+    Finish(Finish, oneshot::Sender<Result<(), Error>>),
+    StepBack(StepBack, oneshot::Sender<Result<(), Error>>),
+    Restart(Restart, oneshot::Sender<Result<(), Error>>),
+    Refresh(Refresh, oneshot::Sender<Result<(), Error>>),
+    Entries(Entries, oneshot::Sender<Result<serde_json::Value, Error>>),
     SwitchProfile(SwitchProfile, oneshot::Sender<Result<(), Error>>),
     Profile(Profile, oneshot::Sender<Result<serde_json::Value, Error>>),
     Blocked(Blocked, oneshot::Sender<Result<serde_json::Value, Error>>),
@@ -339,6 +345,13 @@ fn run(
         match inbox.recv_timeout(TICK) {
             Ok(Ask::Press(press, answer)) => drop(answer.send(node.press(&press))),
             Ok(Ask::Stop(stop, answer)) => drop(answer.send(node.stop(&stop))),
+            Ok(Ask::Finish(finish, answer)) => drop(answer.send(node.finish_progress(&finish))),
+            Ok(Ask::StepBack(step, answer)) => drop(answer.send(node.step_back_series(&step))),
+            Ok(Ask::Restart(restart, answer)) => drop(answer.send(node.restart_series(&restart))),
+            Ok(Ask::Refresh(refresh, answer)) => drop(answer.send(node.refresh_series(&refresh))),
+            Ok(Ask::Entries(query, answer)) => {
+                drop(answer.send(node.series_entries(&query).map(json)))
+            }
             Ok(Ask::SwitchProfile(switch, answer)) => {
                 drop(answer.send(node.switch_profile(&switch)))
             }
@@ -566,6 +579,34 @@ async fn command(State(api): State<Api>, Path(name): Path<String>, body: Bytes) 
                 .into_response_or_error(),
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
+        Finish::NAME => match serde_json::from_slice::<Finish>(&body) {
+            Ok(finish) => answer(&api, |reply| Ask::Finish(finish, reply))
+                .await
+                .map(json)
+                .into_response_or_error(),
+            Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
+        },
+        StepBack::NAME => match serde_json::from_slice::<StepBack>(&body) {
+            Ok(step) => answer(&api, |reply| Ask::StepBack(step, reply))
+                .await
+                .map(json)
+                .into_response_or_error(),
+            Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
+        },
+        Restart::NAME => match serde_json::from_slice::<Restart>(&body) {
+            Ok(restart) => answer(&api, |reply| Ask::Restart(restart, reply))
+                .await
+                .map(json)
+                .into_response_or_error(),
+            Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
+        },
+        Refresh::NAME => match serde_json::from_slice::<Refresh>(&body) {
+            Ok(refresh) => answer(&api, |reply| Ask::Refresh(refresh, reply))
+                .await
+                .map(json)
+                .into_response_or_error(),
+            Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
+        },
         SwitchProfile::NAME => match serde_json::from_slice::<SwitchProfile>(&body) {
             Ok(switch) => answer(&api, |reply| Ask::SwitchProfile(switch, reply))
                 .await
@@ -606,6 +647,10 @@ async fn query(State(api): State<Api>, Path(name): Path<String>, uri: Uri) -> Re
         },
         Blocked::NAME => match read::<Blocked>(&uri) {
             Ok(query) => answer(&api, |reply| Ask::Blocked(query, reply)).await,
+            Err(error) => Err(error),
+        },
+        Entries::NAME => match read::<Entries>(&uri) {
+            Ok(query) => answer(&api, |reply| Ask::Entries(query, reply)).await,
             Err(error) => Err(error),
         },
         Users::NAME => match read::<Users>(&uri) {

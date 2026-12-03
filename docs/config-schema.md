@@ -850,7 +850,14 @@ series:
   counted, so the count is full when a press has nothing left to play. A press when every entry is finished, or before
   the series has any, plays nothing, marks the key refused and says `SeriesRefused` (D65); the badge then reads "70/70".
   The draft's gesture `play.continue-series` with `with: { series }` is not built: the placement does what it would.
-- Not built yet: the API's commands of F-PRG-5 and `series.refresh` (the rest of row D4).
+- The API (row D4): the query `series.entries` gives a series' list after the corrections, with its seasons, the time
+  it was last listed and, for a `profile` given, how far that profile got in each entry. `progress.finish` marks an
+  item finished for a profile, where it was left staying; `series.step-back` makes the last entry, in the series'
+  order, that a profile finished unfinished and from its start, so that it plays next; `series.restart` starts every
+  entry the profile began from its beginning, unfinished, and raises the reset generation of each such record (ADR
+  0012), which merging between nodes will read; `series.refresh` has the series listed now. A series, a profile that
+  no station offers, or an item the node does not know is refused with `no-such-series`, `no-such-profile` or
+  `unknown-item`. Each change of a record says `ProgressCorrected`, and the keys show it at once.
 
 ### Layers as built
 

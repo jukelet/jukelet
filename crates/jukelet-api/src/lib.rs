@@ -25,6 +25,7 @@ pub mod error;
 pub mod node;
 pub mod playback;
 pub mod screen;
+pub mod series;
 pub mod station;
 pub mod stream;
 pub mod surface;

@@ -14,6 +14,7 @@ use crate::error::Error;
 use crate::node::Overview;
 use crate::playback::{NowPlaying, Stop};
 use crate::screen::Users;
+use crate::series::{Entries, Finish, Refresh, Restart, StepBack};
 use crate::station::{Blocked, Profile, SwitchProfile};
 use crate::stream::{Message, Subscribe};
 use crate::surface::{Press, Screen};
@@ -61,6 +62,11 @@ pub fn operations(schemas: &mut SchemaGenerator) -> Vec<Described> {
         describe::<Press>(schemas),
         describe::<Screen>(schemas),
         describe::<Users>(schemas),
+        describe::<Entries>(schemas),
+        describe::<Finish>(schemas),
+        describe::<Refresh>(schemas),
+        describe::<Restart>(schemas),
+        describe::<StepBack>(schemas),
     ];
     operations.sort_by_key(|operation| operation.name);
     operations
