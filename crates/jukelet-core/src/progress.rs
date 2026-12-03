@@ -53,6 +53,10 @@ pub struct Progress {
     /// the later. The core has no clock; "continue series" in mode `resume` takes the unfinished entry played last.
     #[serde(default)]
     pub played: u64,
+    /// How many times the record was reset by a restart of a series (ADR 0012, F-PRG-5): when nodes merge their
+    /// records, the higher generation wins, so that a late update from another node does not bring old progress back.
+    #[serde(default)]
+    pub generation: u32,
 }
 
 /// When an item counts as finished (F-PRG-4): the household's `finished-rule`.
@@ -151,6 +155,35 @@ impl Progresses {
             key: key(profile, item),
             value: serde_json::to_vec(entry).expect("a progress record is written as JSON"),
         })
+    }
+
+    /// Corrects how far `profile` got in `item`, as the API's commands of F-PRG-5 do: `change` is applied to its record,
+    /// or to an empty one. Returns the write that keeps it, if it changed. A correction is no playing: it leaves when the
+    /// item was played as it was.
+    pub(crate) fn correct(
+        &mut self,
+        profile: &ConfigKey,
+        item: ItemId,
+        change: impl FnOnce(&mut Progress),
+    ) -> Option<Write> {
+        let record = (profile.clone(), item);
+        let mut entry = self.records.get(&record).copied().unwrap_or_default();
+        let before = entry;
+        change(&mut entry);
+        if entry == before {
+            return None;
+        }
+        self.records.insert(record, entry);
+        Some(Write::Put {
+            collection: COLLECTION.into(),
+            key: key(profile, item),
+            value: serde_json::to_vec(&entry).expect("a progress record is written as JSON"),
+        })
+    }
+
+    /// Whether `profile` has a record of `item`.
+    pub(crate) fn has(&self, profile: &ConfigKey, item: ItemId) -> bool {
+        self.records.contains_key(&(profile.clone(), item))
     }
 
     /// Takes the records the store kept. A record whose key or value cannot be read is passed over and named in the

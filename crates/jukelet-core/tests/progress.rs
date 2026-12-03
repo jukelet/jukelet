@@ -160,6 +160,7 @@ fn progress(position_ms: u64, duration_ms: Option<u64>, finished: bool) -> Progr
         duration_ms,
         finished,
         played: 0,
+        generation: 0,
     }
 }
 

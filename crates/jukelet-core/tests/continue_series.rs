@@ -178,6 +178,7 @@ fn progress(position_ms: u64, finished: bool, played: u64) -> Progress {
         duration_ms: Some(10 * MINUTE),
         finished,
         played,
+        generation: 0,
     }
 }
 
@@ -712,4 +713,173 @@ fn list(core: &mut Core, episodes: u32) {
                 .collect(),
         }],
     });
+}
+
+/// The progress records a step asked to keep, by episode number.
+fn corrected(outputs: &[Output]) -> Vec<(u32, Progress)> {
+    (outputs.iter())
+        .filter_map(|output| match output {
+            Output::Effect(Effect::Store { batch }) => Some(batch),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|write| match write {
+            Write::Put {
+                collection,
+                key,
+                value,
+            } if collection == PROGRESS => {
+                let number = (1..=70).find(|number| *key == format!("mia/{}", episode(*number)))?;
+                Some((number, serde_json::from_slice(value).unwrap()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn finish(core: &mut Core, profile: &str, number: u32) -> Vec<Output> {
+    core.step(Input::FinishProgress {
+        profile: key(profile),
+        item: episode(number),
+    })
+}
+
+#[test]
+fn a_parent_marks_an_entry_finished_steps_back_and_restarts_a_series() {
+    let mut kept = finished(1..=10);
+    kept.push(("mia", 12, progress(250_000, false, 30)));
+    kept.push(("leo", 1, progress(10 * MINUTE, true, 31)));
+    let mut core = start(json!({}), 70, &kept);
+
+    // `progress.finish`: the eleventh is finished, where it was left stays, and the key counts it.
+    let outputs = finish(&mut core, "mia", 11);
+    let never_played = Progress {
+        finished: true,
+        ..Progress::default()
+    };
+    assert_eq!(corrected(&outputs), [(11, never_played)]);
+    assert!(outputs.contains(&Output::Event(Event::ProgressCorrected {
+        profile: key("mia"),
+        item: episode(11),
+    })));
+    assert_eq!(
+        tile(&outputs).expect("the key changed").badges,
+        count(11, 70)
+    );
+    assert_eq!(
+        finish(&mut core, "mia", 11),
+        [],
+        "finished twice changes nothing"
+    );
+    let outputs = finish(&mut core, "mia", 12);
+    assert_eq!(corrected(&outputs), [(12, progress(250_000, true, 30))]);
+
+    // `series.step-back`: the last finished, the twelfth, is unfinished and from its start; it plays next.
+    let outputs = core.step(Input::StepBackSeries {
+        series: key("sam"),
+        profile: key("mia"),
+    });
+    assert_eq!(corrected(&outputs), [(12, progress(0, false, 30))]);
+    assert_eq!(
+        tile(&outputs).expect("the key changed").badges,
+        count(11, 70)
+    );
+    let (_, item, from) = asked(&press(&mut core)).expect("an episode plays");
+    assert_eq!((item, from), (episode(12), 0));
+
+    // `series.restart`: every record Mia has of an entry starts again, with its generation raised; Leo's stays.
+    let outputs = core.step(Input::RestartSeries {
+        series: key("sam"),
+        profile: key("mia"),
+    });
+    let restarted = corrected(&outputs);
+    assert_eq!(restarted.len(), 12, "the records of episodes 1 to 12");
+    assert!(
+        restarted.iter().all(|(_, progress)| !progress.finished
+            && progress.position_ms == 0
+            && progress.generation == 1),
+        "{restarted:?}"
+    );
+    assert_eq!(
+        core.progress(&key("leo"), episode(1))
+            .map(|progress| progress.finished),
+        Some(true)
+    );
+    assert_eq!(
+        core.progress(&key("mia"), episode(13)),
+        None,
+        "no record is made for an entry never begun"
+    );
+    core.step(Input::StopRequested {
+        output: key("speaker"),
+    });
+    let (_, item, from) = asked(&press(&mut core)).expect("an episode plays");
+    assert_eq!((item, from), (episode(1), 0));
+
+    // Nothing finished: a step back changes nothing.
+    let mut core = start(json!({}), 3, &[]);
+    let outputs = core.step(Input::StepBackSeries {
+        series: key("sam"),
+        profile: key("mia"),
+    });
+    assert_eq!(corrected(&outputs), []);
+}
+
+/// S-01, "Continue a series", but its limit criterion (row D4): its progress set as a parent would, with the API's
+/// commands.
+#[test]
+fn s_01_continue_a_series() {
+    // A series of 70 episodes in mode next with 11 finished for Mia.
+    let mut core = start(json!({}), 70, &[]);
+    for number in 1..=11 {
+        finish(&mut core, "mia", number);
+    }
+    // Pressing the tile on Mia's surface starts episode 12 from its beginning.
+    let (play, item, from) = asked(&press(&mut core)).expect("an episode plays");
+    assert_eq!((item, from), (episode(12), 0));
+    // The tile shows the badge "12/70" once the episode finishes, and, as `core.next` says the next series
+    // episode, episode 13 starts.
+    let outputs = ends(&mut core, play);
+    assert_eq!(
+        tile(&outputs).expect("the key changed").badges,
+        count(12, 70)
+    );
+    let (play, item, _) = asked(&outputs).expect("the next episode starts");
+    assert_eq!(item, episode(13));
+    report(&mut core, play, Transport::Playing);
+
+    // In mode resume, with episode 12 interrupted at 4:10, pressing the tile starts it at 4:10.
+    let mut core = start(json!({ "core.series.mode": "resume" }), 70, &[]);
+    for number in 1..=11 {
+        finish(&mut core, "mia", number);
+    }
+    let (play, item, _) = asked(&press(&mut core)).expect("an episode plays");
+    assert_eq!(item, episode(12));
+    report(&mut core, play, Transport::Playing);
+    core.step(Input::PositionChanged {
+        output: key("speaker"),
+        play,
+        elapsed_ms: 250_000,
+        duration_ms: Some(10 * MINUTE),
+    });
+    core.step(Input::StopRequested {
+        output: key("speaker"),
+    });
+    report(&mut core, play, Transport::Stopped);
+    let (play, item, from) = asked(&press(&mut core)).expect("an episode plays");
+    assert_eq!((item, from), (episode(12), 250_000));
+    report(&mut core, play, Transport::Playing);
+
+    // Leo's progress in the same series is unaffected.
+    for number in 1..=12 {
+        assert_eq!(core.progress(&key("leo"), episode(number)), None);
+    }
+    let outputs = core.step(Input::SwitchProfile {
+        station: key("hall"),
+        profile: key("leo"),
+    });
+    assert_eq!(
+        tile(&outputs).expect("the deck goes home").badges,
+        count(0, 70)
+    );
 }

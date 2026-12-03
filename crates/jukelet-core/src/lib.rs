@@ -245,6 +245,21 @@ pub enum Input {
     SeriesNotListed { series: ConfigKey },
     /// Someone asked for a series to be listed now (D63): the host is asked, unless it was and has not answered.
     RefreshSeries { series: ConfigKey },
+    /// A parent marked an item finished for a profile (`progress.finish`, F-PRG-5, D65). Its position stays.
+    FinishProgress { profile: ConfigKey, item: ItemId },
+    /// A parent stepped a profile back in a series (`series.step-back`, D65): the last entry of the series, in its
+    /// order, that the profile finished is unfinished and starts from its beginning, so that "continue series" plays
+    /// it next. Nothing changes when the profile finished none.
+    StepBackSeries {
+        series: ConfigKey,
+        profile: ConfigKey,
+    },
+    /// A parent started a series again for a profile (`series.restart`, D65): every record the profile has of an entry
+    /// of the series starts from its beginning, unfinished, with its reset generation raised (ADR 0012).
+    RestartSeries {
+        series: ConfigKey,
+        profile: ConfigKey,
+    },
     /// What the host's clock says now (ADR 0018): the core's only clock. The host reads it when the node starts, after
     /// the core's collections are restored, and again every few seconds while it runs; the time service of
     /// [`time`] makes of it the time it reports, with its confidence, and the household date.
@@ -325,6 +340,11 @@ pub enum Event {
     PlayRequested {
         surface: SurfaceId,
         output: ConfigKey,
+        item: ItemId,
+    },
+    /// A command of F-PRG-5 changed how far the profile got in the item.
+    ProgressCorrected {
+        profile: ConfigKey,
         item: ItemId,
     },
     /// A press of "continue series" played nothing: the active profile finished every entry of the series that plays
@@ -849,6 +869,11 @@ impl Core {
         self.stations.iter().map(|station| &station.key)
     }
 
+    /// Whether a profile can be chosen on some station of the node: one whose progress a parent may correct.
+    pub fn knows_profile(&self, profile: &ConfigKey) -> bool {
+        (self.stations.iter()).any(|station| station.profiles.get(profile).is_some())
+    }
+
     /// A station's profiles: those that can be chosen on it, and its default.
     pub fn profiles(&self, station: &ConfigKey) -> Option<&Profiles> {
         Some(&self.stations[self.station(station)?].profiles)
@@ -1283,6 +1308,25 @@ impl Core {
             at,
             goes_on: next != NONE,
         })
+    }
+
+    /// Keeps the progress records a correction changed, and says each (F-PRG-5).
+    fn corrected(
+        &mut self,
+        profile: ConfigKey,
+        writes: impl IntoIterator<Item = (ItemId, Option<storage::Write>)>,
+    ) -> Vec<Output> {
+        let mut outputs = Vec::new();
+        for (item, write) in writes {
+            if let Some(write) = write {
+                self.pending.push(write);
+                outputs.push(Output::Event(Event::ProgressCorrected {
+                    profile: profile.clone(),
+                    item,
+                }));
+            }
+        }
+        outputs
     }
 
     /// Whether an entry of a series plays on the station `s`: the core knows it, it is no container, the station's
@@ -2150,6 +2194,55 @@ impl Core {
                 Some(true) => vec![Output::Effect(Effect::ListSeries { series })],
                 _ => Vec::new(),
             },
+            Input::FinishProgress { profile, item } => {
+                let write =
+                    (self.progresses).correct(&profile, item, |progress| progress.finished = true);
+                self.corrected(profile, [(item, write)])
+            }
+            Input::StepBackSeries { series, profile } => {
+                let progresses = &self.progresses;
+                let last = (self
+                    .series
+                    .playable(&series)
+                    .unwrap_or_default()
+                    .into_iter())
+                .rfind(|item| {
+                    progresses
+                        .get(&profile, *item)
+                        .is_some_and(|progress| progress.finished)
+                });
+                let writes: Vec<(ItemId, Option<storage::Write>)> = (last.into_iter())
+                    .map(|item| {
+                        let write = (self.progresses).correct(&profile, item, |progress| {
+                            progress.finished = false;
+                            progress.position_ms = 0;
+                        });
+                        (item, write)
+                    })
+                    .collect();
+                self.corrected(profile, writes)
+            }
+            Input::RestartSeries { series, profile } => {
+                let entries = (self.series.series(&series))
+                    .map(|series| series.entries)
+                    .unwrap_or_default();
+                let begun: Vec<series::Entry> = (entries.into_iter())
+                    .filter(|entry| self.progresses.has(&profile, entry.item))
+                    .collect();
+                let writes: Vec<(ItemId, Option<storage::Write>)> = (begun.into_iter())
+                    .map(|entry| {
+                        let write = (self.progresses).correct(&profile, entry.item, |progress| {
+                            *progress = progress::Progress {
+                                generation: progress.generation + 1,
+                                played: progress.played,
+                                ..progress::Progress::default()
+                            };
+                        });
+                        (entry.item, write)
+                    })
+                    .collect();
+                self.corrected(profile, writes)
+            }
             Input::Connectivity {
                 network,
                 internet,
