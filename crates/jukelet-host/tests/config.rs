@@ -781,7 +781,7 @@ fn a_placement_opens_a_screen_that_is_there_and_stands_for_one_thing() {
     assert!(
         found[0].starts_with(
             "home.yaml:41:17: screens.stories.placements.clock.action: unknown variant `nav.sideways`, \
-             expected one of `nav.back`, `nav.home`, `volume.step`, `playback.play-pause`"
+             expected one of `nav.back`, `nav.home`, `volume.step`, `volume.set`, `tile.default`"
         ),
         "{found:?}"
     );

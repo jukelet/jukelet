@@ -23,6 +23,7 @@ use crate::light::{Dim, Light};
 use crate::profile::{Lockout, Profile, ProfileScreens, Profiles};
 use crate::progress::FinishedRule;
 use crate::series::{Correction, Order, Pattern, SeriesSetup};
+use crate::volume::LOUDEST;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -32,7 +33,8 @@ use core::fmt;
 use jukelet_domain::id::{ConfigKey, ItemId, Slug};
 use jukelet_domain::layout::{self, Anchor, Direction, Grid, Position, Slots};
 use jukelet_domain::screen::{
-    Action, Gestures, Layout, Placement, Replay, Screen, Slot, SlotContent, Target, Variant,
+    Action, Gestures, Layout, MOST_STEPS, Placement, Replay, Screen, Slot, SlotContent, Step,
+    Target, Variant,
 };
 use jukelet_domain::tile::{Icon, ImageRef, Widget};
 use serde::{Deserialize, Deserializer};
@@ -175,21 +177,69 @@ pub struct GestureTimesDocument {
     pub double_press_within: Option<String>,
 }
 
-/// What a key does for a long and a double press (F-ACT-7), one action each. A `press` of its own and lists of steps
-/// come with action sequences (F-ACT-15, D60).
+/// What a key does for a press, a long and a double press (F-ACT-7, F-ACT-15): one action, or a list of steps.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct GesturesDocument {
+    #[serde(default)]
+    pub press: Option<BindingDocument>,
     #[serde(default)]
     pub long_press: Option<BindingDocument>,
     #[serde(default)]
     pub double_press: Option<BindingDocument>,
 }
 
-/// One action of a gesture, as a placement writes its own: `{ action: volume.step, with: { by: 5 } }`.
+/// What a gesture does, as written: one action, `{ action: volume.step, with: { by: 5 } }`, or a list of steps,
+/// `[{ do: volume.set, with: { percent: 20 } }, { do: tile.default }]` (F-ACT-15, ADR 0009).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BindingDocument {
+    One(OneActionDocument),
+    Steps(Vec<StepDocument>),
+}
+
+impl<'de> Deserialize<'de> for BindingDocument {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Binding;
+        impl<'de> serde::de::Visitor<'de> for Binding {
+            type Value = BindingDocument;
+            fn expecting(&self, formatter: &mut core::fmt::Formatter) -> core::fmt::Result {
+                formatter.write_str(
+                    "one action as `{ action: …, with: … }`, or a list of steps as `- { do: …, with: … }`",
+                )
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                map: A,
+            ) -> Result<Self::Value, A::Error> {
+                let deserializer = serde::de::value::MapAccessDeserializer::new(map);
+                OneActionDocument::deserialize(deserializer).map(BindingDocument::One)
+            }
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                seq: A,
+            ) -> Result<Self::Value, A::Error> {
+                let deserializer = serde::de::value::SeqAccessDeserializer::new(seq);
+                Vec::<StepDocument>::deserialize(deserializer).map(BindingDocument::Steps)
+            }
+        }
+        deserializer.deserialize_any(Binding)
+    }
+}
+
+/// One action of a gesture, as a placement writes its own.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
-pub struct BindingDocument {
+pub struct OneActionDocument {
+    pub action: ActionDocument,
+    #[serde(default)]
+    pub with: Option<WithDocument>,
+}
+
+/// A step of a list, as rules and scenes write their steps: `{ do: volume.set, with: { percent: 20 } }`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct StepDocument {
+    #[serde(rename = "do")]
     pub action: ActionDocument,
     #[serde(default)]
     pub with: Option<WithDocument>,
@@ -247,6 +297,9 @@ pub struct WithDocument {
     /// The profile `profile.switch` makes active.
     #[serde(default)]
     pub profile: Option<ConfigKey>,
+    /// The volume `volume.set` sets, in per cent.
+    #[serde(default)]
+    pub percent: Option<i64>,
 }
 
 /// What the key of play and pause plays again, as written.
@@ -281,17 +334,56 @@ fn play_pause(
         );
         return None;
     }
-    if with.is_some_and(|with| with.profile.is_some()) {
-        problem(
-            format!("{at}.with.profile"),
-            "`playback.play-pause` takes `replay` in `with`, not `profile`".into(),
-        );
-        return None;
+    for (other, written) in [
+        ("profile", with.is_some_and(|with| with.profile.is_some())),
+        ("percent", with.is_some_and(|with| with.percent.is_some())),
+    ] {
+        if written {
+            problem(
+                format!("{at}.with.{other}"),
+                format!("`playback.play-pause` takes `replay` in `with`, not `{other}`"),
+            );
+            return None;
+        }
     }
     let replay = with
         .and_then(|with| with.replay)
         .map_or(Replay::Always, ReplayDocument::replay);
     Some(Action::PlayPause { replay })
+}
+
+/// The volume of a `volume.set`, from its `with`, which gives `percent`, from 0 to 100, and nothing else. `at` is where
+/// the action is written.
+fn volume_set(
+    with: Option<&WithDocument>,
+    at: &str,
+    problem: &mut impl FnMut(String, String),
+) -> Option<Action> {
+    let percent = match with {
+        Some(WithDocument {
+            by: None,
+            replay: None,
+            profile: None,
+            percent: Some(percent),
+        }) => *percent,
+        _ => {
+            problem(
+                format!("{at}.with"),
+                "`volume.set` takes the volume in `with`, as `with: { percent: 20 }`, and nothing else".into(),
+            );
+            return None;
+        }
+    };
+    match u8::try_from(percent) {
+        Ok(percent) if percent <= LOUDEST => Some(Action::VolumeSet { percent }),
+        _ => {
+            problem(
+                format!("{at}.with.percent"),
+                format!("a volume is from 0 to {LOUDEST} per cent; found {percent}"),
+            );
+            None
+        }
+    }
 }
 
 /// The volume settings of a profile, as written.
@@ -305,8 +397,12 @@ pub struct VolumeDocument {
 /// The actions of a slot that take `with`, as a problem names them.
 const SLOT_ACTIONS_WITH: &str = "`volume.step` and `playback.play-pause`";
 
+/// The actions of a slot's gestures that take `with`, as a problem names them.
+const SLOT_GESTURES_WITH: &str = "`volume.step`, `volume.set` and `playback.play-pause`";
+
 /// The actions of a placement that take `with`, as a problem names them.
-const PLACEMENT_ACTIONS_WITH: &str = "`volume.step`, `playback.play-pause` and `profile.switch`";
+const PLACEMENT_ACTIONS_WITH: &str =
+    "`volume.step`, `volume.set`, `playback.play-pause` and `profile.switch`";
 
 /// How far one press on a volume key goes at most, in points either way.
 pub const VOLUME_STEP: i64 = 100;
@@ -322,11 +418,13 @@ fn volume_step(
     problem: &mut impl FnMut(String, String),
 ) -> Option<Action> {
     match (volume, with) {
-        (true, Some(with)) if with.replay.is_some() || with.profile.is_some() => {
-            let other = if with.replay.is_some() {
-                "replay"
-            } else {
-                "profile"
+        (true, Some(with))
+            if with.replay.is_some() || with.profile.is_some() || with.percent.is_some() =>
+        {
+            let other = match (with.replay.is_some(), with.profile.is_some()) {
+                (true, _) => "replay",
+                (_, true) => "profile",
+                _ => "percent",
             };
             problem(
                 format!("{at}.with.{other}"),
@@ -386,6 +484,7 @@ fn profile_switch(
             by: None,
             replay: None,
             profile: Some(profile),
+            percent: None,
         }) => Some(profile.clone()),
         Some(WithDocument {
             profile: Some(_), ..
@@ -766,6 +865,12 @@ pub enum ActionDocument {
     Home,
     #[serde(rename = "volume.step")]
     VolumeStep,
+    /// Sets the volume of the station's output, within its ceiling (F-ACT-15).
+    #[serde(rename = "volume.set")]
+    VolumeSet,
+    /// What the key does without the gesture's binding: a step of a gesture, not a placement's own action.
+    #[serde(rename = "tile.default")]
+    TileDefault,
     #[serde(rename = "playback.play-pause")]
     PlayPause,
     #[serde(rename = "playback.next")]
@@ -980,11 +1085,13 @@ fn gesture_times(
 }
 
 /// What a key does for its gestures, from what is written at `at`. A slot takes the actions a slot does, and not
-/// `profile.switch`, whose profile is checked with the station of a placement.
+/// `profile.switch`, whose profile is checked with the station of a placement. `own` says whether the key does
+/// something without its gestures, which the step `tile.default` does.
 fn gestures(
     written: Option<&GesturesDocument>,
     at: &str,
     slot: bool,
+    own: bool,
     switches: &mut Vec<(String, ConfigKey)>,
     problem: &mut impl FnMut(String, String),
 ) -> Gestures<Target> {
@@ -993,42 +1100,143 @@ fn gestures(
     };
     let mut bind = |name: &str, binding: &Option<BindingDocument>| {
         let at = format!("{at}.gestures.{name}");
-        binding
-            .as_ref()
-            .and_then(|binding| bound(binding, &at, slot, switches, &mut *problem))
+        (binding.as_ref())
+            .and_then(|binding| self::binding(binding, &at, slot, own, switches, &mut *problem))
     };
     Gestures {
+        press: bind("press", &written.press),
         long_press: bind("long-press", &written.long_press),
         double_press: bind("double-press", &written.double_press),
     }
 }
 
-/// The target of one action of a gesture, written at `at`, or none if it is wrong, which is a problem.
-fn bound(
+/// The target of a gesture written at `at`: its one action, or its list of steps (F-ACT-15, ADR 0009). A list has one
+/// to [`MOST_STEPS`] steps; after a switch of profile it has none, since every step of a press acts for one profile.
+/// Nothing if it is wrong, which is a problem.
+fn binding(
     binding: &BindingDocument,
     at: &str,
     slot: bool,
+    own: bool,
     switches: &mut Vec<(String, ConfigKey)>,
     problem: &mut impl FnMut(String, String),
 ) -> Option<Target> {
-    let with = binding.with.as_ref();
+    let steps = match binding {
+        BindingDocument::One(one) => {
+            return match step(
+                one.action,
+                one.with.as_ref(),
+                at,
+                "action",
+                slot,
+                own,
+                switches,
+                problem,
+            )? {
+                Step::Do(target) => Some(target),
+                Step::Default => Some(Target::Steps(vec![Step::Default])),
+            };
+        }
+        BindingDocument::Steps(steps) => steps,
+    };
+    if steps.is_empty() || steps.len() > MOST_STEPS {
+        problem(
+            at.into(),
+            format!(
+                "a list has from 1 to {MOST_STEPS} steps; found {}",
+                steps.len()
+            ),
+        );
+        return None;
+    }
+    let mut done = Vec::new();
+    let mut wrong = false;
+    for (index, written) in steps.iter().enumerate() {
+        let at = format!("{at}[{index}]");
+        let switching = matches!(
+            written.action,
+            ActionDocument::ProfileSwitch | ActionDocument::ProfileSwitcher
+        );
+        if switching && index + 1 < steps.len() {
+            problem(
+                format!("{at}.do"),
+                "a step that switches the profile is the last of its list: every step of a press acts for one profile"
+                    .into(),
+            );
+            wrong = true;
+            continue;
+        }
+        match step(
+            written.action,
+            written.with.as_ref(),
+            &at,
+            "do",
+            slot,
+            own,
+            switches,
+            problem,
+        ) {
+            Some(step) => done.push(step),
+            None => wrong = true,
+        }
+    }
+    (!wrong).then_some(Target::Steps(done))
+}
+
+/// One action of a gesture or one step of a list, written at `at` with the action's name in `field`, or none if it is
+/// wrong, which is a problem.
+#[allow(clippy::too_many_arguments)]
+fn step(
+    action: ActionDocument,
+    with: Option<&WithDocument>,
+    at: &str,
+    field: &str,
+    slot: bool,
+    own: bool,
+    switches: &mut Vec<(String, ConfigKey)>,
+    problem: &mut impl FnMut(String, String),
+) -> Option<Step> {
     let taking = match slot {
-        true => SLOT_ACTIONS_WITH,
+        true => SLOT_GESTURES_WITH,
         false => PLACEMENT_ACTIONS_WITH,
     };
-    let plain = match binding.action {
+    let plain = match action {
         ActionDocument::Back => Action::Back,
         ActionDocument::Home => Action::Home,
         ActionDocument::Next => Action::Next,
         ActionDocument::Previous => Action::Previous,
         ActionDocument::ProfileSwitcher => Action::Switcher,
         ActionDocument::VolumeStep => {
-            return volume_step(true, taking, with, at, problem).map(Target::Action);
+            return volume_step(true, taking, with, at, problem)
+                .map(|action| Step::Do(Target::Action(action)));
         }
-        ActionDocument::PlayPause => return play_pause(with, at, problem).map(Target::Action),
+        ActionDocument::VolumeSet => {
+            return volume_set(with, at, problem).map(|action| Step::Do(Target::Action(action)));
+        }
+        ActionDocument::PlayPause => {
+            return play_pause(with, at, problem).map(|action| Step::Do(Target::Action(action)));
+        }
+        ActionDocument::TileDefault if !own => {
+            problem(
+                format!("{at}.{field}"),
+                "`tile.default` does what the key does without its gestures, and this key does nothing of its own"
+                    .into(),
+            );
+            return None;
+        }
+        ActionDocument::TileDefault => {
+            if with.is_some() {
+                problem(
+                    format!("{at}.with"),
+                    "`tile.default` takes no `with`".into(),
+                );
+                return None;
+            }
+            return Some(Step::Default);
+        }
         ActionDocument::ProfileSwitch if slot => {
             problem(
-                format!("{at}.action"),
+                format!("{at}.{field}"),
                 "a slot of a template does not switch to a profile; a placement does".into(),
             );
             return None;
@@ -1036,7 +1244,7 @@ fn bound(
         ActionDocument::ProfileSwitch => {
             let profile = profile_switch(with, at, problem)?;
             switches.push((format!("{at}.with.profile"), profile.clone()));
-            return Some(Target::Profile(profile));
+            return Some(Step::Do(Target::Profile(profile)));
         }
     };
     // The other actions take no `with`, which `volume_step` says of every action but its own.
@@ -1045,7 +1253,7 @@ fn bound(
             volume_step(false, taking, with, at, problem);
             None
         }
-        None => Some(Target::Action(plain)),
+        None => Some(Step::Do(Target::Action(plain))),
     }
 }
 
@@ -1491,6 +1699,8 @@ fn template(at: &str, written: &TemplateDocument) -> Result<Vec<Slot>, Vec<Probl
                 continue;
             }
         }
+        // A widget shows and a paging key turns pages; only an action is something `tile.default` can do.
+        let own = matches!(content, SlotContent::Action(_));
         slots.push(Slot {
             key: key.clone(),
             anchor,
@@ -1499,6 +1709,7 @@ fn template(at: &str, written: &TemplateDocument) -> Result<Vec<Slot>, Vec<Probl
                 slot.gestures.as_ref(),
                 &at,
                 true,
+                own,
                 &mut Vec::new(),
                 &mut problem,
             ),
@@ -1688,6 +1899,15 @@ pub fn validate_with(
             let with = placement.with.as_ref();
             let (stepped, switched) = match placement.action {
                 Some(ActionDocument::PlayPause) => (play_pause(with, &at, &mut problem), None),
+                Some(ActionDocument::VolumeSet) => (volume_set(with, &at, &mut problem), None),
+                Some(ActionDocument::TileDefault) => {
+                    problem(
+                        format!("{at}.action"),
+                        "`tile.default` is a step of a gesture: what the key does without it"
+                            .into(),
+                    );
+                    (None, None)
+                }
                 Some(ActionDocument::ProfileSwitch) => {
                     let profile = profile_switch(with, &at, &mut problem);
                     if let Some(profile) = &profile {
@@ -1712,7 +1932,10 @@ pub fn validate_with(
                 (None, Some(ActionDocument::Next), _) => Some(Target::Action(Action::Next)),
                 (None, Some(ActionDocument::Previous), _) => Some(Target::Action(Action::Previous)),
                 (None, Some(ActionDocument::PlayPause), _) => stepped.map(Target::Action),
-                (None, Some(ActionDocument::VolumeStep), _) => stepped.map(Target::Action),
+                (None, Some(ActionDocument::VolumeStep | ActionDocument::VolumeSet), _) => {
+                    stepped.map(Target::Action)
+                }
+                (None, Some(ActionDocument::TileDefault), _) => None,
                 (None, None, Some(widget)) => Some(Target::Widget(widget.widget())),
                 (None, None, None) => item.map(Target::Item),
             };
@@ -1741,6 +1964,9 @@ pub fn validate_with(
                         .and_then(|written| self::icon("", written, &mut quiet));
                 }
             }
+            let own = target
+                .as_ref()
+                .is_some_and(|target| !matches!(target, Target::Widget(_)));
             placements.push(Placement {
                 key: placement_key.clone(),
                 order: placement.order,
@@ -1751,6 +1977,7 @@ pub fn validate_with(
                     placement.gestures.as_ref(),
                     &at,
                     false,
+                    own,
                     &mut switches,
                     &mut problem,
                 ),

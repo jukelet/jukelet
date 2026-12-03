@@ -506,6 +506,20 @@ pub enum Event {
         output: ConfigKey,
         reason: VolumeRefusal,
     },
+    /// A press that runs a list of steps was refused as a whole, since its step at `step`, counted from 0, would be
+    /// refused: no step ran (ADR 0009). The step's own refusal comes with it.
+    StepsRefused {
+        surface: SurfaceId,
+        step: usize,
+    },
+    /// `volume.set` asked for more than the station's ceiling, and the volume is set to the ceiling (ADR 0009): the
+    /// key is marked as refused, as a volume key at the ceiling is, and a list of steps goes on.
+    VolumeCapped {
+        surface: SurfaceId,
+        output: ConfigKey,
+        asked: u8,
+        ceiling: u8,
+    },
     /// The time is trusted or uncertain from now on (ADR 0018); said with the first reading of the clock too.
     ClockConfidenceChanged {
         confidence: time::Confidence,
@@ -1008,7 +1022,20 @@ impl Core {
         let output = self.stations[s].output.clone();
         self.playback.forget_failure(&output);
         self.entering.remove(&surface);
-        match self.stations[s].navigation.press(surface, key, gesture) {
+        let pressed = self.stations[s].navigation.press(surface, key, gesture);
+        self.pressed(s, surface, key, pressed)
+    }
+
+    /// What a press that navigation turned into `pressed` leads to on the station `s`.
+    fn pressed(
+        &mut self,
+        s: usize,
+        surface: SurfaceId,
+        key: usize,
+        pressed: Pressed,
+    ) -> Vec<Output> {
+        let output = self.stations[s].output.clone();
+        match pressed {
             Pressed::Handled(outputs) => {
                 // "Back" or another screen may have left a list that no surface comes back to.
                 self.forget_lists();
@@ -1021,6 +1048,20 @@ impl Core {
                 }
                 outputs
             }
+            Pressed::VolumeSet { percent } => {
+                let outputs = self.volumes.set(surface, &output, percent);
+                let refused = outputs.iter().any(|output| {
+                    matches!(
+                        output,
+                        Output::Event(Event::VolumeRefused { .. } | Event::VolumeCapped { .. })
+                    )
+                });
+                if refused {
+                    self.stations[s].navigation.refuse(surface, key);
+                }
+                outputs
+            }
+            Pressed::Steps { steps, origin } => self.steps(s, surface, key, steps, origin),
             Pressed::PlayPause { replay } => {
                 // While the output has not said what came of a press, another would ask the same again: it is
                 // refused, as a press that changes nothing.
@@ -1218,6 +1259,41 @@ impl Core {
             Pressed::Next => self.skip(s, surface, key, 1),
             Pressed::Previous => self.skip(s, surface, key, -1),
         }
+    }
+
+    /// A press that runs a list of steps on the station `s` (F-ACT-15, ADR 0009). The steps are first run on a copy of
+    /// the core: if one of them is refused, the press is refused as a whole with that step's feedback, and nothing of
+    /// any step happens, so that a tile that cannot play does not change the volume either. A ceiling is no refusal:
+    /// the volume goes as far as it allows, and the steps go on. Otherwise the copy, with what every step asked for in
+    /// the order written, is the core from now on; the host carries out the effects in that order, so that a volume set
+    /// before a play is the output's before the first sound.
+    fn steps(
+        &mut self,
+        s: usize,
+        surface: SurfaceId,
+        key: usize,
+        steps: Vec<Target>,
+        origin: Option<Origin>,
+    ) -> Vec<Output> {
+        let mut trial = self.clone();
+        let mut outputs = Vec::new();
+        for (step, target) in steps.into_iter().enumerate() {
+            let pressed = (trial.stations[s].navigation).go(surface, Some(target), origin.clone());
+            let done = trial.pressed(s, surface, key, pressed);
+            let refusals: Vec<Output> = (done.iter())
+                .filter(|output| refuses(output))
+                .cloned()
+                .collect();
+            if !refusals.is_empty() {
+                self.stations[s].navigation.refuse(surface, key);
+                let mut refusals = refusals;
+                refusals.push(Output::Event(Event::StepsRefused { surface, step }));
+                return refusals;
+            }
+            outputs.extend(done);
+        }
+        *self = trial;
+        outputs
     }
 
     /// Whether a press on a container on the station `s` plays it as a whole rather than listing its entries:
@@ -2673,6 +2749,24 @@ fn shown(
         })
     };
     profile.screens.of(screens, hidden)
+}
+
+/// Whether an output of a step says that the step was refused, which refuses its whole list (ADR 0009). A volume key
+/// at the ceiling or at silence changes nothing and is no refusal: the volume is as far as the step could take it.
+fn refuses(output: &Output) -> bool {
+    match output {
+        Output::Event(Event::VolumeRefused { reason, .. }) => {
+            !matches!(reason, VolumeRefusal::Ceiling | VolumeRefusal::Silent)
+        }
+        Output::Event(
+            Event::PlayRefused { .. }
+            | Event::SeriesRefused { .. }
+            | Event::PlayPauseRefused { .. }
+            | Event::SkipRefused { .. }
+            | Event::ProfileSwitchRefused { .. },
+        ) => true,
+        _ => false,
+    }
 }
 
 #[cfg(test)]

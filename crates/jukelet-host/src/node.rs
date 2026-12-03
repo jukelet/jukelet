@@ -1744,6 +1744,19 @@ impl Node {
                         } => self.log.push(format!(
                             "the output '{output}' is not there; the volume key did nothing"
                         )),
+                        Event::VolumeCapped {
+                            output,
+                            asked,
+                            ceiling,
+                            ..
+                        } => self.log.push(format!(
+                            "a key asked for the volume {asked} on '{output}', above the station's ceiling; it is \
+                             set to {ceiling}"
+                        )),
+                        Event::StepsRefused { step, .. } => self.log.push(format!(
+                            "a press was refused at its step {}, and none of its steps ran",
+                            step + 1
+                        )),
                         Event::StartFailed { output, item } => {
                             let title = self.titles.get(item).map_or("an item", String::as_str);
                             // The plugin's reason, when the request failed as it was handed over.
