@@ -491,6 +491,29 @@ fn a_gesture_takes_one_action_with_what_that_action_takes() {
 }
 
 #[test]
+fn a_paging_slot_binds_no_gestures() {
+    let mut document = document(json!({}), json!({}));
+    document["templates"]["deck"]["slots"]["more"] = json!({
+        "anchor": "bottom-right",
+        "action": "nav.next-page",
+        "gestures": { "long-press": { "action": "nav.home" } }
+    });
+    let found = match validate(&serde_json::from_value(document).unwrap()) {
+        Ok(_) => Vec::new(),
+        Err(problems) => (problems.into_iter())
+            .map(|Problem { path, message }| (path, message))
+            .collect(),
+    };
+    assert_eq!(
+        found,
+        [(
+            "templates.deck.slots.more.gestures".into(),
+            "a key to the next or the previous page turns the page and binds no gestures".into()
+        )]
+    );
+}
+
+#[test]
 fn a_profile_a_double_press_switches_to_must_be_there() {
     let found = problems(
         json!({}),
