@@ -289,8 +289,7 @@ impl Directory {
     /// The countries that have stations, the one with most first.
     fn countries(&mut self) -> Result<&[Country], Error> {
         if self.countries.is_none() {
-            let mut countries: Vec<Country> =
-                self.json("/json/countries?order=stationcount&reverse=true&hidebroken=true")?;
+            let mut countries: Vec<Country> = self.json(&By::Country.list())?;
             countries
                 .retain(|country| country.stationcount > 0 && country_code(&country.iso_3166_1));
             // An empty list is not kept: it is a directory that answered badly, not a world without radio.
@@ -382,11 +381,13 @@ impl Directory {
             .collect())
     }
 
-    /// Whether the directory lists this category.
+    /// Whether the directory lists this category. Any tag is taken, also one outside the [`TAGS`] the tree offers,
+    /// which a placement can name: a tag no station has lists none.
     fn has(&mut self, by: By, term: &str) -> Result<(), Error> {
         let found = match by {
             By::Country => (self.countries()?.iter()).any(|country| country.iso_3166_1 == term),
-            _ => self.named(by)?.iter().any(|named| named.name == term),
+            By::Language => self.named(by)?.iter().any(|named| named.name == term),
+            By::Tag => true,
         };
         found.then_some(()).ok_or(Error::NotFound)
     }
@@ -643,9 +644,12 @@ fn window(page: &Page) -> Result<(usize, usize), Error> {
 }
 
 /// A language's or a tag's name as the directory gives it, which a key can hold: not empty, not padded, without
-/// control characters, and not longer than a name is.
+/// control characters, not longer than a name is, and without `/`, which a node key would take for a part of it and
+/// which a server need not take as part of a term of a path, however escaped.
 fn term(name: &str) -> bool {
-    (1..=100).contains(&name.len()) && name.trim() == name && !name.contains(char::is_control)
+    (1..=100).contains(&name.len())
+        && name.trim() == name
+        && !name.contains(|c: char| c.is_control() || c == '/')
 }
 
 /// A name with its first letter in capitals, as the directory writes languages in small letters.
