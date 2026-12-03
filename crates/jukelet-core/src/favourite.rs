@@ -77,18 +77,22 @@ impl KeptItem {
 /// The favourites of every profile.
 #[derive(Debug, Clone)]
 pub(crate) struct Favourites {
-    records: BTreeMap<(ConfigKey, ItemId), u64>,
-    /// The items marked, as the node knew them when they were last marked or restored.
-    described: BTreeMap<ItemId, Item>,
+    records: BTreeMap<(ConfigKey, ItemId), Mark>,
     /// The count of the next favourite marked, above every one kept.
     next: u64,
+}
+
+/// A favourite of one profile: when it was marked, and the item as its record keeps it.
+#[derive(Debug, Clone)]
+struct Mark {
+    marked: u64,
+    item: Option<Item>,
 }
 
 impl Default for Favourites {
     fn default() -> Self {
         Self {
             records: BTreeMap::new(),
-            described: BTreeMap::new(),
             next: 1,
         }
     }
@@ -104,16 +108,20 @@ impl Favourites {
     pub(crate) fn of(&self, profile: &ConfigKey) -> Vec<ItemId> {
         let mut of: Vec<(u64, ItemId)> = (self.records.iter())
             .filter(|((owner, _), _)| owner == profile)
-            .map(|((_, item), marked)| (*marked, *item))
+            .map(|((_, item), mark)| (mark.marked, *item))
             .collect();
         of.sort_by(|a, b| b.cmp(a));
         of.into_iter().map(|(_, item)| item).collect()
     }
 
-    /// A favourite as the node knew it when it was last marked or restored; nothing for an item no profile marked, or
-    /// one whose record does not describe it.
+    /// A favourite as the node knew it when a profile last marked it; nothing for an item no profile marked, or whose
+    /// records do not describe it.
     pub(crate) fn described(&self, item: ItemId) -> Option<&Item> {
-        self.described.get(&item)
+        (self.records.iter())
+            .filter(|((_, marked), _)| *marked == item)
+            .filter_map(|(_, mark)| mark.item.as_ref().map(|known| (mark.marked, known)))
+            .max_by_key(|(marked, _)| *marked)
+            .map(|(_, known)| known)
     }
 
     /// Marks `item` as a favourite of `profile`, as `described`, or takes the mark away. Returns the write that keeps
@@ -126,49 +134,39 @@ impl Favourites {
         described: Option<&Item>,
     ) -> Option<Write> {
         let at = (profile.clone(), item);
-        match favourite {
-            // A favourite kept without its item, as the first records were, is kept again with it once it is known.
-            true if self.records.contains_key(&at) => {
-                let described = described.filter(|_| !self.described.contains_key(&item))?;
-                self.described.insert(item, described.clone());
-                let kept = Kept {
-                    marked: self.records[&at],
-                    item: Some(KeptItem::of(described)),
-                };
-                Some(Write::Put {
-                    collection: COLLECTION.into(),
-                    key: key(profile, item),
-                    value: serde_json::to_vec(&kept).expect("a favourite is written as JSON"),
-                })
+        let mark = match (favourite, self.records.get_mut(&at)) {
+            // A favourite marked again is kept again with the item as the node knows it now, if its record keeps
+            // another or none, as the first records did; it stays where it was in the order.
+            (true, Some(mark)) => {
+                let described = described.filter(|known| mark.item.as_ref() != Some(*known))?;
+                mark.item = Some(described.clone());
+                mark.clone()
             }
-            true => {
-                let marked = self.next;
+            (true, None) => {
+                let mark = Mark {
+                    marked: self.next,
+                    item: described.cloned(),
+                };
                 self.next += 1;
-                self.records.insert(at, marked);
-                if let Some(described) = described {
-                    self.described.insert(item, described.clone());
-                }
-                let kept = Kept {
-                    marked,
-                    item: described.map(KeptItem::of),
-                };
-                Some(Write::Put {
+                self.records.insert(at, mark.clone());
+                mark
+            }
+            (false, _) => {
+                return self.records.remove(&at).map(|_| Write::Delete {
                     collection: COLLECTION.into(),
                     key: key(profile, item),
-                    value: serde_json::to_vec(&kept).expect("a favourite is written as JSON"),
-                })
+                });
             }
-            false => {
-                let removed = self.records.remove(&at);
-                if !self.records.keys().any(|(_, marked)| *marked == item) {
-                    self.described.remove(&item);
-                }
-                removed.map(|_| Write::Delete {
-                    collection: COLLECTION.into(),
-                    key: key(profile, item),
-                })
-            }
-        }
+        };
+        let kept = Kept {
+            marked: mark.marked,
+            item: mark.item.as_ref().map(KeptItem::of),
+        };
+        Some(Write::Put {
+            collection: COLLECTION.into(),
+            key: key(profile, item),
+            value: serde_json::to_vec(&kept).expect("a favourite is written as JSON"),
+        })
     }
 
     /// Takes the records the store kept. A record whose key or value cannot be read is passed over and named in the
@@ -181,10 +179,9 @@ impl Favourites {
             match read {
                 Some((at, kept)) => {
                     self.next = self.next.max(kept.marked.saturating_add(1));
-                    if let Some(described) = kept.item {
-                        self.described.insert(at.1, described.item(at.1));
-                    }
-                    self.records.insert(at, kept.marked);
+                    let item = kept.item.map(|described| described.item(at.1));
+                    let marked = kept.marked;
+                    self.records.insert(at, Mark { marked, item });
                 }
                 None => unread.push(record.key),
             }
@@ -248,11 +245,33 @@ mod tests {
                 .set(&profile("mia"), item(1), true, Some(&described(1)))
                 .is_none()
         );
+        // Another profile's record of the item does not stand for this one's.
+        let mut others = Favourites::default();
+        let records = vec![Record {
+            key: format!("mia/{}", item(1)),
+            value: br#"{"marked":7}"#.to_vec(),
+        }];
+        others.restore(records);
+        others.set(&profile("leo"), item(1), true, Some(&described(1)));
+        assert!(
+            others
+                .set(&profile("mia"), item(1), true, Some(&described(1)))
+                .is_some()
+        );
         let Some(Write::Put { value, .. }) = write else {
             unreachable!()
         };
         let kept: Kept = serde_json::from_slice(&value).unwrap();
         assert_eq!(kept.marked, 7);
+        // One described otherwise now is kept again as it is now.
+        let mut moved = described(1);
+        moved.title = "Story 1, read again".into();
+        assert!(
+            favourites
+                .set(&profile("mia"), item(1), true, Some(&moved))
+                .is_some()
+        );
+        assert_eq!(favourites.described(item(1)), Some(&moved));
     }
 
     #[test]

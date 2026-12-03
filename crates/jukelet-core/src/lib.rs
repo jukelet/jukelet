@@ -523,7 +523,8 @@ pub enum Event {
         added: usize,
         lost: usize,
     },
-    /// A press entered a container whose source did not list its entries.
+    /// A press entered a container whose source did not list its entries: the container, or the collection made of
+    /// them.
     EntriesNotListed {
         surface: SurfaceId,
         item: ItemId,
@@ -2394,6 +2395,8 @@ impl Core {
                 navigation.refuse(surface, entering.key);
             }
         }
+        // What was pressed: the collection, for one made of the container's entries.
+        let item = entering.collection.unwrap_or(item);
         vec![Output::Event(Event::EntriesNotListed { surface, item })]
     }
 

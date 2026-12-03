@@ -385,3 +385,60 @@ fn a_collection_is_read_with_its_rule_and_each_mistake_is_said_where_it_is() {
         );
     }
 }
+
+#[test]
+fn a_collection_whose_source_does_not_list_is_named_and_marked() {
+    let mut core = start(&config("latest", json!({})));
+    core.step(press(0));
+    let outputs = core.step(Input::EntriesNotListed {
+        surface: DECK,
+        item: id(PODCAST),
+    });
+    assert!(events(&outputs).contains(&&Event::EntriesNotListed {
+        surface: DECK,
+        item: collection::id(&key("latest")),
+    }));
+    assert_eq!(tiles(&outputs).unwrap().1[0].live, Live::Refused);
+}
+
+/// A station has one list of a collection: drawn again on another surface, it is shown anew on both, and an entry
+/// pressed on the first plays.
+#[test]
+fn a_collection_drawn_again_on_another_surface_is_shown_anew_on_both() {
+    const PANEL: SurfaceId = SurfaceId(2);
+    let mut core = start(&config("random", json!({})));
+    core.step(Input::SurfaceAttached {
+        surface: PANEL,
+        grid: Grid::new(2, 3).unwrap(),
+        name: "panel".into(),
+        station: "home".parse().unwrap(),
+    });
+    for surface in [DECK, PANEL] {
+        core.step(Input::KeyPressed { surface, key: 0 });
+        let entries = match surface {
+            DECK => podcast(),
+            _ => vec![track(THREE, "Three")],
+        };
+        let outputs = core.step(Input::EntriesListed {
+            surface,
+            item: id(PODCAST),
+            entries,
+            released: BTreeMap::new(),
+        });
+        if surface == PANEL {
+            let deck = outputs.iter().find_map(|output| match output {
+                Output::Effect(Effect::ShowTiles { surface, tiles, .. }) if *surface == DECK => {
+                    Some(
+                        (tiles.iter())
+                            .filter(|tile| !tile.label.is_empty())
+                            .map(|tile| tile.label.clone())
+                            .collect::<Vec<_>>(),
+                    )
+                }
+                _ => None,
+            });
+            assert_eq!(deck, Some(vec!["Three".to_string()]), "{outputs:?}");
+        }
+    }
+    assert_eq!(played(&core.step(press(1))), Some(id(THREE)));
+}
