@@ -9,6 +9,7 @@ use jukelet_domain as _;
 use jukelet_plugin_api as _;
 use jukelet_render as _;
 
+pub mod cache;
 pub mod clock;
 pub mod config;
 pub mod connectivity;
