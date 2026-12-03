@@ -1,4 +1,5 @@
 use jukelet_plugin_api::source::Source;
+use jukelet_plugin_api::tree_provider::{Node as TreeNode, NodeKind, NodePage, TreeProvider};
 use jukelet_plugin_api::types::{
     Artwork, Error, ExternalId, Item, ItemKind, ItemPage, Page, Picture, PlayableForm,
 };
@@ -78,7 +79,8 @@ impl Node {
     }
 }
 
-/// A source with a fixed catalogue.
+/// A source with a fixed catalogue, and a tree of it (ADR 0032): every entry that can only be opened is a node,
+/// keyed by its identifier, with such entries inside it as its child nodes and the others as its entries.
 #[derive(Debug, Clone)]
 pub struct SimulatedSource {
     roots: Vec<Node>,
@@ -96,6 +98,101 @@ impl SimulatedSource {
             .iter()
             .find_map(|root| root.find(id))
             .ok_or(Error::NotFound)
+    }
+
+    /// The entry a node of the tree stands for.
+    fn branch(&self, key: &str) -> Result<&Node, Error> {
+        self.find(key)
+            .ok()
+            .filter(|node| node.is_branch())
+            .ok_or(Error::NotFound)
+    }
+}
+
+impl Node {
+    /// Whether the entry is a node of the tree: it can only be opened.
+    fn is_branch(&self) -> bool {
+        self.forms.is_empty() && !self.children.is_empty()
+    }
+
+    fn tree_node(&self) -> TreeNode {
+        TreeNode {
+            key: self.id.clone(),
+            name: self.title.clone(),
+            icon: None,
+            kind: if self.children.iter().any(Node::is_branch) {
+                NodeKind::Category
+            } else {
+                NodeKind::Listing
+            },
+            explicit: None,
+        }
+    }
+}
+
+/// The part of `all` that a page asks for: the cursor is the index of its first.
+fn paged<T: Clone>(all: &[T], page: &Page) -> Result<(Vec<T>, Option<String>), Error> {
+    let start = match &page.cursor {
+        None => 0,
+        Some(cursor) => cursor
+            .parse::<usize>()
+            .ok()
+            .filter(|start| *start <= all.len())
+            .ok_or_else(|| Error::Other(format!("'{cursor}' is not a cursor of this source")))?,
+    };
+    let end = all.len().min(start.saturating_add(page.limit as usize));
+    Ok((
+        all[start..end].to_vec(),
+        (end < all.len()).then(|| end.to_string()),
+    ))
+}
+
+impl TreeProvider for SimulatedSource {
+    fn roots(&mut self) -> Result<Vec<TreeNode>, Error> {
+        Ok((self.roots.iter())
+            .filter(|root| root.is_branch())
+            .map(Node::tree_node)
+            .collect())
+    }
+
+    fn child_nodes(&mut self, key: String, page: Page) -> Result<NodePage, Error> {
+        let nodes: Vec<TreeNode> = (self.branch(&key)?.children.iter())
+            .filter(|child| child.is_branch())
+            .map(Node::tree_node)
+            .collect();
+        let (nodes, next) = paged(&nodes, &page)?;
+        Ok(NodePage { nodes, next })
+    }
+
+    fn entries(&mut self, key: String, page: Page) -> Result<ItemPage, Error> {
+        let entries: Vec<Item> = (self.branch(&key)?.children.iter())
+            .filter(|child| !child.is_branch())
+            .map(Node::item)
+            .collect();
+        let (items, next) = paged(&entries, &page)?;
+        Ok(ItemPage { items, next })
+    }
+
+    /// Entries with a word of their title starting with `prefix`, ignoring case.
+    fn entries_by_prefix(
+        &mut self,
+        key: String,
+        prefix: String,
+        page: Page,
+    ) -> Result<ItemPage, Error> {
+        let prefix = prefix.to_lowercase();
+        let entries: Vec<Item> = (self.branch(&key)?.children.iter())
+            .filter(|child| !child.is_branch())
+            .filter(|child| {
+                (child
+                    .title
+                    .split(|character: char| !character.is_alphanumeric()))
+                .any(|word| word.to_lowercase().starts_with(&prefix))
+            })
+            .map(Node::item)
+            .collect();
+        let (items, next) = paged(&entries, &page)?;
+        Ok(ItemPage { items, next })
     }
 }
 
@@ -136,5 +233,9 @@ impl Source for SimulatedSource {
 
     fn artwork(&mut self, id: ExternalId) -> Result<Picture, Error> {
         self.find(&id)?.picture.clone().ok_or(Error::NotFound)
+    }
+
+    fn tree(&mut self) -> Option<&mut dyn TreeProvider> {
+        Some(self)
     }
 }

@@ -10,7 +10,7 @@ use jukelet_plugin_api::types::{
 use jukelet_plugin_simulators::{
     Node, START_VOLUME, SimulatedOutput, SimulatedSource, VirtualSurface,
 };
-use jukelet_sdk::{Recorder, Reported, output, source, surface};
+use jukelet_sdk::{Recorder, Reported, output, source, surface, tree};
 use std::collections::BTreeSet;
 
 fn file(path: &str) -> PlayableForm {
@@ -101,6 +101,41 @@ fn the_simulated_source_passes_the_source_suite() {
 #[test]
 fn an_empty_source_passes_too() {
     source::check(&mut SimulatedSource::new(Vec::new()), "anything");
+}
+
+#[test]
+fn the_simulated_tree_passes_the_tree_suite() {
+    tree::check(&mut SimulatedSource::new(catalogue()), "no-such-node");
+    tree::check(&mut SimulatedSource::new(Vec::new()), "anything");
+}
+
+#[test]
+fn the_simulated_tree_has_the_folders_as_nodes_and_searches() {
+    use jukelet_plugin_api::source::Source;
+    use jukelet_plugin_api::types::Page;
+    let mut source = SimulatedSource::new(catalogue());
+    let tree = source.tree().expect("the simulated source offers a tree");
+    let roots: Vec<String> = tree
+        .roots()
+        .unwrap()
+        .into_iter()
+        .map(|node| node.key)
+        .collect();
+    // The album can be played, so it is an entry rather than a node.
+    assert_eq!(roots, ["stories"]);
+    let page = || Page {
+        cursor: None,
+        limit: 10,
+    };
+    let below: Vec<String> = (tree.child_nodes("stories".into(), page()).unwrap().nodes)
+        .into_iter()
+        .map(|node| node.key)
+        .collect();
+    assert_eq!(below, ["sam"], "an empty folder is no node");
+    let found = tree
+        .entries_by_prefix("stories".into(), "KS".into(), page())
+        .unwrap();
+    assert_eq!(found.items.len(), 1, "a word inside the title counts");
 }
 
 // --- Output -----------------------------------------------------------------------------------------------

@@ -7,11 +7,13 @@ use jukelet_plugin_api::output::{
 };
 use jukelet_plugin_api::source::Source;
 use jukelet_plugin_api::surface::{Device as SurfaceDevice, Image, KeyGrid, Surface};
+use jukelet_plugin_api::tree_provider::Node as TreeNode;
+use jukelet_plugin_api::tree_provider::{NodePage, TreeProvider};
 use jukelet_plugin_api::types::{
     Encoding, Error, ExternalId, HttpStream, Item, ItemPage, LocalFile, Page, Picture, PlayableForm,
 };
 use jukelet_plugin_simulators::{Node, SimulatedOutput, SimulatedSource, VirtualSurface};
-use jukelet_sdk::{Recorder, Reported, output, source, surface};
+use jukelet_sdk::{Recorder, Reported, output, source, surface, tree};
 
 fn file(path: &str) -> PlayableForm {
     PlayableForm::LocalFile(LocalFile {
@@ -56,7 +58,7 @@ fn broken_source(fault: SourceFault) -> BrokenSource {
 
 impl Source for BrokenSource {
     fn roots(&mut self) -> Result<Vec<Item>, Error> {
-        self.inner.roots()
+        Source::roots(&mut self.inner)
     }
 
     fn get(&mut self, id: ExternalId) -> Result<Item, Error> {
@@ -157,6 +159,133 @@ fn a_source_that_names_an_encoding_in_capitals() {
 #[should_panic(expected = "the artwork of 'album' is from the source: NotFound")]
 fn a_source_that_cannot_hand_over_the_artwork_it_names() {
     source::check(&mut broken_source(SourceFault::LosesTheArtwork), "nothing");
+}
+
+// --- Trees ------------------------------------------------------------------------------------------------
+
+/// What a broken tree gets wrong.
+#[derive(Clone, Copy, PartialEq)]
+enum TreeFault {
+    /// Its child nodes start again at every page.
+    RepeatsItsNodes,
+    /// Its search gives every entry, whatever the prefix.
+    FindsEverything,
+    /// It answers an unknown key with an empty page.
+    KnowsEveryKey,
+}
+
+struct BrokenTree {
+    inner: SimulatedSource,
+    fault: TreeFault,
+}
+
+fn broken_tree(fault: TreeFault) -> BrokenTree {
+    let tracks = |prefix: &str| {
+        (1..=3)
+            .map(|n| {
+                Node::track(
+                    &format!("{prefix}{n}"),
+                    &format!("Track {n}"),
+                    file("a.mp3"),
+                )
+            })
+            .collect()
+    };
+    let shelves = (1..=3)
+        .map(|n| {
+            Node::folder(
+                &format!("shelf{n}"),
+                &format!("Shelf {n}"),
+                tracks(&format!("s{n}/")),
+            )
+        })
+        .collect::<Vec<_>>();
+    let mut inside = shelves;
+    inside.push(Node::track("bookworm", "Mól książkowy", file("b.mp3")));
+    inside.push(Node::track("zebra", "Zebra", file("z.mp3")));
+    BrokenTree {
+        inner: SimulatedSource::new(vec![Node::folder("library", "Library", inside)]),
+        fault,
+    }
+}
+
+impl Source for BrokenTree {
+    fn roots(&mut self) -> Result<Vec<Item>, Error> {
+        Source::roots(&mut self.inner)
+    }
+    fn get(&mut self, id: ExternalId) -> Result<Item, Error> {
+        self.inner.get(id)
+    }
+    fn children(&mut self, id: ExternalId, page: Page) -> Result<ItemPage, Error> {
+        self.inner.children(id, page)
+    }
+    fn forms(&mut self, id: ExternalId) -> Result<Vec<PlayableForm>, Error> {
+        self.inner.forms(id)
+    }
+    fn artwork(&mut self, id: ExternalId) -> Result<Picture, Error> {
+        self.inner.artwork(id)
+    }
+    fn tree(&mut self) -> Option<&mut dyn TreeProvider> {
+        Some(self)
+    }
+}
+
+impl TreeProvider for BrokenTree {
+    fn roots(&mut self) -> Result<Vec<TreeNode>, Error> {
+        TreeProvider::roots(&mut self.inner)
+    }
+    fn child_nodes(&mut self, key: String, page: Page) -> Result<NodePage, Error> {
+        match self.fault {
+            TreeFault::RepeatsItsNodes => self.inner.child_nodes(
+                key,
+                Page {
+                    cursor: None,
+                    ..page
+                },
+            ),
+            TreeFault::KnowsEveryKey
+                if self.inner.child_nodes(key.clone(), page.clone()).is_err() =>
+            {
+                Ok(NodePage {
+                    nodes: Vec::new(),
+                    next: None,
+                })
+            }
+            _ => self.inner.child_nodes(key, page),
+        }
+    }
+    fn entries(&mut self, key: String, page: Page) -> Result<ItemPage, Error> {
+        self.inner.entries(key, page)
+    }
+    fn entries_by_prefix(
+        &mut self,
+        key: String,
+        prefix: String,
+        page: Page,
+    ) -> Result<ItemPage, Error> {
+        match self.fault {
+            TreeFault::FindsEverything => self.inner.entries(key, page),
+            _ => self.inner.entries_by_prefix(key, prefix, page),
+        }
+    }
+}
+
+#[test]
+#[should_panic(expected = "the cursor of the child nodes of 'library' does not move")]
+fn a_tree_that_pages_its_nodes_in_circles() {
+    tree::check(&mut broken_tree(TreeFault::RepeatsItsNodes), "nothing");
+}
+
+#[test]
+#[should_panic(expected = "are those with a word starting with it")]
+fn a_tree_whose_search_finds_everything() {
+    tree::check(&mut broken_tree(TreeFault::FindsEverything), "nothing");
+}
+
+#[test]
+#[should_panic(expected = "`child-nodes` of an unknown key")]
+fn a_tree_that_never_says_not_found() {
+    tree::check(&mut broken_tree(TreeFault::KnowsEveryKey), "nothing");
 }
 
 // --- Outputs ----------------------------------------------------------------------------------------------
