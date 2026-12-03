@@ -938,9 +938,10 @@ impl Core {
         self.series.keys()
     }
 
-    /// The title of an item the core knows, as its source describes it.
+    /// The title of an item the core knows, as its source describes it, or as it was when a profile marked it.
     pub fn title(&self, item: ItemId) -> Option<&str> {
-        self.playback.title(item)
+        (self.playback.title(item))
+            .or_else(|| (self.favourites.described(item)).map(|known| known.title.as_str()))
     }
 
     /// The favourites of a profile, the one it marked last first (F-ACT-14).
@@ -1479,7 +1480,8 @@ impl Core {
 
     /// Marks `item` as a favourite of `profile`, or takes the mark away, and says so if that changed anything.
     fn set_favourite(&mut self, profile: ConfigKey, item: ItemId, favourite: bool) -> Vec<Output> {
-        match self.favourites.set(&profile, item, favourite) {
+        let described = self.playback.item(item);
+        match self.favourites.set(&profile, item, favourite, described) {
             Some(write) => {
                 self.keep(write);
                 vec![Output::Event(Event::FavouriteChanged {
