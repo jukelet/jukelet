@@ -35,6 +35,7 @@ fn core() -> Core {
         finished_rule: Default::default(),
         gestures: Default::default(),
         series: Default::default(),
+        collections: Vec::new(),
     })
 }
 

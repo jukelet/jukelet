@@ -86,6 +86,7 @@ fn setup(config: &Config) -> Setup {
         finished_rule: config.finished_rule,
         gestures: config.gestures,
         series: config.series.clone(),
+        collections: Vec::new(),
     }
 }
 
@@ -431,6 +432,7 @@ fn core_next_series_follows_the_series_from_an_entry_pressed_in_a_list() {
         surface: DECK,
         item: folder,
         entries: [3, 1, 2].map(entry).to_vec(),
+        released: Default::default(),
     });
     let labels = labels(&listed);
     let one = (labels.iter())
@@ -516,7 +518,7 @@ fn a_placement_of_a_series_names_one_the_configuration_has_and_nothing_else() {
         problems(json!({ "series": "sam", "screen": "home" })),
         [(
             "screens.home.placements.sam".to_owned(),
-            "a placement has an item, a screen, a series, an action or a widget, not several"
+            "a placement has an item, a collection, a screen, a series, an action or a widget, not several"
                 .to_owned()
         )]
     );

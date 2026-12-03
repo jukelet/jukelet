@@ -42,6 +42,7 @@ fn core(light: Option<Light>) -> Core {
         finished_rule: Default::default(),
         gestures: Default::default(),
         series: Vec::new(),
+        collections: Vec::new(),
     })
 }
 

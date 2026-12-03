@@ -124,6 +124,7 @@ fn setup(config: &Config) -> Setup {
         finished_rule: config.finished_rule,
         gestures: Default::default(),
         series: Vec::new(),
+        collections: Vec::new(),
     }
 }
 
@@ -199,6 +200,7 @@ fn enter_folder(core: &mut Core) -> Vec<Output> {
         surface: DECK,
         item: id(FOLDER),
         entries: entries(),
+        released: Default::default(),
     })
 }
 
@@ -269,6 +271,7 @@ fn on_enter_play_plays_a_container_its_source_can_play_as_a_whole() {
         surface: DECK,
         item: id(FOLDER),
         entries: entries(),
+        released: Default::default(),
     });
     assert!(events(&listed).contains(&&Event::PlayRequested {
         surface: DECK,
@@ -301,6 +304,7 @@ fn play_folder(extra: Json, entries: Vec<Item>) -> Vec<Output> {
         surface: DECK,
         item: id(FOLDER),
         entries,
+        released: Default::default(),
     })
 }
 
@@ -356,6 +360,7 @@ fn a_container_entered_to_play_while_the_output_is_away_is_listed() {
         surface: DECK,
         item: id(FOLDER),
         entries: entries(),
+        released: Default::default(),
     });
     assert_eq!(played(&outputs), None);
     assert_eq!(shown(&outputs).unwrap().0, ScreenId::Children(id(FOLDER)));
@@ -438,6 +443,7 @@ fn an_answer_for_a_surface_that_went_elsewhere_opens_nothing() {
         surface: DECK,
         item: id(FOLDER),
         entries: entries(),
+        released: Default::default(),
     });
     assert_eq!(shown(&outputs), None);
     assert!(events(&outputs).is_empty(), "{outputs:?}");
@@ -496,6 +502,7 @@ fn a_list_entered_again_on_another_surface_is_shown_anew_on_both() {
         surface: PANEL,
         item: id(FOLDER),
         entries: entries()[..2].to_vec(),
+        released: Default::default(),
     });
     let deck = outputs.iter().find_map(|output| match output {
         Output::Effect(Effect::ShowTiles { surface, tiles, .. }) if *surface == DECK => Some(
@@ -544,6 +551,7 @@ fn entries_of_a_container_that_left_the_configuration_meanwhile_mark_the_key() {
         surface: DECK,
         item: id(FOLDER),
         entries: entries(),
+        released: Default::default(),
     });
     assert!(events(&outputs).contains(&&Event::EntriesNotListed {
         surface: DECK,

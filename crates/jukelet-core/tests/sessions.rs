@@ -90,6 +90,7 @@ fn setup(selectable: Vec<Profile>) -> Setup {
         finished_rule: Default::default(),
         gestures: Default::default(),
         series: Vec::new(),
+        collections: Vec::new(),
     }
 }
 

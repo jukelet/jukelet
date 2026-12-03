@@ -110,6 +110,7 @@ fn setup(screens: BTreeMap<ConfigKey, Screen>) -> Setup {
         finished_rule: Default::default(),
         gestures: Default::default(),
         series: Vec::new(),
+        collections: Vec::new(),
     }
 }
 

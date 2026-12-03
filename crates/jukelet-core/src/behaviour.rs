@@ -303,8 +303,9 @@ pub const ICON: &str = "core.icon";
 pub const HIDDEN: &str = "core.hidden";
 
 /// `core.on-enter`: what a press on a container does (F-BEH-2): `list` shows its entries on a screen of their own,
-/// `play` plays it as a whole where its source can, and lists it otherwise. A container is an item with entries; the
-/// item types it is set by are [`CONTAINERS`]. What plays after an entry (`core.next`) comes with the queue.
+/// `play` plays it as a whole where its source offers it so, and its entries one after another otherwise (D74). A
+/// container is an item with entries; the item types it is set by are [`CONTAINERS`]. What plays after an entry is
+/// [`NEXT`].
 pub const ON_ENTER: &str = "core.on-enter";
 /// `core.sort`: the order of a container's entries on its list: `source`, as the source lists them, or `title`, by
 /// their names as shown (F-BEH-2).
@@ -342,12 +343,14 @@ pub const NONE: &str = "none";
 pub const SHUFFLE: &str = "shuffle";
 pub const SERIES: &str = "series";
 pub(crate) const NEXTS: [&str; 4] = [CONTAINER, NONE, SHUFFLE, SERIES];
-/// The item types whose rungs set [`ON_ENTER`], [`SORT`] and [`NEXT`]: the kinds of items that hold entries.
-pub const CONTAINERS: [ItemType; 4] = [
+/// The item types whose rungs set [`ON_ENTER`], [`SORT`] and [`NEXT`]: the kinds of items that hold entries, a
+/// collection among them (F-COL-1).
+pub const CONTAINERS: [ItemType; 5] = [
     ItemType::Album,
     ItemType::Folder,
     ItemType::Playlist,
     ItemType::Podcast,
+    ItemType::Collection,
 ];
 
 /// The behaviours a node knows, by key.

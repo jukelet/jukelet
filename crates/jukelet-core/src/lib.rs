@@ -15,6 +15,7 @@
 extern crate alloc;
 
 pub mod behaviour;
+pub mod collection;
 pub mod config;
 pub mod favourite;
 pub mod gesture;
@@ -83,6 +84,8 @@ pub struct Setup {
     pub gestures: Timings,
     /// The series, made by their recipes from what the host lists ([`Effect::ListSeries`]).
     pub series: Vec<series::SeriesSetup>,
+    /// The collections (F-COL-1), each an item with entries that placements may refer to.
+    pub collections: Vec<collection::CollectionSetup>,
 }
 
 /// What a station is set up with: a place in the home with its surfaces, its output and the profiles that listen there
@@ -231,6 +234,9 @@ pub enum Input {
         surface: SurfaceId,
         item: ItemId,
         entries: Vec<Item>,
+        /// When the source released each entry it dates, in seconds since 1970 in UTC: a collection of the latest
+        /// entries of a container is made from them (F-COL-1).
+        released: BTreeMap<ItemId, i64>,
     },
     /// The source did not list the entries: the key that was pressed is marked as refused, if the surface still shows
     /// it.
@@ -522,6 +528,12 @@ pub enum Event {
         surface: SurfaceId,
         item: ItemId,
     },
+    /// A press entered a collection that has nothing in it now: none of its items is known, its profile has no
+    /// favourites, or its container no entries that play. The key is marked as refused.
+    CollectionEmpty {
+        surface: SurfaceId,
+        collection: ConfigKey,
+    },
     /// A press on a volume key changed nothing, for this reason; the key is marked as refused.
     VolumeRefused {
         surface: SurfaceId,
@@ -688,6 +700,8 @@ pub struct Core {
     progresses: progress::Progresses,
     /// The favourites of each profile (F-ACT-14).
     favourites: favourite::Favourites,
+    /// The collections, by their identifiers as items (F-COL-1).
+    collections: BTreeMap<ItemId, collection::CollectionSetup>,
     /// The series and the lists their recipes made (ADR 0012).
     series: series::AllSeries,
     /// The presses that entered a container whose entries were asked for, by surface.
@@ -833,6 +847,9 @@ struct Entering {
     from: Option<Origin>,
     /// What comes of the entries: a list, or the first of them playing ([`Enter::List`], [`Enter::Entries`]).
     then: Enter,
+    /// The collection whose rule takes the entries of the container listed (F-COL-1); none for a container entered
+    /// itself.
+    collection: Option<ItemId>,
 }
 
 /// What a press on a container does (`core.on-enter`, F-BEH-2; D74).
@@ -873,12 +890,16 @@ impl Core {
             surfaces: BTreeMap::new(),
             screens: setup.screens,
             behaviours: setup.behaviours,
-            playback: Playback::new(setup.items, setup.transformers),
+            playback: Playback::new(
+                with_collections(setup.items, &setup.collections),
+                setup.transformers,
+            ),
             volumes: Volumes::new(),
             lockouts: BTreeMap::new(),
             pending: Vec::new(),
             progresses: progress::Progresses::new(setup.finished_rule),
             favourites: favourite::Favourites::default(),
+            collections: by_item(setup.collections),
             series: series::AllSeries::new(setup.series),
             entering: BTreeMap::new(),
             household_slots: setup.household_slots,
@@ -1408,6 +1429,9 @@ impl Core {
                     .filter(|known| known.has_children)
                     .map(|known| self.enter(s, known, origin.as_ref()));
                 if let Some(then @ (Enter::List | Enter::Entries)) = enter {
+                    if self.collections.contains_key(&item) {
+                        return self.enter_collection(s, surface, key, item, origin, then);
+                    }
                     let at = self.stations[s].navigation.at(surface);
                     let from = origin;
                     self.entering.insert(
@@ -1418,6 +1442,7 @@ impl Core {
                             at,
                             from,
                             then,
+                            collection: None,
                         },
                     );
                     return vec![Output::Effect(Effect::ListEntries { surface, item })];
@@ -2139,7 +2164,13 @@ impl Core {
     }
 
     /// The source listed the entries of a container a press entered.
-    fn listed(&mut self, surface: SurfaceId, item: ItemId, entries: Vec<Item>) -> Vec<Output> {
+    fn listed(
+        &mut self,
+        surface: SurfaceId,
+        item: ItemId,
+        entries: Vec<Item>,
+        released: &BTreeMap<ItemId, i64>,
+    ) -> Vec<Output> {
         let Some(entering) = self
             .entering
             .remove(&surface)
@@ -2153,10 +2184,43 @@ impl Core {
         if self.stations[s].navigation.at(surface) != entering.at {
             return Vec::new();
         }
+        // What a collection's rule takes of the container's entries are the collection's.
+        let (container, entries) = match entering.collection {
+            Some(collection) => (collection, self.made(collection, entries, released)),
+            None => (item, entries),
+        };
+        let Entering {
+            key, from, then, ..
+        } = entering;
+        self.entries_in(s, surface, key, container, from, then, entries)
+    }
+
+    /// The entries of `container`, entered with `key` on `surface` of the station `s`, are listed, or the first of
+    /// them plays (D74). A collection with nothing in it marks the key.
+    #[allow(clippy::too_many_arguments)]
+    fn entries_in(
+        &mut self,
+        s: usize,
+        surface: SurfaceId,
+        key: usize,
+        container: ItemId,
+        from: Option<Origin>,
+        then: Enter,
+        entries: Vec<Item>,
+    ) -> Vec<Output> {
+        if entries.is_empty()
+            && let Some(collection) = self.collections.get(&container)
+        {
+            let collection = collection.key.clone();
+            self.stations[s].navigation.refuse(surface, key);
+            return vec![Output::Event(Event::CollectionEmpty {
+                surface,
+                collection,
+            })];
+        }
         self.playback.learn(&entries);
-        let from = entering.from;
         self.stations[s].lists.insert(
-            item,
+            container,
             List {
                 entries,
                 from: from.clone(),
@@ -2164,29 +2228,112 @@ impl Core {
         );
         // A container entered to play its entries plays the first; if none plays on the station's output, its list
         // shows what is there, so that the press leads somewhere.
-        if entering.then == Enter::Entries
-            && let Some(first) = self.first_entry(s, item)
+        if then == Enter::Entries
+            && let Some(first) = self.first_entry(s, container)
         {
-            let queue = self.queue_in(s, item, first);
-            let outputs = self.start(s, surface, entering.key, first, from, queue);
+            let queue = self.queue_in(s, container, first);
+            let outputs = self.start(s, surface, key, first, from, queue);
             self.forget_lists();
             return outputs;
         }
-        let screen = self.list_screen(s, item);
+        let screen = self.list_screen(s, container);
         let navigation = &mut self.stations[s].navigation;
         let outputs = match screen {
-            Some(screen) => navigation.open(surface, ScreenId::Children(item), screen),
+            Some(screen) => navigation.open(surface, ScreenId::Children(container), screen),
             // The container left the configuration while its source answered: the press led nowhere, as if the
             // source had not listed it.
             None => {
-                if navigation.at(surface) == entering.at {
-                    navigation.refuse(surface, entering.key);
-                }
-                vec![Output::Event(Event::EntriesNotListed { surface, item })]
+                navigation.refuse(surface, key);
+                vec![Output::Event(Event::EntriesNotListed {
+                    surface,
+                    item: container,
+                })]
             }
         };
         self.forget_lists();
         outputs
+    }
+
+    /// A press with `key` on `surface` of the station `s` entered the collection `item` (F-COL-1). A static
+    /// collection and one of favourites have their entries at once; one made of a container's entries asks its source
+    /// to list them.
+    fn enter_collection(
+        &mut self,
+        s: usize,
+        surface: SurfaceId,
+        key: usize,
+        item: ItemId,
+        origin: Option<Origin>,
+        then: Enter,
+    ) -> Vec<Output> {
+        let Some(setup) = self.collections.get(&item) else {
+            return Vec::new();
+        };
+        // Each as the node knows it now; a favourite the node knows of no source as it was marked.
+        let entries: Vec<Item> = match &setup.rule {
+            collection::Rule::Static(items) => (items.iter())
+                .filter_map(|entry| self.playback.item(*entry).cloned())
+                .collect(),
+            collection::Rule::Favourites(whose) => {
+                let profile = match whose {
+                    collection::Whose::Active => &self.stations[s].active,
+                    collection::Whose::Profile(profile) => profile,
+                };
+                (self.favourites.of(profile).into_iter())
+                    .filter_map(|entry| {
+                        (self.playback.item(entry))
+                            .or_else(|| self.favourites.described(entry))
+                            .cloned()
+                    })
+                    .collect()
+            }
+            collection::Rule::Latest { of, .. } | collection::Rule::Random { of, .. } => {
+                let of = *of;
+                let at = self.stations[s].navigation.at(surface);
+                self.entering.insert(
+                    surface,
+                    Entering {
+                        item: of,
+                        key,
+                        at,
+                        from: origin,
+                        then,
+                        collection: Some(item),
+                    },
+                );
+                return vec![Output::Effect(Effect::ListEntries { surface, item: of })];
+            }
+        };
+        self.entries_in(s, surface, key, item, origin, then, entries)
+    }
+
+    /// What the rule of the collection `collection` takes of the entries its container's source listed: the latest,
+    /// or some drawn now. Containers are passed over. Nothing for a collection that left the configuration.
+    fn made(
+        &mut self,
+        collection: ItemId,
+        entries: Vec<Item>,
+        released: &BTreeMap<ItemId, i64>,
+    ) -> Vec<Item> {
+        match self.collections.get(&collection).map(|setup| &setup.rule) {
+            Some(collection::Rule::Latest { limit, .. }) => {
+                collection::latest(entries, released, *limit)
+            }
+            Some(collection::Rule::Random { limit, .. }) => {
+                let limit = *limit;
+                let mut entries: Vec<Item> = (entries.into_iter())
+                    .filter(|entry| !entry.has_children)
+                    .collect();
+                // The first `limit` places get entries drawn from those not drawn yet.
+                for at in 0..limit.min(entries.len()) {
+                    let other = at + self.draw(entries.len() - at);
+                    entries.swap(at, other);
+                }
+                entries.truncate(limit);
+                entries
+            }
+            _ => Vec::new(),
+        }
     }
 
     /// Whether a station waits for the answer to the PIN check `check`: one whose digits were left, or entered again
@@ -2584,7 +2731,8 @@ impl Core {
                 surface,
                 item,
                 entries,
-            } => self.listed(surface, item, entries),
+                released,
+            } => self.listed(surface, item, entries, &released),
             Input::EntriesNotListed { surface, item } => self.not_listed(surface, item),
             Input::SeriesListed {
                 series,
@@ -2774,9 +2922,12 @@ impl Core {
                     finished_rule,
                     gestures,
                     series,
+                    collections,
                 } = *setup;
                 let writes = self.series.set(series);
                 self.pending.extend(writes);
+                let items = with_collections(items, &collections);
+                self.collections = by_item(collections);
                 let same_items = self.playback.has_items(&items);
                 // What the household shares changes first: the stations' lists and screens are made again from it.
                 self.screens = screens;
@@ -3106,6 +3257,24 @@ fn shown(
 
 /// Whether an output of a step says that the step was refused, which refuses its whole list (ADR 0009). A volume key
 /// at the ceiling or at silence changes nothing and is no refusal: the volume is as far as the step could take it.
+/// The items of the setup with the collections, each an item of its own.
+fn with_collections(
+    mut items: Vec<Item>,
+    collections: &[collection::CollectionSetup],
+) -> Vec<Item> {
+    items.extend(collections.iter().map(collection::CollectionSetup::item));
+    items
+}
+
+/// The collections by their identifiers as items.
+fn by_item(
+    collections: Vec<collection::CollectionSetup>,
+) -> BTreeMap<ItemId, collection::CollectionSetup> {
+    (collections.into_iter())
+        .map(|setup| (collection::id(&setup.key), setup))
+        .collect()
+}
+
 fn refuses(output: &Output) -> bool {
     match output {
         Output::Event(Event::VolumeRefused { reason, .. }) => {
@@ -3117,7 +3286,8 @@ fn refuses(output: &Output) -> bool {
             | Event::PlayPauseRefused { .. }
             | Event::SkipRefused { .. }
             | Event::ProfileSwitchRefused { .. }
-            | Event::OopsRefused { .. },
+            | Event::OopsRefused { .. }
+            | Event::CollectionEmpty { .. },
         ) => true,
         _ => false,
     }
@@ -3152,6 +3322,7 @@ mod tests {
             finished_rule: Default::default(),
             gestures: Default::default(),
             series: Vec::new(),
+            collections: Vec::new(),
         })
     }
 

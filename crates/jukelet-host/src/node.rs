@@ -560,6 +560,7 @@ impl Node {
             finished_rule: config.finished_rule,
             gestures: config.gestures,
             series: config.series.clone(),
+            collections: config.collections.clone(),
         });
         let mut node = Self {
             core,
@@ -1063,6 +1064,7 @@ impl Node {
                 finished_rule: config.finished_rule,
                 gestures: config.gestures,
                 series: config.series.clone(),
+                collections: config.collections.clone(),
             }),
         });
         self.restoring = false;
@@ -1507,6 +1509,7 @@ impl Node {
             finished_rule: self.config.finished_rule,
             gestures: self.config.gestures,
             series: self.config.series.clone(),
+            collections: self.config.collections.clone(),
         };
         self.step(Input::SetupChanged {
             setup: Box::new(setup),
@@ -1867,6 +1870,9 @@ impl Node {
                             "the series '{series}' was listed: {entries} entries, {added} of them new, {lost} no \
                              longer at its source"
                         )),
+                        Event::CollectionEmpty { collection, .. } => self.log.push(format!(
+                            "the collection '{collection}' has nothing to play now; its key was marked"
+                        )),
                         Event::StateNotRead { collection, key } => self.log.push(format!(
                             "the record '{key}' of the node's {collection} could not be read and is passed over"
                         )),
@@ -2048,18 +2054,23 @@ impl Node {
         match listed {
             Ok(listed) => {
                 let mut entries = Vec::with_capacity(listed.len());
+                let mut released = BTreeMap::new();
                 for entry in listed {
                     self.titles.insert(entry.item.id, entry.item.title.clone());
                     let url = BTreeMap::from([(entry.item.id, entry.artwork_url)]);
                     self.learn_artwork_urls(url);
                     self.entries_at
                         .insert(entry.item.id, (source.clone(), entry.external));
+                    if let Some(when) = entry.released {
+                        released.insert(entry.item.id, when);
+                    }
                     entries.push(entry.item);
                 }
                 self.step(Input::EntriesListed {
                     surface,
                     item,
                     entries,
+                    released,
                 });
             }
             Err(reason) => {
