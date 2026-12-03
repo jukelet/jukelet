@@ -1006,11 +1006,15 @@ screens:
 
 - `explore` names a source of the household's and, after a `/`, the key of a node of its tree: for the local files
   source, a folder's path below the media folder, as an item's identifier is; the files at the top of the media folder
-  are the node `.`. Without a node it opens the tree's roots. A source that is not in `sources` is an error; a node the
-  tree does not have, or a source that offers no tree, is found when the key is pressed: the key is marked as refused
-  and the log says why.
+  are the node `.`. For the radio source, `stations` (the stations of the configuration), `countries`, `languages`,
+  `tags`, and one of theirs, as `country/PL`, `language/polish` or `tag/jazz`, as the directory names them (row E1b);
+  for the podcast source, `feed/<key>`. Without a node it opens the tree's roots. A source that is not in `sources` is
+  an error; a node the tree does not have, or a source that offers no tree, is found when the key is pressed: the key is
+  marked as refused and the log says why.
 - Without a `label` the key is named after the node key's last part, or after the source's key for the roots and for a
-  node whose key's last part is `.`, as the top of the local files tree is.
+  node whose key's last part is `.`, as the top of the local files tree is. The screen it opens is named as the key is,
+  unless the node is among the child nodes of a screen of the tree already shown on the station, whose name it then
+  takes.
 - A press opens a screen the node makes, `@tree/<source>/<node key>` (`@tree/<source>` for the roots), paged as the
   list of a container's entries is: "back" first unless the template has it, then the node's child nodes in the tree's
   order, each a key that opens it under its name, then the node's entries in the tree's order, each a key that plays or
