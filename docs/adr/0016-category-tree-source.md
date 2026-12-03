@@ -1,6 +1,6 @@
 # 0016. Category tree source
 
-- Status: proposed
+- Status: accepted (2026-12-03, by the project owner)
 - Date: 2026-11-29
 - Requirements: F-EXP-1 to F-EXP-9, F-SRC-5, A-9, NF-OFF-3; decision Q-02
 
