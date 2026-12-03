@@ -77,6 +77,15 @@ fn catalogue() -> SimulatedSource {
     ])
 }
 
+/// A folder of the test, removed when the test ends, also when it fails.
+struct Folder(std::path::PathBuf);
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 struct Room {
     node: Node,
     speaker: Rc<RefCell<SimulatedOutput>>,
@@ -219,7 +228,9 @@ fn s_01_continue_a_series() {
     room.press("Strażak Sam");
     room.plays();
     assert_eq!(room.asked(), Some(("Odcinek 12".into(), 0)));
-    // Once it finishes the tile says 12 of 70, and the next episode starts, as `core.next` of a series says.
+    // Once it finishes the tile says 12 of 70, and the next episode starts, as `core.next` of a series says. The key's
+    // text is made from the tile's badges, so it has the badge "12/70"; how the renderer draws a badge is in its
+    // reference images.
     room.ends();
     let text = room.text("Strażak Sam");
     assert!(text.contains("12 of 70 finished"), "{text}");
@@ -265,9 +276,9 @@ fn s_01_continue_a_series() {
 #[test]
 fn s_09_pin_protected_profile() {
     let mut room = room(HOUSEHOLD, 30);
-    let folder = std::env::temp_dir().join(format!("jukelet-s-09-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&folder);
-    let mut identity = jukelet_host::identity::Identity::open(&folder).unwrap();
+    let folder = Folder(std::env::temp_dir().join(format!("jukelet-s-09-{}", std::process::id())));
+    let _ = std::fs::remove_dir_all(&folder.0);
+    let mut identity = jukelet_host::identity::Identity::open(&folder.0).unwrap();
     identity.set_pin("leo", "2468").unwrap();
     room.node.use_identity(identity);
 
@@ -331,7 +342,6 @@ fn s_09_pin_protected_profile() {
             },
         ]
     );
-    let _ = std::fs::remove_dir_all(&folder);
 }
 
 /// S-31, "One press, several actions", without its limit criterion (0.3) and its card criterion (S-02). The
@@ -347,7 +357,8 @@ fn s_31_one_press_several_actions() {
     assert!(!room.sounds(), "no sound yet");
     room.plays();
     assert_eq!(room.asked(), Some(("Kołysanki".into(), 0)));
-    // The tile looks as any tile of the lullabies does.
+    // The tile looks as any tile of the lullabies does: not as one of its steps, such as the volume's. (The simulated
+    // item has no artwork or badge; that a list's key shows its item's is a test of the core, `sequences.rs`.)
     let keys = room.keys();
     let (quiet, plain) = (&keys[2], &keys[3]);
     assert_eq!(
@@ -369,11 +380,11 @@ fn s_31_one_press_several_actions() {
     room.press("Quiet lullabies");
     assert_eq!(room.volume(), 15);
     let log = room.node.take_log();
-    assert!(
-        log.iter()
-            .any(|line| line.contains("asked for the volume 20") && line.contains("15")),
-        "{log:?}"
-    );
+    let capped =
+        "a key asked for the volume 20 on 'room/tab', above the station's ceiling; it is set to 15";
+    assert!(log.iter().any(|line| line == capped), "{log:?}");
+    // The key says so as a refused one does, until the lullabies play.
+    assert_eq!(room.keys()[2].live, jukelet_api::surface::Live::Refused);
     room.plays();
     assert_eq!(room.asked(), Some(("Kołysanki".into(), 0)));
 
