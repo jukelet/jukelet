@@ -48,11 +48,14 @@ pub struct Badge {
 }
 
 /// What a badge says. The kinds of F-TILE-3 are added with the features that know their state: limit, favourite,
-/// loading, offline, new, series progress and max.
+/// loading, new, series progress and max.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum BadgeKind {
     /// What the tile stands for cannot be had: its source does not have the item. A press on it is refused.
     Unavailable,
+    /// What the tile stands for needs a connection that is away: the internet, or the service of its source (ADR 0018,
+    /// NF-OFF-2). A press on it is refused at once; the badge goes when the connection is back.
+    Offline,
     /// The profile that owns the session the tile shows (F-SES-6), by its name for words and by a mark to draw.
     Owner { name: String, mark: OwnerMark },
     /// The active profile finished the item (F-PRG-7).
