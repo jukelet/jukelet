@@ -138,6 +138,7 @@ fn core(config: &Config) -> Core {
         gestures: config.gestures,
         series: Vec::new(),
         collections: Vec::new(),
+        trees: Vec::new(),
         rules: config.rules.clone(),
     });
     core.step(Input::ClockRead {

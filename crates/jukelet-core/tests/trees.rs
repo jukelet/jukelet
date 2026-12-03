@@ -103,6 +103,11 @@ fn merge(into: &mut Json, from: Json) {
 }
 
 fn start(config: &Config) -> Core {
+    start_knowing(config, Vec::new())
+}
+
+/// As [`start`], with the items of the configuration described as `items`.
+fn start_knowing(config: &Config, items: Vec<Item>) -> Core {
     let mut core = Core::new(Setup {
         rules: Default::default(),
         stations: vec![StationSetup {
@@ -112,7 +117,7 @@ fn start(config: &Config) -> Core {
             light: None,
         }],
         screens: config.screens.clone(),
-        items: Vec::new(),
+        items,
         transformers: Vec::new(),
         behaviours: config.behaviours.clone(),
         household_slots: config.household_slots.clone(),
@@ -120,6 +125,7 @@ fn start(config: &Config) -> Core {
         gestures: Default::default(),
         series: Vec::new(),
         collections: Vec::new(),
+        trees: config.trees.clone(),
     });
     core.step(Input::SurfaceAttached {
         surface: DECK,
@@ -188,7 +194,8 @@ fn open_stories(core: &mut Core) -> Vec<Output> {
         effects(&asked),
         [&Effect::ListNode {
             surface: DECK,
-            node: node("files/Stories")
+            node: node("files/Stories"),
+            from: vec![node("files/Stories")]
         }]
     );
     let (nodes, entries) = below_stories();
@@ -197,6 +204,7 @@ fn open_stories(core: &mut Core) -> Vec<Output> {
         node: node("files/Stories"),
         nodes,
         entries,
+        released: Default::default(),
     })
 }
 
@@ -240,7 +248,8 @@ fn a_child_node_opens_in_turn_under_its_name() {
         effects(&asked),
         [&Effect::ListNode {
             surface: DECK,
-            node: sam.clone()
+            node: sam.clone(),
+            from: vec![sam.clone()]
         }]
     );
     let entries = vec![item(FIRE, "Wielki pożar", ItemType::File, stream("fire"))];
@@ -249,6 +258,7 @@ fn a_child_node_opens_in_turn_under_its_name() {
         node: sam.clone(),
         nodes: Vec::new(),
         entries,
+        released: Default::default(),
     });
     assert_eq!(labels(&outputs), ["↩", "Wielki pożar"]);
     assert_eq!(
@@ -271,7 +281,8 @@ fn the_top_of_a_tree_shows_its_roots() {
         effects(&asked),
         [&Effect::ListNode {
             surface: DECK,
-            node: node("files")
+            node: node("files"),
+            from: vec![node("files")]
         }]
     );
     let roots = ["Music", "Stories"].map(|name| Node {
@@ -283,13 +294,15 @@ fn the_top_of_a_tree_shows_its_roots() {
         node: node("files"),
         nodes: roots.to_vec(),
         entries: Vec::new(),
+        released: Default::default(),
     });
     assert_eq!(labels(&outputs), ["↩", "Music", "Stories"]);
     assert_eq!(
         effects(&core.step(press(2))),
         [&Effect::ListNode {
             surface: DECK,
-            node: node("files/Stories")
+            node: node("files/Stories"),
+            from: vec![node("files/Stories")]
         }]
     );
 }
@@ -407,6 +420,7 @@ fn a_node_the_tree_does_not_list_marks_the_key() {
         node: node("files/Stories"),
         nodes,
         entries,
+        released: Default::default(),
     });
     assert!(shown(&late).is_none());
 }
@@ -424,6 +438,7 @@ fn an_answer_after_another_press_is_left() {
         node: node("files/Stories"),
         nodes,
         entries,
+        released: Default::default(),
     });
     assert!(shown(&outputs).is_none());
 }
@@ -455,4 +470,189 @@ fn a_placement_explores_a_source_the_household_has() {
             "'{wrong}'"
         );
     }
+}
+
+// --- Trees of the configuration (F-EXP-3, D115, D116) ------------------------------------------------------------
+
+/// A tree of the household's: "Stories" with "Strażak Sam", which lists a fire of its own and a folder's files, and
+/// "News", which joins two folders the newest first; a key on the home screen opens it.
+fn kids() -> Json {
+    json!({
+        "screens": { "home": { "placements": { "kids": { "order": 3, "explore": "kids", "label": "Kids" } } } },
+        "trees": {
+            "kids": {
+                "roots": [
+                    {
+                        "key": "stories",
+                        "name": "Bajki",
+                        "children": [{
+                            "key": "sam",
+                            "name": "Strażak Sam",
+                            "items": [FIRE],
+                            "from": ["files/Stories/Strażak Sam"]
+                        }]
+                    },
+                    { "key": "news", "name": "Wiadomości", "from": ["files/Old", "files/New"], "order": "newest" }
+                ]
+            }
+        }
+    })
+}
+
+fn kids_core() -> Core {
+    let fire = item(FIRE, "Wielki pożar", ItemType::File, stream("fire"));
+    start_knowing(&config(kids()), vec![fire])
+}
+
+#[test]
+fn a_tree_of_the_configuration_opens_without_asking_anybody_until_a_node_lists_from_a_source() {
+    let mut core = kids_core();
+    let roots = core.step(press(2));
+    assert!(effects(&roots).is_empty(), "{:?}", effects(&roots));
+    assert_eq!(labels(&roots), ["↩", "Bajki", "Wiadomości"]);
+    assert_eq!(shown(&roots).unwrap().0.to_string(), "@tree/kids");
+
+    let stories = core.step(press(1));
+    assert!(effects(&stories).is_empty());
+    assert_eq!(labels(&stories), ["↩", "Strażak Sam"]);
+
+    let asked = core.step(press(1));
+    assert_eq!(
+        effects(&asked),
+        [&Effect::ListNode {
+            surface: DECK,
+            node: node("kids/sam"),
+            from: vec![node("files/Stories/Strażak Sam")]
+        }]
+    );
+    // The source's child nodes are not the configured node's; its own item comes first, and only once.
+    let outputs = core.step(Input::NodeListed {
+        surface: DECK,
+        node: node("kids/sam"),
+        nodes: below_stories().0,
+        entries: vec![
+            item(TREE, "Cat in a tree", ItemType::File, stream("tree")),
+            item(FIRE, "Wielki pożar", ItemType::File, stream("fire")),
+        ],
+        released: Default::default(),
+    });
+    assert_eq!(shown(&outputs).unwrap().0.to_string(), "@tree/kids/sam");
+    assert_eq!(labels(&outputs), ["↩", "Wielki pożar", "Cat in a tree"]);
+}
+
+#[test]
+fn a_node_that_joins_sources_shows_the_newest_first_when_it_says_so() {
+    let mut core = kids_core();
+    core.step(press(2));
+    let asked = core.step(press(2));
+    assert_eq!(
+        effects(&asked),
+        [&Effect::ListNode {
+            surface: DECK,
+            node: node("kids/news"),
+            from: vec![node("files/Old"), node("files/New")]
+        }]
+    );
+    let outputs = core.step(Input::NodeListed {
+        surface: DECK,
+        node: node("kids/news"),
+        nodes: Vec::new(),
+        entries: vec![
+            item(FIRE, "Wielki pożar", ItemType::File, stream("fire")),
+            item(TREE, "Older", ItemType::File, stream("tree")),
+            item(FINALE, "Newer", ItemType::File, stream("finale")),
+        ],
+        released: [(id(TREE), 100), (id(FINALE), 300)].into(),
+    });
+    assert_eq!(labels(&outputs), ["↩", "Newer", "Older", "Wielki pożar"]);
+}
+
+#[test]
+fn a_node_whose_sources_do_not_answer_still_shows_its_own_items() {
+    let mut core = kids_core();
+    core.step(press(2));
+    core.step(press(1));
+    core.step(press(1));
+    let outputs = core.step(Input::NodeNotListed {
+        surface: DECK,
+        node: node("kids/sam"),
+    });
+    assert_eq!(labels(&outputs), ["↩", "Wielki pożar"]);
+
+    // One with nothing of its own is refused, as a node of a source's tree is.
+    core.step(press(0));
+    core.step(press(0));
+    core.step(press(2));
+    let outputs = core.step(Input::NodeNotListed {
+        surface: DECK,
+        node: node("kids/news"),
+    });
+    assert_eq!(
+        events(&outputs),
+        [&Event::NodeNotListed {
+            surface: DECK,
+            node: node("kids/news")
+        }]
+    );
+}
+
+#[test]
+fn a_tree_of_the_configuration_is_checked_where_it_is_written() {
+    let problems = |trees: Json, explore: &str| {
+        let document = json!({
+            "schema": 1,
+            "sources": { "files": { "plugin": "local-files" } },
+            "outputs": { "speaker": { "plugin": "simulated-output" } },
+            "stations": { "hall": { "output": "speaker/one", "default-profile": "family" } },
+            "profiles": { "family": { "name": "Family", "home": "home" } },
+            "screens": { "home": { "name": "Home", "placements": { "tree": { "explore": explore } } } },
+            "trees": trees
+        });
+        let mut said: Vec<String> = validate(&serde_json::from_value(document).unwrap())
+            .err()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|problem| format!("{}: {}", problem.path, problem.message))
+            .collect();
+        said.sort();
+        said
+    };
+    let fine = json!({ "kids": { "roots": [{ "key": "a", "name": "A", "from": ["files/x"] }] } });
+    assert_eq!(problems(fine.clone(), "kids"), Vec::<String>::new());
+    assert_eq!(problems(fine.clone(), "kids/a"), Vec::<String>::new());
+    assert_eq!(
+        problems(fine, "kids/b"),
+        ["screens.home.placements.tree.explore: the tree 'kids' has no node 'b'"]
+    );
+    let wrong = json!({
+        "files": { "roots": [{ "key": "a", "name": "A", "from": ["files/x"] }] },
+        "kids": {
+            "roots": [
+                { "key": "a", "name": " ", "children": [{ "key": "a", "name": "Again", "items": [FIRE] }] },
+                { "key": "Big", "name": "B", "from": ["kids/a", "files", "nowhere/x"], "order": "random" },
+                { "key": "empty", "name": "Empty" }
+            ]
+        },
+        "none": { "roots": [] }
+    });
+    assert_eq!(
+        problems(wrong, "files"),
+        [
+            "trees.files: 'files' is a source too: a placement explores a tree or a source by its key, so they \
+             cannot share one",
+            "trees.kids.roots.0.children.0.key: the tree has the node 'a' already",
+            "trees.kids.roots.0.name: a node has a name",
+            "trees.kids.roots.1.from.0: there is no source 'kids'",
+            "trees.kids.roots.1.from.1: 'files' names no node: `<source>/<node key>`",
+            "trees.kids.roots.1.from.2: there is no source 'nowhere'",
+            "trees.kids.roots.1.key: 'Big' is not a key: lower-case letters, digits and hyphens",
+            "trees.kids.roots.1.order: 'random' is not an order: `listed` or `newest`",
+            "trees.kids.roots.2: a node has children, items or nodes to list `from`",
+            "trees.none.roots: a tree has at least one root",
+        ]
+    );
+    assert_eq!(
+        problems(json!({}), "kids"),
+        ["screens.home.placements.tree.explore: there is no source or tree 'kids'"]
+    );
 }

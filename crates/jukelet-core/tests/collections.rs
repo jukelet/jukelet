@@ -102,6 +102,7 @@ fn start(config: &Config) -> Core {
         gestures: Default::default(),
         series: Vec::new(),
         collections: config.collections.clone(),
+        trees: config.trees.clone(),
     });
     core.step(Input::SurfaceAttached {
         surface: DECK,

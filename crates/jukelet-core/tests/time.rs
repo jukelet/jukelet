@@ -37,6 +37,7 @@ fn core() -> Core {
         gestures: Default::default(),
         series: Default::default(),
         collections: Vec::new(),
+        trees: Vec::new(),
     })
 }
 

@@ -61,6 +61,7 @@ fn setup(ceiling: u8) -> Setup {
         gestures: Default::default(),
         series: Vec::new(),
         collections: Vec::new(),
+        trees: Vec::new(),
     }
 }
 

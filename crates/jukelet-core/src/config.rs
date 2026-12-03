@@ -28,6 +28,7 @@ use crate::rules::{
     Scope,
 };
 use crate::series::{Correction, Order, Pattern, SeriesSetup};
+use crate::tree::{Defined, TreeSetup};
 use crate::volume::LOUDEST;
 use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, BTreeSet};
@@ -86,6 +87,45 @@ pub struct Document {
     /// The household's rules (ADR 0009): so far standing restrictions, `play: deny` and `volume.max` (row B1 of 0.3).
     #[serde(default)]
     pub rules: BTreeMap<ConfigKey, RuleDocument>,
+    /// Trees the household arranges itself, which placements explore (F-EXP-3, D115).
+    #[serde(default)]
+    pub trees: BTreeMap<ConfigKey, TreeDocument>,
+}
+
+/// A tree as written: its roots, each a node with its child nodes below it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct TreeDocument {
+    pub roots: Vec<TreeNodeDocument>,
+}
+
+/// A node of a tree as written: a key unique in its tree, a name, and at least one of its child nodes, the items it
+/// lists and the nodes of sources' trees whose entries it lists with them (D116), in `order`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct TreeNodeDocument {
+    pub key: String,
+    pub name: String,
+    #[serde(default)]
+    pub children: Vec<TreeNodeDocument>,
+    /// Nodes of sources' trees, each written as a placement's `explore` is.
+    #[serde(default)]
+    pub from: Vec<String>,
+    #[serde(default)]
+    pub items: Vec<ItemReference>,
+    /// `listed`, the default, or `newest`.
+    #[serde(default)]
+    pub order: Option<String>,
+}
+
+impl TreeDocument {
+    /// Whether the tree has a node with this key, at any depth.
+    fn has(&self, key: &str) -> bool {
+        fn within(nodes: &[TreeNodeDocument], key: &str) -> bool {
+            (nodes.iter()).any(|node| node.key == key || within(&node.children, key))
+        }
+        within(&self.roots, key)
+    }
 }
 
 /// A rule as written (ADR 0009): whom it binds, when it holds and what it sets. Triggers (`when`), one-off actions
@@ -1104,6 +1144,8 @@ pub struct Config {
     pub collections: Vec<CollectionSetup>,
     /// The rules, in the order of their keys (ADR 0009).
     pub rules: Rules,
+    /// The trees of the configuration, in the order of their keys (F-EXP-3).
+    pub trees: Vec<TreeSetup>,
     /// The household's time zone as written, `Europe/Warsaw`; nothing for the system's (ADR 0018).
     pub timezone: Option<String>,
 }
@@ -2092,13 +2134,24 @@ pub fn validate_with(
             let explored =
                 (placement.explore.as_ref()).and_then(|written| match written.parse::<NodeAt>() {
                     Ok(node) if document.sources.contains_key(&node.source) => Some(node),
-                    Ok(node) => {
-                        problem(
-                            format!("{at}.explore"),
-                            format!("there is no source '{}'", node.source),
-                        );
-                        None
-                    }
+                    // A tree of the configuration is checked here, as a source's tree cannot be (D115).
+                    Ok(node) => match (document.trees.get(&node.source), &node.node) {
+                        (Some(tree), Some(key)) if !tree.has(key) => {
+                            problem(
+                                format!("{at}.explore"),
+                                format!("the tree '{}' has no node '{key}'", node.source),
+                            );
+                            None
+                        }
+                        (Some(_), _) => Some(node),
+                        (None, _) => {
+                            problem(
+                                format!("{at}.explore"),
+                                format!("there is no source or tree '{}'", node.source),
+                            );
+                            None
+                        }
+                    },
                     Err(error) => {
                         problem(
                             format!("{at}.explore"),
@@ -2596,6 +2649,7 @@ pub fn validate_with(
     let series = series_setups(document, &mut problem);
     let collections = collection_setups(document, &mut items, &mut problem);
     let rules = rule_setups(document, &mut problem);
+    let trees = tree_setups(document, &mut items, &mut problem);
 
     match problems.is_empty() {
         true => Ok(Config {
@@ -2613,6 +2667,7 @@ pub fn validate_with(
             series,
             collections,
             rules,
+            trees,
             timezone: (document.household.as_ref())
                 .and_then(|household| household.timezone.clone()),
         }),
@@ -2955,6 +3010,168 @@ fn reference_id(
 
 /// The collections of the document, each with the items it lists or its rule read (F-COL-1, D75). The items written
 /// at a source join `items`, which the host describes and whose containers it lists. One with a problem is left out.
+/// The trees of the document, each with its nodes read and checked (F-EXP-3, D115, D116). The items written by where
+/// their sources have them join `items`, as those of placements do.
+fn tree_setups(
+    document: &Document,
+    items: &mut BTreeMap<ItemId, ItemAtSource>,
+    problem: &mut impl FnMut(String, String),
+) -> Vec<TreeSetup> {
+    let mut setups = Vec::new();
+    for (key, written) in &document.trees {
+        let at = format!("trees.{key}");
+        if document.sources.contains_key(key) {
+            problem(
+                at.clone(),
+                format!(
+                    "'{key}' is a source too: a placement explores a tree or a source by its key, so they cannot \
+                     share one"
+                ),
+            );
+        }
+        if written.roots.is_empty() {
+            problem(format!("{at}.roots"), "a tree has at least one root".into());
+        }
+        let mut nodes = BTreeMap::new();
+        let roots = (written.roots.iter().enumerate())
+            .filter_map(|(index, node)| {
+                let at = format!("{at}.roots.{index}");
+                tree_node(document, node, &at, &mut nodes, items, problem)
+            })
+            .collect();
+        setups.push(TreeSetup {
+            key: key.clone(),
+            roots,
+            nodes,
+        });
+    }
+    setups
+}
+
+/// Reads a node of a tree, and the nodes below it, into `nodes`; its key, unless it is wrong.
+fn tree_node(
+    document: &Document,
+    written: &TreeNodeDocument,
+    at: &str,
+    nodes: &mut BTreeMap<String, Defined>,
+    items: &mut BTreeMap<ItemId, ItemAtSource>,
+    problem: &mut impl FnMut(String, String),
+) -> Option<String> {
+    let mut right = true;
+    let mut wrong = |field: String, said: String| {
+        problem(field, said);
+        right = false;
+    };
+    if written.key.parse::<Slug>().is_err() {
+        wrong(
+            format!("{at}.key"),
+            format!(
+                "'{}' is not a key: lower-case letters, digits and hyphens",
+                written.key
+            ),
+        );
+    } else if nodes.contains_key(&written.key) {
+        wrong(
+            format!("{at}.key"),
+            format!("the tree has the node '{}' already", written.key),
+        );
+    } else {
+        // Taken before the nodes below it are read, so that none of them takes its key again.
+        let taken = Defined {
+            name: String::new(),
+            children: Vec::new(),
+            from: Vec::new(),
+            items: Vec::new(),
+            newest: false,
+        };
+        nodes.insert(written.key.clone(), taken);
+    }
+    if written.name.trim().is_empty() {
+        wrong(format!("{at}.name"), "a node has a name".into());
+    }
+    if written.children.is_empty() && written.from.is_empty() && written.items.is_empty() {
+        wrong(
+            at.into(),
+            "a node has children, items or nodes to list `from`".into(),
+        );
+    }
+    let newest = match written.order.as_deref() {
+        None | Some("listed") => false,
+        Some("newest") => true,
+        Some(other) => {
+            wrong(
+                format!("{at}.order"),
+                format!("'{other}' is not an order: `listed` or `newest`"),
+            );
+            false
+        }
+    };
+    let mut from = Vec::new();
+    for (index, written) in written.from.iter().enumerate() {
+        match written.parse::<NodeAt>() {
+            Ok(node) if node.node.is_some() && document.sources.contains_key(&node.source) => {
+                from.push(node);
+            }
+            Ok(node) if node.node.is_some() => wrong(
+                format!("{at}.from.{index}"),
+                format!("there is no source '{}'", node.source),
+            ),
+            Ok(_) => wrong(
+                format!("{at}.from.{index}"),
+                format!("'{written}' names no node: `<source>/<node key>`"),
+            ),
+            Err(error) => wrong(
+                format!("{at}.from.{index}"),
+                format!("'{written}' is not `<source>/<node key>`: {error}"),
+            ),
+        }
+    }
+    let mut listed = Vec::new();
+    for (index, reference) in written.items.iter().enumerate() {
+        match reference {
+            ItemReference::Identifier(id) => listed.push(*id),
+            ItemReference::AtSource(reference) => {
+                let found = at_source(
+                    document,
+                    &format!("{at}.items.{index}"),
+                    reference,
+                    &mut wrong,
+                );
+                if let Some(found) = found {
+                    listed.push(found.id);
+                    items.entry(found.id).or_insert(found);
+                }
+            }
+        }
+    }
+    let children = (written.children.iter().enumerate())
+        .filter_map(|(index, child)| {
+            tree_node(
+                document,
+                child,
+                &format!("{at}.children.{index}"),
+                nodes,
+                items,
+                problem,
+            )
+        })
+        .collect();
+    if !right {
+        return None;
+    }
+    nodes.insert(
+        written.key.clone(),
+        Defined {
+            name: written.name.trim().into(),
+            children,
+            from,
+            items: listed,
+            newest,
+        },
+    );
+    Some(written.key.clone())
+}
+
 fn collection_setups(
     document: &Document,
     items: &mut BTreeMap<ItemId, ItemAtSource>,
