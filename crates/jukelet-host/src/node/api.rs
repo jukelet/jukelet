@@ -145,7 +145,7 @@ impl Node {
     /// `progress.finish`: marks an item finished for a profile (F-PRG-5).
     pub fn finish_progress(&mut self, finish: &Finish) -> Result<(), Error> {
         self.known_profile(&finish.profile)?;
-        if !self.core.knows(finish.item) {
+        if !self.core.knows(finish.item) && !self.core.in_series(finish.item) {
             return Err(Error {
                 kind: ErrorKind::Validation,
                 message: format!("the node does not know the item '{}'", finish.item),

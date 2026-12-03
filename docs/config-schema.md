@@ -850,14 +850,17 @@ series:
   counted, so the count is full when a press has nothing left to play. A press when every entry is finished, or before
   the series has any, plays nothing, marks the key refused and says `SeriesRefused` (D65); the badge then reads "70/70".
   The draft's gesture `play.continue-series` with `with: { series }` is not built: the placement does what it would.
-- The API (row D4): the query `series.entries` gives a series' list after the corrections, with its seasons, the time
-  it was last listed and, for a `profile` given, how far that profile got in each entry. `progress.finish` marks an
-  item finished for a profile, where it was left staying; `series.step-back` makes the last entry, in the series'
-  order, that a profile finished unfinished and from its start, so that it plays next; `series.restart` starts every
-  entry the profile began from its beginning, unfinished, and raises the reset generation of each such record (ADR
-  0012), which merging between nodes will read; `series.refresh` has the series listed now. A series, a profile that
-  no station offers, or an item the node does not know is refused with `no-such-series`, `no-such-profile` or
-  `unknown-item`. Each change of a record says `ProgressCorrected`, and the keys show it at once.
+- The API (row D4): the query `series.entries` gives a series' list after the corrections, with its seasons, the time it
+  was last listed and, for a `profile` given, how far that profile got in each entry. `progress.finish` marks an item
+  finished for a profile, where it was left staying, also an entry its source no longer lists; `series.step-back` makes
+  the last entry, in the order of the series' list, that a profile finished unfinished and from its start. "Continue
+  series" plays it next when the entries before it are finished and, in mode `resume`, no other entry was left part-way,
+  which it resumes first; the list is the household's, so an entry that a station cannot play or hides from the profile
+  is stepped back as any other. `series.restart` starts every entry the profile began from its beginning, unfinished,
+  keeping what is known of its length, and raises the reset generation of each such record (ADR 0012), which merging
+  between nodes will read; `series.refresh` has the series listed now. A series, a profile that no station offers, or an
+  item the node does not know is refused with `no-such-series`, `no-such-profile` or `unknown-item`. Each change of a
+  record says `ProgressCorrected`, and the keys show it at once.
 
 ### Layers as built
 

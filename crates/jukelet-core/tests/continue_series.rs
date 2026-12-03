@@ -794,6 +794,11 @@ fn a_parent_marks_an_entry_finished_steps_back_and_restarts_a_series() {
     });
     let restarted = corrected(&outputs);
     assert_eq!(restarted.len(), 12, "the records of episodes 1 to 12");
+    assert_eq!(
+        restarted[0].1.duration_ms,
+        Some(10 * MINUTE),
+        "what is known of an episode's length stays"
+    );
     assert!(
         restarted.iter().all(|(_, progress)| !progress.finished
             && progress.position_ms == 0
@@ -882,4 +887,31 @@ fn s_01_continue_a_series() {
         tile(&outputs).expect("the deck goes home").badges,
         count(0, 70)
     );
+}
+
+/// In mode `resume`, an entry left part-way is resumed before the one a step back unfinished; in mode `next`, an
+/// unfinished entry before it plays first. The step back still unfinishes the last finished (D65).
+#[test]
+fn a_step_back_comes_after_an_entry_left_part_way_or_an_earlier_unfinished_one() {
+    let mut kept = finished(1..=12);
+    kept.push(("mia", 13, progress(2 * MINUTE, false, 20)));
+    let mut core = start(json!({ "core.series.mode": "resume" }), 70, &kept);
+    let outputs = core.step(Input::StepBackSeries {
+        series: key("sam"),
+        profile: key("mia"),
+    });
+    assert_eq!(corrected(&outputs), [(12, progress(0, false, 12))]);
+    let (_, item, from) = asked(&press(&mut core)).expect("an episode plays");
+    assert_eq!((item, from), (episode(13), 2 * MINUTE));
+
+    let mut kept = finished(1..=10);
+    kept.extend(finished([12]));
+    let mut core = start(json!({}), 70, &kept);
+    let outputs = core.step(Input::StepBackSeries {
+        series: key("sam"),
+        profile: key("mia"),
+    });
+    assert_eq!(corrected(&outputs), [(12, progress(0, false, 12))]);
+    let (_, item, _) = asked(&press(&mut core)).expect("an episode plays");
+    assert_eq!(item, episode(11));
 }

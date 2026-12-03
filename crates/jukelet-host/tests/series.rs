@@ -186,7 +186,8 @@ fn a_parent_reads_and_corrects_a_series_through_the_api() {
     use jukelet_api::series::{Entries, Finish, Progress, Refresh, Restart, StepBack};
     let folder = folder("api");
     let plugins = Simulators::default();
-    let mut node = node(&folder, &plugins);
+    let node_at = node;
+    let mut node = node_at(&folder, &plugins);
     node.advance(Duration::from_millis(100));
     let sam: ConfigKey = "sam".parse().unwrap();
     let family: ConfigKey = "family".parse().unwrap();
@@ -237,10 +238,32 @@ fn a_parent_reads_and_corrects_a_series_through_the_api() {
         profile: family.clone(),
     })
     .expect("it restarts");
+    // The source lists other episodes now: the first is lost, and a parent may still mark it finished (ADR 0012).
+    plugins.changed.set(Some(seasons));
     node.refresh_series(&Refresh {
         series: sam.clone(),
     })
     .expect("it is listed again");
+    node.advance(Duration::from_millis(100));
+    let lost = |node: &Node| {
+        (entries(node).entries.into_iter())
+            .find(|entry| entry.item == item)
+            .expect("the first is kept")
+    };
+    assert!(lost(&node).lost);
+    // After a restart the node plays only what its sources list, and still takes the lost entry's progress.
+    node.shut_down();
+    drop(node);
+    let mut node = node_at(&folder, &plugins);
+    node.finish_progress(&Finish {
+        profile: family.clone(),
+        item,
+    })
+    .expect("a lost entry is marked finished");
+    assert_eq!(
+        lost(&node).progress.map(|progress| progress.finished),
+        Some(true)
+    );
 
     let reason = |error: jukelet_api::error::Error| error.reason.unwrap_or_default();
     let nowhere: ConfigKey = "nowhere".parse().unwrap();

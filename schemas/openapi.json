@@ -531,7 +531,7 @@
       },
       "Finish": {
         "additionalProperties": false,
-        "description": "`progress.finish`: mark an item finished for a profile (F-PRG-5). Where it was left stays.",
+        "description": "`progress.finish`: mark an item finished for a profile (F-PRG-5). Where it was left stays. The item is one the node\nknows, or an entry of a series that its source no longer lists.",
         "properties": {
           "item": {
             "type": "string"
@@ -1169,7 +1169,7 @@
       },
       "StepBack": {
         "additionalProperties": false,
-        "description": "`series.step-back`: make the last entry of a series that a profile finished unfinished and from its start, so that\n\"continue series\" plays it next (D65). Nothing changes when the profile finished none.",
+        "description": "`series.step-back`: make the last entry of a series' list that a profile finished unfinished and from its start\n(D65). \"Continue series\" plays it next when the entries before it are finished and, in mode `resume`, no other entry\nwas left part-way, which it resumes first. Nothing changes when the profile finished none.",
         "properties": {
           "profile": {
             "type": "string"
@@ -1569,7 +1569,7 @@
             "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
           }
         },
-        "summary": "`series.step-back`: make the last entry of a series that a profile finished unfinished and from its start, so that \"continue series\" plays it next (D65)"
+        "summary": "`series.step-back`: make the last entry of a series' list that a profile finished unfinished and from its start (D65)"
       }
     },
     "/api/v1/commands/station.switch-profile": {
