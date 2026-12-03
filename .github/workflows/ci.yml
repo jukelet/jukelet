@@ -201,6 +201,10 @@ jobs:
           set -o pipefail;
           cargo bench --locked --package jukelet-core --bench behaviours
           | tee -a "$GITHUB_STEP_SUMMARY"
+      - run: >
+          set -o pipefail;
+          cargo bench --locked --package jukelet-core --bench rules
+          | tee -a "$GITHUB_STEP_SUMMARY"
 
   # OSS-4 for Xtensa. The target exists only in Espressif's fork of the compiler, a nightly build that has no
   # prebuilt `core` for the target; hence the pinned version, `+esp` and `-Zbuild-std`.
