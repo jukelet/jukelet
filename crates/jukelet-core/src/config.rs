@@ -551,6 +551,8 @@ pub enum SlotActionDocument {
     Next,
     #[serde(rename = "playback.previous")]
     Previous,
+    #[serde(rename = "favourite.toggle")]
+    FavouriteToggle,
 }
 
 /// The template a screen chooses: a template's key, or `false` for none at all.
@@ -883,6 +885,9 @@ pub enum ActionDocument {
     /// Opens the screen of the station's selectable profiles (row A3).
     #[serde(rename = "profile.switcher")]
     ProfileSwitcher,
+    /// Marks what the station's output plays as a favourite of the active profile, or takes the mark away (D66).
+    #[serde(rename = "favourite.toggle")]
+    FavouriteToggle,
 }
 
 /// An item, by its Jukelet identifier or by where a source has it.
@@ -1217,6 +1222,7 @@ fn step(
         ActionDocument::Home => Action::Home,
         ActionDocument::Next => Action::Next,
         ActionDocument::Previous => Action::Previous,
+        ActionDocument::FavouriteToggle => Action::Favourite,
         ActionDocument::ProfileSwitcher => Action::Switcher,
         ActionDocument::VolumeStep => {
             return volume_step(true, taking, with, at, problem)
@@ -1666,6 +1672,9 @@ fn template(at: &str, written: &TemplateDocument) -> Result<Vec<Slot>, Vec<Probl
             }
             (Some(SlotActionDocument::Next), None) => SlotContent::Action(Action::Next),
             (Some(SlotActionDocument::Previous), None) => SlotContent::Action(Action::Previous),
+            (Some(SlotActionDocument::FavouriteToggle), None) => {
+                SlotContent::Action(Action::Favourite)
+            }
             (Some(SlotActionDocument::PlayPause), None) => match stepped {
                 Some(action) => SlotContent::Action(action),
                 None => continue,
@@ -1947,6 +1956,9 @@ pub fn validate_with(
                 }
                 (None, Some(ActionDocument::Next), _) => Some(Target::Action(Action::Next)),
                 (None, Some(ActionDocument::Previous), _) => Some(Target::Action(Action::Previous)),
+                (None, Some(ActionDocument::FavouriteToggle), _) => {
+                    Some(Target::Action(Action::Favourite))
+                }
                 (None, Some(ActionDocument::PlayPause), _) => stepped.map(Target::Action),
                 (None, Some(ActionDocument::VolumeStep | ActionDocument::VolumeSet), _) => {
                     stepped.map(Target::Action)
@@ -1961,6 +1973,14 @@ pub fn validate_with(
                 problem(
                     format!("{at}.icon"),
                     "the key of `playback.play-pause` shows what a press does, and takes no icon"
+                        .into(),
+                );
+            }
+            if placement.action == Some(ActionDocument::FavouriteToggle) && placement.icon.is_some()
+            {
+                problem(
+                    format!("{at}.icon"),
+                    "the key of `favourite.toggle` shows whether what plays is a favourite, and takes no icon"
                         .into(),
                 );
             }

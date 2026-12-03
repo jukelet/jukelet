@@ -1473,3 +1473,47 @@ fn the_household_says_when_an_item_is_finished() {
         );
     }
 }
+
+#[test]
+fn the_key_of_favourites_is_written_in_a_slot_or_as_a_placement_and_takes_no_icon_or_with() {
+    use jukelet_domain::screen::{Action, SlotContent, Target};
+
+    let document = with_templates(
+        "\
+templates:
+  player:
+    slots:
+      heart: { anchor: bottom-right, action: favourite.toggle }
+",
+    )
+    .replacen(
+        "    name: Music\n",
+        "    name: Music\n    template: player\n    placements:\n      \
+         heart: { action: favourite.toggle, label: Lubię }\n",
+        1,
+    );
+    let config = parse(&document, "home.yaml").unwrap();
+    let music = &config.screens[&key("music")];
+    assert_eq!(
+        music.slots()[0].content,
+        SlotContent::Action(Action::Favourite)
+    );
+    let heart = &music.placements()[0];
+    assert_eq!(heart.target, Some(Target::Action(Action::Favourite)));
+    assert_eq!(heart.label, "Lubię");
+
+    let wrong = household_with(
+        "        label: \"Która godzina?\"\n",
+        "        label: \"Która godzina?\"\n        action: favourite.toggle\n        \
+         icon: { emoji: \"💖\" }\n        with: { by: 1 }\n",
+    );
+    assert_eq!(
+        problems(&wrong),
+        [
+            "home.yaml:43:9: screens.stories.placements.clock.with: only the actions `volume.step`, \
+             `playback.play-pause` and `profile.switch` take `with`",
+            "home.yaml:42:9: screens.stories.placements.clock.icon: the key of `favourite.toggle` shows whether what \
+             plays is a favourite, and takes no icon",
+        ]
+    );
+}

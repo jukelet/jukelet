@@ -47,8 +47,8 @@ pub struct Badge {
     pub corner: Corner,
 }
 
-/// What a badge says. The kinds of F-TILE-3 are added with the features that know their state: limit, favourite,
-/// loading, new, series progress and max.
+/// What a badge says. The kinds of F-TILE-3 are added with the features that know their state: limit, loading, new
+/// and max.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum BadgeKind {
     /// What the tile stands for cannot be had: its source does not have the item. A press on it is refused.
@@ -64,6 +64,8 @@ pub enum BadgeKind {
     InProgress,
     /// How many entries of a series the active profile finished, of how many it has: "12/70" (F-PRG-7).
     Count { done: u32, total: u32 },
+    /// The item is a favourite of the active profile (F-ACT-14, D67).
+    Favourite,
 }
 
 /// How an owner badge draws its profile: the profile's emoji, or, for a profile without one, the first letter of its

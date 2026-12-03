@@ -269,6 +269,9 @@ fn cases() -> Vec<(&'static str, Tile, Option<Picture>)> {
     cases.extend([
         ("key-next", tile(Some("⏭"), ""), None),
         ("key-previous", tile(Some("⏮"), ""), None),
+        // The key of favourites shows whether what plays is a favourite of the active profile (D67).
+        ("key-favourite", tile(Some("🤍"), ""), None),
+        ("key-favourite-marked", tile(Some("❤️"), ""), None),
     ]);
 
     // Progress on an item's tile (F-PRG-7): finished, and begun, in the top left corner, beside a badge of the top
@@ -294,6 +297,24 @@ fn cases() -> Vec<(&'static str, Tile, Option<Picture>)> {
                     unavailable(Corner::TopRight),
                 ],
                 ..tile(None, "Kolorowe bajki")
+            },
+            None,
+        ),
+        // A favourite of the active profile (D67), in the top right corner, beside its progress.
+        (
+            "badge-favourite-in-progress",
+            Tile {
+                badges: vec![
+                    Badge {
+                        kind: BadgeKind::InProgress,
+                        corner: Corner::TopLeft,
+                    },
+                    Badge {
+                        kind: BadgeKind::Favourite,
+                        corner: Corner::TopRight,
+                    },
+                ],
+                ..tile(Some("🚒"), "Wielki pożar")
             },
             None,
         ),

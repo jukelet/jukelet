@@ -16,6 +16,7 @@ extern crate alloc;
 
 pub mod behaviour;
 pub mod config;
+pub mod favourite;
 pub mod gesture;
 pub mod light;
 mod navigation;
@@ -262,6 +263,13 @@ pub enum Input {
         series: ConfigKey,
         profile: ConfigKey,
     },
+    /// Someone asked for `item` to be a favourite of `profile`, or not to be one (D68): the mark is kept or taken away
+    /// ([`Event::FavouriteChanged`]). Asking for what is so already changes nothing and says nothing.
+    SetFavourite {
+        profile: ConfigKey,
+        item: ItemId,
+        favourite: bool,
+    },
     /// What the host's clock says now (ADR 0018): the core's only clock. The host reads it when the node starts, after
     /// the core's collections are restored, and again every few seconds while it runs; the time service of
     /// [`time`] makes of it the time it reports, with its confidence, and the household date.
@@ -477,6 +485,19 @@ pub enum Event {
         surface: SurfaceId,
         output: ConfigKey,
     },
+    /// `item` became a favourite of `profile`, or stopped being one (F-ACT-14): by a press on the key of favourites of
+    /// a station where the profile is active, or through the API.
+    FavouriteChanged {
+        profile: ConfigKey,
+        item: ItemId,
+        favourite: bool,
+    },
+    /// A press on the key of favourites changed nothing: the station's output plays and holds paused nothing of
+    /// Jukelet's. The key is marked as refused.
+    FavouriteRefused {
+        surface: SurfaceId,
+        output: ConfigKey,
+    },
     /// The store did not take what the core asked it to keep, for this reason; that state is lost if the node stops
     /// before it is written again.
     StateNotKept {
@@ -655,6 +676,8 @@ pub struct Core {
     pending: Vec<storage::Write>,
     /// How far each profile got in each item (ADR 0012).
     progresses: progress::Progresses,
+    /// The favourites of each profile (F-ACT-14).
+    favourites: favourite::Favourites,
     /// The series and the lists their recipes made (ADR 0012).
     series: series::AllSeries,
     /// The presses that entered a container whose entries were asked for, by surface.
@@ -797,6 +820,7 @@ impl Core {
             lockouts: BTreeMap::new(),
             pending: Vec::new(),
             progresses: progress::Progresses::new(setup.finished_rule),
+            favourites: favourite::Favourites::default(),
             series: series::AllSeries::new(setup.series),
             entering: BTreeMap::new(),
             household_slots: setup.household_slots,
@@ -868,6 +892,11 @@ impl Core {
     /// The keys of the configuration's series.
     pub fn series_keys(&self) -> impl Iterator<Item = &ConfigKey> {
         self.series.keys()
+    }
+
+    /// The favourites of a profile, the one it marked last first (F-ACT-14).
+    pub fn favourites(&self, profile: &ConfigKey) -> Vec<ItemId> {
+        self.favourites.of(profile)
     }
 
     /// How far `profile` got in `item` (F-PRG-1), if it began it.
@@ -1258,6 +1287,33 @@ impl Core {
             }
             Pressed::Next => self.skip(s, surface, key, 1),
             Pressed::Previous => self.skip(s, surface, key, -1),
+            Pressed::Favourite => {
+                // What the station's output plays or holds paused, also while it starts: the item of its session,
+                // which for a queue is the entry, not its container (D66).
+                let Some(item) = self.playback.session(&output).map(|session| session.item())
+                else {
+                    self.stations[s].navigation.refuse(surface, key);
+                    return vec![Output::Event(Event::FavouriteRefused { surface, output })];
+                };
+                let profile = self.stations[s].active.clone();
+                let favourite = !self.favourites.is(&profile, item);
+                self.set_favourite(profile, item, favourite)
+            }
+        }
+    }
+
+    /// Marks `item` as a favourite of `profile`, or takes the mark away, and says so if that changed anything.
+    fn set_favourite(&mut self, profile: ConfigKey, item: ItemId, favourite: bool) -> Vec<Output> {
+        match self.favourites.set(&profile, item, favourite) {
+            Some(write) => {
+                self.keep(write);
+                vec![Output::Event(Event::FavouriteChanged {
+                    profile,
+                    item,
+                    favourite,
+                })]
+            }
+            None => Vec::new(),
         }
     }
 
@@ -2181,6 +2237,14 @@ impl Core {
                 records,
             } => match collection.as_str() {
                 PIN => self.restore_lockouts(&records),
+                favourite::COLLECTION => (self.favourites.restore(records).into_iter())
+                    .map(|key| {
+                        Output::Event(Event::StateNotRead {
+                            collection: collection.clone(),
+                            key,
+                        })
+                    })
+                    .collect(),
                 progress::COLLECTION | series::COLLECTION | time::COLLECTION => {
                     let date = self.clock.now().map(|now| now.date);
                     let unread = match collection.as_str() {
@@ -2279,6 +2343,11 @@ impl Core {
                 self.series.not_listed(&series);
                 Vec::new()
             }
+            Input::SetFavourite {
+                profile,
+                item,
+                favourite,
+            } => self.set_favourite(profile, item, favourite),
             Input::RefreshSeries { series } => match self.series.refresh(&series) {
                 Some(true) => vec![Output::Effect(Effect::ListSeries { series })],
                 _ => Vec::new(),
@@ -2577,6 +2646,7 @@ impl Core {
                 profile,
                 &self.behaviours,
                 &self.progresses,
+                &self.favourites,
                 &self.series,
             ));
         }
@@ -2723,6 +2793,7 @@ fn pin_screen(profile: &Profile, shown: PinShown, slots: &[Slot]) -> Screen {
 /// it with [`Input::Restored`]. Journals are not read at the start; history is read where it is shown.
 pub const RESTORED: &[&str] = &[
     PIN,
+    favourite::COLLECTION,
     progress::COLLECTION,
     series::COLLECTION,
     time::COLLECTION,
