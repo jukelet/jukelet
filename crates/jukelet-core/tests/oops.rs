@@ -18,7 +18,7 @@ const PARTY: &str = "itm_0000000000000000000000000a";
 const LULLABY: &str = "itm_0000000000000000000000000b";
 /// An item the speaker cannot play.
 const FAR: &str = "itm_0000000000000000000000000c";
-/// The keys of the deck of 1 × 5.
+/// The keys of the deck of 1 × 6.
 const PARTY_KEY: usize = 0;
 const QUIET_KEY: usize = 1;
 const FAR_KEY: usize = 2;
@@ -146,7 +146,7 @@ fn start(config: &Config) -> Core {
     });
     core.step(Input::SurfaceAttached {
         surface: DECK,
-        grid: Grid::new(1, 5).unwrap(),
+        grid: Grid::new(1, 6).unwrap(),
         name: "deck".into(),
         station: config.stations[0].key.clone(),
     });
@@ -462,7 +462,7 @@ fn a_slot_of_oops_undoes_the_last_press() {
     written["household"] = json!({ "layout-template": "keys" });
     let config = config(written);
     let mut core = start(&config);
-    const SLOT: usize = 4;
+    const SLOT: usize = 5;
     let outputs = press(&mut core, SLOT);
     assert!(outputs.contains(&Output::Event(Event::OopsRefused { surface: DECK })));
     let party = play_of(&press(&mut core, PARTY_KEY));

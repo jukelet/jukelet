@@ -1758,7 +1758,11 @@ impl Node {
                             .push("oops: what played before the last press is back".into()),
                         Event::OopsRefused { .. } => self
                             .log
-                            .push("oops was refused: no press to undo, or what played before cannot play again".into()),
+                            .push(
+                                "oops was refused: no press was kept, its household.oops-within passed, or what \
+                                 played before cannot play again"
+                                    .into(),
+                            ),
                         Event::StepsRefused { step, .. } => self.log.push(format!(
                             "a press was refused at its step {}, and none of its steps ran",
                             step + 1

@@ -746,8 +746,23 @@ struct Before {
     /// What played of Jukelet's, or was starting; nothing if nothing did or something was paused.
     played: Option<playback::Left>,
     volume: Option<u8>,
-    /// The item the press started, its owner, and the owner's record of it before the press.
-    started: Option<(ConfigKey, ItemId, Option<progress::Progress>)>,
+    /// What the press started, if it started an item.
+    started: Option<Started>,
+}
+
+/// The item a press started, for its owner, with the entries of its queue that follow it, each with the record the
+/// owner had of it before the press: an oops puts back those that played since (D72).
+#[derive(Debug, Clone)]
+struct Started {
+    owner: ConfigKey,
+    /// The item first, then the entries after it.
+    records: Vec<(ItemId, Option<progress::Progress>)>,
+}
+
+impl Started {
+    fn item(&self) -> ItemId {
+        self.records[0].0
+    }
 }
 
 impl Station {
@@ -1118,9 +1133,13 @@ impl Core {
             let refused = outputs.iter().any(refuses);
             if started.is_some() || (steps && !refused) {
                 before.started = started.and_then(|item| {
-                    let owner = self.playback.session(&output)?.owner.clone();
-                    let record = self.progresses.get(&owner, item).copied();
-                    Some((owner, item, record))
+                    let session = self.playback.session(&output)?;
+                    let owner = session.owner.clone();
+                    let records = (core::iter::once(item)
+                        .chain(session.following().iter().copied()))
+                    .map(|entry| (entry, self.progresses.get(&owner, entry).copied()))
+                    .collect();
+                    Some(Started { owner, records })
                 });
                 self.stations[s].before = Some(before);
             }
@@ -1132,9 +1151,10 @@ impl Core {
     /// something there plays again from where it was, for its owner, unless it still plays: a list that only set the
     /// volume left it so. If nothing played, the output stops, as long as it still plays what the press started or an
     /// entry of its queue, so that what another client plays since is left alone. The volume goes back to what it was,
-    /// within the ceiling now. While the output still plays what the press started, the owner's record of that item
-    /// is put back as it was before the press, and no more of what plays is noted; once it has ended, its record is
-    /// left, as it may have been changed since on another station. Refused, with the key marked, when no press is
+    /// within the ceiling now. While the output still plays what the press started, or an entry of its queue after it,
+    /// the owner's records of the item and of the entries played since are put back as they were before the press,
+    /// and no more of what plays is noted; once all of it has ended, the records are left, as they may have been
+    /// changed since on another station. Refused, with the key marked, when no press is
     /// kept, the household's time has passed, or what played cannot play again; in the last case nothing changes and
     /// the press stays kept.
     fn oops(&mut self, s: usize, surface: SurfaceId, key: usize) -> Vec<Output> {
@@ -1150,11 +1170,19 @@ impl Core {
             && self.playback.current_play(&output) == before.play;
         // Whether the output still plays, or has paused, what the press started, or an entry of its queue after it.
         let still = !kept
-            && (before.started.as_ref()).is_some_and(|(owner, item, _)| {
+            && (before.started.as_ref()).is_some_and(|started| {
                 session.is_some_and(|session| {
-                    session.owner == *owner && (session.item() == *item || session.queued(*item))
+                    session.owner == started.owner
+                        && (session.item() == started.item() || session.queued(started.item()))
                 })
             });
+        // The entries played since the press: up to the one that plays now.
+        let played_since = match (&before.started, session) {
+            (Some(started), Some(session)) if still => (started.records.iter())
+                .position(|(item, _)| *item == session.item())
+                .map_or(1, |at| at + 1),
+            _ => 0,
+        };
         // Taken from its owner's progress before it is replaced, which would note where it was.
         if still {
             self.playback.track(&output, false);
@@ -1190,11 +1218,12 @@ impl Core {
             outputs.push(Output::Event(Event::OopsRefused { surface }));
             return outputs;
         }
-        if still
-            && let Some((owner, item, record)) = &before.started
-            && let Some(write) = self.progresses.put_back(owner, *item, *record)
-        {
-            self.pending.push(write);
+        if let Some(started) = &before.started {
+            for (item, record) in &started.records[..played_since] {
+                if let Some(write) = self.progresses.put_back(&started.owner, *item, *record) {
+                    self.pending.push(write);
+                }
+            }
         }
         outputs.push(Output::Event(Event::Undone { surface }));
         outputs
