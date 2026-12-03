@@ -1330,6 +1330,11 @@ impl Node {
         self.log.extend(unwritten);
         self.learn_artwork_urls(urls);
         self.describe_again = (!unreached.is_empty()).then_some(DESCRIBE_AGAIN);
+        // The artwork of an item reached again, which could not be had while its source was away, is asked for again
+        // at once (found by the reviews of A3's artwork).
+        for id in only.difference(&unreached) {
+            self.pictures.renew(*id);
+        }
         self.unreached = unreached;
         self.away = away;
         let answered = (items.iter())
@@ -2652,17 +2657,21 @@ impl Node {
         let origin = match self.artwork_urls.get(&item) {
             // While the internet is away the cache alone gives what is on it, so that its fetches do not wait in vain;
             // what is on the local network is fetched.
-            Some(url) if !self.told.internet && address_needs_internet(url) => Had::Kept,
+            Some(url) if !self.told.internet && address_needs_internet(url) => {
+                Had::Kept("the internet is away")
+            }
             // An item shown as the cache kept it has not been described by its source since the node started, so the
             // node does not know whether the source hands its picture over: the cache gives it until the source
             // describes the item (found by the review of A3's artwork).
-            None if self.from_cache.contains(&item) => Had::Kept,
+            None if self.from_cache.contains(&item) => {
+                Had::Kept("its source has not described it since the node started")
+            }
             // Had before in this run and kept: its source is not asked again for it (found by the review of A3's
             // artwork).
             None if self.pictures.had(item)
                 && (self.cache.as_ref()).is_some_and(|cache| cache.has_artwork(item)) =>
             {
-                Had::Kept
+                Had::Kept("the cache has it")
             }
             Some(url) => Had::Url(url.clone()),
             None => {
@@ -2696,7 +2705,7 @@ impl Node {
                 });
                 match handed {
                     Some(bytes) => Had::Bytes(bytes),
-                    None => Had::Kept,
+                    None => Had::Kept("its source cannot give it now"),
                 }
             }
         };
