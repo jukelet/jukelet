@@ -229,6 +229,8 @@ pub(crate) struct Pictures {
     /// The pictures of items that failed, with how many times in a row and the look at which they are asked for
     /// again.
     failures: BTreeMap<ImageRef, (u32, u32)>,
+    /// The pictures of items asked for in a way their source no longer gives, whose answers are dropped.
+    stale: BTreeSet<ImageRef>,
     /// How many jobs were handed to the worker, for the tests.
     #[cfg(test)]
     jobs: usize,
@@ -251,6 +253,7 @@ impl Pictures {
             forgotten: Vec::new(),
             retried: BTreeMap::new(),
             failures: BTreeMap::new(),
+            stale: BTreeSet::new(),
             #[cfg(test)]
             jobs: 0,
         }
@@ -265,12 +268,36 @@ impl Pictures {
     /// drawn again, which asks for it.
     pub(crate) fn renew(&mut self, item: ItemId) {
         let image = ImageRef::Artwork(item);
-        if matches!(self.known.get(&image), Some(Known::Failed { .. })) {
-            self.known.remove(&image);
-            self.failures.remove(&image);
-            self.artworks.retain(|asked| *asked != image);
-            self.answered.push((image, Outcome::Retry));
+        match self.known.get(&image) {
+            Some(Known::Failed { .. }) => self.forget_failed(image),
+            // What is being read was asked for the old way: its answer is dropped and the picture asked for again.
+            Some(Known::Reading) => {
+                self.stale.insert(image);
+            }
+            _ => {}
         }
+    }
+
+    /// Asks again at once for the artwork of items that could not be had, as when the network is back.
+    pub(crate) fn renew_failed(&mut self) {
+        let failed: Vec<ImageRef> = (self.known.iter())
+            .filter(|(image, known)| {
+                matches!(image, ImageRef::Artwork(_)) && matches!(known, Known::Failed { .. })
+            })
+            .map(|(image, _)| image.clone())
+            .collect();
+        for image in failed {
+            self.forget_failed(image);
+        }
+    }
+
+    /// Forgets a picture of an item that failed, and how often it did, and has its tiles drawn again, which asks for
+    /// it.
+    fn forget_failed(&mut self, image: ImageRef) {
+        self.known.remove(&image);
+        self.failures.remove(&image);
+        self.artworks.retain(|asked| *asked != image);
+        self.answered.push((image, Outcome::Retry));
     }
 
     /// Whether the service knows the picture: read, being read, or failed.
@@ -460,6 +487,10 @@ impl Pictures {
         let mut changed = Vec::new();
         let mut log = Vec::new();
         for (image, outcome) in answers {
+            if !matches!(outcome, Outcome::Retry) && self.stale.remove(&image) {
+                self.forget_failed(image);
+                continue;
+            }
             if let ImageRef::Artwork(_) = image {
                 match &outcome {
                     Outcome::Failed { .. } => {
@@ -630,15 +661,7 @@ fn start() -> std::io::Result<Worker> {
         .name("jukelet-artwork".into())
         .spawn(move || {
             while let Ok(job) = fetched.recv() {
-                // A fault in fetching or keeping a picture must not take the thread, and with it every cover, along;
-                // the picture is asked for again later.
-                let outcome = catch_unwind(AssertUnwindSafe(|| {
-                    answer(&job.image, job.folder, job.seen, job.full, job.artwork)
-                }))
-                .unwrap_or_else(|_| Outcome::Failed {
-                    reason: "reading it failed".into(),
-                    seen: Seen::default(),
-                });
+                let outcome = answer(&job.image, job.folder, job.seen, job.full, job.artwork);
                 if fetcher.send((job.image, outcome)).is_err() {
                     return;
                 }
@@ -676,8 +699,16 @@ fn answer(
 ) -> Outcome {
     match (image, folder, artwork) {
         (ImageRef::File(path), Some(folder), _) => read_file(&folder, path, seen, full),
+        // A fault in fetching or keeping a picture must not take its thread, and with it every picture, along; the
+        // picture is asked for again later (found by the reviews of A3's artwork).
         (ImageRef::Artwork(item), _, Some((origin, cache))) => {
-            read_artwork(*item, origin, cache.as_ref())
+            catch_unwind(AssertUnwindSafe(|| {
+                read_artwork(*item, origin, cache.as_ref())
+            }))
+            .unwrap_or_else(|_| Outcome::Failed {
+                reason: "reading it failed".into(),
+                seen: Seen::default(),
+            })
         }
         _ => Outcome::Failed {
             reason: "the picture was asked for without saying where it is".into(),
@@ -1178,5 +1209,37 @@ mod tests {
         pictures.ask_artwork(item(ARTWORKS), Origin::Kept);
         assert!(pictures.knows(&ImageRef::Artwork(item(0))));
         assert!(!pictures.knows(&ImageRef::Artwork(item(1))));
+    }
+
+    #[test]
+    fn failed_artwork_is_asked_for_again_at_once_when_renewed_and_a_stale_answer_is_dropped() {
+        let mut pictures = Pictures::new(None);
+        let source = "radio".parse().unwrap();
+        let away = ItemId::derive(&source, "away");
+        let moved = ItemId::derive(&source, "moved");
+        pictures.ask_artwork(away, Origin::Kept);
+        assert!(pictures.wait(Duration::from_secs(20)));
+        pictures.take();
+        // The network is back: asked for again without its wait.
+        pictures.renew_failed();
+        assert!(!pictures.knows(&ImageRef::Artwork(away)));
+        // A picture being read when its source says another way to have it: the answer is dropped.
+        pictures.ask_artwork(moved, Origin::Bytes(dot()));
+        pictures.renew(moved);
+        assert!(pictures.wait(Duration::from_secs(20)));
+        let (changed, _) = pictures.take();
+        assert!(!pictures.knows(&ImageRef::Artwork(moved)));
+        assert!(
+            changed
+                .iter()
+                .any(|change| change.image == ImageRef::Artwork(away))
+        );
+        let (changed, _) = pictures.take();
+        assert!(
+            changed
+                .iter()
+                .any(|change| change.image == ImageRef::Artwork(moved)),
+            "its tiles are drawn again"
+        );
     }
 }

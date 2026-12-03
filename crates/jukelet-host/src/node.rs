@@ -711,6 +711,11 @@ impl Node {
         {
             self.describe_unreached();
         }
+        // The artwork that could not be had while they were away is asked for again at once, not after its wait
+        // (found by the review of A3's artwork).
+        if (internet && !self.told.internet) || (local && !self.told.local) {
+            self.pictures.renew_failed();
+        }
         // A source that says it cannot reach its service may be the first to see the network go.
         if let Some(probe) = &self.probe
             && self.away.difference(&self.told.away).next().is_some()
@@ -1163,6 +1168,9 @@ impl Node {
         }
         // The pictures in use are read again now and then, whatever the core waits for.
         self.pictures.advance(elapsed);
+        if let Some(cache) = &self.cache {
+            cache.trim_if_wanted();
+        }
         self.fetch_artwork(ARTWORK_AT_ONCE);
         if let Some(left) = self.describe_again {
             match left.checked_sub(elapsed) {
@@ -2136,8 +2144,7 @@ impl Node {
             self.entries_at.remove(&item);
             if !self.config.items.iter().any(|known| known.id == item) {
                 self.artwork_urls.remove(&item);
-            }
-            if !self.config.items.iter().any(|known| known.id == item) {
+                self.artwork_refused.remove(&item);
                 self.titles.remove(&item);
             }
         }
@@ -2653,9 +2660,6 @@ impl Node {
                     .find(|known| known.id == item)
                     .map(|known| (known.source.clone(), known.external.clone()))
                     .or_else(|| self.entries_at.get(&item).cloned());
-                // A source that refused it, for a reason other than being away, is not asked again while the node runs,
-                // unless it says another way to have it.
-                let at = at.filter(|_| !self.artwork_refused.contains_key(&item));
                 let handed = at.and_then(|(source, external)| {
                     let instance = self.sources.get_mut(&source)?;
                     match instance.plugin.artwork(external.clone()) {
@@ -2665,6 +2669,8 @@ impl Node {
                         }
                         // Said when it is not the source being away, whose tiles say so.
                         Err(PluginError::Unreachable(_) | PluginError::Timeout) => None,
+                        // Asked again after the image service's wait, as any failure: a source that throttles or wants
+                        // to be authorised gives it later (found by the review of A3's artwork).
                         Err(error) => {
                             // Said once, not each time the artwork is asked for again.
                             let line = format!(

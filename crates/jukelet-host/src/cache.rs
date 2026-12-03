@@ -50,6 +50,10 @@ pub struct Cache {
     /// When the folder was last trimmed, in seconds since 1970: it is trimmed when it is over its bound, and at least
     /// once a day, so that files unused for a life go.
     trimmed: Arc<AtomicI64>,
+    /// Whether a picture kept on the thread of the image service took the folder over its bound or past its daily
+    /// trim: the trim is left to the node's thread, [`Cache::trim_if_wanted`], so that the node does not wait for it
+    /// on the count's lock in the middle of a press (found by the review of A3's artwork).
+    wanted: Arc<AtomicBool>,
 }
 
 impl Cache {
@@ -69,6 +73,7 @@ impl Cache {
             total: Default::default(),
             unsaid: Default::default(),
             trimmed: Default::default(),
+            wanted: Default::default(),
         };
         cache.trim();
         Ok(cache)
@@ -133,12 +138,13 @@ impl Cache {
             item: described,
         };
         let text = serde_json::to_vec(&kept).map_err(|error| error.to_string())?;
-        self.write(&path, &text)
+        self.write(&path, &text, true)
     }
 
     /// Writes a file of the cache: beside and renamed, so that a power cut leaves the old file or the new one, never
-    /// half of one.
-    fn write(&self, path: &Path, text: &[u8]) -> Result<(), String> {
+    /// half of one. A folder over its bound is trimmed now when `trim_here`, and otherwise at the next
+    /// [`Cache::trim_if_wanted`].
+    fn write(&self, path: &Path, text: &[u8], trim_here: bool) -> Result<(), String> {
         let mut fresh = path.as_os_str().to_owned();
         fresh.push(".new");
         let fresh = PathBuf::from(fresh);
@@ -169,9 +175,19 @@ impl Cache {
         self.said.store(false, Ordering::Relaxed);
         let trimmed = self.trimmed.load(Ordering::Relaxed);
         if total > self.bound || seconds(SystemTime::now()).abs_diff(trimmed) > USED.as_secs() {
-            self.trim();
+            match trim_here {
+                true => self.trim(),
+                false => self.wanted.store(true, Ordering::Relaxed),
+            }
         }
         Ok(())
+    }
+
+    /// Trims the folder if a picture kept on another thread wanted it; on the node's thread.
+    pub fn trim_if_wanted(&self) {
+        if self.wanted.swap(false, Ordering::Relaxed) {
+            self.trim();
+        }
     }
 
     /// Whether a failure to write is the first since the last write that succeeded: a folder that cannot be written
@@ -207,7 +223,7 @@ impl Cache {
             touch(&path);
             return;
         }
-        if let Err(error) = self.write(&path, bytes)
+        if let Err(error) = self.write(&path, bytes, false)
             && self.first_failure()
         {
             *self
@@ -560,6 +576,21 @@ mod tests {
         let _cache = Cache::open(&path).unwrap();
         assert!(!left.exists());
         assert!(writing.exists());
+    }
+
+    #[test]
+    fn a_picture_over_the_bound_leaves_the_trim_to_the_nodes_thread() {
+        let path = folder("wanted");
+        let mut cache = Cache::open(&path).unwrap();
+        cache.bound = 10;
+        let item = station("Trójka").id;
+        cache.keep_artwork(item, &[7; 100]);
+        assert!(
+            cache.picture(item).exists(),
+            "not trimmed on the image service's thread"
+        );
+        cache.trim_if_wanted();
+        assert!(!cache.picture(item).exists());
     }
 
     #[test]
