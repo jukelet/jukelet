@@ -19,8 +19,11 @@
 
   let { shown, onpress }: Props = $props();
 
-  /** The key held down and its timer of a long press, and whether the long press was sent. */
-  let held: { key: number; timer: ReturnType<typeof setTimeout>; sent: boolean } | undefined;
+  /** The key held down and its timer of a long press, whether the long press was sent, and whether the button came
+   * up, so that the click that follows decides. */
+  let held:
+    | { key: number; timer: ReturnType<typeof setTimeout>; sent: boolean; released: boolean }
+    | undefined;
   /** The key whose click waits for a second one, and its timer. */
   let waiting: { key: number; at: string; timer: ReturnType<typeof setTimeout> } | undefined = $state();
 
@@ -29,23 +32,54 @@
     return `${shown.screen} ${shown.page}`;
   }
 
-  function down(key: number): void {
-    letGo();
+  function down(event: PointerEvent, key: number): void {
+    // A new press: whatever was held before is over.
+    if (held) {
+      clearTimeout(held.timer);
+      held = undefined;
+    }
+    // Only the primary button presses, as only it clicks.
+    if (event.button !== 0) {
+      return;
+    }
     const then = at();
     const timer = setTimeout(() => {
       if (held?.key === key && at() === then) {
         held.sent = true;
+        // A key that waits for a second click acts first, as on the node.
+        endWait();
         onpress(key, "long-press");
       }
     }, shown["long-press-ms"]);
-    held = { key, timer, sent: false };
+    held = { key, timer, sent: false, released: false };
   }
 
-  /** The finger left the key before a long press: no long press. */
+  /** The button came up on the key: the click that follows is the press, or ends the long press that was sent. */
+  function up(): void {
+    if (held) {
+      clearTimeout(held.timer);
+      held.released = true;
+    }
+  }
+
+  /** The pointer left the key while down, or was taken away: no long press, and no click of it to swallow. (A touch
+   * leaves the key after it comes up and before its click, which then decides.) */
   function letGo(): void {
-    if (held && !held.sent) {
+    if (held && !held.released) {
       clearTimeout(held.timer);
       held = undefined;
+    }
+  }
+
+  /** Ends the wait of a key for a second click, as a press, unless the surface turned meanwhile. */
+  function endWait(): void {
+    if (waiting) {
+      clearTimeout(waiting.timer);
+      const first = waiting;
+      waiting = undefined;
+      if (first.at === at()) {
+        onpress(first.key, "press");
+      }
     }
   }
 
@@ -91,7 +125,8 @@
       class:waiting={waiting?.key === index}
       aria-label={key.text || "Empty key"}
       aria-busy={key.live === "starting" ? "true" : undefined}
-      onpointerdown={() => down(index)}
+      onpointerdown={(event) => down(event, index)}
+      onpointerup={up}
       onpointerleave={letGo}
       onpointercancel={letGo}
       onclick={() => click(index)}

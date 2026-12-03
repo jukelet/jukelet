@@ -109,21 +109,82 @@ describe("a control surface in the browser", () => {
       const onpress = vi.fn();
       render(Surface, { shown, onpress });
       const key = screen.getByRole("button", { name: "Scale" });
-      await fireEvent.pointerDown(key);
+      await fireEvent.pointerDown(key, { button: 0 });
       vi.advanceTimersByTime(LONG_PRESS_MS - 1);
       expect(onpress).not.toHaveBeenCalled();
       vi.advanceTimersByTime(1);
       expect(onpress.mock.calls).toEqual([[1, "long-press"]]);
+      // A touch comes up, leaves the key, and then clicks: the click ends the long press.
+      await fireEvent.pointerUp(key);
+      await fireEvent.pointerLeave(key);
       await fireEvent.click(key);
       expect(onpress.mock.calls).toEqual([[1, "long-press"]]);
       // A key let go of before the time is a press.
-      await fireEvent.pointerDown(key);
+      await fireEvent.pointerDown(key, { button: 0 });
       vi.advanceTimersByTime(LONG_PRESS_MS / 2);
+      await fireEvent.pointerUp(key);
       await fireEvent.click(key);
       vi.advanceTimersByTime(LONG_PRESS_MS);
       expect(onpress.mock.calls).toEqual([
         [1, "long-press"],
         [1, "press"],
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("presses with the primary button only, and forgets a long press whose pointer left the key", async () => {
+    vi.useFakeTimers();
+    try {
+      const onpress = vi.fn();
+      render(Surface, { shown, onpress });
+      const key = screen.getByRole("button", { name: "Scale" });
+      // A right click sends nothing, now or later.
+      await fireEvent.pointerDown(key, { button: 2 });
+      await fireEvent.pointerUp(key, { button: 2 });
+      vi.advanceTimersByTime(LONG_PRESS_MS * 2);
+      expect(onpress).not.toHaveBeenCalled();
+      // A long press dragged off the key: a later click from the keyboard is a press.
+      await fireEvent.pointerDown(key, { button: 0 });
+      vi.advanceTimersByTime(LONG_PRESS_MS);
+      await fireEvent.pointerLeave(key);
+      await fireEvent.click(key);
+      expect(onpress.mock.calls).toEqual([
+        [1, "long-press"],
+        [1, "press"],
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("sends the press of a key that waits before the long press of another", async () => {
+    vi.useFakeTimers();
+    try {
+      const onpress = vi.fn();
+      const slow: Shown = {
+        ...shown,
+        keys: shown.keys.map((key, index) => ({
+          ...key,
+          "double-press": index === 1,
+        })),
+        "long-press-ms": 300,
+        "double-press-ms": 600,
+      };
+      render(Surface, { shown: slow, onpress });
+      await fireEvent.click(screen.getByRole("button", { name: "Scale" }));
+      await fireEvent.pointerDown(
+        screen.getByRole("button", { name: "Twinkle, Twinkle, playing" }),
+        {
+          button: 0,
+        },
+      );
+      vi.advanceTimersByTime(300);
+      vi.advanceTimersByTime(600);
+      expect(onpress.mock.calls).toEqual([
+        [1, "press"],
+        [0, "long-press"],
       ]);
     } finally {
       vi.useRealTimers();
