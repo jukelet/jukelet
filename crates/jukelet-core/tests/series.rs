@@ -86,6 +86,7 @@ fn entry(
             forms: Vec::new(),
             item_type: None,
             has_children: false,
+            artwork: false,
         },
         number,
         released,

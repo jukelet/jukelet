@@ -41,6 +41,7 @@ fn item(id: &str, title: &str, scheme: Scheme) -> Item {
         }],
         item_type: None,
         has_children: false,
+        artwork: false,
     }
 }
 

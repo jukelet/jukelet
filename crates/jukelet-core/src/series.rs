@@ -448,6 +448,7 @@ impl AllSeries {
                 forms: entry.forms.clone(),
                 item_type: None,
                 has_children: false,
+                artwork: false,
             })
             .collect()
     }

@@ -1015,6 +1015,11 @@ impl<'a> OnOutput<'a> {
         self.playback.title(item)
     }
 
+    /// Whether the item's source has a picture of it.
+    pub(crate) fn artwork(&self, item: ItemId) -> bool {
+        self.playback.item(item).is_some_and(|item| item.artwork)
+    }
+
     /// Whether the item needs a connection that is away (ADR 0018).
     pub(crate) fn offline(&self, item: ItemId) -> bool {
         self.playback.offline(self.output, item)

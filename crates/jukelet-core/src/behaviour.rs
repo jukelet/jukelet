@@ -97,12 +97,14 @@ impl Value {
             Value::Icon(None) => Json::Null,
             Value::Icon(Some(Icon::Emoji(emoji))) => serde_json::json!({ "emoji": emoji }),
             Value::Icon(Some(Icon::Picture { image, instead })) => {
-                let ImageRef::File(file) = image;
                 let mut icon = Map::new();
                 if let Some(emoji) = instead {
                     icon.insert("emoji".into(), Json::String(emoji.clone()));
                 }
-                icon.insert("file".into(), Json::String(file.clone()));
+                // A behaviour names files only: the artwork of an item is no value of the configuration.
+                if let ImageRef::File(file) = image {
+                    icon.insert("file".into(), Json::String(file.clone()));
+                }
                 Json::Object(icon)
             }
         }

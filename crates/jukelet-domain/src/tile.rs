@@ -6,6 +6,7 @@
 //! So far it has an icon, a label, a live state, badges, and the widget it is, if it is one. Background images,
 //! progress and theme tokens are added as the features that need them are built.
 
+use crate::id::ItemId;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -125,4 +126,7 @@ pub enum Icon {
 pub enum ImageRef {
     /// A picture file, by its path relative to the folder of the configuration, with `/` between folders.
     File(String),
+    /// The picture an item's source has of it (NF-OFF-3): the host gets it from the source, or from its cache while
+    /// the source cannot give it. Until it has it, the tile is drawn as if it had no icon.
+    Artwork(ItemId),
 }
