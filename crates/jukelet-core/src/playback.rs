@@ -22,6 +22,7 @@
 //! back from playing to starting; what to do with a buffering that never ends is for stage C, with what the
 //! outputs report.
 
+use crate::behaviour::{Behaviours, Context, HIDDEN, Value};
 use crate::{Effect, Event, Output, PlayId, Refusal, SurfaceId, Transport};
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
@@ -987,6 +988,28 @@ impl<'a> OnOutput<'a> {
             Some(now) if now.asked.item == item => now.live,
             _ => Live::Idle,
         }
+    }
+
+    /// Whether an entry of a series plays here for `profile`: the core knows it, it is no container, the output plays
+    /// it, and `core.hidden` does not hide it from the profile (F-SRC-6). "Continue series" chooses among these
+    /// entries, queues them and counts them on its key, so that its count is full when it has nothing left to play.
+    pub(crate) fn usable(
+        &self,
+        entry: ItemId,
+        behaviours: &Behaviours,
+        profile: &ConfigKey,
+    ) -> bool {
+        (self.playback.item(entry)).is_some_and(|known| {
+            let context = Context {
+                profile: Some(profile),
+                item_type: known.item_type,
+                item: Some(entry),
+                ..Context::default()
+            };
+            !known.has_children
+                && self.playback.playable(self.output, known)
+                && behaviours.value(HIDDEN, &context) != Some(&Value::Boolean(true))
+        })
     }
 
     /// Whether the output plays a request of Jukelet's, which a press on play and pause would pause.

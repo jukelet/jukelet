@@ -464,14 +464,17 @@ impl AllSeries {
         )
     }
 
-    /// How many of a series' entries that can be played `profile` finished, and how many there are (F-PRG-7).
+    /// How many of a series' entries that `usable` lets play `profile` finished, and how many there are (F-PRG-7):
+    /// the entries [`to_play`](Self::to_play) chooses from, so that the count is full when it has none left.
     pub(crate) fn count(
         &self,
         key: &ConfigKey,
         progresses: &Progresses,
         profile: &ConfigKey,
+        usable: impl Fn(ItemId) -> bool,
     ) -> Option<(u32, u32)> {
-        let entries = self.playable(key)?;
+        let mut entries = self.playable(key)?;
+        entries.retain(|item| usable(*item));
         let done = (entries.iter())
             .filter(|item| {
                 progresses

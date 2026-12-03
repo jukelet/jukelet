@@ -1053,9 +1053,10 @@ fn tile(
         // How many entries of the series the active profile finished, of how many (F-PRG-7), in the top right corner:
         // the busy indicator takes the top left one while an entry starts.
         Some(Target::Series(series)) => {
+            let usable = |entry| playback.usable(entry, lead.behaviours, &lead.profile.key);
             (lead
                 .series
-                .count(series, lead.progresses, &lead.profile.key))
+                .count(series, lead.progresses, &lead.profile.key, usable))
             .map(|(done, total)| Badge {
                 kind: BadgeKind::Count { done, total },
                 corner: Corner::TopRight,

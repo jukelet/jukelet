@@ -327,8 +327,10 @@ pub enum Event {
         output: ConfigKey,
         item: ItemId,
     },
-    /// A press of "continue series" played nothing: the active profile finished every entry of the series, or it
-    /// has none yet (D65). The key is marked refused and shows the full count.
+    /// A press of "continue series" played nothing: the active profile finished every entry of the series that plays
+    /// on the station for it, or there is none yet (D65): the series has no entries yet, or none that the station's
+    /// output plays and the profile sees. The key is marked refused, and its count, which counts those entries, is
+    /// full.
     SeriesRefused {
         surface: SurfaceId,
         series: ConfigKey,
@@ -1287,17 +1289,7 @@ impl Core {
     /// output plays it, and the active profile sees it (`core.hidden`, F-SRC-6).
     fn usable(&self, s: usize, entry: ItemId) -> bool {
         let station = &self.stations[s];
-        (self.playback.item(entry)).is_some_and(|known| {
-            let context = Context {
-                profile: Some(&station.active),
-                item_type: known.item_type,
-                item: Some(entry),
-                ..Context::default()
-            };
-            !known.has_children
-                && self.playback.playable(&station.output, known)
-                && self.behaviours.value(HIDDEN, &context) != Some(&Value::Boolean(true))
-        })
+        (self.playback.on(&station.output)).usable(entry, &self.behaviours, &station.active)
     }
 
     /// The entries of a container's list on the station `s` that its active profile sees, in the order the list shows
