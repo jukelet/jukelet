@@ -557,3 +557,27 @@ fn the_virtual_surface_remembers_what_it_shows() {
         "there is no such key to press"
     );
 }
+
+#[test]
+fn a_simulated_device_says_which_request_it_has_and_whether_it_plays() {
+    let mut speakers = speakers();
+    let output = &mut speakers.output;
+    assert_eq!(output.current("jack"), None, "nothing was asked");
+    let request = PlayRequest {
+        play: 7,
+        form: file("/media/story.mp3"),
+        title: "Story".into(),
+        start_ms: 0,
+    };
+    output.play("jack".into(), request).unwrap();
+    assert_eq!(output.current("jack"), Some((7, false)), "still starting");
+    while output.tick() {}
+    assert_eq!(output.current("jack"), Some((7, true)));
+    output.pause("jack".into()).unwrap();
+    assert_eq!(output.current("jack"), Some((7, false)), "paused");
+    output.resume("jack".into()).unwrap();
+    assert_eq!(output.current("jack"), Some((7, true)));
+    output.stop("jack".into()).unwrap();
+    assert_eq!(output.current("jack"), None, "stopped");
+    assert_eq!(output.current("attic"), None, "no such device");
+}

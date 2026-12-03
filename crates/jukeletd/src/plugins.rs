@@ -597,7 +597,9 @@ const CLOCK_REPORTS: u64 = 1_000;
 /// The position of what a simulated output plays, moved by the real time while it plays and `speed` times as fast,
 /// so that a test of the program sees progress written (`simulated-output` with `settings: { speed }`). It starts
 /// where the request was asked to start, stands still while the request is paused or still starting, and ends with
-/// the request. A simulated output without it does not move, as in demo mode.
+/// the request. It reports the position every second of position, as outputs do while they play; a pause is not
+/// reported with a position of its own, so the node keeps the last report, up to a second of position before the
+/// pause. A simulated output without it does not move, as in demo mode.
 struct Clock {
     speed: u64,
     /// The request, how far it had played when it last stopped moving, and since when it moves.
@@ -643,6 +645,147 @@ impl Clock {
         {
             self.reported = Some(now);
             output.report_position(SIMULATED_DEVICE, played(from, since), None);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jukelet_plugin_api::types::{Encoding, LocalFile, PlayableForm};
+    use jukelet_sdk::{Recorder, Reported};
+
+    fn output() -> (SimulatedOutput, Recorder) {
+        let device = OutputDevice {
+            id: SIMULATED_DEVICE.into(),
+            name: "Browser".into(),
+            accepts: AcceptedForms {
+                local_files: true,
+                ..AcceptedForms::default()
+            },
+            volume: false,
+        };
+        let host = Recorder::new();
+        (
+            SimulatedOutput::new(vec![device], Box::new(host.clone())),
+            host,
+        )
+    }
+
+    fn request(play: u64, start_ms: u64) -> PlayRequest {
+        PlayRequest {
+            play,
+            form: PlayableForm::LocalFile(LocalFile {
+                path: "/media/story.mp3".into(),
+                encoding: Encoding::default(),
+            }),
+            title: "Story".into(),
+            start_ms,
+        }
+    }
+
+    /// One wake-up of the program at `ms` after `zero`, as `Linked::ticker` makes it.
+    fn wake(output: &mut SimulatedOutput, clock: &mut Clock, zero: Instant, ms: u64) {
+        output.tick();
+        clock.tick(output, zero + Duration::from_millis(ms));
+    }
+
+    /// The positions reported since the last call, with the request each is of.
+    fn positions(host: &Recorder) -> Vec<(u64, u64)> {
+        (host.take().into_iter())
+            .filter_map(|reported| match reported {
+                Reported::PositionChanged { play, position, .. } => {
+                    Some((play, position.elapsed_ms))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_clock_moves_the_position_from_the_start_while_it_plays_and_reports_every_second_of_it() {
+        let (mut output, host) = output();
+        let mut clock = Clock::new(10);
+        let zero = Instant::now();
+        output
+            .play(SIMULATED_DEVICE.into(), request(1, 5_000))
+            .unwrap();
+        // Starting: it does not move yet.
+        wake(&mut output, &mut clock, zero, 0);
+        assert_eq!(output.current(SIMULATED_DEVICE), Some((1, false)));
+        // Playing from here; the simulator says where it starts.
+        wake(&mut output, &mut clock, zero, 0);
+        assert_eq!(output.current(SIMULATED_DEVICE), Some((1, true)));
+        assert_eq!(positions(&host), [(1, 5_000)]);
+        for ms in [50, 80, 120, 160] {
+            wake(&mut output, &mut clock, zero, ms);
+        }
+        // 50 ms of real time is 500 ms of position; the next report waits for a second of position (100 ms).
+        assert_eq!(positions(&host), [(1, 5_500), (1, 6_600)]);
+    }
+
+    #[test]
+    fn a_clock_stands_still_while_paused_and_goes_on_from_there() {
+        let (mut output, host) = output();
+        let mut clock = Clock::new(10);
+        let zero = Instant::now();
+        output.play(SIMULATED_DEVICE.into(), request(1, 0)).unwrap();
+        wake(&mut output, &mut clock, zero, 0);
+        wake(&mut output, &mut clock, zero, 0);
+        wake(&mut output, &mut clock, zero, 200);
+        output.pause(SIMULATED_DEVICE.into()).unwrap();
+        wake(&mut output, &mut clock, zero, 300);
+        wake(&mut output, &mut clock, zero, 5_000);
+        assert_eq!(
+            positions(&host),
+            [(1, 0), (1, 2_000)],
+            "nothing while paused"
+        );
+        output.resume(SIMULATED_DEVICE.into()).unwrap();
+        wake(&mut output, &mut clock, zero, 6_000);
+        wake(&mut output, &mut clock, zero, 6_100);
+        // Paused at the wake-up 300 ms in: 3 s of position, and 1 s more since it went on.
+        assert_eq!(positions(&host), [(1, 4_000)]);
+    }
+
+    #[test]
+    fn a_clock_starts_a_new_request_where_it_is_asked_to_and_ends_with_it() {
+        let (mut output, host) = output();
+        let mut clock = Clock::new(10);
+        let zero = Instant::now();
+        output.play(SIMULATED_DEVICE.into(), request(1, 0)).unwrap();
+        wake(&mut output, &mut clock, zero, 0);
+        wake(&mut output, &mut clock, zero, 0);
+        wake(&mut output, &mut clock, zero, 500);
+        output
+            .play(SIMULATED_DEVICE.into(), request(2, 60_000))
+            .unwrap();
+        wake(&mut output, &mut clock, zero, 600);
+        wake(&mut output, &mut clock, zero, 700);
+        wake(&mut output, &mut clock, zero, 800);
+        assert_eq!(
+            positions(&host),
+            [(1, 0), (1, 5_000), (2, 60_000), (2, 61_000)]
+        );
+        output.stop(SIMULATED_DEVICE.into()).unwrap();
+        wake(&mut output, &mut clock, zero, 2_000);
+        assert_eq!(output.current(SIMULATED_DEVICE), None);
+        assert_eq!(positions(&host), [], "a stopped request does not move");
+    }
+
+    #[test]
+    fn the_speed_of_a_simulated_output_is_a_whole_number_from_1_to_1000() {
+        let linked = Linked::default();
+        let plugin: Slug = "simulated-output".parse().unwrap();
+        let with = |speed: serde_json::Value| {
+            let settings = Settings::from_iter([("speed".to_owned(), speed)]);
+            (linked.output(&plugin, &settings, Box::new(Recorder::new()))).map(|_| ())
+        };
+        assert_eq!(with(1.into()), Ok(()));
+        assert_eq!(with(1000.into()), Ok(()));
+        let refused = Err("'speed' is a whole number from 1 to 1000".to_owned());
+        for speed in [0.into(), 1001.into(), 2.5.into(), "fast".into()] {
+            assert_eq!(with(speed), refused);
         }
     }
 }
