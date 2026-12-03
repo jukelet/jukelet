@@ -129,3 +129,28 @@ fn the_api_names_the_gestures_as_the_configuration_does() {
     .unwrap();
     assert_eq!(press.gesture, Gesture::DoublePress);
 }
+
+#[test]
+fn a_long_press_keeps_its_time_whatever_else_the_node_waits_for() {
+    let mut home = household(&document());
+    // The story's start is under way, so the node counts time for it, in tenths of a second.
+    home.surface.borrow_mut().press("deck", 0, 0).unwrap();
+    home.node.pump();
+    home.node.advance(Duration::from_millis(300));
+    assert!(requests_play(&home.node.take_events()));
+    home.node.advance(Duration::from_millis(90));
+    // The 90 ms before the radio's key went down do not count towards its long press.
+    home.surface.borrow_mut().hold("deck", 0, 1).unwrap();
+    home.node.pump();
+    for _ in 0..29 {
+        home.node.advance(Duration::from_millis(20));
+    }
+    assert!(
+        !shows_switcher(&home.node.take_events()),
+        "580 ms is not a long press"
+    );
+    home.node.advance(Duration::from_millis(20));
+    assert!(shows_switcher(&home.node.take_events()));
+    home.surface.borrow_mut().release("deck", 0, 1).unwrap();
+    home.node.pump();
+}
