@@ -11,6 +11,7 @@
 use crate::behaviour::Explain;
 use crate::config::{Change, Overrides};
 use crate::error::Error;
+use crate::favourite::{Favourites, SetFavourite};
 use crate::node::Overview;
 use crate::playback::{NowPlaying, Stop};
 use crate::screen::Users;
@@ -63,6 +64,8 @@ pub fn operations(schemas: &mut SchemaGenerator) -> Vec<Described> {
         describe::<Screen>(schemas),
         describe::<Users>(schemas),
         describe::<Entries>(schemas),
+        describe::<Favourites>(schemas),
+        describe::<SetFavourite>(schemas),
         describe::<Finish>(schemas),
         describe::<Refresh>(schemas),
         describe::<Restart>(schemas),

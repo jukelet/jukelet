@@ -44,6 +44,7 @@ use axum::routing::{get, post};
 use jukelet_api::behaviour::Explain;
 use jukelet_api::config::{Change, Overrides};
 use jukelet_api::error::{Error, ErrorKind};
+use jukelet_api::favourite::{Favourites, SetFavourite};
 use jukelet_api::node::Overview;
 use jukelet_api::playback::{NowPlaying, Stop};
 use jukelet_api::screen::Users;
@@ -92,6 +93,11 @@ enum Ask {
     Press(Press, oneshot::Sender<Result<(), Error>>),
     Stop(Stop, oneshot::Sender<Result<(), Error>>),
     Finish(Finish, oneshot::Sender<Result<(), Error>>),
+    SetFavourite(SetFavourite, oneshot::Sender<Result<(), Error>>),
+    Favourites(
+        Favourites,
+        oneshot::Sender<Result<serde_json::Value, Error>>,
+    ),
     StepBack(StepBack, oneshot::Sender<Result<(), Error>>),
     Restart(Restart, oneshot::Sender<Result<(), Error>>),
     Refresh(Refresh, oneshot::Sender<Result<(), Error>>),
@@ -346,6 +352,10 @@ fn run(
             Ok(Ask::Press(press, answer)) => drop(answer.send(node.press(&press))),
             Ok(Ask::Stop(stop, answer)) => drop(answer.send(node.stop(&stop))),
             Ok(Ask::Finish(finish, answer)) => drop(answer.send(node.finish_progress(&finish))),
+            Ok(Ask::SetFavourite(set, answer)) => drop(answer.send(node.set_favourite(&set))),
+            Ok(Ask::Favourites(query, answer)) => {
+                drop(answer.send(node.favourites(&query).map(json)))
+            }
             Ok(Ask::StepBack(step, answer)) => drop(answer.send(node.step_back_series(&step))),
             Ok(Ask::Restart(restart, answer)) => drop(answer.send(node.restart_series(&restart))),
             Ok(Ask::Refresh(refresh, answer)) => drop(answer.send(node.refresh_series(&refresh))),
@@ -579,6 +589,13 @@ async fn command(State(api): State<Api>, Path(name): Path<String>, body: Bytes) 
                 .into_response_or_error(),
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
+        SetFavourite::NAME => match serde_json::from_slice::<SetFavourite>(&body) {
+            Ok(set) => answer(&api, |reply| Ask::SetFavourite(set, reply))
+                .await
+                .map(json)
+                .into_response_or_error(),
+            Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
+        },
         Finish::NAME => match serde_json::from_slice::<Finish>(&body) {
             Ok(finish) => answer(&api, |reply| Ask::Finish(finish, reply))
                 .await
@@ -647,6 +664,10 @@ async fn query(State(api): State<Api>, Path(name): Path<String>, uri: Uri) -> Re
         },
         Blocked::NAME => match read::<Blocked>(&uri) {
             Ok(query) => answer(&api, |reply| Ask::Blocked(query, reply)).await,
+            Err(error) => Err(error),
+        },
+        Favourites::NAME => match read::<Favourites>(&uri) {
+            Ok(query) => answer(&api, |reply| Ask::Favourites(query, reply)).await,
             Err(error) => Err(error),
         },
         Entries::NAME => match read::<Entries>(&uri) {

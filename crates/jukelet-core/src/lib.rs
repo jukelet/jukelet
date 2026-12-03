@@ -894,6 +894,11 @@ impl Core {
         self.series.keys()
     }
 
+    /// The title of an item the core knows, as its source describes it.
+    pub fn title(&self, item: ItemId) -> Option<&str> {
+        self.playback.title(item)
+    }
+
     /// The favourites of a profile, the one it marked last first (F-ACT-14).
     pub fn favourites(&self, profile: &ConfigKey) -> Vec<ItemId> {
         self.favourites.of(profile)

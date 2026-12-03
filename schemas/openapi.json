@@ -529,6 +529,60 @@
         ],
         "type": "object"
       },
+      "Favourite": {
+        "additionalProperties": false,
+        "description": "A favourite of a profile.",
+        "properties": {
+          "item": {
+            "type": "string"
+          },
+          "title": {
+            "description": "Its title, as its source describes it; nothing for an item the node does not know now, such as an entry of a\nlist that no surface shows. The mark stays until it is taken away.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "item"
+        ],
+        "type": "object"
+      },
+      "FavouriteList": {
+        "additionalProperties": false,
+        "description": "The favourites of a profile.",
+        "properties": {
+          "favourites": {
+            "description": "The one marked last first.",
+            "items": {
+              "$ref": "#/components/schemas/Favourite"
+            },
+            "type": "array"
+          },
+          "profile": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "profile",
+          "favourites"
+        ],
+        "type": "object"
+      },
+      "Favourites": {
+        "additionalProperties": false,
+        "description": "`profile.favourites`: the favourites of a profile, the one it marked last first.",
+        "properties": {
+          "profile": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "profile"
+        ],
+        "type": "object"
+      },
       "Finish": {
         "additionalProperties": false,
         "description": "`progress.finish`: mark an item finished for a profile (F-PRG-5). Where it was left stays. The item is one the node\nknows, or an entry of a series that its source no longer lists.",
@@ -1057,6 +1111,27 @@
         ],
         "type": "object"
       },
+      "SetFavourite": {
+        "additionalProperties": false,
+        "description": "`favourite.set`: mark an item as a favourite of a profile, or take the mark away (D68). Marking an item the node does\nnot know is refused with `unknown-item`; taking a mark away is not, so that a favourite whose item is gone can be\ntaken away. Asking for what is so already changes nothing and succeeds.",
+        "properties": {
+          "favourite": {
+            "type": "boolean"
+          },
+          "item": {
+            "type": "string"
+          },
+          "profile": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "profile",
+          "item",
+          "favourite"
+        ],
+        "type": "object"
+      },
       "Shown": {
         "additionalProperties": false,
         "description": "The resolved screen of a surface.",
@@ -1380,6 +1455,44 @@
           }
         },
         "summary": "`config.change`: change the managed layer"
+      }
+    },
+    "/api/v1/commands/favourite.set": {
+      "post": {
+        "operationId": "favourite.set",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetFavourite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "null"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "summary": "`favourite.set`: mark an item as a favourite of a profile, or take the mark away (D68)"
       }
     },
     "/api/v1/commands/playback.stop": {
@@ -1853,6 +1966,44 @@
           }
         },
         "summary": "`playback.now-playing`: what Jukelet is playing on an output"
+      }
+    },
+    "/api/v1/queries/profile.favourites": {
+      "get": {
+        "operationId": "profile.favourites",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "profile",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FavouriteList"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "summary": "`profile.favourites`: the favourites of a profile, the one it marked last first"
       }
     },
     "/api/v1/queries/screen.users": {
