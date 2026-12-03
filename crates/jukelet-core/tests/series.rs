@@ -487,3 +487,51 @@ fn a_series_removed_while_its_listing_is_awaited_is_listed_again_when_it_comes_b
             if batch.contains(&Write::Delete { collection: COLLECTION.into(), key: "sam".into() })
     )));
 }
+
+/// D95: the episodes of a series are listed through their season and the series' container, also when they come back
+/// from the node's state after a restart, so that a rule naming either selects them.
+#[test]
+fn a_rule_on_a_season_or_on_the_series_folder_selects_its_episodes_also_after_a_restart() {
+    for (folder, first_denied) in [("Sam/S2", false), ("Sam", true)] {
+        let mut document = document(by_folder(), json!([]));
+        document["rules"] = json!({
+            "no-folder": {
+                "scope": "household",
+                "then": [ { "restrict": { "play": "deny", "items": [ { "source": "files", "path": folder } ] } } ]
+            }
+        });
+        let config =
+            validate(&serde_json::from_value(document).unwrap()).expect("the document is valid");
+        let mut setup = setup(&config);
+        setup.rules = config.rules.clone();
+        let denied = |core: &Core, path: &str| {
+            let explained = core.explain_rules(&key("hall"), &key("family"), Some(at(path)));
+            explained.unwrap().denial.is_some()
+        };
+        let mut core = Core::new(setup.clone());
+        let outputs = listed(
+            &mut core,
+            vec![
+                season(
+                    "Sam/S1",
+                    "One",
+                    vec![entry("Sam/S1/a.mp3", "A", Some((None, 1)), None)],
+                ),
+                season(
+                    "Sam/S2",
+                    "Two",
+                    vec![entry("Sam/S2/b.mp3", "B", Some((None, 1)), None)],
+                ),
+            ],
+        );
+        let mut restarted = Core::new(setup);
+        restarted.step(Input::Restored {
+            collection: COLLECTION.into(),
+            records: kept(&outputs),
+        });
+        for core in [&core, &restarted] {
+            assert_eq!(denied(core, "Sam/S1/a.mp3"), first_denied, "{folder}");
+            assert!(denied(core, "Sam/S2/b.mp3"), "{folder}");
+        }
+    }
+}

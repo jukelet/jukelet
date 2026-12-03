@@ -832,9 +832,18 @@ impl Playback {
     /// through. An entry listed through several containers, such as the entries of a container that a collection takes,
     /// keeps them all, the latest first, so that a rule that names any of them selects it.
     pub(crate) fn learn_in(&mut self, entries: &[Item], container: ItemId) {
+        self.learn_through(entries, &[container]);
+    }
+
+    /// [`Playback::learn_in`] for entries listed through `containers`, the nearest first, as the episodes of a season
+    /// are through the season and the series' container.
+    pub(crate) fn learn_through(&mut self, entries: &[Item], containers: &[ItemId]) {
         self.learn(entries);
-        let mut path = alloc::vec![container];
-        path.extend(self.through(container).iter().copied());
+        let mut path = Vec::new();
+        for container in containers {
+            path.push(*container);
+            path.extend(self.through(*container).iter().copied());
+        }
         for entry in entries {
             let mut through = path.clone();
             through.extend(self.through(entry.id).iter().copied());
@@ -851,11 +860,13 @@ impl Playback {
         self.through.get(&item).map_or(&[], Vec::as_slice)
     }
 
-    /// The item a press on play and pause with `replay` would play again on `output` (D19): one only when nothing of
-    /// Jukelet's plays, is paused or starts there.
-    pub(crate) fn replays(&self, output: &ConfigKey, replay: Replay) -> Option<ItemId> {
-        if self.now(output).is_some_and(|now| now.live != Live::Failed) {
-            return None;
+    /// The item a press on play and pause with `replay` would play on `output`: the item paused there, which it
+    /// resumes, or the item it plays again (D19) when nothing of Jukelet's plays, is paused or starts there.
+    pub(crate) fn would_play(&self, output: &ConfigKey, replay: Replay) -> Option<ItemId> {
+        match self.now(output) {
+            Some(now) if now.live == Live::Paused => return Some(now.asked.item),
+            Some(now) if now.live != Live::Failed => return None,
+            _ => {}
         }
         (self.last.get(output))
             .filter(|last| replays(replay, last.ending))
@@ -882,10 +893,19 @@ impl Playback {
             used.extend(attached.playing.iter().map(|current| current.asked.item));
             used.extend(attached.failed.iter().map(|failed| failed.item));
         }
+        // What a container was listed through is kept after the container is forgotten, so that what is listed
+        // through it again, entered from a placement or a list kept on screen, is still selected by a rule that names
+        // a container above it (D95). Containers are few beside their entries.
+        let containers: BTreeSet<ItemId> = (self.listed.values())
+            .filter(|item| item.has_children)
+            .map(|item| item.id)
+            .chain(self.through.values().flatten().copied())
+            .collect();
         self.listed
             .retain(|item, _| kept(*item) || used.contains(item));
         let listed = &self.listed;
-        self.through.retain(|item, _| listed.contains_key(item));
+        self.through
+            .retain(|item, _| listed.contains_key(item) || containers.contains(item));
     }
 
     /// What `output` plays of Jukelet's and how, or the start that timed out on it; nothing if neither.
