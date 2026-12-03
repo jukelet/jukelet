@@ -13,10 +13,14 @@
 //!   date changes, and on start takes the later of the kept time and the system's (source 4).
 //! - While the time is uncertain it moves on by running time alone, whatever the system's clock does; a trusted
 //!   time that is behind the reported one holds it until it catches up.
-//! - The **household date** only moves forward. With a trusted time it is the date of that time in the household's
-//!   zone. With an uncertain time it is counted from the last trusted or kept time by running time, so that a
-//!   restart never opens a new day by itself: a daily limit holds across a power cut, and when a trusted time
-//!   returns with a later date, the date moves on once.
+//! - The one exception (ADR 0033): while the service has never had a trusted time, neither since it started nor in
+//!   the time it kept, a trusted time that is earlier than the reported one replaces it, and the household date
+//!   becomes its date. A clock set far ahead, with nothing better at start, is thus corrected at the first
+//!   synchronisation. From then on the time is trusted or moved on from a trusted one, and never goes back.
+//! - The **household date** only moves forward, but for that exception. With a trusted time it is the date of that
+//!   time in the household's zone. With an uncertain time it is counted from the last trusted or kept time by
+//!   running time, so that a restart never opens a new day by itself: a daily limit holds across a power cut, and
+//!   when a trusted time returns with a later date, the date moves on once.
 //!
 //! A restriction tied to a time of day, a schedule and a counter's window read the time and the date from here, as
 //! the rule engine of ADR 0009 comes.
@@ -161,7 +165,10 @@ pub struct Now {
 pub(crate) struct Changes {
     /// The confidence, if it is new: the first one, or another than before.
     pub(crate) confidence: Option<Confidence>,
-    /// The household date, if it moved on.
+    /// How far the time went back, in milliseconds, when a trusted time replaced an uncertain one that was ahead of
+    /// it (ADR 0033).
+    pub(crate) back_ms: Option<u64>,
+    /// The household date, if it changed: it moved on, or went back with the time.
     pub(crate) date: Option<Date>,
 }
 
@@ -175,6 +182,26 @@ struct Kept {
     counted_ms: u64,
     /// The household date, as `2026-12-03`.
     date: String,
+    /// Whether `counted-ms` is a trusted time moved on by running time, which no later time goes below (ADR 0033). A
+    /// record written before this was kept has none, and is taken as trusted: nothing says that its time was never
+    /// trusted, and a time taken as trusted only holds a limit, as ADR 0018 wants of a doubt.
+    #[serde(default = "trusted_by_default")]
+    trusted: bool,
+}
+
+fn trusted_by_default() -> bool {
+    true
+}
+
+/// The last known time, from the store or from the last reading.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Last {
+    /// The reported time.
+    unix_ms: u64,
+    /// The time the uncertain date is counted from.
+    counted_ms: u64,
+    /// Whether `counted_ms` is a trusted time moved on by running time, which no later time goes below (ADR 0033).
+    trusted: bool,
 }
 
 /// The time service.
@@ -183,7 +210,7 @@ pub(crate) struct Clock {
     /// What the service knows, from the last reading; nothing before the first.
     known: Option<Known>,
     /// The last known time as the store kept it, until the first reading takes it.
-    kept: Option<(u64, u64)>,
+    kept: Option<Last>,
     /// The household date as the store kept it, which a first reading never goes behind.
     date: Option<Date>,
     /// Running time since the last known time was written.
@@ -192,22 +219,38 @@ pub(crate) struct Clock {
 
 #[derive(Debug, Clone, Copy)]
 struct Known {
-    /// The reported time.
-    unix_ms: u64,
-    /// The time the uncertain date is counted from.
-    counted_ms: u64,
+    /// The reported time, the time the uncertain date is counted from, and whether it was ever trusted.
+    last: Last,
     /// The running time of the reading.
     running_ms: u64,
     confidence: Confidence,
     offset_s: i32,
 }
 
+/// What a reading comes to.
+#[derive(Debug, Clone, Copy)]
+struct Times {
+    /// The time to report, the time the date is counted from, and whether it was ever trusted.
+    last: Last,
+    /// The running time since the last reading.
+    ran: u64,
+    /// How far the time went back, when a trusted time replaced an uncertain one ahead of it.
+    back_ms: Option<u64>,
+}
+
 impl Clock {
+    /// Whether the date is counted from a trusted time, by what the service knows or the store kept.
+    fn trusted(&self) -> bool {
+        (self.known.map(|known| known.last))
+            .or(self.kept)
+            .is_some_and(|last| last.trusted)
+    }
+
     /// What the service says now: nothing before the first reading.
     pub(crate) fn now(&self) -> Option<Now> {
         let known = self.known?;
         Some(Now {
-            unix_ms: known.unix_ms,
+            unix_ms: known.last.unix_ms,
             confidence: known.confidence,
             offset_s: known.offset_s,
             date: self.date?,
@@ -217,65 +260,117 @@ impl Clock {
     /// The time the service would report for this reading, whatever its offset: the host takes the offset of the
     /// household's zone at this time, not at the system's, which may be far from it while the time is uncertain.
     pub(crate) fn time_for(&self, reading: &Reading) -> u64 {
-        self.times(reading).0
+        self.times(reading).last.unix_ms
     }
 
-    /// The time to report for a reading, the time the date is counted from, and the running time since the last
-    /// reading.
-    fn times(&self, reading: &Reading) -> (u64, u64, u64) {
+    /// What a reading comes to: the time to report, the time the date is counted from, the running time since the
+    /// last reading, and how far the time went back.
+    fn times(&self, reading: &Reading) -> Times {
         let confidence = confidence(reading);
-        let (unix_ms, counted_ms, ran) = match self.known {
-            Some(known) => {
+        // The time the service would report without the reading's time (the reported one moved on by running time,
+        // or on start the kept one), the time no reading may take it below, the time the date is counted from,
+        // whether that one is a trusted time, whether the last reading was trusted, and the running time since it.
+        let (moved, floor, counted_ms, trusted, held, ran) = match (self.known, self.kept) {
+            (Some(known), _) => {
                 // A host whose running time went back (it should not) counts no time rather than a lot.
                 let ran = reading.running_ms.saturating_sub(known.running_ms);
-                let moved = known.unix_ms.saturating_add(ran);
-                let unix_ms = match confidence {
-                    // A trusted time behind the reported one holds it until it catches up.
-                    Confidence::Trusted => reading.unix_ms.max(known.unix_ms),
-                    Confidence::Uncertain => moved,
-                };
-                (unix_ms, known.counted_ms.saturating_add(ran), ran)
+                let last = known.last;
+                (
+                    last.unix_ms.saturating_add(ran),
+                    last.unix_ms,
+                    last.counted_ms.saturating_add(ran),
+                    last.trusted,
+                    known.confidence == Confidence::Trusted,
+                    ran,
+                )
             }
-            None => match self.kept {
-                // On start the later of the kept time and the system's; the date is counted from the kept time.
-                Some((kept_ms, counted_ms)) => (kept_ms.max(reading.unix_ms), counted_ms, 0),
-                None => (reading.unix_ms, reading.unix_ms, 0),
-            },
+            (None, Some(kept)) => (
+                kept.unix_ms,
+                kept.unix_ms,
+                kept.counted_ms,
+                kept.trusted,
+                false,
+                0,
+            ),
+            (None, None) => (
+                reading.unix_ms,
+                reading.unix_ms,
+                reading.unix_ms,
+                false,
+                false,
+                0,
+            ),
+        };
+        let (unix_ms, back_ms) = match confidence {
+            // A trusted time earlier than an uncertain one replaces it (ADR 0033), but never goes below a trusted
+            // time moved on by running time: a clock set back cannot open a new day.
+            Confidence::Trusted if !held && reading.unix_ms < floor => {
+                let to = match trusted {
+                    true => reading.unix_ms.max(counted_ms),
+                    false => reading.unix_ms,
+                };
+                match to < floor {
+                    true => (to, Some(moved.saturating_sub(to))),
+                    false => (floor, None),
+                }
+            }
+            // A trusted time behind the reported one holds it until it catches up.
+            Confidence::Trusted => (reading.unix_ms.max(floor), None),
+            Confidence::Uncertain if self.known.is_some() => (moved, None),
+            // On start the later of the kept time and the system's; the date is counted from the kept time.
+            Confidence::Uncertain => (reading.unix_ms.max(floor), None),
         };
         let counted_ms = match confidence {
             Confidence::Trusted => unix_ms,
             Confidence::Uncertain => counted_ms,
         };
-        (unix_ms, counted_ms, ran)
+        Times {
+            last: Last {
+                unix_ms,
+                counted_ms,
+                trusted: trusted || confidence == Confidence::Trusted,
+            },
+            ran,
+            back_ms,
+        }
     }
 
     /// Takes a reading of the host's clock. Returns what changed, and the write that keeps the last known time when
     /// it is due.
     pub(crate) fn read(&mut self, reading: Reading) -> (Changes, Option<Write>) {
         let confidence = confidence(&reading);
-        let (unix_ms, counted_ms, ran) = self.times(&reading);
+        let Times { last, ran, back_ms } = self.times(&reading);
+        let trusted = self.trusted();
         self.kept = None;
         let candidate = Date::of(
-            i64::try_from(counted_ms).unwrap_or(i64::MAX),
+            i64::try_from(last.counted_ms).unwrap_or(i64::MAX),
             reading.offset_s,
         );
-        let date = self.date.map_or(candidate, |date| date.max(candidate));
+        // The date goes back only with a time that was never trusted, to the date of the trusted time (ADR 0033);
+        // one counted from a trusted time keeps its date.
+        let date = match self.date {
+            Some(_) if back_ms.is_some() && !trusted => candidate,
+            Some(date) => date.max(candidate),
+            None => candidate,
+        };
         let changes = Changes {
             confidence: (self.known.map(|known| known.confidence) != Some(confidence))
                 .then_some(confidence),
+            back_ms,
             date: (self.date != Some(date)).then_some(date),
         };
         self.known = Some(Known {
-            unix_ms,
-            counted_ms,
+            last,
             running_ms: reading.running_ms,
             confidence,
             offset_s: reading.offset_s,
         });
         self.date = Some(date);
         self.unwritten = self.unwritten.saturating_add(ran);
-        let due =
-            self.unwritten >= KEEP_EVERY || changes.confidence.is_some() || changes.date.is_some();
+        let due = self.unwritten >= KEEP_EVERY
+            || changes.confidence.is_some()
+            || changes.back_ms.is_some()
+            || changes.date.is_some();
         (changes, due.then(|| self.keep()).flatten())
     }
 
@@ -283,9 +378,10 @@ impl Clock {
     pub(crate) fn keep(&mut self) -> Option<Write> {
         let known = self.known?;
         let kept = Kept {
-            unix_ms: known.unix_ms,
-            counted_ms: known.counted_ms,
+            unix_ms: known.last.unix_ms,
+            counted_ms: known.last.counted_ms,
             date: self.date?.to_string(),
+            trusted: known.last.trusted,
         };
         self.unwritten = 0;
         Some(Write::Put {
@@ -308,15 +404,26 @@ impl Clock {
                 });
             match read {
                 Some((kept, date)) => {
-                    self.date = Some(self.date.map_or(date, |known| known.max(date)));
+                    let last = Last {
+                        unix_ms: kept.unix_ms,
+                        counted_ms: kept.counted_ms,
+                        trusted: kept.trusted,
+                    };
                     match &mut self.known {
+                        // A time that was never trusted gives way to one that was, as it would to a trusted reading
+                        // (ADR 0033).
+                        Some(known) if known.last.trusted && !last.trusted => continue,
                         // A record that comes after the first reading still keeps the time from going back.
                         Some(known) => {
-                            known.unix_ms = known.unix_ms.max(kept.unix_ms);
-                            known.counted_ms = known.counted_ms.max(kept.counted_ms);
+                            known.last = Last {
+                                unix_ms: known.last.unix_ms.max(last.unix_ms),
+                                counted_ms: known.last.counted_ms.max(last.counted_ms),
+                                trusted: known.last.trusted || last.trusted,
+                            };
                         }
-                        None => self.kept = Some((kept.unix_ms, kept.counted_ms)),
+                        None => self.kept = Some(last),
                     }
+                    self.date = Some(self.date.map_or(date, |known| known.max(date)));
                 }
                 None => unread.push(record.key),
             }
@@ -582,6 +689,7 @@ mod tests {
             unix_ms: NOON,
             counted_ms: NOON,
             date: "2026-12-03".into(),
+            trusted: true,
         };
         let record = Record {
             key: KEY.into(),
@@ -590,5 +698,163 @@ mod tests {
         clock.restore(vec![record]);
         clock.read(reading(1000, NOON - HOUR, false));
         assert_eq!(clock.now().unwrap().unix_ms, NOON + 1000);
+    }
+
+    const YEAR: u64 = 365 * 24 * HOUR;
+
+    fn date(clock: &Clock) -> String {
+        clock.now().unwrap().date.to_string()
+    }
+
+    fn record(kept: &Kept) -> Record {
+        Record {
+            key: KEY.into(),
+            value: serde_json::to_vec(kept).unwrap(),
+        }
+    }
+
+    /// ADR 0033: a clock module set two years ahead, an empty state folder and no network; the first synchronisation
+    /// takes the time and the household date back, once.
+    #[test]
+    fn a_trusted_time_replaces_an_uncertain_one_ahead_of_it_that_was_never_trusted() {
+        let mut clock = Clock::default();
+        clock.read(reading(0, NOON + 2 * YEAR, false));
+        assert_eq!(date(&clock), "2028-12-02");
+
+        let (changes, write) = clock.read(reading(1000, NOON, true));
+        assert_eq!(changes.back_ms, Some(2 * YEAR + 1000));
+        assert_eq!(
+            changes.date.map(|date| date.to_string()).as_deref(),
+            Some("2026-12-03")
+        );
+        assert!(write.is_some(), "the time that went back is kept at once");
+        assert_eq!(
+            (clock.now().unwrap().unix_ms, date(&clock).as_str()),
+            (NOON, "2026-12-03")
+        );
+
+        // Once: the time is trusted now, and neither a clock set back nor an uncertain spell takes it back again.
+        let (changes, _) = clock.read(reading(2000, NOON - HOUR, true));
+        assert_eq!((changes.back_ms, changes.date), (None, None));
+        assert_eq!(clock.now().unwrap().unix_ms, NOON);
+        clock.read(reading(3000, NOON + YEAR, false));
+        let (changes, _) = clock.read(reading(4000, NOON - HOUR, true));
+        assert_eq!((changes.back_ms, changes.date), (None, None));
+        assert_eq!(clock.now().unwrap().unix_ms, NOON + 1000);
+    }
+
+    /// The same across a restart: the kept time was never trusted, and the first reading after it is.
+    #[test]
+    fn a_kept_time_that_was_never_trusted_gives_way_to_a_trusted_one_on_start() {
+        let mut before = Clock::default();
+        before.read(reading(0, NOON + 2 * YEAR, false));
+        let Some(Write::Put { key, value, .. }) = before.keep() else {
+            panic!("the time is known");
+        };
+        let kept: Kept = serde_json::from_slice(&value).unwrap();
+        assert!(!kept.trusted);
+
+        let mut after = Clock::default();
+        after.restore(vec![Record { key, value }]);
+        assert_eq!(after.time_for(&reading(0, NOON, true)), NOON);
+        let (changes, _) = after.read(reading(0, NOON, true));
+        assert_eq!(changes.back_ms, Some(2 * YEAR));
+        assert_eq!(
+            changes.date.map(|date| date.to_string()).as_deref(),
+            Some("2026-12-03")
+        );
+        // A reading that is not trusted leaves the kept time as it was.
+        let mut after = Clock::default();
+        after.restore(vec![record(&kept)]);
+        let (changes, _) = after.read(reading(0, NOON, false));
+        assert_eq!(changes.back_ms, None);
+        assert_eq!(date(&after), "2028-12-02");
+    }
+
+    /// A time kept from a trusted one never goes back, even when the system's clock was ahead of it at start: the
+    /// trusted time takes back only what the clock added, and the household date, counted from the kept time, stays.
+    #[test]
+    fn a_time_kept_from_a_trusted_one_never_goes_back() {
+        let mut before = Clock::default();
+        before.read(reading(0, NOON, true));
+        let Some(Write::Put { value, .. }) = before.keep() else {
+            panic!("the time is known");
+        };
+        let kept: Kept = serde_json::from_slice(&value).unwrap();
+        assert!(kept.trusted);
+
+        // The clock module says a year later, and the network comes an hour later with the right time.
+        let mut after = Clock::default();
+        after.restore(vec![record(&kept)]);
+        after.read(reading(0, NOON + YEAR, false));
+        assert_eq!(after.now().unwrap().unix_ms, NOON + YEAR);
+        assert_eq!(date(&after), "2026-12-03");
+        let (changes, _) = after.read(reading(HOUR, NOON + HOUR, true));
+        assert_eq!((changes.back_ms, changes.date), (Some(YEAR), None));
+        assert_eq!(after.now().unwrap().unix_ms, NOON + HOUR);
+
+        // A time server a day behind: the time goes back no further than the kept time moved on by running time.
+        let mut after = Clock::default();
+        after.restore(vec![record(&kept)]);
+        after.read(reading(0, NOON + YEAR, false));
+        let (changes, _) = after.read(reading(HOUR, NOON - 24 * HOUR, true));
+        assert_eq!(changes.back_ms, Some(YEAR));
+        assert_eq!(after.now().unwrap().unix_ms, NOON + HOUR);
+        assert_eq!(date(&after), "2026-12-03");
+
+        // A kept date later than the kept time's own (a record restored after a reading may give one) stays too.
+        let mut after = Clock::default();
+        after.restore(vec![record(&Kept {
+            date: "2026-12-04".into(),
+            ..kept.clone()
+        })]);
+        after.read(reading(0, NOON + YEAR, false));
+        let (changes, _) = after.read(reading(HOUR, NOON + HOUR, true));
+        assert_eq!((changes.back_ms, changes.date), (Some(YEAR), None));
+        assert_eq!(date(&after), "2026-12-04");
+
+        // A time server a day behind when the system's clock was not ahead: nothing goes back.
+        let mut after = Clock::default();
+        after.restore(vec![record(&kept)]);
+        let (changes, _) = after.read(reading(0, NOON - 24 * HOUR, true));
+        assert_eq!(changes.back_ms, None);
+        assert_eq!(after.now().unwrap().unix_ms, NOON);
+    }
+
+    /// A record written before it said whether its time was trusted reads as it did: as a time that never goes
+    /// back.
+    #[test]
+    fn a_record_without_trusted_is_taken_as_trusted() {
+        let old = br#"{"unix-ms":1859371200000,"counted-ms":1859371200000,"date":"2028-12-02"}"#;
+        let mut clock = Clock::default();
+        assert_eq!(
+            clock.restore(vec![Record {
+                key: KEY.into(),
+                value: old.to_vec(),
+            }]),
+            Vec::<String>::new()
+        );
+        let (changes, _) = clock.read(reading(0, NOON, true));
+        assert_eq!(changes.back_ms, None);
+        assert_eq!(date(&clock), "2028-12-02");
+    }
+
+    /// A host restores before it reads the clock; a record that comes after a trusted reading and was never trusted
+    /// gives way to it, as a trusted reading would make it.
+    #[test]
+    fn a_record_that_was_never_trusted_restored_after_a_trusted_reading_is_passed_over() {
+        let mut clock = Clock::default();
+        clock.read(reading(0, NOON, true));
+        let ahead = Kept {
+            unix_ms: NOON + YEAR,
+            counted_ms: NOON + YEAR,
+            date: "2027-12-03".into(),
+            trusted: false,
+        };
+        assert_eq!(clock.restore(vec![record(&ahead)]), Vec::<String>::new());
+        assert_eq!(
+            (clock.now().unwrap().unix_ms, date(&clock).as_str()),
+            (NOON, "2026-12-03")
+        );
     }
 }

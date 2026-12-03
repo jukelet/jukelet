@@ -11,6 +11,7 @@
 
 mod api;
 pub use api::Media;
+
 #[cfg(test)]
 mod tests;
 
@@ -1832,6 +1833,11 @@ impl Node {
                         Event::StepsRefused { step, .. } => self.log.push(format!(
                             "a press was refused at its step {}, and none of its steps ran",
                             step + 1
+                        )),
+                        Event::TimeWentBack { by_ms } => self.log.push(format!(
+                            "the clock is synchronised and {} behind the uncertain time the node had, which was \
+                             never trusted: the time goes back to it, and the household date with it (ADR 0033)",
+                            span(*by_ms)
                         )),
                         Event::StartFailed { output, item } => {
                             let title = self.titles.get(item).map_or("an item", String::as_str);
@@ -3729,4 +3735,17 @@ fn seasons(
         ));
     }
     Ok((seasons, at))
+}
+
+/// A span of time as the log says it, in its largest unit and the next: `3 days 4 h`, `2 h 5 min`, `40 s`.
+fn span(ms: u64) -> String {
+    let seconds = ms / 1000;
+    let (days, hours, minutes) = (seconds / 86_400, seconds / 3600 % 24, seconds / 60 % 60);
+    match (days, hours, minutes) {
+        (0, 0, 0) => format!("{seconds} s"),
+        (0, 0, _) => format!("{minutes} min {} s", seconds % 60),
+        (0, _, _) => format!("{hours} h {minutes} min"),
+        (1, _, _) => format!("1 day {hours} h"),
+        _ => format!("{days} days {hours} h"),
+    }
 }

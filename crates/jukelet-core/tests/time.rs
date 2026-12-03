@@ -186,3 +186,47 @@ fn a_later_date_restored_after_the_first_reading_is_said_and_kept() {
     assert_eq!(events(&outputs), [&Event::HouseholdDateChanged { date }]);
     assert_eq!(kept(&outputs).len(), 1);
 }
+
+/// ADR 0033: a clock set two years ahead, with no time kept and no network; the first synchronisation takes the time
+/// and the household date back, says how far, and keeps the time at once.
+#[test]
+fn a_trusted_time_replaces_an_uncertain_one_ahead_of_it_and_says_how_far() {
+    let ahead = 730 * 24 * HOUR;
+    let mut core = core();
+    read(&mut core, 0, NOON + ahead, false);
+    assert_eq!(core.now().unwrap().date.to_string(), "2028-12-02");
+
+    let outputs = read(&mut core, 1000, NOON, true);
+    let date = "2026-12-03".parse().unwrap();
+    assert_eq!(
+        events(&outputs),
+        [
+            &Event::ClockConfidenceChanged {
+                confidence: Confidence::Trusted
+            },
+            &Event::TimeWentBack {
+                by_ms: ahead + 1000
+            },
+            &Event::HouseholdDateChanged { date }
+        ]
+    );
+    assert_eq!(kept(&outputs).len(), 1);
+    let now = core.now().unwrap();
+    assert_eq!((now.unix_ms, now.date), (NOON, date));
+
+    // Kept as trusted: after a restart with the clock ahead again and then set back, nothing goes back.
+    let records = kept(&core.step(Input::ShuttingDown));
+    let mut after = self::core();
+    after.step(Input::Restored {
+        collection: time::COLLECTION.into(),
+        records,
+    });
+    read(&mut after, 0, NOON + ahead, false);
+    let outputs = read(&mut after, 1000, NOON - 24 * HOUR, true);
+    assert!(
+        !(events(&outputs).iter()).any(|event| matches!(event, Event::HouseholdDateChanged { .. })),
+        "{outputs:?}"
+    );
+    assert_eq!(after.now().unwrap().unix_ms, NOON + 1000);
+    assert_eq!(after.now().unwrap().date, date);
+}

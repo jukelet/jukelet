@@ -157,3 +157,46 @@ fn an_uncertain_start_takes_the_offset_at_the_kept_time() {
     // 22:30 in Warsaw: still the 10th.
     assert_eq!(now.date.to_string(), "2026-07-10");
 }
+
+/// ADR 0033 through the state database: a board whose clock module is two years ahead starts with an empty state
+/// folder and no network, and is restarted; when the clock is synchronised, the time and the household date go back
+/// to it, and the log says how far. S-27's first criterion still holds for a time that was trusted.
+#[test]
+fn a_clock_far_ahead_goes_back_at_the_first_synchronisation_after_a_restart() {
+    let folder = folder("ahead");
+    let ahead = 730 * 24 * HOUR;
+    let clock = Set::new(NOON + ahead, false);
+    let mut first = node(&folder, &clock);
+    assert_eq!(first.time().unwrap().date.to_string(), "2028-12-02");
+    first.shut_down();
+    drop(first);
+
+    let clock = Set::new(NOON + ahead, false);
+    let mut second = node(&folder, &clock);
+    assert_eq!(second.time().unwrap().date.to_string(), "2028-12-02");
+    second.take_log();
+    clock.set(NOON, true);
+    second.advance(READ_CLOCK_EVERY);
+    let now = second.time().unwrap();
+    assert_eq!(
+        (now.unix_ms, now.confidence, now.date.to_string().as_str()),
+        (NOON, Confidence::Trusted, "2026-12-03")
+    );
+    let said = second.take_log();
+    assert!(
+        said.iter()
+            .any(|line| line.contains("730 days 0 h behind") && line.contains("goes back")),
+        "{said:?}"
+    );
+    second.shut_down();
+    drop(second);
+
+    // Kept as trusted now: a restart with the clock ahead and a time server a day behind takes nothing back.
+    let clock = Set::new(NOON + ahead, false);
+    let mut third = node(&folder, &clock);
+    clock.set(NOON - 24 * HOUR, true);
+    third.advance(READ_CLOCK_EVERY);
+    let now = third.time().unwrap();
+    assert!(now.unix_ms >= NOON, "{now:?}");
+    assert_eq!(now.date.to_string(), "2026-12-03");
+}
