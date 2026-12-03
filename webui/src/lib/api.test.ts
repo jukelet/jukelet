@@ -2,7 +2,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import * as api from "./api";
 
 function answering(status: number, body: unknown) {
-  const fetch = vi.fn(async () => new Response(JSON.stringify(body), { status }));
+  const fetch = vi.fn(
+    async () => new Response(JSON.stringify(body), { status }),
+  );
   vi.stubGlobal("fetch", fetch);
   return fetch;
 }
@@ -12,11 +14,18 @@ afterEach(() => vi.unstubAllGlobals());
 describe("the API as the page calls it", () => {
   it("asks queries with their fields as parameters", async () => {
     const fetch = answering(200, { output: "demo/browser", now: null });
-    await expect(api.nowPlaying("demo/browser")).resolves.toEqual({ output: "demo/browser", now: null });
-    expect(fetch).toHaveBeenCalledWith("/api/v1/queries/playback.now-playing?output=demo%2Fbrowser");
+    await expect(api.nowPlaying("demo/browser")).resolves.toEqual({
+      output: "demo/browser",
+      now: null,
+    });
+    expect(fetch).toHaveBeenCalledWith(
+      "/api/v1/queries/playback.now-playing?output=demo%2Fbrowser",
+    );
 
     await api.screen("deck");
-    expect(fetch).toHaveBeenLastCalledWith("/api/v1/queries/surface.screen?surface=deck");
+    expect(fetch).toHaveBeenLastCalledWith(
+      "/api/v1/queries/surface.screen?surface=deck",
+    );
     await api.overview();
     expect(fetch).toHaveBeenLastCalledWith("/api/v1/queries/node.overview");
   });
@@ -29,16 +38,35 @@ describe("the API as the page calls it", () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ surface: "deck", key: 3 }),
     });
+    await api.press("deck", 3, "long-press");
+    expect(fetch).toHaveBeenLastCalledWith(
+      "/api/v1/commands/surface.press",
+      expect.objectContaining({
+        body: JSON.stringify({
+          surface: "deck",
+          key: 3,
+          gesture: "long-press",
+        }),
+      }),
+    );
     await api.stop("demo/browser");
     expect(fetch).toHaveBeenLastCalledWith(
       "/api/v1/commands/playback.stop",
-      expect.objectContaining({ body: JSON.stringify({ output: "demo/browser" }) }),
+      expect.objectContaining({
+        body: JSON.stringify({ output: "demo/browser" }),
+      }),
     );
   });
 
   it("turns the node's error into an error with its kind and reason", async () => {
-    answering(503, { kind: "unavailable", message: "there is no surface 'kitchen'", reason: "no-such-surface" });
-    const failure = await api.screen("kitchen").catch((error: unknown) => error);
+    answering(503, {
+      kind: "unavailable",
+      message: "there is no surface 'kitchen'",
+      reason: "no-such-surface",
+    });
+    const failure = await api
+      .screen("kitchen")
+      .catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(api.ApiError);
     expect(failure).toMatchObject({
       kind: "unavailable",
@@ -48,8 +76,16 @@ describe("the API as the page calls it", () => {
   });
 
   it("says something useful when the answer is not the node's", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response("<html>Bad Gateway</html>", { status: 502 })));
-    await expect(api.overview()).rejects.toMatchObject({ kind: "unavailable", message: "the node answered 502" });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () => new Response("<html>Bad Gateway</html>", { status: 502 }),
+      ),
+    );
+    await expect(api.overview()).rejects.toMatchObject({
+      kind: "unavailable",
+      message: "the node answered 502",
+    });
   });
 
   it("knows where a tile's image is", () => {
