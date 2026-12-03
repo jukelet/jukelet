@@ -348,12 +348,23 @@
             "minimum": 0,
             "type": "integer"
           },
+          "double-press-ms": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
           "keys": {
             "description": "One entry per key, along the rows from the top left.",
             "items": {
               "$ref": "#/components/schemas/Key"
             },
             "type": "array"
+          },
+          "long-press-ms": {
+            "description": "How long a key is held before its press is a long one, and how soon a second press must follow to make a double\none, in milliseconds, as the household sets them (F-ACT-7): a client that waits itself uses them.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
           },
           "name": {
             "description": "The screen's name, as people read it.",
@@ -388,7 +399,9 @@
           "columns",
           "page",
           "pages",
-          "keys"
+          "keys",
+          "long-press-ms",
+          "double-press-ms"
         ],
         "type": "object"
       },

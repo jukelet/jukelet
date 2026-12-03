@@ -154,3 +154,29 @@ fn a_long_press_keeps_its_time_whatever_else_the_node_waits_for() {
     home.surface.borrow_mut().release("deck", 0, 1).unwrap();
     home.node.pump();
 }
+
+#[test]
+fn the_api_says_the_households_times_and_a_change_of_them() {
+    use jukelet_api::surface::Screen;
+    use jukelet_host::config::parse;
+    let mut home = household(&document());
+    let screen = |home: &Household| {
+        let shown = home.node.screen(&Screen {
+            surface: "deck".parse().unwrap(),
+        });
+        let shown = shown.unwrap();
+        (
+            shown.long_press_ms,
+            shown.double_press_ms,
+            shown.keys[0].double_press,
+        )
+    };
+    assert_eq!(screen(&home), (600, 300, true));
+    let changed = document().replace(
+        "long-press-after: 600ms, double-press-within: 300ms",
+        "long-press-after: 1s, double-press-within: 450ms",
+    );
+    let config = parse(&changed, "home.yaml").unwrap();
+    assert_eq!(home.node.apply(&config, &home.plugins), Ok(true));
+    assert_eq!(screen(&home), (1000, 450, true));
+}

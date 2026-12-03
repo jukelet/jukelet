@@ -2081,6 +2081,8 @@ impl Node {
             page: page as u32,
             pages: pages as u32,
             keys: shown,
+            long_press_ms: self.config.gestures.long_press_ms,
+            double_press_ms: self.config.gestures.double_press_ms,
         };
         // A surface whose identifier is not a key cannot be named in the API; it still gets its tiles.
         if let Ok(named) = device.parse() {
@@ -2159,17 +2161,23 @@ impl Node {
         self.keep_shown_images();
     }
 
-    /// Gives the screens that surfaces show the names the configuration gives them now. The core sends a surface
-    /// tiles when they, their screen or their page change; a screen that is only renamed changes none of them, so
-    /// the surface keeps its images and the clients of the API are told the new name here.
+    /// Gives the screens that surfaces show the names the configuration gives them now, and the household's times of
+    /// the gestures. The core sends a surface tiles when they, their screen or their page change; a screen that is
+    /// only renamed changes none of them, so the surface keeps its images and the clients of the API are told the new
+    /// name and times here.
     fn rename_screens(&mut self) {
+        let times = self.config.gestures;
         for (surface, shown) in &mut self.screens {
             let name = self.core.screen_name(*surface, &shown.screen);
             let name = name.unwrap_or_default();
-            if shown.name == name {
+            let timed = (shown.long_press_ms, shown.double_press_ms)
+                == (times.long_press_ms, times.double_press_ms);
+            if shown.name == name && timed {
                 continue;
             }
             shown.name = name.to_owned();
+            shown.long_press_ms = times.long_press_ms;
+            shown.double_press_ms = times.double_press_ms;
             let device = self.surfaces.values().find_map(|instance| {
                 let mut devices = instance.devices.iter();
                 devices

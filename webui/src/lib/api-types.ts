@@ -548,8 +548,16 @@ export interface components {
         Shown: {
             /** Format: uint8 */
             columns: number;
+            /** Format: uint32 */
+            "double-press-ms": number;
             /** @description One entry per key, along the rows from the top left. */
             keys: components["schemas"]["Key"][];
+            /**
+             * Format: uint32
+             * @description How long a key is held before its press is a long one, and how soon a second press must follow to make a double
+             *     one, in milliseconds, as the household sets them (F-ACT-7): a client that waits itself uses them.
+             */
+            "long-press-ms": number;
             /** @description The screen's name, as people read it. */
             name: string;
             /**

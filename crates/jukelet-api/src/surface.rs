@@ -75,6 +75,10 @@ pub struct Shown {
     pub pages: u32,
     /// One entry per key, along the rows from the top left.
     pub keys: Vec<Key>,
+    /// How long a key is held before its press is a long one, and how soon a second press must follow to make a double
+    /// one, in milliseconds, as the household sets them (F-ACT-7): a client that waits itself uses them.
+    pub long_press_ms: u32,
+    pub double_press_ms: u32,
 }
 
 /// What one key shows.
