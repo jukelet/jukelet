@@ -100,6 +100,7 @@ fn directory() -> (Fetch, Arc<Mutex<Vec<String>>>) {
                     { "name": "talk", "stationcount": 3 },
                     { "name": "classic rock", "stationcount": 1 },
                     { "name": "news", "stationcount": 4 },
+                    { "name": "pop/rock", "stationcount": 2 },
                 ])
             }
             _ => {
@@ -561,8 +562,10 @@ fn the_tree_has_the_configured_stations_and_the_directory_by_country_language_an
             .any(|url| url.contains("/json/stations/bytagexact/classic%20rock?")),
         "a term is escaped in the path"
     );
+    // A tag the tree does not offer, as one with few stations, is listed when a placement names it.
+    assert_eq!(entries(&mut source, "tag/jazz"), Vec::<String>::new());
     let unknown = tree_of(&mut source).entries(
-        "tag/jazz".into(),
+        "language/klingon".into(),
         Page {
             cursor: None,
             limit: 5,

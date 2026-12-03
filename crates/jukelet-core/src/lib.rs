@@ -2038,8 +2038,9 @@ impl Core {
     }
 
     /// The name a node of a tree is known by on the station `s`: as a screen of the station's lists it among the child
-    /// nodes of another of the same source; else as the key pressed to open it is labelled, `origin`, since a
-    /// placement names a node its tree has not listed yet; and else as [`NodeAt::short_name`] says.
+    /// nodes of another of the same source; else as the key pressed to open it is labelled, `origin`, when opening the
+    /// node is what the key stands for, since a placement names a node its tree has not listed yet; and else as
+    /// [`NodeAt::short_name`] says.
     fn node_name(&self, s: usize, node: &NodeAt, origin: Option<&Origin>) -> String {
         let listed = (self.stations[s].trees.iter())
             .filter(|(at, _)| at.source == node.source)
@@ -2048,8 +2049,10 @@ impl Core {
         let labelled = || {
             let origin = origin?;
             let screen = self.stations[s].navigation.screen(&origin.screen)?;
+            // Not the label of a placement whose gesture explores: it names what the placement itself stands for.
             (screen.placements().iter())
                 .find(|placement| placement.key == origin.placement)
+                .filter(|placement| placement.target == Some(Target::Explore(node.clone())))
                 .map(|placement| placement.label.clone())
                 .filter(|label| !label.is_empty())
         };
