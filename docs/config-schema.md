@@ -894,8 +894,11 @@ Since milestone 0.2, row E3 (2026-12-03), a household may undo a press made by m
 D73 of `plan-0.2.md`):
 
 - Before a press that starts an item on a station's output (an item's key, "continue series", next, previous, or play
-  and pause that plays again) and before every list of steps that runs, the station keeps what its output played of
-  Jukelet's (the item, its queue, its position and its owner) and its volume. A press on a container whose entries play
+  and pause that plays again) and before every list of steps that runs and starts an item or moves the volume the
+  output heads for, the station keeps what its output played of Jukelet's (the item, its queue, its position and its
+  owner) and its volume. A list that changes neither, such as one that only marks a favourite or sets the volume the
+  output already has, keeps nothing and leaves the state of the press before it (D70, narrowed by the owner on
+  2026-12-03). A press on a container whose entries play
   (D74, row G2), a collection among them, takes the state at the press and keeps it once the first entry starts, which
   may be after the source lists the entries; if none starts, nothing is kept. A paused item is kept as nothing played.
   One state is kept per station: a later press replaces it, a refused press keeps the one before, and an oops keeps
