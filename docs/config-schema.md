@@ -841,12 +841,15 @@ series:
   choice of what plays as by what follows. A press on the key while its entry plays goes on from where it is, in either
   mode, as a press on an item's key does. Records kept before the count read as 0, and of those the first begun in the
   series counts as played last. The list kept has each entry's forms, so that after a restart the series plays from it
-  before its source answers (D62).
+  before its source answers (D62). A form that no longer works, such as a URL whose signature expired, fails as a
+  start does until the series is listed again, which happens when the node starts; a source should not put
+  credentials into its forms, which the node's state keeps. `core.series.mode` is not set on items: a series is none.
 - The key is named after the series unless the placement has a label, shows that it plays while an entry of the series
-  plays, and has the badge "12/70" in its top right corner: how many entries that can be played the active profile
-  finished, of how many there are (F-PRG-7). A press when every entry is finished, or before the series has any, plays
-  nothing, marks the key refused and says `SeriesRefused` (D65); the badge then reads "70/70". The draft's gesture
-  `play.continue-series` with `with: { series }` is not built: the placement does what it would.
+  plays, and has the badge "12/70" in its top right corner: how many of the entries a press chooses from the active
+  profile finished, of how many there are (F-PRG-7); an entry the output cannot play or the profile does not see is not
+  counted, so the count is full when a press has nothing left to play. A press when every entry is finished, or before
+  the series has any, plays nothing, marks the key refused and says `SeriesRefused` (D65); the badge then reads "70/70".
+  The draft's gesture `play.continue-series` with `with: { series }` is not built: the placement does what it would.
 - Not built yet: the API's commands of F-PRG-5 and `series.refresh` (the rest of row D4).
 
 ### Layers as built

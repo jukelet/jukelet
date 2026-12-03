@@ -388,8 +388,13 @@ impl Definitions {
                 applies_to: (CONTAINERS.into_iter()).chain([ItemType::Series]).collect(),
                 ..containers(NEXT, [CONTAINER, NONE])
             })
+            // A series is no item: the mode is set everywhere but on items.
             .with(Definition {
                 applies_to: vec![ItemType::Series],
+                places: Places {
+                    item: false,
+                    ..Places::EVERYWHERE
+                },
                 ..containers(SERIES_MODE, [NEXT_ENTRY, RESUME])
             })
             .with(Definition {

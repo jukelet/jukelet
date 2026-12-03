@@ -611,3 +611,105 @@ fn of_records_kept_before_the_count_the_first_begun_counts_as_played_last() {
     let (_, item, from) = asked(&press(&mut core)).expect("an episode plays");
     assert_eq!((item, from), (episode(12), 2 * MINUTE));
 }
+
+#[test]
+fn the_count_is_of_the_entries_that_play_here_so_a_refusal_shows_it_full() {
+    // Episode 3 is over HTTPS only, which the speaker does not play: with 1 and 2 finished, nothing is left.
+    let mut items: Vec<Item> = (1..=3).map(entry).collect();
+    items[2].forms = vec![Form::HttpStream {
+        scheme: Scheme::Https,
+        url: "https://files.example/sam-3.mp3".into(),
+        encoding: Encoding::default(),
+        live: false,
+    }];
+    let (mut core, _) = start_with(json!({}), items, &finished(1..=2));
+    let outputs = press(&mut core);
+    assert!(outputs.contains(&Output::Event(Event::SeriesRefused {
+        surface: DECK,
+        series: key("sam"),
+    })));
+    assert_eq!(
+        tile(&outputs).expect("the key is marked").badges,
+        count(2, 2)
+    );
+}
+
+#[test]
+fn the_mode_is_read_on_the_placement_and_for_one_profile() {
+    let mut kept = finished(1..=11);
+    kept.push(("mia", 12, progress(250_000, false, 20)));
+    // On the placement of the series.
+    let mut changes = json!({});
+    changes["screens"]["home"]["placements"]["sam"]["behaviours"] =
+        json!({ "core.series.mode": "resume" });
+    let mut core = Core::new(setup(&config_with(changes)));
+    restore_progress(&mut core, &kept);
+    list(&mut core, 70);
+    attach(&mut core);
+    let (_, item, from) = asked(&press(&mut core)).expect("an episode plays");
+    assert_eq!((item, from), (episode(12), 250_000));
+
+    // For Mia only, in her own behaviours, and not for Leo, who has the same progress.
+    let mut changes = json!({});
+    changes["profiles"]["mia"]["behaviours"] =
+        json!({ "series": { "core.series.mode": "resume" } });
+    let mut core = Core::new(setup(&config_with(changes)));
+    let mut both = kept.clone();
+    both.extend(
+        kept.iter()
+            .map(|(_, number, progress)| ("leo", *number, *progress)),
+    );
+    restore_progress(&mut core, &both);
+    list(&mut core, 70);
+    attach(&mut core);
+    let (play, item, from) = asked(&press(&mut core)).expect("an episode plays");
+    assert_eq!((item, from), (episode(12), 250_000));
+    report(&mut core, play, Transport::Playing);
+    core.step(Input::SwitchProfile {
+        station: key("hall"),
+        profile: key("leo"),
+    });
+    let (_, item, from) = asked(&press(&mut core)).expect("an episode plays");
+    assert_eq!((item, from), (episode(12), 0), "Leo's mode is next");
+}
+
+#[test]
+fn the_mode_is_not_set_on_an_item() {
+    let mut changes = json!({});
+    changes["items"] = json!({ episode(1).to_string(): { "core.series.mode": "resume" } });
+    let mut document = json!({
+        "schema": 1,
+        "sources": { "files": { "plugin": "local-files" } },
+        "outputs": { "speaker": { "plugin": "simulated-output" } },
+        "stations": { "hall": { "output": "speaker/one", "default-profile": "mia" } },
+        "profiles": { "mia": { "name": "Mia", "home": "home" } },
+        "screens": { "home": { "name": "Home", "placements": {} } }
+    });
+    merge(&mut document, changes);
+    let problems = validate(&serde_json::from_value(document).unwrap()).expect_err("it is refused");
+    assert!(
+        problems
+            .iter()
+            .any(|problem| problem.message.contains("not set on items")),
+        "{problems:?}"
+    );
+}
+
+/// Lists the series with episodes 1 to `episodes`.
+fn list(core: &mut Core, episodes: u32) {
+    core.step(Input::SeriesListed {
+        series: key("sam"),
+        at: 1_796_000_000,
+        seasons: vec![ListedSeason {
+            item: ItemId::derive(&"local-files".parse::<Slug>().unwrap(), "Sam"),
+            title: "Fireman Sam".into(),
+            entries: (1..=episodes)
+                .map(|number| ListedEntry {
+                    item: entry(number),
+                    number: Some((None, number)),
+                    released: None,
+                })
+                .collect(),
+        }],
+    });
+}
