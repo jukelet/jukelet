@@ -925,6 +925,12 @@ impl Core {
         self.clock.now()
     }
 
+    /// The time the time service would report for this reading of the host's clock, whatever its offset: the host gives
+    /// the offset of the household's zone at this time (ADR 0018).
+    pub fn time_for(&self, reading: &time::Reading) -> u64 {
+        self.clock.time_for(reading)
+    }
+
     /// Whether anything the core does depends on time going by: a profile that returns to the default, a surface that
     /// may dim, a start that may time out, a mark of a start that did not play that goes after a while, or an answer an
     /// output owes, or a series to list again. A host need not tell a core that waits for nothing how much time went by.
@@ -1965,6 +1971,7 @@ impl Core {
             } => match collection.as_str() {
                 PIN => self.restore_lockouts(&records),
                 progress::COLLECTION | series::COLLECTION | time::COLLECTION => {
+                    let date = self.clock.now().map(|now| now.date);
                     let unread = match collection.as_str() {
                         series::COLLECTION => {
                             let (unread, writes) = self.series.restore(records);
@@ -1974,6 +1981,14 @@ impl Core {
                         time::COLLECTION => self.clock.restore(records),
                         _ => self.progresses.restore(records),
                     };
+                    // A host restores before it reads the clock; one that restores after it may move the date on.
+                    let moved =
+                        (self.clock.now().map(|now| now.date)).filter(|now| Some(*now) != date);
+                    if moved.is_some() {
+                        self.pending.extend(self.clock.keep());
+                    }
+                    let moved =
+                        moved.map(|date| Output::Event(Event::HouseholdDateChanged { date }));
                     (unread.into_iter())
                         .map(|key| {
                             Output::Event(Event::StateNotRead {
@@ -1981,6 +1996,7 @@ impl Core {
                                 key,
                             })
                         })
+                        .chain(moved)
                         .collect()
                 }
                 _ => Vec::new(),

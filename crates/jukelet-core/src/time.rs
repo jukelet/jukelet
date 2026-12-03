@@ -41,6 +41,11 @@ pub const KEEP_EVERY: u64 = 60_000;
 
 const DAY_MS: i64 = 86_400_000;
 
+/// The first and the last day a [`Date`] can be: 0000-01-01 and 9999-12-31, the years ISO 8601 writes with four
+/// digits. A day outside them is taken as the nearest of them, so that no arithmetic of the calendar overflows.
+pub const FIRST_DAY: i32 = -719_528;
+pub const LAST_DAY: i32 = 2_932_896;
+
 /// What the host's clock said.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Reading {
@@ -72,8 +77,15 @@ pub struct Date {
 }
 
 impl Date {
-    /// The day that is this many days after 1970-01-01.
+    /// The day that is this many days after 1970-01-01, within [`FIRST_DAY`] and [`LAST_DAY`].
     pub const fn from_days(days: i32) -> Self {
+        let days = if days < FIRST_DAY {
+            FIRST_DAY
+        } else if days > LAST_DAY {
+            LAST_DAY
+        } else {
+            days
+        };
         Self { days }
     }
 
@@ -82,9 +94,13 @@ impl Date {
         self.days
     }
 
-    /// The day of a calendar date, if it is one.
+    /// The day of a calendar date, if it is one of the years 0 to 9999.
     pub fn from_ymd(year: i32, month: u8, day: u8) -> Option<Self> {
-        if !(1..=12).contains(&month) || day == 0 || day > days_in_month(year, month) {
+        if !(0..=9999).contains(&year)
+            || !(1..=12).contains(&month)
+            || day == 0
+            || day > days_in_month(year, month)
+        {
             return None;
         }
         Some(Self {
@@ -100,9 +116,10 @@ impl Date {
     /// The day of the time `unix_ms` at `offset_s` from UTC.
     fn of(unix_ms: i64, offset_s: i32) -> Self {
         let local = unix_ms.saturating_add(i64::from(offset_s) * 1000);
-        Self {
-            days: i32::try_from(local.div_euclid(DAY_MS)).unwrap_or(i32::MAX),
-        }
+        let days = local
+            .div_euclid(DAY_MS)
+            .clamp(i64::from(FIRST_DAY), i64::from(LAST_DAY));
+        Self::from_days(i32::try_from(days).unwrap_or(LAST_DAY))
     }
 }
 
@@ -197,13 +214,16 @@ impl Clock {
         })
     }
 
-    /// Takes a reading of the host's clock. Returns what changed, and the write that keeps the last known time when
-    /// it is due.
-    pub(crate) fn read(&mut self, reading: Reading) -> (Changes, Option<Write>) {
-        let confidence = match reading.synchronised {
-            true => Confidence::Trusted,
-            false => Confidence::Uncertain,
-        };
+    /// The time the service would report for this reading, whatever its offset: the host takes the offset of the
+    /// household's zone at this time, not at the system's, which may be far from it while the time is uncertain.
+    pub(crate) fn time_for(&self, reading: &Reading) -> u64 {
+        self.times(reading).0
+    }
+
+    /// The time to report for a reading, the time the date is counted from, and the running time since the last
+    /// reading.
+    fn times(&self, reading: &Reading) -> (u64, u64, u64) {
+        let confidence = confidence(reading);
         let (unix_ms, counted_ms, ran) = match self.known {
             Some(known) => {
                 // A host whose running time went back (it should not) counts no time rather than a lot.
@@ -216,7 +236,7 @@ impl Clock {
                 };
                 (unix_ms, known.counted_ms.saturating_add(ran), ran)
             }
-            None => match self.kept.take() {
+            None => match self.kept {
                 // On start the later of the kept time and the system's; the date is counted from the kept time.
                 Some((kept_ms, counted_ms)) => (kept_ms.max(reading.unix_ms), counted_ms, 0),
                 None => (reading.unix_ms, reading.unix_ms, 0),
@@ -226,6 +246,15 @@ impl Clock {
             Confidence::Trusted => unix_ms,
             Confidence::Uncertain => counted_ms,
         };
+        (unix_ms, counted_ms, ran)
+    }
+
+    /// Takes a reading of the host's clock. Returns what changed, and the write that keeps the last known time when
+    /// it is due.
+    pub(crate) fn read(&mut self, reading: Reading) -> (Changes, Option<Write>) {
+        let confidence = confidence(&reading);
+        let (unix_ms, counted_ms, ran) = self.times(&reading);
+        self.kept = None;
         let candidate = Date::of(
             i64::try_from(counted_ms).unwrap_or(i64::MAX),
             reading.offset_s,
@@ -293,6 +322,13 @@ impl Clock {
             }
         }
         unread
+    }
+}
+
+fn confidence(reading: &Reading) -> Confidence {
+    match reading.synchronised {
+        true => Confidence::Trusted,
+        false => Confidence::Uncertain,
     }
 }
 
@@ -371,6 +407,16 @@ mod tests {
             assert_eq!(date.to_string(), text);
         }
         assert!("2026-02-29".parse::<Date>().is_err());
+        assert_eq!(Date::from_ymd(0, 1, 1), Some(Date::from_days(FIRST_DAY)));
+        assert_eq!(
+            Date::from_ymd(9999, 12, 31),
+            Some(Date::from_days(LAST_DAY))
+        );
+        assert!("9999999-01-01".parse::<Date>().is_err());
+        // A time far outside the calendar is the nearest day of it, and is written without overflowing.
+        assert_eq!(Date::of(i64::MAX, i32::MAX).to_string(), "9999-12-31");
+        assert_eq!(Date::of(i64::MIN, i32::MIN).to_string(), "0000-01-01");
+        assert_eq!(Date::from_days(i32::MAX).to_string(), "9999-12-31");
         assert!("2026-13-01".parse::<Date>().is_err());
         assert_eq!(Date::of(NOON as i64, 0).to_string(), "2026-12-03");
         // 23:30 UTC is already the next day an hour ahead of UTC.
@@ -451,6 +497,8 @@ mod tests {
             after.restore(vec![Record { key, value }]),
             Vec::<String>::new()
         );
+        // The host asks the time for the reading first, for the offset of its zone.
+        assert_eq!(after.time_for(&reading(0, NOON - 24 * HOUR, false)), NOON);
         // A Raspberry Pi without a clock module starts at the time it last saved, a day behind.
         let (changes, _) = after.read(reading(0, NOON - 24 * HOUR, false));
         assert_eq!(changes.confidence, Some(Confidence::Uncertain));

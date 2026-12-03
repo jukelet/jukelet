@@ -166,3 +166,22 @@ fn a_kept_time_that_cannot_be_read_is_said_and_passed_over() {
         }]
     );
 }
+
+/// A host restores before it reads the clock; one that restores a later date after the first reading says it, and
+/// keeps it (found by the review of A1).
+#[test]
+fn a_later_date_restored_after_the_first_reading_is_said_and_kept() {
+    let mut later = core();
+    read(&mut later, 0, NOON + 24 * HOUR, true);
+    let records = kept(&later.step(Input::ShuttingDown));
+
+    let mut core = core();
+    read(&mut core, 0, NOON, false);
+    let outputs = core.step(Input::Restored {
+        collection: time::COLLECTION.into(),
+        records,
+    });
+    let date = "2026-12-04".parse().unwrap();
+    assert_eq!(events(&outputs), [&Event::HouseholdDateChanged { date }]);
+    assert_eq!(kept(&outputs).len(), 1);
+}
