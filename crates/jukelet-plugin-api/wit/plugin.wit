@@ -4,11 +4,12 @@
 /// implement the Rust traits of the crate `jukelet-plugin-api`, which a test keeps in step with this file
 /// (ADR 0027).
 ///
-/// Version 0.4 holds what milestone 0.2 uses so far: a source that lists and offers items with their type and
-/// artwork, an output that plays one item, pauses and goes on, and reports its position, what it plays and its
-/// volume, a control surface with a key grid, and the events a plugin reports to the host. It is a subset of the
-/// draft in `docs/plugin-api.md` and grows towards it; section 14 there says what each version changed.
-package jukelet:plugin@0.5.0;
+/// Version 0.6 holds what milestone 0.3 uses so far: a source that lists and offers items with their type and
+/// artwork, and may offer a category tree of them (ADR 0032); an output that plays one item, pauses and goes on, and
+/// reports its position, what it plays and its volume; a control surface with a key grid; and the events a plugin
+/// reports to the host. It is a subset of the draft in `docs/plugin-api.md` and grows towards it; section 14 there
+/// says what each version changed.
+package jukelet:plugin@0.6.0;
 
 interface types {
     /// Identifier at the provider, opaque to the core.
@@ -153,6 +154,50 @@ interface source {
     artwork: func(id: external-id) -> result<picture, error>;
 }
 
+/// A category tree of a source's items (ADR 0016, ADR 0032), which exploration screens are made from.
+///
+/// A node has child nodes and entries, each paged on its own; the roots are the nodes at the top. A node's key is
+/// stable across calls, whatever the source's own identifiers, so that what refers to it keeps referring to it. A key
+/// the provider does not have is answered with `not-found`. An entry is an item of the source, described as
+/// `source.get` describes it, so that `source.forms` and `source.children` take its identifier.
+interface tree-provider {
+    use types.{item-page, page, artwork, error};
+
+    /// Whether a node holds further nodes or entries of its own; a hint for how to show it. Either kind may have
+    /// both.
+    enum node-kind { category, listing }
+
+    record node {
+        key: string,
+        /// The node's name in the household's language or in its source's: the form with a message key comes with
+        /// the message catalogue (ADR 0024).
+        name: string,
+        /// The node's picture, if it has one. The host fetches one at an address; it does not ask for one that is
+        /// `from-source`, which a node cannot hand over yet.
+        icon: option<artwork>,
+        kind: node-kind,
+        /// Whether what is below the node is explicit, if the provider knows (F-EXP-7).
+        explicit: option<bool>,
+    }
+
+    record node-page {
+        nodes: list<node>,
+        /// The cursor of the next page; none if this was the last. A page holds at most `limit` nodes, and an empty
+        /// page is the last.
+        next: option<string>,
+    }
+
+    /// The nodes at the top of the tree.
+    roots: func() -> result<list<node>, error>;
+    /// The nodes directly below a node, in the provider's order.
+    child-nodes: func(key: string, page: page) -> result<node-page, error>;
+    /// The entries of a node, in the provider's order.
+    entries: func(key: string, page: page) -> result<item-page, error>;
+    /// The entries of a node with a word of their name starting with `prefix`, ignoring case; `not-supported` when the
+    /// provider cannot search, and the core then filters the entries it has.
+    entries-by-prefix: func(key: string, prefix: string, page: page) -> result<item-page, error>;
+}
+
 /// An output: something that plays sound.
 ///
 /// A device the output does not have is answered with `device-gone`, a form the device does not accept with
@@ -294,6 +339,12 @@ interface host-events {
 
 world source-plugin {
     export source;
+}
+
+/// A source that offers a category tree of its items (ADR 0032).
+world tree-source-plugin {
+    include source-plugin;
+    export tree-provider;
 }
 
 world output-plugin {

@@ -6,7 +6,8 @@
 //! directions (ADR 0027).
 //!
 //! A plugin implements the traits of the extension points it provides: [`source::Source`],
-//! [`output::Output`], [`surface::Surface`]. It reports what happens on its devices through
+//! [`output::Output`], [`surface::Surface`]; a source that offers a category tree also
+//! [`tree_provider::TreeProvider`], which it hands over with [`source::Source::tree`]. It reports what happens on its devices through
 //! [`host_events::HostEvents`], which the host hands to a linked plugin when it creates it.
 //!
 //! Calls into a plugin are short: they start work and return, and progress comes back as events, because the
@@ -25,10 +26,11 @@ pub mod host_events;
 pub mod output;
 pub mod source;
 pub mod surface;
+pub mod tree_provider;
 pub mod types;
 
 /// The version of the contract, as in the `package` line of the WIT.
-pub const VERSION: &str = "0.5.0";
+pub const VERSION: &str = "0.6.0";
 
 /// The contract itself, for hosts and tools that need the text.
 pub const WIT: &str = include_str!("../wit/plugin.wit");
