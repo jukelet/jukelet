@@ -100,6 +100,7 @@ fn node(strategies: Strategies) -> Core {
         gestures: Default::default(),
         series: Vec::new(),
         collections: Vec::new(),
+        trees: Vec::new(),
         rules: Default::default(),
     });
     core.step(Input::SurfaceAttached {

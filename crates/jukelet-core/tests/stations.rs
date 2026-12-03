@@ -107,6 +107,7 @@ fn setup(stations: Vec<StationSetup>) -> Setup {
         gestures: Default::default(),
         series: Vec::new(),
         collections: Vec::new(),
+        trees: Vec::new(),
     }
 }
 

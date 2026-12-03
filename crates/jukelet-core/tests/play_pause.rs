@@ -85,6 +85,7 @@ fn setup_with(replay: Replay) -> Setup {
         gestures: Default::default(),
         series: Vec::new(),
         collections: Vec::new(),
+        trees: Vec::new(),
     }
 }
 

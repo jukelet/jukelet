@@ -289,7 +289,7 @@ pub struct Node {
     listing: BTreeMap<SurfaceId, (ItemId, Duration)>,
     /// The nodes of trees whose sources have not answered yet what is below them, by the surface whose press opened
     /// them, with how long the node has waited; they are asked again as time goes by.
-    listing_nodes: BTreeMap<SurfaceId, (NodeAt, Duration)>,
+    listing_nodes: BTreeMap<SurfaceId, (NodeAt, Vec<NodeAt>, Duration)>,
     /// The series whose source answered `timeout`, with how long they have been waited for.
     listing_series: BTreeMap<ConfigKey, Duration>,
     /// The items whose sources could not reach them, or had not answered yet, when they were last asked for.
@@ -569,6 +569,7 @@ impl Node {
             gestures: config.gestures,
             series: config.series.clone(),
             collections: config.collections.clone(),
+            trees: config.trees.clone(),
         });
         let mut node = Self {
             core,
@@ -1075,6 +1076,7 @@ impl Node {
                 gestures: config.gestures,
                 series: config.series.clone(),
                 collections: config.collections.clone(),
+                trees: config.trees.clone(),
             }),
         });
         self.restoring = false;
@@ -1204,9 +1206,9 @@ impl Node {
                 self.list_entries(surface, item, waited + elapsed);
             }
         }
-        for (surface, (node, waited)) in std::mem::take(&mut self.listing_nodes) {
+        for (surface, (node, from, waited)) in std::mem::take(&mut self.listing_nodes) {
             if self.core.awaits_node(surface, &node) {
-                self.list_node(surface, node, waited + elapsed);
+                self.list_node(surface, node, from, waited + elapsed);
             }
         }
         for (series, waited) in std::mem::take(&mut self.listing_series) {
@@ -1526,6 +1528,7 @@ impl Node {
             gestures: self.config.gestures,
             series: self.config.series.clone(),
             collections: self.config.collections.clone(),
+            trees: self.config.trees.clone(),
         };
         self.step(Input::SetupChanged {
             setup: Box::new(setup),
@@ -2092,8 +2095,12 @@ impl Node {
                 CoreOutput::Effect(Effect::ListEntries { surface, item }) => {
                     self.list_entries(surface, item, Duration::ZERO);
                 }
-                CoreOutput::Effect(Effect::ListNode { surface, node }) => {
-                    self.list_node(surface, node, Duration::ZERO);
+                CoreOutput::Effect(Effect::ListNode {
+                    surface,
+                    node,
+                    from,
+                }) => {
+                    self.list_node(surface, node, from, Duration::ZERO);
                 }
                 CoreOutput::Effect(Effect::ListSeries { series }) => {
                     self.list_series(series, Duration::ZERO);
@@ -2203,60 +2210,74 @@ impl Node {
         (entries, released)
     }
 
-    /// Asks the tree of a node's source for what is below the node, or for the tree's roots, and gives the core what
-    /// it says: at most [`ENTRIES`] child nodes and as many entries, each entry with the forms its source offers it in.
-    /// A source without a tree, or whose tree cannot list them, is said in the log, and the core marks the key that was
-    /// pressed.
+    /// Asks the trees of the sources of the nodes `from` for what is below each, or for a tree's roots, and gives the
+    /// core what they say for `node`: at most [`ENTRIES`] child nodes and as many entries of each, each entry with the
+    /// forms its source offers it in. A node of a source's tree is its own `from`; a node of a tree of the
+    /// configuration lists those it names (D116). A source without a tree, or whose tree cannot list a node, is said in
+    /// the log; when none of them lists, the core marks the key that was pressed.
     ///
     /// A tree that answers `timeout` is asked again as time goes by, for [`LISTING_WAIT`] since the press, as the
-    /// entries of a container are.
-    fn list_node(&mut self, surface: SurfaceId, node: NodeAt, waited: Duration) {
+    /// entries of a container are; all of them are asked again, from the answers their sources keep.
+    fn list_node(&mut self, surface: SurfaceId, node: NodeAt, from: Vec<NodeAt>, waited: Duration) {
         self.listing_nodes.remove(&surface);
         self.forget_entries();
-        let source = node.source.clone();
         let mut said = Vec::new();
-        let listed = match self.sources.get_mut(&source) {
-            Some(instance) => below(instance, node.node.as_deref(), &mut said),
-            None => Err(Listing::Failed(format!(
-                "there is no source '{source}' any more"
-            ))),
-        };
-        let listed = match listed {
-            Err(Listing::Wait) if waited < LISTING_WAIT => {
-                self.listing_nodes.insert(surface, (node, waited));
-                return;
-            }
-            Err(Listing::Wait) => Err(format!(
-                "it did not answer within {} s",
-                LISTING_WAIT.as_secs()
-            )),
-            Err(Listing::Failed(reason)) => Err(reason),
-            Ok(listed) => Ok(listed),
-        };
-        (self.log).extend(
-            said.into_iter()
-                .map(|line| format!("source '{source}', {line}")),
-        );
-        match listed {
-            Ok((nodes, listed)) => {
-                let (entries, _) = self.take_entries(&source, listed);
-                self.step(Input::NodeListed {
-                    surface,
-                    node,
-                    nodes,
-                    entries,
-                });
-            }
-            Err(reason) => {
-                let what = match &node.node {
-                    Some(key) => format!("the node '{key}'"),
-                    None => "the roots".to_owned(),
-                };
-                self.log.push(format!(
-                    "the tree of source '{source}' did not list {what}: {reason}"
-                ));
-                self.step(Input::NodeNotListed { surface, node });
-            }
+        let mut answers = Vec::with_capacity(from.len());
+        for asked in &from {
+            let source = asked.source.clone();
+            let listed = match self.sources.get_mut(&source) {
+                Some(instance) => below(instance, asked.node.as_deref(), &mut said),
+                None => Err(Listing::Failed(format!(
+                    "there is no source '{source}' any more"
+                ))),
+            };
+            (self.log).extend(
+                std::mem::take(&mut said)
+                    .into_iter()
+                    .map(|line| format!("source '{source}', {line}")),
+            );
+            answers.push(listed);
+        }
+        let waiting = (answers.iter()).any(|answer| matches!(answer, Err(Listing::Wait)));
+        if waiting && waited < LISTING_WAIT {
+            self.listing_nodes.insert(surface, (node, from, waited));
+            return;
+        }
+        let (mut nodes, mut entries, mut released) = (Vec::new(), Vec::new(), BTreeMap::new());
+        let mut listed_any = false;
+        for (asked, answer) in from.iter().zip(answers) {
+            let reason = match answer {
+                Ok((below, listed)) => {
+                    let (listed, dated) = self.take_entries(&asked.source, listed);
+                    nodes.extend(below);
+                    entries.extend(listed);
+                    released.extend(dated);
+                    listed_any = true;
+                    continue;
+                }
+                Err(Listing::Wait) => {
+                    format!("it did not answer within {} s", LISTING_WAIT.as_secs())
+                }
+                Err(Listing::Failed(reason)) => reason,
+            };
+            let what = match &asked.node {
+                Some(key) => format!("the node '{key}'"),
+                None => "the roots".to_owned(),
+            };
+            self.log.push(format!(
+                "the tree of source '{}' did not list {what}: {reason}",
+                asked.source
+            ));
+        }
+        match listed_any {
+            true => self.step(Input::NodeListed {
+                surface,
+                node,
+                nodes,
+                entries,
+                released,
+            }),
+            false => self.step(Input::NodeNotListed { surface, node }),
         }
     }
 

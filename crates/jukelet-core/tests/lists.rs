@@ -127,6 +127,7 @@ fn setup(config: &Config) -> Setup {
         gestures: Default::default(),
         series: Vec::new(),
         collections: Vec::new(),
+        trees: Vec::new(),
     }
 }
 

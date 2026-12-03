@@ -81,6 +81,7 @@ fn setup(rule: FinishedRule) -> Setup {
         gestures: Default::default(),
         series: Vec::new(),
         collections: Vec::new(),
+        trees: Vec::new(),
     }
 }
 

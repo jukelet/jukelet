@@ -88,6 +88,7 @@ fn setup(config: &Config) -> Setup {
         gestures: config.gestures,
         series: config.series.clone(),
         collections: Vec::new(),
+        trees: Vec::new(),
     }
 }
 

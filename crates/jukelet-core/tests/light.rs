@@ -44,6 +44,7 @@ fn core(light: Option<Light>) -> Core {
         gestures: Default::default(),
         series: Vec::new(),
         collections: Vec::new(),
+        trees: Vec::new(),
     })
 }
 

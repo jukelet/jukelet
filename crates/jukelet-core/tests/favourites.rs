@@ -88,6 +88,7 @@ fn start() -> Core {
         gestures: Default::default(),
         series: Vec::new(),
         collections: Vec::new(),
+        trees: Vec::new(),
     });
     core.step(Input::SurfaceAttached {
         surface: DECK,

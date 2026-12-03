@@ -29,6 +29,7 @@ pub mod rules;
 pub mod series;
 pub mod storage;
 pub mod time;
+pub mod tree;
 mod volume;
 
 pub use gesture::{Gesture, Timings};
@@ -91,6 +92,8 @@ pub struct Setup {
     pub collections: Vec<collection::CollectionSetup>,
     /// The household's rules (ADR 0009): the restrictions every command is checked against.
     pub rules: rules::Rules,
+    /// The trees of the configuration (F-EXP-3), which placements explore as they explore a source's tree (D115).
+    pub trees: Vec<tree::TreeSetup>,
 }
 
 /// What a station is set up with: a place in the home with its surfaces, its output and the profiles that listen there
@@ -259,11 +262,16 @@ pub enum Input {
     /// opens it, then the entries that the active profile sees (`core.hidden`), each a key that plays or enters it as
     /// its type says (F-BEH-3). A surface that went elsewhere since the press is left where it is, and so is one that
     /// pressed something else since.
+    ///
+    /// For a node of a tree of the configuration, the entries are those of the nodes it lists `from`, one after the
+    /// other, and its own child nodes and items are taken in place of `nodes` (F-EXP-3, D116); `released` dates the
+    /// entries their sources date, in seconds since 1970 in UTC, for a node that lists the newest first.
     NodeListed {
         surface: SurfaceId,
         node: NodeAt,
         nodes: Vec<Node>,
         entries: Vec<Item>,
+        released: BTreeMap<ItemId, i64>,
     },
     /// The tree did not list what is below the node: the key that was pressed is marked as refused, if the surface
     /// still shows it.
@@ -756,9 +764,15 @@ pub enum Effect {
     /// Ask the source of a container for its entries, described as the setup's items are, and answer with
     /// [`Input::EntriesListed`] or [`Input::EntriesNotListed`]. A press on `surface` entered it.
     ListEntries { surface: SurfaceId, item: ItemId },
-    /// Ask the tree of the node's source for what is below the node, or for the roots of the tree, and answer with
-    /// [`Input::NodeListed`] or [`Input::NodeNotListed`]. A press on `surface` opened it.
-    ListNode { surface: SurfaceId, node: NodeAt },
+    /// Ask the trees of the sources of the nodes `from` for what is below each, and answer for `node` with
+    /// [`Input::NodeListed`], with what those that answered listed, or with [`Input::NodeNotListed`] when none did. A
+    /// press on `surface` opened `node`: a node of a source's tree, or the roots of one, is its own `from`; a node of a
+    /// tree of the configuration lists the nodes it names (D116).
+    ListNode {
+        surface: SurfaceId,
+        node: NodeAt,
+        from: Vec<NodeAt>,
+    },
     /// Set the output's volume, in per cent. The output reports the volume it took with [`Input::VolumeChanged`].
     SetVolume { output: ConfigKey, percent: u8 },
     /// List the container of the series' recipe and, for each of its entries that is a container, that entry's
@@ -804,6 +818,8 @@ pub struct Core {
     favourites: favourite::Favourites,
     /// The collections, by their identifiers as items (F-COL-1).
     collections: BTreeMap<ItemId, collection::CollectionSetup>,
+    /// The trees of the configuration, by their keys (F-EXP-3).
+    trees: BTreeMap<ConfigKey, tree::TreeSetup>,
     /// The series and the lists their recipes made (ADR 0012).
     series: series::AllSeries,
     /// The presses that entered a container whose entries were asked for, by surface.
@@ -1041,6 +1057,7 @@ impl Core {
             progresses: progress::Progresses::new(setup.finished_rule),
             favourites: favourite::Favourites::default(),
             collections: by_item(setup.collections),
+            trees: by_key(setup.trees),
             series: series::AllSeries::new(setup.series),
             entering: BTreeMap::new(),
             exploring: BTreeMap::new(),
@@ -1751,7 +1768,19 @@ impl Core {
                         at,
                     },
                 );
-                vec![Output::Effect(Effect::ListNode { surface, node })]
+                // A node of a tree of the configuration that lists nothing of a source's needs nobody to answer.
+                let from = match self.trees.get(&node.source) {
+                    Some(tree) => tree.from(node.node.as_deref()),
+                    None => vec![node.clone()],
+                };
+                if from.is_empty() {
+                    return self.explored(surface, node, Vec::new(), Vec::new(), &BTreeMap::new());
+                }
+                vec![Output::Effect(Effect::ListNode {
+                    surface,
+                    node,
+                    from,
+                })]
             }
             Pressed::Series { series, origin } => {
                 let active = self.stations[s].active.clone();
@@ -2251,6 +2280,7 @@ impl Core {
         node: NodeAt,
         nodes: Vec<Node>,
         entries: Vec<Item>,
+        released: &BTreeMap<ItemId, i64>,
     ) -> Vec<Output> {
         let Some(exploring) =
             (self.exploring.remove(&surface)).filter(|pressed| pressed.node == node)
@@ -2264,6 +2294,20 @@ impl Core {
             return Vec::new();
         }
         self.playback.learn(&entries);
+        let configured = (self.trees.get(&node.source)).map(|tree| {
+            tree.branch(node.node.as_deref(), entries.clone(), released, |item| {
+                self.playback.item(item).cloned()
+            })
+        });
+        let (nodes, entries) = match configured {
+            None => (nodes, entries),
+            Some(Some(branch)) => branch,
+            // A node the tree no longer has, as after a change of the configuration.
+            Some(None) => {
+                self.stations[s].navigation.refuse(surface, exploring.key);
+                return vec![Output::Event(Event::NodeNotListed { surface, node })];
+            }
+        };
         let branch = Branch {
             name: exploring.name,
             nodes,
@@ -2283,8 +2327,13 @@ impl Core {
         outputs
     }
 
-    /// A tree did not list what is below a node that a press on `surface` opened: the key is marked as refused.
+    /// A tree did not list what is below a node that a press on `surface` opened: the key is marked as refused, unless
+    /// the node is one of a tree of the configuration with child nodes or items of its own, which it then shows.
     fn not_explored(&mut self, surface: SurfaceId, node: NodeAt) -> Vec<Output> {
+        // A node of a tree of the configuration shows its own child nodes and items without what it lists `from`.
+        if (self.trees.get(&node.source)).is_some_and(|tree| tree.lists_own(node.node.as_deref())) {
+            return self.explored(surface, node, Vec::new(), Vec::new(), &BTreeMap::new());
+        }
         let Some(exploring) =
             (self.exploring.remove(&surface)).filter(|pressed| pressed.node == node)
         else {
@@ -3250,7 +3299,8 @@ impl Core {
                 node,
                 nodes,
                 entries,
-            } => self.explored(surface, node, nodes, entries),
+                released,
+            } => self.explored(surface, node, nodes, entries, &released),
             Input::NodeNotListed { surface, node } => self.not_explored(surface, node),
             Input::SeriesListed {
                 series,
@@ -3461,8 +3511,10 @@ impl Core {
                     series,
                     collections,
                     rules,
+                    trees,
                 } = *setup;
                 self.rules = rules;
+                self.trees = by_key(trees);
                 let writes = self.series.set(series);
                 self.pending.extend(writes);
                 let items = with_collections(items, &collections);
@@ -3837,6 +3889,13 @@ fn with_collections(
 }
 
 /// The collections by their identifiers as items.
+/// The trees of the configuration by their keys.
+fn by_key(trees: Vec<tree::TreeSetup>) -> BTreeMap<ConfigKey, tree::TreeSetup> {
+    (trees.into_iter())
+        .map(|tree| (tree.key.clone(), tree))
+        .collect()
+}
+
 fn by_item(
     collections: Vec<collection::CollectionSetup>,
 ) -> BTreeMap<ItemId, collection::CollectionSetup> {
@@ -3896,6 +3955,7 @@ mod tests {
             gestures: Default::default(),
             series: Vec::new(),
             collections: Vec::new(),
+            trees: Vec::new(),
         })
     }
 

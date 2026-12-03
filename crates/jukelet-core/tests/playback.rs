@@ -109,6 +109,7 @@ fn node() -> Core {
         gestures: Default::default(),
         series: Vec::new(),
         collections: Vec::new(),
+        trees: Vec::new(),
     })
 }
 
@@ -780,6 +781,7 @@ fn a_form_that_needs_what_is_away_is_passed_over_and_a_transformer_needs_the_net
         gestures: Default::default(),
         series: Vec::new(),
         collections: Vec::new(),
+        trees: Vec::new(),
     });
     core.step(Input::SurfaceAttached {
         surface: DECK,

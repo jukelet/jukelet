@@ -138,3 +138,61 @@ fn the_folders_of_the_media_folder_are_explored() {
     assert_eq!(shown(&node).2, ["01 Wielki pożar"]);
     assert_eq!(node.take_log(), Vec::<String>::new());
 }
+
+/// A tree of the household's whose node joins a folder of the files and a folder of the simulated catalogue (D116).
+const JOINED: &str = r#"
+schema: 1
+sources:
+  files: { plugin: local-files }
+  catalogue: { plugin: simulated-source }
+outputs:
+  browser: { plugin: simulated-output }
+stations:
+  demo:
+    surfaces:
+      - { plugin: virtual-surface, settings: { rows: 2, columns: 3, size: 72 } }
+    output: browser/tab
+    default-profile: family
+profiles:
+  family: { name: Rodzina, home: home }
+screens:
+  home:
+    name: Home
+    placements:
+      mix: { order: 10, explore: kids/stories, label: Bajki }
+trees:
+  kids:
+    roots:
+      - { key: stories, name: Bajki, from: [files/Bajki, catalogue/sam] }
+"#;
+
+#[test]
+fn a_node_of_the_household_joins_the_entries_of_two_sources() {
+    let plugins = WithFiles(Simulators::default(), media());
+    let config = parse(JOINED, "home.yaml").expect("the document is valid");
+    let mut node = Node::start(&config, &plugins, None).expect("the node starts");
+
+    press(&mut node, &plugins, 0);
+    assert_eq!(
+        shown(&node),
+        (
+            "@tree/kids/stories".into(),
+            "Bajki".into(),
+            vec!["Mól książkowy".into(), "Wielki pożar".into()]
+        ),
+        "the folder's own folders are not the node's"
+    );
+    assert_eq!(node.take_log(), Vec::<String>::new());
+
+    // A source out of reach is said, and the other's entries are shown.
+    press(&mut node, &plugins, 0);
+    plugins.0.offline.set(true);
+    press(&mut node, &plugins, 0);
+    assert_eq!(shown(&node).2, ["Mól książkowy"]);
+    assert_eq!(
+        node.take_log(),
+        [
+            "the tree of source 'catalogue' did not list the node 'sam': Unreachable(\"the catalogue does not answer\")"
+        ]
+    );
+}
