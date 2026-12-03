@@ -579,7 +579,8 @@ pub enum Event {
     },
     /// The household date is this day from now on: the first one the node knows, or the next. It moves forward only
     /// (ADR 0018), but for once when a trusted time replaces an uncertain one that was never trusted and was ahead
-    /// of it (ADR 0033): the date of the trusted time, after [`Event::TimeWentBack`].
+    /// of it (ADR 0033): the date of the trusted time, after [`Event::TimeWentBack`]; or the date of a trusted time
+    /// that the store kept, when a host restores it after readings that were never trusted.
     HouseholdDateChanged {
         date: time::Date,
     },
@@ -2747,7 +2748,8 @@ impl Core {
                         time::COLLECTION => self.clock.restore(records),
                         _ => self.progresses.restore(records),
                     };
-                    // A host restores before it reads the clock; one that restores after it may move the date on.
+                    // A host restores before it reads the clock; one that restores after it may move the date on, or
+                    // back to the date of a trusted time kept over readings that were never trusted (ADR 0033).
                     let moved =
                         (self.clock.now().map(|now| now.date)).filter(|now| Some(*now) != date);
                     if moved.is_some() {

@@ -231,3 +231,22 @@ fn a_trusted_time_replaces_an_uncertain_one_ahead_of_it_and_says_how_far() {
     assert_eq!(after.now().unwrap().unix_ms, NOON + 1000);
     assert_eq!(after.now().unwrap().date, date);
 }
+
+/// A host restores before it reads the clock; one that restores a trusted time after readings that were never
+/// trusted and were ahead of it says the kept date, which is earlier, and keeps it (ADR 0033).
+#[test]
+fn a_trusted_date_restored_after_readings_never_trusted_is_said_and_kept() {
+    let mut before = core();
+    read(&mut before, 0, NOON, true);
+    let records = kept(&before.step(Input::ShuttingDown));
+
+    let mut core = core();
+    read(&mut core, 0, NOON + 730 * 24 * HOUR, false);
+    let outputs = core.step(Input::Restored {
+        collection: time::COLLECTION.into(),
+        records,
+    });
+    let date = "2026-12-03".parse().unwrap();
+    assert_eq!(events(&outputs), [&Event::HouseholdDateChanged { date }]);
+    assert_eq!(kept(&outputs).len(), 1);
+}
