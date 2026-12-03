@@ -466,6 +466,7 @@ and folders are its items (open point 6) |
 | `behaviours` | Behaviour values for the household and by item type (ADR 0010, rungs 2 and 3; milestone 0.2, row C1), as the bullets on behaviours below say |
 | `series` | Series made from a source's structure (milestone 0.2, row D4): `name`, `recipe` with `from`, `order` and `title-pattern`, and `corrections`, as "Series as built" says; a placement takes one with `series: <key>` |
 | `collections` | Static and smart collections (milestone 0.2, row G2): `name`, exactly one of `static` and `smart`, and `behaviours`, as "Collections as built" says; a placement takes one with `collection: <key>` |
+| `trees` | Trees the household writes (milestone 0.3, row E2; F-EXP-3): `roots`, each node with `key`, `name` and at least one of `children`, `items` and `from`, and `order`, as "Trees as built" says; a placement opens one with `explore: <tree>[/<node key>]` (D115) |
 | `items` | Behaviour values for single items, by their identifier, wherever they appear (ADR 0010, rungs 8 and 9; milestone 0.2, row C1): so far the overrides `core.label`, `core.icon` and `core.hidden` (F-SRC-6; row C2), as "Behaviours as built" says |
 | `rules` | Standing restrictions (milestone 0.3, row B1; ADR 0009): `scope`, `if` and `then` with `restrict` and `feedback`, as "Rules as built" says. Not read: `when`, `do`, `template`, `counter`, `grace`, `when-uncertain`, `catch-up` and `say` |
 
@@ -1025,8 +1026,45 @@ screens:
 - An entry pressed there is followed by the entries after it on the screen, as `core.next` says for the household and
   the profile (`container`, `shuffle`, `series` or `none`); a node is no item, so the rungs of item types and items do
   not apply to it.
-- Not yet: the section `trees` (row E2), the cache of nodes and entries (row E3), letter search (row E4), a profile's
-  `exploration` (row E5), the icons of nodes, and sorting a node's entries by title.
+- Since row E2 (2026-12-03) the section `trees` holds trees the household writes itself (ADR 0016, F-EXP-3), which a
+  placement explores as it explores a source's tree, by the tree's key (D115):
+
+  ```yaml
+  trees:
+    business:
+      roots:
+        - key: podcasts
+          name: Podcasty biznesowe
+          from: [pods/feed/money, pods/feed/markets, radio/tag/business]
+          order: newest
+        - key: kids
+          name: Dla dzieci
+          children:
+            - { key: sam, name: Strażak Sam, items: [itm_…], from: [files/Bajki/Strażak Sam] }
+  screens:
+    home:
+      placements:
+        business: { order: 30, explore: business/podcasts }
+  ```
+
+  - A tree has at least one root. Its key is not a source's: a placement names either by its key.
+  - A node has a `key`, unique in its tree (lower-case letters, digits and hyphens), a `name`, and at least one of:
+    - `children`: its child nodes, in their order;
+    - `items`: items, written as a placement's `item` is;
+    - `from`: nodes of sources' trees, written as `explore` is, `<source>/<node key>` (D116).
+  - Its screen shows its child nodes first, then its items, then the entries of the nodes `from` in their order, each
+    item once. A node's `children` replace the child nodes of the nodes it lists `from`.
+  - `order: newest` puts all its entries the newest first by the day their sources released them, and those without
+    one last in the order they had; `listed`, the default, keeps the order above.
+  - A placement's `explore` is checked against the tree: a node it does not have is an error.
+  - The node asks the trees of the sources it lists `from` together when it is opened, at most 500 entries of each. One
+    that does not answer is said in the log, and the others are shown. When none answers, a node with children or items
+    of its own shows them; one without is refused, as a node of a source's tree is.
+  - A node without `from` opens without asking any source.
+  - Names are text: the message keys of the draft in section 5 wait for the catalogue of ADR 0024.
+- Not yet: the cache of nodes and entries (row E3), letter search (row E4), a profile's `exploration` (row E5), the
+  icons of nodes, and sorting a node's entries by title. A query that a source runs, as `query: { tags, language }` in
+  section 5, is not built (D116).
 
 ### Rules as built
 
