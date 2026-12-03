@@ -25,6 +25,7 @@ fn item(kind: &str, external: &str, title: &str, forms: Vec<Form>) -> Item {
         forms,
         item_type: None,
         has_children: false,
+        artwork: false,
     }
 }
 

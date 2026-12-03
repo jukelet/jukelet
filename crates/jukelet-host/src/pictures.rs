@@ -12,8 +12,15 @@
 //! [`kept_side`]. The pictures in use are looked at again every [`LOOK`], so that a file replaced on disk under the
 //! same name is shown, and one that could not be read is tried again; a file whose size and time are as they were
 //! is read again only every [`FULL_LOOK`]th look.
+//!
+//! The artwork of an item (NF-OFF-3) is had as its source says: fetched from its address with the node's HTTP
+//! client, within that client's limits, or the bytes its source handed over. It is kept in the node's cache, which
+//! gives it while the source cannot, after a restart too, and is decoded with the same limits as a file. It is not
+//! looked at again while the node runs; at most [`ARTWORKS`] are kept decoded, those asked for last.
 
+use crate::cache::Cache;
 use jukelet_core::config::Config;
+use jukelet_domain::id::ItemId;
 use jukelet_domain::tile::{Icon, ImageRef};
 use jukelet_render::{LARGEST_TILE, Limits, Picture, decode, icon_side};
 use std::collections::hash_map::DefaultHasher;
@@ -44,6 +51,21 @@ const LIMITS: Limits = Limits {
 pub fn kept_side() -> u16 {
     icon_side(LARGEST_TILE)
 }
+/// How many pictures of items are kept decoded: those of the tiles shown last. A list of many entries with artwork
+/// would otherwise keep them all, and a decoded picture takes hundreds of kilobytes.
+pub const ARTWORKS: usize = 64;
+
+/// How the artwork of an item is had.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Origin {
+    /// From its address on the network.
+    Url(String),
+    /// The bytes its source handed over.
+    Bytes(Vec<u8>),
+    /// From the cache alone, as its source cannot give it now.
+    Kept,
+}
+
 /// How often the pictures in use are read again.
 pub const LOOK: Duration = Duration::from_secs(5);
 
@@ -69,7 +91,9 @@ pub fn in_config(config: &Config) -> BTreeSet<ImageRef> {
 /// Reads and decodes a picture as the node does, on the thread that calls it, and keeps it at [`kept_side`]; or
 /// says why it cannot be shown. `jukelet config check` uses it to say so before a node runs.
 pub fn read(folder: &Path, image: &ImageRef) -> Result<Picture, String> {
-    let ImageRef::File(path) = image;
+    let ImageRef::File(path) = image else {
+        return Err("the artwork of an item is had from its source, not read from a file".into());
+    };
     match read_file(folder, path, Seen::default(), true) {
         Outcome::Read { picture, .. } => Ok(picture),
         Outcome::Failed { reason, .. } => Err(reason),
@@ -83,6 +107,7 @@ pub fn read(folder: &Path, image: &ImageRef) -> Result<Picture, String> {
 pub fn name(image: &ImageRef) -> String {
     match image {
         ImageRef::File(path) => format!("the icon file '{path}'"),
+        ImageRef::Artwork(item) => format!("the artwork of the item {item}"),
     }
 }
 
@@ -133,9 +158,12 @@ impl Known {
 /// A picture to read: where it is, what was seen of it last, and whether to read it whatever its stamp says.
 struct Job {
     image: ImageRef,
-    folder: PathBuf,
+    /// The folder of a picture file; none for an item's artwork.
+    folder: Option<PathBuf>,
     seen: Seen,
     full: bool,
+    /// How an item's artwork is had, and the cache that keeps it.
+    artwork: Option<(Origin, Option<Cache>)>,
 }
 
 /// What became of a job.
@@ -184,6 +212,10 @@ pub(crate) struct Pictures {
     since_look: Duration,
     looks: u32,
     next_number: u64,
+    /// The cache that keeps the artwork of items.
+    cache: Option<Cache>,
+    /// The artwork of items asked for, the oldest first, so that no more than [`ARTWORKS`] are kept.
+    artworks: std::collections::VecDeque<ImageRef>,
     /// How many jobs were handed to the worker, for the tests.
     #[cfg(test)]
     jobs: usize,
@@ -201,9 +233,45 @@ impl Pictures {
             since_look: Duration::ZERO,
             looks: 0,
             next_number: 0,
+            cache: None,
+            artworks: Default::default(),
             #[cfg(test)]
             jobs: 0,
         }
+    }
+
+    /// Keeps the artwork of items in `cache`.
+    pub(crate) fn use_cache(&mut self, cache: Cache) {
+        self.cache = Some(cache);
+    }
+
+    /// Whether the service knows the picture: read, being read, or failed.
+    pub(crate) fn knows(&self, image: &ImageRef) -> bool {
+        self.known.contains_key(image)
+    }
+
+    /// Asks for the artwork of an item, had as `origin` says, unless the service knows it. The artwork asked for
+    /// longest ago is forgotten when more than [`ARTWORKS`] are known; its tiles ask for it again when they are
+    /// drawn.
+    pub(crate) fn ask_artwork(&mut self, item: ItemId, origin: Origin) {
+        let image = ImageRef::Artwork(item);
+        if self.known.contains_key(&image) {
+            return;
+        }
+        self.artworks.push_back(image.clone());
+        while self.artworks.len() > ARTWORKS {
+            if let Some(old) = self.artworks.pop_front() {
+                self.known.remove(&old);
+            }
+        }
+        let cache = self.cache.clone();
+        self.send(Job {
+            image,
+            folder: None,
+            seen: Seen::default(),
+            full: true,
+            artwork: Some((origin, cache)),
+        });
     }
 
     /// The picture, with its number, if it has been read. A picture the service does not know yet is asked for.
@@ -213,6 +281,8 @@ impl Pictures {
                 picture, number, ..
             }) => Some((picture.clone(), *number)),
             Some(_) => None,
+            // The node asks for an item's artwork itself, as it knows how it is had.
+            None if matches!(image, ImageRef::Artwork(_)) => None,
             None => {
                 self.ask(image, Seen::default(), true);
                 None
@@ -223,7 +293,8 @@ impl Pictures {
     /// Says which pictures the configuration names: those not read yet are asked for, so that a screen opened
     /// later finds them read, and those it no longer names are forgotten.
     pub(crate) fn use_only(&mut self, images: BTreeSet<ImageRef>) {
-        self.known.retain(|image, _| images.contains(image));
+        self.known
+            .retain(|image, _| images.contains(image) || matches!(image, ImageRef::Artwork(_)));
         for image in &images {
             if !self.known.contains_key(image) {
                 self.ask(image, Seen::default(), true);
@@ -356,27 +427,41 @@ impl Pictures {
         (changed, log)
     }
 
-    /// Hands a job to the worker, which is started when the first job comes, unless the picture is being read.
+    /// Asks for a picture file of the configuration.
     fn ask(&mut self, image: &ImageRef, seen: Seen, full: bool) {
+        let Some(folder) = self.folder.clone() else {
+            self.known.entry(image.clone()).or_insert(Known::Reading);
+            let reason = "this node reads no picture files: it was started without the folder of its \
+                          configuration";
+            let seen = Seen::default();
+            (self.answered).push((
+                image.clone(),
+                Outcome::Failed {
+                    reason: reason.into(),
+                    seen,
+                },
+            ));
+            return;
+        };
+        self.send(Job {
+            image: image.clone(),
+            folder: Some(folder),
+            seen,
+            full,
+            artwork: None,
+        });
+    }
+
+    /// Hands a job to the worker, which is started when the first job comes, unless the picture is being read.
+    fn send(&mut self, mut job: Job) {
+        let image = job.image.clone();
         self.known.entry(image.clone()).or_insert(Known::Reading);
-        if self.outstanding.contains(image) {
+        if self.outstanding.contains(&image) {
             return;
         }
         let failed = |reason: String| Outcome::Failed {
             reason,
             seen: Seen::default(),
-        };
-        let Some(folder) = self.folder.clone() else {
-            let reason = "this node reads no picture files: it was started without the folder of its \
-                          configuration";
-            self.answered.push((image.clone(), failed(reason.into())));
-            return;
-        };
-        let mut job = Job {
-            image: image.clone(),
-            folder,
-            seen,
-            full,
         };
         // A thread that stopped is found when a job cannot be handed to it; a new one is started and handed the
         // job, once.
@@ -437,8 +522,17 @@ fn start() -> std::io::Result<Worker> {
         .name("jukelet-pictures".into())
         .spawn(move || {
             while let Ok(job) = inbox.recv() {
-                let outcome = match &job.image {
-                    ImageRef::File(path) => read_file(&job.folder, path, job.seen, job.full),
+                let outcome = match (&job.image, job.folder, job.artwork) {
+                    (ImageRef::File(path), Some(folder), _) => {
+                        read_file(&folder, path, job.seen, job.full)
+                    }
+                    (ImageRef::Artwork(item), _, Some((origin, cache))) => {
+                        read_artwork(*item, origin, cache.as_ref())
+                    }
+                    _ => Outcome::Failed {
+                        reason: "the picture was asked for without saying where it is".into(),
+                        seen: Seen::default(),
+                    },
                 };
                 if outbox.send((job.image, outcome)).is_err() {
                     return;
@@ -482,21 +576,58 @@ fn read_file(folder: &Path, path: &str, seen: Seen, full: bool) -> Outcome {
     if seen.digest.is_some() && seen.digest == digest {
         return Outcome::Same { seen: now };
     }
+    decoded(&bytes, now)
+}
+
+/// Decodes a picture's bytes and keeps it at [`kept_side`].
+fn decoded(bytes: &[u8], seen: Seen) -> Outcome {
     // A decoder that panics on a broken file must not take the thread, and with it every picture, along.
-    match catch_unwind(AssertUnwindSafe(|| decode(&bytes, &LIMITS))) {
+    match catch_unwind(AssertUnwindSafe(|| decode(bytes, &LIMITS))) {
         Ok(Ok(picture)) => Outcome::Read {
             picture: picture.fit_within(kept_side()),
-            seen: now,
+            seen,
         },
         Ok(Err(reason)) => Outcome::Failed {
             reason: reason.to_string(),
-            seen: now,
+            seen,
         },
         Err(_) => Outcome::Failed {
             reason: "the decoder failed on this file".into(),
-            seen: now,
+            seen,
         },
     }
+}
+
+/// Has the artwork of an item as `origin` says, keeping what it fetched or was handed in `cache`, and taking it from
+/// `cache` when it cannot be had otherwise.
+fn read_artwork(item: ItemId, origin: Origin, cache: Option<&Cache>) -> Outcome {
+    let kept = || cache.and_then(|cache| cache.artwork(item));
+    let had = match origin {
+        Origin::Url(url) => crate::http::fetch(&url)
+            .map_err(|error| format!("it cannot be fetched from {url}: {error}")),
+        Origin::Bytes(bytes) => Ok(bytes),
+        Origin::Kept => Err("its source cannot give it now".into()),
+    };
+    let bytes = match had {
+        Ok(bytes) => {
+            if let Some(cache) = cache {
+                // A picture that cannot be kept is shown all the same; the cache says why when it keeps an item.
+                let _ = cache.keep_artwork(item, &bytes);
+            }
+            bytes
+        }
+        Err(reason) => match kept() {
+            Some(bytes) => bytes,
+            None => {
+                let reason = format!("{reason}, and the cache has none");
+                return Outcome::Failed {
+                    reason,
+                    seen: Seen::default(),
+                };
+            }
+        },
+    };
+    decoded(&bytes, Seen::default())
 }
 
 /// Opens the file at `path` below `folder`, if it is a plain file there, and says what the file system says of it.
@@ -772,5 +903,66 @@ mod tests {
         pictures.take();
         pictures.advance(LOOK);
         assert_eq!(pictures.jobs, 2);
+    }
+
+    /// A PNG file of one pixel.
+    fn dot() -> Vec<u8> {
+        let mut file = Vec::new();
+        let mut encoder = png::Encoder::new(&mut file, 1, 1);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&[10, 20, 30, 255]).unwrap();
+        writer.finish().unwrap();
+        file
+    }
+
+    #[test]
+    fn artwork_that_cannot_be_fetched_is_taken_from_the_cache_and_said_when_the_cache_has_none() {
+        let folder = std::env::temp_dir().join(format!("jukelet-artwork-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let cache = Cache::open(&folder).unwrap();
+        let item = ItemId::derive(&"radio".parse().unwrap(), "trojka");
+        // An address nothing answers at: the node's client refuses this machine's own addresses.
+        let away = || Origin::Url("https://127.0.0.1:9/logo.png".into());
+        match read_artwork(item, away(), Some(&cache)) {
+            Outcome::Failed { reason, .. } => {
+                assert!(reason.contains("the cache has none"), "{reason}")
+            }
+            _ => panic!("nothing to show"),
+        }
+        // Handed over by its source: kept, and then had from the cache while the address does not answer.
+        assert!(matches!(
+            read_artwork(item, Origin::Bytes(dot()), Some(&cache)),
+            Outcome::Read { .. }
+        ));
+        assert_eq!(cache.artwork(item), Some(dot()));
+        assert!(matches!(
+            read_artwork(item, away(), Some(&cache)),
+            Outcome::Read { .. }
+        ));
+        assert!(matches!(
+            read_artwork(item, Origin::Kept, Some(&cache)),
+            Outcome::Read { .. }
+        ));
+        // Bytes that are no picture are said, not shown.
+        assert!(matches!(
+            read_artwork(item, Origin::Bytes(b"not a picture".to_vec()), None),
+            Outcome::Failed { .. }
+        ));
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn no_more_artwork_is_kept_than_the_bound() {
+        let mut pictures = Pictures::new(None);
+        let source = "radio".parse().unwrap();
+        for number in 0..ARTWORKS + 6 {
+            let item = ItemId::derive(&source, &number.to_string());
+            pictures.ask_artwork(item, Origin::Kept);
+        }
+        assert_eq!(pictures.known.len(), ARTWORKS);
+        // The first ones asked for are those forgotten.
+        assert!(!pictures.knows(&ImageRef::Artwork(ItemId::derive(&source, "0"))));
     }
 }

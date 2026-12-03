@@ -30,7 +30,9 @@ use jukelet_domain::layout::{Cell, Direction, Grid, Page, Turn};
 use jukelet_domain::screen::{
     Action, Gestures, Placement, Replay, Screen, ScreenId, SlotContent, Step, Target,
 };
-use jukelet_domain::tile::{Badge, BadgeKind, Corner, Icon, Live, OwnerMark, Tile, Widget};
+use jukelet_domain::tile::{
+    Badge, BadgeKind, Corner, Icon, ImageRef, Live, OwnerMark, Tile, Widget,
+};
 
 /// How many screens a history holds. Opening one more forgets the oldest, so a loop of screens that lead to
 /// each other cannot grow it without end; going back that far is not something a household does.
@@ -925,10 +927,10 @@ fn compose(
 /// The now-playing widget shows what the station's output plays of Jukelet's, or the start that timed out on it, as
 /// the placement whose press started it shows it, with the configuration as it is now: its icon, and its label or
 /// else the item's title; and its live state, with the busy indicator while it starts. When that placement is gone,
-/// its screen is gone, or it now plays another item, the widget shows the item as such: its title and no icon, as an
-/// item has no artwork yet (D12). In both cases the name and the icon that `core.label` and `core.icon` give the item
-/// for the active profile stand in for a label and an icon the placement does not give (F-SRC-6). Position, progress
-/// and the artwork of what plays come with stage C, which brings them from the outputs and sources. A badge in its
+/// its screen is gone, or it now plays another item, the widget shows the item as such: its title and no icon. In
+/// both cases the name and the icon that `core.label` and `core.icon` give the item for the active profile stand in
+/// for a label and an icon the placement does not give (F-SRC-6). Position, progress and the artwork of what plays
+/// come with stage C, which brings them from the outputs and sources. A badge in its
 /// top right corner says whose session it is: the owner profile's emoji, or the first letter of its name (F-SES-6).
 fn shows(
     widget: Widget,
@@ -1104,10 +1106,17 @@ fn tile(
         false => label.into(),
     };
     // "Back", "home" and the volume have an icon of their own unless the placement gives one. Play and pause shows
-    // what a press does, whatever the placement gives.
+    // what a press does, whatever the placement gives, and so does the favourite key. An item shows the picture its
+    // source has of it unless the placement or a behaviour gives an icon (NF-OFF-3).
     let icon = match target {
         Some(Target::Action(Action::PlayPause { .. } | Action::Favourite)) => {
             own.map(|icon| Icon::Emoji(icon.into()))
+        }
+        Some(Target::Item(item)) if icon.is_none() && playback.artwork(*item) => {
+            Some(Icon::Picture {
+                image: ImageRef::Artwork(*item),
+                instead: None,
+            })
         }
         _ => icon
             .cloned()

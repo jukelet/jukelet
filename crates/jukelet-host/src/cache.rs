@@ -1,6 +1,7 @@
 //! The persistent cache of what sources said of their items (NF-OFF-3, D43): a folder `cache` in the state folder,
 //! with a file for each item in `items`, so that the tiles of library screens have the titles and the forms their
-//! sources gave them when the sources cannot be reached, after a restart too.
+//! sources gave them when the sources cannot be reached, after a restart too; and beside it the item's artwork, as
+//! its source gave it.
 //!
 //! The cache may be deleted, whole or file by file, without losing anything a listener did: what is missing is asked
 //! of the sources again. A description is kept for [`LIVES`], as the plugin contract gives no lifetime of its own yet,
@@ -121,14 +122,21 @@ impl Cache {
             item: described,
         };
         let text = serde_json::to_vec(&kept).map_err(|error| error.to_string())?;
-        // Written beside and renamed, so that a power cut leaves the old file or the new one, never half of one.
-        let fresh = path.with_extension("json.new");
-        let before = fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
+        self.write(&path, &text)
+    }
+
+    /// Writes a file of the cache: beside and renamed, so that a power cut leaves the old file or the new one, never
+    /// half of one.
+    fn write(&self, path: &Path, text: &[u8]) -> Result<(), String> {
+        let mut fresh = path.as_os_str().to_owned();
+        fresh.push(".new");
+        let fresh = PathBuf::from(fresh);
+        let before = fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
         let written = fs::File::create(&fresh).and_then(|mut file| {
-            file.write_all(&text)?;
+            file.write_all(text)?;
             file.sync_all()
         });
-        if let Err(error) = written.and_then(|()| fs::rename(&fresh, &path)) {
+        if let Err(error) = written.and_then(|()| fs::rename(&fresh, path)) {
             // What was written of it would hold the room a full card lacks.
             let _ = fs::remove_file(&fresh);
             return Err(format!(
@@ -153,9 +161,33 @@ impl Cache {
         !self.said.swap(true, Ordering::Relaxed)
     }
 
-    /// Forgets an item its source does not have any more.
+    /// Forgets an item its source does not have any more, with its artwork.
     pub fn forget(&self, id: ItemId) {
         self.remove(&self.file(id));
+        self.remove(&self.picture(id));
+    }
+
+    fn picture(&self, id: ItemId) -> PathBuf {
+        self.items.join(format!("{id}.picture"))
+    }
+
+    /// The bytes of the artwork of an item as the cache kept them, if it did. They live as the files of
+    /// descriptions do, by their use, under the same bound.
+    pub fn artwork(&self, id: ItemId) -> Option<Vec<u8>> {
+        let path = self.picture(id);
+        let bytes = fs::read(&path).ok()?;
+        touch(&path);
+        Some(bytes)
+    }
+
+    /// Keeps the bytes of the artwork of an item, unless the cache holds the same.
+    pub fn keep_artwork(&self, id: ItemId, bytes: &[u8]) -> Result<(), String> {
+        let path = self.picture(id);
+        if fs::read(&path).is_ok_and(|kept| kept == bytes) {
+            touch(&path);
+            return Ok(());
+        }
+        self.write(&path, bytes)
     }
 
     /// Drops the files not used for a life, as those of items no screen shows any more, and then those used least
@@ -239,6 +271,10 @@ struct Described {
     #[serde(rename = "type")]
     item_type: Option<String>,
     has_children: bool,
+    /// Whether the source had a picture of it, which the cache keeps beside ([`Cache::artwork`]). A file written
+    /// before the cache kept pictures has none.
+    #[serde(default)]
+    artwork: bool,
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -296,6 +332,7 @@ impl Described {
             forms,
             item_type: item.item_type.map(|kind| kind.as_str().to_owned()),
             has_children: item.has_children,
+            artwork: item.artwork,
         }
     }
 
@@ -351,6 +388,7 @@ impl Described {
             forms,
             item_type,
             has_children: self.has_children,
+            artwork: self.artwork,
         })
     }
 }
@@ -392,6 +430,7 @@ mod tests {
             ],
             item_type: Some(ItemType::Station),
             has_children: false,
+            artwork: false,
         }
     }
 

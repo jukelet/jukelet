@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 
 /// An album, a track, a station, a file, an episode: one thing a source offers.
 ///
-/// For now an item is what playing and opening it needs. Its artwork, content policy and its binding to source
+/// For now an item is what playing, opening and showing it needs. Its content policy and its binding to source
 /// references, which lets it keep its identifier when a source renumbers it, are added as they are used.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Item {
@@ -19,6 +19,9 @@ pub struct Item {
     pub item_type: Option<ItemType>,
     /// Whether it has entries to list, as an album or a folder has.
     pub has_children: bool,
+    /// Whether its source has a picture of it, as an album's cover or a station's logo: its tile shows it
+    /// ([`ImageRef::Artwork`](crate::tile::ImageRef::Artwork)) where nothing else gives the tile an icon.
+    pub artwork: bool,
 }
 
 /// What kind of thing an item is (`docs/domain-model.md`, section 2). Behaviours are set by item type (ADR 0010,

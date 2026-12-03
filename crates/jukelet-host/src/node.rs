@@ -18,7 +18,7 @@ use crate::cache::Cache;
 use crate::clock::{Clock, Zone};
 use crate::connectivity::{Host, Probe};
 use crate::identity::Identity;
-use crate::pictures::{self as named, Pictures};
+use crate::pictures::{self as named, Origin as Had, Pictures};
 use jukelet_api::playback::Now;
 use jukelet_api::station::Blocking;
 use jukelet_api::stream;
@@ -44,8 +44,8 @@ use jukelet_plugin_api::output::{
 use jukelet_plugin_api::source::Source;
 use jukelet_plugin_api::surface::{Image, KeyGrid, Surface};
 use jukelet_plugin_api::types::{
-    Encoding as PluginEncoding, Error as PluginError, HttpStream, ItemKind, LocalFile, Page,
-    PlayableForm, ServiceUri,
+    Artwork as PluginArtwork, Encoding as PluginEncoding, Error as PluginError, HttpStream,
+    ItemKind, LocalFile, Page, PlayableForm, ServiceUri,
 };
 use jukelet_render::{FontSet, Picture, Profile, Theme, render};
 use std::cell::RefCell;
@@ -292,6 +292,9 @@ pub struct Node {
     cache: Option<Cache>,
     /// The items described as the cache kept them, as their sources could not say them: asked for again.
     from_cache: BTreeSet<ItemId>,
+    /// Where the artwork of items is on the network, as their sources said; an item with artwork that is not here
+    /// has it from its source ([`Source::artwork`]), or from the cache.
+    artwork_urls: BTreeMap<ItemId, String>,
     /// The connectivity service (ADR 0018), if the program gave the node one; without it the internet counts as there.
     probe: Option<Box<dyn Probe>>,
     /// What the core and the log were last told of the connections.
@@ -518,6 +521,7 @@ impl Node {
             away,
             kept,
             unwritten,
+            urls,
             ..
         } = describe(
             &mut sources,
@@ -529,6 +533,7 @@ impl Node {
         );
         log.extend(said.into_iter().map(|(_, line)| line));
         log.extend(unwritten);
+        let artwork_urls = urls;
         log.extend(from_the_cache(&kept));
         let titles = titles_of(&items);
         let described = by_id(&items);
@@ -567,6 +572,7 @@ impl Node {
             away,
             cache,
             from_cache: kept,
+            artwork_urls,
             probe: None,
             told: Told::default(),
             describe_all: DESCRIBE_EVERY,
@@ -609,6 +615,9 @@ impl Node {
             log,
         };
         node.pictures.use_only(named::in_config(config));
+        if let Some(cache) = node.cache.clone() {
+            node.pictures.use_cache(cache);
+        }
         // What the core kept before, before anything shows or plays.
         node.restore(jukelet_core::RESTORED);
         // The items whose sources could not reach them are offline from the first image on (found by the review of A2).
@@ -916,6 +925,7 @@ impl Node {
             away,
             mut kept,
             unwritten,
+            urls,
             ..
         } = describe(
             &mut self.sources,
@@ -928,6 +938,7 @@ impl Node {
         self.keep_from_before(config, &unreached, &mut items, &mut kept);
         (self.log).extend(said.into_iter().map(|(_, line)| line));
         (self.log).extend(unwritten);
+        self.artwork_urls.extend(urls);
         (self.log).extend(from_the_cache(&kept));
         self.describe_again = (!unreached.is_empty()).then_some(DESCRIBE_SOON);
         self.unreached = unreached;
@@ -1279,6 +1290,7 @@ impl Node {
             away,
             mut kept,
             unwritten,
+            urls,
             ..
         } = describe(
             &mut self.sources,
@@ -1290,6 +1302,7 @@ impl Node {
         );
         self.keep_from_before(&config, &unreached, &mut items, &mut kept);
         self.log.extend(unwritten);
+        self.artwork_urls.extend(urls);
         self.describe_again = (!unreached.is_empty()).then_some(DESCRIBE_AGAIN);
         self.unreached = unreached;
         self.away = away;
@@ -1354,6 +1367,7 @@ impl Node {
             missing,
             kept,
             unwritten,
+            urls,
         } = describe(
             &mut self.sources,
             &config,
@@ -1363,6 +1377,7 @@ impl Node {
             self.cache.as_ref(),
         );
         self.log.extend(unwritten);
+        self.artwork_urls.extend(urls);
         // What the cache gives an item the node knows is no newer than what the node knows: the node keeps its own,
         // and an item that came from the cache stays so until its source says it. An item the node does not know is
         // taken from the cache, and asked for again, as at the start.
@@ -1987,6 +2002,10 @@ impl Node {
                 let mut entries = Vec::with_capacity(listed.len());
                 for entry in listed {
                     self.titles.insert(entry.item.id, entry.item.title.clone());
+                    match entry.artwork_url {
+                        Some(url) => self.artwork_urls.insert(entry.item.id, url),
+                        None => self.artwork_urls.remove(&entry.item.id),
+                    };
                     self.entries_at
                         .insert(entry.item.id, (source.clone(), entry.external));
                     entries.push(entry.item);
@@ -2085,6 +2104,9 @@ impl Node {
             .collect();
         for item in gone {
             self.entries_at.remove(&item);
+            if !self.config.items.iter().any(|known| known.id == item) {
+                self.artwork_urls.remove(&item);
+            }
             if !self.config.items.iter().any(|known| known.id == item) {
                 self.titles.remove(&item);
             }
@@ -2554,14 +2576,65 @@ impl Node {
         self.sent.insert(surface, tiles);
     }
 
+    /// Asks the image service for the artwork of an item, unless it knows it: from the address its source gave, or
+    /// as its source hands it over, or from the cache alone when the source cannot give it now.
+    fn ask_artwork(&mut self, item: ItemId) {
+        if self.pictures.knows(&ImageRef::Artwork(item)) {
+            return;
+        }
+        let origin = match self.artwork_urls.get(&item) {
+            Some(url) => Had::Url(url.clone()),
+            None => {
+                let at = (self.config.items.iter())
+                    .find(|known| known.id == item)
+                    .map(|known| (known.source.clone(), known.external.clone()))
+                    .or_else(|| self.entries_at.get(&item).cloned());
+                let handed = at.and_then(|(source, external)| {
+                    let instance = self.sources.get_mut(&source)?;
+                    match instance.plugin.artwork(external.clone()) {
+                        Ok(picture) => Some(picture.bytes),
+                        // Said when it is not the source being away, whose tiles say so.
+                        Err(PluginError::Unreachable(_) | PluginError::Timeout) => None,
+                        Err(error) => {
+                            self.log.push(format!(
+                                "source '{source}' did not give the artwork of '{external}' ({error:?})"
+                            ));
+                            None
+                        }
+                    }
+                });
+                match handed {
+                    Some(bytes) => Had::Bytes(bytes),
+                    None => Had::Kept,
+                }
+            }
+        };
+        self.pictures.ask_artwork(item, origin);
+    }
+
     /// The image of a tile at a size and the hash of its pixels, drawn once and then kept.
     ///
     /// A tile that cannot be rendered is drawn as an empty key with the frame of its live state, so that the
     /// key keeps its place on the surface and still shows what plays there; the log says why, once, because
     /// what cannot be rendered is kept like what can. The API still gives the key its label and its words.
     fn draw(&mut self, tile: &Tile, profile: Profile) -> (Image, String) {
-        // A picture that has not been read is asked for, and the tile is drawn with what stands in for it.
+        if let Some(ImageRef::Artwork(item)) = picture_of(tile) {
+            self.ask_artwork(*item);
+        }
+        // A picture that has not been read is asked for, and the tile is drawn with what stands in for it; an item's
+        // artwork that is not had is drawn as no icon, as the tile was before its source gave one.
         let picture = picture_of(tile).and_then(|image| self.pictures.get(image));
+        let bare;
+        let tile = match (picture_of(tile), &picture) {
+            (Some(ImageRef::Artwork(_)), None) => {
+                bare = Tile {
+                    icon: None,
+                    ..tile.clone()
+                };
+                &bare
+            }
+            _ => tile,
+        };
         let number = picture.as_ref().map(|(_, number)| *number);
         // The station says how much of a key's edge its surfaces hide, which the profile has; the tile is drawn inside
         // it (ADR 0022). Its shift is not drawn here: it moves only what the devices are sent.
@@ -3070,6 +3143,7 @@ fn describe(
     let mut missing = BTreeSet::new();
     let mut kept = BTreeSet::new();
     let mut unwritten = None;
+    let mut urls = BTreeMap::new();
     let now = SystemTime::now();
     for item in &config.items {
         if let Some(known) = known.get(&item.id) {
@@ -3089,6 +3163,7 @@ fn describe(
         });
         match described {
             Ok((described, forms)) => {
+                let described_artwork = described.artwork.clone();
                 let forms = forms.iter().filter_map(|form| match domain_form(form) {
                     Ok(form) => Some(form),
                     Err(reason) => {
@@ -3108,7 +3183,11 @@ fn describe(
                     forms: forms.collect(),
                     item_type: described.kind.map(item_type),
                     has_children: described.has_children,
+                    artwork: described.artwork.is_some(),
                 };
+                if let Some(PluginArtwork::Url(url)) = described_artwork {
+                    urls.insert(item.id, url);
+                }
                 if let Some(cache) = cache
                     && let Err(error) = cache.keep(&described, now)
                     && cache.first_failure()
@@ -3173,6 +3252,7 @@ fn describe(
         missing,
         kept,
         unwritten,
+        urls,
     }
 }
 
@@ -3221,6 +3301,8 @@ struct Described {
     /// Why the cache could not keep what a source said, the first time since it last could: said whatever became of
     /// the item, as it is of the cache, not of the item.
     unwritten: Option<String>,
+    /// Of `items` the source described now, where their artwork is on the network, if their sources give addresses.
+    urls: BTreeMap<ItemId, String>,
 }
 
 fn unavailable(kind: &str, key: &ConfigKey, instance: &PluginInstance, reason: &str) -> String {
@@ -3441,6 +3523,11 @@ fn entries(
                 forms: forms.collect(),
                 item_type: entry.kind.map(item_type),
                 has_children: entry.has_children,
+                artwork: entry.artwork.is_some(),
+            },
+            artwork_url: match entry.artwork {
+                Some(PluginArtwork::Url(url)) => Some(url),
+                _ => None,
             },
             external: entry.external,
             number: (entry.number).map(|number| (number.disc, number.track)),
@@ -3455,6 +3542,8 @@ fn entries(
 struct Listed {
     item: Item,
     external: String,
+    /// Where its artwork is on the network, if its source gives an address.
+    artwork_url: Option<String>,
     number: Option<(Option<u32>, u32)>,
     released: Option<i64>,
 }

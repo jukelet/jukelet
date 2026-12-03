@@ -56,6 +56,7 @@ fn item(item: &str, title: &str, live: bool) -> Item {
         }],
         item_type: None,
         has_children: false,
+        artwork: false,
     }
 }
 

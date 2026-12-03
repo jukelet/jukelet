@@ -39,6 +39,7 @@ fn radio(name: &str, title: &str) -> Item {
         }],
         item_type: None,
         has_children: false,
+        artwork: false,
     }
 }
 

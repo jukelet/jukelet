@@ -50,6 +50,7 @@ fn item(
         forms,
         item_type,
         has_children: children,
+        artwork: false,
     }
 }
 

@@ -26,6 +26,7 @@ fn item(id: &str, title: &str) -> Item {
         forms: Vec::new(),
         item_type: None,
         has_children: false,
+        artwork: false,
     }
 }
 

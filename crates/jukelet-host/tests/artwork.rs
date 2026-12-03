@@ -1,0 +1,158 @@
+//! The artwork of items (NF-OFF-3, D43): the picture a source has of an item is its tile's icon where nothing else
+//! gives one, and the cache keeps it, so that a node that restarts while its sources cannot be reached shows the
+//! cover art it showed before (S-16, its second criterion).
+
+mod common;
+
+use common::*;
+use jukelet_domain::tile::{Badge, BadgeKind, Corner, Icon, ImageRef, Live, Tile};
+use jukelet_host::cache::Cache;
+use jukelet_host::config::parse;
+use jukelet_host::node::Node;
+use jukelet_plugin_api::surface::Image;
+use jukelet_plugin_api::types::Picture as Handed;
+use jukelet_plugin_simulators::{Node as Entry, SimulatedSource};
+use jukelet_render::{FontSet, Picture, Profile, Theme, render};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// How long a test waits for a picture to be read.
+const PATIENCE: Duration = Duration::from_secs(20);
+
+fn folder(test: &str) -> PathBuf {
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("artwork")
+        .join(test);
+    let _ = std::fs::remove_dir_all(&path);
+    std::fs::create_dir_all(&path).unwrap();
+    path
+}
+
+fn cached(folder: &Path, plugins: &Simulators) -> Node {
+    let config = parse(HOUSEHOLD, "home.yaml").unwrap();
+    let cache = Cache::open(&folder.join("cache")).unwrap();
+    let store = Box::new(jukelet_core::storage::MemoryStore::default());
+    Node::start_cached(folder, store, cache, &config, plugins, None).expect("the node starts")
+}
+
+/// An opaque picture of 40 × 40 pixels in one colour.
+fn cover() -> Picture {
+    Picture::new(40, 40, [200, 40, 60, 255].repeat(40 * 40)).unwrap()
+}
+
+fn png_of(picture: &Picture) -> Vec<u8> {
+    let mut file = Vec::new();
+    let mut encoder = png::Encoder::new(&mut file, picture.width().into(), picture.height().into());
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(picture.as_rgba()).unwrap();
+    writer.finish().unwrap();
+    file
+}
+
+/// The catalogue of the tests, with a cover on the album, which the source hands over.
+fn with_cover() -> SimulatedSource {
+    let handed = Handed {
+        media_type: "image/png".into(),
+        bytes: png_of(&cover()),
+    };
+    SimulatedSource::new(vec![
+        Entry::folder(
+            "sam",
+            "Strażak Sam",
+            vec![Entry::track(
+                "sam/1",
+                "Wielki pożar",
+                stream("http://files/sam-1.mp3"),
+            )],
+        ),
+        Entry::track(
+            "trojka",
+            "Trójka",
+            stream("https://stream.example/trojka.aac"),
+        ),
+        Entry::track("album", "Kind of Blue", stream("http://files/album.flac"))
+            .with_picture(handed),
+    ])
+}
+
+/// The image of the album's tile with its cover, at the deck's size.
+fn covered(badges: Vec<Badge>) -> Option<Image> {
+    let tile = Tile {
+        // The renderer draws any picture the same way; which one it is, the host knows.
+        icon: Some(Icon::Picture {
+            image: ImageRef::File("cover".into()),
+            instead: None,
+        }),
+        label: "Kind of Blue".into(),
+        badges,
+        ..Tile::default()
+    };
+    let picture = cover().fit_within(jukelet_host::pictures::kept_side());
+    let image = render(
+        &tile,
+        Some(&picture),
+        &Profile::new(72),
+        &Theme::default(),
+        &FontSet::bundled(),
+    )
+    .unwrap();
+    Some(Image {
+        width: 72,
+        height: 72,
+        rgb: image.as_rgb().to_vec(),
+    })
+}
+
+#[test]
+fn an_items_artwork_is_its_icon_and_the_cache_keeps_it_for_a_restart_without_the_source() {
+    let folder = folder("restart");
+    let first = Simulators::default();
+    first.changed.set(Some(with_cover));
+    let mut node = cached(&folder, &first);
+    let surface = first.surface.borrow().clone().unwrap();
+    // Until the picture is had, the tile is drawn as it was without one.
+    node.wait_for_pictures(PATIENCE);
+    assert_eq!(
+        surface.borrow().image("deck", 0, 2).cloned(),
+        covered(Vec::new())
+    );
+    // The placement's own icon comes before the item's artwork.
+    assert_eq!(
+        surface.borrow().image("deck", 0, 0).cloned(),
+        drawn(Some("🚒"), "Wielki pożar", Live::Idle)
+    );
+    drop(node);
+
+    let plugins = Simulators::default();
+    plugins.offline.set(true);
+    let mut node = cached(&folder, &plugins);
+    node.wait_for_pictures(PATIENCE);
+    let surface = plugins.surface.borrow().clone().unwrap();
+    let offline = vec![Badge {
+        kind: BadgeKind::Offline,
+        corner: Corner::TopRight,
+    }];
+    assert_eq!(
+        surface.borrow().image("deck", 0, 2).cloned(),
+        covered(offline)
+    );
+}
+
+#[test]
+fn without_its_artwork_an_item_is_drawn_as_without_an_icon() {
+    let folder = folder("none");
+    let plugins = Simulators::default();
+    plugins.changed.set(Some(with_cover));
+    // A node without a cache, whose source is away when it starts: there is nothing to show yet.
+    plugins.offline.set(true);
+    let config = parse(HOUSEHOLD, "home.yaml").unwrap();
+    let mut node = Node::start_in(&folder, &config, &plugins, None).unwrap();
+    node.wait_for_pictures(PATIENCE);
+    let surface = plugins.surface.borrow().clone().unwrap();
+    assert_eq!(
+        surface.borrow().image("deck", 0, 2).cloned(),
+        offline("", Live::Idle)
+    );
+}
