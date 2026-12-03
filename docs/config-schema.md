@@ -731,17 +731,21 @@ read at these places:
   instead of the source's title, and so does the now-playing widget. The draft does not say whether a placement's
   label is the higher of the two; as built it is, as a placement is above its item at rung 8. "In lists", the entries
   of a container that its list shows, are named, given icons and hidden by the same values, for the active profile.
-  `core.next` comes with row D3 (decided by the owner on 2026-12-01). Collections, which share rungs 6 and 7 with
-  screens, come with collections (row G2); rung 10, a mode, with modes (milestone 0.3).
-- A container is an item with entries: an album, a folder, a playlist or a podcast, as its source describes it. Two
-  behaviours say what a press on one does (row C3, 2026-12-01). They are set in every place: in the household and a
-  profile, by item type for `album`, `folder`, `playlist` and `podcast` (the types they apply to), and on screens,
-  placements and items; for any other type they keep their default.
-  - `core.on-enter`: `list` (the default) or `play`. `list` asks the item's source for its entries and shows them on a
-    screen of their own; `play` plays the item as a whole, where its source offers it in a form that the station's
-    output plays (an album in a service's or a playlist's form), and lists it otherwise: a folder of files, which
-    has no such form, and any container while the output is away, so that the press leads somewhere. The files of a
-    folder play one after another with the queue of row D3, as `core.next` says.
+  `core.next` comes with row D3 (decided by the owner on 2026-12-01). A collection (row G2) is set as an item is, at
+  rungs 8 and 9, under `collections.<key>.behaviours`, and by its type `collection` at rungs 3 and 5. Values that a
+  collection, or any container, gives the entries of its list, which ADR 0010 puts at rungs 6 and 7, are not built: its
+  entries take the values of their own places. Rung 10, a mode, comes with modes (milestone 0.3).
+- A container is an item with entries: an album, a folder, a playlist, a podcast, as its source describes it, or a
+  collection (row G2). Two behaviours say what a press on one does (row C3, 2026-12-01). They are set in every place:
+  in the household and a profile, by item type for `album`, `folder`, `playlist`, `podcast` and `collection` (the
+  types they apply to), and on screens, placements and items; for any other type they keep their default.
+  - `core.on-enter`: `list` (the default) or `play`. `list` shows the container's entries on a screen of their own, as
+    its source lists them; `play` plays the container as a whole, where its source offers it in a form that the
+    station's output plays (an album in a service's or a playlist's form), and otherwise plays its entries one after
+    another, from the first in the list's order, or from one drawn at the press where `core.next` says `shuffle`, with
+    the queue of row D3 (D74, decided by the owner on 2026-12-03): the files of a folder, the items of a collection.
+    Playback is so the same whatever the source. A press lists the entries instead while the station's output is away,
+    or when none of them plays on it, so that it leads somewhere.
   - `core.sort`: `source` (the default), the entries in the order their source lists them, or `title`, by the names
     they are shown with (their `core.label`, or else their title), ignoring case.
   - `core.next` (row D3, 2026-12-01): what plays after an entry pressed in the container's list comes to its end.
@@ -823,8 +827,59 @@ Since milestone 0.2, row G1 (2026-12-03), a profile has favourites (F-ACT-14, de
 - The API's query `profile.favourites` lists a profile's favourites, the one marked last first, with the title of each
   item the node knows; its command `favourite.set` with `{ profile, item, favourite }` marks one or takes the mark
   away. An item the node does not know is not marked (`unknown-item`), unless it is an entry of a series, as for
-  `progress.finish`; a mark can be taken away from any. A list
-  of favourites to play is a collection of row G2 (`favourites-of`).
+  `progress.finish`; a mark can be taken away from any. A list of favourites to play is a collection of row G2
+  (`favourites-of`).
+- The record of a favourite keeps the item as the node knew it when it was marked: its title, the forms it plays in,
+  its type and whether it has entries, so that a collection of favourites plays one after a restart before its source
+  describes it again, as a series plays the entries it kept (D62). Records written before G2 keep only the mark, and an
+  item that no source describes now is passed over until it is marked again.
+
+### Collections as built
+
+Row G2 of `docs/plan-0.2.md`, F-COL-1, with D74 to D76 decided by the owner on 2026-12-03.
+
+```yaml
+collections:
+  lullabies:
+    name: "Kołysanki"
+    static: [itm_…, { source: files, path: lullabies/moon.mp3 }]
+  latest-episodes:
+    name: "Najnowsze"
+    smart: { latest-children-of: { source: pods, path: feed/stories }, limit: 5 }
+  random-stories:
+    name: "Losowe bajki"
+    smart: { random-of: { source: files, path: stories } }
+    behaviours: { core.on-enter: play, core.next: shuffle }
+  favourites:
+    name: "Ulubione"
+    smart: { favourites-of: profile }
+screens:
+  home:
+    placements:
+      lullabies: { order: 10, collection: lullabies }
+```
+
+- A collection has a `name`, which its key shows unless the placement has a `label`, and either `static`, the items it
+  lists in the order written, at least one, or `smart`, one rule (D75):
+  - `latest-children-of`: the entries of a container that its source released last, the latest first, and after them
+    those it gives no date, in its order; `limit` of them, 10 unless it says, from 1 to 100.
+  - `random-of`: `limit` entries of a container, 10 unless it says, drawn at every press, each once. Only the
+    container's own entries count, not those of the folders inside it. The core has no source of chance: the draws after
+    each start of the node are the same, as for `core.next: shuffle`.
+  - `favourites-of`: the favourites of a profile (F-ACT-14), the one marked last first: `profile` for the active profile
+    of the station where it is pressed, or the key of a profile. It takes no `limit`.
+- Entries that are themselves containers are passed over by the first two rules; a static collection or one of
+  favourites may hold an album or a folder, which its list enters. "Recently played" and "most played" need the history
+  of milestone 0.5.
+- A collection is an item of the type `collection` with entries and no form of its own (D74): a placement shows it with
+  `collection: <key>`, and a press does what it does on any container, as `core.on-enter`, `core.sort` and `core.next`
+  say. They are set for one collection in its `behaviours`, for everyone and under `profiles`, as an item's are, or for
+  every collection by the type `collection`. Its identifier is derived from its key; `items` does not set it.
+- What a smart rule makes is made at every press and kept nowhere (D76): a collection of a container's entries asks the
+  container's source to list them, as a press on the container does, and a source that does not answer marks the key. A
+  container written as an identifier is one the node must know where it is: one that a placement, a series or a list it
+  showed holds. A static collection lists the items its sources describe now, and passes over the others; one of
+  favourites lists them as their records keep them. A collection with nothing in it marks its key, and the log says so.
 
 ### Oops as built
 
