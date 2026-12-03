@@ -254,6 +254,65 @@
           }
         ]
       },
+      "Entries": {
+        "additionalProperties": false,
+        "description": "`series.entries`: a series' list, after the corrections of its configuration, and, for a profile, how far it got\nin each entry.",
+        "properties": {
+          "profile": {
+            "description": "The profile whose progress the answer has; without it, the answer has none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "series": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "series"
+        ],
+        "type": "object"
+      },
+      "Entry": {
+        "additionalProperties": false,
+        "description": "An entry of a series.",
+        "properties": {
+          "item": {
+            "type": "string"
+          },
+          "lost": {
+            "description": "Its source no longer lists it; it is kept so that its place and progress stay (ADR 0012).",
+            "type": "boolean"
+          },
+          "progress": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Progress"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How far the profile asked about got in it; nothing if it never began it, or no profile was asked about."
+          },
+          "season": {
+            "description": "The index of its season in [`Series::seasons`].",
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "item",
+          "title",
+          "season"
+        ],
+        "type": "object"
+      },
       "Error": {
         "additionalProperties": false,
         "description": "Why an operation was not carried out.",
@@ -467,6 +526,23 @@
           "behaviour",
           "value",
           "found"
+        ],
+        "type": "object"
+      },
+      "Finish": {
+        "additionalProperties": false,
+        "description": "`progress.finish`: mark an item finished for a profile (F-PRG-5). Where it was left stays.",
+        "properties": {
+          "item": {
+            "type": "string"
+          },
+          "profile": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "profile",
+          "item"
         ],
         "type": "object"
       },
@@ -878,6 +954,56 @@
         ],
         "type": "object"
       },
+      "Progress": {
+        "additionalProperties": false,
+        "description": "How far a profile got in an item.",
+        "properties": {
+          "finished": {
+            "type": "boolean"
+          },
+          "position-ms": {
+            "description": "Where it was left, in milliseconds from its start.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "position-ms",
+          "finished"
+        ],
+        "type": "object"
+      },
+      "Refresh": {
+        "additionalProperties": false,
+        "description": "`series.refresh`: have a series listed from its source now (D63). It answers at once; what the source lists shows\nin `series.entries` once it has answered.",
+        "properties": {
+          "series": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "series"
+        ],
+        "type": "object"
+      },
+      "Restart": {
+        "additionalProperties": false,
+        "description": "`series.restart`: start a series again for a profile (D65): every entry it began starts from its beginning,\nunfinished.",
+        "properties": {
+          "profile": {
+            "type": "string"
+          },
+          "series": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "series",
+          "profile"
+        ],
+        "type": "object"
+      },
       "Screen": {
         "additionalProperties": false,
         "description": "`surface.screen`: what a surface shows now.",
@@ -888,6 +1014,46 @@
         },
         "required": [
           "surface"
+        ],
+        "type": "object"
+      },
+      "Series": {
+        "additionalProperties": false,
+        "description": "A series as the household sees it.",
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/Entry"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "refreshed": {
+            "description": "When its source last listed it, in seconds since 1970 in UTC; nothing for a series never listed.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "seasons": {
+            "description": "The names of its seasons, in their order (D64).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "series": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "series",
+          "name",
+          "seasons",
+          "entries"
         ],
         "type": "object"
       },
@@ -998,6 +1164,23 @@
           "station",
           "output",
           "surfaces"
+        ],
+        "type": "object"
+      },
+      "StepBack": {
+        "additionalProperties": false,
+        "description": "`series.step-back`: make the last entry of a series that a profile finished unfinished and from its start, so that\n\"continue series\" plays it next (D65). Nothing changes when the profile finished none.",
+        "properties": {
+          "profile": {
+            "type": "string"
+          },
+          "series": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "series",
+          "profile"
         ],
         "type": "object"
       },
@@ -1235,6 +1418,158 @@
           }
         },
         "summary": "`playback.stop`: stop what Jukelet plays on an output"
+      }
+    },
+    "/api/v1/commands/progress.finish": {
+      "post": {
+        "operationId": "progress.finish",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Finish"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "null"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "summary": "`progress.finish`: mark an item finished for a profile (F-PRG-5)"
+      }
+    },
+    "/api/v1/commands/series.refresh": {
+      "post": {
+        "operationId": "series.refresh",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Refresh"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "null"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "summary": "`series.refresh`: have a series listed from its source now (D63)"
+      }
+    },
+    "/api/v1/commands/series.restart": {
+      "post": {
+        "operationId": "series.restart",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Restart"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "null"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "summary": "`series.restart`: start a series again for a profile (D65): every entry it began starts from its beginning, unfinished"
+      }
+    },
+    "/api/v1/commands/series.step-back": {
+      "post": {
+        "operationId": "series.step-back",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StepBack"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "null"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "summary": "`series.step-back`: make the last entry of a series that a profile finished unfinished and from its start, so that \"continue series\" plays it next (D65)"
       }
     },
     "/api/v1/commands/station.switch-profile": {
@@ -1556,6 +1891,56 @@
           }
         },
         "summary": "`screen.users`: the profiles that use a screen of the library (F-SCR-1, D31 of the plan of 0.2): those that can be chosen on a station of the node and have the screen, attached to them or, without a list of screens, as every one of the library"
+      }
+    },
+    "/api/v1/queries/series.entries": {
+      "get": {
+        "operationId": "series.entries",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "profile",
+            "required": false,
+            "schema": {
+              "description": "The profile whose progress the answer has; without it, the answer has none.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "series",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Series"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "summary": "`series.entries`: a series' list, after the corrections of its configuration, and, for a profile, how far it got in each entry"
       }
     },
     "/api/v1/queries/station.blocked": {

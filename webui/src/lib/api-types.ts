@@ -38,6 +38,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/commands/progress.finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** `progress.finish`: mark an item finished for a profile (F-PRG-5) */
+        post: operations["progress.finish"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/commands/series.refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** `series.refresh`: have a series listed from its source now (D63) */
+        post: operations["series.refresh"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/commands/series.restart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** `series.restart`: start a series again for a profile (D65): every entry it began starts from its beginning, unfinished */
+        post: operations["series.restart"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/commands/series.step-back": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** `series.step-back`: make the last entry of a series that a profile finished unfinished and from its start, so that "continue series" plays it next (D65) */
+        post: operations["series.step-back"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/commands/station.switch-profile": {
         parameters: {
             query?: never;
@@ -149,6 +217,23 @@ export interface paths {
         };
         /** `screen.users`: the profiles that use a screen of the library (F-SCR-1, D31 of the plan of 0.2): those that can be chosen on a station of the node and have the screen, attached to them or, without a list of screens, as every one of the library */
         get: operations["screen.users"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/queries/series.entries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** `series.entries`: a series' list, after the corrections of its configuration, and, for a profile, how far it got in each entry */
+        get: operations["series.entries"];
         put?: never;
         post?: never;
         delete?: never;
@@ -314,6 +399,29 @@ export interface components {
         };
         /** @description What an override does to the layers below. */
         Effect: ("changes" | "removes") | "adds" | "changes-nothing" | "removes-nothing";
+        /**
+         * @description `series.entries`: a series' list, after the corrections of its configuration, and, for a profile, how far it got
+         *     in each entry.
+         */
+        Entries: {
+            /** @description The profile whose progress the answer has; without it, the answer has none. */
+            profile?: string | null;
+            series: string;
+        };
+        /** @description An entry of a series. */
+        Entry: {
+            item: string;
+            /** @description Its source no longer lists it; it is kept so that its place and progress stay (ADR 0012). */
+            lost?: boolean;
+            /** @description How far the profile asked about got in it; nothing if it never began it, or no profile was asked about. */
+            progress?: components["schemas"]["Progress"] | null;
+            /**
+             * Format: uint
+             * @description The index of its season in [`Series::seasons`].
+             */
+            season: number;
+            title: string;
+        };
         /** @description Why an operation was not carried out. */
         Error: {
             kind: components["schemas"]["ErrorKind"];
@@ -378,6 +486,11 @@ export interface components {
             profile?: string | null;
             /** @description The value that applies: the first of `found`. */
             value: unknown;
+        };
+        /** @description `progress.finish`: mark an item finished for a profile (F-PRG-5). Where it was left stays. */
+        Finish: {
+            item: string;
+            profile: string;
         };
         /** @description A value of a behaviour at one place of the cascade. */
         Found: {
@@ -540,9 +653,46 @@ export interface components {
             selectable: components["schemas"]["Named"][];
             station: string;
         };
+        /** @description How far a profile got in an item. */
+        Progress: {
+            finished: boolean;
+            /**
+             * Format: uint64
+             * @description Where it was left, in milliseconds from its start.
+             */
+            "position-ms": number;
+        };
+        /**
+         * @description `series.refresh`: have a series listed from its source now (D63). It answers at once; what the source lists shows
+         *     in `series.entries` once it has answered.
+         */
+        Refresh: {
+            series: string;
+        };
+        /**
+         * @description `series.restart`: start a series again for a profile (D65): every entry it began starts from its beginning,
+         *     unfinished.
+         */
+        Restart: {
+            profile: string;
+            series: string;
+        };
         /** @description `surface.screen`: what a surface shows now. */
         Screen: {
             surface: string;
+        };
+        /** @description A series as the household sees it. */
+        Series: {
+            entries: components["schemas"]["Entry"][];
+            name: string;
+            /**
+             * Format: int64
+             * @description When its source last listed it, in seconds since 1970 in UTC; nothing for a series never listed.
+             */
+            refreshed?: number | null;
+            /** @description The names of its seasons, in their order (D64). */
+            seasons: string[];
+            series: string;
         };
         /** @description The resolved screen of a surface. */
         Shown: {
@@ -586,6 +736,14 @@ export interface components {
             station: string;
             /** @description Its attached surfaces that can be named in the API, in the order of their names. */
             surfaces: string[];
+        };
+        /**
+         * @description `series.step-back`: make the last entry of a series that a profile finished unfinished and from its start, so that
+         *     "continue series" plays it next (D65). Nothing changes when the profile finished none.
+         */
+        StepBack: {
+            profile: string;
+            series: string;
         };
         /** @description `playback.stop`: stop what Jukelet plays on an output. Succeeds also when the output is silent. */
         Stop: {
@@ -688,6 +846,138 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["Stop"];
+            };
+        };
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": null;
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "progress.finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Finish"];
+            };
+        };
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": null;
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "series.refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Refresh"];
+            };
+        };
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": null;
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "series.restart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Restart"];
+            };
+        };
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": null;
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "series.step-back": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StepBack"];
             };
         };
         responses: {
@@ -921,6 +1211,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Used"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "series.entries": {
+        parameters: {
+            query: {
+                profile?: string | null;
+                series: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Series"];
                 };
             };
             /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */

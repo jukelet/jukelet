@@ -10,6 +10,10 @@ use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::node::{Described, StationDetails};
 use jukelet_api::playback::{Now, NowPlaying, Playing, State, Stop};
 use jukelet_api::screen::{Used, Users};
+use jukelet_api::series::{
+    Entries, Entry as SeriesEntry, Finish, Progress as SeriesProgress, Refresh, Restart, Series,
+    StepBack,
+};
 use jukelet_api::station::{
     Blocked, Interaction, Interactions, Named, Profile, Profiles, SwitchProfile,
 };
@@ -98,6 +102,114 @@ impl Node {
         });
         self.pump();
         Ok(())
+    }
+
+    /// `series.entries`: a series' list, and how far a profile got in each entry.
+    pub fn series_entries(&self, query: &Entries) -> Result<Series, Error> {
+        let series = self
+            .core
+            .series(&query.series)
+            .ok_or_else(|| no_series(&query.series))?;
+        if let Some(profile) = &query.profile {
+            self.known_profile(profile)?;
+        }
+        let progress = |item| {
+            let profile = query.profile.as_ref()?;
+            let progress = self.core.progress(profile, item)?;
+            Some(SeriesProgress {
+                position_ms: progress.position_ms,
+                finished: progress.finished,
+            })
+        };
+        Ok(Series {
+            series: series.key,
+            name: series.name,
+            refreshed: series.refreshed,
+            seasons: series
+                .seasons
+                .into_iter()
+                .map(|season| season.title)
+                .collect(),
+            entries: (series.entries.into_iter())
+                .map(|entry| SeriesEntry {
+                    item: entry.item,
+                    title: entry.title,
+                    season: entry.season,
+                    lost: entry.lost,
+                    progress: progress(entry.item),
+                })
+                .collect(),
+        })
+    }
+
+    /// `progress.finish`: marks an item finished for a profile (F-PRG-5).
+    pub fn finish_progress(&mut self, finish: &Finish) -> Result<(), Error> {
+        self.known_profile(&finish.profile)?;
+        if !self.core.knows(finish.item) {
+            return Err(Error {
+                kind: ErrorKind::Validation,
+                message: format!("the node does not know the item '{}'", finish.item),
+                reason: Some("unknown-item".into()),
+            });
+        }
+        self.step(Input::FinishProgress {
+            profile: finish.profile.clone(),
+            item: finish.item,
+        });
+        self.pump();
+        Ok(())
+    }
+
+    /// `series.step-back`: unfinishes the last entry of a series that a profile finished (D65).
+    pub fn step_back_series(&mut self, step: &StepBack) -> Result<(), Error> {
+        self.known_series(&step.series)?;
+        self.known_profile(&step.profile)?;
+        self.step(Input::StepBackSeries {
+            series: step.series.clone(),
+            profile: step.profile.clone(),
+        });
+        self.pump();
+        Ok(())
+    }
+
+    /// `series.restart`: starts a series again for a profile (D65).
+    pub fn restart_series(&mut self, restart: &Restart) -> Result<(), Error> {
+        self.known_series(&restart.series)?;
+        self.known_profile(&restart.profile)?;
+        self.step(Input::RestartSeries {
+            series: restart.series.clone(),
+            profile: restart.profile.clone(),
+        });
+        self.pump();
+        Ok(())
+    }
+
+    /// `series.refresh`: has a series listed from its source now (D63).
+    pub fn refresh_series(&mut self, refresh: &Refresh) -> Result<(), Error> {
+        self.known_series(&refresh.series)?;
+        self.step(Input::RefreshSeries {
+            series: refresh.series.clone(),
+        });
+        self.pump();
+        Ok(())
+    }
+
+    fn known_series(&self, series: &ConfigKey) -> Result<(), Error> {
+        match self.core.series_setup(series) {
+            Some(_) => Ok(()),
+            None => Err(no_series(series)),
+        }
+    }
+
+    fn known_profile(&self, profile: &ConfigKey) -> Result<(), Error> {
+        match self.core.knows_profile(profile) {
+            true => Ok(()),
+            false => Err(Error {
+                kind: ErrorKind::Validation,
+                message: format!("there is no profile '{profile}' on any station"),
+                reason: Some("no-such-profile".into()),
+            }),
+        }
     }
 
     /// `behaviour.explain`: the value of a behaviour in a context, and every place of the cascade that sets one
@@ -740,5 +852,14 @@ mod moments {
         assert_eq!(utc(951_782_400_000), "2000-02-29T00:00:00Z");
         assert_eq!(utc(1_796_150_045_999), "2026-12-01T18:34:05Z");
         assert_eq!(utc(4_107_542_399_000), "2100-02-28T23:59:59Z");
+    }
+}
+
+/// The error of a series the configuration does not have.
+fn no_series(series: &ConfigKey) -> Error {
+    Error {
+        kind: ErrorKind::Validation,
+        message: format!("there is no series '{series}'"),
+        reason: Some("no-such-series".into()),
     }
 }
