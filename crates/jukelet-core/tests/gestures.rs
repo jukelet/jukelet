@@ -43,7 +43,7 @@ fn item(id: &str, title: &str) -> Item {
 }
 
 /// The household: a screen "home" with a story whose long press opens the switcher and whose double press switches to
-/// Mia, a song with no gestures, a key to the screen "music" whose double press goes home, and the household's
+/// Mia, a song with no gestures, a key to the screen "music" whose double press opens the switcher, and the household's
 /// template with a slot of "home" whose long press opens the switcher. `household` and `behaviours` are added.
 fn document(household: Json, behaviours: Json) -> Json {
     json!({
@@ -90,7 +90,7 @@ fn document(household: Json, behaviours: Json) -> Json {
                     "music": {
                         "order": 3,
                         "screen": "music",
-                        "gestures": { "double-press": { "action": "nav.home" } }
+                        "gestures": { "double-press": { "action": "profile.switcher" } }
                     }
                 }
             },
@@ -320,20 +320,28 @@ fn a_press_on_another_key_ends_the_wait_as_a_press_first() {
 }
 
 #[test]
-fn a_double_press_on_a_key_that_opens_a_screen_goes_home_and_its_press_opens_the_screen_after_the_window()
- {
+fn a_key_that_opens_a_screen_does_its_double_press_or_opens_the_screen_when_the_window_passes() {
+    let music = ScreenId::Library(key("music"));
+    let opens_music = |outputs: &[Output]| {
+        (outputs.iter()).any(|output| {
+            matches!(output, Output::Event(Event::ScreenShown { screen, .. }) if *screen == music)
+        })
+    };
+    let mut core = start(&config(json!({}), json!({})));
+    down(&mut core, MUSIC_KEY);
+    up(&mut core, MUSIC_KEY);
+    let outputs = down(&mut core, MUSIC_KEY);
+    assert!(opens_switcher(&outputs), "{outputs:?}");
+    assert!(!opens_music(&outputs));
+    up(&mut core, MUSIC_KEY);
+    assert!(!core.waits());
+
     let mut core = start(&config(json!({}), json!({})));
     down(&mut core, MUSIC_KEY);
     up(&mut core, MUSIC_KEY);
     let outputs = wait(&mut core, 300);
-    let music = ScreenId::Library(key("music"));
-    assert!(
-        (outputs.iter()).any(|output| matches!(
-            output,
-            Output::Event(Event::ScreenShown { screen, .. }) if *screen == music
-        )),
-        "{outputs:?}"
-    );
+    assert!(opens_music(&outputs), "{outputs:?}");
+    assert!(!opens_switcher(&outputs));
 }
 
 #[test]
@@ -353,16 +361,77 @@ fn the_household_sets_the_times_of_the_gestures() {
     assert!(!opens_switcher(&wait(&mut core, 999)));
     assert!(opens_switcher(&wait(&mut core, 1)));
     up(&mut core, STORY_KEY);
-    // Back home, then a press whose window of 150 ms passes.
-    core.step(Input::KeyChosen {
-        surface: DECK,
-        key: 0,
-        gesture: Gesture::Press,
-    });
+
+    // A press whose window of 150 ms passes.
     let mut core = start(&config);
     down(&mut core, STORY_KEY);
     up(&mut core, STORY_KEY);
-    assert_eq!(plays(&wait(&mut core, 150)), Some(story()));
+    assert_eq!(plays(&wait(&mut core, 149)), None);
+    assert_eq!(plays(&wait(&mut core, 1)), Some(story()));
+}
+
+#[test]
+fn a_key_pressed_while_another_waits_does_nothing_if_the_first_press_changed_the_screen() {
+    let mut core = start(&config(json!({}), json!({})));
+    down(&mut core, MUSIC_KEY);
+    up(&mut core, MUSIC_KEY);
+    // The story's key ends the wait: the music screen opens, where the same key is the song.
+    down(&mut core, STORY_KEY);
+    let outputs = up(&mut core, STORY_KEY);
+    assert_eq!(plays(&outputs), None, "{outputs:?}");
+    assert!(!core.waits());
+    // A press after that is a press on the music screen.
+    down(&mut core, STORY_KEY);
+    assert_eq!(plays(&up(&mut core, STORY_KEY)), Some(song()));
+}
+
+#[test]
+fn a_client_that_chooses_a_key_while_another_waits_gets_nothing_if_the_first_press_changed_the_screen()
+ {
+    let mut core = start(&config(json!({}), json!({})));
+    down(&mut core, MUSIC_KEY);
+    up(&mut core, MUSIC_KEY);
+    let outputs = core.step(Input::KeyChosen {
+        surface: DECK,
+        key: STORY_KEY,
+        gesture: Gesture::Press,
+    });
+    assert_eq!(plays(&outputs), None, "{outputs:?}");
+}
+
+#[test]
+fn a_key_held_while_the_screen_changes_does_nothing_on_its_release_or_its_long_press() {
+    let mut core = start(&config(json!({}), json!({})));
+    down(&mut core, SONG_KEY);
+    down(&mut core, STORY_KEY);
+    core.step(Input::SwitchProfile {
+        station: key("hall"),
+        profile: key("mia"),
+    });
+    let outputs = wait(&mut core, 1000);
+    assert!(
+        !opens_switcher(&outputs),
+        "the story's long press is gone with what it stood for"
+    );
+    assert!(!core.waits());
+    assert_eq!(plays(&up(&mut core, SONG_KEY)), None);
+    assert_eq!(plays(&up(&mut core, STORY_KEY)), None);
+}
+
+#[test]
+fn a_key_that_waits_acts_first_when_a_key_that_was_down_before_it_comes_up() {
+    let mut core = start(&config(json!({}), json!({})));
+    down(&mut core, SONG_KEY);
+    down(&mut core, STORY_KEY);
+    up(&mut core, STORY_KEY);
+    let outputs = up(&mut core, SONG_KEY);
+    let played: Vec<ItemId> = (outputs.iter())
+        .filter_map(|output| match output {
+            Output::Effect(Effect::Play { item, .. }) => Some(*item),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(played, [story(), song()]);
 }
 
 #[test]

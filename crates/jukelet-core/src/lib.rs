@@ -1621,8 +1621,6 @@ impl Core {
         }
     }
 
-    /// A surface leaves its station: what waits for a press on it is dropped, and where it was is remembered under its
-    /// name.
     /// A key went down on a surface (F-ACT-7).
     fn key_down(&mut self, surface: SurfaceId, key: usize) -> Vec<Output> {
         let Some(s) = self.station_of(surface) else {
@@ -1636,9 +1634,9 @@ impl Core {
             self.keys.entry(surface).or_default().woke(key);
             return woke;
         }
-        self.settle_wait(s, surface);
+        let view = self.settle_keys(s, surface);
         let binds = self.stations[s].navigation.binds(surface, key);
-        let formed = self.keys.entry(surface).or_default().down(key, binds);
+        let formed = (self.keys.entry(surface).or_default()).down(key, binds, view);
         self.formed(s, surface, formed)
     }
 
@@ -1653,40 +1651,38 @@ impl Core {
         if !seen && let Some(woke) = station.lights.press(surface) {
             return woke;
         }
-        self.settle_wait(s, surface);
+        let view = self.settle_keys(s, surface);
         let binds = self.stations[s].navigation.binds(surface, key);
         let timings = self.timings;
-        let formed = (self.keys.entry(surface).or_default()).up(key, binds, timings);
+        let formed = (self.keys.entry(surface).or_default()).up(key, binds, view, timings);
         self.formed(s, surface, formed)
     }
 
-    /// Forgets a key that waits for a second press when the surface no longer shows it as pressed: its screen or
-    /// page changed, or its configuration did, so that the key may stand for something else now.
-    fn settle_wait(&mut self, s: usize, surface: SurfaceId) {
-        let shown = self.stations[s].navigation.pressed(surface);
-        if let Some(keys) = self.keys.get_mut(&surface)
-            && keys.waiting() != shown
-        {
-            keys.forget_waiting();
+    /// Lets the keys of a surface know what its keys stand for now, so that a press made on something the surface no
+    /// longer shows does nothing; says what they stand for.
+    fn settle_keys(&mut self, s: usize, surface: SurfaceId) -> u32 {
+        let view = self.stations[s].navigation.view(surface);
+        if let Some(keys) = self.keys.get_mut(&surface) {
+            keys.settle(view);
         }
+        view
     }
 
-    /// Ends the wait of a key for a second press as a press.
-    fn finish_wait(&mut self, s: usize, surface: SurfaceId) -> Vec<Output> {
-        self.settle_wait(s, surface);
-        match self.keys.get_mut(&surface).and_then(Keys::forget_waiting) {
-            Some(key) => self.act(s, surface, key, Gesture::Press),
-            None => Vec::new(),
-        }
-    }
-
-    /// Does what the keys of a surface formed.
+    /// Does what the keys of a surface formed, each only while the surface's keys stand for what they stood for when
+    /// its key went down: a press before it that opened another screen leaves it with nothing to act on.
     fn formed(&mut self, s: usize, surface: SurfaceId, formed: Vec<Formed>) -> Vec<Output> {
         let mut outputs = Vec::new();
         for formed in formed {
+            let now = self.stations[s].navigation.view(surface);
             match formed {
-                Formed::Act { key, gesture } => outputs.extend(self.act(s, surface, key, gesture)),
-                Formed::Waits { key } => self.stations[s].navigation.wait(surface, key),
+                Formed::Act { key, gesture, view } if view == now => {
+                    outputs.extend(self.act(s, surface, key, gesture));
+                }
+                Formed::Waits { key, view } if view == now => {
+                    self.stations[s].navigation.wait(surface, key);
+                }
+                // The key stood for something the surface no longer shows; the keys forget it at the next input.
+                Formed::Act { .. } | Formed::Waits { .. } => {}
             }
         }
         outputs
@@ -1727,6 +1723,8 @@ impl Core {
         !matches!(self.behaviours.value(LONG_PRESS, &context), Some(Value::Text(word)) if word == NONE)
     }
 
+    /// A surface leaves its station: what waits for a press on it is dropped, and where it was is remembered under its
+    /// name.
     fn detach(&mut self, surface: SurfaceId) -> Vec<Output> {
         self.entering.remove(&surface);
         self.keys.remove(&surface);
@@ -1856,9 +1854,14 @@ impl Core {
                     station.idle = 0;
                     let mut outputs = station.lights.press(surface).unwrap_or_default();
                     // A key that waited for a second press on the device acts first, as a press on another key would
-                    // make it.
-                    outputs.extend(self.finish_wait(s, surface));
-                    outputs.extend(self.act(s, surface, key, gesture));
+                    // make it. If that changed what the keys stand for, the key chosen is not the one that was seen,
+                    // and it does nothing.
+                    let view = self.settle_keys(s, surface);
+                    let waited = self.keys.get_mut(&surface).and_then(Keys::finish_waiting);
+                    outputs.extend(self.formed(s, surface, waited.into_iter().collect()));
+                    if self.stations[s].navigation.view(surface) == view {
+                        outputs.extend(self.act(s, surface, key, gesture));
+                    }
                     outputs
                 }
                 None => Vec::new(),
@@ -1957,7 +1960,7 @@ impl Core {
                 let pressing: Vec<SurfaceId> = self.keys.keys().copied().collect();
                 for surface in pressing {
                     if let Some(s) = self.station_of(surface) {
-                        self.settle_wait(s, surface);
+                        self.settle_keys(s, surface);
                         let timings = self.timings;
                         let formed =
                             (self.keys.entry(surface).or_default()).time_passed(millis, timings);

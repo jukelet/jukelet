@@ -59,13 +59,18 @@ pub(crate) struct Binds {
     pub(crate) double_press: bool,
 }
 
-/// What came of a key going down or up, or of time passing.
+/// What came of a key going down or up, or of time passing. `view` is what the surface's keys stood for when the key
+/// went down (the navigation's count of changes): the core acts only while they still stand for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Formed {
     /// The key acts as this gesture says.
-    Act { key: usize, gesture: Gesture },
+    Act {
+        key: usize,
+        gesture: Gesture,
+        view: u32,
+    },
     /// The key was released and waits for a second press; it is drawn as pressed meanwhile.
-    Waits { key: usize },
+    Waits { key: usize, view: u32 },
 }
 
 /// A key that is down.
@@ -75,8 +80,10 @@ struct Held {
     for_ms: u32,
     /// What the key binds, as it was when the key went down.
     binds: Binds,
-    /// Nothing more comes of this press: it woke the surface, it was the second of a double press, or its long press
-    /// acted while it was held.
+    /// What the surface's keys stood for when it went down.
+    view: u32,
+    /// Nothing more comes of this press: it woke the surface, it was the second of a double press, its long press
+    /// acted while it was held, or the key stands for something else now.
     spent: bool,
 }
 
@@ -85,6 +92,7 @@ struct Held {
 struct Waiting {
     key: usize,
     for_ms: u32,
+    view: u32,
 }
 
 /// What the keys of one surface are doing.
@@ -102,14 +110,27 @@ impl Keys {
             Held {
                 for_ms: 0,
                 binds: Binds::default(),
+                view: 0,
                 spent: true,
             },
         );
     }
 
-    /// The key went down; `binds` says which gestures it has actions of its own for. A key that waits for a second
-    /// press and goes down again makes a double press; a press on another key ends the wait as a press first.
-    pub(crate) fn down(&mut self, key: usize, binds: Binds) -> Vec<Formed> {
+    /// The surface's keys stand for something else now (`view` changed): a key that waits for a second press is
+    /// forgotten without its press, and the keys that are down do nothing more, since what they stood for is gone.
+    pub(crate) fn settle(&mut self, view: u32) {
+        if self.waiting.is_some_and(|waiting| waiting.view != view) {
+            self.waiting = None;
+        }
+        for held in self.held.values_mut().filter(|held| held.view != view) {
+            held.spent = true;
+        }
+    }
+
+    /// The key went down; `binds` says which gestures it has actions of its own for, and `view` what the keys stand
+    /// for now. A key that waits for a second press and goes down again makes a double press; a press on another key
+    /// ends the wait as a press first.
+    pub(crate) fn down(&mut self, key: usize, binds: Binds, view: u32) -> Vec<Formed> {
         let mut formed = Vec::new();
         if let Some(waiting) = self.waiting.take() {
             if waiting.key == key {
@@ -118,84 +139,110 @@ impl Keys {
                     Held {
                         for_ms: 0,
                         binds,
+                        view,
                         spent: true,
                     },
                 );
                 return alloc::vec![Formed::Act {
                     key,
                     gesture: Gesture::DoublePress,
+                    view: waiting.view,
                 }];
             }
-            formed.push(Formed::Act {
-                key: waiting.key,
-                gesture: Gesture::Press,
-            });
+            formed.push(waiting.press());
         }
         self.held.insert(
             key,
             Held {
                 for_ms: 0,
                 binds,
+                view,
                 spent: false,
             },
         );
         formed
     }
 
-    /// The key came up. `binds` is what it binds now, for a key whose press the core did not see.
-    pub(crate) fn up(&mut self, key: usize, binds: Binds, timings: Timings) -> Vec<Formed> {
+    /// The key came up. `binds` and `view` are what it binds and what the keys stand for now, for a key whose press
+    /// the core did not see. A key that waits for a second press acts first, before anything this one does.
+    pub(crate) fn up(
+        &mut self,
+        key: usize,
+        binds: Binds,
+        view: u32,
+        timings: Timings,
+    ) -> Vec<Formed> {
         let held = self.held.remove(&key).unwrap_or(Held {
             for_ms: 0,
             binds,
+            view,
             spent: false,
         });
         if held.spent {
             return Vec::new();
         }
+        // Another key went down before this one waited and came up after (the keys overlapped).
+        let mut formed: Vec<Formed> = self
+            .waiting
+            .take()
+            .map(Waiting::press)
+            .into_iter()
+            .collect();
         let gesture = match held.for_ms >= timings.long_press_ms {
             true => Gesture::LongPress,
             false if held.binds.double_press => {
-                // A press on another key that waits ended its wait when this one went down.
-                self.waiting = Some(Waiting { key, for_ms: 0 });
-                return alloc::vec![Formed::Waits { key }];
+                self.waiting = Some(Waiting {
+                    key,
+                    for_ms: 0,
+                    view: held.view,
+                });
+                formed.push(Formed::Waits {
+                    key,
+                    view: held.view,
+                });
+                return formed;
             }
             false => Gesture::Press,
         };
-        alloc::vec![Formed::Act { key, gesture }]
+        formed.push(Formed::Act {
+            key,
+            gesture,
+            view: held.view,
+        });
+        formed
     }
 
-    /// Time went by: a key that binds a long press and is held long enough acts, and a wait for a second press that
-    /// is over makes a press.
+    /// Time went by: a key that binds a long press and is held long enough acts, after a key that waits for a second
+    /// press, and a wait for a second press that is over makes a press.
     pub(crate) fn time_passed(&mut self, millis: u32, timings: Timings) -> Vec<Formed> {
         let mut formed = Vec::new();
+        if let Some(waiting) = &mut self.waiting {
+            waiting.for_ms = waiting.for_ms.saturating_add(millis);
+        }
         for (&key, held) in self.held.iter_mut().filter(|(_, held)| !held.spent) {
             held.for_ms = held.for_ms.saturating_add(millis);
             if held.binds.long_press && held.for_ms >= timings.long_press_ms {
                 held.spent = true;
+                formed.extend(self.waiting.take().map(Waiting::press));
                 formed.push(Formed::Act {
                     key,
                     gesture: Gesture::LongPress,
+                    view: held.view,
                 });
             }
         }
-        if let Some(waiting) = &mut self.waiting {
-            waiting.for_ms = waiting.for_ms.saturating_add(millis);
-            if waiting.for_ms >= timings.double_press_ms {
-                let key = waiting.key;
-                self.waiting = None;
-                formed.push(Formed::Act {
-                    key,
-                    gesture: Gesture::Press,
-                });
-            }
+        if self
+            .waiting
+            .is_some_and(|waiting| waiting.for_ms >= timings.double_press_ms)
+        {
+            formed.extend(self.waiting.take().map(Waiting::press));
         }
         formed
     }
 
-    /// Forgets a key that waits for a second press, as when the surface's screen changed under it: its first press is
-    /// not done. Says which key it was.
-    pub(crate) fn forget_waiting(&mut self) -> Option<usize> {
-        self.waiting.take().map(|waiting| waiting.key)
+    /// Ends the wait of a key for a second press, as a press, for a client that chose a key and waited itself.
+    pub(crate) fn finish_waiting(&mut self) -> Option<Formed> {
+        self.waiting.take().map(Waiting::press)
     }
 
     /// Whether the key is down, as far as the core saw it go down.
@@ -203,15 +250,21 @@ impl Keys {
         self.held.contains_key(&key)
     }
 
-    /// The key that waits for a second press, if one does.
-    pub(crate) fn waiting(&self) -> Option<usize> {
-        self.waiting.map(|waiting| waiting.key)
-    }
-
     /// Whether anything here depends on time going by: a key that is down and may become a long press, or a key that
     /// waits for a second press.
     pub(crate) fn waits(&self) -> bool {
         self.waiting.is_some() || self.held.values().any(|held| !held.spent)
+    }
+}
+
+impl Waiting {
+    /// The press that the wait ends with.
+    fn press(self) -> Formed {
+        Formed::Act {
+            key: self.key,
+            gesture: Gesture::Press,
+            view: self.view,
+        }
     }
 }
 
@@ -232,16 +285,24 @@ mod tests {
     }
 
     fn act(key: usize, gesture: Gesture) -> Vec<Formed> {
-        alloc::vec![Formed::Act { key, gesture }]
+        alloc::vec![Formed::Act {
+            key,
+            gesture,
+            view: 0
+        }]
+    }
+
+    fn waits(key: usize) -> Vec<Formed> {
+        alloc::vec![Formed::Waits { key, view: 0 }]
     }
 
     #[test]
     fn a_key_without_gestures_of_its_own_acts_on_its_release() {
         let mut keys = Keys::default();
         let timings = Timings::default();
-        assert!(keys.down(3, NONE).is_empty());
+        assert!(keys.down(3, NONE, 0).is_empty());
         assert!(keys.time_passed(599, timings).is_empty());
-        assert_eq!(keys.up(3, NONE, timings), act(3, Gesture::Press));
+        assert_eq!(keys.up(3, NONE, 0, timings), act(3, Gesture::Press));
         assert!(!keys.waits());
     }
 
@@ -249,20 +310,20 @@ mod tests {
     fn a_key_held_long_without_a_long_press_of_its_own_is_a_long_press_on_its_release() {
         let mut keys = Keys::default();
         let timings = Timings::default();
-        keys.down(3, NONE);
+        keys.down(3, NONE, 0);
         assert!(keys.time_passed(600, timings).is_empty());
-        assert_eq!(keys.up(3, NONE, timings), act(3, Gesture::LongPress));
+        assert_eq!(keys.up(3, NONE, 0, timings), act(3, Gesture::LongPress));
     }
 
     #[test]
     fn a_long_press_of_its_own_acts_while_the_key_is_held_and_its_release_does_nothing() {
         let mut keys = Keys::default();
         let timings = Timings::default();
-        keys.down(3, binds(true, false));
+        keys.down(3, binds(true, false), 0);
         assert!(keys.time_passed(580, timings).is_empty());
         assert_eq!(keys.time_passed(20, timings), act(3, Gesture::LongPress));
         assert!(keys.time_passed(1000, timings).is_empty());
-        assert!(keys.up(3, binds(true, false), timings).is_empty());
+        assert!(keys.up(3, binds(true, false), 0, timings).is_empty());
     }
 
     #[test]
@@ -270,15 +331,12 @@ mod tests {
         let mut keys = Keys::default();
         let timings = Timings::default();
         let double = binds(false, true);
-        keys.down(3, double);
-        assert_eq!(
-            keys.up(3, double, timings),
-            alloc::vec![Formed::Waits { key: 3 }]
-        );
+        keys.down(3, double, 0);
+        assert_eq!(keys.up(3, double, 0, timings), waits(3));
         assert!(keys.waits());
         assert!(keys.time_passed(299, timings).is_empty());
-        assert_eq!(keys.down(3, double), act(3, Gesture::DoublePress));
-        assert!(keys.up(3, double, timings).is_empty());
+        assert_eq!(keys.down(3, double, 0), act(3, Gesture::DoublePress));
+        assert!(keys.up(3, double, 0, timings).is_empty());
         assert!(!keys.waits());
     }
 
@@ -287,8 +345,8 @@ mod tests {
         let mut keys = Keys::default();
         let timings = Timings::default();
         let double = binds(false, true);
-        keys.down(3, double);
-        keys.up(3, double, timings);
+        keys.down(3, double, 0);
+        keys.up(3, double, 0, timings);
         assert_eq!(keys.time_passed(300, timings), act(3, Gesture::Press));
         assert!(!keys.waits());
     }
@@ -298,20 +356,20 @@ mod tests {
         let mut keys = Keys::default();
         let timings = Timings::default();
         let double = binds(false, true);
-        keys.down(3, double);
-        keys.up(3, double, timings);
-        assert_eq!(keys.down(4, NONE), act(3, Gesture::Press));
-        assert_eq!(keys.up(4, NONE, timings), act(4, Gesture::Press));
+        keys.down(3, double, 0);
+        keys.up(3, double, 0, timings);
+        assert_eq!(keys.down(4, NONE, 0), act(3, Gesture::Press));
+        assert_eq!(keys.up(4, NONE, 0, timings), act(4, Gesture::Press));
     }
 
     #[test]
     fn a_release_whose_press_was_not_seen_is_a_press_and_one_that_woke_the_surface_does_nothing() {
         let mut keys = Keys::default();
         let timings = Timings::default();
-        assert_eq!(keys.up(5, NONE, timings), act(5, Gesture::Press));
+        assert_eq!(keys.up(5, NONE, 0, timings), act(5, Gesture::Press));
         keys.woke(5);
         assert!(!keys.waits());
-        assert!(keys.up(5, NONE, timings).is_empty());
+        assert!(keys.up(5, NONE, 0, timings).is_empty());
     }
 
     #[test]
@@ -321,15 +379,57 @@ mod tests {
             long_press_ms: 1000,
             double_press_ms: 150,
         };
-        keys.down(1, binds(true, true));
+        keys.down(1, binds(true, true), 0);
         assert!(keys.time_passed(999, timings).is_empty());
         assert_eq!(keys.time_passed(1, timings), act(1, Gesture::LongPress));
-        keys.up(1, binds(true, true), timings);
-        keys.down(1, binds(true, true));
-        assert_eq!(
-            keys.up(1, binds(true, true), timings),
-            alloc::vec![Formed::Waits { key: 1 }]
-        );
+        keys.up(1, binds(true, true), 0, timings);
+        keys.down(1, binds(true, true), 0);
+        assert_eq!(keys.up(1, binds(true, true), 0, timings), waits(1));
         assert_eq!(keys.time_passed(150, timings), act(1, Gesture::Press));
+    }
+
+    #[test]
+    fn a_key_that_waits_acts_before_any_other_key_does() {
+        let mut keys = Keys::default();
+        let timings = Timings::default();
+        let double = binds(false, true);
+        keys.down(4, binds(true, false), 0);
+        keys.down(3, double, 0);
+        keys.up(3, double, 0, timings);
+        let mut first = act(3, Gesture::Press);
+        first.extend(act(4, Gesture::LongPress));
+        assert_eq!(keys.time_passed(600, timings), first);
+        assert!(keys.up(4, binds(true, false), 0, timings).is_empty());
+
+        keys.down(5, NONE, 0);
+        keys.down(3, double, 0);
+        keys.up(3, double, 0, timings);
+        let mut first = act(3, Gesture::Press);
+        first.extend(act(5, Gesture::Press));
+        assert_eq!(keys.up(5, NONE, 0, timings), first);
+    }
+
+    #[test]
+    fn keys_that_stand_for_something_else_now_do_nothing_more() {
+        let mut keys = Keys::default();
+        let timings = Timings::default();
+        let double = binds(false, true);
+        keys.down(3, double, 0);
+        keys.up(3, double, 0, timings);
+        keys.down(4, binds(true, false), 0);
+        keys.settle(1);
+        assert!(!keys.waits());
+        assert!(keys.time_passed(1000, timings).is_empty());
+        assert!(keys.up(4, binds(true, false), 1, timings).is_empty());
+        // A press that went down on what the keys stand for now acts.
+        keys.down(4, NONE, 1);
+        assert_eq!(
+            keys.up(4, NONE, 1, timings),
+            alloc::vec![Formed::Act {
+                key: 4,
+                gesture: Gesture::Press,
+                view: 1
+            }]
+        );
     }
 }
