@@ -68,7 +68,8 @@ pub struct Progress {
     pub finished: bool,
 }
 
-/// `progress.finish`: mark an item finished for a profile (F-PRG-5). Where it was left stays.
+/// `progress.finish`: mark an item finished for a profile (F-PRG-5). Where it was left stays. The item is one the node
+/// knows, or an entry of a series that its source no longer lists.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct Finish {
@@ -84,8 +85,9 @@ impl Operation for Finish {
     type Output = ();
 }
 
-/// `series.step-back`: make the last entry of a series that a profile finished unfinished and from its start, so that
-/// "continue series" plays it next (D65). Nothing changes when the profile finished none.
+/// `series.step-back`: make the last entry of a series' list that a profile finished unfinished and from its start
+/// (D65). "Continue series" plays it next when the entries before it are finished and, in mode `resume`, no other entry
+/// was left part-way, which it resumes first. Nothing changes when the profile finished none.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct StepBack {

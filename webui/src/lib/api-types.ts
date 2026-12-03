@@ -98,7 +98,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** `series.step-back`: make the last entry of a series that a profile finished unfinished and from its start, so that "continue series" plays it next (D65) */
+        /** `series.step-back`: make the last entry of a series' list that a profile finished unfinished and from its start (D65) */
         post: operations["series.step-back"];
         delete?: never;
         options?: never;
@@ -487,7 +487,10 @@ export interface components {
             /** @description The value that applies: the first of `found`. */
             value: unknown;
         };
-        /** @description `progress.finish`: mark an item finished for a profile (F-PRG-5). Where it was left stays. */
+        /**
+         * @description `progress.finish`: mark an item finished for a profile (F-PRG-5). Where it was left stays. The item is one the node
+         *     knows, or an entry of a series that its source no longer lists.
+         */
         Finish: {
             item: string;
             profile: string;
@@ -738,8 +741,9 @@ export interface components {
             surfaces: string[];
         };
         /**
-         * @description `series.step-back`: make the last entry of a series that a profile finished unfinished and from its start, so that
-         *     "continue series" plays it next (D65). Nothing changes when the profile finished none.
+         * @description `series.step-back`: make the last entry of a series' list that a profile finished unfinished and from its start
+         *     (D65). "Continue series" plays it next when the entries before it are finished and, in mode `resume`, no other entry
+         *     was left part-way, which it resumes first. Nothing changes when the profile finished none.
          */
         StepBack: {
             profile: string;

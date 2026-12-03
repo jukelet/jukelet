@@ -247,9 +247,11 @@ pub enum Input {
     RefreshSeries { series: ConfigKey },
     /// A parent marked an item finished for a profile (`progress.finish`, F-PRG-5, D65). Its position stays.
     FinishProgress { profile: ConfigKey, item: ItemId },
-    /// A parent stepped a profile back in a series (`series.step-back`, D65): the last entry of the series, in its
-    /// order, that the profile finished is unfinished and starts from its beginning, so that "continue series" plays
-    /// it next. Nothing changes when the profile finished none.
+    /// A parent stepped a profile back in a series (`series.step-back`, D65): the last entry of the series' list, in
+    /// its order, that the profile finished is unfinished and starts from its beginning. "Continue series" plays it
+    /// next when the entries before it are finished and, in mode `resume`, no other entry was left part-way, which it
+    /// resumes first. The list is the household's: an entry a station's output cannot play or that is hidden for the
+    /// profile is stepped back as any other. Nothing changes when the profile finished none.
     StepBackSeries {
         series: ConfigKey,
         profile: ConfigKey,
@@ -872,6 +874,12 @@ impl Core {
     /// Whether a profile can be chosen on some station of the node: one whose progress a parent may correct.
     pub fn knows_profile(&self, profile: &ConfigKey) -> bool {
         (self.stations.iter()).any(|station| station.profiles.get(profile).is_some())
+    }
+
+    /// Whether an item is an entry of some series, lost or not: its progress is kept even when no source lists it
+    /// (ADR 0012).
+    pub fn in_series(&self, item: ItemId) -> bool {
+        self.series.has(item)
     }
 
     /// A station's profiles: those that can be chosen on it, and its default.
@@ -2235,6 +2243,7 @@ impl Core {
                             *progress = progress::Progress {
                                 generation: progress.generation + 1,
                                 played: progress.played,
+                                duration_ms: progress.duration_ms,
                                 ..progress::Progress::default()
                             };
                         });
