@@ -68,8 +68,9 @@ screens:
 "#;
 
 /// A media folder with stories in folders and a lullaby at the top.
-fn media() -> PathBuf {
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("explored-media");
+/// The folder is named `name`, one of each test's own, as the tests run side by side.
+fn media(name: &str) -> PathBuf {
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
     let _ = fs::remove_dir_all(&root);
     for file in [
         "Bajki/Strażak Sam/01 Wielki pożar.mp3",
@@ -111,7 +112,7 @@ fn shown(node: &Node) -> (String, String, Vec<String>) {
 
 #[test]
 fn the_folders_of_the_media_folder_are_explored() {
-    let plugins = WithFiles(Simulators::default(), media());
+    let plugins = WithFiles(Simulators::default(), media("explored-media"));
     let config = parse(DOCUMENT, "home.yaml").expect("the document is valid");
     let mut node = Node::start(&config, &plugins, None).expect("the node starts");
 
@@ -168,7 +169,7 @@ trees:
 
 #[test]
 fn a_node_of_the_household_joins_the_entries_of_two_sources() {
-    let plugins = WithFiles(Simulators::default(), media());
+    let plugins = WithFiles(Simulators::default(), media("joined-media"));
     let config = parse(JOINED, "home.yaml").expect("the document is valid");
     let mut node = Node::start(&config, &plugins, None).expect("the node starts");
 
@@ -195,4 +196,30 @@ fn a_node_of_the_household_joins_the_entries_of_two_sources() {
             "the tree of source 'catalogue' did not list the node 'sam': Unreachable(\"the catalogue does not answer\")"
         ]
     );
+}
+
+#[test]
+fn a_node_of_the_household_waits_for_a_source_that_answers_later() {
+    let plugins = WithFiles(Simulators::default(), media("waited-media"));
+    let config = parse(JOINED, "home.yaml").expect("the document is valid");
+    let mut node = Node::start(&config, &plugins, None).expect("the node starts");
+    plugins.0.waiting.set(2);
+    press(&mut node, &plugins, 0);
+    assert_eq!(
+        shown(&node).0,
+        "@screen/home".to_owned().replace("@screen/", "")
+    );
+    for _ in 0..2 {
+        node.advance(std::time::Duration::from_millis(20));
+        node.pump();
+    }
+    assert_eq!(
+        shown(&node),
+        (
+            "@tree/kids/stories".into(),
+            "Bajki".into(),
+            vec!["Mól książkowy".into(), "Wielki pożar".into()]
+        )
+    );
+    assert_eq!(node.take_log(), Vec::<String>::new());
 }

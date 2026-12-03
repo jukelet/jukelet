@@ -1059,7 +1059,8 @@ screens:
   - A placement's `explore` is checked against the tree: a node it does not have is an error.
   - The node asks the trees of the sources it lists `from` together when it is opened, at most 500 entries of each. One
     that does not answer is said in the log, and the others are shown. When none answers, a node with children or items
-    of its own shows them; one without is refused, as a node of a source's tree is.
+    of its own shows them; one without is refused, as a node of a source's tree is. A node that would show nothing,
+    as one whose items the node knows nothing of, is refused too.
   - A node without `from` opens without asking any source.
   - Names are text: the message keys of the draft in section 5 wait for the catalogue of ADR 0024.
 - Not yet: the cache of nodes and entries (row E3), letter search (row E4), a profile's `exploration` (row E5), the

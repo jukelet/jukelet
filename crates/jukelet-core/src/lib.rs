@@ -2301,6 +2301,12 @@ impl Core {
         });
         let (nodes, entries) = match configured {
             None => (nodes, entries),
+            // A node of the household's that shows nothing, as one whose items the node does not know, is refused
+            // rather than opened empty.
+            Some(Some((nodes, entries))) if nodes.is_empty() && entries.is_empty() => {
+                self.stations[s].navigation.refuse(surface, exploring.key);
+                return vec![Output::Event(Event::NodeNotListed { surface, node })];
+            }
             Some(Some(branch)) => branch,
             // A node the tree no longer has, as after a change of the configuration.
             Some(None) => {
@@ -2330,8 +2336,13 @@ impl Core {
     /// A tree did not list what is below a node that a press on `surface` opened: the key is marked as refused, unless
     /// the node is one of a tree of the configuration with child nodes or items of its own, which it then shows.
     fn not_explored(&mut self, surface: SurfaceId, node: NodeAt) -> Vec<Output> {
-        // A node of a tree of the configuration shows its own child nodes and items without what it lists `from`.
-        if (self.trees.get(&node.source)).is_some_and(|tree| tree.lists_own(node.node.as_deref())) {
+        // A node of a tree of the configuration shows its own child nodes and items without what it lists `from`; an
+        // answer nobody waits for any more is left, as `explored` leaves it.
+        let awaited = self.awaits_node(surface, &node);
+        if awaited
+            && (self.trees.get(&node.source))
+                .is_some_and(|tree| tree.lists_own(node.node.as_deref()))
+        {
             return self.explored(surface, node, Vec::new(), Vec::new(), &BTreeMap::new());
         }
         let Some(exploring) =
@@ -3888,7 +3899,6 @@ fn with_collections(
     items
 }
 
-/// The collections by their identifiers as items.
 /// The trees of the configuration by their keys.
 fn by_key(trees: Vec<tree::TreeSetup>) -> BTreeMap<ConfigKey, tree::TreeSetup> {
     (trees.into_iter())
@@ -3896,6 +3906,7 @@ fn by_key(trees: Vec<tree::TreeSetup>) -> BTreeMap<ConfigKey, tree::TreeSetup> {
         .collect()
 }
 
+/// The collections by their identifiers as items.
 fn by_item(
     collections: Vec<collection::CollectionSetup>,
 ) -> BTreeMap<ItemId, collection::CollectionSetup> {

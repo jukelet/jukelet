@@ -289,7 +289,7 @@ pub struct Node {
     listing: BTreeMap<SurfaceId, (ItemId, Duration)>,
     /// The nodes of trees whose sources have not answered yet what is below them, by the surface whose press opened
     /// them, with how long the node has waited; they are asked again as time goes by.
-    listing_nodes: BTreeMap<SurfaceId, (NodeAt, Vec<NodeAt>, Duration)>,
+    listing_nodes: BTreeMap<SurfaceId, (PendingNode, Duration)>,
     /// The series whose source answered `timeout`, with how long they have been waited for.
     listing_series: BTreeMap<ConfigKey, Duration>,
     /// The items whose sources could not reach them, or had not answered yet, when they were last asked for.
@@ -1206,9 +1206,9 @@ impl Node {
                 self.list_entries(surface, item, waited + elapsed);
             }
         }
-        for (surface, (node, from, waited)) in std::mem::take(&mut self.listing_nodes) {
-            if self.core.awaits_node(surface, &node) {
-                self.list_node(surface, node, from, waited + elapsed);
+        for (surface, (pending, waited)) in std::mem::take(&mut self.listing_nodes) {
+            if self.core.awaits_node(surface, &pending.node) {
+                self.list_node(surface, pending, waited + elapsed);
             }
         }
         for (series, waited) in std::mem::take(&mut self.listing_series) {
@@ -2100,7 +2100,16 @@ impl Node {
                     node,
                     from,
                 }) => {
-                    self.list_node(surface, node, from, Duration::ZERO);
+                    let answers = from.iter().map(|_| None).collect();
+                    self.list_node(
+                        surface,
+                        PendingNode {
+                            node,
+                            from,
+                            answers,
+                        },
+                        Duration::ZERO,
+                    );
                 }
                 CoreOutput::Effect(Effect::ListSeries { series }) => {
                     self.list_series(series, Duration::ZERO);
@@ -2218,36 +2227,49 @@ impl Node {
     ///
     /// A tree that answers `timeout` is asked again as time goes by, for [`LISTING_WAIT`] since the press, as the
     /// entries of a container are; all of them are asked again, from the answers their sources keep.
-    fn list_node(&mut self, surface: SurfaceId, node: NodeAt, from: Vec<NodeAt>, waited: Duration) {
+    fn list_node(&mut self, surface: SurfaceId, mut pending: PendingNode, waited: Duration) {
         self.listing_nodes.remove(&surface);
         self.forget_entries();
-        let mut said = Vec::new();
-        let mut answers = Vec::with_capacity(from.len());
-        for asked in &from {
+        // Only the sources that have not answered yet are asked, so that one that answered is neither asked nor said
+        // in the log again while another is waited for.
+        for (asked, answer) in pending.from.iter().zip(pending.answers.iter_mut()) {
+            if answer.is_some() {
+                continue;
+            }
             let source = asked.source.clone();
+            let mut said = Vec::new();
             let listed = match self.sources.get_mut(&source) {
                 Some(instance) => below(instance, asked.node.as_deref(), &mut said),
                 None => Err(Listing::Failed(format!(
                     "there is no source '{source}' any more"
                 ))),
             };
+            if matches!(listed, Err(Listing::Wait)) {
+                continue;
+            }
             (self.log).extend(
-                std::mem::take(&mut said)
-                    .into_iter()
+                said.into_iter()
                     .map(|line| format!("source '{source}', {line}")),
             );
-            answers.push(listed);
+            *answer = Some(listed.map_err(|failed| match failed {
+                Listing::Failed(reason) => reason,
+                Listing::Wait => unreachable!("a source that answered timeout is asked again"),
+            }));
         }
-        let waiting = (answers.iter()).any(|answer| matches!(answer, Err(Listing::Wait)));
-        if waiting && waited < LISTING_WAIT {
-            self.listing_nodes.insert(surface, (node, from, waited));
+        if pending.answers.iter().any(Option::is_none) && waited < LISTING_WAIT {
+            self.listing_nodes.insert(surface, (pending, waited));
             return;
         }
+        let PendingNode {
+            node,
+            from,
+            answers,
+        } = pending;
         let (mut nodes, mut entries, mut released) = (Vec::new(), Vec::new(), BTreeMap::new());
         let mut listed_any = false;
         for (asked, answer) in from.iter().zip(answers) {
             let reason = match answer {
-                Ok((below, listed)) => {
+                Some(Ok((below, listed))) => {
                     let (listed, dated) = self.take_entries(&asked.source, listed);
                     nodes.extend(below);
                     entries.extend(listed);
@@ -2255,10 +2277,8 @@ impl Node {
                     listed_any = true;
                     continue;
                 }
-                Err(Listing::Wait) => {
-                    format!("it did not answer within {} s", LISTING_WAIT.as_secs())
-                }
-                Err(Listing::Failed(reason)) => reason,
+                Some(Err(reason)) => reason,
+                None => format!("it did not answer within {} s", LISTING_WAIT.as_secs()),
             };
             let what = match &asked.node {
                 Some(key) => format!("the node '{key}'"),
@@ -3800,6 +3820,17 @@ pub const ENTRIES: usize = 500;
 pub const LISTING_WAIT: Duration = Duration::from_secs(10);
 
 /// Why a source did not list the entries of a container.
+/// A node that a press opened, the nodes of trees it lists `from`, and what each has answered so far: nothing for one
+/// that answered `timeout` or has not been asked yet.
+struct PendingNode {
+    node: NodeAt,
+    from: Vec<NodeAt>,
+    answers: Vec<Option<Result<Below, String>>>,
+}
+
+/// What a tree listed below a node: its child nodes and its entries.
+type Below = (Vec<TreeNode>, Vec<Listed>);
+
 enum Listing {
     /// It answered `timeout`: its answer is on its way.
     Wait,
@@ -3918,7 +3949,7 @@ fn below(
     instance: &mut SourceInstance,
     node: Option<&str>,
     said: &mut Vec<String>,
-) -> Result<(Vec<TreeNode>, Vec<Listed>), Listing> {
+) -> Result<Below, Listing> {
     let Some(tree) = instance.plugin.tree() else {
         return Err(Listing::Failed("it offers no tree".into()));
     };
