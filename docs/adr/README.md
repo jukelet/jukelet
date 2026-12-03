@@ -36,9 +36,11 @@ project owner accepts them.
 | [0029](0029-sonos-client.md) | An own client for Sonos speakers | SSDP, SOAP and UPnP eventing over the standard library, on threads of the plugin; speakers named by their rooms – **accepted** 2026-12-01 |
 | [0030](0030-local-audio-output.md) | The node's own audio output | rodio, cpal and Symphonia in the node's process; one device, files and plain HTTP streams – **accepted** 2026-12-01 |
 | [0031](0031-https-client.md) | The node's HTTPS client | ureq 3 with rustls and ring, the system's certificates; the stream proxy and the sources that fetch – **accepted** 2026-12-01 |
+| [0032](0032-tree-provider-port.md) | The tree provider port in the plugin contract | Child nodes and entries apart, names as text until ADR 0024, a world of its own beside `source-plugin`; changes ADR 0016's port – **accepted** 2026-12-03 |
 
 ADRs 0002 to 0019 cover the list required by `bootstrap-prompt.md` section 4.6; 0020 to 0026 were added because
 other decisions depend on them. ADR 0027 was added during milestone M0, when the plugin contract first met its tools.
 ADR 0028 was added during milestone 0.1, when the node first wrote a file, and ADR 0029 with the first network
 speaker (D4 of `plan-0.1.md`), ADR 0030 with the node's own audio output (D5) and ADR 0031 with the stream proxy
-(D17).
+(D17). ADR 0032 was added during milestone 0.3, when the tree provider port was first built (D48 of
+`plan-0.3.md`).
