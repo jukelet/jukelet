@@ -14,6 +14,7 @@ pub use api::Media;
 #[cfg(test)]
 mod tests;
 
+use crate::cache::Cache;
 use crate::clock::{Clock, Zone};
 use crate::connectivity::{Host, Probe};
 use crate::identity::Identity;
@@ -52,7 +53,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, mpsc};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 /// The side of the largest key a surface may have, in pixels; a surface with larger keys is not drawn. The plugin
 /// contract does not bound it; this is the renderer's bound, from which the size of kept pictures follows too.
@@ -284,8 +285,13 @@ pub struct Node {
     listing_series: BTreeMap<ConfigKey, Duration>,
     /// The items whose sources could not reach them, or had not answered yet, when they were last asked for.
     unreached: BTreeSet<ItemId>,
-    /// Of [`Self::unreached`], the items whose sources said they could not reach them: their tiles are offline.
+    /// Of [`Self::unreached`], the items whose sources said they could not reach them and that the cache did not have:
+    /// their tiles are offline.
     away: BTreeSet<ItemId>,
+    /// The persistent cache of what the sources said of their items (NF-OFF-3), if the program gave the node one.
+    cache: Option<Cache>,
+    /// The items described as the cache kept them, as their sources could not say them: asked for again.
+    from_cache: BTreeSet<ItemId>,
     /// The connectivity service (ADR 0018), if the program gave the node one; without it the internet counts as there.
     probe: Option<Box<dyn Probe>>,
     /// What the core and the log were last told of the connections.
@@ -386,6 +392,7 @@ impl Node {
         Self::start_with(
             None,
             Box::new(MemoryStore::default()),
+            None,
             config,
             plugins,
             media,
@@ -402,7 +409,14 @@ impl Node {
         media: Option<&str>,
     ) -> Result<Self, Vec<String>> {
         let memory = Box::new(MemoryStore::default());
-        Self::start_with(Some(folder.to_path_buf()), memory, config, plugins, media)
+        Self::start_with(
+            Some(folder.to_path_buf()),
+            memory,
+            None,
+            config,
+            plugins,
+            media,
+        )
     }
 
     /// Starts a node as [`Node::start_in`] does, keeping the core's state in `store` (ADR 0006): what the core kept
@@ -415,12 +429,35 @@ impl Node {
         plugins: &dyn Plugins,
         media: Option<&str>,
     ) -> Result<Self, Vec<String>> {
-        Self::start_with(Some(folder.to_path_buf()), store, config, plugins, media)
+        Self::start_with(
+            Some(folder.to_path_buf()),
+            store,
+            None,
+            config,
+            plugins,
+            media,
+        )
+    }
+
+    /// Starts a node as [`Node::start_keeping`] does, with the persistent cache of what the sources said of their
+    /// items (NF-OFF-3): an item whose source cannot say it now is shown as the cache kept it, from the first image
+    /// on, and asked for again.
+    pub fn start_cached(
+        folder: &Path,
+        store: Box<dyn Store>,
+        cache: Cache,
+        config: &Config,
+        plugins: &dyn Plugins,
+        media: Option<&str>,
+    ) -> Result<Self, Vec<String>> {
+        let folder = Some(folder.to_path_buf());
+        Self::start_with(folder, store, Some(cache), config, plugins, media)
     }
 
     fn start_with(
         folder: Option<PathBuf>,
         store: Box<dyn Store>,
+        cache: Option<Cache>,
         config: &Config,
         plugins: &dyn Plugins,
         media: Option<&str>,
@@ -479,9 +516,18 @@ impl Node {
             items,
             unreached,
             away,
+            kept,
             ..
-        } = describe(&mut sources, config, &BTreeMap::new(), None, &mut said);
+        } = describe(
+            &mut sources,
+            config,
+            &BTreeMap::new(),
+            None,
+            &mut said,
+            cache.as_ref(),
+        );
         log.extend(said.into_iter().map(|(_, line)| line));
+        log.extend(from_the_cache(&kept));
         let titles = titles_of(&items);
         let described = by_id(&items);
 
@@ -517,6 +563,8 @@ impl Node {
             describe_again: (!unreached.is_empty()).then_some(DESCRIBE_SOON),
             unreached,
             away,
+            cache,
+            from_cache: kept,
             probe: None,
             told: Told::default(),
             describe_all: DESCRIBE_EVERY,
@@ -862,12 +910,22 @@ impl Node {
             items,
             unreached,
             away,
+            kept,
             ..
-        } = describe(&mut self.sources, config, &known, None, &mut said);
+        } = describe(
+            &mut self.sources,
+            config,
+            &known,
+            None,
+            &mut said,
+            self.cache.as_ref(),
+        );
         (self.log).extend(said.into_iter().map(|(_, line)| line));
+        (self.log).extend(from_the_cache(&kept));
         self.describe_again = (!unreached.is_empty()).then_some(DESCRIBE_SOON);
         self.unreached = unreached;
         self.away = away;
+        self.from_cache = kept;
         self.items = by_id(&items);
         let titles = titles_of(&items);
 
@@ -1200,7 +1258,11 @@ impl Node {
     /// must: the tiles of those items play once their sources answer. Nothing is logged again for an item still
     /// not reached; what was found is handed to the core as the configuration's items.
     fn describe_unreached(&mut self) {
-        let known = self.items.clone();
+        // What the cache gave is asked for again too.
+        let known: BTreeMap<ItemId, Item> = (self.items.iter())
+            .filter(|(id, _)| !self.from_cache.contains(id))
+            .map(|(id, item)| (*id, item.clone()))
+            .collect();
         let config = self.config.clone();
         let mut said = Vec::new();
         let only = std::mem::take(&mut self.unreached);
@@ -1208,24 +1270,37 @@ impl Node {
             items,
             unreached,
             away,
+            kept,
             ..
-        } = describe(&mut self.sources, &config, &known, Some(&only), &mut said);
+        } = describe(
+            &mut self.sources,
+            &config,
+            &known,
+            Some(&only),
+            &mut said,
+            self.cache.as_ref(),
+        );
         self.describe_again = (!unreached.is_empty()).then_some(DESCRIBE_AGAIN);
         self.unreached = unreached;
         self.away = away;
+        let answered = (items.iter())
+            .filter(|item| !known.contains_key(&item.id) && !kept.contains(&item.id))
+            .count();
+        self.from_cache = kept;
         // That a source is still out of reach was said when it first was; anything else is said now.
         (self.log).extend(
             (said.into_iter())
                 .map(|(_, line)| line)
                 .filter(|line| !line.contains(OUT_OF_REACH)),
         );
-        if items.len() == known.len() {
+        if by_id(&items) == self.items {
             return;
         }
-        self.log.push(format!(
-            "items described now that their sources have answered: {}",
-            items.len() - known.len()
-        ));
+        if answered > 0 {
+            self.log.push(format!(
+                "items described now that their sources have answered: {answered}"
+            ));
+        }
         self.hand_items(items);
     }
 
@@ -1243,13 +1318,21 @@ impl Node {
             unreached,
             away,
             missing,
+            kept,
         } = describe(
             &mut self.sources,
             &config,
             &BTreeMap::new(),
             Some(batch),
             &mut said,
+            self.cache.as_ref(),
         );
+        for id in batch {
+            match kept.contains(id) {
+                true => self.from_cache.insert(*id),
+                false => self.from_cache.remove(id),
+            };
+        }
         let mut now = self.items.clone();
         for id in batch {
             match items.iter().find(|item| item.id == *id) {
@@ -2908,11 +2991,14 @@ fn describe(
     known: &BTreeMap<ItemId, Item>,
     only: Option<&BTreeSet<ItemId>>,
     log: &mut Vec<(ItemId, String)>,
+    cache: Option<&Cache>,
 ) -> Described {
     let mut items = Vec::new();
     let mut unreached = BTreeSet::new();
     let mut away = BTreeSet::new();
     let mut missing = BTreeSet::new();
+    let mut kept = BTreeSet::new();
+    let now = SystemTime::now();
     for item in &config.items {
         if let Some(known) = known.get(&item.id) {
             items.push(known.clone());
@@ -2944,15 +3030,33 @@ fn describe(
                         None
                     }
                 });
-                items.push(Item {
+                let described = Item {
                     id: item.id,
                     title: described.title,
                     forms: forms.collect(),
                     item_type: described.kind.map(item_type),
                     has_children: described.has_children,
-                });
+                };
+                if let Some(cache) = cache
+                    && let Err(error) = cache.keep(&described, now)
+                    && cache.first_failure()
+                {
+                    log.push((item.id, error));
+                }
+                items.push(described);
             }
             Err(error) => {
+                // What the source said before, while it cannot say it now (NF-OFF-3): the tile looks as it did, and
+                // the source is asked again all the same.
+                let from_cache =
+                    matches!(error, PluginError::Timeout | PluginError::Unreachable(_))
+                        .then(|| cache.and_then(|cache| cache.item(item.id, now)))
+                        .flatten();
+                let cached = from_cache.is_some();
+                if let Some(described) = from_cache {
+                    kept.insert(item.id);
+                    items.push(described);
+                }
                 // A source that asks on a thread of its own answers `timeout` until its answer comes: not a
                 // failure to say, only a reason to ask again.
                 if error == PluginError::Timeout {
@@ -2962,14 +3066,24 @@ fn describe(
                 let far = matches!(error, PluginError::Unreachable(_));
                 if far {
                     unreached.insert(item.id);
-                    away.insert(item.id);
+                    if !cached {
+                        away.insert(item.id);
+                    }
                 }
                 if error == PluginError::NotFound {
                     missing.insert(item.id);
+                    if let Some(cache) = cache {
+                        cache.forget(item.id);
+                    }
                 }
+                let instead = match cached {
+                    true => "; its tiles show what the cache kept of it",
+                    false => "",
+                };
                 log.push((item.id, match far {
                     true => format!(
-                        "source '{}' {OUT_OF_REACH} '{}' ({error:?}); it is asked again in a moment, then every {} s",
+                        "source '{}' {OUT_OF_REACH} '{}' ({error:?}); it is asked again in a moment, then every {} \
+                         s{instead}",
                         item.source,
                         item.external,
                         DESCRIBE_AGAIN.as_secs()
@@ -2987,6 +3101,7 @@ fn describe(
         unreached,
         away,
         missing,
+        kept,
     }
 }
 
@@ -3012,14 +3127,27 @@ impl Default for Told {
     }
 }
 
+/// The line of the log that says which items the cache gave, if any.
+fn from_the_cache(kept: &BTreeSet<ItemId>) -> Option<String> {
+    (!kept.is_empty()).then(|| {
+        format!(
+            "items shown as the cache kept them, as their sources cannot say them now: {}",
+            kept.len()
+        )
+    })
+}
+
 /// What the sources said of the items they were asked for: the items described, in the configuration's order; those
 /// whose sources could not reach them or had not answered yet; of those, the ones whose sources said they could not
-/// reach them (the rest are still waited for); and those the sources do not have.
+/// reach them and that the cache did not have (the rest are still waited for, or shown as the cache kept them); and
+/// those the sources do not have.
 struct Described {
     items: Vec<Item>,
     unreached: BTreeSet<ItemId>,
     away: BTreeSet<ItemId>,
     missing: BTreeSet<ItemId>,
+    /// Of `items`, those the cache gave, as their sources could not say them now.
+    kept: BTreeSet<ItemId>,
 }
 
 fn unavailable(kind: &str, key: &ConfigKey, instance: &PluginInstance, reason: &str) -> String {
