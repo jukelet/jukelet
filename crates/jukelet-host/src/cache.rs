@@ -106,12 +106,11 @@ impl Cache {
     pub fn keep(&self, item: &Item, now: SystemTime) -> Result<(), String> {
         let path = self.file(item.id);
         let described = Described::of(item);
+        // A time kept after `now` is one a clock that was ahead gave: written again, so that the life counts again.
         if let Some(kept) = read(&path, item.id)
             && kept.item == described
-            && !over(
-                kept.kept_s + (LIVES.as_secs() / 2) as i64 - LIVES.as_secs() as i64,
-                now,
-            )
+            && (0..=(LIVES.as_secs() / 2) as i64)
+                .contains(&seconds(now).saturating_sub(kept.kept_s))
         {
             // Used all the same, for the order in which the bound drops files.
             touch(&path);
@@ -432,6 +431,9 @@ mod tests {
             .keep(&station("Polskie Radio Trójka"), now + 17 * DAY)
             .unwrap();
         assert_eq!(written(), seconds(now + 17 * DAY));
+        // Kept by a clock that was ahead: written again with the time now, so that its life counts from now.
+        cache.keep(&station("Polskie Radio Trójka"), now).unwrap();
+        assert_eq!(written(), seconds(now));
     }
 
     #[test]
