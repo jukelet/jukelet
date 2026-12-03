@@ -11,17 +11,19 @@ therefore written here or in the documents this one points to, not left in a con
 
 ## 1. Where 0.3 starts
 
-This plan was written while 0.2 was being built (`main` at `1e0704b`): of 0.2, the rows A1, A2, B1, C1 to C3 and
-G3 were done and A3 in part. What follows is what 0.2 is planned to leave, taken from `plan-0.2.md` and
-`plan-0.1.md` and not read in the code. **The first session of 0.3 reads `main` again and corrects this section**
-before any stage starts, as section 1 of `plan-0.2.md` did for 0.1.
+This plan was written while 0.2 was being built (`main` at `1e0704b`), from `plan-0.2.md` and `plan-0.1.md`. The first
+session of 0.3, row A1, read `main` again on 2026-12-03 (at `049d780`) and corrected this section: of 0.2 the rows A1 to
+A5, B1, B2, C1 to C3, D1 to D3, E1 and G3 were done, and D4, E2, E3, G1, G2 and H were not. 0.3 goes on beside them
+(section 3). The bullets say what 0.2 leaves once it is done, and name the rows of 0.2 that were not done on that day.
 
 - **Profiles and stations**: an active profile per station, switching on the device, the PIN, the return after
   inactivity. The return at a set time waits for the clock of 0.3 (row A2 of 0.2).
 - **Behaviour cascade**: rungs 1 to 9 with the "why" query. Rung 10 waits for modes.
 - **Sessions, progress, queues, series**: one owned session per output with the states of ADR 0014, progress per
-  profile and item, the queue in the core (D24), series in the modes *resume* and *next*. *Unlock* waits for rules.
-- **Actions**: gestures (short, long, double press), action sequences on one executor, "oops". Named scenes wait.
+  profile and item, the queue in the core (D24), series in the modes *resume* and *next* (row D4 of 0.2, not done on
+  2026-12-03). *Unlock* waits for rules.
+- **Actions**: gestures (short, long, double press; row E1 of 0.2), action sequences on one executor and "oops" (rows
+  E2 and E3 of 0.2, not done on 2026-12-03). Named scenes wait.
 - **Volume**: a profile's `volume: { max }` held by the core (row C2 of 0.1). It is not yet a restriction of a rule,
   and the "max" badge of F-RULE-5 is not built.
 - **Storage**: the core gives batches of writes as effects and `jukeletd` keeps them in `state.db`; the power-cut
@@ -35,7 +37,8 @@ before any stage starts, as section 1 of `plan-0.2.md` did for 0.1.
   and metadata events. No announcement, no second channel, no fade.
 - **HLS**: an HLS station is resolved as not playable (D21); the radio directory, which 0.3 lets a listener browse,
   has such entries.
-- **Time**: nothing in the program asks what day it is. The first stage that needs a clock brings the port.
+- **Time**: nothing in the program asked what day it is before row A1 of 0.3, which brings the time service. The
+  journal of blocked interactions (row A3 of 0.2) stamps its entries with the system's clock, outside the service.
 - **Speech, rules, modes, scenes, HTTP actions, webhooks, exploration, dials**: none.
 
 Hardware as on 2026-12-01: a Stream Deck XL and one Sonos speaker; no Stream Deck Plus, no card reader, and the
@@ -86,7 +89,7 @@ whose executor scenes run on; B6 for D4 of 0.2, the series. A1, A2, A3, D1, D2 a
 
 | No. | Pull request | Hardware | Done |
 |---|---|---|---|
-| A1 | The time service: time reaches the core as an input with a confidence (*trusted*, *uncertain*), so that tests set the clock; the last known time kept with the journal's write budget and at shutdown; never earlier than a time reported before; the household's time zone; the household date, which only moves forward and under uncertain time advances by measured running time. The host's sources as D44 decides. S-27's first criterion | no | |
+| A1 | The time service: time reaches the core as an input with a confidence (*trusted*, *uncertain*), so that tests set the clock; the last known time kept with the journal's write budget and at shutdown; never earlier than a time reported before; the household's time zone; the household date, which only moves forward and under uncertain time advances by measured running time. The host's sources as D44 decides. S-27's first criterion | no |yes: `jukelet_core::time` takes `Input::ClockRead` (the system's time, whether it is synchronised, the zone's offset, the running time), reports the time with its confidence (`Core::now`) and the household date, says `ClockConfidenceChanged` and `HouseholdDateChanged`, and keeps the last known time in the collection `time` every minute of running, at shutdown and on every change; `household.timezone` by its IANA name, checked by the host with `jiff`; `jukelet_host::clock` reads the system's clock, on Linux with the kernel's flag (`adjtimex`, one `unsafe` call, for which the host crate denies `unsafe` instead of forbidding it), and `jukeletd run --untrusted-clock` never trusts it; a node has a clock only when the program gives it one (`Node::use_clock`), so tests of the host stay alike on every machine. S-27's first criterion is a test of the core and of the host over the state database. Not done: a query of the time in the API and the panel's notice (0.5); the journal of blocked interactions still stamps with the system's clock |
 | A2 | The connectivity service: the local network, the internet and each source's service, from the outcome of real requests and a slow probe; resolution takes the states, so an item whose source cannot be reached gets the "offline" badge, apart from "unavailable" (F-TILE-3, D11), and feedback at once on a press (NF-OFF-2); when a state returns, the tiles are made again and the sources asked, without a restart (NF-OFF-5) | no | |
 | A3 | The persistent cache of metadata and artwork (NF-OFF-3, D43): library screens are drawn from it first and refreshed behind, so they look the same without a network and after a restart; lifetimes from the source. S-16 passes except its limit criterion, which B3 brings | no | |
 
