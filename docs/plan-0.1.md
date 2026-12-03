@@ -112,7 +112,7 @@ F2, and decision D6). What stays in 0.1 is the exit criterion shown once by hand
 
 | No. | Pull request | Hardware | Done |
 |---|---|---|---|
-| F1 | A file and a radio station played on the reference speaker from a key press on the deck, and the node surviving the deck unplugged, in one run of `jukeletd run` by hand, recorded in section 7; with the owner's permission | yes | |
+| F1 | A file and a radio station played on the reference speaker from a key press on the deck, and the node surviving the deck unplugged, in one run of `jukeletd run` by hand, recorded in section 7; with the owner's permission | yes | yes: on 2026-12-03 on the owner's XL (2022) on macOS and the speaker "Salon", with `main` at `2b3a92e`; a local file and Radio 357 heard by the owner, the deck unplugged and plugged in again while the radio played, its tiles back within about 1.5 s, and a press after that played the file again (section 7) |
 
 Stages A and B depend on no open decision. C6 to C8 and D depend on the decisions named in their rows.
 
@@ -1217,6 +1217,24 @@ from a MacBook on the same network, while building row C7:
   once and nothing of FIP. Radio Paradise's `mp3-192` could not stand in for someone else: the speaker answered
   `Play` with UPnP error 701, and the server answered 403 "Too many clients connected". The speaker was left stopped
   at its volume, 26. A station stopped by someone else while Jukelet has it paused is still taken for paused.
+- Row F1, the exit criterion shown by hand, on 2026-12-03, with the owner's leave and the owner at the deck. A
+  release build of `main` at `2b3a92e` on the owner's MacBook, `jukeletd run --media 0.0.0.0:7879` with a
+  configuration of one station: the owner's Stream Deck XL (2022), the output `sonos/salon` (found through `hosts`),
+  a key for a story of the PoC's folder (`local-files`) and one for Radio 357 (`radio`, a station of the
+  configuration). The speaker's state was read from Python every half second beside the node. A press on the story
+  at 11:11:27 had the speaker play `http://192.168.87.10:7879/media/<name>.mp3` within the half second of the
+  reading; a press on the radio at 11:11:53 had it `TRANSITIONING` on `x-rincon-mp3radio://…` and `PLAYING`
+  2.7 s later; the owner heard both. While the radio played, the owner unplugged the deck's cable for about ten
+  seconds and plugged it in again: the node said the deck was gone and then in use, kept running and kept the radio
+  playing, and the tiles were back within about 1.5 s by the owner's eye; a press on the story at 11:12:39 played it
+  again. What the run does not show: the times of the deck's leaving and return come from the owner, as the node's
+  log has no times; the deck was the only surface, and nothing was tried on a deck of 15 keys or on Linux, where
+  the node cannot open the deck without a decision of D3. Two things seen on the way: a freshly built `jukeletd`
+  was answered "No route to host" by the speaker until the owner allowed it the local network in macOS's privacy
+  settings, while Python and `nc` on the same Mac reached the speaker, so that permission is given per program; and
+  once after that, the node's reading of the speaker's state failed with "No route to host" a single time, without
+  an effect on what played. The speaker was stopped afterwards and left at the volume it had before the run, 2; it
+  had been playing the Mac's sound through AirPlay, which the run took over.
 
 ## 8. What is known about the node's own audio output
 
