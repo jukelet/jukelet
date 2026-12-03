@@ -21,6 +21,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/commands/favourite.set": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** `favourite.set`: mark an item as a favourite of a profile, or take the mark away (D68) */
+        post: operations["favourite.set"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/commands/playback.stop": {
         parameters: {
             query?: never;
@@ -200,6 +217,23 @@ export interface paths {
         };
         /** `playback.now-playing`: what Jukelet is playing on an output */
         get: operations["playback.now-playing"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/queries/profile.favourites": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** `profile.favourites`: the favourites of a profile, the one it marked last first */
+        get: operations["profile.favourites"];
         put?: never;
         post?: never;
         delete?: never;
@@ -487,6 +521,25 @@ export interface components {
             /** @description The value that applies: the first of `found`. */
             value: unknown;
         };
+        /** @description A favourite of a profile. */
+        Favourite: {
+            item: string;
+            /**
+             * @description Its title, as its source describes it; nothing for an item the node does not know now, such as an entry of a
+             *     list that no surface shows. The mark stays until it is taken away.
+             */
+            title?: string | null;
+        };
+        /** @description The favourites of a profile. */
+        FavouriteList: {
+            /** @description The one marked last first. */
+            favourites: components["schemas"]["Favourite"][];
+            profile: string;
+        };
+        /** @description `profile.favourites`: the favourites of a profile, the one it marked last first. */
+        Favourites: {
+            profile: string;
+        };
         /**
          * @description `progress.finish`: mark an item finished for a profile (F-PRG-5). Where it was left stays. The item is one the node
          *     knows, or an entry of a series that its source no longer lists.
@@ -697,6 +750,16 @@ export interface components {
             seasons: string[];
             series: string;
         };
+        /**
+         * @description `favourite.set`: mark an item as a favourite of a profile, or take the mark away (D68). Marking an item the node does
+         *     not know is refused with `unknown-item`; taking a mark away is not, so that a favourite whose item is gone can be
+         *     taken away. Asking for what is so already changes nothing and succeeds.
+         */
+        SetFavourite: {
+            favourite: boolean;
+            item: string;
+            profile: string;
+        };
         /** @description The resolved screen of a surface. */
         Shown: {
             /** Format: uint8 */
@@ -817,6 +880,39 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["Change"];
+            };
+        };
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": null;
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "favourite.set": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetFavourite"];
             };
         };
         responses: {
@@ -1184,6 +1280,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Playing"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "profile.favourites": {
+        parameters: {
+            query: {
+                profile: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FavouriteList"];
                 };
             };
             /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */

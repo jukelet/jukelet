@@ -7,6 +7,7 @@ use super::Node;
 use jukelet_api::behaviour::{Explain, Explained, Found};
 use jukelet_api::config::{Change, Overridden};
 use jukelet_api::error::{Error, ErrorKind};
+use jukelet_api::favourite::{Favourite, FavouriteList, Favourites, SetFavourite};
 use jukelet_api::node::{Described, StationDetails};
 use jukelet_api::playback::{Now, NowPlaying, Playing, State, Stop};
 use jukelet_api::screen::{Used, Users};
@@ -155,6 +156,40 @@ impl Node {
         self.step(Input::FinishProgress {
             profile: finish.profile.clone(),
             item: finish.item,
+        });
+        self.pump();
+        Ok(())
+    }
+
+    /// `profile.favourites`: the favourites of a profile, the one it marked last first (F-ACT-14).
+    pub fn favourites(&self, query: &Favourites) -> Result<FavouriteList, Error> {
+        self.known_profile(&query.profile)?;
+        Ok(FavouriteList {
+            profile: query.profile.clone(),
+            favourites: (self.core.favourites(&query.profile).into_iter())
+                .map(|item| Favourite {
+                    item,
+                    title: self.core.title(item).map(str::to_owned),
+                })
+                .collect(),
+        })
+    }
+
+    /// `favourite.set`: marks an item as a favourite of a profile, or takes the mark away (D68). Only an item the node
+    /// knows is marked; a mark is taken away also from one it no longer knows.
+    pub fn set_favourite(&mut self, set: &SetFavourite) -> Result<(), Error> {
+        self.known_profile(&set.profile)?;
+        if set.favourite && !self.core.knows(set.item) {
+            return Err(Error {
+                kind: ErrorKind::Validation,
+                message: format!("the node does not know the item '{}'", set.item),
+                reason: Some("unknown-item".into()),
+            });
+        }
+        self.step(Input::SetFavourite {
+            profile: set.profile.clone(),
+            item: set.item,
+            favourite: set.favourite,
         });
         self.pump();
         Ok(())

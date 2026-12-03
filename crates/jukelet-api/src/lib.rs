@@ -22,6 +22,7 @@ pub mod behaviour;
 pub mod config;
 pub mod document;
 pub mod error;
+pub mod favourite;
 pub mod node;
 pub mod playback;
 pub mod screen;
