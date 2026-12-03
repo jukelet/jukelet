@@ -64,6 +64,7 @@
   - [0030. The node's own audio output](adr/0030-local-audio-output.md)
   - [0031. The node's HTTPS client](adr/0031-https-client.md)
   - [0032. The tree provider port in the plugin contract](adr/0032-tree-provider-port.md)
+  - [0033. Trusted time replaces an uncertain time that is ahead of it](adr/0033-trusted-time-replaces-uncertain-time-ahead.md)
 
 # About
 
