@@ -604,9 +604,15 @@ fn a_folder_entered_again_from_its_own_key_keeps_the_folder_it_was_listed_throug
     }));
     let mut core = start(&config);
     let list = enter_stories(&mut core);
-    // Back home: the list of the stories, and the folder inside it as its entry, are forgotten.
+    // Back home: the list of the stories, and the folder inside it as its entry, are forgotten, and stay so through
+    // the changes after.
     assert_eq!(list[0].label, "", "\"back\" is the first key");
     press(&mut core, 0);
+    for _ in 0..3 {
+        core.step(Input::SetupChanged {
+            setup: Box::new(setup(&config)),
+        });
+    }
     press(&mut core, INNER_KEY);
     let inner = core.step(Input::EntriesListed {
         surface: DECK,

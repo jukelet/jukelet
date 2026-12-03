@@ -7,7 +7,7 @@ use jukelet_core::series::{COLLECTION, Entry, ListedEntry, ListedSeason, REFRESH
 use jukelet_core::storage::{Record, Write};
 use jukelet_core::{Core, Effect, Event, Input, Output, Setup, StationSetup};
 use jukelet_domain::id::{ConfigKey, ItemId, Slug};
-use jukelet_domain::item::Item;
+use jukelet_domain::item::{Item, ItemType};
 use serde_json::{Value as Json, json};
 
 const HOUR: u32 = REFRESH_EVERY as u32;
@@ -488,17 +488,20 @@ fn a_series_removed_while_its_listing_is_awaited_is_listed_again_when_it_comes_b
     )));
 }
 
-/// D95: the episodes of a series are listed through their season and the series' container, also when they come back
-/// from the node's state after a restart, so that a rule naming either selects them.
+/// D95: the episodes of a series are listed through their season and the series' container, and keep their type, also
+/// when they come back from the node's state after a restart, so that a rule naming either or the type selects them.
 #[test]
-fn a_rule_on_a_season_or_on_the_series_folder_selects_its_episodes_also_after_a_restart() {
-    for (folder, first_denied) in [("Sam/S2", false), ("Sam", true)] {
+fn a_rule_on_a_season_the_series_folder_or_a_type_selects_its_episodes_also_after_a_restart() {
+    let folder =
+        |path: &str| json!({ "play": "deny", "items": [ { "source": "files", "path": path } ] });
+    for (restrict, first_denied) in [
+        (folder("Sam/S2"), false),
+        (folder("Sam"), true),
+        (json!({ "play": "deny", "types": ["episode"] }), false),
+    ] {
         let mut document = document(by_folder(), json!([]));
         document["rules"] = json!({
-            "no-folder": {
-                "scope": "household",
-                "then": [ { "restrict": { "play": "deny", "items": [ { "source": "files", "path": folder } ] } } ]
-            }
+            "no-these": { "scope": "household", "then": [ { "restrict": restrict } ] }
         });
         let config =
             validate(&serde_json::from_value(document).unwrap()).expect("the document is valid");
@@ -508,6 +511,8 @@ fn a_rule_on_a_season_or_on_the_series_folder_selects_its_episodes_also_after_a_
             let explained = core.explain_rules(&key("hall"), &key("family"), Some(at(path)));
             explained.unwrap().denial.is_some()
         };
+        let mut episode = entry("Sam/S2/b.mp3", "B", Some((None, 1)), None);
+        episode.item.item_type = Some(ItemType::Episode);
         let mut core = Core::new(setup.clone());
         let outputs = listed(
             &mut core,
@@ -517,11 +522,7 @@ fn a_rule_on_a_season_or_on_the_series_folder_selects_its_episodes_also_after_a_
                     "One",
                     vec![entry("Sam/S1/a.mp3", "A", Some((None, 1)), None)],
                 ),
-                season(
-                    "Sam/S2",
-                    "Two",
-                    vec![entry("Sam/S2/b.mp3", "B", Some((None, 1)), None)],
-                ),
+                season("Sam/S2", "Two", vec![episode]),
             ],
         );
         let mut restarted = Core::new(setup);
@@ -530,8 +531,8 @@ fn a_rule_on_a_season_or_on_the_series_folder_selects_its_episodes_also_after_a_
             records: kept(&outputs),
         });
         for core in [&core, &restarted] {
-            assert_eq!(denied(core, "Sam/S1/a.mp3"), first_denied, "{folder}");
-            assert!(denied(core, "Sam/S2/b.mp3"), "{folder}");
+            assert_eq!(denied(core, "Sam/S1/a.mp3"), first_denied, "{restrict}");
+            assert!(denied(core, "Sam/S2/b.mp3"), "{restrict}");
         }
     }
 }

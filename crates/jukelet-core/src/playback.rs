@@ -54,6 +54,8 @@ pub(crate) struct Playback {
     /// The containers each listed entry was listed through, the nearest first: what a rule's item filter selects by
     /// (D95). Forgotten with the entry.
     through: BTreeMap<ItemId, Vec<ItemId>>,
+    /// The entries listed through a container that are containers themselves, whose `through` is never forgotten.
+    containers: BTreeSet<ItemId>,
     transformers: Vec<Transformer>,
     outputs: BTreeMap<ConfigKey, Attached>,
     /// The number of the next play request.
@@ -348,6 +350,7 @@ impl Playback {
             items: items.into_iter().map(|item| (item.id, item)).collect(),
             listed: BTreeMap::new(),
             through: BTreeMap::new(),
+            containers: BTreeSet::new(),
             transformers,
             outputs: BTreeMap::new(),
             next_play: 1,
@@ -850,6 +853,9 @@ impl Playback {
             let mut seen = BTreeSet::new();
             // A container listed as its own entry, or through itself, adds nothing.
             through.retain(|container| *container != entry.id && seen.insert(*container));
+            if entry.has_children {
+                self.containers.insert(entry.id);
+            }
             self.through.insert(entry.id, through);
         }
     }
@@ -893,17 +899,12 @@ impl Playback {
             used.extend(attached.playing.iter().map(|current| current.asked.item));
             used.extend(attached.failed.iter().map(|failed| failed.item));
         }
-        // What a container was listed through is kept after the container is forgotten, so that what is listed
-        // through it again, entered from a placement or a list kept on screen, is still selected by a rule that names
-        // a container above it (D95). Containers are few beside their entries.
-        let containers: BTreeSet<ItemId> = (self.listed.values())
-            .filter(|item| item.has_children)
-            .map(|item| item.id)
-            .chain(self.through.values().flatten().copied())
-            .collect();
+        // What a container was listed through is kept after the container is forgotten, for as long as the node
+        // runs, so that what is listed through it again, entered from a placement or a list kept on screen, is still
+        // selected by a rule that names a container above it (D95). Containers are few beside their entries.
         self.listed
             .retain(|item, _| kept(*item) || used.contains(item));
-        let listed = &self.listed;
+        let (listed, containers) = (&self.listed, &self.containers);
         self.through
             .retain(|item, _| listed.contains_key(item) || containers.contains(item));
     }
