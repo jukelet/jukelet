@@ -44,6 +44,7 @@ fn track(item: &str, title: &str) -> Item {
         item_type: Some(ItemType::Episode),
         has_children: false,
         artwork: false,
+        policy: Default::default(),
     }
 }
 

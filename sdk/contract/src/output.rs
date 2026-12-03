@@ -1,7 +1,7 @@
 //! The contract suite for outputs.
 
 use crate::{NO_SUCH_DEVICE, Reported};
-use jukelet_plugin_api::output::{Device, Output, PlayRequest, Transport};
+use jukelet_plugin_api::output::{Clip, Device, Output, Overlay, PlayRequest, Transport};
 use jukelet_plugin_api::types::{Error, PlayableForm};
 use std::collections::BTreeSet;
 
@@ -45,6 +45,7 @@ pub trait Harness {
 ///   to a pause with nothing playing and to going on with nothing paused (contract 0.3).
 /// - Name a request's number only in reports about that request: when someone else plays on the device, report the
 ///   request as `stopped`, once, and say nothing of what the other plays (contract 0.3).
+/// - Answer `not-supported` to an announcement in a way the device does not declare, changing nothing (contract 0.7).
 /// - Answer `device-gone` for a device it does not have.
 pub fn check(harness: &mut dyn Harness) {
     let devices = harness.output().devices().expect("devices succeeds");
@@ -132,6 +133,7 @@ pub fn check(harness: &mut dyn Harness) {
 
         check_volume(harness, device);
         check_pause(harness, device);
+        check_undeclared_announcements(harness, device);
 
         // Stop.
         assert_eq!(harness.output().stop(id.clone()), Ok(()));
@@ -275,6 +277,35 @@ fn check_pause(harness: &mut dyn Harness, device: &Device) {
         states,
         [Transport::Playing],
         "'{id}' reports that it plays again"
+    );
+}
+
+/// An announcement over request 2 in a way the device does not declare is refused, and request 2 plays on. One in a way
+/// it declares is not tried: its clip would sound as long as the suite's form, and only the device knows when that is
+/// over.
+fn check_undeclared_announcements(harness: &mut dyn Harness, device: &Device) {
+    let id = &device.id;
+    let declared = [
+        (Overlay::NativeOverlay, device.announce.native_overlay),
+        (Overlay::Duck, device.announce.duck),
+    ];
+    for (strategy, _) in declared.into_iter().filter(|(_, declared)| !declared) {
+        let clip = Clip {
+            play: 7,
+            form: harness.playable(device),
+            title: "Jukelet's contract suite".into(),
+        };
+        assert_eq!(
+            harness.output().announce(id.clone(), clip, strategy),
+            Err(Error::NotSupported),
+            "'{id}' refuses {strategy:?}, which it does not declare"
+        );
+    }
+    harness.settle();
+    let states = transport_of(&harness.reported(), id, 2, &[]);
+    assert!(
+        !states.contains(&Transport::Stopped),
+        "'{id}' plays on after a refused announcement: {states:?}"
     );
 }
 

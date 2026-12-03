@@ -5,9 +5,9 @@
 //! stays its owner whoever pauses it or turns the volume, with the surface whose press started it and its state:
 //! starting, playing or paused ([`SessionState`]), until it ends and the output has none. Progress, history and
 //! limits go to the owner as they are built (milestone 0.2, row D2, and 0.3). A new play replaces the session; a
-//! replaced session is not remembered to be resumed, which comes with 0.5, nor is a session of an output group, an
-//! announcement or a session someone else started on the output (ADR 0014's groups, interruptions and foreign
-//! sessions). Every session of 0.2 is started by the node's one station.
+//! replaced session is not remembered to be resumed, which comes with 0.5, nor is a session of an output group or a
+//! session someone else started on the output (ADR 0014's groups and foreign sessions). An announcement interrupts a
+//! session and plays it again after ([`crate::announce`]). Every session of 0.2 is started by the node's one station.
 //!
 //! A request is **starting** from the press until the output reports that it plays (or pauses) it: the busy
 //! indicator of its tiles. A start that is not audible within [`STARTING_TIMEOUT`] is given up: the output is told
@@ -21,6 +21,8 @@
 //! starts no timer, and never leads the core to stop the output on its own. ADR 0014, which is proposed, has no way
 //! back from playing to starting; what to do with a buffering that never ends is for stage C, with what the
 //! outputs report.
+
+mod announce;
 
 use crate::behaviour::{Behaviours, Context, HIDDEN, Value};
 use crate::{Effect, Event, Output, PlayId, Refusal, SurfaceId, Transport};
@@ -148,6 +150,13 @@ struct Attached {
     /// request while it started. It is kept until the output reports that it stopped, another request is made, or
     /// the output leaves, so that a late start of it can be stopped (found by the review of B5).
     ended: Option<Ended>,
+    /// How the output makes announcements heard, as it declared.
+    strategies: crate::announce::Strategies,
+    /// The announcement that plays on it, and those that wait, in the order they play.
+    announcing: Option<announce::Active>,
+    waiting: Vec<announce::Waiting>,
+    /// The request that plays the interrupted session again, while it is not audible yet.
+    restoring: Option<announce::Restoring>,
 }
 
 /// The item last asked for, which a press on play and pause plays again when nothing plays or is paused.
@@ -246,6 +255,11 @@ pub(crate) struct Session {
     stopping: bool,
     /// Whether where it is goes to its owner's progress: not for a session that "oops" undid (D72).
     tracked: bool,
+    /// Whether an announcement plays over it, or it waits to be played again after one (ADR 0021).
+    interrupted: bool,
+    /// Whether the output no longer holds its request, which an announcement's clip replaced: reports about it are
+    /// passed over, and a paused one that is going on plays again from where it is.
+    detached: bool,
 }
 
 /// What a session was when a press came, for "oops" to play again (D70, D72).
@@ -258,14 +272,16 @@ pub(crate) struct Left {
     pub(crate) position_ms: u64,
 }
 
-/// The state of a session as ADR 0014 names it. Interrupted and suspended are not built; an ended session is no
-/// session.
+/// The state of a session as ADR 0014 names it. Suspended is not built; an ended session is no session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionState {
     /// Asked for, and not yet audible.
     Starting,
     Playing,
     Paused,
+    /// An announcement plays over it, or it waits to be played again after one (ADR 0021, F-PRG-9): not a takeover,
+    /// and its tiles show it as playing.
+    Interrupted,
 }
 
 impl Session {
@@ -328,6 +344,9 @@ impl Session {
     /// Its state. An output that transitions after it made the item audible keeps the state it had (found by the
     /// review of B5); one that reports it stopped has ended the session, which is gone by then.
     pub(crate) fn state(&self) -> SessionState {
+        if self.interrupted {
+            return SessionState::Interrupted;
+        }
         match (self.transport, self.audible) {
             (Some(Transport::Playing), _) => SessionState::Playing,
             (Some(Transport::Paused), _) => SessionState::Paused,
@@ -460,6 +479,10 @@ impl Playback {
                 failed: None,
                 failed_for: 0,
                 ended: None,
+                strategies: Default::default(),
+                announcing: None,
+                waiting: Vec::new(),
+                restoring: None,
             },
         );
         vec![Output::Event(Event::OutputAttached { output })]
@@ -483,9 +506,22 @@ impl Playback {
             Self::ended(&mut self.last, output, Ending::Ended);
         }
         match self.outputs.remove(output) {
-            Some(_) => vec![Output::Event(Event::OutputDetached {
-                output: output.clone(),
-            })],
+            Some(attached) => {
+                let mut outputs = vec![Output::Event(Event::OutputDetached {
+                    output: output.clone(),
+                })];
+                // What was to be said there is not.
+                let surfaces = (attached.announcing.iter().map(|active| active.surface()))
+                    .chain(attached.waiting.iter().map(|waiting| waiting.surface()));
+                outputs.extend(surfaces.map(|surface| {
+                    Output::Event(Event::NotSpoken {
+                        output: output.clone(),
+                        surface,
+                        reason: crate::announce::Unspoken::OutputUnavailable,
+                    })
+                }));
+                outputs
+            }
             None => Vec::new(),
         }
     }
@@ -558,6 +594,8 @@ impl Playback {
         if let Some(replaced) = &attached.playing {
             self.notes.extend(replaced.note(true));
         }
+        // What an announcement interrupted is replaced, and not played again after it.
+        attached.forget_restore();
         attached.playing = Some(Session {
             play,
             asked: Asked {
@@ -578,6 +616,8 @@ impl Playback {
             waited: 0,
             stopping: false,
             tracked: true,
+            interrupted: false,
+            detached: false,
         });
         vec![
             Output::Event(Event::PlayRequested {
@@ -603,6 +643,18 @@ impl Playback {
         let Some(attached) = self.outputs.get_mut(&output) else {
             return Vec::new();
         };
+        // A session that an announcement interrupted is not played again: it ends now, as one that was stopped, and
+        // the output is told to stop the clip or the restore. One that the output no longer holds ends the same way.
+        if (attached.playing.as_ref())
+            .is_some_and(|current| current.interrupted || current.detached)
+        {
+            attached.forget_restore();
+            if let Some(current) = attached.playing.take() {
+                self.notes.extend(current.note(true));
+            }
+            Self::ended(&mut self.last, &output, Ending::Stopped);
+            return vec![Output::Effect(Effect::Stop { output })];
+        }
         match attached.playing.take() {
             Some(current) if current.starting() => {
                 Self::ended(&mut self.last, &output, Ending::Stopped);
@@ -637,6 +689,20 @@ impl Playback {
     /// stopped by forgetting it. One about a request that was replaced, or from an output that plays nothing of
     /// Jukelet's, is not recorded.
     pub(crate) fn transport_changed(
+        &mut self,
+        output: ConfigKey,
+        play: PlayId,
+        state: Transport,
+    ) -> Vec<Output> {
+        if let Some(outputs) = self.announcement_reported(&output, play, state) {
+            return outputs;
+        }
+        let mut outputs = self.session_reported(output.clone(), play, state);
+        outputs.extend(self.next_announcement(&output));
+        outputs
+    }
+
+    fn session_reported(
         &mut self,
         output: ConfigKey,
         play: PlayId,
@@ -678,7 +744,8 @@ impl Playback {
         let Some(current) = &mut attached.playing else {
             return Vec::new();
         };
-        if play != current.play {
+        // A session whose request an announcement replaced on the output has not ended by that.
+        if play != current.play || current.detached {
             return Vec::new();
         }
         let item = current.asked.item;
@@ -915,7 +982,7 @@ impl Playback {
         if let Some(current) = &attached.playing {
             let live = match current.state() {
                 SessionState::Starting => Live::Starting,
-                SessionState::Playing => Live::Playing,
+                SessionState::Playing | SessionState::Interrupted => Live::Playing,
                 SessionState::Paused => Live::Paused,
             };
             return Some(Now {
@@ -962,6 +1029,24 @@ impl Playback {
         start_of: impl FnOnce(ItemId) -> u64,
     ) -> Vec<Output> {
         let output = output.clone();
+        match self
+            .session(&output)
+            .map(|session| (session.state(), session.detached))
+        {
+            // While an announcement plays over it, or it waits to be played again, there is nothing to pause or play.
+            Some((SessionState::Interrupted, _)) => {
+                return vec![Output::Event(Event::PlayPauseRefused { surface, output })];
+            }
+            // A paused session that the output no longer holds plays again from where it is.
+            Some((SessionState::Paused, true)) => {
+                let mut outputs = vec![Output::Event(Event::ResumeAsked {
+                    output: output.clone(),
+                })];
+                outputs.extend(self.play_again(&output));
+                return outputs;
+            }
+            _ => {}
+        }
         match self.now(&output).map(|now| now.live) {
             Some(Live::Playing) => vec![
                 Output::Event(Event::PauseAsked {
@@ -1002,7 +1087,9 @@ impl Playback {
     /// matters.
     pub(crate) fn waits(&self) -> bool {
         (self.outputs.values()).any(|attached| {
-            attached.playing.as_ref().is_some_and(Session::starting) || attached.failed.is_some()
+            attached.playing.as_ref().is_some_and(Session::starting)
+                || attached.failed.is_some()
+                || attached.announces()
         })
     }
 
@@ -1051,6 +1138,7 @@ impl Playback {
             attached.failed_for = 0;
             Self::ended(&mut self.last, output, Ending::Failed);
         }
+        outputs.extend(self.pass_announcements(millis));
         outputs
     }
 

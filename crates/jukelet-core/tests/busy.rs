@@ -36,6 +36,7 @@ fn radio(name: &str) -> Item {
         item_type: None,
         has_children: false,
         artwork: false,
+        policy: Default::default(),
     }
 }
 

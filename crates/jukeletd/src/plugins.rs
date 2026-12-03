@@ -10,7 +10,9 @@ use jukelet_host::config::watch::Watcher;
 use jukelet_host::node::{Configuration, LARGEST_KEY, Node, Plugins, Settings};
 use jukelet_host::server::Tick;
 use jukelet_plugin_api::host_events::HostEvents;
-use jukelet_plugin_api::output::{AcceptedForms, Device as OutputDevice, Output, PlayRequest};
+use jukelet_plugin_api::output::{
+    AcceptedForms, AnnounceStrategies, Clip, Device as OutputDevice, Output, Overlay, PlayRequest,
+};
 use jukelet_plugin_api::source::Source;
 use jukelet_plugin_api::surface::{Device as SurfaceDevice, Image, KeyGrid, Surface};
 use jukelet_plugin_api::types::Error;
@@ -298,6 +300,12 @@ impl Plugins for Linked {
                     name: "Browser".into(),
                     accepts,
                     volume: false,
+                    // A clip plays as any request; the browser has no second channel.
+                    announce: AnnounceStrategies {
+                        pause_resume: true,
+                        when_silent: true,
+                        ..AnnounceStrategies::default()
+                    },
                 };
                 let clock = match settings.get("speed") {
                     None => None,
@@ -410,6 +418,10 @@ impl Output for Shared {
         self.0.borrow_mut().resume(device)
     }
 
+    fn announce(&mut self, device: String, clip: Clip, strategy: Overlay) -> Result<(), Error> {
+        self.0.borrow_mut().announce(device, clip, strategy)
+    }
+
     fn volume(&mut self, device: String) -> Result<u8, Error> {
         self.0.borrow_mut().volume(device)
     }
@@ -443,6 +455,10 @@ impl Output for Speakers {
         self.0.borrow_mut().resume(device)
     }
 
+    fn announce(&mut self, device: String, clip: Clip, strategy: Overlay) -> Result<(), Error> {
+        self.0.borrow_mut().announce(device, clip, strategy)
+    }
+
     fn volume(&mut self, device: String) -> Result<u8, Error> {
         self.0.borrow_mut().volume(device)
     }
@@ -474,6 +490,10 @@ impl Output for Sound {
 
     fn resume(&mut self, device: String) -> Result<(), Error> {
         self.0.borrow_mut().resume(device)
+    }
+
+    fn announce(&mut self, device: String, clip: Clip, strategy: Overlay) -> Result<(), Error> {
+        self.0.borrow_mut().announce(device, clip, strategy)
     }
 
     fn volume(&mut self, device: String) -> Result<u8, Error> {
@@ -664,6 +684,7 @@ mod tests {
                 ..AcceptedForms::default()
             },
             volume: false,
+            announce: Default::default(),
         };
         let host = Recorder::new();
         (

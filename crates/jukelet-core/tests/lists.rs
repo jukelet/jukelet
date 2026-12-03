@@ -51,6 +51,7 @@ fn item(
         item_type,
         has_children: children,
         artwork: false,
+        policy: Default::default(),
     }
 }
 

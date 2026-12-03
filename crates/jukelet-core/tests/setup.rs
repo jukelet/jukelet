@@ -36,6 +36,7 @@ fn story(number: usize) -> Item {
         item_type: None,
         has_children: false,
         artwork: false,
+        policy: Default::default(),
     }
 }
 

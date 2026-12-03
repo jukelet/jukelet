@@ -397,6 +397,7 @@ fn core_next_series_follows_the_series_from_an_entry_pressed_in_a_list() {
         item_type: Some(ItemType::Folder),
         has_children: true,
         artwork: false,
+        policy: Default::default(),
     }];
     let mut core = Core::new(setup);
     let entries = [3, 1, 2]
@@ -470,6 +471,7 @@ fn entry(number: u32) -> Item {
         item_type: None,
         has_children: false,
         artwork: false,
+        policy: Default::default(),
     }
 }
 

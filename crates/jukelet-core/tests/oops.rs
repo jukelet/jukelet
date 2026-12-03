@@ -50,6 +50,7 @@ fn item(id: &str, title: &str, scheme: Scheme) -> Item {
         item_type: None,
         has_children: false,
         artwork: false,
+        policy: Default::default(),
     }
 }
 
@@ -132,6 +133,7 @@ fn setup(config: &Config) -> Setup {
                 item_type: Some(ItemType::Folder),
                 has_children: true,
                 artwork: false,
+                policy: Default::default(),
             },
         ],
         transformers: Vec::new(),

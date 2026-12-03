@@ -89,6 +89,7 @@ fn entry(
             item_type: None,
             has_children: false,
             artwork: false,
+            policy: Default::default(),
         },
         number,
         released,

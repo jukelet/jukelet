@@ -10,7 +10,9 @@ use jukelet_domain::tile::{Badge, BadgeKind, Corner, Icon, Live, Tile};
 use jukelet_host::config::parse;
 use jukelet_host::node::{Node, Plugins, Settings};
 use jukelet_plugin_api::host_events::HostEvents;
-use jukelet_plugin_api::output::{AcceptedForms, Device as Speaker, Output, PlayRequest};
+use jukelet_plugin_api::output::{
+    AcceptedForms, AnnounceStrategies, Clip, Device as Speaker, Output, Overlay, PlayRequest,
+};
 use jukelet_plugin_api::source::Source;
 use jukelet_plugin_api::surface::{Device as Deck, Image, KeyGrid, Surface};
 use jukelet_plugin_api::tree_provider::TreeProvider;
@@ -95,6 +97,10 @@ impl Output for Shared<SimulatedOutput> {
     fn resume(&mut self, device: String) -> Result<(), Error> {
         self.0.borrow_mut().resume(device)
     }
+
+    fn announce(&mut self, device: String, clip: Clip, strategy: Overlay) -> Result<(), Error> {
+        self.0.borrow_mut().announce(device, clip, strategy)
+    }
     fn volume(&mut self, device: String) -> Result<u8, Error> {
         self.0.borrow_mut().volume(device)
     }
@@ -176,6 +182,7 @@ impl Output for Fickle {
             name: "Fickle".into(),
             accepts,
             volume: false,
+            announce: Default::default(),
         };
         Ok(if self.state.borrow().unplugged {
             vec![]
@@ -353,7 +360,9 @@ impl Plugins for Simulators {
         }
     }
 
-    /// `simulated-output`, with `settings: { volume: true }` for a device whose volume can be set.
+    /// `simulated-output`, with `settings: { volume: true }` for a device whose volume can be set, and
+    /// `announce: [duck, …]` for the strategies of announcements it declares, `pause-resume` and `when-silent` if not
+    /// said.
     fn output(
         &self,
         plugin: &Slug,
@@ -396,6 +405,22 @@ impl Plugins for Simulators {
             name: "Browser tab".into(),
             accepts,
             volume: (settings.get("volume")).is_some_and(|volume| volume.as_bool() == Some(true)),
+            announce: match settings.get("announce").and_then(|list| list.as_array()) {
+                Some(list) => {
+                    let has = |word: &str| list.iter().any(|said| said.as_str() == Some(word));
+                    AnnounceStrategies {
+                        native_overlay: has("native-overlay"),
+                        duck: has("duck"),
+                        pause_resume: has("pause-resume"),
+                        when_silent: has("when-silent"),
+                    }
+                }
+                None => AnnounceStrategies {
+                    pause_resume: true,
+                    when_silent: true,
+                    ..AnnounceStrategies::default()
+                },
+            },
         };
         let output = Rc::new(RefCell::new(SimulatedOutput::new(vec![device], host)));
         *self.output.borrow_mut() = Some(output.clone());

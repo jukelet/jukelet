@@ -24,6 +24,7 @@ use jukelet_api::playback::Now;
 use jukelet_api::station::Blocking;
 use jukelet_api::stream;
 use jukelet_api::surface::Shown;
+use jukelet_core::announce::Unspoken;
 use jukelet_core::config::{Config, ItemAtSource, PluginInstance, Shift, Station};
 use jukelet_core::series::{ListedEntry, ListedSeason};
 use jukelet_core::storage::{MemoryStore, Record, Store, StoreError};
@@ -43,7 +44,7 @@ use jukelet_domain::tile::{Icon, ImageRef, Tile};
 use jukelet_domain::tree::{Node as TreeNode, NodeAt};
 use jukelet_plugin_api::host_events::HostEvents;
 use jukelet_plugin_api::output::{
-    AcceptedForms, NowPlaying, Output, PlayRequest, Position, Transport as Reported,
+    AcceptedForms, Clip, NowPlaying, Output, Overlay, PlayRequest, Position, Transport as Reported,
 };
 use jukelet_plugin_api::source::Source;
 use jukelet_plugin_api::surface::{Image, KeyGrid, Surface};
@@ -1634,6 +1635,14 @@ impl Node {
         self.step(Input::ShuttingDown);
     }
 
+    /// Makes an announcement heard on an output (ADR 0021): it waits for the output with the others asked for there,
+    /// and plays in the first way the output declares and what it plays allows. What came of it is said in the events
+    /// ([`Event::Announcing`], [`Event::Announced`], [`Event::NotSpoken`]) and, when it was not spoken, in the log.
+    pub fn announce(&mut self, request: jukelet_core::announce::Request) {
+        self.step(Input::Announce { request });
+        self.pump();
+    }
+
     /// The domain events since the last call, in order.
     pub fn take_events(&mut self) -> Vec<Event> {
         std::mem::take(&mut self.events)
@@ -1863,6 +1872,40 @@ impl Node {
                                  played before cannot play again"
                                     .into(),
                             ),
+                        Event::NotSpoken {
+                            output,
+                            reason,
+                            ..
+                        } => {
+                            let why = match reason {
+                                Unspoken::OutputUnavailable => "the output is not there".to_owned(),
+                                Unspoken::NotPlayable(reason) => {
+                                    format!("the output plays none of the clip's forms: {reason:?}")
+                                }
+                                Unspoken::NoStrategy => {
+                                    "the output has no way to make it heard over what it plays".to_owned()
+                                }
+                                Unspoken::TooLate => "it waited longer than it may".to_owned(),
+                                Unspoken::NotHeard => match self.refusal.take() {
+                                    Some(reason) => format!("it was not heard: {reason}"),
+                                    None => "the output did not make it heard".to_owned(),
+                                },
+                                // A newer one of its kind is said instead.
+                                Unspoken::Replaced => String::new(),
+                            };
+                            if !why.is_empty() {
+                                self.log.push(format!(
+                                    "cannot speak now on the output '{output}': {why}"
+                                ));
+                            }
+                        }
+                        Event::RestoreFailed { output, item } => {
+                            let title = self.titles.get(item).map_or("an item", String::as_str);
+                            self.log.push(format!(
+                                "the output '{output}' did not play '{title}' again after an announcement; it is \
+                                 left paused where it was"
+                            ));
+                        }
                         Event::StepsRefused { step, .. } => self.log.push(format!(
                             "a press was refused at its step {}, and none of its steps ran",
                             step + 1
@@ -2012,8 +2055,21 @@ impl Node {
                     start_ms,
                 }) => {
                     let title = self.titles.get(&item).cloned().unwrap_or_default();
-                    self.play(&output, play, &plan, title, start_ms);
+                    self.play(&output, play, &plan, title, start_ms, None);
                 }
+                CoreOutput::Effect(Effect::PlayClip {
+                    output,
+                    play,
+                    plan,
+                    title,
+                }) => self.play(&output, play, &plan, title, 0, None),
+                CoreOutput::Effect(Effect::Overlay {
+                    output,
+                    play,
+                    plan,
+                    title,
+                    strategy,
+                }) => self.play(&output, play, &plan, title, 0, Some(strategy)),
                 CoreOutput::Effect(Effect::Stop { output }) => self.stop_output(&output),
                 CoreOutput::Effect(Effect::Pause { output }) => self.pause_output(&output, true),
                 CoreOutput::Effect(Effect::Resume { output }) => self.pause_output(&output, false),
@@ -2497,6 +2553,16 @@ impl Node {
                     },
                 });
             }
+            // How it makes announcements heard, said after it attached, and again with every look at its devices.
+            inputs.push(Input::OutputAnnounces {
+                output: key.clone(),
+                strategies: jukelet_core::announce::Strategies {
+                    native_overlay: device.announce.native_overlay,
+                    duck: device.announce.duck,
+                    pause_resume: device.announce.pause_resume,
+                    when_silent: device.announce.when_silent,
+                },
+            });
             if device.volume {
                 with_volume.insert(device.id.clone());
             }
@@ -2960,8 +3026,9 @@ impl Node {
         }
     }
 
-    /// Hands a play request to the output. If the output refuses it, the core is told that it stopped, so that
-    /// the tile does not stay "starting" for ever.
+    /// Hands a play request to the output, or an announcement's clip to play over what it plays (`overlay`). If the
+    /// output refuses it, the core is told that it stopped, so that the tile does not stay "starting" for ever and
+    /// the announcement is over.
     fn play(
         &mut self,
         output: &ConfigKey,
@@ -2969,6 +3036,7 @@ impl Node {
         plan: &Plan,
         title: String,
         start_ms: u64,
+        overlay: Option<jukelet_core::announce::Strategy>,
     ) {
         let found = self.outputs.values_mut().find_map(|instance| {
             let device = instance.devices.iter().find(|(_, key)| *key == output);
@@ -3018,8 +3086,8 @@ impl Node {
         let result = match (found, form) {
             (None, _) => Err(format!("the output '{output}' is gone")),
             (Some(_), Err(reason)) => Err(reason),
-            (Some((device, plugin)), Ok(form)) => plugin
-                .play(
+            (Some((device, plugin)), Ok(form)) => match overlay {
+                None => plugin.play(
                     device,
                     PlayRequest {
                         play: play.0,
@@ -3027,8 +3095,26 @@ impl Node {
                         title,
                         start_ms,
                     },
-                )
-                .map_err(|error| format!("the output '{output}' refused to play: {error:?}")),
+                ),
+                Some(strategy) => {
+                    let clip = Clip {
+                        play: play.0,
+                        form,
+                        title,
+                    };
+                    match strategy {
+                        jukelet_core::announce::Strategy::NativeOverlay => {
+                            plugin.announce(device, clip, Overlay::NativeOverlay)
+                        }
+                        jukelet_core::announce::Strategy::Duck => {
+                            plugin.announce(device, clip, Overlay::Duck)
+                        }
+                        // The core hands the others over as play requests.
+                        _ => Err(PluginError::NotSupported),
+                    }
+                }
+            }
+            .map_err(|error| format!("the output '{output}' refused to play: {error:?}")),
         };
         if result.is_ok() {
             self.handed(output, stream);
@@ -3420,6 +3506,7 @@ fn describe(
                     item_type: described.kind.map(item_type),
                     has_children: described.has_children,
                     artwork: described.artwork.is_some(),
+                    policy: policy(described.policy),
                 };
                 urls.insert(
                     item.id,
@@ -3766,6 +3853,7 @@ fn entries(
                 item_type: entry.kind.map(item_type),
                 has_children: entry.has_children,
                 artwork: entry.artwork.is_some(),
+                policy: policy(entry.policy),
             },
             artwork_url: match entry.artwork {
                 Some(PluginArtwork::Url(url)) => Some(url),
@@ -3939,5 +4027,12 @@ fn span(ms: u64) -> String {
         (0, _, _) => format!("{hours} h {minutes} min"),
         (1, _, _) => format!("1 day {hours} h"),
         _ => format!("{days} days {hours} h"),
+    }
+}
+
+/// What a source asks of how an item is played, as the core takes it.
+fn policy(policy: jukelet_plugin_api::types::ContentPolicy) -> jukelet_domain::item::Policy {
+    jukelet_domain::item::Policy {
+        no_overlap: policy.no_overlap,
     }
 }

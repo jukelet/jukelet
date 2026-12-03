@@ -459,6 +459,7 @@ impl AllSeries {
                         .and_then(|written| written.parse().ok()),
                     has_children: false,
                     artwork: false,
+                    policy: Default::default(),
                 });
             }
             for (season, entries) in by_season {

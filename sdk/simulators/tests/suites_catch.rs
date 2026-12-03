@@ -78,6 +78,7 @@ impl Source for BrokenSource {
                 kind: None,
                 number: None,
                 released: None,
+                policy: Default::default(),
             }),
             (_, answer) => answer,
         }
@@ -369,6 +370,7 @@ fn broken_output(fault: OutputFault) -> BrokenOutput {
         name: "Speaker".into(),
         accepts,
         volume: true,
+        announce: Default::default(),
     };
     let meddling = Meddling {
         host: host.clone(),

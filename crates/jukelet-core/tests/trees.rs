@@ -49,6 +49,7 @@ fn item(item: &str, title: &str, item_type: ItemType, forms: Vec<Form>) -> Item 
         forms,
         item_type: Some(item_type),
         artwork: false,
+        policy: Default::default(),
     }
 }
 

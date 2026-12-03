@@ -10,7 +10,7 @@
 //! first: a file is used when it is written or read, marked so at most once a day.
 
 use jukelet_domain::id::ItemId;
-use jukelet_domain::item::{Item, ItemType};
+use jukelet_domain::item::{Item, ItemType, Policy};
 use jukelet_domain::playback::{Encoding, Form, Scheme};
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -352,6 +352,10 @@ struct Described {
     /// before the cache kept pictures has none.
     #[serde(default)]
     artwork: bool,
+    /// Whether its source asks that no other sound is heard over it (contract 0.7). A file written before has none:
+    /// it is described again when its source answers.
+    #[serde(default)]
+    no_overlap: bool,
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -410,6 +414,7 @@ impl Described {
             item_type: item.item_type.map(|kind| kind.as_str().to_owned()),
             has_children: item.has_children,
             artwork: item.artwork,
+            no_overlap: item.policy.no_overlap,
         }
     }
 
@@ -466,6 +471,9 @@ impl Described {
             item_type,
             has_children: self.has_children,
             artwork: self.artwork,
+            policy: Policy {
+                no_overlap: self.no_overlap,
+            },
         })
     }
 }
@@ -508,6 +516,7 @@ mod tests {
             item_type: Some(ItemType::Station),
             has_children: false,
             artwork: false,
+            policy: Default::default(),
         }
     }
 
