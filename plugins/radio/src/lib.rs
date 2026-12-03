@@ -11,11 +11,17 @@
 //! - `radio-browser/<uuid>`: a station of the directory, by its identifier there, which stays the same for as long as
 //!   the station is listed.
 //!
+//! The source offers a tree too (ADR 0032), whose nodes, by key, are `stations`, the stations of the configuration, if
+//! there are any, and, if the directory is used, `countries`, `languages` and `tags`, whose child nodes are
+//! `country/<code>`, `language/<name>` and `tag/<name>`, each listing its stations, the most voted first. The tags are
+//! the [`TAGS`] with most stations. The tree does not search.
+//!
 //! The directory is read through a function the host gives, which fetches a URL (A-6); this crate makes no
 //! connection of its own. A station of the directory once described is kept, so that it is described the same way
 //! wherever it appears and is not fetched again; the list of countries is kept too.
 
 use jukelet_plugin_api::source::Source;
+use jukelet_plugin_api::tree_provider::{Node, NodeKind, NodePage, TreeProvider};
 use jukelet_plugin_api::types::{
     Artwork, Encoding, Error, ExternalId, HttpStream, Item, ItemKind, ItemPage, Page, Picture,
     PlayableForm,
@@ -45,6 +51,10 @@ fn broken() -> Error {
 
 /// The directory that radio-browser's documentation names for clients: every server of it, by DNS.
 pub const RADIO_BROWSER: &str = "https://all.api.radio-browser.info";
+
+/// How many tags the tree offers: those with most stations. The directory knows thousands, most of them with a
+/// station or two.
+pub const TAGS: usize = 1000;
 
 /// Fetches a URL and gives its body, or says why it could not. It is called on a thread of the source's own.
 pub type Fetch = Arc<dyn Fn(&str) -> Result<Vec<u8>, String> + Send + Sync>;
@@ -95,7 +105,57 @@ struct Directory {
     asking: Asking,
     answers: Arc<Mutex<Answers>>,
     countries: Option<Vec<Country>>,
+    languages: Option<Vec<Named>>,
+    tags: Option<Vec<Named>>,
     stations: HashMap<String, Listed>,
+}
+
+/// What the directory lists its stations by, besides a country.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum By {
+    Country,
+    Language,
+    Tag,
+}
+
+impl By {
+    /// The path of the directory's list of these.
+    fn list(self) -> String {
+        match self {
+            By::Country => "/json/countries?order=stationcount&reverse=true&hidebroken=true".into(),
+            By::Language => {
+                "/json/languages?order=stationcount&reverse=true&hidebroken=true".into()
+            }
+            By::Tag => {
+                format!("/json/tags?order=stationcount&reverse=true&hidebroken=true&limit={TAGS}")
+            }
+        }
+    }
+
+    /// The path of the stations listed under one of these, without the term.
+    fn stations(self) -> &'static str {
+        match self {
+            By::Country => "/json/stations/bycountrycodeexact/",
+            By::Language => "/json/stations/bylanguageexact/",
+            By::Tag => "/json/stations/bytagexact/",
+        }
+    }
+
+    /// The first part of the key of a node of one of these.
+    fn word(self) -> &'static str {
+        match self {
+            By::Country => "country",
+            By::Language => "language",
+            By::Tag => "tag",
+        }
+    }
+}
+
+/// A language or a tag of the directory, as listed.
+#[derive(Debug, Clone, Deserialize)]
+struct Named {
+    name: String,
+    stationcount: u64,
 }
 
 /// A country of the directory, as listed.
@@ -149,6 +209,8 @@ impl Radio {
                 asking,
                 answers: Arc::default(),
                 countries: None,
+                languages: None,
+                tags: None,
                 stations: HashMap::new(),
             }),
         }
@@ -267,15 +329,81 @@ impl Directory {
         Ok(listed)
     }
 
-    /// A page of the stations of a country, and whether more follow. One more than asked for is fetched to know.
-    fn of_country(
+    /// The languages or the tags that have stations, those with most first, by the name the directory gives them.
+    fn named(&mut self, by: By) -> Result<&[Named], Error> {
+        let kept = match by {
+            By::Language => &self.languages,
+            _ => &self.tags,
+        };
+        if kept.is_none() {
+            let mut named: Vec<Named> = self.json(&by.list())?;
+            named.retain(|named| named.stationcount > 0 && term(&named.name));
+            if named.is_empty() {
+                return Err(Error::Unreachable(format!(
+                    "the directory listed no {}s",
+                    by.word()
+                )));
+            }
+            let mut seen = HashSet::new();
+            named.retain(|named| seen.insert(named.name.clone()));
+            match by {
+                By::Language => self.languages = Some(named),
+                _ => self.tags = Some(named),
+            }
+        }
+        let kept = match by {
+            By::Language => &self.languages,
+            _ => &self.tags,
+        };
+        Ok(kept.as_deref().unwrap_or_default())
+    }
+
+    /// The categories of a kind as the nodes of the tree, in the directory's order.
+    fn nodes(&mut self, by: By) -> Result<Vec<Node>, Error> {
+        let named: Vec<(String, String)> = match by {
+            By::Country => (self.countries()?.iter())
+                .map(|country| (country.iso_3166_1.clone(), country.name.trim().to_owned()))
+                .collect(),
+            By::Language => (self.named(by)?.iter())
+                .map(|language| (language.name.clone(), capitalised(language.name.trim())))
+                .collect(),
+            By::Tag => (self.named(by)?.iter())
+                .map(|tag| (tag.name.clone(), tag.name.trim().to_owned()))
+                .collect(),
+        };
+        Ok((named.into_iter())
+            .map(|(term, name)| Node {
+                name: if name.is_empty() { term.clone() } else { name },
+                key: format!("{}/{term}", by.word()),
+                icon: None,
+                kind: NodeKind::Listing,
+                explicit: None,
+            })
+            .collect())
+    }
+
+    /// Whether the directory lists this category.
+    fn has(&mut self, by: By, term: &str) -> Result<(), Error> {
+        let found = match by {
+            By::Country => (self.countries()?.iter()).any(|country| country.iso_3166_1 == term),
+            _ => self.named(by)?.iter().any(|named| named.name == term),
+        };
+        found.then_some(()).ok_or(Error::NotFound)
+    }
+
+    /// A page of the stations listed under a category, the most voted first, and whether more follow. One more than
+    /// asked for is fetched to know.
+    fn listing(
         &mut self,
-        code: &str,
+        by: By,
+        term: &str,
         offset: usize,
         limit: usize,
     ) -> Result<(Vec<Listed>, Option<usize>), Error> {
         let path = format!(
-            "/json/stations/bycountrycodeexact/{code}?order=votes&reverse=true&hidebroken=true&offset={offset}&limit={}",
+            "{}{}?order=votes&reverse=true&hidebroken=true&offset={offset}&limit={}",
+            by.stations(),
+            escaped(term),
             limit.saturating_add(1)
         );
         let mut found: Vec<Listed> = self.json(&path)?;
@@ -348,7 +476,7 @@ impl Source for Radio {
             Some(Id::Country(code)) => {
                 let directory = self.directory()?;
                 directory.country(code)?;
-                let (stations, next) = directory.of_country(code, start, limit)?;
+                let (stations, next) = directory.listing(By::Country, code, start, limit)?;
                 (stations.iter().map(listed).collect(), next)
             }
             None => return Err(Error::NotFound),
@@ -390,6 +518,156 @@ impl Source for Radio {
             Err(error) => Err(error),
         }
     }
+
+    fn tree(&mut self) -> Option<&mut dyn TreeProvider> {
+        Some(self)
+    }
+}
+
+impl TreeProvider for Radio {
+    fn roots(&mut self) -> Result<Vec<Node>, Error> {
+        let mut roots = Vec::new();
+        if !self.stations.is_empty() {
+            roots.push(top("stations", "Stations", NodeKind::Listing));
+        }
+        if self.directory.is_some() {
+            roots.push(top("countries", "Countries", NodeKind::Category));
+            roots.push(top("languages", "Languages", NodeKind::Category));
+            roots.push(top("tags", "Tags", NodeKind::Category));
+        }
+        Ok(roots)
+    }
+
+    fn child_nodes(&mut self, key: String, page: Page) -> Result<NodePage, Error> {
+        let (start, limit) = window(&page)?;
+        let nodes = match self.node(&key)? {
+            Key::All(by) => self.directory()?.nodes(by)?,
+            Key::Stations | Key::One(..) => Vec::new(),
+        };
+        let end = start.saturating_add(limit);
+        Ok(NodePage {
+            next: (end < nodes.len()).then(|| end.to_string()),
+            nodes: nodes.into_iter().skip(start).take(limit).collect(),
+        })
+    }
+
+    fn entries(&mut self, key: String, page: Page) -> Result<ItemPage, Error> {
+        let (start, limit) = window(&page)?;
+        let (items, next) = match self.node(&key)? {
+            Key::Stations => {
+                let end = start.saturating_add(limit);
+                let items = self
+                    .stations
+                    .iter()
+                    .skip(start)
+                    .take(limit)
+                    .map(configured)
+                    .collect();
+                (items, (end < self.stations.len()).then_some(end))
+            }
+            Key::All(_) => (Vec::new(), None),
+            Key::One(by, term) => {
+                let (stations, next) = self.directory()?.listing(by, term, start, limit)?;
+                (stations.iter().map(listed).collect(), next)
+            }
+        };
+        Ok(ItemPage {
+            next: next.map(|next| next.to_string()),
+            items,
+        })
+    }
+
+    fn entries_by_prefix(
+        &mut self,
+        key: String,
+        _prefix: String,
+        _page: Page,
+    ) -> Result<ItemPage, Error> {
+        self.node(&key)?;
+        Err(Error::NotSupported)
+    }
+}
+
+impl Radio {
+    /// The node with this key, if the tree has it.
+    fn node<'a>(&mut self, key: &'a str) -> Result<Key<'a>, Error> {
+        let found = match key {
+            "stations" if !self.stations.is_empty() => return Ok(Key::Stations),
+            "countries" => Key::All(By::Country),
+            "languages" => Key::All(By::Language),
+            "tags" => Key::All(By::Tag),
+            _ => {
+                let (word, term) = key.split_once('/').ok_or(Error::NotFound)?;
+                let by = match word {
+                    "country" if country_code(term) => By::Country,
+                    "language" if self::term(term) => By::Language,
+                    "tag" if self::term(term) => By::Tag,
+                    _ => return Err(Error::NotFound),
+                };
+                self.directory()?.has(by, term)?;
+                Key::One(by, term)
+            }
+        };
+        self.directory()?;
+        Ok(found)
+    }
+}
+
+/// A node of the tree, by its key.
+enum Key<'a> {
+    Stations,
+    All(By),
+    One(By, &'a str),
+}
+
+fn top(key: &str, name: &str, kind: NodeKind) -> Node {
+    Node {
+        key: key.into(),
+        name: name.into(),
+        icon: None,
+        kind,
+        explicit: None,
+    }
+}
+
+/// The first index and the length of a page, whose cursor is the index of its first entry.
+fn window(page: &Page) -> Result<(usize, usize), Error> {
+    let start = match &page.cursor {
+        None => 0,
+        Some(cursor) => cursor
+            .parse::<usize>()
+            .map_err(|_| Error::Other(format!("'{cursor}' is not a cursor of this source")))?,
+    };
+    // A page of none would never move on.
+    Ok((start, (page.limit as usize).max(1)))
+}
+
+/// A language's or a tag's name as the directory gives it, which a key can hold: not empty, not padded, without
+/// control characters, and not longer than a name is.
+fn term(name: &str) -> bool {
+    (1..=100).contains(&name.len()) && name.trim() == name && !name.contains(char::is_control)
+}
+
+/// A name with its first letter in capitals, as the directory writes languages in small letters.
+fn capitalised(name: &str) -> String {
+    let mut letters = name.chars();
+    match letters.next() {
+        Some(first) => first.to_uppercase().chain(letters).collect(),
+        None => String::new(),
+    }
+}
+
+/// A term written into a path: every byte but letters, digits and `-._~` as `%` and two hexadecimal digits.
+fn escaped(term: &str) -> String {
+    let mut written = String::with_capacity(term.len());
+    for byte in term.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+            written.push(byte as char);
+        } else {
+            written.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    written
 }
 
 enum Id<'a> {
