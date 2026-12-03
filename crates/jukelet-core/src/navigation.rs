@@ -151,6 +151,10 @@ struct Shown {
     /// The key that was pressed and waits to see whether a second press follows (D58); drawn as pressed until it acts
     /// or the surface's screen changes.
     pressed: Option<usize>,
+    /// Counts the changes of what the keys of the surface stand for: another screen or page, or the screen shown made
+    /// again, or the configuration changed. A gesture formed over a while acts only if this has not changed since
+    /// its key went down (F-ACT-7).
+    view: u32,
     /// What the surface was last sent, so that it is sent tiles only when something changes: the screen, the
     /// page, the number of pages, and the tiles. The screen and the number of pages can change while the tiles
     /// stay.
@@ -248,6 +252,7 @@ impl Navigation {
             if !marks {
                 shown.refused = None;
                 shown.pressed = None;
+                shown.view = shown.view.wrapping_add(1);
             }
             let moved = shown.trail.settle(&self.screens, &self.home);
             let at = &mut shown.trail.at;
@@ -255,6 +260,10 @@ impl Navigation {
                 Some((_, page)) => core::mem::replace(&mut at.page, page.number) != page.number,
                 None => false,
             };
+            if (moved || turned) && marks {
+                shown.pressed = None;
+                shown.view = shown.view.wrapping_add(1);
+            }
             if !moved && !turned {
                 continue;
             }
@@ -284,6 +293,7 @@ impl Navigation {
         };
         shown.refused = None;
         shown.pressed = None;
+        shown.view = shown.view.wrapping_add(1);
         let to = shown.trail.visit(id.clone());
         let mut events = vec![Output::Event(Event::ScreenShown {
             surface,
@@ -305,6 +315,8 @@ impl Navigation {
             if at.screen != id {
                 continue;
             }
+            shown.pressed = None;
+            shown.view = shown.view.wrapping_add(1);
             if let Some((_, page)) = resolve(&self.screens, at, shown.grid)
                 && core::mem::replace(&mut at.page, page.number) != page.number
             {
@@ -327,6 +339,7 @@ impl Navigation {
             }
             shown.refused = None;
             shown.pressed = None;
+            shown.view = shown.view.wrapping_add(1);
             let mut to = shown.trail.leave(&self.home);
             if let Some((_, page)) = resolve(&self.screens, &to, shown.grid) {
                 to.page = page.number;
@@ -371,6 +384,12 @@ impl Navigation {
                 self.screens.made.remove(id);
             }
         }
+        for shown in self.surfaces.values_mut() {
+            if shown.trail.at.screen == *id {
+                shown.pressed = None;
+                shown.view = shown.view.wrapping_add(1);
+            }
+        }
     }
 
     /// Forgets the screens the core made that no surface shows or may come back to, the surfaces that left included.
@@ -399,6 +418,7 @@ impl Navigation {
         for (&surface, shown) in &mut self.surfaces {
             shown.refused = None;
             shown.pressed = None;
+            shown.view = shown.view.wrapping_add(1);
             if at_home(&shown.trail, &self.home) {
                 continue;
             }
@@ -418,8 +438,12 @@ impl Navigation {
     /// that attaches again without having left, with another grid, keeps where it is. The page is the nearest
     /// one the grid has.
     pub(crate) fn attach(&mut self, surface: SurfaceId, grid: Grid, name: String) -> Vec<Output> {
+        let mut view = 0;
         let mut trail = match self.surfaces.remove(&surface) {
-            Some(shown) => shown.trail,
+            Some(shown) => {
+                view = shown.view.wrapping_add(1);
+                shown.trail
+            }
             None => match self.departed.iter().position(|(left, _)| *left == name) {
                 Some(index) => self.departed.remove(index).1,
                 None => Trail::home(&self.home),
@@ -436,6 +460,7 @@ impl Navigation {
                 trail,
                 refused: None,
                 pressed: None,
+                view,
                 sent: None,
             },
         );
@@ -481,6 +506,7 @@ impl Navigation {
         let target = match current.cells.get(key) {
             Some(Cell::Turn(Turn { to: Some(to), .. })) => {
                 shown.trail.at.page = screen.page(shown.grid, *to).number;
+                shown.view = shown.view.wrapping_add(1);
                 return Pressed::Handled(vec![Output::Event(Event::PageTurned {
                     surface,
                     page: shown.trail.at.page,
@@ -545,6 +571,7 @@ impl Navigation {
             }
             _ => return Pressed::Handled(Vec::new()),
         };
+        shown.view = shown.view.wrapping_add(1);
         self.forget_unused();
         Pressed::Handled(vec![Output::Event(Event::ScreenShown {
             surface,
@@ -606,9 +633,9 @@ impl Navigation {
         }
     }
 
-    /// The key the surface shows as waiting for a second press.
-    pub(crate) fn pressed(&self, surface: SurfaceId) -> Option<usize> {
-        self.surfaces.get(&surface)?.pressed
+    /// How many times what the keys of the surface stand for has changed; 0 for a surface that is not attached.
+    pub(crate) fn view(&self, surface: SurfaceId) -> u32 {
+        self.surfaces.get(&surface).map_or(0, |shown| shown.view)
     }
 
     /// Marks the key as refused, as feedback on the surface that asked (invariant 5).
