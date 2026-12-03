@@ -3255,8 +3255,6 @@ fn shown(
     profile.screens.of(screens, hidden)
 }
 
-/// Whether an output of a step says that the step was refused, which refuses its whole list (ADR 0009). A volume key
-/// at the ceiling or at silence changes nothing and is no refusal: the volume is as far as the step could take it.
 /// The items of the setup with the collections, each an item of its own.
 fn with_collections(
     mut items: Vec<Item>,
@@ -3275,6 +3273,8 @@ fn by_item(
         .collect()
 }
 
+/// Whether an output of a step says that the step was refused, which refuses its whole list (ADR 0009). A volume key
+/// at the ceiling or at silence changes nothing and is no refusal: the volume is as far as the step could take it.
 fn refuses(output: &Output) -> bool {
     match output {
         Output::Event(Event::VolumeRefused { reason, .. }) => {

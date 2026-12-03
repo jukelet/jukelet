@@ -2617,6 +2617,16 @@ fn collection_setups(
                             _ if whose.namespace().is_none()
                                 && whose.name().as_str() == ACTIVE_PROFILE =>
                             {
+                                // A profile of that key could not be named here: the word would be taken for it.
+                                if document.profiles.contains_key(whose) {
+                                    problem(
+                                        format!("{at}.smart.favourites-of"),
+                                        format!(
+                                            "`{ACTIVE_PROFILE}` is the active profile, so the profile \
+                                             '{ACTIVE_PROFILE}' cannot be named here; give it another key"
+                                        ),
+                                    );
+                                }
                                 Some(Rule::Favourites(Whose::Active))
                             }
                             _ if document.profiles.contains_key(whose) => {

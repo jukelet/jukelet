@@ -93,8 +93,8 @@ pub(crate) fn latest(
         .collect();
     // Dated ones first, the latest first; then the others, in the source's order.
     entries.sort_by_key(|(at, entry)| match released.get(&entry.id) {
-        Some(when) => (0, -*when, *at),
-        None => (1, 0, *at),
+        Some(when) => (0, core::cmp::Reverse(*when), *at),
+        None => (1, core::cmp::Reverse(0), *at),
     });
     (entries.into_iter())
         .take(limit)
