@@ -43,11 +43,13 @@ impl Cache {
                 items.display()
             )
         })?;
-        Ok(Self {
+        let cache = Self {
             items,
             bound: BOUND,
             said: Default::default(),
-        })
+        };
+        cache.trim();
+        Ok(cache)
     }
 
     /// The same cache, bounded to `bound` bytes.
@@ -89,6 +91,8 @@ impl Cache {
                 now,
             )
         {
+            // Used all the same, for the order in which the bound drops files.
+            touch(&path);
             return Ok(());
         }
         let kept = Kept {
@@ -126,7 +130,8 @@ impl Cache {
         let _ = fs::remove_file(self.file(id));
     }
 
-    /// Drops the files used least recently until the folder is under its bound.
+    /// Drops the files not used for a life, as those of items no screen shows any more, and then those used least
+    /// recently until the folder is under its bound.
     fn trim(&self) {
         let Ok(entries) = fs::read_dir(&self.items) else {
             return;
@@ -139,6 +144,8 @@ impl Cache {
                 Some((used, meta.len(), entry.path()))
             })
             .collect();
+        let unused = SystemTime::now().checked_sub(LIVES).unwrap_or(UNIX_EPOCH);
+        files.retain(|(used, _, path)| *used >= unused || fs::remove_file(path).is_err());
         let mut total: u64 = files.iter().map(|(_, size, _)| size).sum();
         files.sort();
         for (_, size, path) in files {
@@ -388,6 +395,21 @@ mod tests {
             .keep(&station("Polskie Radio Trójka"), now + 17 * DAY)
             .unwrap();
         assert_eq!(written(), seconds(now + 17 * DAY));
+    }
+
+    #[test]
+    fn a_file_not_used_for_a_life_is_dropped_when_the_cache_is_opened() {
+        let path = folder("unused");
+        let cache = Cache::open(&path).unwrap();
+        let item = station("Trójka");
+        cache.keep(&item, SystemTime::now()).unwrap();
+        let file = fs::File::options()
+            .write(true)
+            .open(cache.file(item.id))
+            .unwrap();
+        file.set_modified(SystemTime::now() - LIVES - DAY).unwrap();
+        let cache = Cache::open(&path).unwrap();
+        assert!(!cache.file(item.id).exists());
     }
 
     #[test]
