@@ -7,7 +7,8 @@
 //! acts at once, and a window that passes without one is a press. Only such a key waits; every other key acts on its
 //! release, so that the press-feedback budget holds for them. A waiting key is drawn as pressed meanwhile (D58).
 //!
-//! A release of a key whose press the core did not see, as of a device that reports releases only, is a press.
+//! A release of a key whose press the core did not see, as of a device that reports releases only, is a press, and a
+//! second such release of a key that waits for a second press is its double press.
 
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
@@ -131,6 +132,10 @@ impl Keys {
     /// for now. A key that waits for a second press and goes down again makes a double press; a press on another key
     /// ends the wait as a press first.
     pub(crate) fn down(&mut self, key: usize, binds: Binds, view: u32) -> Vec<Formed> {
+        // A key reported down again without coming up is still the same press.
+        if self.held.contains_key(&key) {
+            return Vec::new();
+        }
         let mut formed = Vec::new();
         if let Some(waiting) = self.waiting.take() {
             if waiting.key == key {
@@ -172,7 +177,19 @@ impl Keys {
         view: u32,
         timings: Timings,
     ) -> Vec<Formed> {
-        let held = self.held.remove(&key).unwrap_or(Held {
+        let seen = self.held.remove(&key);
+        // On a device that reports releases only, a second release of the key that waits is its double press.
+        if seen.is_none()
+            && let Some(waiting) = self.waiting.filter(|waiting| waiting.key == key)
+        {
+            self.waiting = None;
+            return alloc::vec![Formed::Act {
+                key,
+                gesture: Gesture::DoublePress,
+                view: waiting.view,
+            }];
+        }
+        let held = seen.unwrap_or(Held {
             for_ms: 0,
             binds,
             view,
@@ -431,5 +448,22 @@ mod tests {
                 view: 1
             }]
         );
+    }
+
+    #[test]
+    fn releases_alone_make_a_double_press_and_a_repeated_down_is_the_same_press() {
+        let mut keys = Keys::default();
+        let timings = Timings::default();
+        let double = binds(false, true);
+        assert_eq!(keys.up(3, double, 0, timings), waits(3));
+        assert_eq!(keys.up(3, double, 0, timings), act(3, Gesture::DoublePress));
+        assert!(!keys.waits());
+
+        let long = binds(true, false);
+        keys.down(4, long, 0);
+        assert_eq!(keys.time_passed(600, timings), act(4, Gesture::LongPress));
+        assert!(keys.down(4, long, 0).is_empty());
+        assert!(keys.time_passed(600, timings).is_empty());
+        assert!(keys.up(4, long, 0, timings).is_empty());
     }
 }
