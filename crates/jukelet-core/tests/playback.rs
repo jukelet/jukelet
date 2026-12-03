@@ -634,6 +634,7 @@ fn what_needs_a_connection_that_is_away_is_offline_and_refused_at_once() {
     };
     let mut core = with_deck_and_speaker();
     let away = core.step(Input::Connectivity {
+        network: true,
         internet: false,
         unreached: vec![missing()],
     });
@@ -675,10 +676,22 @@ fn what_needs_a_connection_that_is_away_is_offline_and_refused_at_once() {
 
     // Back: the station plays again, and the item that is still not known is unavailable.
     let back = core.step(Input::Connectivity {
+        network: true,
         internet: true,
         unreached: Vec::new(),
     });
     let shown = badges(&back).expect("the tiles are made again");
     assert_eq!(shown[1], vec![]);
     assert_eq!(shown[3], badge(BadgeKind::Unavailable));
+
+    // Without a network, whatever needs one is offline, whatever the host says of the internet; a file on the node is
+    // not (found by the review of A2).
+    let none = core.step(Input::Connectivity {
+        network: false,
+        internet: true,
+        unreached: Vec::new(),
+    });
+    let shown = badges(&none).expect("the tiles are made again");
+    assert_eq!(shown[0], vec![]);
+    assert_eq!(shown[1], badge(BadgeKind::Offline));
 }

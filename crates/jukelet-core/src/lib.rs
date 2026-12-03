@@ -249,11 +249,13 @@ pub enum Input {
     /// the core's collections are restored, and again every few seconds while it runs; the time service of
     /// [`time`] makes of it the time it reports, with its confidence, and the household date.
     ClockRead { reading: time::Reading },
-    /// What the host knows of its connections now (ADR 0018), in place of what it said before: whether the internet
-    /// can be reached, and the items whose sources could not be reached when they were last asked for. A tile of an
-    /// item that needs what is away shows the offline badge, and a press on it is refused at once (NF-OFF-2); when it
-    /// is back, the tiles are made again. Until the host says otherwise, the internet counts as there.
+    /// What the host knows of its connections now (ADR 0018), in place of what it said before: whether the node has a
+    /// network, whether the internet can be reached, and the items whose sources could not be reached when they were
+    /// last asked for. A tile of an item that needs what is away shows the offline badge, and a press on it is refused
+    /// at once (NF-OFF-2); when it is back, the tiles are made again. Until the host says otherwise, both count as
+    /// there.
     Connectivity {
+        network: bool,
         internet: bool,
         unreached: Vec<ItemId>,
     },
@@ -2077,12 +2079,12 @@ impl Core {
                 _ => Vec::new(),
             },
             Input::Connectivity {
+                network,
                 internet,
                 unreached,
             } => {
                 // The tiles are made again at the end of every step; nothing else depends on the change.
-                self.playback
-                    .connect(internet, unreached.into_iter().collect());
+                (self.playback).connect(network, internet, unreached.into_iter().collect());
                 Vec::new()
             }
             Input::TimePassed { millis } => {

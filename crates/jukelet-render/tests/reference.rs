@@ -173,8 +173,8 @@ fn cases() -> Vec<(&'static str, Tile, Option<Picture>)> {
             badged(picture(None, "Mól książkowy"), &[Corner::TopRight]),
             Some(painting()),
         ),
-        // An item that needs a connection that is away (ADR 0018, NF-OFF-2): a plug, under an icon and with the frame of a
-        // press refused at once.
+        // An item that needs a connection that is away (ADR 0018, NF-OFF-2): a plug, under an icon and with the frame
+        // of a press refused at once.
         (
             "badge-offline",
             Tile {

@@ -63,9 +63,10 @@ pub(crate) struct Playback {
     /// input reports about one output, so at most one session ends in a step; an input that ends several at once
     /// would need a list.
     following: Option<Following>,
-    /// What the host knows of its connections (ADR 0018): whether the internet can be reached, and the items whose
-    /// sources could not be reached when they were last asked for. The internet counts as there until the host says
-    /// otherwise.
+    /// What the host knows of its connections (ADR 0018): whether the node has a network and whether the internet can
+    /// be reached, and the items whose sources could not be reached when they were last asked for. Both count as there
+    /// until the host says otherwise.
+    network_away: bool,
     internet_away: bool,
     unreached: BTreeSet<ItemId>,
 }
@@ -315,27 +316,29 @@ impl Playback {
             last: BTreeMap::new(),
             notes: Vec::new(),
             following: None,
+            network_away: false,
             internet_away: false,
             unreached: BTreeSet::new(),
         }
     }
 
     /// What the host knows of its connections now, in place of what it said before.
-    pub(crate) fn connect(&mut self, internet: bool, unreached: BTreeSet<ItemId>) {
+    pub(crate) fn connect(&mut self, network: bool, internet: bool, unreached: BTreeSet<ItemId>) {
+        self.network_away = !network;
         self.internet_away = !internet;
         self.unreached = unreached;
     }
 
     /// Whether the item needs a connection that is away: its source could not be reached, so the node does not know
-    /// it, or every form of it needs the internet and the internet cannot be reached (NF-OFF-2).
+    /// it, or every form of it needs a network that is away, the internet or any at all (NF-OFF-2).
     pub(crate) fn offline(&self, item: ItemId) -> bool {
+        let away = |form: &Form| {
+            (self.network_away && form.needs_network())
+                || (self.internet_away && form.needs_internet())
+        };
         match self.item(item) {
             None => self.unreached.contains(&item),
-            Some(known) => {
-                self.internet_away
-                    && !known.forms.is_empty()
-                    && known.forms.iter().all(Form::needs_internet)
-            }
+            Some(known) => !known.forms.is_empty() && known.forms.iter().all(away),
         }
     }
 

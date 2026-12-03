@@ -1,6 +1,8 @@
 //! The connectivity service of ADR 0018: whether the node has a local network and whether it reaches the internet,
-//! found by a slow probe on a thread of its own and asked for sooner when a real request fails. Whether each source's
-//! service answers is what the sources say when the node asks them for their items ([`crate::node::Node`]).
+//! found by a slow probe on a thread of its own. The node asks it to look sooner when a real request fails: a source
+//! that says it cannot reach its service, an output that refuses to start an item or a start that never becomes
+//! audible. Whether each source's service answers is what the sources say when the node asks them for their items
+//! ([`crate::node::Node`]).
 //!
 //! The probe sends nothing to anybody the household does not use:
 //!
@@ -8,8 +10,10 @@
 //!   address of the documentation ranges, which only asks the routing table and sends no packet.
 //! - The internet is there while one of the hosts of the household's own items that need it answers a TCP connection:
 //!   takes it (it is closed at once, before anything is sent) or refuses it, which a host that is reached but runs no
-//!   server there does, so that one station whose server is down does not take the internet away. A household none of whose items name such a host has the
-//!   internet while it has the route, as no tile depends on more.
+//!   server there does. At most [`TRIED`] hosts are tried at each look, from a different one each time; a host that
+//!   failed while another answered is tried last from then on, so that a station that is gone does not take the
+//!   internet away while another host answers. A household none of whose items name such a host has the internet
+//!   while it has the route, as no tile depends on more; one whose only such host is gone sees the internet away.
 //!
 //! The probe looks every [`EVERY`] while the internet is there, every [`AWAY`] while it is not, and within [`SOON`]
 //! of being asked.
@@ -26,7 +30,7 @@ pub const SOON: Duration = Duration::from_secs(10);
 /// How long one host may take to take a connection.
 const CONNECT: Duration = Duration::from_secs(5);
 /// How many of the household's hosts are tried at each look.
-const TRIED: usize = 3;
+pub const TRIED: usize = 3;
 
 /// What the probe found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,18 +49,19 @@ pub struct Host {
 }
 
 impl Host {
-    /// The host of a URL, with its port or the scheme's.
+    /// The host of a URL, as the domain finds it for [`jukelet_domain::playback::Form::needs_internet`], with its port,
+    /// or 443 for `https` and 80 for any other scheme or none.
     pub fn of(url: &str) -> Option<Self> {
-        let uri: ureq::http::Uri = url.parse().ok()?;
-        let name = uri.host()?.trim_start_matches('[').trim_end_matches(']');
-        let port = uri.port_u16().or(match uri.scheme_str() {
-            Some("https") => Some(443),
-            Some("http") => Some(80),
-            _ => None,
-        })?;
+        let (name, port) = jukelet_domain::playback::host_and_port(url);
+        if name.is_empty() {
+            return None;
+        }
+        let https = url
+            .get(..8)
+            .is_some_and(|scheme| scheme.eq_ignore_ascii_case("https://"));
         Some(Self {
             name: name.to_owned(),
-            port,
+            port: port.unwrap_or(if https { 443 } else { 80 }),
         })
     }
 }
@@ -142,6 +147,7 @@ impl Probe for SystemProbe {
 /// The probe's thread: looks, then waits for its interval or to be asked, until the probe is dropped.
 fn look(shared: &Shared) {
     let mut last: Option<Instant> = None;
+    let mut tried = Tried::default();
     loop {
         let hosts = {
             let Ok(mut state) = shared.state.lock() else {
@@ -172,7 +178,11 @@ fn look(shared: &Shared) {
             state.hosts.clone()
         };
         last = Some(Instant::now());
-        let found = check(&hosts);
+        let local = routed();
+        let found = Reach {
+            local,
+            internet: local && tried.any(&hosts, answers),
+        };
         match shared.state.lock() {
             Ok(mut state) => state.found = Some(found),
             Err(_) => return,
@@ -180,11 +190,37 @@ fn look(shared: &Shared) {
     }
 }
 
-/// Looks at the network once: the route, then the hosts.
-fn check(hosts: &[Host]) -> Reach {
-    let local = routed();
-    let internet = local && (hosts.is_empty() || hosts.iter().take(TRIED).any(answers));
-    Reach { local, internet }
+/// Which hosts the probe tries, in which order: at each look from the next one, and a host that failed while another
+/// answered after all the others.
+#[derive(Default)]
+struct Tried {
+    turn: usize,
+    gone: std::collections::BTreeSet<Host>,
+}
+
+impl Tried {
+    /// Whether one of at most [`TRIED`] of the hosts answers; none to try counts as an answer.
+    fn any(&mut self, hosts: &[Host], answers: impl Fn(&Host) -> bool) -> bool {
+        if hosts.is_empty() {
+            return true;
+        }
+        self.gone.retain(|host| hosts.contains(host));
+        let start = self.turn % hosts.len();
+        self.turn = self.turn.wrapping_add(1);
+        let rotated = hosts[start..].iter().chain(&hosts[..start]);
+        let (gone, live): (Vec<&Host>, Vec<&Host>) =
+            rotated.partition(|host| self.gone.contains(*host));
+        let mut failed = Vec::new();
+        for host in live.into_iter().chain(gone).take(TRIED) {
+            if answers(host) {
+                self.gone.remove(host);
+                self.gone.extend(failed);
+                return true;
+            }
+            failed.push(host.clone());
+        }
+        false
+    }
 }
 
 /// Whether the system has a route out of the machine, by IPv4 or IPv6. Connecting a UDP socket only chooses the route
@@ -247,7 +283,46 @@ mod tests {
             host("icecast.example.org", 8000)
         );
         assert_eq!(Host::of("http://[2001:db8::1]/a"), host("2001:db8::1", 80));
-        assert_eq!(Host::of("spotify:track:1"), None);
+        assert_eq!(
+            Host::of("//stream.example/trojka.aac"),
+            host("stream.example", 80)
+        );
+        assert_eq!(
+            Host::of("HTTPS://Stream.example/a"),
+            host("Stream.example", 443)
+        );
+    }
+
+    #[test]
+    fn a_host_that_failed_while_another_answered_is_tried_last() {
+        let host = |name: &str| Host {
+            name: name.into(),
+            port: 443,
+        };
+        let hosts = [
+            host("a.example"),
+            host("gone.example"),
+            host("c.example"),
+            host("d.example"),
+        ];
+        let asked = std::cell::RefCell::new(Vec::new());
+        let answers = |host: &Host| {
+            asked.borrow_mut().push(host.name.clone());
+            host.name != "gone.example"
+        };
+        let mut tried = Tried::default();
+        // From the first, then from the second: the host that is gone fails before the third answers.
+        assert!(tried.any(&hosts, answers));
+        assert!(tried.any(&hosts, answers));
+        assert_eq!(*asked.borrow(), ["a.example", "gone.example", "c.example"]);
+        // From the third on, the host that is gone comes last and is not reached.
+        asked.borrow_mut().clear();
+        assert!(tried.any(&hosts, |host: &Host| host.name == "gone.example"
+            || answers(host)));
+        assert_eq!(*asked.borrow(), ["c.example"]);
+        // Nobody answers: the internet is away.
+        assert!(!tried.any(&hosts, |_: &Host| false));
+        assert!(tried.any(&[], |_: &Host| false));
     }
 
     #[test]

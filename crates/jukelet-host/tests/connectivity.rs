@@ -7,7 +7,7 @@ mod common;
 
 use common::*;
 use jukelet_core::{Event, Refusal};
-use jukelet_domain::tile::Live;
+use jukelet_domain::tile::{Badge, BadgeKind, Corner, Icon, Live, Tile};
 use jukelet_host::config::parse;
 use jukelet_host::connectivity::{Host, Probe, Reach};
 use jukelet_host::node::Node;
@@ -163,4 +163,48 @@ fn a_node_without_a_probe_takes_the_internet_for_there() {
         !said.iter().any(|line| line.contains("internet")),
         "{said:?}"
     );
+}
+
+/// Without a network, a stream on the local network is offline too; that the internet is away is not said on top of
+/// it, nor that it is back when the network returns (found by the review of A2).
+#[test]
+fn without_a_network_whatever_needs_one_is_offline_and_the_log_says_only_that() {
+    let mut home = household(HOUSEHOLD);
+    let probe = Set::default();
+    home.node.use_probe(Box::new(probe.clone()));
+    home.node.take_log();
+
+    *probe.0.lock().unwrap() = (
+        Some(Reach {
+            local: false,
+            internet: false,
+        }),
+        0,
+        probe.hosts(),
+    );
+    home.node.advance(TICK);
+    // Strażak Sam is a file on a server of the local network, `files`.
+    let sam = drawn_tile(&Tile {
+        icon: Some(Icon::Emoji("🚒".into())),
+        label: "Wielki pożar".into(),
+        badges: vec![Badge {
+            kind: BadgeKind::Offline,
+            corner: Corner::TopRight,
+        }],
+        ..Tile::default()
+    });
+    assert_eq!(home.key(0, 0), sam);
+    assert_eq!(home.key(0, 1), offline("Radio", Live::Idle));
+    assert_eq!(
+        home.node.take_log(),
+        ["the node has no network: only what is on this machine plays"]
+    );
+
+    probe.set(true);
+    home.node.advance(TICK);
+    assert_eq!(
+        home.key(0, 0),
+        drawn(Some("🚒"), "Wielki pożar", Live::Idle)
+    );
+    assert_eq!(home.node.take_log(), ["the node has a network again"]);
 }
