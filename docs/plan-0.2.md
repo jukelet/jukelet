@@ -118,7 +118,7 @@ readers, is not in 0.2 (section 2).
 
 | No. | Pull request | Hardware | Done |
 |---|---|---|---|
-| E1 | Gestures (F-ACT-7): short, long and double press from `key_down` and `key_up`, with the timings of D27; actions per gesture on placements and template slots, and `core.gesture.long-press` as a behaviour; `long-press` and `double-press` in the API's `surface.press` and on the WebUI's virtual surface. Press feedback stays within its budget, measured by the existing benchmark | yes | |
+| E1 | Gestures (F-ACT-7): short, long and double press from `key_down` and `key_up`, with the timings of D27; actions per gesture on placements and template slots, and `core.gesture.long-press` as a behaviour; `long-press` and `double-press` in the API's `surface.press` and on the WebUI's virtual surface. Press feedback stays within its budget, measured by the existing benchmark | yes | yes: `household.gestures`, `gestures` on placements and slots, `core.gesture.long-press` (`press`, `none`), the tile state `pressed`, `gesture` in `surface.press` and `double-press` on each key of `surface.screen`; the WebUI's virtual surface sends both gestures with the default times. `config-schema.md`, section 10. Press feedback unchanged (95th percentiles 0.010 to 0.041 ms warm, 0.16 to 0.31 ms cold, on an Apple M3 Pro on 2026-12-03); a key with a double press is drawn pressed at once, which the benchmark does not measure. Run on the deck, section 4 |
 | E2 | Action sequences (F-ACT-15): a list of steps wherever an action is accepted, checked when the configuration is applied (known actions, at most 16 steps), refused as a whole before any step runs, a ceiling clamps and the sequence goes on, one origin for all steps; the step `tile.default`; the action `volume.set`. Named scenes are 0.3 (F-ACT-5) | no | |
 | E3 | "Oops" (F-ACT-3): the state before every play and every sequence (item, position, volume) kept for a set time; the action `oops` restores it. S-31 passes except its limit and card criteria; its ceiling criterion is met with the profile's `volume.max` of 0.1 and passes in full once rules hold the ceiling (0.3) | no | |
 
@@ -167,3 +167,15 @@ seen.
   These are the times at which the plugin's polls saw the changes, not what was heard; no gap was measured by ear or
   with a microphone. The core's own step between the two reports adds no wait. The speaker was left stopped at its
   volume of 25.
+- **E1, gestures on a deck, 2026-12-03.** A Stream Deck XL on the owner's MacBook and the Sonos SYMFONISK Bookshelf,
+  firmware as they were that day, with the owner pressing the keys; `jukeletd run` from the branch of the row, with a
+  household whose story had a double press bound to `playback.play-pause` and whose radio station had a long press
+  bound to `profile.switcher`, and the times of D27 written out. A short press on the station started it at once on
+  release. Held for about a second, the station opened the switcher while it was held, and its release did nothing
+  more. A single press on the story dimmed the key at once, and the story started about 0.3 s later. Two quick presses
+  paused it without starting it again, and two more resumed it from where it was. With `core.gesture.long-press: none`
+  set on the story's placement, which the running node applied without a restart, a long press on the paused story
+  did not start it, and a short press after it did. The first try of the single press failed for a reason outside
+  the row: the node had been started without `--media`, so the speaker was handed an address on `127.0.0.1` and
+  refused it with UPnP error 701, and the key was marked as not played; with the Mac's address it played. The owner
+  raised the volume to 12 during the run; the speaker was left stopped at 2, where it was before.
