@@ -106,9 +106,8 @@ fn start(config: &Config) -> Core {
     start_knowing(config, Vec::new())
 }
 
-/// As [`start`], with the items of the configuration described as `items`.
-fn start_knowing(config: &Config, items: Vec<Item>) -> Core {
-    let mut core = Core::new(Setup {
+fn setup_of(config: &Config, items: Vec<Item>) -> Setup {
+    Setup {
         rules: Default::default(),
         stations: vec![StationSetup {
             key: "home".parse().unwrap(),
@@ -126,7 +125,12 @@ fn start_knowing(config: &Config, items: Vec<Item>) -> Core {
         series: Vec::new(),
         collections: Vec::new(),
         trees: config.trees.clone(),
-    });
+    }
+}
+
+/// As [`start`], with the items of the configuration described as `items`.
+fn start_knowing(config: &Config, items: Vec<Item>) -> Core {
+    let mut core = Core::new(setup_of(config, items));
     core.step(Input::SurfaceAttached {
         surface: DECK,
         grid: Grid::new(2, 4).unwrap(),
@@ -654,5 +658,88 @@ fn a_tree_of_the_configuration_is_checked_where_it_is_written() {
     assert_eq!(
         problems(json!({}), "kids"),
         ["screens.home.placements.tree.explore: there is no source or tree 'kids'"]
+    );
+}
+
+/// A tree with a node of child nodes and a source's folder, and a node of an item the node knows nothing of.
+fn more() -> Json {
+    json!({
+        "screens": { "home": { "placements": { "more": { "order": 3, "explore": "more", "label": "More" } } } },
+        "trees": {
+            "more": {
+                "roots": [
+                    {
+                        "key": "mix",
+                        "name": "Mix",
+                        "children": [{ "key": "x", "name": "X", "items": [FIRE] }],
+                        "from": ["files/A"]
+                    },
+                    { "key": "unknown", "name": "Nieznane", "items": [ALBUM] }
+                ]
+            }
+        }
+    })
+}
+
+#[test]
+fn a_node_of_child_nodes_shows_them_when_its_sources_do_not_answer() {
+    let fire = item(FIRE, "Wielki pożar", ItemType::File, stream("fire"));
+    let mut core = start_knowing(&config(more()), vec![fire]);
+    core.step(press(2));
+    core.step(press(1));
+    let outputs = core.step(Input::NodeNotListed {
+        surface: DECK,
+        node: node("more/mix"),
+    });
+    assert_eq!(labels(&outputs), ["↩", "X"]);
+}
+
+#[test]
+fn a_node_whose_items_the_node_does_not_know_is_refused_rather_than_shown_empty() {
+    let mut core = start(&config(more()));
+    core.step(press(2));
+    let outputs = core.step(press(2));
+    assert_eq!(
+        events(&outputs),
+        [&Event::NodeNotListed {
+            surface: DECK,
+            node: node("more/unknown")
+        }]
+    );
+    assert!(shown(&outputs).is_none_or(|(screen, _)| screen.to_string() == "@tree/more"));
+}
+
+#[test]
+fn an_answer_for_a_node_the_configuration_no_longer_has_is_refused() {
+    let fire = item(FIRE, "Wielki pożar", ItemType::File, stream("fire"));
+    let mut core = start_knowing(&config(more()), vec![fire.clone()]);
+    core.step(press(2));
+    core.step(press(1));
+    // The node "mix" goes while its source is asked; the tree keeps "unknown".
+    let changed = config(json!({
+        "screens": { "home": { "placements": { "more": { "order": 3, "explore": "more", "label": "More" } } } },
+        "trees": { "more": { "roots": [{ "key": "unknown", "name": "Nieznane", "items": [ALBUM] }] } }
+    }));
+    core.step(Input::SetupChanged {
+        setup: Box::new(setup_of(&changed, vec![fire])),
+    });
+    let outputs = core.step(Input::NodeListed {
+        surface: DECK,
+        node: node("more/mix"),
+        nodes: Vec::new(),
+        entries: vec![item(TREE, "Cat in a tree", ItemType::File, stream("tree"))],
+        released: Default::default(),
+    });
+    assert_eq!(
+        events(&outputs),
+        [&Event::NodeNotListed {
+            surface: DECK,
+            node: node("more/mix")
+        }]
+    );
+    assert_eq!(
+        shown(&outputs).unwrap().0.to_string(),
+        "@tree/more",
+        "the deck stays where it was"
     );
 }

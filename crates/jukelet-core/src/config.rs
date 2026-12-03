@@ -3008,8 +3008,6 @@ fn reference_id(
     }
 }
 
-/// The collections of the document, each with the items it lists or its rule read (F-COL-1, D75). The items written
-/// at a source join `items`, which the host describes and whose containers it lists. One with a problem is left out.
 /// The trees of the document, each with its nodes read and checked (F-EXP-3, D115, D116). The items written by where
 /// their sources have them join `items`, as those of placements do.
 fn tree_setups(
@@ -3172,6 +3170,8 @@ fn tree_node(
     Some(written.key.clone())
 }
 
+/// The collections of the document, each with the items it lists or its rule read (F-COL-1, D75). The items written
+/// at a source join `items`, which the host describes and whose containers it lists. One with a problem is left out.
 fn collection_setups(
     document: &Document,
     items: &mut BTreeMap<ItemId, ItemAtSource>,
