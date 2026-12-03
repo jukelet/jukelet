@@ -249,6 +249,14 @@ pub enum Input {
     /// the core's collections are restored, and again every few seconds while it runs; the time service of
     /// [`time`] makes of it the time it reports, with its confidence, and the household date.
     ClockRead { reading: time::Reading },
+    /// What the host knows of its connections now (ADR 0018), in place of what it said before: whether the internet
+    /// can be reached, and the items whose sources could not be reached when they were last asked for. A tile of an
+    /// item that needs what is away shows the offline badge, and a press on it is refused at once (NF-OFF-2); when it
+    /// is back, the tiles are made again. Until the host says otherwise, the internet counts as there.
+    Connectivity {
+        internet: bool,
+        unreached: Vec<ItemId>,
+    },
 }
 
 /// One request to an output to play something. The core numbers its requests, and the output names the request
@@ -521,6 +529,8 @@ pub enum Refusal {
     OutputUnavailable { output: ConfigKey },
     /// The item cannot reach the output (ADR 0015).
     NotPlayable(NotPlayable),
+    /// The item needs a connection that is away: the internet, or the service of its source (ADR 0018, NF-OFF-2).
+    Offline,
 }
 
 /// A side effect for the host to execute.
@@ -2066,6 +2076,15 @@ impl Core {
                 Some(true) => vec![Output::Effect(Effect::ListSeries { series })],
                 _ => Vec::new(),
             },
+            Input::Connectivity {
+                internet,
+                unreached,
+            } => {
+                // The tiles are made again at the end of every step; nothing else depends on the change.
+                self.playback
+                    .connect(internet, unreached.into_iter().collect());
+                Vec::new()
+            }
             Input::TimePassed { millis } => {
                 let mut outputs: Vec<Output> = (self.series.pass(millis).into_iter())
                     .map(|series| Output::Effect(Effect::ListSeries { series }))

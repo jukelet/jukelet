@@ -1015,10 +1015,11 @@ fn tile(
                 Progress { position_ms, .. } if *position_ms > 0 => Some(BadgeKind::InProgress),
                 _ => None,
             });
-            let unavailable = playback
-                .title(*item)
-                .is_none()
-                .then_some(BadgeKind::Unavailable);
+            // What needs a connection that is away is offline, whether the node knows it or not (ADR 0018).
+            let unavailable = match playback.offline(*item) {
+                true => Some(BadgeKind::Offline),
+                false => (playback.title(*item).is_none()).then_some(BadgeKind::Unavailable),
+            };
             (kind.into_iter().map(|kind| (kind, Corner::TopLeft)))
                 .chain(unavailable.map(|kind| (kind, Corner::TopRight)))
                 .map(|(kind, corner)| Badge { kind, corner })
