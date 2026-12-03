@@ -5,10 +5,10 @@
 mod common;
 
 use common::*;
-use jukelet_domain::tile::Live;
+use jukelet_domain::tile::{Badge, BadgeKind, Corner, Icon, Live, Tile};
 use jukelet_host::cache::Cache;
 use jukelet_host::config::parse;
-use jukelet_host::node::{DESCRIBE_SOON, Node};
+use jukelet_host::node::{DESCRIBE_AGAIN, DESCRIBE_EVERY, DESCRIBE_SOON, Node};
 use jukelet_plugin_simulators::{Node as Entry, SimulatedSource};
 use std::path::{Path, PathBuf};
 
@@ -53,27 +53,45 @@ fn retagged() -> SimulatedSource {
     ])
 }
 
-#[test]
-fn s16_a_restart_without_the_sources_shows_the_tiles_as_the_cache_kept_them() {
-    let folder = folder("restart");
+/// The tile of an item, as the cache kept it, whose source cannot reach it: the offline badge on what it showed.
+fn offline_with(icon: Option<&str>, label: &str) -> Option<jukelet_plugin_api::surface::Image> {
+    drawn_tile(&Tile {
+        icon: icon.map(|emoji| Icon::Emoji(emoji.into())),
+        label: label.into(),
+        live: Live::Idle,
+        badges: vec![Badge {
+            kind: BadgeKind::Offline,
+            corner: Corner::TopRight,
+        }],
+        ..Tile::default()
+    })
+}
+
+/// A node that described its items once, with the source out of reach since and the cache it filled.
+fn restarted(test: &str) -> (Simulators, Node) {
+    let folder = folder(test);
     let first = Simulators::default();
     drop(node(&folder, &first));
-
     let plugins = Simulators::default();
     plugins.offline.set(true);
-    let mut node = node(&folder, &plugins);
+    let node = node(&folder, &plugins);
+    (plugins, node)
+}
+
+#[test]
+fn s16_a_restart_without_the_sources_shows_the_tiles_as_the_cache_kept_them() {
+    let (plugins, mut node) = restarted("restart");
     let surface = plugins.surface.borrow().clone().unwrap();
     let key = |row, column| surface.borrow().image("deck", row, column).cloned();
-    // The album's title is its source's, which the placement does not repeat; the item the source does not have was
-    // not kept.
-    assert_eq!(key(0, 2), drawn(None, "Kind of Blue", Live::Idle));
-    assert_eq!(key(0, 0), drawn(Some("🚒"), "Wielki pożar", Live::Idle));
-    assert_eq!(key(0, 1), drawn(None, "Radio", Live::Idle));
+    // The titles are those the source gave, the album's too, which the placement does not repeat; as the source says
+    // it cannot reach them, the tiles are offline (NF-OFF-2).
+    assert_eq!(key(0, 2), offline_with(None, "Kind of Blue"));
+    assert_eq!(key(0, 0), offline_with(Some("🚒"), "Wielki pożar"));
+    assert_eq!(key(0, 1), offline_with(None, "Radio"));
     let said = node.take_log();
     assert!(
-        said.iter().any(|line| line.contains(
-            "items shown as the cache kept them, as their sources cannot say them now: 3"
-        )),
+        said.iter().any(|line| line
+            .contains("items shown as the cache kept them until their sources say them: 3")),
         "{said:?}"
     );
 
@@ -81,6 +99,64 @@ fn s16_a_restart_without_the_sources_shows_the_tiles_as_the_cache_kept_them() {
     plugins.offline.set(false);
     plugins.changed.set(Some(retagged));
     node.advance(DESCRIBE_SOON);
+    assert_eq!(key(0, 2), drawn(None, "Kind of Blue (Legacy)", Live::Idle));
+    assert_eq!(key(0, 1), drawn(None, "Radio", Live::Idle));
+}
+
+/// A change of the configuration while the source is away does not take what the cache gave for what the source
+/// said: the items are asked for again, and follow the source once it answers.
+#[test]
+fn items_from_the_cache_are_asked_for_again_after_a_change_of_the_configuration() {
+    let (plugins, mut node) = restarted("reload");
+    let surface = plugins.surface.borrow().clone().unwrap();
+    let key = |row, column| surface.borrow().image("deck", row, column).cloned();
+    let renamed = HOUSEHOLD.replace(r#"label: "Radio""#, r#"label: "Radio 3""#);
+    assert_eq!(
+        node.apply(&parse(&renamed, "home.yaml").unwrap(), &plugins),
+        Ok(true)
+    );
+    assert_eq!(key(0, 1), offline_with(None, "Radio 3"));
+    assert_eq!(key(0, 2), offline_with(None, "Kind of Blue"));
+
+    plugins.offline.set(false);
+    plugins.changed.set(Some(retagged));
+    node.advance(DESCRIBE_AGAIN);
+    assert_eq!(key(0, 2), drawn(None, "Kind of Blue (Legacy)", Live::Idle));
+}
+
+/// What the node knows of an item is never replaced by an older description from the cache, as one it could not
+/// write: when the source is away a minute, the tile keeps what the source last said.
+#[cfg(unix)]
+#[test]
+fn the_sweep_keeps_what_the_node_knows_over_what_the_cache_kept() {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = folder("sweep");
+    let plugins = Simulators::default();
+    let mut node = node(&folder, &plugins);
+    let surface = plugins.surface.borrow().clone().unwrap();
+    let key = |row, column| surface.borrow().image("deck", row, column).cloned();
+    // A cache that cannot be written any more, as on a card that is full.
+    let items = folder.join("cache/items");
+    let writable = |yes: bool| {
+        let mode = if yes { 0o755 } else { 0o555 };
+        std::fs::set_permissions(&items, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    writable(false);
+    plugins.changed.set(Some(retagged));
+    node.advance(DESCRIBE_EVERY);
+    assert_eq!(key(0, 2), drawn(None, "Kind of Blue (Legacy)", Live::Idle));
+    let said = node.take_log();
+    let failures = (said.iter())
+        .filter(|line| line.contains("cannot be written"))
+        .count();
+    writable(true);
+    assert_eq!(
+        failures, 1,
+        "a cache that cannot be written is said once: {said:?}"
+    );
+
+    plugins.offline.set(true);
+    node.advance(DESCRIBE_EVERY);
     assert_eq!(key(0, 2), drawn(None, "Kind of Blue (Legacy)", Live::Idle));
 }
 

@@ -339,14 +339,17 @@ impl Playback {
         (forms.iter()).filter(|form| !away(form)).cloned().collect()
     }
 
-    /// Whether the item cannot play on `output` for a connection that is away (NF-OFF-2): its source could not be
-    /// reached, so the node does not know it; or the output would play it, but not from the forms that need no
-    /// connection that is away; or, without a network, only through a transformer, which the output fetches from over
-    /// the network. An output that is not attached is judged by the forms alone. An item that the output cannot play
-    /// anyway is not offline: its tile says why not, as it did before.
+    /// Whether the item cannot play on `output` for a connection that is away (NF-OFF-2): its source said it could not
+    /// reach it, whether or not the node knows the item from before, as from a cache; or the output would play it, but
+    /// not from the forms that need no connection that is away; or, without a network, only through a transformer,
+    /// which the output fetches from over the network. An output that is not attached is judged by the forms alone.
+    /// An item that the output cannot play anyway is not offline: its tile says why not, as it did before.
     pub(crate) fn offline(&self, output: &ConfigKey, item: ItemId) -> bool {
+        if self.unreached.contains(&item) {
+            return true;
+        }
         let Some(known) = self.item(item) else {
-            return self.unreached.contains(&item);
+            return false;
         };
         if known.forms.is_empty() {
             return false;
