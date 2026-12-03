@@ -496,8 +496,17 @@ fn oops_stops_the_queue_that_a_press_in_silence_started() {
         "oops": { "anchor": "row 1, last", "action": "playback.oops" }
     } } } })));
     let (apple, list) = play_entry(&mut core, "apple");
-    let (_, item, _) = asked(&ends(&mut core, apple)).expect("the next of the queue follows");
+    let (mango, item, _) = asked(&ends(&mut core, apple)).expect("the next of the queue follows");
     assert_eq!(item, id(MANGO));
+    report(&mut core, mango, Transport::Playing);
+    at(&mut core, mango, 20_000);
+    report(&mut core, mango, Transport::Paused);
+    let family = key("family");
+    assert!(
+        core.progress(&family, id(APPLE))
+            .is_some_and(|record| record.finished)
+    );
+    assert!(core.progress(&family, id(MANGO)).is_some());
     let outputs = core.step(press(key_of(&list, "⏪")));
     assert!(
         effects(&outputs).contains(&&Effect::Stop {
@@ -505,4 +514,7 @@ fn oops_stops_the_queue_that_a_press_in_silence_started() {
         }),
         "{outputs:?}"
     );
+    // Neither the entry begun by mistake nor the one its queue went on to keeps what it played.
+    assert_eq!(core.progress(&family, id(APPLE)), None);
+    assert_eq!(core.progress(&family, id(MANGO)), None);
 }

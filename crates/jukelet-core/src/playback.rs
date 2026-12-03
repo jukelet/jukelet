@@ -280,6 +280,11 @@ impl Session {
             .is_some_and(|duration| position.saturating_add(crate::progress::END_SEEN) >= duration)
     }
 
+    /// The entries of its queue after the one it plays, nothing without a queue.
+    pub(crate) fn following(&self) -> &[ItemId] {
+        (self.queue.as_ref()).map_or(&[], |queue| queue.items.get(queue.at + 1..).unwrap_or(&[]))
+    }
+
     /// Whether `item` is an entry of the queue it plays from.
     pub(crate) fn queued(&self, item: ItemId) -> bool {
         (self.queue.as_ref()).is_some_and(|queue| queue.items.contains(&item))

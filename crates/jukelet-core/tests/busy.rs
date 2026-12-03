@@ -71,7 +71,10 @@ fn node() -> Core {
         behaviours: Default::default(),
         household_slots: Vec::new(),
         finished_rule: Default::default(),
-        gestures: Default::default(),
+        gestures: jukelet_core::Timings {
+            oops_ms: 1,
+            ..Default::default()
+        },
         series: Vec::new(),
     });
     core.step(Input::SurfaceAttached {
@@ -111,10 +114,10 @@ fn pass(millis: u64) -> Input {
 const TIMEOUT: u64 = STARTING_TIMEOUT.as_millis() as u64;
 
 /// Whether the core waits for nothing but the press kept for "oops", which it forgets after the household's time,
-/// 5 minutes here (D70, D71).
+/// 1 ms here (D70, D71), so that no other timer runs out meanwhile.
 fn waits_for_nothing(core: &Core) -> bool {
     let mut later = core.clone();
-    later.step(pass(300_001));
+    later.step(pass(2));
     !later.waits()
 }
 
