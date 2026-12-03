@@ -133,6 +133,7 @@ fn setup(config: &Config) -> Setup {
         finished_rule: config.finished_rule,
         gestures: Default::default(),
         series: Vec::new(),
+        collections: Vec::new(),
     }
 }
 
@@ -191,6 +192,7 @@ fn enter_folder(core: &mut Core) -> Vec<Output> {
         surface: DECK,
         item: id(FOLDER),
         entries: entries(),
+        released: Default::default(),
     })
 }
 

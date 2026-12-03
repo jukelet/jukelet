@@ -77,6 +77,7 @@ fn node() -> Core {
             ..Default::default()
         },
         series: Vec::new(),
+        collections: Vec::new(),
     });
     core.step(Input::SurfaceAttached {
         surface: DECK,

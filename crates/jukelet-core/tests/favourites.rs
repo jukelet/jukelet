@@ -85,6 +85,7 @@ fn start() -> Core {
         finished_rule: Default::default(),
         gestures: Default::default(),
         series: Vec::new(),
+        collections: Vec::new(),
     });
     core.step(Input::SurfaceAttached {
         surface: DECK,

@@ -65,6 +65,7 @@ fn setup(config: &Config) -> Setup {
         finished_rule: config.finished_rule,
         gestures: config.gestures,
         series: config.series.clone(),
+        collections: Vec::new(),
     }
 }
 

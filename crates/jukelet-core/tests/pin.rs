@@ -62,6 +62,7 @@ fn setup(lockout: Lockout) -> Setup {
         finished_rule: Default::default(),
         gestures: Default::default(),
         series: Vec::new(),
+        collections: Vec::new(),
     }
 }
 

@@ -18,6 +18,7 @@
 pub mod layers;
 
 use crate::behaviour::{Behaviours, Definitions, Reader};
+use crate::collection::{self, CollectionSetup, Rule, Whose};
 use crate::gesture::{self, Timings};
 use crate::light::{Dim, Light};
 use crate::profile::{Lockout, Profile, ProfileScreens, Profiles};
@@ -72,6 +73,40 @@ pub struct Document {
     /// Series made from a source's structure (ADR 0012, F-PRG-2, F-PRG-8).
     #[serde(default)]
     pub series: BTreeMap<ConfigKey, SeriesDocument>,
+    /// Lists of items the household makes, static or by a rule (F-COL-1).
+    #[serde(default)]
+    pub collections: BTreeMap<ConfigKey, CollectionDocument>,
+}
+
+/// A collection as written: its name, and either the items it lists (`static`) or the rule that makes them (`smart`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct CollectionDocument {
+    pub name: String,
+    #[serde(default, rename = "static")]
+    pub listed: Option<Vec<ItemReference>>,
+    #[serde(default)]
+    pub smart: Option<SmartDocument>,
+    /// Behaviour values for the collection wherever it is placed, for everyone and by profile, as an item's are
+    /// (ADR 0010, rungs 8 and 9): `core.on-enter`, `core.sort`, `core.next`.
+    #[serde(default)]
+    pub behaviours: BehavioursDocument,
+}
+
+/// The rule of a smart collection: one of `latest-children-of`, `random-of` and `favourites-of`, and for the first two
+/// how many entries it takes.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct SmartDocument {
+    #[serde(default)]
+    pub latest_children_of: Option<ItemReference>,
+    #[serde(default)]
+    pub random_of: Option<ItemReference>,
+    /// A profile, or `profile` for the active profile of the station where the collection is pressed.
+    #[serde(default)]
+    pub favourites_of: Option<ConfigKey>,
+    #[serde(default)]
+    pub limit: Option<usize>,
 }
 
 /// A series as written: its name, the recipe it is made by, and the corrections by hand.
@@ -828,8 +863,8 @@ pub enum LayoutMode {
     Fixed,
 }
 
-/// A placement stands for at most one thing: an `item`, a `screen` that a press opens, a bare `action`, or a
-/// `widget`, which shows its `label` and `icon` while it has nothing to show.
+/// A placement stands for at most one thing: an `item`, a `collection`, a `series`, a `screen` that a press opens, a
+/// bare `action`, or a `widget`, which shows its `label` and `icon` while it has nothing to show.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct PlacementDocument {
@@ -843,6 +878,9 @@ pub struct PlacementDocument {
     /// The key of the series whose next entry a press plays ("continue series", row D4).
     #[serde(default)]
     pub series: Option<ConfigKey>,
+    /// The key of a collection, which the placement shows as an item (F-COL-1).
+    #[serde(default)]
+    pub collection: Option<ConfigKey>,
     #[serde(default)]
     pub action: Option<ActionDocument>,
     /// What the action is done with: `by` for `volume.step`.
@@ -953,6 +991,8 @@ pub struct Config {
     pub gestures: Timings,
     /// The series, in the order of their keys.
     pub series: Vec<SeriesSetup>,
+    /// The collections, in the order of their keys (F-COL-1).
+    pub collections: Vec<CollectionSetup>,
     /// The household's time zone as written, `Europe/Warsaw`; nothing for the system's (ADR 0018).
     pub timezone: Option<String>,
 }
@@ -1930,8 +1970,17 @@ pub fn validate_with(
                     format!("there is no series '{series}'"),
                 );
             }
+            if let Some(collection) = &placement.collection
+                && !document.collections.contains_key(collection)
+            {
+                problem(
+                    format!("{at}.collection"),
+                    format!("there is no collection '{collection}'"),
+                );
+            }
             let targets = [
                 placement.item.is_some(),
+                placement.collection.is_some(),
                 placement.screen.is_some(),
                 placement.series.is_some(),
                 placement.action.is_some(),
@@ -1940,7 +1989,8 @@ pub fn validate_with(
             if targets.into_iter().filter(|&target| target).count() > 1 {
                 problem(
                     at.clone(),
-                    "a placement has an item, a screen, a series, an action or a widget, not several".into(),
+                    "a placement has an item, a collection, a screen, a series, an action or a widget, not several"
+                        .into(),
                 );
             }
             let volume = placement.action == Some(ActionDocument::VolumeStep);
@@ -1970,6 +2020,9 @@ pub fn validate_with(
             };
             let target = match (&placement.screen, placement.action, placement.widget) {
                 _ if placement.series.is_some() => placement.series.clone().map(Target::Series),
+                _ if placement.collection.is_some() => {
+                    (placement.collection.as_ref()).map(|key| Target::Item(collection::id(key)))
+                }
                 (Some(to), _, _) => Some(Target::Screen(to.clone())),
                 (None, Some(ActionDocument::ProfileSwitch), _) => switched.map(Target::Profile),
                 (None, Some(ActionDocument::Back), _) => Some(Target::Action(Action::Back)),
@@ -2033,6 +2086,7 @@ pub fn validate_with(
                 ) => Own::Last,
                 Some(_) => Own::Acts,
                 None if placement.item.is_some()
+                    || placement.collection.is_some()
                     || placement.screen.is_some()
                     || placement.series.is_some() =>
                 {
@@ -2392,8 +2446,17 @@ pub fn validate_with(
     for (item, written) in &document.items {
         behaviours.set_item(*item, reader.item(&format!("items.{item}"), written));
     }
+    // A collection's values are those of the item it is.
+    for (key, collection) in &document.collections {
+        let at = format!("collections.{key}.behaviours");
+        behaviours.set_item(
+            collection::id(key),
+            reader.item(&at, &collection.behaviours),
+        );
+    }
 
     let series = series_setups(document, &mut problem);
+    let collections = collection_setups(document, &mut items, &mut problem);
 
     match problems.is_empty() {
         true => Ok(Config {
@@ -2409,6 +2472,7 @@ pub fn validate_with(
             finished_rule,
             gestures: gesture_timings,
             series,
+            collections,
             timezone: (document.household.as_ref())
                 .and_then(|household| household.timezone.clone()),
         }),
@@ -2462,6 +2526,143 @@ fn reference_id(
         }
     }
 }
+
+/// The collections of the document, each with the items it lists or its rule read (F-COL-1, D75). The items written
+/// at a source join `items`, which the host describes and whose containers it lists. One with a problem is left out.
+fn collection_setups(
+    document: &Document,
+    items: &mut BTreeMap<ItemId, ItemAtSource>,
+    problem: &mut impl FnMut(String, String),
+) -> Vec<CollectionSetup> {
+    let mut setups = Vec::new();
+    for (key, written) in &document.collections {
+        let at = format!("collections.{key}");
+        let mut item = |field: &str,
+                        reference: &ItemReference,
+                        mut problem: &mut dyn FnMut(String, String)| {
+            match reference {
+                ItemReference::Identifier(id) => Some(*id),
+                ItemReference::AtSource(reference) => {
+                    let found =
+                        at_source(document, &format!("{at}.{field}"), reference, &mut problem);
+                    found.map(|found| {
+                        let id = found.id;
+                        items.entry(id).or_insert(found);
+                        id
+                    })
+                }
+            }
+        };
+        let rule = match (&written.listed, &written.smart) {
+            (Some(listed), None) if listed.is_empty() => {
+                problem(
+                    format!("{at}.static"),
+                    "a static collection lists at least one item".into(),
+                );
+                None
+            }
+            (Some(listed), None) => {
+                let read: Vec<Option<ItemId>> = (listed.iter().enumerate())
+                    .map(|(index, reference)| item(&format!("static.{index}"), reference, problem))
+                    .collect();
+                (read.iter().all(Option::is_some))
+                    .then(|| Rule::Static(read.into_iter().flatten().collect()))
+            }
+            (None, Some(smart)) => {
+                let rules = [
+                    smart.latest_children_of.is_some(),
+                    smart.random_of.is_some(),
+                    smart.favourites_of.is_some(),
+                ];
+                let limit = match smart.limit {
+                    None => Some(collection::LIMIT),
+                    Some(limit) if (1..=collection::MOST).contains(&limit) => Some(limit),
+                    Some(_) => {
+                        problem(
+                            format!("{at}.smart.limit"),
+                            format!("a limit is from 1 to {}", collection::MOST),
+                        );
+                        None
+                    }
+                };
+                match (
+                    &smart.latest_children_of,
+                    &smart.random_of,
+                    &smart.favourites_of,
+                ) {
+                    _ if rules.into_iter().filter(|&rule| rule).count() != 1 => {
+                        problem(
+                            format!("{at}.smart"),
+                            "a smart collection has one of latest-children-of, random-of and favourites-of".into(),
+                        );
+                        None
+                    }
+                    (Some(of), _, _) => {
+                        let of = item("smart.latest-children-of", of, problem);
+                        of.zip(limit).map(|(of, limit)| Rule::Latest { of, limit })
+                    }
+                    (_, Some(of), _) => {
+                        let of = item("smart.random-of", of, problem);
+                        of.zip(limit).map(|(of, limit)| Rule::Random { of, limit })
+                    }
+                    (_, _, Some(whose)) => {
+                        if smart.limit.is_some() {
+                            problem(
+                                format!("{at}.smart.limit"),
+                                "a collection of favourites lists them all, and takes no limit"
+                                    .into(),
+                            );
+                        }
+                        match whose {
+                            _ if whose.namespace().is_none()
+                                && whose.name().as_str() == ACTIVE_PROFILE =>
+                            {
+                                Some(Rule::Favourites(Whose::Active))
+                            }
+                            _ if document.profiles.contains_key(whose) => {
+                                Some(Rule::Favourites(Whose::Profile(whose.clone())))
+                            }
+                            _ => {
+                                problem(
+                                    format!("{at}.smart.favourites-of"),
+                                    format!(
+                                        "there is no profile '{whose}'; `{ACTIVE_PROFILE}` is the active one"
+                                    ),
+                                );
+                                None
+                            }
+                        }
+                    }
+                    _ => None,
+                }
+            }
+            _ => {
+                problem(at.clone(), "a collection is either static or smart".into());
+                None
+            }
+        };
+        let id = collection::id(key);
+        if document.items.contains_key(&id) {
+            problem(
+                format!("items.{id}"),
+                format!(
+                    "the behaviours of the collection '{key}' are set in collections.{key}.behaviours"
+                ),
+            );
+        }
+        if let Some(rule) = rule {
+            setups.push(CollectionSetup {
+                key: key.clone(),
+                name: written.name.clone(),
+                rule,
+            });
+        }
+    }
+    setups
+}
+
+/// The word of `favourites-of` for the active profile of the station where a collection is pressed.
+const ACTIVE_PROFILE: &str = "profile";
 
 /// The series of the document, each with its recipe and corrections read (D61). One with a problem is left out.
 fn series_setups(

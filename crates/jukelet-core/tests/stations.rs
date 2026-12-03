@@ -104,6 +104,7 @@ fn setup(stations: Vec<StationSetup>) -> Setup {
         finished_rule: Default::default(),
         gestures: Default::default(),
         series: Vec::new(),
+        collections: Vec::new(),
     }
 }
 
@@ -400,6 +401,7 @@ fn a_change_of_the_setup_keeps_the_lists_of_every_station() {
             surface: deck,
             item: album(),
             entries: vec![item(TRACK, "Track", false)],
+            released: Default::default(),
         });
     }
 
