@@ -242,6 +242,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/queries/rules.explain": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** `rules.explain`: what the household's rules say now on a station for a profile: every restriction that applies, the ceiling of the volume keys and the rule it comes from, and, for an item, whether a press on it would be refused and by which rule */
+        get: operations["rules.explain"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/queries/screen.users": {
         parameters: {
             query?: never;
@@ -584,6 +601,17 @@ export interface components {
             blocked: components["schemas"]["Interaction"][];
             station: string;
         };
+        /** @description Whether an item would play. */
+        ItemVerdict: {
+            /** @description The badge of the denying restriction's feedback. */
+            badge?: string | null;
+            /**
+             * @description The rule that denies it; none when no rule does. Whether the station's output can play it is another matter,
+             *     which a press finds.
+             */
+            "denied-by"?: string | null;
+            item: string;
+        };
         /** @description What one key shows. */
         Key: {
             /**
@@ -732,6 +760,54 @@ export interface components {
         Restart: {
             profile: string;
             series: string;
+        };
+        /** @description A restriction that applies. */
+        RuleRestriction: {
+            /** @description The badge of its feedback: `limit`, `lock` or `max`. */
+            badge: string;
+            /** @description The restriction key: `play` or `volume.max`. */
+            key: string;
+            /** @description The rule that sets it. */
+            rule: string;
+            /** @description Its value: `deny`, or the ceiling in per cent. */
+            value: unknown;
+        };
+        /**
+         * @description `rules.explain`: what the household's rules say now on a station for a profile: every restriction that applies,
+         *     the ceiling of the volume keys and the rule it comes from, and, for an item, whether a press on it would be refused
+         *     and by which rule. The answer is what the node itself checks a command against, at the time of day it knows.
+         */
+        RulesExplain: {
+            /** @description An item to check, by its Jukelet identifier: one the node knows, of the configuration or listed by a source. */
+            item?: string | null;
+            /** @description The profile that acts, one that can be chosen on the station; without it, the station's active profile. */
+            profile?: string | null;
+            /** @description The station; without it, the node's first. */
+            station?: string | null;
+        };
+        /** @description What the rules say now. */
+        RulesExplained: {
+            /** @description For the item asked about: whether a press on it would play, or be refused and by which rule. */
+            item?: components["schemas"]["ItemVerdict"] | null;
+            profile: string;
+            /**
+             * @description Every restriction that applies now, in the order of the rules' keys. When several set one key, the strictest
+             *     wins: any `play: deny` that selects an item, the lowest `volume.max`.
+             */
+            restrictions: components["schemas"]["RuleRestriction"][];
+            station: string;
+            /**
+             * @description The household's time of day the conditions were evaluated at, `HH:MM`; none before the node has read a clock,
+             *     when no condition on the time of day holds.
+             */
+            "time-of-day"?: string | null;
+            /**
+             * Format: uint8
+             * @description How high the volume keys of the station go for the profile, in per cent.
+             */
+            "volume-ceiling": number;
+            /** @description The rule whose `volume.max` the ceiling is; none when it is the profile's own. */
+            "volume-ceiling-rule"?: string | null;
         };
         /** @description `surface.screen`: what a surface shows now. */
         Screen: {
@@ -1313,6 +1389,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FavouriteList"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "rules.explain": {
+        parameters: {
+            query?: {
+                item?: string | null;
+                profile?: string | null;
+                station?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RulesExplained"];
                 };
             };
             /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */

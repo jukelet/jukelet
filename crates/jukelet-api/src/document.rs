@@ -14,6 +14,7 @@ use crate::error::Error;
 use crate::favourite::{Favourites, SetFavourite};
 use crate::node::Overview;
 use crate::playback::{NowPlaying, Stop};
+use crate::rules;
 use crate::screen::Users;
 use crate::series::{Entries, Finish, Refresh, Restart, StepBack};
 use crate::station::{Blocked, Profile, SwitchProfile};
@@ -67,6 +68,7 @@ pub fn operations(schemas: &mut SchemaGenerator) -> Vec<Described> {
         describe::<Favourites>(schemas),
         describe::<SetFavourite>(schemas),
         describe::<Finish>(schemas),
+        describe::<rules::Explain>(schemas),
         describe::<Refresh>(schemas),
         describe::<Restart>(schemas),
         describe::<StepBack>(schemas),
