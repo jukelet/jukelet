@@ -591,3 +591,39 @@ fn a_tile_says_whether_its_key_has_a_double_press_of_its_own() {
     let double: Vec<bool> = shown.iter().map(|tile| tile.double_press).collect();
     assert_eq!(double, [true, false, true, false]);
 }
+
+#[test]
+fn a_surface_does_not_dim_under_a_key_that_is_down_or_waits() {
+    use jukelet_core::light::{Dim, Light};
+    let config = config(json!({}), json!({}));
+    let mut setup = setup(&config);
+    setup.stations[0].light = Some(Light {
+        awake: 60,
+        dim: Some(Dim { after: 10, to: 5 }),
+    });
+    let mut core = Core::new(setup);
+    core.step(Input::OutputAttached {
+        output: config.stations[0].output.clone(),
+        accepts: Accepts {
+            schemes: vec![Scheme::Http],
+            ..Accepts::default()
+        },
+    });
+    core.step(Input::SurfaceAttached {
+        surface: DECK,
+        grid: Grid::new(1, 4).unwrap(),
+        name: "deck".into(),
+        station: config.stations[0].key.clone(),
+    });
+    let dims = |outputs: &[Output]| {
+        (outputs.iter()).any(|output| matches!(output, Output::Event(Event::SurfaceDimmed { .. })))
+    };
+    down(&mut core, SONG_KEY);
+    for _ in 0..120 {
+        assert!(!dims(&wait(&mut core, 100)));
+    }
+    assert_eq!(plays(&up(&mut core, SONG_KEY)), Some(song()));
+    // The release counts as someone at the surface too: it dims 10 s after it, not before.
+    assert!(!dims(&wait(&mut core, 9_900)));
+    assert!(dims(&wait(&mut core, 100)));
+}

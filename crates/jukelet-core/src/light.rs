@@ -105,6 +105,14 @@ impl Lights {
         ])
     }
 
+    /// Someone is at the surface without a press that acts now: a key is down or waits for a second press. Its time
+    /// of inactivity starts again, so that it does not dim under a finger; a dimmed surface stays dimmed.
+    pub(crate) fn touch(&mut self, surface: SurfaceId) {
+        if let Some(lit) = self.surfaces.get_mut(&surface) {
+            lit.idle = 0;
+        }
+    }
+
     /// Time went by. Surfaces that have now been left alone for long enough dim.
     pub(crate) fn pass(&mut self, millis: u32) -> Vec<Output> {
         let Some(Light { dim: Some(dim), .. }) = self.light else {
