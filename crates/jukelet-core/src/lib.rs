@@ -1167,14 +1167,18 @@ impl Core {
         let outputs = self.pressed(s, surface, key, pressed);
         if let Some(before) = before {
             // A container entered to play its entries starts one once its source lists them (D74): the state before
-            // the press waits with the press, and is kept if an entry starts then.
+            // the press waits with the press, and is kept if an entry starts then. A list of steps that entered one is
+            // also kept at once if it moved the volume, so that an oops undoes that even if no entry starts.
             let played = (outputs.iter())
                 .any(|output| matches!(output, Output::Effect(Effect::Play { .. })));
-            match self.entering.get_mut(&surface) {
-                Some(entering) if !steps && !played && entering.then == Enter::Entries => {
-                    entering.before = Some(before);
-                }
-                _ => self.keep_before(s, before, &outputs, steps),
+            let waits = !played
+                && (self.entering.get(&surface))
+                    .is_some_and(|entering| entering.then == Enter::Entries);
+            if steps || !waits {
+                self.keep_before(s, before.clone(), &outputs, steps);
+            }
+            if waits && let Some(entering) = self.entering.get_mut(&surface) {
+                entering.before = Some(before);
             }
         }
         outputs
@@ -1182,8 +1186,8 @@ impl Core {
 
     /// Keeps `before`, the state of the station `s` before a press, for "oops" (D70), if what the press led to,
     /// `outputs`, started an item, or ran a list of steps without a refusal that moved the volume the output heads
-    /// for. A list that changed neither, such as one that only marks a favourite, leaves the press kept before it, so
-    /// that an oops after it still undoes that one. With the state goes the record the item's owner had of the item
+    /// for. A list that did neither, such as one that only marks a favourite or pauses, leaves the press kept before
+    /// it, so that an oops after it still undoes that one, as a single press that starts nothing does. With the state goes the record the item's owner had of the item
     /// started, and of the entries of its queue after it (D72).
     fn keep_before(&mut self, s: usize, mut before: Before, outputs: &[Output], steps: bool) {
         let output = self.stations[s].output.clone();
