@@ -122,7 +122,11 @@ fn tile(label: &str, icon: Option<Icon>) -> (String, Option<Icon>) {
 }
 
 fn start(config: &Config) -> (Core, Vec<(String, Option<Icon>)>) {
-    let mut core = Core::new(setup(config));
+    started(setup(config))
+}
+
+fn started(setup: Setup) -> (Core, Vec<(String, Option<Icon>)>) {
+    let mut core = Core::new(setup);
     let outputs = core.step(Input::SurfaceAttached {
         surface: DECK,
         grid: Grid::new(2, 3).unwrap(),
@@ -162,6 +166,32 @@ fn an_item_is_named_and_shown_as_its_overrides_say_where_its_placement_says_noth
                     instead: None
                 })
             ),
+        ]
+    );
+}
+
+/// The picture a source has of an item is its icon only where neither the placement nor `core.icon` gives one
+/// (NF-OFF-3; found missing by the review of A3's artwork).
+#[test]
+fn an_items_artwork_is_its_icon_only_where_nothing_else_gives_one() {
+    let config = config(json!({ BOOK: { "core.icon": { "emoji": "📖" } } }));
+    let mut setup = setup(&config);
+    for item in &mut setup.items {
+        item.artwork = true;
+    }
+    let (_, tiles) = started(setup);
+    let artwork = |id: &str| {
+        Some(Icon::Picture {
+            image: ImageRef::Artwork(id.parse().unwrap()),
+            instead: None,
+        })
+    };
+    assert_eq!(
+        tiles,
+        [
+            tile("Bookworm", emoji("📖")),
+            tile("Our song", emoji("🎵")),
+            tile("Intro", artwork(INTRO)),
         ]
     );
 }
