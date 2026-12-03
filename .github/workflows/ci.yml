@@ -83,7 +83,7 @@ jobs:
           path: ~/lazyfs
           key: lazyfs-${{ runner.os }}-${{ runner.arch }}-045a0b3a1126725e693934e29d3ba15e08cc39ec
       - if: matrix.os == 'ubuntu-24.04'
-        run: sudo apt-get install --yes --no-install-recommends g++ cmake libfuse3-dev fuse3
+        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends g++ cmake libfuse3-dev fuse3
       - if: matrix.os == 'ubuntu-24.04' && steps.lazyfs.outputs.cache-hit != 'true'
         run: |
           git init --quiet ~/lazyfs
@@ -119,7 +119,7 @@ jobs:
           for _ in $(seq 50); do mountpoint -q "$RUNNER_TEMP/lazyfs.mnt" && break; sleep 0.2; done
           mountpoint "$RUNNER_TEMP/lazyfs.mnt" || { cat "$RUNNER_TEMP/lazyfs.out"; exit 1; }
           status=0
-          cargo test --locked -p jukeletd --test power_cut -- --nocapture || status=$?
+          cargo test --locked -p jukeletd --all-features --test power_cut -- --nocapture || status=$?
           fusermount3 -u "$RUNNER_TEMP/lazyfs.mnt" || true
           [ "$status" -eq 0 ] || { tail -50 "$RUNNER_TEMP/lazyfs.out"; exit "$status"; }
       # A renderer test that fails leaves the expected image, the image it drew and their difference.
