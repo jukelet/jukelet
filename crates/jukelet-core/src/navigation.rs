@@ -979,9 +979,11 @@ fn shows(
                     false => label.into(),
                 };
                 // Whether what plays is a favourite of the active profile (D67), in the top left corner, since the top
-                // right one is the owner's: the busy indicator covers it while the item starts.
-                let favourite =
-                    (lead.favourites.is(&lead.profile.key, now.asked.item)).then_some(Badge {
+                // right one is the owner's: the busy indicator covers it while the item starts. A start that did not
+                // play has no session, and the key of favourites refuses it: no heart then (found by the review of G1).
+                let plays = now.live != Live::Failed;
+                let favourite = (plays && lead.favourites.is(&lead.profile.key, now.asked.item))
+                    .then_some(Badge {
                         kind: BadgeKind::Favourite,
                         corner: Corner::TopLeft,
                     });

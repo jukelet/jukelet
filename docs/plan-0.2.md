@@ -39,12 +39,12 @@ Only the owner decides these. A stage that depends on an open decision stops at 
 those of `plan-0.1.md`, so that a decision number names one decision in the whole project.
 
 On 2026-12-01 the owner took the card readers out of 0.2: "czytniki kart rfid powinny wylecieć do wersji 1.0 lub
-później, aktualnie nie mam takiego urządzenia" (the RFID card readers should go to 1.0 or later; I do not have such
-a device now); and of the rest: "reszta zgodnie z rekomendacją" (the rest as recommended). Of D57 to D60, proposed for
-row E1, the owner said on 2026-12-03: "propozycje decyzji akceptuję" (I accept the proposed decisions). D66 to D68, for row G1, were put to the owner on 2026-12-03; the owner first
-asked what F-ACT-14 was meant to be, given the PoC's favourites in Spotify, and chose the recommended option of each
-once that was looked up (the answer is in D66). The State of each row says what that settles; the Recommendation is
-what was recommended before the decision.
+później, aktualnie nie mam takiego urządzenia" (the RFID card readers should go to 1.0 or later; I do not have such a
+device now); and of the rest: "reszta zgodnie z rekomendacją" (the rest as recommended). Of D57 to D60, proposed for row
+E1, the owner said on 2026-12-03: "propozycje decyzji akceptuję" (I accept the proposed decisions). D66 to D68, for row
+G1, were put to the owner on 2026-12-03; the owner first asked what F-ACT-14 was meant to be, given the PoC's favourites
+in Spotify, and chose the recommended option of each once that was looked up (the answer is in D66). The State of each
+row says what that settles; the Recommendation is what was recommended before the decision.
 
 | No. | Decision | Recommendation | Needed by | State |
 |---|---|---|---|---|

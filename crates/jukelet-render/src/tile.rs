@@ -285,7 +285,7 @@ fn draw(
     // The busy indicator (ADR 0022: an overlay of the description): an hourglass in the top left corner, drawn as a
     // badge is, while the item is asked for and not audible yet. It is not animated: the tile changes when the start
     // does, and not with time, so that a starting tile costs the surface no images until it plays or gives up. It
-    // covers a badge of the same corner, of which there is none yet.
+    // covers a badge of the same corner: the heart of a favourite on the now-playing widget, and progress on an item.
     // A start that did not play is marked in the same corner, in the colour of a refusal, so that it is not taken for
     // a tile that plays, whose frame has the same shape.
     let failed = tile.live == Live::Failed;

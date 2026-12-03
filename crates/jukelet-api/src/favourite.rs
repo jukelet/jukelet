@@ -44,9 +44,10 @@ pub struct Favourite {
     pub title: Option<String>,
 }
 
-/// `favourite.set`: mark an item as a favourite of a profile, or take the mark away (D68). Marking an item the node does
-/// not know is refused with `unknown-item`; taking a mark away is not, so that a favourite whose item is gone can be
-/// taken away. Asking for what is so already changes nothing and succeeds.
+/// `favourite.set`: mark an item as a favourite of a profile, or take the mark away (D68). The item is one the node
+/// knows or an entry of a series, as for `progress.finish`; marking another is refused with `unknown-item`. Taking a mark
+/// away is never refused, so that a favourite whose item is gone can be taken away. Asking for what is so already
+/// changes nothing and succeeds.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct SetFavourite {

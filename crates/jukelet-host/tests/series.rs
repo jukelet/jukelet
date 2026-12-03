@@ -264,6 +264,13 @@ fn a_parent_reads_and_corrects_a_series_through_the_api() {
         lost(&node).progress.map(|progress| progress.finished),
         Some(true)
     );
+    // An entry of a series is marked as a favourite as it is marked finished, though no key shows it (D68).
+    node.set_favourite(&jukelet_api::favourite::SetFavourite {
+        profile: family.clone(),
+        item,
+        favourite: true,
+    })
+    .expect("an entry of a series is marked as a favourite");
 
     let reason = |error: jukelet_api::error::Error| error.reason.unwrap_or_default();
     let nowhere: ConfigKey = "nowhere".parse().unwrap();
