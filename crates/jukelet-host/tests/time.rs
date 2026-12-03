@@ -199,4 +199,12 @@ fn a_clock_far_ahead_goes_back_at_the_first_synchronisation_after_a_restart() {
     let now = third.time().unwrap();
     assert!(now.unix_ms >= NOON, "{now:?}");
     assert_eq!(now.date.to_string(), "2026-12-03");
+    let said = third.take_log();
+    assert!(
+        said.iter().any(
+            |line| line.contains("no further than the last trusted time")
+                && line.contains("date stays")
+        ),
+        "{said:?}"
+    );
 }

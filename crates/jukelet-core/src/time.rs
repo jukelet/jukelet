@@ -168,6 +168,9 @@ pub(crate) struct Changes {
     /// How far the time went back, in milliseconds, when a trusted time replaced an uncertain one that was ahead of
     /// it (ADR 0033).
     pub(crate) back_ms: Option<u64>,
+    /// Whether the time that went back was counted from a trusted one, so that it went back no further than that time
+    /// moved on by running time and the household date stayed; otherwise it was never trusted.
+    pub(crate) since_trusted: bool,
     /// The household date, if it changed: it moved on, or went back with the time.
     pub(crate) date: Option<Date>,
 }
@@ -236,16 +239,11 @@ struct Times {
     ran: u64,
     /// How far the time went back, when a trusted time replaced an uncertain one ahead of it.
     back_ms: Option<u64>,
+    /// Whether the time the date is counted from was a trusted one before this reading.
+    since_trusted: bool,
 }
 
 impl Clock {
-    /// Whether the date is counted from a trusted time, by what the service knows or the store kept.
-    fn trusted(&self) -> bool {
-        (self.known.map(|known| known.last))
-            .or(self.kept)
-            .is_some_and(|last| last.trusted)
-    }
-
     /// What the service says now: nothing before the first reading.
     pub(crate) fn now(&self) -> Option<Now> {
         let known = self.known?;
@@ -332,6 +330,7 @@ impl Clock {
             },
             ran,
             back_ms,
+            since_trusted: trusted,
         }
     }
 
@@ -339,8 +338,12 @@ impl Clock {
     /// it is due.
     pub(crate) fn read(&mut self, reading: Reading) -> (Changes, Option<Write>) {
         let confidence = confidence(&reading);
-        let Times { last, ran, back_ms } = self.times(&reading);
-        let trusted = self.trusted();
+        let Times {
+            last,
+            ran,
+            back_ms,
+            since_trusted,
+        } = self.times(&reading);
         self.kept = None;
         let candidate = Date::of(
             i64::try_from(last.counted_ms).unwrap_or(i64::MAX),
@@ -349,7 +352,7 @@ impl Clock {
         // The date goes back only with a time that was never trusted, to the date of the trusted time (ADR 0033);
         // one counted from a trusted time keeps its date.
         let date = match self.date {
-            Some(_) if back_ms.is_some() && !trusted => candidate,
+            Some(_) if back_ms.is_some() && !since_trusted => candidate,
             Some(date) => date.max(candidate),
             None => candidate,
         };
@@ -357,6 +360,7 @@ impl Clock {
             confidence: (self.known.map(|known| known.confidence) != Some(confidence))
                 .then_some(confidence),
             back_ms,
+            since_trusted: back_ms.is_some() && since_trusted,
             date: (self.date != Some(date)).then_some(date),
         };
         self.known = Some(Known {
@@ -413,12 +417,23 @@ impl Clock {
                         // A time that was never trusted gives way to one that was, as it would to a trusted reading
                         // (ADR 0033).
                         Some(known) if known.last.trusted && !last.trusted => continue,
+                        // A trusted record after readings that were never trusted: the date is counted from it, and
+                        // the household date is its own, as on a start from it; the reported time still never goes
+                        // back until a trusted reading comes.
+                        Some(known) if last.trusted && !known.last.trusted => {
+                            known.last = Last {
+                                unix_ms: known.last.unix_ms.max(last.unix_ms),
+                                ..last
+                            };
+                            self.date = Some(date);
+                            continue;
+                        }
                         // A record that comes after the first reading still keeps the time from going back.
                         Some(known) => {
                             known.last = Last {
                                 unix_ms: known.last.unix_ms.max(last.unix_ms),
                                 counted_ms: known.last.counted_ms.max(last.counted_ms),
-                                trusted: known.last.trusted || last.trusted,
+                                trusted: known.last.trusted,
                             };
                         }
                         None => self.kept = Some(last),
@@ -723,6 +738,7 @@ mod tests {
 
         let (changes, write) = clock.read(reading(1000, NOON, true));
         assert_eq!(changes.back_ms, Some(2 * YEAR + 1000));
+        assert!(!changes.since_trusted);
         assert_eq!(
             changes.date.map(|date| date.to_string()).as_deref(),
             Some("2026-12-03")
@@ -855,6 +871,30 @@ mod tests {
         assert_eq!(
             (clock.now().unwrap().unix_ms, date(&clock).as_str()),
             (NOON, "2026-12-03")
+        );
+    }
+
+    /// A trusted record restored after readings that were never trusted and are ahead of it: the date is counted
+    /// from the record, and a trusted reading takes the time back to it (found by the review of A4).
+    #[test]
+    fn a_trusted_record_restored_after_a_reading_ahead_that_was_never_trusted_holds_the_date() {
+        let mut clock = Clock::default();
+        clock.read(reading(0, NOON + 2 * YEAR, false));
+        let kept = Kept {
+            unix_ms: NOON,
+            counted_ms: NOON,
+            date: "2026-12-03".into(),
+            trusted: true,
+        };
+        clock.restore(vec![record(&kept)]);
+        assert_eq!(date(&clock), "2026-12-03");
+        assert_eq!(clock.now().unwrap().unix_ms, NOON + 2 * YEAR);
+        let (changes, _) = clock.read(reading(1000, NOON - 24 * HOUR, true));
+        assert_eq!(changes.back_ms, Some(2 * YEAR));
+        assert!(changes.since_trusted);
+        assert_eq!(
+            (clock.now().unwrap().unix_ms, date(&clock).as_str()),
+            (NOON + 1000, "2026-12-03")
         );
     }
 }

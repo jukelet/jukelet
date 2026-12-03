@@ -205,7 +205,8 @@ fn a_trusted_time_replaces_an_uncertain_one_ahead_of_it_and_says_how_far() {
                 confidence: Confidence::Trusted
             },
             &Event::TimeWentBack {
-                by_ms: ahead + 1000
+                by_ms: ahead + 1000,
+                since_trusted: false
             },
             &Event::HouseholdDateChanged { date }
         ]

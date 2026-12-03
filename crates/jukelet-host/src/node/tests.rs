@@ -822,3 +822,13 @@ fn the_blocked_interactions_of_a_station_are_found_past_those_of_others() {
     });
     assert!(after.unwrap().blocked.is_empty());
 }
+
+#[test]
+fn a_span_is_said_in_its_largest_unit_and_the_next() {
+    assert_eq!(super::span(400), "400 ms");
+    assert_eq!(super::span(40_000), "40 s");
+    assert_eq!(super::span(125_000), "2 min 5 s");
+    assert_eq!(super::span(7_500_000), "2 h 5 min");
+    assert_eq!(super::span(90_000_000), "1 day 1 h");
+    assert_eq!(super::span(730 * 86_400_000), "730 days 0 h");
+}
