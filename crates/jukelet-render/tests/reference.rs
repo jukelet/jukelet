@@ -297,6 +297,37 @@ fn cases() -> Vec<(&'static str, Tile, Option<Picture>)> {
             },
             None,
         ),
+        // "Continue series": how many entries the profile finished, in a pill as wide as its text needs, also while
+        // the series plays.
+        (
+            "badge-count",
+            Tile {
+                badges: vec![Badge {
+                    kind: BadgeKind::Count {
+                        done: 12,
+                        total: 70,
+                    },
+                    corner: Corner::TopRight,
+                }],
+                ..tile(Some("🚒"), "Strażak Sam")
+            },
+            None,
+        ),
+        (
+            "badge-count-long-playing",
+            Tile {
+                live: Live::Playing,
+                badges: vec![Badge {
+                    kind: BadgeKind::Count {
+                        done: 1234,
+                        total: 1500,
+                    },
+                    corner: Corner::TopRight,
+                }],
+                ..tile(None, "Kolorowe bajki")
+            },
+            None,
+        ),
     ]);
     cases
 }

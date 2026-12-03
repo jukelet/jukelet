@@ -315,9 +315,19 @@ pub const AS_THE_SOURCE: &str = "source";
 pub const BY_TITLE: &str = "title";
 /// `core.next`: what plays after an entry of a container that a press started there comes to its end (F-BEH-2, D32;
 /// row D3): `container`, the next entry of the container in the order of its list, `none`, nothing, `shuffle`, the
-/// entries in an order drawn when the press started them, and `series`, which until the series of row D4 is
-/// `container`. The keys of `playback.next` and `playback.previous` go through the same order, whatever it says.
+/// entries in an order drawn when the press started them, and `series`, the entries that follow it in the series it is
+/// an entry of, or else the container's (row D4). After an entry that "continue series" started, every value but
+/// `none` plays the series' next entries. The keys of `playback.next` and `playback.previous` go through the same
+/// order, whatever it says.
 pub const NEXT: &str = "core.next";
+/// `core.series.mode`: what "continue series" plays (F-PRG-3, ADR 0012): `next`, the first entry the active profile has
+/// not finished, from its start; `resume`, the unfinished entry the profile played last, where it left it, or else as
+/// `next` does. `unlock` comes with milestone 0.3. Set for everyone or a profile, on the type `series`, a screen or the
+/// placement of a series.
+pub const SERIES_MODE: &str = "core.series.mode";
+/// The values of [`SERIES_MODE`], its default first.
+pub const NEXT_ENTRY: &str = "next";
+pub const RESUME: &str = "resume";
 /// `core.gesture.long-press`: what a long press does on a key that binds none of its own (F-ACT-7, D57): `press`, what a
 /// press does, on the key's release, or `none`, nothing, so that a child who holds a key does not start it. `speak-name`
 /// comes with speech (F-ACT-8).
@@ -375,7 +385,12 @@ impl Definitions {
             .with(containers(SORT, [AS_THE_SOURCE, BY_TITLE]))
             .with(Definition {
                 kind: Kind::OneOf(NEXTS.map(String::from).to_vec()),
+                applies_to: (CONTAINERS.into_iter()).chain([ItemType::Series]).collect(),
                 ..containers(NEXT, [CONTAINER, NONE])
+            })
+            .with(Definition {
+                applies_to: vec![ItemType::Series],
+                ..containers(SERIES_MODE, [NEXT_ENTRY, RESUME])
             })
             .with(Definition {
                 applies_to: vec![],

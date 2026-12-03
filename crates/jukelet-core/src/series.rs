@@ -22,6 +22,7 @@ use jukelet_domain::item::Item;
 use serde::{Deserialize, Serialize};
 
 use crate::config::ItemAtSource;
+use crate::progress::Progresses;
 use crate::storage::{Record, Write};
 
 /// The collection that keeps the list each series' recipe generated, under the series' key.
@@ -430,6 +431,75 @@ impl AllSeries {
             entries,
             refreshed: kept.map(|kept| kept.refreshed),
         })
+    }
+
+    /// The entries of a series that can be played, in its order: those its source still lists, after the
+    /// corrections. Nothing for a series the configuration does not have.
+    pub(crate) fn playable(&self, key: &ConfigKey) -> Option<Vec<ItemId>> {
+        let series = self.series(key)?;
+        Some(
+            (series.entries.into_iter())
+                .filter(|entry| !entry.lost)
+                .map(|entry| entry.item)
+                .collect(),
+        )
+    }
+
+    /// How many of a series' entries that can be played `profile` finished, and how many there are (F-PRG-7).
+    pub(crate) fn count(
+        &self,
+        key: &ConfigKey,
+        progresses: &Progresses,
+        profile: &ConfigKey,
+    ) -> Option<(u32, u32)> {
+        let entries = self.playable(key)?;
+        let done = (entries.iter())
+            .filter(|item| {
+                progresses
+                    .get(profile, **item)
+                    .is_some_and(|progress| progress.finished)
+            })
+            .count();
+        Some((done as u32, entries.len() as u32))
+    }
+
+    /// What "continue series" plays for `profile` (ADR 0012): the series' entries that can be played and the place of
+    /// the one to play. `next` takes the first entry the profile has not finished; `resume` the unfinished entry it
+    /// played last, if it began one, or else the first unfinished. Nothing when every entry is finished, the series has
+    /// none, or the configuration does not have it.
+    pub(crate) fn to_play(
+        &self,
+        key: &ConfigKey,
+        progresses: &Progresses,
+        profile: &ConfigKey,
+        resume: bool,
+    ) -> Option<(Vec<ItemId>, usize)> {
+        let entries = self.playable(key)?;
+        let unfinished = |item: &ItemId| {
+            !progresses
+                .get(profile, *item)
+                .is_some_and(|progress| progress.finished)
+        };
+        let begun = (entries.iter().enumerate())
+            .filter(|(_, item)| unfinished(item))
+            .filter_map(|(at, item)| {
+                let progress = progresses.get(profile, *item)?;
+                (progress.position_ms > 0).then_some((progress.played, at))
+            })
+            .max()
+            .map(|(_, at)| at);
+        let at = match resume {
+            true => begun.or_else(|| entries.iter().position(unfinished)),
+            false => entries.iter().position(unfinished),
+        }?;
+        Some((entries, at))
+    }
+
+    /// The entries that can be played of the first series, in the order of the keys, that has `item` among them.
+    pub(crate) fn containing(&self, item: ItemId) -> Option<Vec<ItemId>> {
+        (self.setups.keys())
+            .filter_map(|key| self.playable(key))
+            .find(|entries| entries.contains(&item))
     }
 
     /// Whether an item is an entry of a series' list, lost or not.

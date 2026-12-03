@@ -87,6 +87,9 @@ pub enum Target {
     /// A profile, which a press makes the station's active one (`profile.switch`, F-PRF-2). The key shows the
     /// profile's name and icon unless the placement gives its own.
     Profile(ConfigKey),
+    /// A series, by its key in the configuration: "continue series" (F-PRG-3, ADR 0012). A press plays the entry
+    /// that comes next for the active profile; the key shows how many of its entries the profile finished.
+    Series(ConfigKey),
 }
 
 /// A bare action. Layout templates (ADR 0011) put the same actions into fixed slots ([`Slot`]).

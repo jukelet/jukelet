@@ -126,7 +126,7 @@ fn at(core: &mut Core, play: PlayId, elapsed_ms: u64, duration_ms: Option<u64>) 
     })
 }
 
-/// The progress records a step asked to keep.
+/// The progress records a step asked to keep, without when they were played, which [`played`] checks.
 fn kept(outputs: &[Output]) -> Vec<(String, Progress)> {
     (outputs.iter())
         .filter_map(|output| match output {
@@ -140,7 +140,14 @@ fn kept(outputs: &[Output]) -> Vec<(String, Progress)> {
                 key,
                 value,
             } if collection == "progress" => {
-                Some((key.clone(), serde_json::from_slice(value).unwrap()))
+                let progress: Progress = serde_json::from_slice(value).unwrap();
+                Some((
+                    key.clone(),
+                    Progress {
+                        played: 0,
+                        ..progress
+                    },
+                ))
             }
             _ => None,
         })
@@ -152,6 +159,7 @@ fn progress(position_ms: u64, duration_ms: Option<u64>, finished: bool) -> Progr
         position_ms,
         duration_ms,
         finished,
+        played: 0,
     }
 }
 
@@ -188,7 +196,7 @@ fn the_position_is_kept_every_30_seconds_and_on_a_pause() {
         )]
     );
     assert_eq!(
-        core.progress(&key("family"), id(STORY)),
+        progress_of(&core, "family"),
         Some(progress(45_000, Some(10 * MINUTE), false))
     );
 }
@@ -362,7 +370,7 @@ fn an_item_that_comes_to_its_end_is_finished_and_one_taken_over_midway_is_not() 
     at(&mut core, play_, 3 * MINUTE, None);
     report(&mut core, play_, Transport::Stopped);
     assert_eq!(
-        core.progress(&key("family"), id(STORY)),
+        progress_of(&core, "family"),
         Some(progress(3 * MINUTE, Some(10 * MINUTE), false))
     );
 
@@ -373,7 +381,7 @@ fn an_item_that_comes_to_its_end_is_finished_and_one_taken_over_midway_is_not() 
     at(&mut core, play_, 3 * MINUTE, None);
     report(&mut core, play_, Transport::Stopped);
     assert_eq!(
-        core.progress(&key("family"), id(STORY)),
+        progress_of(&core, "family"),
         Some(progress(3 * MINUTE, None, false))
     );
     // Started again from there, it stops within seconds by itself: it was at its end, and is finished.
@@ -440,4 +448,12 @@ fn an_unavailable_item_keeps_its_progress_badge() {
             }
         ])
     );
+}
+
+/// How far `profile` got in the story, without when it was played, which the tests of "continue series" check.
+fn progress_of(core: &Core, profile: &str) -> Option<Progress> {
+    (core.progress(&key(profile), id(STORY))).map(|progress| Progress {
+        played: 0,
+        ..progress
+    })
 }

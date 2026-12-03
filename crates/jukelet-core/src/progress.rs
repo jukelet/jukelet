@@ -49,6 +49,10 @@ pub struct Progress {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration_ms: Option<u64>,
     pub finished: bool,
+    /// When the profile last played the item, as a count the node raises with every record it changes: the larger,
+    /// the later. The core has no clock; "continue series" in mode `resume` takes the unfinished entry played last.
+    #[serde(default)]
+    pub played: u64,
 }
 
 /// When an item counts as finished (F-PRG-4): the household's `finished-rule`.
@@ -87,6 +91,8 @@ impl FinishedRule {
 pub(crate) struct Progresses {
     records: BTreeMap<(ConfigKey, ItemId), Progress>,
     pub(crate) rule: FinishedRule,
+    /// The count of the next record that changes, above every [`Progress::played`] kept.
+    played: u64,
 }
 
 impl Progresses {
@@ -94,6 +100,7 @@ impl Progresses {
         Self {
             records: BTreeMap::new(),
             rule,
+            played: 1,
         }
     }
 
@@ -134,7 +141,12 @@ impl Progresses {
         };
         entry.finished |=
             left && (rule.finished(position_ms, entry.duration_ms) || (ended && at_end));
-        (*entry != before).then(|| Write::Put {
+        if *entry == before {
+            return None;
+        }
+        entry.played = self.played;
+        self.played += 1;
+        Some(Write::Put {
             collection: COLLECTION.into(),
             key: key(profile, item),
             value: serde_json::to_vec(entry).expect("a progress record is written as JSON"),
@@ -149,6 +161,8 @@ impl Progresses {
             let read = parse_key(&record.key).zip(serde_json::from_slice(&record.value).ok());
             match read {
                 Some(((profile, item), progress)) => {
+                    let progress: Progress = progress;
+                    self.played = self.played.max(progress.played + 1);
                     self.records.insert((profile, item), progress);
                 }
                 None => unread.push(record.key),

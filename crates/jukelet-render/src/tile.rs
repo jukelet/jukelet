@@ -219,6 +219,12 @@ fn draw(
         if !corners[index] {
             corners[index] = true;
             let mut letter = [0; 4];
+            // A count is a line of text, wider than a disc: a pill of its own.
+            if let BadgeKind::Count { done, total } = &badge.kind {
+                let text = alloc::format!("{done}/{total}");
+                draw_count(&mut image, &text, badge.corner, margin, side, theme, fonts)?;
+                continue;
+            }
             let mark = match &badge.kind {
                 BadgeKind::Unavailable => Mark {
                     sign: "⚠",
@@ -242,6 +248,7 @@ fn draw(
                     colour: theme.foreground,
                     text: false,
                 },
+                BadgeKind::Count { .. } => unreachable!("a count is drawn above"),
                 BadgeKind::Owner { mark, .. } => match mark {
                     OwnerMark::Emoji(emoji) => Mark {
                         sign: emoji,
@@ -370,6 +377,70 @@ fn draw_mark(
         let baseline = round(top + diameter / 2.0 + (ink.bottom + ink.top) / 2.0);
         face.draw(&line, x, baseline, colour, image);
     }
+    Ok(())
+}
+
+/// Draws a count in a corner: its text in the font of labels, in the foreground colour, on a pill in the background
+/// colour as high as a badge's disc and as wide as the text needs, at most the tile's width within its margins. The
+/// pill stands `inset` pixels from the edges of its corner.
+fn draw_count(
+    image: &mut Image,
+    text: &str,
+    corner: Corner,
+    inset: f32,
+    side: f32,
+    theme: &Theme,
+    fonts: &FontSet,
+) -> Result<(), RenderError> {
+    let height = round(side * BADGE);
+    let widest = side - 2.0 * inset;
+    let mut size = round(height * 0.6);
+    let (face, line, ink) = loop {
+        let face = Face::new(&fonts.text, size);
+        let line = face.shape(text)?;
+        let Some(ink) = face.ink(&line) else {
+            return Ok(());
+        };
+        // Half a pill's height of room beside the text, so that its round ends do not touch it.
+        if ink.right - ink.left + height / 2.0 <= widest || size <= 6.0 {
+            break (face, line, ink);
+        }
+        size -= 1.0;
+    };
+    let width = round(
+        (ink.right - ink.left + height / 2.0)
+            .max(height)
+            .min(widest),
+    );
+    let left = match corner {
+        Corner::TopLeft => inset,
+        Corner::TopRight => side - inset - width,
+    };
+    let top = inset;
+    // Two discs for the ends, and the band between them.
+    disc(
+        image,
+        left as u16,
+        top as u16,
+        height as u16,
+        theme.background,
+    );
+    disc(
+        image,
+        (left + width - height) as u16,
+        top as u16,
+        height as u16,
+        theme.background,
+    );
+    let middle = (height / 2.0) as u16;
+    for y in 0..height as u16 {
+        for x in middle..(width as u16).saturating_sub(middle) {
+            image.blend(left as u16 + x, top as u16 + y, theme.background, FULL);
+        }
+    }
+    let x = round(left + width / 2.0 - (ink.left + ink.right) / 2.0);
+    let baseline = round(top + height / 2.0 + (ink.bottom + ink.top) / 2.0);
+    face.draw(&line, x, baseline, theme.foreground, image);
     Ok(())
 }
 

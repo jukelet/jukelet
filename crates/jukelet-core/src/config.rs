@@ -734,6 +734,9 @@ pub struct PlacementDocument {
     /// The key of the screen a press opens.
     #[serde(default)]
     pub screen: Option<ConfigKey>,
+    /// The key of the series whose next entry a press plays ("continue series", row D4).
+    #[serde(default)]
+    pub series: Option<ConfigKey>,
     #[serde(default)]
     pub action: Option<ActionDocument>,
     /// What the action is done with: `by` for `volume.step`.
@@ -1660,16 +1663,25 @@ pub fn validate_with(
             {
                 problem(format!("{at}.screen"), format!("there is no screen '{to}'"));
             }
+            if let Some(series) = &placement.series
+                && !document.series.contains_key(series)
+            {
+                problem(
+                    format!("{at}.series"),
+                    format!("there is no series '{series}'"),
+                );
+            }
             let targets = [
                 placement.item.is_some(),
                 placement.screen.is_some(),
+                placement.series.is_some(),
                 placement.action.is_some(),
                 placement.widget.is_some(),
             ];
             if targets.into_iter().filter(|&target| target).count() > 1 {
                 problem(
                     at.clone(),
-                    "a placement has an item, a screen, an action or a widget, not several".into(),
+                    "a placement has an item, a screen, a series, an action or a widget, not several".into(),
                 );
             }
             let volume = placement.action == Some(ActionDocument::VolumeStep);
@@ -1689,6 +1701,7 @@ pub fn validate_with(
                 ),
             };
             let target = match (&placement.screen, placement.action, placement.widget) {
+                _ if placement.series.is_some() => placement.series.clone().map(Target::Series),
                 (Some(to), _, _) => Some(Target::Screen(to.clone())),
                 (None, Some(ActionDocument::ProfileSwitch), _) => switched.map(Target::Profile),
                 (None, Some(ActionDocument::Back), _) => Some(Target::Action(Action::Back)),

@@ -731,8 +731,9 @@ read at these places:
   - `core.next` (row D3, 2026-12-01): what plays after an entry pressed in the container's list comes to its end.
     `container` (the default) plays the next entry, in the order the list shows, then the next, to the last; `none`
     plays nothing more; `shuffle` plays the entry pressed and then the others, each once, in an order drawn at the press
-    (the core has no source of chance, so the orders drawn after each start of the node are the same); `series` is
-    `container` until the series of row D4. An entry that is itself a container, or that the station's output cannot
+    (the core has no source of chance, so the orders drawn after each start of the node are the same); `series` plays
+    the entries that follow the one pressed in the first series, by key, that has it, in the series' order, and is
+    `container` for an entry of no series (row D4). An entry that is itself a container, or that the station's output cannot
     play, is passed over. The queue is the core's (D24): it hands the output one item at a time, and the next when the
     output says the last one ended by itself within 10 s of its end; an item Jukelet stopped, that failed, or that the
     speaker stopped midway, for someone else's playback or at its own stop button, is not followed. An item whose length
@@ -827,7 +828,21 @@ series:
   or, without `after`, to the front. One that names an entry the list does not have changes nothing. The draft's
   insert and remove are not built: a hidden entry is removed, and an item that is not at the recipe's source is not an
   entry.
-- Not built yet: the "continue series" tile, the modes, the badge, and the API's commands (the rest of row D4).
+- A placement with `series: <key>` is "continue series" (F-PRG-3; row D4, 2026-12-03). A press plays the entry that
+  comes next for the station's active profile, as the behaviour `core.series.mode` says there: `next` (the default),
+  the first entry the profile has not finished, from its start; `resume`, the unfinished entry the profile played last,
+  where it left it, or else the first unfinished from its start. Which entry was played last is a count in each
+  progress record (`played`), which the node raises with every record it changes; the core has no clock. `unlock` is
+  milestone 0.3's and is refused. The mode, like `core.next`, is set for everyone or a profile, on the item type
+  `series`, a screen or the placement. After the entry, the series' next entries play, also those finished before,
+  unless `core.next` is `none` there; `playback.previous` goes back through those before it. An entry its source no
+  longer lists is passed over.
+- The key is named after the series unless the placement has a label, shows that it plays while an entry of the series
+  plays, and has the badge "12/70" in its top right corner: how many entries that can be played the active profile
+  finished, of how many there are (F-PRG-7). A press when every entry is finished, or before the series has any, plays
+  nothing, marks the key refused and says `SeriesRefused` (D65); the badge then reads "70/70". The draft's gesture
+  `play.continue-series` with `with: { series }` is not built: the placement does what it would.
+- Not built yet: the API's commands of F-PRG-5 and `series.refresh` (the rest of row D4).
 
 ### Layers as built
 

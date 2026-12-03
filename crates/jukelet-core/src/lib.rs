@@ -39,12 +39,12 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 use behaviour::{
-    BY_TITLE, Behaviours, Context, HIDDEN, LABEL, LONG_PRESS, NEXT, NONE, ON_ENTER, PLAY, SHUFFLE,
-    SORT, Value,
+    BY_TITLE, Behaviours, Context, HIDDEN, LABEL, LONG_PRESS, NEXT, NONE, ON_ENTER, PLAY, RESUME,
+    SERIES, SERIES_MODE, SHUFFLE, SORT, Value,
 };
 use gesture::{Formed, Keys};
 use jukelet_domain::id::{ConfigKey, ItemId};
-use jukelet_domain::item::Item;
+use jukelet_domain::item::{Item, ItemType};
 use jukelet_domain::layout::Grid;
 use jukelet_domain::playback::{Accepts, NotPlayable, Plan, Transformer};
 use jukelet_domain::screen::{Action, Placement, Screen, ScreenId, Slot, SlotContent, Target};
@@ -326,6 +326,12 @@ pub enum Event {
         surface: SurfaceId,
         output: ConfigKey,
         item: ItemId,
+    },
+    /// A press of "continue series" played nothing: the active profile finished every entry of the series, or it
+    /// has none yet (D65). The key is marked refused and shows the full count.
+    SeriesRefused {
+        surface: SurfaceId,
+        series: ConfigKey,
     },
     /// A press asked for the item and it was not played.
     PlayRefused {
@@ -1132,6 +1138,53 @@ impl Core {
                 }
                 outputs
             }
+            Pressed::Series { series, origin } => {
+                let active = self.stations[s].active.clone();
+                let context = Context {
+                    profile: Some(&active),
+                    item_type: Some(ItemType::Series),
+                    screen: origin.as_ref().and_then(|from| from.screen.library()),
+                    placement: origin.as_ref().map(|from| &from.placement),
+                    item: None,
+                };
+                let word = |key: &str| match self.behaviours.value(key, &context) {
+                    Some(Value::Text(word)) => word.clone(),
+                    _ => String::new(),
+                };
+                let resume = word(SERIES_MODE) == RESUME;
+                let goes_on = word(NEXT) != NONE;
+                let Some((entries, at)) =
+                    (self.series).to_play(&series, &self.progresses, &active, resume)
+                else {
+                    self.stations[s].navigation.refuse(surface, key);
+                    return vec![Output::Event(Event::SeriesRefused { surface, series })];
+                };
+                let item = entries[at];
+                // The queue is the series' entries the output can play, from the one that plays: those before it are
+                // what `playback.previous` goes back to.
+                let station = &self.stations[s];
+                let items: Vec<ItemId> = (entries.into_iter())
+                    .filter(|entry| {
+                        *entry == item
+                            || (self.playback.item(*entry))
+                                .is_some_and(|known| self.playback.playable(&station.output, known))
+                    })
+                    .collect();
+                let at = items.iter().position(|entry| *entry == item).unwrap_or(0);
+                let queue = Some(Queue { items, at, goes_on });
+                // `next` starts the entry from its beginning, `resume` where the profile left it.
+                let start_ms = match resume {
+                    true => (self.playback.here(&output, item, &active))
+                        .unwrap_or_else(|| self.progresses.start(&active, item)),
+                    false => 0,
+                };
+                let outputs =
+                    (self.playback).play(&output, surface, item, origin, &active, start_ms, queue);
+                if matches!(outputs[..], [Output::Event(Event::PlayRefused { .. })]) {
+                    self.stations[s].navigation.refuse(surface, key);
+                }
+                outputs
+            }
             Pressed::Next => self.skip(s, surface, key, 1),
             Pressed::Previous => self.skip(s, surface, key, -1),
         }
@@ -1201,11 +1254,27 @@ impl Core {
             Some(Value::Text(word)) => word.as_str(),
             _ => "",
         };
-        let mut items: Vec<ItemId> = (self.list_order(s, container)?.into_iter())
-            .map(|(_, entry)| entry)
-            .filter(|entry| !entry.has_children && self.playback.playable(&station.output, entry))
-            .map(|entry| entry.id)
-            .collect();
+        // `series` follows the series the entry is in, in the series' order, and else the container's list.
+        let series = (next == SERIES)
+            .then(|| self.series.containing(item))
+            .flatten();
+        let mut items: Vec<ItemId> = match series {
+            Some(entries) => (entries.into_iter())
+                .filter(|entry| {
+                    *entry == item
+                        || (self.playback.item(*entry)).is_some_and(|known| {
+                            !known.has_children && self.playback.playable(&station.output, known)
+                        })
+                })
+                .collect(),
+            None => (self.list_order(s, container)?.into_iter())
+                .map(|(_, entry)| entry)
+                .filter(|entry| {
+                    !entry.has_children && self.playback.playable(&station.output, entry)
+                })
+                .map(|entry| entry.id)
+                .collect(),
+        };
         let mut at = items.iter().position(|entry| *entry == item)?;
         if next == SHUFFLE {
             // The pressed item first, the others after it in an order drawn now.
@@ -2322,6 +2391,7 @@ impl Core {
                 profile,
                 &self.behaviours,
                 &self.progresses,
+                &self.series,
             ));
         }
         // What the step asked to keep goes last, as one batch, after what anyone sees or hears.

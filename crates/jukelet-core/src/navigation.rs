@@ -17,6 +17,7 @@ use crate::gesture::{Binds, Gesture};
 use crate::playback::{OnOutput, Origin};
 use crate::profile::{Profile, Profiles};
 use crate::progress::{Progress, Progresses};
+use crate::series::AllSeries;
 use crate::{Effect, Event, Output, SurfaceId};
 use alloc::collections::BTreeMap;
 use alloc::string::String;
@@ -189,6 +190,11 @@ pub(crate) enum Pressed {
     /// The key shows this item, from this placement.
     Item {
         item: ItemId,
+        origin: Option<Origin>,
+    },
+    /// The key continues this series, from this placement.
+    Series {
+        series: ConfigKey,
         origin: Option<Origin>,
     },
 }
@@ -533,6 +539,7 @@ impl Navigation {
         let trail = &mut shown.trail;
         let to = match target {
             Some(Target::Item(item)) => return Pressed::Item { item, origin },
+            Some(Target::Series(series)) => return Pressed::Series { series, origin },
             Some(Target::Profile(profile)) => return Pressed::Profile { profile },
             Some(Target::Action(Action::Volume { by })) => return Pressed::Volume { by },
             Some(Target::Action(Action::PlayPause { replay })) => {
@@ -657,6 +664,7 @@ impl Navigation {
         profile: &Profile,
         behaviours: &Behaviours,
         progresses: &Progresses,
+        series: &AllSeries,
     ) -> Vec<Output> {
         let mut effects = Vec::new();
         for (&surface, shown) in &mut self.surfaces {
@@ -671,6 +679,7 @@ impl Navigation {
                         profile,
                         behaviours,
                         progresses,
+                        series,
                     };
                     let tiles = (page.cells.iter().enumerate())
                         .map(|(key, cell)| {
@@ -753,6 +762,8 @@ struct Lead<'a> {
     behaviours: &'a Behaviours,
     /// How far each profile got in each item, which an item's tile shows for the active profile (F-PRG-7).
     progresses: &'a Progresses,
+    /// The series, which a key of "continue series" is named after and counts the finished entries of.
+    series: &'a AllSeries,
 }
 
 impl Lead<'_> {
@@ -970,6 +981,10 @@ fn tile(
         // A placement without a label of its own is named after its item or its screen.
         Some(Target::Item(item)) => (playback.title(*item), None),
         Some(Target::Screen(to)) => (lead.screens.library.get(to).map(Screen::name), None),
+        Some(Target::Series(series)) => (
+            lead.series.setup(series).map(|setup| setup.name.as_str()),
+            None,
+        ),
         // The configuration names a key of a profile after the profile, and gives it the profile's icon.
         Some(Target::Profile(_)) => (None, None),
         Some(Target::Action(Action::Back)) => (None, Some("↩")),
@@ -990,6 +1005,16 @@ fn tile(
     let live = match target {
         _ if refused => Live::Refused,
         Some(Target::Item(item)) => playback.live(*item),
+        // A key of a series shows what plays when an entry of the series plays.
+        Some(Target::Series(series)) => match playback.now() {
+            Some(now)
+                if (lead.series.playable(series))
+                    .is_some_and(|entries| entries.contains(&now.asked.item)) =>
+            {
+                now.live
+            }
+            _ => Live::Idle,
+        },
         _ => Live::Idle,
     };
     let label = match label.is_empty() {
@@ -1024,6 +1049,19 @@ fn tile(
                 .chain(unavailable.map(|kind| (kind, Corner::TopRight)))
                 .map(|(kind, corner)| Badge { kind, corner })
                 .collect()
+        }
+        // How many entries of the series the active profile finished, of how many (F-PRG-7), in the top right corner:
+        // the busy indicator takes the top left one while an entry starts.
+        Some(Target::Series(series)) => {
+            (lead
+                .series
+                .count(series, lead.progresses, &lead.profile.key))
+            .map(|(done, total)| Badge {
+                kind: BadgeKind::Count { done, total },
+                corner: Corner::TopRight,
+            })
+            .into_iter()
+            .collect()
         }
         // A profile the station does not offer: a press is refused.
         Some(Target::Profile(profile)) if lead.profiles.get(profile).is_none() => vec![Badge {
