@@ -2,6 +2,7 @@
 
 use crate::demo::pages;
 use crate::plugins::{Changes, Linked};
+use jukelet_host::cache::{self, Cache};
 use jukelet_host::clock::SystemClock;
 use jukelet_host::config::managed::Managed;
 use jukelet_host::config::watch::Watcher;
@@ -99,6 +100,9 @@ pub fn start(
     let folder = folder_of(files);
 
     let database = state.map(|folder| folder.join(STATE_DATABASE));
+    // What the sources said of their items, for when they cannot say it (NF-OFF-3, D43). A cache that cannot be made
+    // is said, and the node runs without one: nothing a listener did is in it.
+    let cache = state.map(|folder| Cache::open(&folder.join(cache::FOLDER)));
     // The PINs of the profiles, read once at the start (D26); a file that cannot be read keeps the node from
     // starting, as one that would let a device past a PIN, or never, must not run unseen.
     let identity = state
@@ -112,7 +116,20 @@ pub fn start(
             Some(path) => Box::new(open_state(path)?),
             None => Box::new(MemoryStore::default()),
         };
-        let mut node = Node::start_keeping(&folder, store, &config, &*plugins, Some(media))?;
+        let (cache, unopened) = match cache {
+            Some(Ok(cache)) => (Some(cache), None),
+            Some(Err(reason)) => (None, Some(reason)),
+            None => (None, None),
+        };
+        let mut node = match cache {
+            Some(cache) => {
+                Node::start_cached(&folder, store, cache, &config, &*plugins, Some(media))?
+            }
+            None => Node::start_keeping(&folder, store, &config, &*plugins, Some(media))?,
+        };
+        if let Some(reason) = unopened {
+            crate::say(&format!("{reason}; the node runs without its cache"));
+        }
         if let Some(identity) = identity {
             node.use_identity(identity);
         }

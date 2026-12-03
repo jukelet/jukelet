@@ -27,9 +27,10 @@ Usage: jukeletd demo [--port <port>] [--dir <folder>]
                  applied while the node runs, or reported and left out if it is not valid.
   --state <folder>
                  Where the node keeps what it writes itself: managed.yaml, the changes made through
-                 the panel and the API, which override the configuration value by value, and
-                 state.db, the state of the household. Without it the node keeps no such change and
-                 refuses them, and keeps its state in memory only. Keep it outside the
+                 the panel and the API, which override the configuration value by value,
+                 state.db, the state of the household, and cache, what the sources said of their
+                 items, which may be deleted. Without it the node keeps no such change and refuses
+                 them, and keeps its state in memory only. Keep it outside the
                  configuration folder, or below a folder there whose name starts with a dot.
   --managed <file>
                  That one file by its own path, in place of managed.yaml in --state.
