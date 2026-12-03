@@ -559,10 +559,10 @@ fn an_oops_after_a_list_that_only_set_the_volume_leaves_what_plays() {
     assert_eq!(asked(&press(&mut core, OOPS_KEY)), [Asked::Volume(45)]);
 }
 
-/// A list that changes neither what plays nor the volume keeps nothing (D70, narrowed by the owner on 2026-12-03):
+/// A list that starts nothing and moves no volume keeps nothing (D70, narrowed by the owner on 2026-12-03):
 /// marking the item started by mistake as a favourite leaves that press kept, and an oops still undoes it.
 #[test]
-fn a_list_that_changes_neither_what_plays_nor_the_volume_keeps_the_press_before_it() {
+fn a_list_that_starts_nothing_and_moves_no_volume_keeps_the_press_before_it() {
     let mut document = document();
     document["screens"]["home"]["placements"]["heart"] = json!({ "order": 6, "label": "Heart", "gestures": { "press": [{ "do": "favourite.toggle" }] } });
     let config = config(document);
@@ -682,4 +682,48 @@ fn oops_after_a_folder_that_plays_its_files_returns_what_played() {
         asked(&press(&mut core, OOPS_KEY)),
         [Asked::Play(id(PARTY), 2 * MINUTE)]
     );
+}
+
+/// A list of steps whose `tile.default` enters a folder to play its files waits for the first file as a press does:
+/// with the volume left as it was it keeps nothing at once, and the state before it once the file starts.
+#[test]
+fn oops_after_a_list_that_plays_a_folder_returns_what_played() {
+    for (steps, asked_after) in [
+        (
+            json!([{ "do": "tile.default" }]),
+            vec![Asked::Play(id(PARTY), 2 * MINUTE)],
+        ),
+        (
+            json!([{ "do": "volume.set", "with": { "percent": 20 } }, { "do": "tile.default" }]),
+            vec![Asked::Volume(45), Asked::Play(id(PARTY), 2 * MINUTE)],
+        ),
+    ] {
+        let mut document = document();
+        document["screens"]["home"]["placements"]["folder"] =
+            json!({ "order": 6, "item": FOLDER, "gestures": { "press": steps } });
+        document["behaviours"] = json!({ "folder": { "core.on-enter": "play" } });
+        let config = config(document);
+        let mut core = start(&config);
+        let party = play_of(&press(&mut core, PARTY_KEY));
+        plays(&mut core, party, 2 * MINUTE);
+
+        let asked_for = press(&mut core, 5);
+        assert!(asked_for.contains(&Output::Effect(Effect::ListEntries {
+            surface: DECK,
+            item: id(FOLDER)
+        })));
+        if asked(&asked_for).contains(&Asked::Volume(20)) {
+            volume(&mut core, 20);
+        }
+        let listed = core.step(Input::EntriesListed {
+            surface: DECK,
+            item: id(FOLDER),
+            entries: vec![item(STORY, "Story", Scheme::Http)],
+            released: Default::default(),
+        });
+        assert_eq!(asked(&listed), [Asked::Play(id(STORY), 0)]);
+        plays(&mut core, play_of(&listed), 10_000);
+
+        assert_eq!(asked(&press(&mut core, OOPS_KEY)), asked_after);
+    }
 }
