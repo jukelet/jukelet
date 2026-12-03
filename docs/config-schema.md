@@ -648,14 +648,17 @@ What the first meeting with a YAML reader (`serde-saphyr` 2.2.0, 2026-11-29) set
   with nothing to do, and a key held while the screen, the page, the profile or the configuration changes does nothing
   on its release or for its long press. A wait is then forgotten without its press. The node tells the core the time
   that went by before a key moves, and while a key is down or waits it tells it at every turn of its loop (20 ms)
-  rather than in tenths of a second, so that the gestures keep the household's times to within that.
+  rather than in tenths of a second, so that the gestures keep the household's times to within that. While a key is
+  down or waits, its surface does not dim and its station does not go back to its default profile, and a release
+  counts as someone at the surface as the press did. A device that reports only releases makes a double press with
+  two releases within the window.
   The API's `surface.press` takes `gesture` (`press`, the default, `long-press` or `double-press`) and acts at once:
   it is the client that waited; a double press on a key that binds none does what a press does, once, and a key
   chosen while a key of the device waits does nothing if the waiting press changed what the keys stand for. The API's
   `surface.screen` says of each key whether it binds a double press (`double-press`), and gives the household's times
   (`long-press-ms`, `double-press-ms`), so that the WebUI's virtual surface waits only on those keys, dimmed meanwhile,
-  and with those times; it sends a click held for the time of a long press as a long press, and a click on another
-  key while one waits ends the wait as a press and does nothing more. The draft's
+  and with those times; it sends the primary button held for the time of a long press as a long press, and a click on
+  another key while one waits ends the wait as a press and does nothing more. The draft's
   `press` of its own, `turn` and `turn-press` and lists of steps are not read: lists of steps and `tile.default` come
   with row E2, and a placement with a `press` in its `gestures` is refused as an unknown field.
 - The device in `<output>/<device>` is the identifier the output plugin reports, and it must have the form of a
