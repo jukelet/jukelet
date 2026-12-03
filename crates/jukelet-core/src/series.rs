@@ -229,6 +229,10 @@ pub struct KeptEntry {
     /// How its source last delivered it, so that it plays from the list kept while the source does not answer.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub forms: Vec<Form>,
+    /// Its type as its source said it (`episode`, `track`, …), so that a rule's filter by type selects it before the
+    /// source lists it again (D95). A record written before has none, and one the program does not know is passed over.
+    #[serde(default, rename = "type", skip_serializing_if = "Option::is_none")]
+    pub item_type: Option<String>,
 }
 
 /// An entry of a series as the household sees it: after the corrections.
@@ -451,7 +455,8 @@ impl AllSeries {
                     id: entry.item,
                     title: entry.title.clone(),
                     forms: entry.forms.clone(),
-                    item_type: None,
+                    item_type: (entry.item_type.as_deref())
+                        .and_then(|written| written.parse().ok()),
                     has_children: false,
                     artwork: false,
                 });
@@ -594,6 +599,7 @@ fn generate(order: &Order, seasons: &[ListedSeason]) -> (Vec<KeptSeason>, Vec<Ke
                     season: index,
                     lost: false,
                     forms: entry.item.forms.clone(),
+                    item_type: (entry.item.item_type).map(|item_type| item_type.as_str().into()),
                 });
             }
         }
