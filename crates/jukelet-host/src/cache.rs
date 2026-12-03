@@ -31,6 +31,10 @@ pub const LIVES: Duration = Duration::from_secs(30 * 24 * 3600);
 /// sweep does not write to the card even what a file's time of use is, and the bound drops by the day.
 const USED: Duration = Duration::from_secs(24 * 3600);
 
+/// How old a file being written must be to count as left behind by a write that was cut off: far longer than writing
+/// the largest picture the node's HTTP client takes.
+const LEFT: Duration = Duration::from_secs(3600);
+
 /// The cache in its folder.
 #[derive(Debug, Clone)]
 pub struct Cache {
@@ -223,13 +227,32 @@ impl Cache {
     fn trim(&self) {
         self.trimmed
             .store(seconds(SystemTime::now()), Ordering::Relaxed);
+        // The count is held while the folder is listed and trimmed, so that a write of the other thread is counted
+        // after the trim and not lost in it (found by the review of A3's artwork).
+        let mut held = self
+            .total
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let Ok(entries) = fs::read_dir(&self.items) else {
             return;
         };
+        let now = SystemTime::now();
         let mut files: Vec<(SystemTime, u64, PathBuf)> = entries
             .filter_map(Result::ok)
-            // A file being written, by this thread or another, is not the cache's yet.
-            .filter(|entry| !entry.file_name().to_string_lossy().ends_with(".new"))
+            // A file being written, by this thread or another, is not the cache's yet; one left behind by a write that
+            // was cut off, by a power cut or a crash, is removed once it is older than any write takes.
+            .filter(|entry| {
+                if !entry.file_name().to_string_lossy().ends_with(".new") {
+                    return true;
+                }
+                let modified = entry.metadata().and_then(|meta| meta.modified());
+                if modified
+                    .is_ok_and(|modified| now.duration_since(modified).is_ok_and(|age| age > LEFT))
+                {
+                    let _ = fs::remove_file(entry.path());
+                }
+                false
+            })
             .filter_map(|entry| {
                 let meta = entry.metadata().ok()?;
                 let used = meta.modified().unwrap_or(UNIX_EPOCH);
@@ -248,10 +271,7 @@ impl Cache {
                 total = total.saturating_sub(size);
             }
         }
-        *self
-            .total
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = total;
+        *held = total;
     }
 }
 
@@ -521,6 +541,22 @@ mod tests {
         file.set_modified(SystemTime::now() - LIVES - DAY).unwrap();
         let cache = Cache::open(&path).unwrap();
         assert!(!cache.file(item.id).exists());
+    }
+
+    #[test]
+    fn a_file_left_behind_by_a_write_that_was_cut_off_is_removed_and_one_being_written_is_not() {
+        let path = folder("left");
+        let cache = Cache::open(&path).unwrap();
+        let left = path.join("items/left.picture.new");
+        let writing = path.join("items/writing.json.new");
+        fs::write(&left, b"half").unwrap();
+        fs::write(&writing, b"half").unwrap();
+        let file = fs::File::options().write(true).open(&left).unwrap();
+        file.set_modified(SystemTime::now() - 2 * LEFT).unwrap();
+        drop(cache);
+        let _cache = Cache::open(&path).unwrap();
+        assert!(!left.exists());
+        assert!(writing.exists());
     }
 
     #[test]
