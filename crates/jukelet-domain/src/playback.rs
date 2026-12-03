@@ -198,15 +198,21 @@ impl core::error::Error for NotPlayable {}
 impl Form {
     /// Whether playing the form needs the internet, as far as the form tells: a service's URI does, and so does a
     /// stream at a host that is not on the local network. A host is local when it is `localhost`, an address of a
-    /// private, loopback or link-local range, a name of one label, such as `nas`, or a name under `.local`, `.lan`,
-    /// `.home.arpa` or `.internal`; every other name is taken for one of the internet, which a household that names its own servers otherwise can see
-    /// as an offline badge while the internet is away. A file on the node never does.
+    /// private, loopback, link-local or shared (100.64.0.0/10) range, a name of one label, such as `nas`, or a name
+    /// under `.local`, `.lan`, `.home.arpa` or `.internal`. Any other name is taken for one of the internet: a
+    /// household whose own servers have such names sees their tiles offline while the internet is away. A file on
+    /// the node never needs it.
     pub fn needs_internet(&self) -> bool {
         match self {
             Form::ServiceUri { .. } => true,
             Form::HttpStream { url, .. } => !host_is_local(host_of(url)),
             Form::LocalFile { .. } => false,
         }
+    }
+
+    /// Whether playing the form needs a network at all: everything but a file on the node.
+    pub fn needs_network(&self) -> bool {
+        !matches!(self, Form::LocalFile { .. })
     }
 
     /// How the stream or the file is stored; nothing for a service URI, which the service's client plays.
@@ -276,6 +282,12 @@ pub fn resolve(
 
 /// The host of a URL: what follows the scheme, without a user, a port, a path, a query or a fragment.
 fn host_of(url: &str) -> &str {
+    host_and_port(url).0
+}
+
+/// The host of a URL and its port, if it names one: what follows the scheme, or the `//` of a URL without one, without
+/// a user, a path, a query or a fragment; an IPv6 address without its brackets.
+pub fn host_and_port(url: &str) -> (&str, Option<u16>) {
     let rest = (url.split_once("://").map(|(_, rest)| rest))
         .or_else(|| url.strip_prefix("//"))
         .unwrap_or(url);
@@ -283,10 +295,17 @@ fn host_of(url: &str) -> &str {
     let host = authority
         .rsplit_once('@')
         .map_or(authority, |(_, host)| host);
-    match host.strip_prefix('[') {
-        Some(bracketed) => bracketed.split(']').next().unwrap_or(""),
-        None => host.split(':').next().unwrap_or(""),
-    }
+    let (name, port) = match host.strip_prefix('[') {
+        Some(bracketed) => match bracketed.split_once(']') {
+            Some((name, after)) => (name, after.strip_prefix(':')),
+            None => (bracketed, None),
+        },
+        None => match host.split_once(':') {
+            Some((name, port)) => (name, Some(port)),
+            None => (host, None),
+        },
+    };
+    (name, port.and_then(|port| port.parse().ok()))
 }
 
 fn host_is_local(host: &str) -> bool {
@@ -301,7 +320,13 @@ fn host_is_local(host: &str) -> bool {
         return true;
     }
     if let Ok(ip) = host.parse::<core::net::Ipv4Addr>() {
-        return ip.is_private() || ip.is_loopback() || ip.is_link_local() || ip.is_unspecified();
+        // The shared range of RFC 6598 (100.64.0.0/10), which overlay networks such as Tailscale use at home.
+        let shared = ip.octets()[0] == 100 && (ip.octets()[1] & 0xc0) == 64;
+        return ip.is_private()
+            || ip.is_loopback()
+            || ip.is_link_local()
+            || ip.is_unspecified()
+            || shared;
     }
     if let Ok(ip) = host.parse::<core::net::Ipv6Addr>() {
         let first = ip.segments()[0];
@@ -344,6 +369,7 @@ mod tests {
             "http://Music.LAN./a",
             "http://server.home.arpa/a",
             "http://nas:8080/a",
+            "http://100.101.102.103:8000/radio",
         ] {
             assert!(!stream(url).needs_internet(), "{url}");
         }
@@ -357,6 +383,25 @@ mod tests {
             encoding: Encoding::default(),
         };
         assert!(!file.needs_internet());
+        assert!(!file.needs_network());
+        assert!(service.needs_network());
+    }
+
+    #[test]
+    fn the_host_and_port_of_a_url_are_found_with_or_without_a_scheme() {
+        assert_eq!(
+            host_and_port("//stream.example/a.aac"),
+            ("stream.example", None)
+        );
+        assert_eq!(
+            host_and_port("http://u:p@radio.example.org:8000/x?y"),
+            ("radio.example.org", Some(8000))
+        );
+        assert_eq!(
+            host_and_port("https://[2001:db8::1]:8443/a"),
+            ("2001:db8::1", Some(8443))
+        );
+        assert_eq!(host_and_port("rtsp://cam.example/a"), ("cam.example", None));
     }
 
     use super::*;
