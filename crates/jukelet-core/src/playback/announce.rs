@@ -1,7 +1,7 @@
 //! The announcement service of the core: which announcement plays on an output, in which way, and how what it
 //! interrupted plays again (ADR 0021). [`crate::announce`] describes it for the core's users.
 
-use super::{Attached, Ended, Playback, Session, SessionState};
+use super::{Attached, Ended, Ending, Playback, Session, SessionState};
 use crate::announce::{HEARD_AT_MOST, RESTORE_TRIES, Request, Strategies, Strategy, Unspoken};
 use crate::{Effect, Event, Output, PlayId, STARTING_TIMEOUT, SurfaceId, Transport};
 use alloc::vec;
@@ -55,6 +55,12 @@ pub(super) struct Restoring {
     waited: u64,
     /// Where the session is played again from.
     position_ms: u64,
+}
+
+impl Restoring {
+    pub(super) fn play(&self) -> PlayId {
+        self.play
+    }
 }
 
 impl Attached {
@@ -146,10 +152,12 @@ impl Playback {
             .map_err(Unspoken::NotPlayable)?;
         let session = attached.playing.as_ref();
         let state = session.map(Session::state);
+        // A session that was asked to stop is over, though the output has not said so yet.
+        let stopping = session.is_some_and(|session| session.stopping);
         let no_overlap = session
             .and_then(|session| self.item(session.item()))
             .is_some_and(|item| item.policy.no_overlap);
-        let silent = matches!(state, None | Some(SessionState::Paused));
+        let silent = stopping || matches!(state, None | Some(SessionState::Paused));
         let strategies = attached.strategies;
         let strategy = (Strategy::ORDER.into_iter())
             .find(|strategy| {
@@ -165,11 +173,16 @@ impl Playback {
             .get_mut(output)
             .ok_or(Unspoken::OutputUnavailable)?;
         let mut restore = None;
+        let mut outputs = vec![Output::Event(Event::Announcing {
+            output: output.clone(),
+            strategy,
+        })];
         let title = request.clip.title.clone();
         let effect = match strategy.overlays() {
             true => {
                 if let Some(session) = &mut attached.playing
                     && state == Some(SessionState::Playing)
+                    && !stopping
                 {
                     session.interrupted = true;
                 }
@@ -181,9 +194,17 @@ impl Playback {
                     strategy,
                 }
             }
+            false if stopping => {
+                // The clip takes the output's place, which ends the session as the stop would have.
+                outputs.extend(self.end_replaced(output, None));
+                Effect::PlayClip {
+                    output: output.clone(),
+                    play,
+                    plan,
+                    title,
+                }
+            }
             false => {
-                // The clip takes the output's place: a request the core ended is over with it.
-                attached.ended = None;
                 if let Some(session) = &mut attached.playing {
                     session.detached = true;
                     if state == Some(SessionState::Playing) {
@@ -199,6 +220,14 @@ impl Playback {
                 }
             }
         };
+        let attached = self
+            .outputs
+            .get_mut(output)
+            .ok_or(Unspoken::OutputUnavailable)?;
+        // A clip that takes the output's place ends a request the core ended with it; an overlay does not.
+        if !strategy.overlays() {
+            attached.ended = None;
+        }
         attached.announcing = Some(Active {
             play,
             request,
@@ -207,13 +236,40 @@ impl Playback {
             waited: 0,
             restore,
         });
-        Ok(vec![
-            Output::Event(Event::Announcing {
-                output: output.clone(),
-                strategy,
-            }),
-            Output::Effect(effect),
-        ])
+        outputs.push(Output::Effect(effect));
+        Ok(outputs)
+    }
+
+    /// Ends a session as stopped whose request the output no longer plays as the session's: a clip replaced it, it
+    /// is being played again after one (`restoring`, the request that may still start, which is remembered so that a
+    /// late start of it is stopped), or it was asked to stop before a clip replaced it.
+    pub(super) fn end_replaced(
+        &mut self,
+        output: &ConfigKey,
+        restoring: Option<PlayId>,
+    ) -> Vec<Output> {
+        let Some(attached) = self.outputs.get_mut(output) else {
+            return Vec::new();
+        };
+        attached.forget_restore();
+        let Some(session) = attached.playing.take() else {
+            return Vec::new();
+        };
+        let item = session.item();
+        if let Some(play) = restoring {
+            attached.ended = Some(Ended {
+                play,
+                item,
+                stops: 0,
+            });
+        }
+        self.notes.extend(session.note(true));
+        Self::ended(&mut self.last, output, Ending::Stopped);
+        vec![Output::Event(Event::PlaybackChanged {
+            output: output.clone(),
+            item,
+            state: Transport::Stopped,
+        })]
     }
 
     /// A report about an announcement's clip, or about the request that plays an interrupted session again; nothing
@@ -398,8 +454,9 @@ impl Playback {
         outputs
     }
 
-    /// Plays a paused session that the output no longer holds again from where it is, as a new start.
-    pub(super) fn play_again(&mut self, output: &ConfigKey) -> Vec<Output> {
+    /// Plays a paused session that the output no longer holds again from where it is, as a new start; `surface`
+    /// pressed for it, and is told if it cannot.
+    pub(super) fn play_again(&mut self, output: &ConfigKey, surface: SurfaceId) -> Vec<Output> {
         let Some(session) = self.session(output) else {
             return Vec::new();
         };
@@ -413,7 +470,6 @@ impl Playback {
                 .ok()
         });
         let Some(plan) = plan else {
-            let surface = session.surface;
             return vec![Output::Event(Event::PlayPauseRefused {
                 surface,
                 output: output.clone(),

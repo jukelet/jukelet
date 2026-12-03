@@ -312,7 +312,8 @@ interface output {
     /// Plays the clip over what the device plays, with a strategy the device declared (0.7). The device reports the
     /// clip with `transport-changed` under its number: `playing` when it is heard, `stopped` when it is over or did
     /// not play. What the device played goes on under its own number, as loud as before, and is not reported
-    /// stopped. A device that declared neither strategy answers `not-supported`.
+    /// stopped. `stop` ends the clip too, which is then reported stopped. A device that declared neither strategy
+    /// answers `not-supported`.
     announce: func(device: string, clip: clip, strategy: overlay) -> result<_, error>;
     /// The device's volume, in per cent of its loudest.
     volume: func(device: string) -> result<u8, error>;

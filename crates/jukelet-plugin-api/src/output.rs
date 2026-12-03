@@ -130,8 +130,9 @@ pub trait Output {
     /// Plays the clip over what the device plays, with a strategy the device declared (contract 0.7). The device
     /// reports the clip with [`transport_changed`](crate::host_events::HostEvents::transport_changed) under its
     /// number: `playing` when it is heard, `stopped` when it is over or did not play. What the device played goes on
-    /// under its own number, as loud as before, and is not reported stopped. A device that declared neither strategy
-    /// answers [`Error::NotSupported`], as this default does.
+    /// under its own number, as loud as before, and is not reported stopped. [`stop`](Self::stop) ends the clip too,
+    /// which is then reported stopped. A device that declared neither strategy answers [`Error::NotSupported`], as
+    /// this default does.
     fn announce(&mut self, device: String, clip: Clip, strategy: Overlay) -> Result<(), Error> {
         let _ = (device, clip, strategy);
         Err(Error::NotSupported)

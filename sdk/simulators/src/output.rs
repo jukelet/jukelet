@@ -202,9 +202,13 @@ impl Output for SimulatedOutput {
     fn stop(&mut self, device: String) -> Result<(), Error> {
         let simulated = self.find(&device)?;
         simulated.pending.clear();
+        let clip = simulated.clip.take();
         if let Some(play) = simulated.current.take() {
-            self.host
-                .transport_changed(device, play, Transport::Stopped);
+            (self.host).transport_changed(device.clone(), play, Transport::Stopped);
+        }
+        // A stop ends a clip played over the request as well.
+        if let Some((clip, _)) = clip {
+            (self.host).transport_changed(device, clip.play, Transport::Stopped);
         }
         Ok(())
     }
