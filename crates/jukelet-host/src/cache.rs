@@ -6,7 +6,7 @@
 //! of the sources again. A description is kept for [`LIVES`], as the plugin contract gives no lifetime of its own yet,
 //! and is written again only when it changed or half its life has gone, so that the minute's sweep (D20) does not
 //! wear the card of a board. The folder is kept under its bound by dropping the files that were used least recently
-//! first: a file is used when it is written or read.
+//! first: a file is used when it is written or read, marked so at most once a day.
 
 use jukelet_domain::id::ItemId;
 use jukelet_domain::item::{Item, ItemType};
@@ -15,6 +15,8 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// The name of the cache's folder in the state folder (ADR 0028, D43).
@@ -24,13 +26,22 @@ pub const BOUND: u64 = 256 * 1024 * 1024;
 /// How long a description is kept without its source saying it again (D43).
 pub const LIVES: Duration = Duration::from_secs(30 * 24 * 3600);
 
+/// How long a use of a file is not marked again: a file is marked used at most once a day, so that the minute's
+/// sweep does not write to the card even what a file's time of use is, and the bound drops by the day.
+const USED: Duration = Duration::from_secs(24 * 3600);
+
 /// The cache in its folder.
 #[derive(Debug, Clone)]
 pub struct Cache {
     items: PathBuf,
     bound: u64,
     /// Whether a failure to write was said and no write has succeeded since.
-    said: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    said: Arc<AtomicBool>,
+    /// How many bytes the files hold, as last counted and then changed by what was written and removed.
+    total: Arc<AtomicU64>,
+    /// When the folder was last trimmed, in seconds since 1970: it is trimmed when it is over its bound, and at least
+    /// once a day, so that files unused for a life go.
+    trimmed: Arc<AtomicI64>,
 }
 
 impl Cache {
@@ -47,6 +58,8 @@ impl Cache {
             items,
             bound: BOUND,
             said: Default::default(),
+            total: Default::default(),
+            trimmed: Default::default(),
         };
         cache.trim();
         Ok(cache)
@@ -67,15 +80,24 @@ impl Cache {
     pub fn item(&self, id: ItemId, now: SystemTime) -> Option<Item> {
         let path = self.file(id);
         let kept = read(&path, id);
-        match &kept {
-            Some(kept) if !over(kept.kept_s, now) => {
-                touch(&path);
-                kept.item.to_item(id)
-            }
-            _ => {
-                let _ = fs::remove_file(&path);
-                None
-            }
+        // A file whose words the domain does not take any more, as after a change of the program, is as one that
+        // cannot be read.
+        let item = (kept.as_ref())
+            .filter(|kept| !over(kept.kept_s, now))
+            .and_then(|kept| kept.item.to_item(id));
+        match item {
+            Some(_) => touch(&path),
+            None => self.remove(&path),
+        }
+        item
+    }
+
+    fn remove(&self, path: &Path) {
+        let size = fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
+        if fs::remove_file(path).is_ok() {
+            let total = self.total.load(Ordering::Relaxed);
+            self.total
+                .store(total.saturating_sub(size), Ordering::Relaxed);
         }
     }
 
@@ -102,37 +124,46 @@ impl Cache {
         let text = serde_json::to_vec(&kept).map_err(|error| error.to_string())?;
         // Written beside and renamed, so that a power cut leaves the old file or the new one, never half of one.
         let fresh = path.with_extension("json.new");
+        let before = fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
         let written = fs::File::create(&fresh).and_then(|mut file| {
             file.write_all(&text)?;
             file.sync_all()
         });
-        written
-            .and_then(|()| fs::rename(&fresh, &path))
-            .map_err(|error| {
-                format!(
-                    "the cache file {} cannot be written: {error}",
-                    path.display()
-                )
-            })?;
-        self.said.store(false, std::sync::atomic::Ordering::Relaxed);
-        self.trim();
+        if let Err(error) = written.and_then(|()| fs::rename(&fresh, &path)) {
+            // What was written of it would hold the room a full card lacks.
+            let _ = fs::remove_file(&fresh);
+            return Err(format!(
+                "the cache file {} cannot be written: {error}",
+                path.display()
+            ));
+        }
+        self.said.store(false, Ordering::Relaxed);
+        let size = text.len() as u64;
+        let total = (self.total.load(Ordering::Relaxed) + size).saturating_sub(before);
+        self.total.store(total, Ordering::Relaxed);
+        let trimmed = self.trimmed.load(Ordering::Relaxed);
+        if total > self.bound || seconds(SystemTime::now()).abs_diff(trimmed) > USED.as_secs() {
+            self.trim();
+        }
         Ok(())
     }
 
     /// Whether a failure to write is the first since the last write that succeeded: a folder that cannot be written
     /// is said once, not at every item of every minute's sweep.
     pub fn first_failure(&self) -> bool {
-        !self.said.swap(true, std::sync::atomic::Ordering::Relaxed)
+        !self.said.swap(true, Ordering::Relaxed)
     }
 
     /// Forgets an item its source does not have any more.
     pub fn forget(&self, id: ItemId) {
-        let _ = fs::remove_file(self.file(id));
+        self.remove(&self.file(id));
     }
 
     /// Drops the files not used for a life, as those of items no screen shows any more, and then those used least
     /// recently until the folder is under its bound.
     fn trim(&self) {
+        self.trimmed
+            .store(seconds(SystemTime::now()), Ordering::Relaxed);
         let Ok(entries) = fs::read_dir(&self.items) else {
             return;
         };
@@ -156,6 +187,7 @@ impl Cache {
                 total = total.saturating_sub(size);
             }
         }
+        self.total.store(total, Ordering::Relaxed);
     }
 }
 
@@ -178,10 +210,15 @@ fn read(path: &Path, id: ItemId) -> Option<Kept> {
     (kept.item.id == id.to_string()).then_some(kept)
 }
 
-/// Marks a file as used now, for [`Cache::trim`].
+/// Marks a file as used now, for [`Cache::trim`], unless it was within [`USED`].
 fn touch(path: &Path) {
+    let now = SystemTime::now();
+    let used = fs::metadata(path).and_then(|meta| meta.modified());
+    if used.is_ok_and(|used| now.duration_since(used).unwrap_or_default() < USED) {
+        return;
+    }
     if let Ok(file) = fs::File::options().write(true).open(path) {
-        let _ = file.set_modified(SystemTime::now());
+        let _ = file.set_modified(now);
     }
 }
 
@@ -431,12 +468,12 @@ mod tests {
         };
         for number in 0..3 {
             cache.keep(&item(number), now).unwrap();
-            // Times of use a second apart, which every file system tells apart.
+            // Times of use days ago and a second apart, which every file system tells apart.
             let file = fs::File::options()
                 .write(true)
                 .open(cache.file(item(number).id))
                 .unwrap();
-            file.set_modified(now - Duration::from_secs(10 - u64::from(number)))
+            file.set_modified(now - 3 * DAY + Duration::from_secs(u64::from(number)))
                 .unwrap();
         }
         // Room for two and a half files of this size.
