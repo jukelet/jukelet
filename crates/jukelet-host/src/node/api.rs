@@ -10,6 +10,7 @@ use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::favourite::{Favourite, FavouriteList, Favourites, SetFavourite};
 use jukelet_api::node::{Described, StationDetails};
 use jukelet_api::playback::{Now, NowPlaying, Playing, State, Stop};
+use jukelet_api::rules;
 use jukelet_api::screen::{Used, Users};
 use jukelet_api::series::{
     Entries, Entry as SeriesEntry, Finish, Progress as SeriesProgress, Refresh, Restart, Series,
@@ -21,6 +22,7 @@ use jukelet_api::station::{
 use jukelet_api::stream;
 use jukelet_api::surface::{Gesture, Key, Live, Press, Screen, Shown};
 use jukelet_core::behaviour::{BehaviourKey, Context};
+use jukelet_core::rules::Limit;
 use jukelet_core::{Event, Input, SurfaceId, Transport};
 use jukelet_domain::id::ConfigKey;
 use jukelet_domain::item::ItemType;
@@ -246,6 +248,63 @@ impl Node {
                 reason: Some("no-such-profile".into()),
             }),
         }
+    }
+
+    /// `rules.explain`: what the rules say now on a station for a profile (ADR 0009, D96): the restrictions that apply,
+    /// the ceiling of the volume keys and its rule, and for an item whether a rule denies it.
+    pub fn explain_rules(&self, query: &rules::Explain) -> Result<rules::Explained, Error> {
+        let invalid = |reason: &str, message: String| Error {
+            kind: ErrorKind::Validation,
+            message,
+            reason: Some(reason.into()),
+        };
+        let station = (query.station.as_ref()).unwrap_or(&self.config.stations[0].key);
+        self.station(station)?;
+        let active = (self.core.active_profile(station))
+            .map(|active| &active.key)
+            .expect("the core has an active profile for each station it runs");
+        let profile = query.profile.as_ref().unwrap_or(active);
+        if let Some(item) = query.item
+            && !self.core.knows(item)
+        {
+            return Err(invalid(
+                "no-such-item",
+                format!("the node knows no item '{item}'"),
+            ));
+        }
+        let explained =
+            (self.core.explain_rules(station, profile, query.item)).ok_or_else(|| {
+                invalid(
+                    "no-such-profile",
+                    format!("the profile '{profile}' cannot be chosen on the station '{station}'"),
+                )
+            })?;
+        let restrictions = (explained.applying.iter())
+            .map(|(rule, restriction)| rules::Restriction {
+                rule: rule.clone(),
+                key: restriction.limit.key().into(),
+                value: match &restriction.limit {
+                    Limit::PlayDeny(_) => "deny".into(),
+                    Limit::VolumeMax(percent) => (*percent).into(),
+                },
+                badge: restriction.feedback.badge.as_str().into(),
+            })
+            .collect();
+        Ok(rules::Explained {
+            station: station.clone(),
+            profile: profile.clone(),
+            time_of_day: (explained.minute)
+                .map(|minute| format!("{:02}:{:02}", minute / 60, minute % 60)),
+            restrictions,
+            volume_ceiling: explained.ceiling,
+            volume_ceiling_rule: explained.ceiling_rule,
+            item: query.item.map(|item| rules::ItemVerdict {
+                item,
+                denied_by: (explained.denial.as_ref()).map(|denial| denial.rule.clone()),
+                badge: (explained.denial.as_ref())
+                    .map(|denial| denial.feedback.badge.as_str().into()),
+            }),
+        })
     }
 
     /// `behaviour.explain`: the value of a behaviour in a context, and every place of the cascade that sets one

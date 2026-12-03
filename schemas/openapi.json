@@ -678,6 +678,33 @@
         ],
         "type": "object"
       },
+      "ItemVerdict": {
+        "additionalProperties": false,
+        "description": "Whether an item would play.",
+        "properties": {
+          "badge": {
+            "description": "The badge of the denying restriction's feedback.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "denied-by": {
+            "description": "The rule that denies it; none when no rule does. Whether the station's output can play it is another matter,\nwhich a press finds.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "item": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "item"
+        ],
+        "type": "object"
+      },
       "Key": {
         "additionalProperties": false,
         "description": "What one key shows.",
@@ -1055,6 +1082,120 @@
         "required": [
           "series",
           "profile"
+        ],
+        "type": "object"
+      },
+      "RuleRestriction": {
+        "additionalProperties": false,
+        "description": "A restriction that applies.",
+        "properties": {
+          "badge": {
+            "description": "The badge of its feedback: `limit`, `lock` or `max`.",
+            "type": "string"
+          },
+          "key": {
+            "description": "The restriction key: `play` or `volume.max`.",
+            "type": "string"
+          },
+          "rule": {
+            "description": "The rule that sets it.",
+            "type": "string"
+          },
+          "value": {
+            "description": "Its value: `deny`, or the ceiling in per cent."
+          }
+        },
+        "required": [
+          "rule",
+          "key",
+          "value",
+          "badge"
+        ],
+        "type": "object"
+      },
+      "RulesExplain": {
+        "additionalProperties": false,
+        "description": "`rules.explain`: what the household's rules say now on a station for a profile: every restriction that applies,\nthe ceiling of the volume keys and the rule it comes from, and, for an item, whether a press on it would be refused\nand by which rule. The answer is what the node itself checks a command against, at the time of day it knows.",
+        "properties": {
+          "item": {
+            "description": "An item to check, by its Jukelet identifier: one the node knows, of the configuration or listed by a source.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "profile": {
+            "description": "The profile that acts, one that can be chosen on the station; without it, the station's active profile.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "station": {
+            "description": "The station; without it, the node's first.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "RulesExplained": {
+        "additionalProperties": false,
+        "description": "What the rules say now.",
+        "properties": {
+          "item": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ItemVerdict"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For the item asked about: whether a press on it would play, or be refused and by which rule."
+          },
+          "profile": {
+            "type": "string"
+          },
+          "restrictions": {
+            "description": "Every restriction that applies now, in the order of the rules' keys. When several set one key, the strictest\nwins: any `play: deny` that selects an item, the lowest `volume.max`.",
+            "items": {
+              "$ref": "#/components/schemas/RuleRestriction"
+            },
+            "type": "array"
+          },
+          "station": {
+            "type": "string"
+          },
+          "time-of-day": {
+            "description": "The household's time of day the conditions were evaluated at, `HH:MM`; none before the node has read a clock,\nwhen no condition on the time of day holds.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "volume-ceiling": {
+            "description": "How high the volume keys of the station go for the profile, in per cent.",
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "volume-ceiling-rule": {
+            "description": "The rule whose `volume.max` the ceiling is; none when it is the profile's own.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "station",
+          "profile",
+          "restrictions",
+          "volume-ceiling"
         ],
         "type": "object"
       },
@@ -2004,6 +2145,72 @@
           }
         },
         "summary": "`profile.favourites`: the favourites of a profile, the one it marked last first"
+      }
+    },
+    "/api/v1/queries/rules.explain": {
+      "get": {
+        "operationId": "rules.explain",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "item",
+            "required": false,
+            "schema": {
+              "description": "An item to check, by its Jukelet identifier: one the node knows, of the configuration or listed by a source.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "profile",
+            "required": false,
+            "schema": {
+              "description": "The profile that acts, one that can be chosen on the station; without it, the station's active profile.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "station",
+            "required": false,
+            "schema": {
+              "description": "The station; without it, the node's first.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RulesExplained"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "summary": "`rules.explain`: what the household's rules say now on a station for a profile: every restriction that applies, the ceiling of the volume keys and the rule it comes from, and, for an item, whether a press on it would be refused and by which rule"
       }
     },
     "/api/v1/queries/screen.users": {

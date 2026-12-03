@@ -58,6 +58,7 @@ fn every_operation_has_its_path_and_its_method() {
             "playback.stop",
             "profile.favourites",
             "progress.finish",
+            "rules.explain",
             "screen.users",
             "series.entries",
             "series.refresh",

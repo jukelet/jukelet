@@ -25,6 +25,7 @@ pub mod error;
 pub mod favourite;
 pub mod node;
 pub mod playback;
+pub mod rules;
 pub mod screen;
 pub mod series;
 pub mod station;
