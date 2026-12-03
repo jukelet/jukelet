@@ -718,6 +718,9 @@ pub struct Core {
     /// The state of the generator that draws the order of a shuffled queue. The core has no clock and no source of
     /// chance: the order differs from one press to the next, not from one start of the node to the next.
     draws: u64,
+    /// The number of the last press, on any station: what tells the state before a press, kept for "oops", from that
+    /// of an older press that waited for a container's entries.
+    presses: u64,
 }
 
 /// A station as the core runs it: what is the station's own rather than the household's (ADR 0013).
@@ -748,12 +751,17 @@ struct Station {
     locked: Option<u64>,
     /// What the last press that started something on the station changed, for "oops" (D70).
     before: Option<Before>,
+    /// The number of the latest press whose state was kept for "oops", or of the last oops that ran: the state of an
+    /// older press that waited for a container's entries is not kept once they start.
+    kept_press: u64,
 }
 
 /// What a station's output played and at what volume before a press that started something there, and the record
 /// its owner had of the item the press started (D70, D72).
 #[derive(Debug, Clone)]
 struct Before {
+    /// The number of the press, among those on every station.
+    press: u64,
     /// Milliseconds since the press.
     age: u64,
     /// The request the output played or had paused at the press, which an oops finds still there if the press left
@@ -803,6 +811,7 @@ impl Station {
             failures: 0,
             locked: None,
             before: None,
+            kept_press: 0,
         }
     }
 
@@ -913,6 +922,7 @@ impl Core {
             checks: 0,
             clock: time::Clock::default(),
             draws: 0x9E37_79B9_7F4A_7C15,
+            presses: 0,
         };
         core.settle_ceilings();
         core
@@ -1141,6 +1151,7 @@ impl Core {
         let output = self.stations[s].output.clone();
         self.playback.forget_failure(&output);
         self.entering.remove(&surface);
+        self.presses += 1;
         let pressed = self.stations[s].navigation.press(surface, key, gesture);
         // What the press may change is kept for "oops", unless it is an oops (D70).
         let keeps = match &pressed {
@@ -1155,6 +1166,7 @@ impl Core {
         let steps = matches!(pressed, Pressed::Steps { .. });
         let output = self.stations[s].output.clone();
         let before = keeps.then(|| Before {
+            press: self.presses,
             age: 0,
             play: self.playback.current_play(&output),
             played: self
@@ -1187,8 +1199,10 @@ impl Core {
     /// Keeps `before`, the state of the station `s` before a press, for "oops" (D70), if what the press led to,
     /// `outputs`, started an item, or ran a list of steps without a refusal that moved the volume the output heads
     /// for. A list that did neither, such as one that only marks a favourite or pauses, leaves the press kept before
-    /// it, so that an oops after it still undoes that one, as a single press that starts nothing does. With the state goes the record the item's owner had of the item
-    /// started, and of the entries of its queue after it (D72).
+    /// it, so that an oops after it still undoes that one, as a single press that starts nothing does. The state of a
+    /// press older than the one kept, or than the last oops, is not kept: a press that waited for a container's
+    /// entries does not replace what a later press on another surface of the station kept or undid. With the state
+    /// goes the record the item's owner had of the item started, and of the entries of its queue after it (D72).
     fn keep_before(&mut self, s: usize, mut before: Before, outputs: &[Output], steps: bool) {
         let output = self.stations[s].output.clone();
         let volume_moved = self.volumes.heading(&output) != before.volume;
@@ -1198,7 +1212,8 @@ impl Core {
             _ => None,
         });
         let refused = outputs.iter().any(refuses);
-        if started.is_some() || (steps && !refused && volume_moved) {
+        let latest = before.press >= self.stations[s].kept_press;
+        if latest && (started.is_some() || (steps && !refused && volume_moved)) {
             before.started = started.and_then(|item| {
                 let session = self.playback.session(&output)?;
                 let owner = session.owner.clone();
@@ -1207,6 +1222,7 @@ impl Core {
                     .collect();
                 Some(Started { owner, records })
             });
+            self.stations[s].kept_press = before.press;
             self.stations[s].before = Some(before);
         }
     }
@@ -1289,6 +1305,7 @@ impl Core {
                 }
             }
         }
+        self.stations[s].kept_press = self.presses;
         outputs.push(Output::Event(Event::Undone { surface }));
         outputs
     }

@@ -685,45 +685,130 @@ fn oops_after_a_folder_that_plays_its_files_returns_what_played() {
 }
 
 /// A list of steps whose `tile.default` enters a folder to play its files waits for the first file as a press does:
-/// with the volume left as it was it keeps nothing at once, and the state before it once the file starts.
+/// with the volume left as it was it keeps nothing at once, and the state before it once the file starts. One that
+/// moved the volume is kept at once too, so that an oops undoes the volume when no file starts.
 #[test]
 fn oops_after_a_list_that_plays_a_folder_returns_what_played() {
-    for (steps, asked_after) in [
+    for (moves, plays_a_file, asked_after) in [
+        (false, true, vec![Asked::Play(id(PARTY), 2 * MINUTE)]),
         (
-            json!([{ "do": "tile.default" }]),
-            vec![Asked::Play(id(PARTY), 2 * MINUTE)],
-        ),
-        (
-            json!([{ "do": "volume.set", "with": { "percent": 20 } }, { "do": "tile.default" }]),
+            true,
+            true,
             vec![Asked::Volume(45), Asked::Play(id(PARTY), 2 * MINUTE)],
         ),
+        (true, false, vec![Asked::Volume(45)]),
     ] {
-        let mut document = document();
-        document["screens"]["home"]["placements"]["folder"] =
-            json!({ "order": 6, "item": FOLDER, "gestures": { "press": steps } });
-        document["behaviours"] = json!({ "folder": { "core.on-enter": "play" } });
-        let config = config(document);
-        let mut core = start(&config);
-        let party = play_of(&press(&mut core, PARTY_KEY));
-        plays(&mut core, party, 2 * MINUTE);
-
+        let steps = if moves {
+            json!([{ "do": "volume.set", "with": { "percent": 20 } }, { "do": "tile.default" }])
+        } else {
+            json!([{ "do": "tile.default" }])
+        };
+        let (mut core, party) = with_folder(steps);
         let asked_for = press(&mut core, 5);
         assert!(asked_for.contains(&Output::Effect(Effect::ListEntries {
             surface: DECK,
             item: id(FOLDER)
         })));
-        if asked(&asked_for).contains(&Asked::Volume(20)) {
+        assert_eq!(
+            asked(&asked_for),
+            if moves {
+                vec![Asked::Volume(20)]
+            } else {
+                vec![]
+            }
+        );
+        if moves {
             volume(&mut core, 20);
         }
+        let entries = if plays_a_file {
+            vec![item(STORY, "Story", Scheme::Http)]
+        } else {
+            vec![]
+        };
         let listed = core.step(Input::EntriesListed {
             surface: DECK,
             item: id(FOLDER),
-            entries: vec![item(STORY, "Story", Scheme::Http)],
+            entries,
             released: Default::default(),
         });
-        assert_eq!(asked(&listed), [Asked::Play(id(STORY), 0)]);
-        plays(&mut core, play_of(&listed), 10_000);
-
-        assert_eq!(asked(&press(&mut core, OOPS_KEY)), asked_after);
+        if plays_a_file {
+            assert_eq!(asked(&listed), [Asked::Play(id(STORY), 0)]);
+            plays(&mut core, play_of(&listed), 10_000);
+        } else {
+            // With no file to play the deck shows the folder's list: the oops is pressed on another surface.
+            assert_eq!(asked(&listed), []);
+            plays(&mut core, party, 2 * MINUTE + 10_000);
+            attach_other(&mut core);
+        }
+        let surface = if plays_a_file { DECK } else { OTHER };
+        core.step(Input::KeyDown {
+            surface,
+            key: OOPS_KEY,
+        });
+        let outputs = core.step(Input::KeyUp {
+            surface,
+            key: OOPS_KEY,
+        });
+        assert_eq!(asked(&outputs), asked_after);
     }
+}
+
+/// A station with the party song playing, the deck and a placement of a folder whose files play, with `steps` as its
+/// press.
+fn with_folder(steps: Json) -> (Core, PlayId) {
+    let mut document = document();
+    document["screens"]["home"]["placements"]["folder"] =
+        json!({ "order": 6, "item": FOLDER, "gestures": { "press": steps } });
+    document["behaviours"] = json!({ "folder": { "core.on-enter": "play" } });
+    let config = config(document);
+    let mut core = start(&config);
+    let party = play_of(&press(&mut core, PARTY_KEY));
+    plays(&mut core, party, 2 * MINUTE);
+    (core, party)
+}
+
+/// A second surface of the station.
+const OTHER: SurfaceId = SurfaceId(2);
+
+fn attach_other(core: &mut Core) {
+    core.step(Input::SurfaceAttached {
+        surface: OTHER,
+        grid: Grid::new(1, 6).unwrap(),
+        name: "other".into(),
+        station: key("hall"),
+    });
+}
+
+/// A press that waits for a container's entries does not keep its state once they start if a later press on another
+/// surface of the station kept a state or undid one meanwhile.
+#[test]
+fn a_press_that_waited_for_entries_keeps_nothing_after_a_later_oops() {
+    let (mut core, _) = with_folder(json!([
+        { "do": "volume.set", "with": { "percent": 20 } },
+        { "do": "tile.default" }
+    ]));
+    attach_other(&mut core);
+    press(&mut core, 5);
+    volume(&mut core, 20);
+    core.step(Input::KeyDown {
+        surface: OTHER,
+        key: OOPS_KEY,
+    });
+    let undone = core.step(Input::KeyUp {
+        surface: OTHER,
+        key: OOPS_KEY,
+    });
+    assert_eq!(asked(&undone), [Asked::Volume(45)]);
+    volume(&mut core, 45);
+
+    let listed = core.step(Input::EntriesListed {
+        surface: DECK,
+        item: id(FOLDER),
+        entries: vec![item(STORY, "Story", Scheme::Http)],
+        released: Default::default(),
+    });
+    plays(&mut core, play_of(&listed), 10_000);
+    let outputs = press(&mut core, OOPS_KEY);
+    assert_eq!(asked(&outputs), [], "the folder's press was undone already");
+    assert!(outputs.contains(&Output::Event(Event::OopsRefused { surface: DECK })));
 }
