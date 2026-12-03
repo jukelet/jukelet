@@ -47,8 +47,12 @@ records the run in section 4.
 
 ## 2. Decisions the plan waits for
 
-Only the owner decides these. A stage that depends on an open decision stops at it and asks. The numbers continue
-those of `plan-0.2.md`, so that a decision number names one decision in the whole project.
+Only the owner decides these. A stage that depends on an open decision stops at it and asks. A decision number names
+one decision in the whole project. Since plans are written side by side, a new decision of any plan takes the number
+after the highest one in all of `docs/plan-*.md` (D94 on 2026-12-03), not the one after the last of the plan before.
+Continuing the plan before gave D35 to D42 twice, in `plan-0.2.md` and here, and D47 to D49 twice, here and in
+`plan-0.4.md`; on 2026-12-03 those of the other two plans were renumbered (D77 to D84 and D85 to D94), and these
+kept their numbers, which ADRs 0032 and 0033 cite.
 
 On 2026-12-01 the owner took the Stream Deck Plus out of 0.3: "nie mam sprzętu więc musi wylecieć" (I do not have
 the hardware, so it has to go). The State of D39 says what that settles.

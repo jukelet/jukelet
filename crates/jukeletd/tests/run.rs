@@ -366,7 +366,7 @@ fn a_node_keeps_its_state_in_a_database_in_its_state_folder() {
 }
 
 /// `jukeletd query` asks a running node's API a query and prints its answer as JSON; a query the node refuses, or a
-/// node that is not there, ends the program with the reason (D40 of the plan of 0.2).
+/// node that is not there, ends the program with the reason (D82 of the plan of 0.2).
 #[test]
 fn a_query_is_asked_from_the_command_line() {
     let (_, file) = folder("run-query", CONFIGURATION);

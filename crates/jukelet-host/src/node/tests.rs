@@ -543,7 +543,7 @@ fn a_store_that_fails_is_said_and_the_core_is_told() {
 }
 
 /// The journal of blocked interactions keeps every entry of the last 90 days, and older ones only while it has no more
-/// than a thousand (D41 of the plan of 0.2); a query gives a hundred at a time.
+/// than a thousand (D83 of the plan of 0.2); a query gives a hundred at a time.
 #[test]
 fn the_journal_of_blocked_interactions_keeps_ninety_days_or_a_thousand() {
     const DAY: u64 = 24 * 60 * 60 * 1000;
@@ -696,7 +696,7 @@ fn the_overview_names_every_station_and_each_answers_for_itself() {
     let mut config = parse(HOUSEHOLD, "home.yaml").unwrap();
     let mut kitchen = config.stations[0].clone();
     kitchen.key = "kitchen".parse().unwrap();
-    // A station of its own: no surface of the other's, and another device of the output (D42).
+    // A station of its own: no surface of the other's, and another device of the output (D84).
     kitchen.surfaces.clear();
     kitchen.device = "kitchen".into();
     config.stations.push(kitchen);

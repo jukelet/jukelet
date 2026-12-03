@@ -366,7 +366,7 @@ fn pin(profile: &str, state: &std::path::Path, clear: bool) -> Result<(), String
         );
         return Ok(());
     }
-    // From a terminal the PIN is not shown as it is typed (D36 of the plan of 0.2); from a pipe it is read as it is.
+    // From a terminal the PIN is not shown as it is typed (D78 of the plan of 0.2); from a pipe it is read as it is.
     let line = if std::io::IsTerminal::is_terminal(&std::io::stdin()) {
         eprint!("PIN of '{profile}' (four digits, not shown): ");
         rpassword::read_password()
