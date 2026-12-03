@@ -16,8 +16,8 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// The name of the cache's folder in the state folder (ADR 0028, D43).
@@ -38,8 +38,11 @@ pub struct Cache {
     bound: u64,
     /// Whether a failure to write was said and no write has succeeded since.
     said: Arc<AtomicBool>,
-    /// How many bytes the files hold, as last counted and then changed by what was written and removed.
-    total: Arc<AtomicU64>,
+    /// How many bytes the files hold, as last counted and then changed by what was written and removed. The node's
+    /// thread and the thread of the image service both write, so it is changed under its lock.
+    total: Arc<Mutex<u64>>,
+    /// Why a picture could not be kept, for the node to say: the image service keeps pictures on its own thread.
+    unsaid: Arc<Mutex<Option<String>>>,
     /// When the folder was last trimmed, in seconds since 1970: it is trimmed when it is over its bound, and at least
     /// once a day, so that files unused for a life go.
     trimmed: Arc<AtomicI64>,
@@ -60,6 +63,7 @@ impl Cache {
             bound: BOUND,
             said: Default::default(),
             total: Default::default(),
+            unsaid: Default::default(),
             trimmed: Default::default(),
         };
         cache.trim();
@@ -96,9 +100,11 @@ impl Cache {
     fn remove(&self, path: &Path) {
         let size = fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
         if fs::remove_file(path).is_ok() {
-            let total = self.total.load(Ordering::Relaxed);
-            self.total
-                .store(total.saturating_sub(size), Ordering::Relaxed);
+            let mut total = self
+                .total
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            *total = total.saturating_sub(size);
         }
     }
 
@@ -146,8 +152,14 @@ impl Cache {
         }
         self.said.store(false, Ordering::Relaxed);
         let size = text.len() as u64;
-        let total = (self.total.load(Ordering::Relaxed) + size).saturating_sub(before);
-        self.total.store(total, Ordering::Relaxed);
+        let total = {
+            let mut total = self
+                .total
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            *total = (*total + size).saturating_sub(before);
+            *total
+        };
         let trimmed = self.trimmed.load(Ordering::Relaxed);
         if total > self.bound || seconds(SystemTime::now()).abs_diff(trimmed) > USED.as_secs() {
             self.trim();
@@ -180,14 +192,30 @@ impl Cache {
         Some(bytes)
     }
 
-    /// Keeps the bytes of the artwork of an item, unless the cache holds the same.
-    pub fn keep_artwork(&self, id: ItemId, bytes: &[u8]) -> Result<(), String> {
+    /// Keeps the bytes of the artwork of an item, unless the cache holds the same. A failure that is the first since
+    /// the last write that succeeded is kept for [`Cache::take_unsaid`].
+    pub fn keep_artwork(&self, id: ItemId, bytes: &[u8]) {
         let path = self.picture(id);
         if fs::read(&path).is_ok_and(|kept| kept == bytes) {
             touch(&path);
-            return Ok(());
+            return;
         }
-        self.write(&path, bytes)
+        if let Err(error) = self.write(&path, bytes)
+            && self.first_failure()
+        {
+            *self
+                .unsaid
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(error);
+        }
+    }
+
+    /// Why a picture could not be kept, if that was not said yet.
+    pub fn take_unsaid(&self) -> Option<String> {
+        self.unsaid
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take()
     }
 
     /// Drops the files not used for a life, as those of items no screen shows any more, and then those used least
@@ -200,6 +228,8 @@ impl Cache {
         };
         let mut files: Vec<(SystemTime, u64, PathBuf)> = entries
             .filter_map(Result::ok)
+            // A file being written, by this thread or another, is not the cache's yet.
+            .filter(|entry| !entry.file_name().to_string_lossy().ends_with(".new"))
             .filter_map(|entry| {
                 let meta = entry.metadata().ok()?;
                 let used = meta.modified().unwrap_or(UNIX_EPOCH);
@@ -218,7 +248,10 @@ impl Cache {
                 total = total.saturating_sub(size);
             }
         }
-        self.total.store(total, Ordering::Relaxed);
+        *self
+            .total
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = total;
     }
 }
 
