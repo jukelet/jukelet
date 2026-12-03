@@ -7,7 +7,7 @@ use jukelet_core::{
     Core, Effect, Event, Input, Output, PlayId, Setup, StationSetup, SurfaceId, Transport,
 };
 use jukelet_domain::id::{ConfigKey, ItemId};
-use jukelet_domain::item::Item;
+use jukelet_domain::item::{Item, ItemType};
 use jukelet_domain::layout::Grid;
 use jukelet_domain::playback::{Accepts, Encoding, Form, Scheme};
 use jukelet_domain::tile::{Live, Tile};
@@ -18,6 +18,9 @@ const PARTY: &str = "itm_0000000000000000000000000a";
 const LULLABY: &str = "itm_0000000000000000000000000b";
 /// An item the speaker cannot play.
 const FAR: &str = "itm_0000000000000000000000000c";
+/// A folder with no form of its own, and a file in it.
+const FOLDER: &str = "itm_0000000000000000000000000d";
+const STORY: &str = "itm_0000000000000000000000000e";
 /// The keys of the deck of 1 × 6.
 const PARTY_KEY: usize = 0;
 const QUIET_KEY: usize = 1;
@@ -121,6 +124,14 @@ fn setup(config: &Config) -> Setup {
             item(PARTY, "Party", Scheme::Http),
             item(LULLABY, "Lullaby", Scheme::Http),
             item(FAR, "Far away", Scheme::Https),
+            Item {
+                id: id(FOLDER),
+                title: "Stories".into(),
+                forms: Vec::new(),
+                item_type: Some(ItemType::Folder),
+                has_children: true,
+                artwork: false,
+            },
         ],
         transformers: Vec::new(),
         behaviours: config.behaviours.clone(),
@@ -593,5 +604,38 @@ fn an_oops_after_the_same_item_was_started_again_plays_it_from_where_it_was() {
         asked(&press(&mut core, OOPS_KEY)),
         [Asked::Play(id(PARTY), 4 * MINUTE)],
         "the volume did not change"
+    );
+}
+
+/// A folder whose files play at the press (D74) starts one only once its source lists them: the state before the press
+/// is kept then, and oops brings back what played.
+#[test]
+fn oops_after_a_folder_that_plays_its_files_returns_what_played() {
+    let mut document = document();
+    document["screens"]["home"]["placements"]["folder"] = json!({ "order": 6, "item": FOLDER });
+    document["behaviours"] = json!({ "folder": { "core.on-enter": "play" } });
+    let config = config(document);
+    let mut core = start(&config);
+    let party = play_of(&press(&mut core, PARTY_KEY));
+    plays(&mut core, party, 2 * MINUTE);
+
+    let asked_for = press(&mut core, 5);
+    assert!(asked_for.contains(&Output::Effect(Effect::ListEntries {
+        surface: DECK,
+        item: id(FOLDER)
+    })));
+    let listed = core.step(Input::EntriesListed {
+        surface: DECK,
+        item: id(FOLDER),
+        entries: vec![item(STORY, "Story", Scheme::Http)],
+        released: Default::default(),
+    });
+    assert_eq!(asked(&listed), [Asked::Play(id(STORY), 0)]);
+    plays(&mut core, play_of(&listed), 10_000);
+
+    // The volume did not change; had the press kept nothing, oops would undo the party song's own press and stop.
+    assert_eq!(
+        asked(&press(&mut core, OOPS_KEY)),
+        [Asked::Play(id(PARTY), 2 * MINUTE)]
     );
 }

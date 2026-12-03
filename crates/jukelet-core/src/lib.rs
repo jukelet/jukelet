@@ -850,6 +850,10 @@ struct Entering {
     /// The collection whose rule takes the entries of the container listed (F-COL-1); none for a container entered
     /// itself.
     collection: Option<ItemId>,
+    /// The state of the station before the press, for "oops" (D70), while the entries an entry of which the press
+    /// plays are listed. It does not age meanwhile: a source answers within seconds, and the household's time is
+    /// minutes.
+    before: Option<Before>,
 }
 
 /// What a press on a container does (`core.on-enter`, F-BEH-2; D74).
@@ -1160,27 +1164,43 @@ impl Core {
             started: None,
         });
         let outputs = self.pressed(s, surface, key, pressed);
-        if let Some(mut before) = before {
-            // The item left playing: the last of those a list started.
-            let started = outputs.iter().rev().find_map(|output| match output {
-                Output::Effect(Effect::Play { item, .. }) => Some(*item),
-                _ => None,
-            });
-            let refused = outputs.iter().any(refuses);
-            if started.is_some() || (steps && !refused) {
-                before.started = started.and_then(|item| {
-                    let session = self.playback.session(&output)?;
-                    let owner = session.owner.clone();
-                    let records = (core::iter::once(item)
-                        .chain(session.following().iter().copied()))
-                    .map(|entry| (entry, self.progresses.get(&owner, entry).copied()))
-                    .collect();
-                    Some(Started { owner, records })
-                });
-                self.stations[s].before = Some(before);
+        if let Some(before) = before {
+            // A container entered to play its entries starts one once its source lists them (D74): the state before
+            // the press waits with the press, and is kept if an entry starts then.
+            let played = (outputs.iter())
+                .any(|output| matches!(output, Output::Effect(Effect::Play { .. })));
+            match self.entering.get_mut(&surface) {
+                Some(entering) if !steps && !played && entering.then == Enter::Entries => {
+                    entering.before = Some(before);
+                }
+                _ => self.keep_before(s, before, &outputs, steps),
             }
         }
         outputs
+    }
+
+    /// Keeps `before`, the state of the station `s` before a press, for "oops" (D70), if what the press led to,
+    /// `outputs`, started an item, or ran a list of steps without a refusal. With it goes the record the item's owner
+    /// had of the item started, and of the entries of its queue after it (D72).
+    fn keep_before(&mut self, s: usize, mut before: Before, outputs: &[Output], steps: bool) {
+        let output = self.stations[s].output.clone();
+        // The item left playing: the last of those a list started.
+        let started = outputs.iter().rev().find_map(|output| match output {
+            Output::Effect(Effect::Play { item, .. }) => Some(*item),
+            _ => None,
+        });
+        let refused = outputs.iter().any(refuses);
+        if started.is_some() || (steps && !refused) {
+            before.started = started.and_then(|item| {
+                let session = self.playback.session(&output)?;
+                let owner = session.owner.clone();
+                let records = (core::iter::once(item).chain(session.following().iter().copied()))
+                    .map(|entry| (entry, self.progresses.get(&owner, entry).copied()))
+                    .collect();
+                Some(Started { owner, records })
+            });
+            self.stations[s].before = Some(before);
+        }
     }
 
     /// "Oops" on the station `s` (D70 to D73). What the station's output played before the last press that started
@@ -1443,6 +1463,7 @@ impl Core {
                             from,
                             then,
                             collection: None,
+                            before: None,
                         },
                     );
                     return vec![Output::Effect(Effect::ListEntries { surface, item })];
@@ -2190,9 +2211,17 @@ impl Core {
             None => (item, entries),
         };
         let Entering {
-            key, from, then, ..
+            key,
+            from,
+            then,
+            before,
+            ..
         } = entering;
-        self.entries_in(s, surface, key, container, from, then, entries)
+        let outputs = self.entries_in(s, surface, key, container, from, then, entries);
+        if let Some(before) = before {
+            self.keep_before(s, before, &outputs, false);
+        }
+        outputs
     }
 
     /// The entries of `container`, entered with `key` on `surface` of the station `s`, are listed, or the first of
@@ -2299,6 +2328,7 @@ impl Core {
                         from: origin,
                         then,
                         collection: Some(item),
+                        before: None,
                     },
                 );
                 return vec![Output::Effect(Effect::ListEntries { surface, item: of })];
