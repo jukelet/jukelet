@@ -615,35 +615,48 @@ impl Node {
                 true => "the node has a network again".to_owned(),
             });
         }
-        if internet != self.told.internet && local {
-            self.log.push(match internet {
-                false => "the internet cannot be reached: the tiles that need it are offline until it is back".to_owned(),
-                true => "the internet is back: the tiles that need it play again".to_owned(),
+        // That the internet is away is said while the node has a network, and that it is back only after that was said
+        // (found by the review of A2).
+        let said_away = match local {
+            true => !internet,
+            false => self.told.said_away,
+        };
+        if said_away != self.told.said_away {
+            self.log.push(match said_away {
+                true => "the internet cannot be reached: the tiles that need it are offline until it is back"
+                    .to_owned(),
+                false => "the internet is back: the tiles that need it play again".to_owned(),
             });
         }
-        let back = internet && !self.told.internet;
+        // The sources are asked before the core is told, so that it gets what they say now (found by the review of A2).
+        if internet
+            && local
+            && !(self.told.internet && self.told.local)
+            && !self.unreached.is_empty()
+        {
+            self.describe_unreached();
+        }
         // A source that says it cannot reach its service may be the first to see the network go.
         if let Some(probe) = &self.probe
             && self.away.difference(&self.told.away).next().is_some()
         {
             probe.ask();
         }
-        if internet == self.told.internet && local == self.told.local && self.away == self.told.away
-        {
-            return;
-        }
-        self.told = Told {
+        let told = Told {
             local,
             internet,
+            said_away,
             away: self.away.clone(),
         };
+        if told == self.told {
+            return;
+        }
+        self.told = told;
         self.step(Input::Connectivity {
+            network: local,
             internet,
             unreached: self.away.iter().copied().collect(),
         });
-        if back && !self.unreached.is_empty() {
-            self.describe_unreached();
-        }
     }
 
     /// Gives the node the PINs of the profiles, which it checks when a device switches to a profile with one
@@ -1566,6 +1579,10 @@ impl Node {
                             ));
                         }
                         Event::StartTimedOut { output, item } => {
+                            // A start that never became audible may be a stream the network no longer brings.
+                            if let Some(probe) = &self.probe {
+                                probe.ask();
+                            }
                             let title = self.titles.get(item).map_or("an item", String::as_str);
                             let seconds = jukelet_core::STARTING_TIMEOUT.as_secs();
                             self.log.push(format!(
@@ -2548,6 +2565,10 @@ impl Node {
             self.handed(output, stream);
         }
         if let Err(reason) = result {
+            // A start that failed may be the first to see the network go (ADR 0018).
+            if let Some(probe) = &self.probe {
+                probe.ask();
+            }
             // The core takes the request for a start that failed, and the log line of that names the reason.
             self.refusal = Some(reason);
             self.step(Input::TransportChanged {
@@ -2965,9 +2986,12 @@ fn describe(
 
 /// What the core and the log were last told of the connections; at first, that everything is there, as the core
 /// takes it to be.
+#[derive(PartialEq, Eq)]
 struct Told {
     local: bool,
     internet: bool,
+    /// Whether the log said that the internet is away, and not yet that it is back.
+    said_away: bool,
     away: BTreeSet<ItemId>,
 }
 
@@ -2976,6 +3000,7 @@ impl Default for Told {
         Self {
             local: true,
             internet: true,
+            said_away: false,
             away: BTreeSet::new(),
         }
     }
