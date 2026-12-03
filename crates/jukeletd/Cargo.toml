@@ -27,3 +27,7 @@ jukelet-plugin-streamdeck = { workspace = true }
 rpassword = { workspace = true }
 serde_json = { workspace = true, features = ["std"] }
 ureq = { workspace = true }
+
+[dev-dependencies]
+jukelet-core = { workspace = true }
+rusqlite = { workspace = true }
