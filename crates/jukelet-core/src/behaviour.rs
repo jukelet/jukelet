@@ -341,7 +341,7 @@ pub const CONTAINER: &str = "container";
 pub const NONE: &str = "none";
 pub const SHUFFLE: &str = "shuffle";
 pub const SERIES: &str = "series";
-const NEXTS: [&str; 4] = [CONTAINER, NONE, SHUFFLE, SERIES];
+pub(crate) const NEXTS: [&str; 4] = [CONTAINER, NONE, SHUFFLE, SERIES];
 /// The item types whose rungs set [`ON_ENTER`], [`SORT`] and [`NEXT`]: the kinds of items that hold entries.
 pub const CONTAINERS: [ItemType; 4] = [
     ItemType::Album,

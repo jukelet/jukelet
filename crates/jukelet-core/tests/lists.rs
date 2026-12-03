@@ -256,7 +256,7 @@ fn on_enter_play_plays_a_container_its_source_can_play_as_a_whole() {
         output: key("speaker"),
         item: id(ALBUM),
     }));
-    // A folder has no form to play as a whole: it is listed.
+    // A folder has no form to play as a whole: its entries are listed, and the first plays (D74).
     let folder = core.step(press(1));
     assert_eq!(
         effects(&folder),
@@ -264,6 +264,20 @@ fn on_enter_play_plays_a_container_its_source_can_play_as_a_whole() {
             surface: DECK,
             item: id(FOLDER)
         }]
+    );
+    let listed = core.step(Input::EntriesListed {
+        surface: DECK,
+        item: id(FOLDER),
+        entries: entries(),
+    });
+    assert!(events(&listed).contains(&&Event::PlayRequested {
+        surface: DECK,
+        output: key("speaker"),
+        item: id(ZEBRA),
+    }));
+    assert!(
+        (shown(&listed)).is_none_or(|(screen, _)| screen == ScreenId::Library(key("home"))),
+        "the surface stays where it was"
     );
     // By default an album is listed too.
     let mut core = start(&config(json!({})));
@@ -275,6 +289,76 @@ fn on_enter_play_plays_a_container_its_source_can_play_as_a_whole() {
             item: id(ALBUM)
         }]
     );
+}
+
+/// Enters the folder with `core.on-enter: play` and what `extra` sets for folders, and answers with `entries`.
+fn play_folder(extra: Json, entries: Vec<Item>) -> Vec<Output> {
+    let mut folder = json!({ "core.on-enter": "play" });
+    merge(&mut folder, extra);
+    let mut core = start(&config(json!({ "behaviours": { "folder": folder } })));
+    core.step(press(1));
+    core.step(Input::EntriesListed {
+        surface: DECK,
+        item: id(FOLDER),
+        entries,
+    })
+}
+
+fn played(outputs: &[Output]) -> Option<ItemId> {
+    events(outputs).into_iter().find_map(|event| match event {
+        Event::PlayRequested { item, .. } => Some(*item),
+        _ => None,
+    })
+}
+
+#[test]
+fn entries_played_from_a_container_start_as_its_list_and_core_next_say() {
+    // The first in the list's order, which `core.sort` sets.
+    let by_title = play_folder(json!({ "core.sort": "title" }), entries());
+    assert_eq!(played(&by_title), Some(id(APPLE)));
+    // With `shuffle`, one drawn at the press, never a container.
+    let shuffled = play_folder(json!({ "core.next": "shuffle" }), entries());
+    let first = played(&shuffled).expect("an entry plays");
+    assert!([id(ZEBRA), id(APPLE), id(MANGO)].contains(&first));
+}
+
+#[test]
+fn a_container_whose_entries_do_not_play_is_listed_instead() {
+    let unplayable: Vec<Item> = (entries().into_iter())
+        .map(|mut entry| {
+            if !entry.has_children {
+                entry.forms = vec![Form::ServiceUri {
+                    service: "spotify".parse().unwrap(),
+                    uri: format!("spotify:track:{}", entry.title),
+                }];
+            }
+            entry
+        })
+        .collect();
+    let outputs = play_folder(json!({}), unplayable);
+    assert_eq!(played(&outputs), None);
+    assert_eq!(shown(&outputs).unwrap().0, ScreenId::Children(id(FOLDER)));
+}
+
+#[test]
+fn a_container_entered_to_play_while_the_output_is_away_is_listed() {
+    let mut core = Core::new(setup(&config(
+        json!({ "behaviours": { "folder": { "core.on-enter": "play" } } }),
+    )));
+    core.step(Input::SurfaceAttached {
+        surface: DECK,
+        grid: Grid::new(2, 3).unwrap(),
+        name: "deck".into(),
+        station: "home".parse().unwrap(),
+    });
+    core.step(press(1));
+    let outputs = core.step(Input::EntriesListed {
+        surface: DECK,
+        item: id(FOLDER),
+        entries: entries(),
+    });
+    assert_eq!(played(&outputs), None);
+    assert_eq!(shown(&outputs).unwrap().0, ScreenId::Children(id(FOLDER)));
 }
 
 #[test]
