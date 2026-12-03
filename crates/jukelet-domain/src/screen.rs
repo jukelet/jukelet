@@ -114,6 +114,9 @@ pub enum Action {
     /// `playback.previous`: the item from its start, after its first seconds; else the item before it in the session
     /// (F-ACT-3).
     Previous,
+    /// `favourite.toggle`: the item that the station's output plays or holds paused becomes a favourite of the
+    /// station's active profile, or stops being one (F-ACT-14, D66).
+    Favourite,
 }
 
 /// Which item the key of play and pause plays again when nothing of Jukelet's plays or is paused (D19).

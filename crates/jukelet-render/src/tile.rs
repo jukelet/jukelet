@@ -257,6 +257,12 @@ fn draw(
                     colour: theme.foreground,
                     text: false,
                 },
+                // A heart in the theme's red, as the PoC's key of favourites has it.
+                BadgeKind::Favourite => Mark {
+                    sign: "❤",
+                    colour: theme.warning,
+                    text: false,
+                },
                 BadgeKind::Count { .. } => unreachable!("a count is drawn above"),
                 BadgeKind::Owner { mark, .. } => match mark {
                     OwnerMark::Emoji(emoji) => Mark {

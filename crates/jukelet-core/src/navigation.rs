@@ -13,6 +13,7 @@
 //! surface that shows it goes back to the newest screen of its history that is left, or home.
 
 use crate::behaviour::{Behaviours, Context, ICON, LABEL, Value};
+use crate::favourite::Favourites;
 use crate::gesture::{Binds, Gesture};
 use crate::playback::{OnOutput, Origin};
 use crate::profile::{Profile, Profiles};
@@ -187,6 +188,8 @@ pub(crate) enum Pressed {
     /// The key plays the next item of the station's session, or the one before.
     Next,
     Previous,
+    /// The key marks what the station's output plays as a favourite of the active profile, or takes the mark away.
+    Favourite,
     /// The key shows this item, from this placement.
     Item {
         item: ItemId,
@@ -549,6 +552,7 @@ impl Navigation {
             Some(Target::Action(Action::Digit { digit })) => return Pressed::Digit { digit },
             Some(Target::Action(Action::Next)) => return Pressed::Next,
             Some(Target::Action(Action::Previous)) => return Pressed::Previous,
+            Some(Target::Action(Action::Favourite)) => return Pressed::Favourite,
             Some(Target::Screen(to)) if self.screens.library.contains_key(&to) => {
                 trail.visit(ScreenId::Library(to))
             }
@@ -657,6 +661,7 @@ impl Navigation {
     /// which only a setup that did not pass validation can cause, is shown empty keys.
     /// The tiles of every surface that changed since it was last sent them, with what plays now, the station's
     /// profiles and its active one, who sees items with the names and icons the behaviours give them.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn refresh(
         &mut self,
         playback: OnOutput<'_>,
@@ -664,6 +669,7 @@ impl Navigation {
         profile: &Profile,
         behaviours: &Behaviours,
         progresses: &Progresses,
+        favourites: &Favourites,
         series: &AllSeries,
     ) -> Vec<Output> {
         let mut effects = Vec::new();
@@ -679,6 +685,7 @@ impl Navigation {
                         profile,
                         behaviours,
                         progresses,
+                        favourites,
                         series,
                     };
                     let tiles = (page.cells.iter().enumerate())
@@ -762,6 +769,9 @@ struct Lead<'a> {
     behaviours: &'a Behaviours,
     /// How far each profile got in each item, which an item's tile shows for the active profile (F-PRG-7).
     progresses: &'a Progresses,
+    /// The favourites of each profile, which an item's tile and the key of favourites show for the active profile
+    /// (F-ACT-14).
+    favourites: &'a Favourites,
     /// The series, which a key of "continue series" is named after and counts the finished entries of.
     series: &'a AllSeries,
 }
@@ -919,11 +929,18 @@ fn shows(
                     true => now.asked.title.clone(),
                     false => label.into(),
                 };
+                // Whether what plays is a favourite of the active profile (D67), in the top left corner, since the top
+                // right one is the owner's: the busy indicator covers it while the item starts.
+                let favourite =
+                    (lead.favourites.is(&lead.profile.key, now.asked.item)).then_some(Badge {
+                        kind: BadgeKind::Favourite,
+                        corner: Corner::TopLeft,
+                    });
                 Tile {
                     icon: icon.cloned(),
                     label,
                     live: now.live,
-                    badges: owner(lead, playback).into_iter().collect(),
+                    badges: favourite.into_iter().chain(owner(lead, playback)).collect(),
                     widget: Some(widget),
                     double_press: false,
                 }
@@ -999,6 +1016,14 @@ fn tile(
         Some(Target::Action(Action::PlayPause { .. })) => (None, Some("▶️")),
         Some(Target::Action(Action::Next)) => (None, Some("⏭")),
         Some(Target::Action(Action::Previous)) => (None, Some("⏮")),
+        // Whether what the station's output plays or holds paused is a favourite of the active profile (D67): what a
+        // press would undo. With nothing there, the empty heart, which a press does not fill.
+        Some(Target::Action(Action::Favourite)) => match playback.session() {
+            Some(session) if lead.favourites.is(&lead.profile.key, session.item()) => {
+                (None, Some("❤️"))
+            }
+            _ => (None, Some("🤍")),
+        },
         // Composed by `shows`; a widget's own label and icon are what it shows while it has nothing to show.
         Some(Target::Widget(_)) | None => (None, None),
     };
@@ -1024,7 +1049,9 @@ fn tile(
     // "Back", "home" and the volume have an icon of their own unless the placement gives one. Play and pause shows
     // what a press does, whatever the placement gives.
     let icon = match target {
-        Some(Target::Action(Action::PlayPause { .. })) => own.map(|icon| Icon::Emoji(icon.into())),
+        Some(Target::Action(Action::PlayPause { .. } | Action::Favourite)) => {
+            own.map(|icon| Icon::Emoji(icon.into()))
+        }
         _ => icon
             .cloned()
             .or_else(|| own.map(|icon| Icon::Emoji(icon.into()))),
@@ -1040,13 +1067,17 @@ fn tile(
                 Progress { position_ms, .. } if *position_ms > 0 => Some(BadgeKind::InProgress),
                 _ => None,
             });
-            // What needs a connection that is away is offline, whether the node knows it or not (ADR 0018).
+            // What needs a connection that is away is offline, whether the node knows it or not (ADR 0018). Either
+            // says why a press does nothing, and goes before the mark of a favourite in their corner (D67).
             let unavailable = match playback.offline(*item) {
                 true => Some(BadgeKind::Offline),
                 false => (playback.title(*item).is_none()).then_some(BadgeKind::Unavailable),
             };
+            let top_right = unavailable.or_else(|| {
+                (lead.favourites.is(&lead.profile.key, *item)).then_some(BadgeKind::Favourite)
+            });
             (kind.into_iter().map(|kind| (kind, Corner::TopLeft)))
-                .chain(unavailable.map(|kind| (kind, Corner::TopRight)))
+                .chain(top_right.map(|kind| (kind, Corner::TopRight)))
                 .map(|(kind, corner)| Badge { kind, corner })
                 .collect()
         }
