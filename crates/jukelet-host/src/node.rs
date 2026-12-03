@@ -1443,6 +1443,9 @@ impl Node {
             .collect();
         for id in &settled {
             self.unreached.remove(id);
+            // Its artwork that could not be had while its source was away is asked for again at once (found by the
+            // review of A3's artwork).
+            self.pictures.renew(*id);
         }
         // An item still out of reach is so for the reason its source gives now.
         for id in batch {
@@ -2654,6 +2657,13 @@ impl Node {
             // node does not know whether the source hands its picture over: the cache gives it until the source
             // describes the item (found by the review of A3's artwork).
             None if self.from_cache.contains(&item) => Had::Kept,
+            // Had before in this run and kept: its source is not asked again for it (found by the review of A3's
+            // artwork).
+            None if self.pictures.had(item)
+                && (self.cache.as_ref()).is_some_and(|cache| cache.has_artwork(item)) =>
+            {
+                Had::Kept
+            }
             Some(url) => Had::Url(url.clone()),
             None => {
                 let at = (self.config.items.iter())
