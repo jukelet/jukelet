@@ -207,7 +207,8 @@ fn a_node_of_the_household_waits_for_a_source_that_answers_later() {
     press(&mut node, &plugins, 0);
     assert_eq!(
         shown(&node).0,
-        "@screen/home".to_owned().replace("@screen/", "")
+        "home",
+        "the deck stays home while a source is waited for"
     );
     for _ in 0..2 {
         node.advance(std::time::Duration::from_millis(20));

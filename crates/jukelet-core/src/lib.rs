@@ -2299,14 +2299,9 @@ impl Core {
                 self.playback.item(item).cloned()
             })
         });
+        let own = configured.is_some();
         let (nodes, entries) = match configured {
             None => (nodes, entries),
-            // A node of the household's that shows nothing, as one whose items the node does not know, is refused
-            // rather than opened empty.
-            Some(Some((nodes, entries))) if nodes.is_empty() && entries.is_empty() => {
-                self.stations[s].navigation.refuse(surface, exploring.key);
-                return vec![Output::Event(Event::NodeNotListed { surface, node })];
-            }
             Some(Some(branch)) => branch,
             // A node the tree no longer has, as after a change of the configuration.
             Some(None) => {
@@ -2320,7 +2315,20 @@ impl Core {
             entries,
         };
         self.stations[s].trees.insert(node.clone(), branch);
-        let screen = self.tree_screen(s, &node);
+        // A node of the household's that would show nothing, as one whose items the node does not know or whose
+        // entries are all hidden for the profile, is refused rather than opened empty.
+        let empty = (self.stations[s].trees.get(&node))
+            .is_some_and(|branch| branch.nodes.is_empty())
+            && self
+                .tree_order(s, &node)
+                .is_some_and(|entries| entries.is_empty());
+        let screen = match own && empty {
+            true => {
+                self.stations[s].trees.remove(&node);
+                None
+            }
+            false => self.tree_screen(s, &node),
+        };
         let navigation = &mut self.stations[s].navigation;
         let outputs = match screen {
             Some(screen) => navigation.open(surface, ScreenId::Tree(node), screen),
