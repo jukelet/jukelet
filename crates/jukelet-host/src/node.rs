@@ -1753,6 +1753,12 @@ impl Node {
                             "a key asked for the volume {asked} on '{output}', above the station's ceiling; it is \
                              set to {ceiling}"
                         )),
+                        Event::Undone { .. } => self
+                            .log
+                            .push("oops: what played before the last press is back".into()),
+                        Event::OopsRefused { .. } => self
+                            .log
+                            .push("oops was refused: no press to undo within the household's time".into()),
                         Event::StepsRefused { step, .. } => self.log.push(format!(
                             "a press was refused at its step {}, and none of its steps ran",
                             step + 1

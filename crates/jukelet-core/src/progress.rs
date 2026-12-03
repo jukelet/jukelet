@@ -181,6 +181,28 @@ impl Progresses {
         })
     }
 
+    /// Puts back the record `profile` had of `item`, or none, as "oops" does (D72). Returns the write that keeps it,
+    /// if it changed.
+    pub(crate) fn put_back(
+        &mut self,
+        profile: &ConfigKey,
+        item: ItemId,
+        record: Option<Progress>,
+    ) -> Option<Write> {
+        let at = (profile.clone(), item);
+        match record {
+            Some(record) => (self.records.insert(at, record) != Some(record)).then(|| Write::Put {
+                collection: COLLECTION.into(),
+                key: key(profile, item),
+                value: serde_json::to_vec(&record).expect("a progress record is written as JSON"),
+            }),
+            None => self.records.remove(&at).map(|_| Write::Delete {
+                collection: COLLECTION.into(),
+                key: key(profile, item),
+            }),
+        }
+    }
+
     /// Whether `profile` has a record of `item`.
     pub(crate) fn has(&self, profile: &ConfigKey, item: ItemId) -> bool {
         self.records.contains_key(&(profile.clone(), item))

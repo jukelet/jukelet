@@ -147,6 +147,18 @@ impl Volumes {
         }
     }
 
+    /// The volume `output` goes to: the one a call that waits for its answer asked for, with what was pressed meanwhile,
+    /// or the one it last reported.
+    pub(crate) fn heading(&self, output: &ConfigKey) -> Option<u8> {
+        let level = self.outputs.get(output)?;
+        match level.asked {
+            Some(asked) => {
+                Some((i32::from(asked.target) + level.pending).clamp(0, i32::from(LOUDEST)) as u8)
+            }
+            None => level.known,
+        }
+    }
+
     /// The volume of `output` set to `percent` by `volume.set` on `surface`, or to the station's ceiling where that is
     /// lower, which is said (ADR 0009). It is asked for at once, also while an earlier call waits for its answer, so
     /// that a step after it finds the output at that volume; the earlier call is answered by this one, and what was

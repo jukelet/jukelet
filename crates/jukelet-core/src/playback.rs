@@ -239,6 +239,18 @@ pub(crate) struct Session {
     /// Whether Jukelet asked the output to stop it and the output has not said since that it plays, so that its end
     /// is Jukelet's and not the output's own.
     stopping: bool,
+    /// Whether where it is goes to its owner's progress: not for a session that "oops" undid (D72).
+    tracked: bool,
+}
+
+/// What a session was when a press came, for "oops" to play again (D70, D72).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Left {
+    pub(crate) item: ItemId,
+    pub(crate) origin: Option<Origin>,
+    pub(crate) owner: ConfigKey,
+    pub(crate) queue: Option<Queue>,
+    pub(crate) position_ms: u64,
 }
 
 /// The state of a session as ADR 0014 names it. Interrupted and suspended are not built; an ended session is no
@@ -268,9 +280,20 @@ impl Session {
             .is_some_and(|duration| position.saturating_add(crate::progress::END_SEEN) >= duration)
     }
 
-    /// Where its owner is in the item, if the output has said and it is no live stream.
+    /// What it is now, for "oops" to play it again, if it plays or is starting: a paused one is not played again.
+    pub(crate) fn left(&self) -> Option<Left> {
+        (self.state() != SessionState::Paused).then(|| Left {
+            item: self.asked.item,
+            origin: self.asked.origin.clone(),
+            owner: self.owner.clone(),
+            queue: self.queue.clone(),
+            position_ms: self.position_ms.unwrap_or(self.from_ms),
+        })
+    }
+
+    /// Where its owner is in the item, if the output has said, it is no live stream, and "oops" did not undo it.
     fn note(&self, left: bool) -> Option<Note> {
-        let position_ms = self.position_ms.filter(|_| !self.live)?;
+        let position_ms = self.position_ms.filter(|_| !self.live && self.tracked)?;
         Some(Note {
             owner: self.owner.clone(),
             item: self.asked.item,
@@ -532,6 +555,7 @@ impl Playback {
             audible: None,
             waited: 0,
             stopping: false,
+            tracked: true,
         });
         vec![
             Output::Event(Event::PlayRequested {
@@ -827,6 +851,18 @@ impl Playback {
             asked,
             live: Live::Failed,
         })
+    }
+
+    /// Takes away from the owner's progress where the session of `output` is from now on, if it plays `item` for
+    /// `owner`: "oops" undid it (D72).
+    pub(crate) fn untrack(&mut self, output: &ConfigKey, item: ItemId, owner: &ConfigKey) {
+        let session = (self.outputs.get_mut(output)).and_then(|attached| attached.playing.as_mut());
+        if let Some(session) = session
+            && session.asked.item == item
+            && session.owner == *owner
+        {
+            session.tracked = false;
+        }
     }
 
     /// The session of an output, if it has one.

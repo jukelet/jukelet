@@ -35,13 +35,22 @@ pub const LONG_PRESS_RANGE: RangeInclusive<u32> = 300..=2000;
 /// The windows of a double press a household may set, in milliseconds (D59).
 pub const DOUBLE_PRESS_RANGE: RangeInclusive<u32> = 150..=600;
 
-/// The household's times of the gestures (`household.gestures`, D59).
+/// How long what a press changed can be undone by "oops", in milliseconds, unless the household says (D71).
+pub const OOPS_MS: u32 = 300_000;
+
+/// The times the household may give "oops", in milliseconds: from 30 s to 30 min (D71).
+pub const OOPS_RANGE: RangeInclusive<u32> = 30_000..=1_800_000;
+
+/// The household's times of the keys: of the gestures (`household.gestures`, D59) and of "oops"
+/// (`household.oops-within`, D71).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Timings {
     /// How long a key is held before its press is a long one.
     pub long_press_ms: u32,
     /// How soon after a release a second press makes a double press.
     pub double_press_ms: u32,
+    /// How long after a press "oops" undoes what it changed.
+    pub oops_ms: u32,
 }
 
 impl Default for Timings {
@@ -49,6 +58,7 @@ impl Default for Timings {
         Self {
             long_press_ms: LONG_PRESS_MS,
             double_press_ms: DOUBLE_PRESS_MS,
+            oops_ms: OOPS_MS,
         }
     }
 }
@@ -395,6 +405,7 @@ mod tests {
         let timings = Timings {
             long_press_ms: 1000,
             double_press_ms: 150,
+            ..Timings::default()
         };
         keys.down(1, binds(true, true), 0);
         assert!(keys.time_passed(999, timings).is_empty());
