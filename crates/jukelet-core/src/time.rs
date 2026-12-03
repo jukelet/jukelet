@@ -300,19 +300,20 @@ impl Clock {
             ),
         };
         let (unix_ms, back_ms) = match confidence {
-            // A trusted time earlier than an uncertain one replaces it (ADR 0033), but never goes below a trusted
-            // time moved on by running time: a clock set back cannot open a new day.
-            Confidence::Trusted if !held && reading.unix_ms < floor => {
+            // After an uncertain time, a trusted time never goes below the last trusted time moved on by running
+            // time, if there was one: a clock set back cannot open a new day. Earlier than the reported time, it
+            // replaces it (ADR 0033).
+            Confidence::Trusted if !held => {
                 let to = match trusted {
                     true => reading.unix_ms.max(counted_ms),
                     false => reading.unix_ms,
                 };
                 match to < floor {
                     true => (to, Some(moved.saturating_sub(to))),
-                    false => (floor, None),
+                    false => (to, None),
                 }
             }
-            // A trusted time behind the reported one holds it until it catches up.
+            // A trusted time behind the trusted one reported before holds it until it catches up.
             Confidence::Trusted => (reading.unix_ms.max(floor), None),
             Confidence::Uncertain if self.known.is_some() => (moved, None),
             // On start the later of the kept time and the system's; the date is counted from the kept time.
@@ -756,7 +757,7 @@ mod tests {
         clock.read(reading(3000, NOON + YEAR, false));
         let (changes, _) = clock.read(reading(4000, NOON - HOUR, true));
         assert_eq!((changes.back_ms, changes.date), (None, None));
-        assert_eq!(clock.now().unwrap().unix_ms, NOON + 1000);
+        assert_eq!(clock.now().unwrap().unix_ms, NOON + 2000);
     }
 
     /// The same across a restart: the kept time was never trusted, and the first reading after it is.
@@ -875,7 +876,7 @@ mod tests {
     }
 
     /// A trusted record restored after readings that were never trusted and are ahead of it: the date is counted
-    /// from the record, and a trusted reading takes the time back to it (found by the review of A4).
+    /// from the record, and a trusted reading takes the time back to it.
     #[test]
     fn a_trusted_record_restored_after_a_reading_ahead_that_was_never_trusted_holds_the_date() {
         let mut clock = Clock::default();
@@ -896,5 +897,17 @@ mod tests {
             (clock.now().unwrap().unix_ms, date(&clock).as_str()),
             (NOON + 1000, "2026-12-03")
         );
+    }
+
+    /// After an uncertain spell, a trusted time behind the trusted one moved on by running time takes the time to
+    /// that, not back to the time reported before it.
+    #[test]
+    fn a_trusted_time_after_an_uncertain_spell_never_goes_below_the_trusted_one_moved_on() {
+        let mut clock = Clock::default();
+        clock.read(reading(0, NOON, true));
+        clock.read(reading(1000, NOON, false));
+        let (changes, _) = clock.read(reading(61_000, NOON - HOUR, true));
+        assert_eq!(changes.back_ms, None);
+        assert_eq!(clock.now().unwrap().unix_ms, NOON + 61_000);
     }
 }
