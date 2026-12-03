@@ -419,3 +419,106 @@ fn oops_returns_the_volume_within_the_ceiling() {
             .any(|output| matches!(output, Output::Event(Event::VolumeCapped { .. })))
     );
 }
+
+/// A list that ends in an oops with nothing to undo is refused as a whole: its volume step does not run (ADR 0009).
+/// With a press kept, the list runs and the oops undoes that press.
+#[test]
+fn a_list_that_ends_in_oops_is_refused_as_a_whole_with_nothing_to_undo() {
+    let mut written = document();
+    written["screens"]["home"]["placements"]["oops"]["gestures"] = json!({
+        "press": [{ "do": "volume.set", "with": { "percent": 20 } }, { "do": "tile.default" }]
+    });
+    let config = config(written);
+    let mut core = start(&config);
+    let outputs = press(&mut core, OOPS_KEY);
+    assert_eq!(asked(&outputs), []);
+    assert!(outputs.contains(&Output::Event(Event::OopsRefused { surface: DECK })));
+    assert!(
+        outputs
+            .iter()
+            .any(|output| matches!(output, Output::Event(Event::StepsRefused { .. })))
+    );
+
+    let party = play_of(&press(&mut core, PARTY_KEY));
+    plays(&mut core, party, MINUTE);
+    let outputs = press(&mut core, OOPS_KEY);
+    assert!(outputs.contains(&Output::Event(Event::Undone { surface: DECK })));
+    assert!(asked(&outputs).contains(&Asked::Stop));
+}
+
+/// A key of `playback.oops` in a household template's slot undoes as one on a placement does.
+#[test]
+fn a_slot_of_oops_undoes_the_last_press() {
+    let mut written = document();
+    written["templates"] = json!({ "keys": { "slots": {
+        "oops": { "anchor": "row 1, last", "action": "playback.oops" }
+    } } });
+    written["household"] = json!({ "layout-template": "keys" });
+    let config = config(written);
+    let mut core = start(&config);
+    const SLOT: usize = 4;
+    let outputs = press(&mut core, SLOT);
+    assert!(outputs.contains(&Output::Event(Event::OopsRefused { surface: DECK })));
+    let party = play_of(&press(&mut core, PARTY_KEY));
+    plays(&mut core, party, MINUTE);
+    assert_eq!(asked(&press(&mut core, SLOT)), [Asked::Stop]);
+}
+
+/// What played before that cannot play again is not undone: the oops is refused, the item started by mistake goes on
+/// with its progress noted, and the press stays kept.
+#[test]
+fn an_oops_whose_item_cannot_play_again_changes_nothing() {
+    let config = config(document());
+    let mut core = start(&config);
+    let party = play_of(&press(&mut core, PARTY_KEY));
+    plays(&mut core, party, 2 * MINUTE);
+    let lullaby = play_of(&press(&mut core, QUIET_KEY));
+    volume(&mut core, 20);
+    plays(&mut core, lullaby, 40_000);
+    core.step(Input::Connectivity {
+        network: true,
+        internet: true,
+        unreached: vec![id(PARTY)],
+    });
+
+    let outputs = press(&mut core, OOPS_KEY);
+    assert_eq!(asked(&outputs), []);
+    assert!(outputs.contains(&Output::Event(Event::OopsRefused { surface: DECK })));
+    assert!(!outputs.contains(&Output::Event(Event::Undone { surface: DECK })));
+    core.step(Input::TransportChanged {
+        output: speaker(),
+        play: lullaby,
+        state: Transport::Paused,
+    });
+    assert!(
+        core.progress(&key("mia"), id(LULLABY)).is_some(),
+        "the lullaby's progress is still noted"
+    );
+
+    core.step(Input::Connectivity {
+        network: true,
+        internet: true,
+        unreached: Vec::new(),
+    });
+    assert_eq!(
+        asked(&press(&mut core, OOPS_KEY)),
+        [Asked::Volume(45), Asked::Play(id(PARTY), 2 * MINUTE)]
+    );
+}
+
+/// What another client plays after the item started in silence has ended is left alone: no stop is sent.
+#[test]
+fn an_oops_after_the_started_item_ended_does_not_stop_the_output() {
+    let config = config(document());
+    let mut core = start(&config);
+    let lullaby = play_of(&press(&mut core, QUIET_KEY));
+    plays(&mut core, lullaby, 40_000);
+    core.step(Input::TransportChanged {
+        output: speaker(),
+        play: lullaby,
+        state: Transport::Stopped,
+    });
+    let outputs = press(&mut core, OOPS_KEY);
+    assert_eq!(asked(&outputs), [Asked::Volume(45)]);
+    assert!(outputs.contains(&Output::Event(Event::Undone { surface: DECK })));
+}

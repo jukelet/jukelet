@@ -853,15 +853,21 @@ impl Playback {
         })
     }
 
-    /// Takes away from the owner's progress where the session of `output` is from now on, if it plays `item` for
-    /// `owner`: "oops" undid it (D72).
-    pub(crate) fn untrack(&mut self, output: &ConfigKey, item: ItemId, owner: &ConfigKey) {
+    /// Whether where the session of `output` is goes to its owner's progress from now on, if it plays `item` for
+    /// `owner`: not once "oops" undid it (D72).
+    pub(crate) fn track(
+        &mut self,
+        output: &ConfigKey,
+        item: ItemId,
+        owner: &ConfigKey,
+        tracked: bool,
+    ) {
         let session = (self.outputs.get_mut(output)).and_then(|attached| attached.playing.as_mut());
         if let Some(session) = session
             && session.asked.item == item
             && session.owner == *owner
         {
-            session.tracked = false;
+            session.tracked = tracked;
         }
     }
 
