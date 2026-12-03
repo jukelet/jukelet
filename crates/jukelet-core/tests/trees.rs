@@ -743,3 +743,34 @@ fn an_answer_for_a_node_the_configuration_no_longer_has_is_refused() {
         "the deck stays where it was"
     );
 }
+
+#[test]
+fn a_node_whose_entries_are_all_hidden_is_refused_too() {
+    let mut extra = more();
+    merge(
+        &mut extra,
+        json!({ "items": { FIRE: { "core.hidden": true } } }),
+    );
+    let fire = item(FIRE, "Wielki pożar", ItemType::File, stream("fire"));
+    let mut core = start_knowing(&config(extra), vec![fire]);
+    core.step(press(2));
+    core.step(press(1));
+    let mix = core.step(Input::NodeNotListed {
+        surface: DECK,
+        node: node("more/mix"),
+    });
+    assert_eq!(
+        labels(&mix),
+        ["↩", "X"],
+        "a child node is something to show"
+    );
+    // "X" lists only the fire, which the profile does not see.
+    let outputs = core.step(press(1));
+    assert_eq!(
+        events(&outputs),
+        [&Event::NodeNotListed {
+            surface: DECK,
+            node: node("more/x")
+        }]
+    );
+}

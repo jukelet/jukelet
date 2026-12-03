@@ -2267,9 +2267,12 @@ impl Node {
         } = pending;
         let (mut nodes, mut entries, mut released) = (Vec::new(), Vec::new(), BTreeMap::new());
         let mut listed_any = false;
+        let mut taken = BTreeSet::new();
         for (asked, answer) in from.iter().zip(answers) {
             let reason = match answer {
-                Some(Ok((below, listed))) => {
+                Some(Ok((below, mut listed))) => {
+                    // An entry another of the nodes listed is the first one's, as the core shows it once.
+                    listed.retain(|entry| taken.insert(entry.item.id));
                     let (listed, dated) = self.take_entries(&asked.source, listed);
                     nodes.extend(below);
                     entries.extend(listed);
@@ -3819,7 +3822,6 @@ pub const ENTRIES: usize = 500;
 /// before it gives up and marks the key.
 pub const LISTING_WAIT: Duration = Duration::from_secs(10);
 
-/// Why a source did not list the entries of a container.
 /// A node that a press opened, the nodes of trees it lists `from`, and what each has answered so far: nothing for one
 /// that answered `timeout` or has not been asked yet.
 struct PendingNode {
@@ -3831,6 +3833,7 @@ struct PendingNode {
 /// What a tree listed below a node: its child nodes and its entries.
 type Below = (Vec<TreeNode>, Vec<Listed>);
 
+/// Why a source did not list the entries of a container.
 enum Listing {
     /// It answered `timeout`: its answer is on its way.
     Wait,
