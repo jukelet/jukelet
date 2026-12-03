@@ -67,6 +67,14 @@ impl SimulatedOutput {
         reported
     }
 
+    /// The request the device has now, and whether it plays: it reported playing and is not paused. Nothing for a
+    /// device without a request.
+    pub fn current(&self, device: &str) -> Option<(u64, bool)> {
+        let simulated = (self.devices.iter()).find(|simulated| simulated.device.id == device)?;
+        let play = simulated.current?;
+        Some((play, simulated.pending.is_empty() && !simulated.paused))
+    }
+
     /// The last request the device took, also after it ended; nothing for a device that never played.
     pub fn taken(&self, device: &str) -> Option<&PlayRequest> {
         let simulated = self

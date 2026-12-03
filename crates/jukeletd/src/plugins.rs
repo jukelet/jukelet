@@ -24,6 +24,7 @@ use jukelet_plugin_streamdeck::StreamDeck;
 use jukelet_plugin_streamdeck::hid::System;
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
+use std::time::{Duration, Instant};
 
 /// The linked plugins: `local-files`, `local-output`, `simulated-output`, `sonos`, `virtual-surface` and
 /// `streamdeck`.
@@ -32,8 +33,9 @@ use std::rc::{Rc, Weak};
 /// drops is gone, and its device with it.
 #[derive(Default)]
 pub struct Linked {
-    /// The simulated outputs that exist, so that the program can let their time pass.
-    simulated: RefCell<Vec<Weak<RefCell<SimulatedOutput>>>>,
+    /// The simulated outputs that exist, so that the program can let their time pass, each with the clock of its
+    /// position if its settings ask for one.
+    simulated: RefCell<Vec<Simulated>>,
     /// The Stream Deck plugins that exist, so that the program can have their keys read.
     decks: RefCell<Vec<Weak<RefCell<StreamDeck<System>>>>>,
     /// The Sonos plugins that exist, so that what their speakers did reaches the node.
@@ -41,6 +43,9 @@ pub struct Linked {
     /// The node's own audio outputs, so that what they played reaches the node.
     sound: RefCell<Vec<Weak<RefCell<LocalOutput>>>>,
 }
+
+/// A simulated output that the program knows, with the clock of its position if it has one.
+type Simulated = (Weak<RefCell<SimulatedOutput>>, Option<Clock>);
 
 /// The instances of a list that still exist; those that are gone leave the list.
 fn alive<T>(list: &RefCell<Vec<Weak<RefCell<T>>>>) -> Vec<Rc<RefCell<T>>> {
@@ -58,9 +63,19 @@ impl Linked {
     /// on the node's thread, where this runs.
     pub fn ticker(self: Rc<Self>, watcher: Option<Rc<Watcher>>) -> Tick {
         Box::new(move |node: &mut Node| {
-            for output in alive(&self.simulated) {
-                output.borrow_mut().tick();
+            let mut simulated = self.simulated.borrow_mut();
+            simulated.retain(|(output, _)| output.strong_count() > 0);
+            for (output, clock) in simulated.iter_mut() {
+                let Some(output) = output.upgrade() else {
+                    continue;
+                };
+                let mut output = output.borrow_mut();
+                output.tick();
+                if let Some(clock) = clock {
+                    clock.tick(&mut output, Instant::now());
+                }
             }
+            drop(simulated);
             for deck in alive(&self.decks) {
                 let mut deck = deck.borrow_mut();
                 deck.poll();
@@ -225,11 +240,13 @@ impl Plugins for Linked {
     }
 
     /// `simulated-output`: one device, `browser`, that takes any HTTP stream in an encoding that current browsers
-    /// play, as a browser tab does. Its volume is the browser's, not the node's. `sonos`, with the optional setting
-    /// `hosts: [<address>, …]` for speakers that a search on this network does not find: every Sonos speaker, each
-    /// named by its room as a word (ADR 0029). `local-output`, with the optional setting `volume` (0 to 100 per cent,
-    /// 30 without it): one device, `speaker`, the machine's default sound device, playing local files and plain HTTP
-    /// streams (ADR 0030).
+    /// play, as a browser tab does. Its volume is the browser's, not the node's. With the setting `speed` (1 to 1000)
+    /// its position moves while it plays, that many times as fast as real time, for tests of the program that need
+    /// progress (row B2 of `plan-0.2.md`); without it the position stays where it started. `sonos`, with the
+    /// optional setting `hosts: [<address>, …]` for speakers that a search on this network does not find: every
+    /// Sonos speaker, each named by its room as a word (ADR 0029). `local-output`, with the optional setting `volume`
+    /// (0 to 100 per cent, 30 without it): one device, `speaker`, the machine's default sound device, playing local
+    /// files and plain HTTP streams (ADR 0030).
     fn output(
         &self,
         plugin: &Slug,
@@ -277,13 +294,22 @@ impl Plugins for Linked {
                     ..AcceptedForms::default()
                 };
                 let device = OutputDevice {
-                    id: "browser".into(),
+                    id: SIMULATED_DEVICE.into(),
                     name: "Browser".into(),
                     accepts,
                     volume: false,
                 };
+                let clock = match settings.get("speed") {
+                    None => None,
+                    Some(speed) => {
+                        match speed.as_u64().filter(|speed| (1..=1000).contains(speed)) {
+                            Some(speed) => Some(Clock::new(speed)),
+                            None => return Err("'speed' is a whole number from 1 to 1000".into()),
+                        }
+                    }
+                };
                 let output = Rc::new(RefCell::new(SimulatedOutput::new(vec![device], host)));
-                self.simulated.borrow_mut().push(Rc::downgrade(&output));
+                (self.simulated.borrow_mut()).push((Rc::downgrade(&output), clock));
                 Ok(Box::new(Shared(output)))
             }
             _ => Err("this program has no such output plugin".into()),
@@ -560,4 +586,63 @@ fn podcast_feeds(settings: &Settings) -> Result<Vec<Feed>, String> {
         found.push(feed);
     }
     Ok(found)
+}
+
+/// The device of the simulated output, which is all it has.
+const SIMULATED_DEVICE: &str = "browser";
+
+/// How often a clock reports the position: every second of position, as outputs do while they play.
+const CLOCK_REPORTS: u64 = 1_000;
+
+/// The position of what a simulated output plays, moved by the real time while it plays and `speed` times as fast,
+/// so that a test of the program sees progress written (`simulated-output` with `settings: { speed }`). It starts
+/// where the request was asked to start, stands still while the request is paused or still starting, and ends with
+/// the request. A simulated output without it does not move, as in demo mode.
+struct Clock {
+    speed: u64,
+    /// The request, how far it had played when it last stopped moving, and since when it moves.
+    request: Option<(u64, u64, Option<Instant>)>,
+    reported: Option<Instant>,
+}
+
+impl Clock {
+    fn new(speed: u64) -> Self {
+        Self {
+            speed,
+            request: None,
+            reported: None,
+        }
+    }
+
+    fn tick(&mut self, output: &mut SimulatedOutput, now: Instant) {
+        let Some((play, moving)) = output.current(SIMULATED_DEVICE) else {
+            self.request = None;
+            return;
+        };
+        let speed = self.speed;
+        let played = |from: u64, since: Instant| {
+            let real = u64::try_from(now.duration_since(since).as_millis()).unwrap_or(u64::MAX);
+            from.saturating_add(real.saturating_mul(speed))
+        };
+        let request = match self.request {
+            Some(request) if request.0 == play => request,
+            _ => {
+                let start = (output.taken(SIMULATED_DEVICE)).map_or(0, |taken| taken.start_ms);
+                (play, start, None)
+            }
+        };
+        let (play, from, since) = request;
+        self.request = Some(match (moving, since) {
+            (true, None) => (play, from, Some(now)),
+            (false, Some(since)) => (play, played(from, since), None),
+            _ => request,
+        });
+        let every = Duration::from_millis(CLOCK_REPORTS / speed).max(Duration::from_millis(1));
+        if let (true, Some(since)) = (moving, since)
+            && (self.reported).is_none_or(|reported| now.duration_since(reported) >= every)
+        {
+            self.reported = Some(now);
+            output.report_position(SIMULATED_DEVICE, played(from, since), None);
+        }
+    }
 }
