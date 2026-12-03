@@ -155,7 +155,7 @@ an action or a sequence of E2, and "it's me" is `profile.switch` of A2.
 
 | No. | Pull request | Hardware | Done |
 |---|---|---|---|
-| H1 | The scenarios as tests in demo mode: S-01, S-09, S-18 and S-31 without their criteria of 0.3 and of the card readers, each test named after its scenario | no | |
+| H1 | The scenarios as tests in demo mode: S-01, S-09, S-18 and S-31 without their criteria of 0.3 and of the card readers, each test named after its scenario | no | yes (#142): `crates/jukelet-host/tests/scenarios.rs` has `s_01_continue_a_series`, `s_09_pin_protected_profile` and `s_31_one_press_several_actions` on a node with the simulators of demo mode (an XL of 32 keys, a speaker with a volume, a simulated source); S-18 is `one_screen_two_devices.rs`. Left for their milestones: S-01's limit, S-31's limit and its ceiling held by a rule (0.3; the ceiling is met with the profile's `volume.max`), the card criteria of S-09 and S-31 (S-02); S-31's lullabies are one item until the collections of G2 |
 | H2 | The run by hand on the project's devices (the XL and the Sonos speaker): a series resumed at its position, next and previous, a long and a double press, a sequence with its volume before the first sound, the PIN screen; recorded in section 4 | yes | |
 | H3 | The documents: the roadmap and `docs/README.md` (identifiers, open work), section 10 of `config-schema.md` with what is read, `plugin-api.md` with contract 0.4, the statuses of the ADRs | no | |
 
