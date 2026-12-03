@@ -327,7 +327,7 @@ fn the_podcast_source_checks_its_feeds() {
 }
 
 /// The state database of ADR 0006 in the node's state folder (ADR 0028): created with the folder when there is none,
-/// and refused, with a reason, when the file is not a database.
+/// with the cache beside it, and refused, with a reason, when the file is not a database.
 #[test]
 fn a_node_keeps_its_state_in_a_database_in_its_state_folder() {
     let (folder, file) = folder("run-state", CONFIGURATION);
@@ -335,6 +335,8 @@ fn a_node_keeps_its_state_in_a_database_in_its_state_folder() {
 
     let (program, _) = start_with(&[file.as_os_str(), "--state".as_ref(), state.as_os_str()]);
     assert!(state.join("state.db").is_file(), "the database is created");
+    // The cache of what the sources said of their items, beside it (D43).
+    assert!(state.join("cache/items").is_dir(), "the cache is made");
     drop(program);
     // Started again on the database it made.
     let (program, _) = start_with(&[file.as_os_str(), "--state".as_ref(), state.as_os_str()]);
