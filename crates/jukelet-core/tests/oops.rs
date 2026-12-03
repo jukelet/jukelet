@@ -559,6 +559,50 @@ fn an_oops_after_a_list_that_only_set_the_volume_leaves_what_plays() {
     assert_eq!(asked(&press(&mut core, OOPS_KEY)), [Asked::Volume(45)]);
 }
 
+/// A list that changes neither what plays nor the volume keeps nothing (D70, narrowed by the owner on 2026-12-03):
+/// marking the item started by mistake as a favourite leaves that press kept, and an oops still undoes it.
+#[test]
+fn a_list_that_changes_neither_what_plays_nor_the_volume_keeps_the_press_before_it() {
+    let mut document = document();
+    document["screens"]["home"]["placements"]["heart"] = json!({ "order": 6, "label": "Heart", "gestures": { "press": [{ "do": "favourite.toggle" }] } });
+    let config = config(document);
+    let mut core = start(&config);
+    let party = play_of(&press(&mut core, PARTY_KEY));
+    plays(&mut core, party, 2 * MINUTE);
+    let lullaby = play_of(&press(&mut core, QUIET_KEY));
+    volume(&mut core, 20);
+    plays(&mut core, lullaby, 10_000);
+
+    let outputs = press(&mut core, 5);
+    assert_eq!(asked(&outputs), []);
+    assert!(
+        !outputs
+            .iter()
+            .any(|output| matches!(output, Output::Event(Event::StepsRefused { .. })))
+    );
+
+    let outputs = press(&mut core, OOPS_KEY);
+    assert_eq!(
+        asked(&outputs),
+        [Asked::Volume(45), Asked::Play(id(PARTY), 2 * MINUTE)]
+    );
+    assert!(outputs.contains(&Output::Event(Event::Undone { surface: DECK })));
+}
+
+/// A list that sets the volume the output already heads for moves nothing, and keeps nothing: an oops after it
+/// undoes the list before it.
+#[test]
+fn a_list_that_sets_the_volume_it_has_keeps_the_press_before_it() {
+    let config = config(document());
+    let mut core = start(&config);
+    let party = play_of(&press(&mut core, PARTY_KEY));
+    plays(&mut core, party, 2 * MINUTE);
+    assert_eq!(asked(&press(&mut core, SOFTER_KEY)), [Asked::Volume(30)]);
+    volume(&mut core, 30);
+    assert_eq!(asked(&press(&mut core, SOFTER_KEY)), []);
+    assert_eq!(asked(&press(&mut core, OOPS_KEY)), [Asked::Volume(45)]);
+}
+
 /// What an oops would restore belongs to the station's output: a station given another output keeps none.
 #[test]
 fn a_station_given_another_output_keeps_no_press() {

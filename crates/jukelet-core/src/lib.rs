@@ -1181,17 +1181,20 @@ impl Core {
     }
 
     /// Keeps `before`, the state of the station `s` before a press, for "oops" (D70), if what the press led to,
-    /// `outputs`, started an item, or ran a list of steps without a refusal. With it goes the record the item's owner
-    /// had of the item started, and of the entries of its queue after it (D72).
+    /// `outputs`, started an item, or ran a list of steps without a refusal that moved the volume the output heads
+    /// for. A list that changed neither, such as one that only marks a favourite, leaves the press kept before it, so
+    /// that an oops after it still undoes that one. With the state goes the record the item's owner had of the item
+    /// started, and of the entries of its queue after it (D72).
     fn keep_before(&mut self, s: usize, mut before: Before, outputs: &[Output], steps: bool) {
         let output = self.stations[s].output.clone();
+        let volume_moved = self.volumes.heading(&output) != before.volume;
         // The item left playing: the last of those a list started.
         let started = outputs.iter().rev().find_map(|output| match output {
             Output::Effect(Effect::Play { item, .. }) => Some(*item),
             _ => None,
         });
         let refused = outputs.iter().any(refuses);
-        if started.is_some() || (steps && !refused) {
+        if started.is_some() || (steps && !refused && volume_moved) {
             before.started = started.and_then(|item| {
                 let session = self.playback.session(&output)?;
                 let owner = session.owner.clone();
