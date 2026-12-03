@@ -211,7 +211,7 @@ impl Form {
     pub fn needs_internet(&self) -> bool {
         match self {
             Form::ServiceUri { .. } => true,
-            Form::HttpStream { url, .. } => !host_is_local(host_of(url)),
+            Form::HttpStream { url, .. } => address_needs_internet(url),
             Form::LocalFile { .. } => false,
         }
     }
@@ -312,6 +312,12 @@ pub fn host_and_port(url: &str) -> (&str, Option<u16>) {
         },
     };
     (name, port.and_then(|port| port.parse().ok()))
+}
+
+/// Whether reaching an HTTP address needs the internet: whether its host is not on the local network, as
+/// [`Form::needs_internet`] says of a stream.
+pub fn address_needs_internet(url: &str) -> bool {
+    !host_is_local(host_of(url))
 }
 
 fn host_is_local(host: &str) -> bool {

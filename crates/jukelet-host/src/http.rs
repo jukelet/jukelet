@@ -34,18 +34,44 @@ pub fn fetch_feed(url: &str) -> Result<Vec<u8>, String> {
     fetch_within(url, FEED, LARGEST_FEED)
 }
 
+/// Why a fetch gave nothing: the server answered with a status that is not success, or it could not be had at all.
+pub(crate) enum Unfetched {
+    Answered(u16),
+    Failed(String),
+}
+
+impl std::fmt::Display for Unfetched {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Unfetched::Answered(status) => write!(f, "the server answered HTTP {status}"),
+            Unfetched::Failed(reason) => f.write_str(reason),
+        }
+    }
+}
+
+/// Fetches a picture as [`fetch`] does, saying apart a server that answered from one that could not be reached.
+pub(crate) fn fetch_picture(url: &str) -> Result<Vec<u8>, Unfetched> {
+    fetch_answered(url, FETCH, LARGEST)
+}
+
 fn fetch_within(url: &str, within: Duration, largest: u64) -> Result<Vec<u8>, String> {
+    fetch_answered(url, within, largest).map_err(|unfetched| unfetched.to_string())
+}
+
+fn fetch_answered(url: &str, within: Duration, largest: u64) -> Result<Vec<u8>, Unfetched> {
     let response = (agent().get(url).config())
         .timeout_global(Some(within))
         .build()
         .call()
-        .map_err(|error| match store_problem() {
-            Some(problem) => format!("{error} ({problem})"),
-            None => error.to_string(),
+        .map_err(|error| {
+            Unfetched::Failed(match store_problem() {
+                Some(problem) => format!("{error} ({problem})"),
+                None => error.to_string(),
+            })
         })?;
     let status = response.status();
     if !status.is_success() {
-        return Err(format!("the server answered HTTP {}", status.as_u16()));
+        return Err(Unfetched::Answered(status.as_u16()));
     }
     let mut body = Vec::new();
     response
@@ -54,7 +80,7 @@ fn fetch_within(url: &str, within: Duration, largest: u64) -> Result<Vec<u8>, St
         .limit(largest)
         .reader()
         .read_to_end(&mut body)
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| Unfetched::Failed(error.to_string()))?;
     Ok(body)
 }
 

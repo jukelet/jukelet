@@ -19,6 +19,7 @@
 //! looked at again while the node runs; at most [`ARTWORKS`] are kept decoded, those asked for last.
 
 use crate::cache::Cache;
+use crate::http::Unfetched;
 use jukelet_core::config::Config;
 use jukelet_domain::id::ItemId;
 use jukelet_domain::tile::{Icon, ImageRef};
@@ -97,7 +98,7 @@ pub fn read(folder: &Path, image: &ImageRef) -> Result<Picture, String> {
     match read_file(folder, path, Seen::default(), true) {
         Outcome::Read { picture, .. } => Ok(picture),
         Outcome::Failed { reason, .. } => Err(reason),
-        Outcome::Same { .. } | Outcome::Retry => {
+        Outcome::Same { .. } | Outcome::Retry | Outcome::Lasting { .. } => {
             unreachable!("a file read in full and never seen is read, or not")
         }
     }
@@ -182,6 +183,11 @@ enum Outcome {
         reason: String,
         seen: Seen,
     },
+    /// The artwork of an item cannot be had, for a reason that asking again does not change: its server answered that
+    /// it has none, or what was had is no picture.
+    Lasting {
+        reason: String,
+    },
 }
 
 /// The thread that reads pictures, and the two ends the node keeps of it.
@@ -223,6 +229,8 @@ pub(crate) struct Pictures {
     /// The pictures of items that could not be had and are asked for again, with why they could not: said again
     /// only when the reason changes.
     retried: BTreeMap<ImageRef, String>,
+    /// The pictures of items that cannot be had for a lasting reason, which are not asked for again.
+    lasting: BTreeSet<ImageRef>,
     /// How many jobs were handed to the worker, for the tests.
     #[cfg(test)]
     jobs: usize,
@@ -244,6 +252,7 @@ impl Pictures {
             artworks: Default::default(),
             forgotten: Vec::new(),
             retried: BTreeMap::new(),
+            lasting: BTreeSet::new(),
             #[cfg(test)]
             jobs: 0,
         }
@@ -252,6 +261,18 @@ impl Pictures {
     /// Keeps the artwork of items in `cache`.
     pub(crate) fn use_cache(&mut self, cache: Cache) {
         self.cache = Some(cache);
+    }
+
+    /// Forgets the artwork of an item that could not be had, as its source described it again, and has its tiles
+    /// drawn again, which asks for it.
+    pub(crate) fn renew(&mut self, item: ItemId) {
+        let image = ImageRef::Artwork(item);
+        if matches!(self.known.get(&image), Some(Known::Failed { .. })) {
+            self.known.remove(&image);
+            self.lasting.remove(&image);
+            self.artworks.retain(|asked| *asked != image);
+            self.answered.push((image, Outcome::Retry));
+        }
     }
 
     /// Whether the service knows the picture: read, being read, or failed.
@@ -285,9 +306,11 @@ impl Pictures {
             else {
                 break;
             };
-            if let Some(old) = self.artworks.remove(oldest)
-                && let Some(Known::Read { number, .. }) = self.known.remove(&old)
-            {
+            let Some(old) = self.artworks.remove(oldest) else {
+                break;
+            };
+            self.lasting.remove(&old);
+            if let Some(Known::Read { number, .. }) = self.known.remove(&old) {
                 self.forgotten.push(number);
             }
         }
@@ -295,6 +318,14 @@ impl Pictures {
 
     /// The picture, with its number, if it has been read. A picture the service does not know yet is asked for.
     pub(crate) fn get(&mut self, image: &ImageRef) -> Option<(Rc<Picture>, u64)> {
+        // The artwork of a tile drawn now is the last to be forgotten.
+        if let ImageRef::Artwork(_) = image
+            && let Some(at) = self.artworks.iter().position(|asked| asked == image)
+            && at + 1 < self.artworks.len()
+            && let Some(used) = self.artworks.remove(at)
+        {
+            self.artworks.push_back(used);
+        }
         match self.known.get(image) {
             Some(Known::Read {
                 picture, number, ..
@@ -340,10 +371,17 @@ impl Pictures {
         let full = self.looks.is_multiple_of(FULL_LOOK);
         // The artwork of an item that could not be had is forgotten once a minute and its tiles drawn again, which
         // asks for it again: it is shown once its source, or the network, is back (NF-OFF-5).
+        // One that cannot be had for a lasting reason is not, until its source describes it again.
         if full {
+            // A picture asked for again and not drawn since needs no reason kept.
+            let known = &self.known;
+            self.retried.retain(|image, _| known.contains_key(image));
+            let lasting = &self.lasting;
             let failed: Vec<ImageRef> = (self.known.iter())
                 .filter(|(image, known)| {
-                    matches!(image, ImageRef::Artwork(_)) && matches!(known, Known::Failed { .. })
+                    matches!(image, ImageRef::Artwork(_))
+                        && matches!(known, Known::Failed { .. })
+                        && !lasting.contains(*image)
                 })
                 .map(|(image, _)| image.clone())
                 .collect();
@@ -422,6 +460,20 @@ impl Pictures {
         let mut changed = Vec::new();
         let mut log = Vec::new();
         for (image, outcome) in answers {
+            let outcome = match outcome {
+                Outcome::Lasting { reason } => {
+                    self.lasting.insert(image.clone());
+                    Outcome::Failed {
+                        reason,
+                        seen: Seen::default(),
+                    }
+                }
+                Outcome::Retry => Outcome::Retry,
+                other => {
+                    self.lasting.remove(&image);
+                    other
+                }
+            };
             // A picture the configuration no longer names is not kept.
             if matches!(outcome, Outcome::Retry) {
                 changed.push(Changed {
@@ -442,7 +494,7 @@ impl Pictures {
                 _ => self.retried.remove(&image),
             };
             match outcome {
-                Outcome::Retry => {}
+                Outcome::Retry | Outcome::Lasting { .. } => {}
                 // Looked at again and found as it was; what was seen of it is kept for the next look.
                 Outcome::Same { seen: now } => match known {
                     Known::Read { seen, .. } | Known::Failed { seen, .. } => *seen = now,
@@ -578,7 +630,15 @@ fn start() -> std::io::Result<Worker> {
         .name("jukelet-artwork".into())
         .spawn(move || {
             while let Ok(job) = fetched.recv() {
-                let outcome = answer(&job.image, job.folder, job.seen, job.full, job.artwork);
+                // A fault in fetching or keeping a picture must not take the thread, and with it every cover, along;
+                // the picture is asked for again later.
+                let outcome = catch_unwind(AssertUnwindSafe(|| {
+                    answer(&job.image, job.folder, job.seen, job.full, job.artwork)
+                }))
+                .unwrap_or_else(|_| Outcome::Failed {
+                    reason: "reading it failed".into(),
+                    seen: Seen::default(),
+                });
                 if fetcher.send((job.image, outcome)).is_err() {
                     return;
                 }
@@ -686,35 +746,49 @@ fn decoded(bytes: &[u8], seen: Seen) -> Outcome {
 /// `cache` when it cannot be had otherwise.
 fn read_artwork(item: ItemId, origin: Origin, cache: Option<&Cache>) -> Outcome {
     let kept = || cache.and_then(|cache| cache.artwork(item));
+    // Why it was not had, and whether asking again could change that.
     let had = match origin {
-        Origin::Url(url) => crate::http::fetch(&url)
-            .map_err(|error| format!("it cannot be fetched from {url}: {error}")),
+        Origin::Url(url) => crate::http::fetch_picture(&url).map_err(|unfetched| {
+            let lasting = matches!(unfetched, Unfetched::Answered(400..=499));
+            (
+                format!("it cannot be fetched from {url}: {unfetched}"),
+                lasting,
+            )
+        }),
         Origin::Bytes(bytes) => Ok(bytes),
-        Origin::Kept => Err("its source cannot give it now".into()),
+        Origin::Kept => Err(("its source cannot give it now".into(), false)),
     };
-    let bytes = match had {
-        Ok(bytes) => {
-            let outcome = decoded(&bytes, Seen::default());
-            // Only a picture is kept: bytes that are none, as a page a portal answers with, would take the place of
-            // the cover the cache has.
-            if let (Outcome::Read { .. }, Some(cache)) = (&outcome, cache) {
-                // A picture that cannot be kept is shown all the same; the node says why, once.
-                cache.keep_artwork(item, &bytes);
+    let (reason, lasting) = match had {
+        Ok(bytes) => match decoded(&bytes, Seen::default()) {
+            read @ Outcome::Read { .. } => {
+                // Only a picture is kept: bytes that are none, as a page a portal answers with, would take the place
+                // of the cover the cache has. A picture that cannot be kept is shown all the same; the node says
+                // why, once.
+                if let Some(cache) = cache {
+                    cache.keep_artwork(item, &bytes);
+                }
+                return read;
             }
-            return outcome;
-        }
-        Err(reason) => match kept() {
-            Some(bytes) => bytes,
-            None => {
-                let reason = format!("{reason}, and the cache has none");
-                return Outcome::Failed {
+            Outcome::Failed { reason, .. } => {
+                (format!("what was had is no picture: {reason}"), true)
+            }
+            other => return other,
+        },
+        Err(failed) => failed,
+    };
+    match kept() {
+        Some(bytes) => decoded(&bytes, Seen::default()),
+        None => {
+            let reason = format!("{reason}, and the cache has none");
+            match lasting {
+                true => Outcome::Lasting { reason },
+                false => Outcome::Failed {
                     reason,
                     seen: Seen::default(),
-                };
+                },
             }
-        },
-    };
-    decoded(&bytes, Seen::default())
+        }
+    }
 }
 
 /// Opens the file at `path` below `folder`, if it is a plain file there, and says what the file system says of it.
@@ -1032,12 +1106,21 @@ mod tests {
             read_artwork(item, Origin::Kept, Some(&cache)),
             Outcome::Read { .. }
         ));
-        // Bytes that are no picture are said, not shown, and do not take the place of the picture the cache has.
+        // Bytes that are no picture do not take the place of the picture the cache has, which is shown; without one,
+        // they are a lasting failure, which is not asked for again.
         assert!(matches!(
             read_artwork(item, Origin::Bytes(b"not a picture".to_vec()), Some(&cache)),
-            Outcome::Failed { .. }
+            Outcome::Read { .. }
         ));
         assert_eq!(cache.artwork(item), Some(dot()));
+        assert!(matches!(
+            read_artwork(item, Origin::Bytes(b"not a picture".to_vec()), None),
+            Outcome::Lasting { .. }
+        ));
+        assert!(matches!(
+            read_artwork(item, away(), None),
+            Outcome::Failed { .. }
+        ));
         let _ = std::fs::remove_dir_all(&folder);
     }
 
@@ -1060,5 +1143,44 @@ mod tests {
         assert_eq!(pictures.known.len(), ARTWORKS);
         // The first ones asked for are those forgotten.
         assert!(!pictures.knows(&ImageRef::Artwork(ItemId::derive(&source, "0"))));
+    }
+
+    #[test]
+    fn artwork_is_asked_for_again_only_when_it_failed_for_a_passing_reason() {
+        let mut pictures = Pictures::new(None);
+        let source = "radio".parse().unwrap();
+        let away = ItemId::derive(&source, "away");
+        let none = ItemId::derive(&source, "none");
+        pictures.ask_artwork(away, Origin::Kept);
+        pictures.ask_artwork(none, Origin::Bytes(b"not a picture".to_vec()));
+        assert!(pictures.wait(Duration::from_secs(20)));
+        pictures.take();
+        for _ in 0..FULL_LOOK {
+            pictures.advance(LOOK);
+        }
+        assert!(!pictures.knows(&ImageRef::Artwork(away)), "asked for again");
+        assert!(
+            pictures.knows(&ImageRef::Artwork(none)),
+            "not asked for again"
+        );
+        // Unless its source says another way to have it.
+        pictures.renew(none);
+        assert!(!pictures.knows(&ImageRef::Artwork(none)));
+    }
+
+    #[test]
+    fn the_artwork_of_a_tile_drawn_now_is_forgotten_last() {
+        let mut pictures = Pictures::new(None);
+        let source = "radio".parse().unwrap();
+        let item = |number: usize| ItemId::derive(&source, &number.to_string());
+        for number in 0..ARTWORKS {
+            pictures.ask_artwork(item(number), Origin::Bytes(dot()));
+        }
+        assert!(pictures.wait(Duration::from_secs(20)));
+        pictures.take();
+        assert!(pictures.get(&ImageRef::Artwork(item(0))).is_some());
+        pictures.ask_artwork(item(ARTWORKS), Origin::Kept);
+        assert!(pictures.knows(&ImageRef::Artwork(item(0))));
+        assert!(!pictures.knows(&ImageRef::Artwork(item(1))));
     }
 }

@@ -34,7 +34,9 @@ use jukelet_core::{
 use jukelet_domain::id::{ConfigKey, ItemId, Slug};
 use jukelet_domain::item::{Item, ItemType};
 use jukelet_domain::layout::Grid;
-use jukelet_domain::playback::{Accepts, Encoding, Form, Plan, Scheme, Transformer};
+use jukelet_domain::playback::{
+    Accepts, Encoding, Form, Plan, Scheme, Transformer, address_needs_internet,
+};
 use jukelet_domain::screen::ScreenId;
 use jukelet_domain::tile::{Icon, ImageRef, Tile};
 use jukelet_plugin_api::host_events::HostEvents;
@@ -2609,10 +2611,16 @@ impl Node {
     /// Takes where the artwork of items described now is: an item whose source gives no address any more has none.
     fn learn_artwork_urls(&mut self, urls: BTreeMap<ItemId, Option<String>>) {
         for (item, url) in urls {
-            match url {
+            let before = match url {
                 Some(url) => self.artwork_urls.insert(item, url),
                 None => self.artwork_urls.remove(&item),
             };
+            // Artwork that could not be had is asked for again when its source now says another way to have it. Items
+            // are described every minute, so a description that is the same changes nothing.
+            if before.as_ref() != self.artwork_urls.get(&item) {
+                self.artwork_refused.remove(&item);
+                self.pictures.renew(item);
+            }
         }
     }
 
@@ -2634,14 +2642,18 @@ impl Node {
             return;
         }
         let origin = match self.artwork_urls.get(&item) {
-            // While the internet is away the cache alone gives it, so that its fetches do not wait in vain.
-            Some(_) if !self.told.internet => Had::Kept,
+            // While the internet is away the cache alone gives what is on it, so that its fetches do not wait in vain;
+            // what is on the local network is fetched.
+            Some(url) if !self.told.internet && address_needs_internet(url) => Had::Kept,
             Some(url) => Had::Url(url.clone()),
             None => {
                 let at = (self.config.items.iter())
                     .find(|known| known.id == item)
                     .map(|known| (known.source.clone(), known.external.clone()))
                     .or_else(|| self.entries_at.get(&item).cloned());
+                // A source that refused it, for a reason other than being away, is not asked again while the node runs,
+                // unless it says another way to have it.
+                let at = at.filter(|_| !self.artwork_refused.contains_key(&item));
                 let handed = at.and_then(|(source, external)| {
                     let instance = self.sources.get_mut(&source)?;
                     match instance.plugin.artwork(external.clone()) {
