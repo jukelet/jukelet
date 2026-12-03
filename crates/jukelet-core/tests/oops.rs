@@ -113,6 +113,7 @@ fn problems(document: Json) -> Vec<(String, String)> {
 
 fn setup(config: &Config) -> Setup {
     Setup {
+        rules: Default::default(),
         stations: vec![StationSetup {
             key: config.stations[0].key.clone(),
             profiles: config.stations[0].profiles.clone(),

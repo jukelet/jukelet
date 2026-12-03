@@ -5,8 +5,9 @@
 //! call is not answered yet are summed, and the sum is asked for in one more call when the answer comes, so that a
 //! burst of presses is two calls at most and never jumps past what the presses add up to.
 //!
-//! Each output has the ceiling of the station that plays on it, which its active profile sets; an output that no
-//! station plays on has none to step to. The ceiling applies to the station's surfaces only; whoever sets the volume elsewhere is not held to it. A press
+//! Each output has the ceiling of the station that plays on it: its active profile's, or the `volume.max` of a rule
+//! that binds the station where that is lower (ADR 0009); an output that no station plays on has none to step to. A
+//! ceiling that comes down below the volume does not lower it (F-RULE-3): the keys only stop going up. The ceiling applies to the station's surfaces only; whoever sets the volume elsewhere is not held to it. A press
 //! that would raise a volume at or above the ceiling changes nothing, and neither does one that would lower a volume
 //! at 0, nor one on an output whose volume is not known: the key is marked as refused (F-RULE-5).
 
@@ -65,10 +66,17 @@ struct Level {
     pending: i32,
 }
 
+/// The ceiling of a station's output, and the rule that sets it; none for the active profile's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Ceiling {
+    pub(crate) percent: u8,
+    pub(crate) rule: Option<ConfigKey>,
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct Volumes {
     /// The ceiling of each station's output.
-    ceilings: BTreeMap<ConfigKey, u8>,
+    ceilings: BTreeMap<ConfigKey, Ceiling>,
     outputs: BTreeMap<ConfigKey, Level>,
 }
 
@@ -80,15 +88,36 @@ impl Volumes {
         }
     }
 
-    /// The ceilings of the stations' outputs, as their active profiles set them now.
-    pub(crate) fn set_ceilings(&mut self, ceilings: BTreeMap<ConfigKey, u8>) {
+    /// The ceilings of the stations' outputs, as their active profiles and the rules set them now.
+    pub(crate) fn set_ceilings(&mut self, ceilings: BTreeMap<ConfigKey, Ceiling>) {
         self.ceilings = (ceilings.into_iter())
-            .map(|(output, ceiling)| (output, ceiling.min(LOUDEST)))
+            .map(|(output, ceiling)| {
+                let percent = ceiling.percent.min(LOUDEST);
+                (output, Ceiling { percent, ..ceiling })
+            })
             .collect();
     }
 
     fn ceiling(&self, output: &ConfigKey) -> u8 {
-        self.ceilings.get(output).copied().unwrap_or(0)
+        self.ceilings
+            .get(output)
+            .map_or(0, |ceiling| ceiling.percent)
+    }
+
+    /// The rule that sets the ceiling of `output`; none for a profile's.
+    fn ceiling_rule(&self, output: &ConfigKey) -> Option<ConfigKey> {
+        self.ceilings.get(output)?.rule.clone()
+    }
+
+    /// The ceiling of `output`, if a station plays on it, and whether a press up would be refused at it: the volume the
+    /// output heads for is at the ceiling or above it (F-RULE-5: the "max" badge).
+    pub(crate) fn at_ceiling(&self, output: &ConfigKey) -> Option<(u8, bool)> {
+        let ceiling = self.ceilings.get(output)?.percent;
+        Some((
+            ceiling,
+            self.heading(output)
+                .is_some_and(|heading| heading >= ceiling),
+        ))
     }
 
     /// The output is no longer the station's whose presses its call and the presses summed meanwhile were: they
@@ -112,11 +141,16 @@ impl Volumes {
     /// The volume of `output` stepped by `by`, as pressed on `surface`. Either the output is asked for a volume, or
     /// the press is summed with others while a call is not answered, or it changes nothing and says why.
     pub(crate) fn step(&mut self, surface: SurfaceId, output: &ConfigKey, by: i8) -> Vec<Output> {
+        let rule = self.ceiling_rule(output);
         let refuse = |reason| {
+            let rule = (reason == VolumeRefusal::Ceiling)
+                .then(|| rule.clone())
+                .flatten();
             vec![Output::Event(Event::VolumeRefused {
                 surface,
                 output: output.clone(),
                 reason,
+                rule,
             })]
         };
         let ceiling = self.ceiling(output);
@@ -170,11 +204,13 @@ impl Volumes {
         percent: u8,
     ) -> Vec<Output> {
         let ceiling = self.ceiling(output);
+        let rule = self.ceiling_rule(output);
         let Some(level) = self.outputs.get_mut(output) else {
             return vec![Output::Event(Event::VolumeRefused {
                 surface,
                 output: output.clone(),
                 reason: VolumeRefusal::OutputUnavailable,
+                rule: None,
             })];
         };
         let to = percent.min(ceiling).min(LOUDEST);
@@ -185,6 +221,7 @@ impl Volumes {
                 output: output.clone(),
                 asked: percent,
                 ceiling: to,
+                rule,
             }));
         }
         level.pending = 0;

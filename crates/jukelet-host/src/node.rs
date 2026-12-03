@@ -557,6 +557,7 @@ impl Node {
             .flat_map(|_| [Transformer::FileServer, Transformer::StreamProxy])
             .collect();
         let core = Core::new(Setup {
+            rules: config.rules.clone(),
             screens: config.screens.clone(),
             stations: station_setups(config),
             items,
@@ -1062,6 +1063,7 @@ impl Node {
         self.restoring = true;
         self.step(Input::SetupChanged {
             setup: Box::new(Setup {
+                rules: config.rules.clone(),
                 screens: config.screens.clone(),
                 stations: station_setups(config),
                 items,
@@ -1512,6 +1514,7 @@ impl Node {
         self.aim_probe();
         self.titles.extend(titles_of(&items));
         let setup = Setup {
+            rules: self.config.rules.clone(),
             screens: self.config.screens.clone(),
             stations: station_setups(&self.config),
             items,
@@ -1826,11 +1829,30 @@ impl Node {
                             output,
                             asked,
                             ceiling,
+                            rule,
                             ..
-                        } => self.log.push(format!(
-                            "a key asked for the volume {asked} on '{output}', above the station's ceiling; it is \
-                             set to {ceiling}"
-                        )),
+                        } => {
+                            let whose = match rule {
+                                Some(rule) => format!("the ceiling of the rule '{rule}'"),
+                                None => "the station's ceiling".into(),
+                            };
+                            self.log.push(format!(
+                                "a key asked for the volume {asked} on '{output}', above {whose}; it is set to \
+                                 {ceiling}"
+                            ))
+                        }
+                        // A press a rule refused names the rule (ADR 0009), so that a parent finds why.
+                        Event::PlayRefused {
+                            item,
+                            reason: jukelet_core::Refusal::Restricted { rule, feedback },
+                            ..
+                        } => {
+                            let title = self.titles.get(item).map_or("an item", String::as_str);
+                            let badge = feedback.badge.as_str();
+                            self.log.push(format!(
+                                "the rule '{rule}' does not let '{title}' play now; the key was refused ({badge})"
+                            ))
+                        }
                         Event::Undone { .. } => self
                             .log
                             .push("oops: what played before the last press is back".into()),

@@ -42,6 +42,7 @@ fn screens() -> BTreeMap<ConfigKey, Screen> {
 
 fn setup(ceiling: u8) -> Setup {
     Setup {
+        rules: Default::default(),
         stations: vec![StationSetup {
             key: "home".parse().unwrap(),
             profiles: Profiles::one(

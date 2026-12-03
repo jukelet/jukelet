@@ -53,6 +53,7 @@ fn node() -> Core {
             gestures: Default::default(),
         });
     let mut core = Core::new(Setup {
+        rules: Default::default(),
         stations: vec![StationSetup {
             key: "home".parse().unwrap(),
             profiles: Profiles::one(Profile::new(

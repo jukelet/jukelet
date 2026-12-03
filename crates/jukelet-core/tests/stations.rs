@@ -95,6 +95,7 @@ fn station(name: &str, output: &str) -> StationSetup {
 
 fn setup(stations: Vec<StationSetup>) -> Setup {
     Setup {
+        rules: Default::default(),
         stations,
         screens: screens(),
         items: vec![item(STORY, "Story", false), item(ALBUM, "Album", true)],

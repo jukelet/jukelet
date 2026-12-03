@@ -58,6 +58,7 @@ fn setup(
         gestures: Default::default(),
     });
     Setup {
+        rules: Default::default(),
         stations: vec![StationSetup {
             key: "home".parse().unwrap(),
             profiles: Profiles::one(Profile::new(

@@ -24,6 +24,7 @@ mod navigation;
 mod playback;
 pub mod profile;
 pub mod progress;
+pub mod rules;
 pub mod series;
 pub mod storage;
 pub mod time;
@@ -87,6 +88,8 @@ pub struct Setup {
     pub series: Vec<series::SeriesSetup>,
     /// The collections (F-COL-1), each an item with entries that placements may refer to.
     pub collections: Vec<collection::CollectionSetup>,
+    /// The household's rules (ADR 0009): the restrictions every command is checked against.
+    pub rules: rules::Rules,
 }
 
 /// What a station is set up with: a place in the home with its surfaces, its output and the profiles that listen there
@@ -561,6 +564,9 @@ pub enum Event {
         surface: SurfaceId,
         output: ConfigKey,
         reason: VolumeRefusal,
+        /// At the ceiling, the rule whose `volume.max` it is (ADR 0009); none for the active profile's ceiling and for
+        /// the other reasons.
+        rule: Option<ConfigKey>,
     },
     /// "Oops" undid what the last press that started something on the station changed (D72).
     Undone {
@@ -584,6 +590,8 @@ pub enum Event {
         output: ConfigKey,
         asked: u8,
         ceiling: u8,
+        /// The rule whose `volume.max` the ceiling is (ADR 0009); none for the active profile's.
+        rule: Option<ConfigKey>,
     },
     /// The time is trusted or uncertain from now on (ADR 0018); said with the first reading of the clock too.
     ClockConfidenceChanged {
@@ -653,6 +661,11 @@ pub enum Refusal {
     NotPlayable(NotPlayable),
     /// The item needs a connection that is away: the internet, or the service of its source (ADR 0018, NF-OFF-2).
     Offline,
+    /// A rule denies the item to whoever acts (ADR 0009, D95): the rule, and the feedback it names.
+    Restricted {
+        rule: ConfigKey,
+        feedback: rules::Feedback,
+    },
 }
 
 /// A side effect for the host to execute.
@@ -758,6 +771,8 @@ pub struct Core {
     /// The number of the last press, on any station: what tells the state before a press, kept for "oops", from that
     /// of an older press that waited for a container's entries.
     presses: u64,
+    /// The household's rules (ADR 0009).
+    rules: rules::Rules,
 }
 
 /// A station as the core runs it: what is the station's own rather than the household's (ADR 0013).
@@ -983,22 +998,117 @@ impl Core {
             clock: time::Clock::default(),
             draws: 0x9E37_79B9_7F4A_7C15,
             presses: 0,
+            rules: setup.rules,
         };
         core.settle_ceilings();
         core
     }
 
-    /// Gives each station's output the volume ceiling of the station's active profile.
+    /// Gives each station's output its volume ceiling: the active profile's, or the lowest `volume.max` of the rules
+    /// that bind the station now where that is lower (ADR 0009). The ceilings follow the time of day, the active
+    /// profile and the configuration: the core settles them again at the end of every step.
     fn settle_ceilings(&mut self) {
-        let ceilings = (self.stations.iter())
-            .map(|station| {
-                (
-                    station.output.clone(),
-                    station.active_profile().volume_ceiling,
-                )
+        let ceilings = (0..self.stations.len())
+            .map(|s| {
+                let station = &self.stations[s];
+                let own = station.active_profile().volume_ceiling;
+                let ceiling = match self.rules.ceiling(&self.facts(s, &station.active)) {
+                    Some(ruled) if ruled.percent < own => volume::Ceiling {
+                        percent: ruled.percent,
+                        rule: Some(ruled.rule),
+                    },
+                    _ => volume::Ceiling {
+                        percent: own,
+                        rule: None,
+                    },
+                };
+                (station.output.clone(), ceiling)
             })
             .collect();
         self.volumes.set_ceilings(ceilings);
+    }
+
+    /// The context of a command on the station `s` by `profile`, which rules are checked against.
+    fn facts<'a>(&'a self, s: usize, profile: &'a ConfigKey) -> rules::Facts<'a> {
+        let station = &self.stations[s];
+        rules::Facts {
+            profile,
+            station: &station.key,
+            output: &station.output,
+            minute: (self.clock.now()).map(|now| rules::minute_of_day(now.unix_ms, now.offset_s)),
+        }
+    }
+
+    /// What the rules say now on `station` for `profile` (ADR 0009, D96): the restrictions that apply, the ceiling of the
+    /// volume keys and where it comes from, and for `item`, whether a rule denies it, as a press would find it. Nothing
+    /// for a station the node does not have, or a profile that cannot be chosen on it.
+    pub fn explain_rules(
+        &self,
+        station: &ConfigKey,
+        profile: &ConfigKey,
+        item: Option<ItemId>,
+    ) -> Option<rules::Explanation> {
+        let s = self.station(station)?;
+        let own = self.stations[s].profiles.get(profile)?.volume_ceiling;
+        let facts = self.facts(s, profile);
+        let applying = (self.rules.applying(&facts))
+            .map(|(rule, restriction)| (rule.key.clone(), restriction.clone()))
+            .collect();
+        let (ceiling, ceiling_rule) = match self.rules.ceiling(&facts) {
+            Some(ruled) if ruled.percent < own => (ruled.percent, Some(ruled.rule)),
+            _ => (own.min(LOUDEST), None),
+        };
+        Some(rules::Explanation {
+            minute: facts.minute,
+            applying,
+            ceiling,
+            ceiling_rule,
+            denial: item.and_then(|item| self.denial(s, profile, item)),
+        })
+    }
+
+    /// The rule that refuses to play `item` on the station `s` for `profile`, who acts there: the item as the node knows
+    /// it, with the containers it was listed through (D95).
+    fn denial(&self, s: usize, profile: &ConfigKey, item: ItemId) -> Option<rules::Denial> {
+        if self.rules.is_empty() {
+            return None;
+        }
+        let played = rules::Played {
+            item,
+            item_type: self.playback.item(item).and_then(|known| known.item_type),
+            through: self.playback.through(item),
+        };
+        self.rules.denial(&self.facts(s, profile), &played)
+    }
+
+    /// The command gate of playback (ADR 0009): `item` plays on the output of the station `s`, as
+    /// [`Playback::play`] says, unless a rule denies it to `actor`, the profile that acts, and then the press is refused
+    /// with the rule and its feedback. `owner` owns the session that plays it: the actor, or for "oops" and for a
+    /// queue's next item the profile whose session goes on.
+    #[allow(clippy::too_many_arguments)]
+    fn play(
+        &mut self,
+        s: usize,
+        surface: SurfaceId,
+        item: ItemId,
+        origin: Option<Origin>,
+        actor: &ConfigKey,
+        owner: &ConfigKey,
+        start_ms: u64,
+        queue: Option<Queue>,
+    ) -> Vec<Output> {
+        if let Some(denial) = self.denial(s, actor, item) {
+            return vec![Output::Event(Event::PlayRefused {
+                surface,
+                item,
+                reason: Refusal::Restricted {
+                    rule: denial.rule,
+                    feedback: denial.feedback,
+                },
+            })];
+        }
+        let output = self.stations[s].output.clone();
+        (self.playback).play(&output, surface, item, origin, owner, start_ms, queue)
     }
 
     /// The index of a station by its key.
@@ -1330,13 +1440,16 @@ impl Core {
         if still {
             self.playback.track(&output, false);
         }
+        // What played again is checked against the rules for the profile that acts now (F-SES-2).
+        let active = self.stations[s].active.clone();
         let mut outputs = match before.played.clone() {
             Some(_) if kept => Vec::new(),
-            Some(left) => self.playback.play(
-                &output,
+            Some(left) => self.play(
+                s,
                 surface,
                 left.item,
                 left.origin,
+                &active,
                 &left.owner,
                 left.position_ms,
                 left.queue,
@@ -1414,11 +1527,24 @@ impl Core {
                 // While the output has not said what came of a press, another would ask the same again: it is
                 // refused, as a press that changes nothing.
                 let station = &self.stations[s];
+                // The item played again passes the gate as any press that plays (D19, ADR 0009).
+                let denied = (self.playback.replays(&output, replay))
+                    .and_then(|item| Some((item, self.denial(s, &station.active, item)?)));
                 let outputs = match station.toggled {
                     Some(_) => vec![Output::Event(Event::PlayPauseRefused {
                         surface,
                         output: output.clone(),
                     })],
+                    None if let Some((item, denial)) = denied => {
+                        vec![Output::Event(Event::PlayRefused {
+                            surface,
+                            item,
+                            reason: Refusal::Restricted {
+                                rule: denial.rule,
+                                feedback: denial.feedback,
+                            },
+                        })]
+                    }
                     None => {
                         let (progresses, active) = (&self.progresses, &station.active);
                         let start_of = |item| progresses.start(active, item);
@@ -1609,7 +1735,7 @@ impl Core {
                     None => 0,
                 };
                 let outputs =
-                    (self.playback).play(&output, surface, item, origin, &active, start_ms, queue);
+                    self.play(s, surface, item, origin, &active, &active, start_ms, queue);
                 if matches!(outputs[..], [Output::Event(Event::PlayRefused { .. })]) {
                     self.stations[s].navigation.refuse(surface, key);
                 }
@@ -1719,8 +1845,7 @@ impl Core {
         let active = self.stations[s].active.clone();
         let start_ms = (self.playback.here(&output, item, &active))
             .unwrap_or_else(|| self.progresses.start(&active, item));
-        let outputs =
-            (self.playback).play(&output, surface, item, origin, &active, start_ms, queue);
+        let outputs = self.play(s, surface, item, origin, &active, &active, start_ms, queue);
         if matches!(outputs[..], [Output::Event(Event::PlayRefused { .. })]) {
             self.stations[s].navigation.refuse(surface, key);
         }
@@ -1785,11 +1910,14 @@ impl Core {
             true => 0,
             false => self.progresses.start(&following.owner, item),
         };
-        let outputs = (self.playback).play(
-            &output,
+        // Whoever presses acts, and the session goes on for its owner (F-SES-2).
+        let active = self.stations[s].active.clone();
+        let outputs = self.play(
+            s,
             surface,
             item,
             None,
+            &active,
             &following.owner,
             start_ms,
             Some(following.queue),
@@ -2485,9 +2613,13 @@ impl Core {
         if self.stations[s].navigation.at(surface) != entering.at {
             return Vec::new();
         }
-        // What a collection's rule takes of the container's entries are the collection's.
+        // What a collection's rule takes of the container's entries are the collection's, listed through the container
+        // as well (D95).
         let (container, entries) = match entering.collection {
-            Some(collection) => (collection, self.made(collection, entries, released)),
+            Some(collection) => {
+                self.playback.learn_in(&entries, item);
+                (collection, self.made(collection, entries, released))
+            }
             None => (item, entries),
         };
         let Entering {
@@ -2527,7 +2659,7 @@ impl Core {
                 collection,
             })];
         }
-        self.playback.learn(&entries);
+        self.playback.learn_in(&entries, container);
         self.stations[s].lists.insert(
             container,
             List {
@@ -3073,7 +3205,11 @@ impl Core {
                     .collect();
                 match self.series.listed(&series, at, seasons) {
                     Some((write, refreshed)) => {
-                        self.playback.learn(&entries);
+                        // The entries are listed through the container of the series' recipe (D95).
+                        match self.series.setup(&series).map(|setup| setup.from.id) {
+                            Some(container) => self.playback.learn_in(&entries, container),
+                            None => self.playback.learn(&entries),
+                        }
                         self.pending.push(write);
                         vec![Output::Event(Event::SeriesRefreshed {
                             series,
@@ -3263,7 +3399,9 @@ impl Core {
                     gestures,
                     series,
                     collections,
+                    rules,
                 } = *setup;
+                self.rules = rules;
                 let writes = self.series.set(series);
                 self.pending.extend(writes);
                 let items = with_collections(items, &collections);
@@ -3388,15 +3526,29 @@ impl Core {
         if let Some(following) = self.playback.take_following() {
             let item = following.queue.item();
             let start_ms = self.progresses.start(&following.owner, item);
-            let played = (self.playback).play(
-                &following.output,
-                following.surface,
-                item,
-                None,
-                &following.owner,
-                start_ms,
-                Some(following.queue),
-            );
+            // A queue that goes on by itself acts for the session's owner: what a rule denies to them now does not
+            // start, and the queue ends there (F-RULE-1).
+            let played = match self.stations_on(&following.output).first() {
+                Some(&s) => self.play(
+                    s,
+                    following.surface,
+                    item,
+                    None,
+                    &following.owner,
+                    &following.owner,
+                    start_ms,
+                    Some(following.queue),
+                ),
+                None => (self.playback).play(
+                    &following.output,
+                    following.surface,
+                    item,
+                    None,
+                    &following.owner,
+                    start_ms,
+                    Some(following.queue),
+                ),
+            };
             for output in played {
                 match output {
                     Output::Event(_) => events.push(output),
@@ -3404,6 +3556,9 @@ impl Core {
                 }
             }
         }
+        // The ceilings follow the rules that bind the stations now: the time of day, the active profile and the
+        // configuration may have changed with the step.
+        self.settle_ceilings();
         let mut tiles = Vec::new();
         for station in &mut self.stations {
             let profiles = &station.profiles;
@@ -3416,6 +3571,7 @@ impl Core {
                 &self.progresses,
                 &self.favourites,
                 &self.series,
+                self.volumes.at_ceiling(&station.output),
             ));
         }
         // What the step asked to keep goes last, as one batch, after what anyone sees or hears.
@@ -3651,6 +3807,7 @@ mod tests {
     fn core() -> Core {
         let home: ConfigKey = "home".parse().unwrap();
         Core::new(Setup {
+            rules: Default::default(),
             stations: vec![StationSetup {
                 key: "home".parse().unwrap(),
                 profiles: Profiles::one(Profile::new(

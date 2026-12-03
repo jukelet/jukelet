@@ -103,6 +103,7 @@ fn merge(into: &mut Json, from: Json) {
 
 fn start(config: &Config) -> Core {
     let mut core = Core::new(Setup {
+        rules: Default::default(),
         stations: vec![StationSetup {
             key: "home".parse().unwrap(),
             profiles: config.stations[0].profiles.clone(),

@@ -64,6 +64,7 @@ fn setup(rule: FinishedRule) -> Setup {
     let family = Profile::new(key("family"), "Family", key("home"));
     let leo = Profile::new(key("leo"), "Leo", key("home"));
     Setup {
+        rules: Default::default(),
         stations: vec![StationSetup {
             key: "home".parse().unwrap(),
             profiles: Profiles::new(vec![family, leo], &key("family")).unwrap(),

@@ -21,6 +21,7 @@ fn key(text: &str) -> ConfigKey {
 fn core() -> Core {
     let family = Profile::new(key("family"), "Family", key("home"));
     Core::new(Setup {
+        rules: Default::default(),
         stations: vec![StationSetup {
             key: key("home"),
             profiles: Profiles::new(vec![family], &key("family")).unwrap(),

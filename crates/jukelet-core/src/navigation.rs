@@ -734,6 +734,7 @@ impl Navigation {
         progresses: &Progresses,
         favourites: &Favourites,
         series: &AllSeries,
+        ceiling: Option<(u8, bool)>,
     ) -> Vec<Output> {
         let mut effects = Vec::new();
         for (&surface, shown) in &mut self.surfaces {
@@ -750,6 +751,7 @@ impl Navigation {
                         progresses,
                         favourites,
                         series,
+                        ceiling,
                     };
                     let tiles = (page.cells.iter().enumerate())
                         .map(|(key, cell)| {
@@ -837,6 +839,9 @@ struct Lead<'a> {
     favourites: &'a Favourites,
     /// The series, which a key of "continue series" is named after and counts the finished entries of.
     series: &'a AllSeries,
+    /// The ceiling of the station output's volume, and whether the volume is at it or above: the "max" badge of the
+    /// volume keys (F-RULE-5). Nothing for an output without a station.
+    ceiling: Option<(u8, bool)>,
 }
 
 impl Lead<'_> {
@@ -1171,6 +1176,24 @@ fn tile(
             })
             .into_iter()
             .collect()
+        }
+        // A volume key that goes no higher says so before it is pressed (F-RULE-5): one that raises the volume while it
+        // is at the ceiling, and one that sets more than the ceiling, which a press would cap.
+        Some(Target::Action(Action::Volume { by }))
+            if *by > 0 && lead.ceiling.is_some_and(|(_, at)| at) =>
+        {
+            vec![Badge {
+                kind: BadgeKind::Max,
+                corner: Corner::TopRight,
+            }]
+        }
+        Some(Target::Action(Action::VolumeSet { percent }))
+            if lead.ceiling.is_some_and(|(ceiling, _)| *percent > ceiling) =>
+        {
+            vec![Badge {
+                kind: BadgeKind::Max,
+                corner: Corner::TopRight,
+            }]
         }
         // A profile the station does not offer: a press is refused.
         Some(Target::Profile(profile)) if lead.profiles.get(profile).is_none() => vec![Badge {

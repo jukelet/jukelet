@@ -51,6 +51,9 @@ pub(crate) struct Playback {
     /// The entries of containers the sources listed, which a list's keys play; an item of the configuration is
     /// found among `items` first.
     listed: BTreeMap<ItemId, Item>,
+    /// The containers each listed entry was listed through, the nearest first: what a rule's item filter selects by
+    /// (D95). Forgotten with the entry.
+    through: BTreeMap<ItemId, Vec<ItemId>>,
     transformers: Vec<Transformer>,
     outputs: BTreeMap<ConfigKey, Attached>,
     /// The number of the next play request.
@@ -344,6 +347,7 @@ impl Playback {
         Self {
             items: items.into_iter().map(|item| (item.id, item)).collect(),
             listed: BTreeMap::new(),
+            through: BTreeMap::new(),
             transformers,
             outputs: BTreeMap::new(),
             next_play: 1,
@@ -824,6 +828,40 @@ impl Playback {
         }
     }
 
+    /// [`Playback::learn`] for the entries of `container`: each was listed through it, and through what it was listed
+    /// through. An entry listed through several containers, such as the entries of a container that a collection takes,
+    /// keeps them all, the latest first, so that a rule that names any of them selects it.
+    pub(crate) fn learn_in(&mut self, entries: &[Item], container: ItemId) {
+        self.learn(entries);
+        let mut path = alloc::vec![container];
+        path.extend(self.through(container).iter().copied());
+        for entry in entries {
+            let mut through = path.clone();
+            through.extend(self.through(entry.id).iter().copied());
+            let mut seen = BTreeSet::new();
+            // A container listed as its own entry, or through itself, adds nothing.
+            through.retain(|container| *container != entry.id && seen.insert(*container));
+            self.through.insert(entry.id, through);
+        }
+    }
+
+    /// The containers `item` was listed through, the nearest first; none for an item of the configuration or one the
+    /// node no longer knows how it found.
+    pub(crate) fn through(&self, item: ItemId) -> &[ItemId] {
+        self.through.get(&item).map_or(&[], Vec::as_slice)
+    }
+
+    /// The item a press on play and pause with `replay` would play again on `output` (D19): one only when nothing of
+    /// Jukelet's plays, is paused or starts there.
+    pub(crate) fn replays(&self, output: &ConfigKey, replay: Replay) -> Option<ItemId> {
+        if self.now(output).is_some_and(|now| now.live != Live::Failed) {
+            return None;
+        }
+        (self.last.get(output))
+            .filter(|last| replays(replay, last.ending))
+            .map(|last| last.item)
+    }
+
     /// Forgets the entries that sources listed except those `kept` and those an output plays, did not play or was
     /// last asked for, so that what the station shows and plays again stays known while lists come and go.
     pub(crate) fn forget_listed(&mut self, kept: impl Fn(ItemId) -> bool) {
@@ -846,6 +884,8 @@ impl Playback {
         }
         self.listed
             .retain(|item, _| kept(*item) || used.contains(item));
+        let listed = &self.listed;
+        self.through.retain(|item, _| listed.contains_key(item));
     }
 
     /// What `output` plays of Jukelet's and how, or the start that timed out on it; nothing if neither.
