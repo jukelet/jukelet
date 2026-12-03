@@ -435,8 +435,8 @@ fn a_source_that_is_out_of_reach_keeps_the_items_it_described() {
     );
     assert_eq!(
         surface.borrow().image("deck", 0, 2).cloned(),
-        unavailable("", Live::Idle),
-        "an item its source did not describe is marked unavailable"
+        offline("", Live::Idle),
+        "an item whose source could not reach it is offline, not unavailable (D11)"
     );
     home.plugins.offline.set(false);
     assert_eq!(
@@ -488,7 +488,7 @@ fn an_item_whose_source_was_out_of_reach_is_asked_for_again() {
     );
     assert_eq!(
         surface.borrow().image("deck", 0, 2).cloned(),
-        unavailable("", Live::Idle)
+        offline("", Live::Idle)
     );
 
     // Still away: nothing changes, and nothing more is said.
@@ -499,7 +499,7 @@ fn an_item_whose_source_was_out_of_reach_is_asked_for_again() {
         .advance(jukelet_host::node::DESCRIBE_AGAIN - std::time::Duration::from_secs(1));
     assert_eq!(
         surface.borrow().image("deck", 0, 2).cloned(),
-        unavailable("", Live::Idle)
+        offline("", Live::Idle)
     );
     home.node.advance(std::time::Duration::from_secs(1));
     assert_eq!(

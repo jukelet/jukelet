@@ -11,6 +11,7 @@ use jukelet_render as _;
 
 pub mod clock;
 pub mod config;
+pub mod connectivity;
 pub mod http;
 pub mod identity;
 pub mod node;

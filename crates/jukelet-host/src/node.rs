@@ -15,6 +15,7 @@ pub use api::Media;
 mod tests;
 
 use crate::clock::{Clock, Zone};
+use crate::connectivity::{Host, Probe};
 use crate::identity::Identity;
 use crate::pictures::{self as named, Pictures};
 use jukelet_api::playback::Now;
@@ -283,6 +284,12 @@ pub struct Node {
     listing_series: BTreeMap<ConfigKey, Duration>,
     /// The items whose sources could not reach them, or had not answered yet, when they were last asked for.
     unreached: BTreeSet<ItemId>,
+    /// Of [`Self::unreached`], the items whose sources said they could not reach them: their tiles are offline.
+    away: BTreeSet<ItemId>,
+    /// The connectivity service (ADR 0018), if the program gave the node one; without it the internet counts as there.
+    probe: Option<Box<dyn Probe>>,
+    /// What the core and the log were last told of the connections.
+    told: Told,
     /// How long until every item of the screens is asked for again (D20).
     describe_all: Duration,
     /// The items still to be asked for in this round of [`DESCRIBE_EVERY`], a few at each tick.
@@ -468,8 +475,12 @@ impl Node {
         };
 
         let mut said = Vec::new();
-        let (items, unreached, _) =
-            describe(&mut sources, config, &BTreeMap::new(), None, &mut said);
+        let Described {
+            items,
+            unreached,
+            away,
+            ..
+        } = describe(&mut sources, config, &BTreeMap::new(), None, &mut said);
         log.extend(said.into_iter().map(|(_, line)| line));
         let titles = titles_of(&items);
         let described = by_id(&items);
@@ -505,6 +516,9 @@ impl Node {
             read_clock_in: READ_CLOCK_EVERY,
             describe_again: (!unreached.is_empty()).then_some(DESCRIBE_SOON),
             unreached,
+            away,
+            probe: None,
+            told: Told::default(),
             describe_all: DESCRIBE_EVERY,
             sweep: VecDeque::new(),
             queue,
@@ -560,6 +574,76 @@ impl Node {
     /// The configuration the node runs.
     pub fn config(&self) -> &Config {
         &self.config
+    }
+
+    /// Gives the node the connectivity service (ADR 0018), which it asks as time goes by; a node without one takes the
+    /// internet for there. The probe is told the hosts of the items that need the internet, and what it found is
+    /// handed to the core at once.
+    pub fn use_probe(&mut self, probe: Box<dyn Probe>) {
+        self.probe = Some(probe);
+        self.aim_probe();
+        self.connect();
+    }
+
+    /// Tells the probe the hosts of the items that need the internet, as they are described now.
+    fn aim_probe(&self) {
+        let Some(probe) = &self.probe else {
+            return;
+        };
+        let hosts: BTreeSet<Host> = (self.items.values())
+            .flat_map(|item| &item.forms)
+            .filter(|form| form.needs_internet())
+            .filter_map(|form| match form {
+                Form::HttpStream { url, .. } => Host::of(url),
+                _ => None,
+            })
+            .collect();
+        probe.aim(hosts.into_iter().collect());
+    }
+
+    /// Hands the core what is known of the connections when it changed (ADR 0018): whether the internet answers, by
+    /// the probe, and the items whose sources said they could not reach them. The log says when the local network or
+    /// the internet goes and comes back. When the internet comes back, the items not reached are asked for at once
+    /// (NF-OFF-5).
+    fn connect(&mut self) {
+        let reach = (self.probe.as_ref()).and_then(|probe| probe.reach());
+        let internet = reach.is_none_or(|reach| reach.internet);
+        let local = reach.is_none_or(|reach| reach.local);
+        if local != self.told.local {
+            self.log.push(match local {
+                false => "the node has no network: only what is on this machine plays".to_owned(),
+                true => "the node has a network again".to_owned(),
+            });
+        }
+        if internet != self.told.internet && local {
+            self.log.push(match internet {
+                false => "the internet cannot be reached: the tiles that need it are offline until it is back".to_owned(),
+                true => "the internet is back: the tiles that need it play again".to_owned(),
+            });
+        }
+        let back = internet && !self.told.internet;
+        // A source that says it cannot reach its service may be the first to see the network go.
+        if let Some(probe) = &self.probe
+            && self.away.difference(&self.told.away).next().is_some()
+        {
+            probe.ask();
+        }
+        if internet == self.told.internet && local == self.told.local && self.away == self.told.away
+        {
+            return;
+        }
+        self.told = Told {
+            local,
+            internet,
+            away: self.away.clone(),
+        };
+        self.step(Input::Connectivity {
+            internet,
+            unreached: self.away.iter().copied().collect(),
+        });
+        if back && !self.unreached.is_empty() {
+            self.describe_unreached();
+        }
     }
 
     /// Gives the node the PINs of the profiles, which it checks when a device switches to a profile with one
@@ -755,10 +839,16 @@ impl Node {
             .collect();
         self.sources.append(&mut new_sources);
         let mut said = Vec::new();
-        let (items, unreached, _) = describe(&mut self.sources, config, &known, None, &mut said);
+        let Described {
+            items,
+            unreached,
+            away,
+            ..
+        } = describe(&mut self.sources, config, &known, None, &mut said);
         (self.log).extend(said.into_iter().map(|(_, line)| line));
         self.describe_again = (!unreached.is_empty()).then_some(DESCRIBE_SOON);
         self.unreached = unreached;
+        self.away = away;
         self.items = by_id(&items);
         let titles = titles_of(&items);
 
@@ -878,6 +968,8 @@ impl Node {
         // said again (found by the review of A4).
         self.say_clashing_names();
         self.say_missing_pins();
+        self.aim_probe();
+        self.connect();
         self.pump();
         Ok(true)
     }
@@ -987,6 +1079,7 @@ impl Node {
             let batch: BTreeSet<ItemId> = self.sweep.drain(..count).collect();
             self.describe_again_some(&batch);
         }
+        self.connect();
         if !self.core.waits() {
             // Nothing is waiting: time that went by before something waits does not count for it.
             self.unspent = Duration::ZERO;
@@ -1092,10 +1185,15 @@ impl Node {
         let config = self.config.clone();
         let mut said = Vec::new();
         let only = std::mem::take(&mut self.unreached);
-        let (items, unreached, _) =
-            describe(&mut self.sources, &config, &known, Some(&only), &mut said);
+        let Described {
+            items,
+            unreached,
+            away,
+            ..
+        } = describe(&mut self.sources, &config, &known, Some(&only), &mut said);
         self.describe_again = (!unreached.is_empty()).then_some(DESCRIBE_AGAIN);
         self.unreached = unreached;
+        self.away = away;
         // That a source is still out of reach was said when it first was; anything else is said now.
         (self.log).extend(
             (said.into_iter())
@@ -1121,7 +1219,12 @@ impl Node {
     fn describe_again_some(&mut self, batch: &BTreeSet<ItemId>) {
         let config = self.config.clone();
         let mut said = Vec::new();
-        let (items, unreached, missing) = describe(
+        let Described {
+            items,
+            unreached,
+            away,
+            missing,
+        } = describe(
             &mut self.sources,
             &config,
             &BTreeMap::new(),
@@ -1149,6 +1252,13 @@ impl Node {
             .collect();
         for id in &settled {
             self.unreached.remove(id);
+        }
+        // An item still out of reach is so for the reason its source gives now.
+        for id in batch {
+            match self.unreached.contains(id) && away.contains(id) {
+                true => self.away.insert(*id),
+                false => self.away.remove(id),
+            };
         }
         if self.unreached.is_empty() {
             self.describe_again = None;
@@ -1186,6 +1296,7 @@ impl Node {
     /// Hands the core the items of the screens as they are described now, with the rest of the setup as it is.
     fn hand_items(&mut self, items: Vec<Item>) {
         self.items = by_id(&items);
+        self.aim_probe();
         self.titles.extend(titles_of(&items));
         let setup = Setup {
             screens: self.config.screens.clone(),
@@ -2770,9 +2881,10 @@ fn describe(
     known: &BTreeMap<ItemId, Item>,
     only: Option<&BTreeSet<ItemId>>,
     log: &mut Vec<(ItemId, String)>,
-) -> (Vec<Item>, BTreeSet<ItemId>, BTreeSet<ItemId>) {
+) -> Described {
     let mut items = Vec::new();
     let mut unreached = BTreeSet::new();
+    let mut away = BTreeSet::new();
     let mut missing = BTreeSet::new();
     for item in &config.items {
         if let Some(known) = known.get(&item.id) {
@@ -2823,6 +2935,7 @@ fn describe(
                 let far = matches!(error, PluginError::Unreachable(_));
                 if far {
                     unreached.insert(item.id);
+                    away.insert(item.id);
                 }
                 if error == PluginError::NotFound {
                     missing.insert(item.id);
@@ -2842,7 +2955,40 @@ fn describe(
             }
         }
     }
-    (items, unreached, missing)
+    Described {
+        items,
+        unreached,
+        away,
+        missing,
+    }
+}
+
+/// What the core and the log were last told of the connections; at first, that everything is there, as the core
+/// takes it to be.
+struct Told {
+    local: bool,
+    internet: bool,
+    away: BTreeSet<ItemId>,
+}
+
+impl Default for Told {
+    fn default() -> Self {
+        Self {
+            local: true,
+            internet: true,
+            away: BTreeSet::new(),
+        }
+    }
+}
+
+/// What the sources said of the items they were asked for: the items described, in the configuration's order; those
+/// whose sources could not reach them or had not answered yet; of those, the ones whose sources said they could not
+/// reach them (the rest are still waited for); and those the sources do not have.
+struct Described {
+    items: Vec<Item>,
+    unreached: BTreeSet<ItemId>,
+    away: BTreeSet<ItemId>,
+    missing: BTreeSet<ItemId>,
 }
 
 fn unavailable(kind: &str, key: &ConfigKey, instance: &PluginInstance, reason: &str) -> String {
