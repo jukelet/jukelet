@@ -909,10 +909,10 @@ impl Node {
         self.sources.append(&mut new_sources);
         let mut said = Vec::new();
         let Described {
-            items,
+            mut items,
             unreached,
             away,
-            kept,
+            mut kept,
             ..
         } = describe(
             &mut self.sources,
@@ -922,6 +922,7 @@ impl Node {
             &mut said,
             self.cache.as_ref(),
         );
+        self.keep_from_before(config, &unreached, &mut items, &mut kept);
         (self.log).extend(said.into_iter().map(|(_, line)| line));
         (self.log).extend(from_the_cache(&kept));
         self.describe_again = (!unreached.is_empty()).then_some(DESCRIBE_SOON);
@@ -1269,10 +1270,10 @@ impl Node {
         let config = self.config.clone();
         let mut said = Vec::new();
         let Described {
-            items,
+            mut items,
             unreached,
             away,
-            kept,
+            mut kept,
             ..
         } = describe(
             &mut self.sources,
@@ -1282,6 +1283,7 @@ impl Node {
             &mut said,
             self.cache.as_ref(),
         );
+        self.keep_from_before(&config, &unreached, &mut items, &mut kept);
         self.describe_again = (!unreached.is_empty()).then_some(DESCRIBE_AGAIN);
         self.unreached = unreached;
         self.away = away;
@@ -1304,6 +1306,30 @@ impl Node {
             ));
         }
         self.hand_items(items);
+    }
+
+    /// Keeps, of the items that came from the cache and that their sources still cannot say, those the cache does not
+    /// have any more, as a file removed meanwhile, as the node had them: an item asked for again is not lost by it.
+    fn keep_from_before(
+        &self,
+        config: &Config,
+        unreached: &BTreeSet<ItemId>,
+        items: &mut Vec<Item>,
+        kept: &mut BTreeSet<ItemId>,
+    ) {
+        let lost: Vec<&Item> = (self.from_cache.iter())
+            .filter(|id| unreached.contains(id) && !items.iter().any(|item| item.id == **id))
+            .filter_map(|id| self.items.get(id))
+            .collect();
+        if lost.is_empty() {
+            return;
+        }
+        for item in lost {
+            kept.insert(item.id);
+            items.push(item.clone());
+        }
+        // In the configuration's order, as `describe` gives them.
+        items.sort_by_key(|item| config.items.iter().position(|at| at.id == item.id));
     }
 
     /// Asks the sources again for some of the items of the screens, as a source has no way yet to say that its items
@@ -1333,7 +1359,11 @@ impl Node {
         // and an item that came from the cache stays so until its source says it.
         let mut now = self.items.clone();
         for id in batch {
-            if !kept.contains(id) {
+            // Only what the source says now makes an item its own again; a source still away whose item the cache
+            // does not have any more leaves it as it came.
+            let said = missing.contains(id)
+                || (items.iter()).any(|item| item.id == *id && !kept.contains(id));
+            if said {
                 self.from_cache.remove(id);
             }
             match (items.iter()).find(|item| item.id == *id && !kept.contains(id)) {

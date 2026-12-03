@@ -103,6 +103,27 @@ fn s16_a_restart_without_the_sources_shows_the_tiles_as_the_cache_kept_them() {
     assert_eq!(key(0, 1), drawn(None, "Radio", Live::Idle));
 }
 
+/// An item that came from the cache stays offline, and asked for again, while its source is away, even when its file
+/// is gone meanwhile (found by the second review of A3).
+#[test]
+fn an_item_from_the_cache_stays_offline_while_its_source_is_away() {
+    let (plugins, mut node) = restarted("gone");
+    let surface = plugins.surface.borrow().clone().unwrap();
+    let key = |row, column| surface.borrow().image("deck", row, column).cloned();
+    let items = Path::new(env!("CARGO_TARGET_TMPDIR")).join("cache/gone/cache/items");
+    std::fs::remove_dir_all(&items).unwrap();
+    std::fs::create_dir_all(&items).unwrap();
+    for _ in 0..3 {
+        node.advance(DESCRIBE_EVERY);
+    }
+    assert_eq!(key(0, 2), offline_with(None, "Kind of Blue"));
+
+    plugins.offline.set(false);
+    plugins.changed.set(Some(retagged));
+    node.advance(DESCRIBE_AGAIN);
+    assert_eq!(key(0, 2), drawn(None, "Kind of Blue (Legacy)", Live::Idle));
+}
+
 /// A change of the configuration while the source is away does not take what the cache gave for what the source
 /// said: the items are asked for again, and follow the source once it answers.
 #[test]
@@ -142,6 +163,11 @@ fn the_sweep_keeps_what_the_node_knows_over_what_the_cache_kept() {
         std::fs::set_permissions(&items, std::fs::Permissions::from_mode(mode)).unwrap();
     };
     writable(false);
+    // A user whom a folder's permissions do not hold, as root, cannot make it fail so.
+    if std::fs::write(items.join("probe"), b"").is_ok() {
+        writable(true);
+        return;
+    }
     plugins.changed.set(Some(retagged));
     node.advance(DESCRIBE_EVERY);
     assert_eq!(key(0, 2), drawn(None, "Kind of Blue (Legacy)", Live::Idle));
