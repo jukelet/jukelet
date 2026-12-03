@@ -476,7 +476,8 @@ fn a_gesture_takes_one_action_with_what_that_action_takes() {
             ),
             (
                 "screens.home.placements.story.gestures.long-press.with".into(),
-                "only the actions `volume.step`, `playback.play-pause` and `profile.switch` take `with`".into()
+                "only the actions `volume.step`, `volume.set`, `playback.play-pause` and `profile.switch` take `with`"
+                    .into()
             ),
             (
                 "screens.home.placements.story.gestures.double-press.with".into(),
@@ -484,11 +485,6 @@ fn a_gesture_takes_one_action_with_what_that_action_takes() {
             ),
         ]
     );
-    // A press of its own and lists of steps come with action sequences (E2).
-    let mut document = document(json!({}), json!({}));
-    document["screens"]["home"]["placements"]["song"]["gestures"] =
-        json!({ "press": { "action": "nav.home" } });
-    assert!(serde_json::from_value::<jukelet_core::config::Document>(document).is_err());
 }
 
 #[test]

@@ -147,6 +147,40 @@ impl Volumes {
         }
     }
 
+    /// The volume of `output` set to `percent` by `volume.set` on `surface`, or to the station's ceiling where that is
+    /// lower, which is said (ADR 0009). While a call waits for its answer, the volume is asked for once it comes.
+    pub(crate) fn set(
+        &mut self,
+        surface: SurfaceId,
+        output: &ConfigKey,
+        percent: u8,
+    ) -> Vec<Output> {
+        let ceiling = self.ceiling(output);
+        let Some(level) = self.outputs.get_mut(output) else {
+            return vec![Output::Event(Event::VolumeRefused {
+                surface,
+                output: output.clone(),
+                reason: VolumeRefusal::OutputUnavailable,
+            })];
+        };
+        let to = percent.min(ceiling).min(LOUDEST);
+        let mut outputs = Vec::new();
+        if to < percent {
+            outputs.push(Output::Event(Event::VolumeCapped {
+                surface,
+                output: output.clone(),
+                asked: percent,
+                ceiling: to,
+            }));
+        }
+        match (level.asked, level.known) {
+            (Some(asked), _) => level.pending = i32::from(to) - i32::from(asked.target),
+            (None, Some(known)) if known == to => {}
+            (None, known) => outputs.extend(ask(output, level, known.unwrap_or(to), to)),
+        }
+        outputs
+    }
+
     /// The output reports its volume. The volume a call asked for is its answer, and what was pressed meanwhile is asked
     /// for now, from it, in one call. Another volume, a change made elsewhere or a report that came late, is known from
     /// now on, and the call goes on waiting for its answer, or for [`VOLUME_ANSWER`] to pass.

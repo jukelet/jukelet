@@ -27,7 +27,7 @@ use jukelet_domain::id::Slug;
 use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::layout::{Cell, Direction, Grid, Page, Turn};
 use jukelet_domain::screen::{
-    Action, Gestures, Placement, Replay, Screen, ScreenId, SlotContent, Target,
+    Action, Gestures, Placement, Replay, Screen, ScreenId, SlotContent, Step, Target,
 };
 use jukelet_domain::tile::{Badge, BadgeKind, Corner, Icon, Live, OwnerMark, Tile, Widget};
 
@@ -169,6 +169,16 @@ pub(crate) enum Pressed {
     /// The key steps the volume of the station's output by this much.
     Volume {
         by: i8,
+    },
+    /// The key sets the volume of the station's output to this per cent, within the station's ceiling.
+    VolumeSet {
+        percent: u8,
+    },
+    /// The key runs these targets in their order, each as a press on a key with it would, all from one origin
+    /// (F-ACT-15): navigation does each with [`Navigation::go`].
+    Steps {
+        steps: Vec<Target>,
+        origin: Option<Origin>,
     },
     /// The key pauses what the station's output plays, or goes on with what it paused, or plays an item again.
     PlayPause {
@@ -509,6 +519,8 @@ impl Navigation {
             return Pressed::Handled(Vec::new());
         };
         let mut origin = None;
+        // What the key does without its gestures, which the step `tile.default` does.
+        let mut own = None;
         let target = match current.cells.get(key) {
             Some(Cell::Turn(Turn { to: Some(to), .. })) => {
                 shown.trail.at.page = screen.page(shown.grid, *to).number;
@@ -524,17 +536,42 @@ impl Navigation {
                     screen: shown.trail.at.screen.clone(),
                     placement: placement.key.clone(),
                 });
-                bound(&placement.gestures, gesture).or_else(|| placement.target.clone())
+                own = placement.target.clone();
+                bound(&placement.gestures, gesture).or_else(|| own.clone())
             }
             Some(Cell::Slot(index)) => {
                 let slot = &screen.slots()[*index];
-                bound(&slot.gestures, gesture).or(match slot.content {
+                own = match slot.content {
                     SlotContent::Action(action) => Some(Target::Action(action)),
                     // A widget shows; a press on it does nothing.
                     SlotContent::Paging(_) | SlotContent::Widget(_) => None,
-                })
+                };
+                bound(&slot.gestures, gesture).or_else(|| own.clone())
             }
             _ => None,
+        };
+        if let Some(Target::Steps(steps)) = target {
+            let steps = (steps.into_iter())
+                .filter_map(|step| match step {
+                    Step::Do(target) => Some(target),
+                    Step::Default => own.clone(),
+                })
+                .collect();
+            return Pressed::Steps { steps, origin };
+        }
+        self.go(surface, target, origin)
+    }
+
+    /// What a press on a key that stands for `target` leads to, from `origin`: navigation does what leads elsewhere on
+    /// the surface, and says what else the key asks for.
+    pub(crate) fn go(
+        &mut self,
+        surface: SurfaceId,
+        target: Option<Target>,
+        origin: Option<Origin>,
+    ) -> Pressed {
+        let Some(shown) = self.surfaces.get_mut(&surface) else {
+            return Pressed::Handled(Vec::new());
         };
         let trail = &mut shown.trail;
         let to = match target {
@@ -542,6 +579,9 @@ impl Navigation {
             Some(Target::Series(series)) => return Pressed::Series { series, origin },
             Some(Target::Profile(profile)) => return Pressed::Profile { profile },
             Some(Target::Action(Action::Volume { by })) => return Pressed::Volume { by },
+            Some(Target::Action(Action::VolumeSet { percent })) => {
+                return Pressed::VolumeSet { percent };
+            }
             Some(Target::Action(Action::PlayPause { replay })) => {
                 return Pressed::PlayPause { replay };
             }
@@ -735,7 +775,7 @@ impl Navigation {
 /// What a key binds for `gesture`: nothing for a press, whose action is the key's own.
 fn bound(gestures: &Gestures<Target>, gesture: Gesture) -> Option<Target> {
     match gesture {
-        Gesture::Press => None,
+        Gesture::Press => gestures.press.clone(),
         Gesture::LongPress => gestures.long_press.clone(),
         Gesture::DoublePress => gestures.double_press.clone(),
     }
@@ -994,13 +1034,15 @@ fn tile(
         Some(Target::Action(Action::Digit { .. })) => (None, None),
         Some(Target::Action(Action::Volume { by })) if *by < 0 => (None, Some("🔉")),
         Some(Target::Action(Action::Volume { .. })) => (None, Some("🔊")),
+        Some(Target::Action(Action::VolumeSet { .. })) => (None, Some("🔈")),
         // What a press does: pause while the station's output plays, else play.
         Some(Target::Action(Action::PlayPause { .. })) if playback.plays() => (None, Some("⏸")),
         Some(Target::Action(Action::PlayPause { .. })) => (None, Some("▶️")),
         Some(Target::Action(Action::Next)) => (None, Some("⏭")),
         Some(Target::Action(Action::Previous)) => (None, Some("⏮")),
         // Composed by `shows`; a widget's own label and icon are what it shows while it has nothing to show.
-        Some(Target::Widget(_)) | None => (None, None),
+        // Only a gesture binds a list of steps; the key shows what it stands for.
+        Some(Target::Widget(_) | Target::Steps(_)) | None => (None, None),
     };
     let live = match target {
         _ if refused => Live::Refused,

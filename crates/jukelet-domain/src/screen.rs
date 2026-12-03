@@ -32,11 +32,13 @@ pub struct Placement {
     pub gestures: Gestures<Target>,
 }
 
-/// What a key does for a long press and for a double press (F-ACT-7), one action each where the configuration binds
-/// one. A key without a long press of its own does what `core.gesture.long-press` says; a double press is formed
-/// only on a key that has one, since only such a key waits after a press to see whether a second follows.
+/// What a key does for a press, a long press and a double press (F-ACT-7, F-ACT-15), where the configuration binds
+/// one. A press without a binding does what the key stands for. A key without a long press of its own does what
+/// `core.gesture.long-press` says; a double press is formed only on a key that has one, since only such a key waits
+/// after a press to see whether a second follows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Gestures<T> {
+    pub press: Option<T>,
     pub long_press: Option<T>,
     pub double_press: Option<T>,
 }
@@ -44,6 +46,7 @@ pub struct Gestures<T> {
 impl<T> Default for Gestures<T> {
     fn default() -> Self {
         Self {
+            press: None,
             long_press: None,
             double_press: None,
         }
@@ -54,6 +57,7 @@ impl<T> Gestures<T> {
     /// The same bindings, each made into another kind of target.
     pub fn map<U>(self, mut into: impl FnMut(T) -> U) -> Gestures<U> {
         Gestures {
+            press: self.press.map(&mut into),
             long_press: self.long_press.map(&mut into),
             double_press: self.double_press.map(into),
         }
@@ -90,6 +94,22 @@ pub enum Target {
     /// A series, by its key in the configuration: "continue series" (F-PRG-3, ADR 0012). A press plays the entry
     /// that comes next for the active profile; the key shows how many of its entries the profile finished.
     Series(ConfigKey),
+    /// Several steps under one press (F-ACT-15, ADR 0009), in the order written, at most [`MOST_STEPS`]. Only a
+    /// gesture binds one; the placement or slot keeps its own target, which the step [`Step::Default`] does.
+    Steps(Vec<Step>),
+}
+
+/// The most steps one press runs (ADR 0009).
+pub const MOST_STEPS: usize = 16;
+
+/// A step of a list that a gesture binds (F-ACT-15).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Step {
+    /// What a target does, as a press on a key with it does.
+    Do(Target),
+    /// `tile.default`: what the key does without the binding: plays its item, continues its series, opens its screen,
+    /// or does its action.
+    Default,
 }
 
 /// A bare action. Layout templates (ADR 0011) put the same actions into fixed slots ([`Slot`]).
@@ -102,6 +122,9 @@ pub enum Action {
     /// `volume.step`: the volume of the station's output up or down by this many points, within the station's
     /// ceiling.
     Volume { by: i8 },
+    /// `volume.set`: the volume of the station's output to this per cent, or to the station's ceiling where it is
+    /// lower.
+    VolumeSet { percent: u8 },
     /// `playback.play-pause`: pauses what the station's output plays of Jukelet's, or goes on with what it paused
     /// (F-ACT-3); with neither, plays again the item last asked for, as `replay` says (D19).
     PlayPause { replay: Replay },
