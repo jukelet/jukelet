@@ -1,0 +1,259 @@
+//! The power-cut test (row B2 of `plan-0.2.md`, NF-REL-2, D34): `jukeletd run` plays an item and is killed with
+//! SIGKILL at a random moment, again and again. After each kill the state database must open whole, and the progress
+//! kept in it may be behind where the item had got to by at most one interval of writing ([`WRITE_EVERY`]). The next
+//! start resumes from there.
+//!
+//! SIGKILL ends the program but leaves what the operating system holds and has not yet written to the disk; a power
+//! cut loses that too. With `JUKELET_POWER_CUT_STATE`, `JUKELET_POWER_CUT_FIFO` and `JUKELET_POWER_CUT_DONE` the same
+//! test keeps the state in a folder on LazyFS, a file system that holds what was written until it is synced, and after
+//! each kill tells it to drop everything not synced (`lazyfs::clear-cache`), then waits for it to say it did. The job
+//! `test` of `ci.yml` runs it so on Linux, and shows how LazyFS is built and mounted.
+//!
+//! The kills fall at random moments, from a seed that the test prints and that `JUKELET_POWER_CUT_SEED` sets again.
+#![cfg(unix)]
+
+use jukelet_core::progress::{COLLECTION, Progress, WRITE_EVERY};
+use jukelet_core::storage::Store;
+use jukelet_host::storage::SqliteStore;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant, SystemTime};
+
+/// How many times faster than real time the simulated output plays: 30 s of position, one interval of writing, go by
+/// in 3 s.
+const SPEED: u64 = 10;
+
+/// How many times the program is killed, unless `JUKELET_POWER_CUT_KILLS` says otherwise.
+const KILLS: u32 = 4;
+
+/// What the test cannot see from outside and allows besides one interval of writing. The node learns the position from
+/// the output's reports, which come every second of position (the clock of `simulated-output`), so a write may come up
+/// to a second later than the interval asks. And between the press the test sends and the output's report that the
+/// item plays, the node takes a few turns of its loop (20 ms each): half a second of real time is allowed for it.
+const SLACK: u64 = 1_000 + 500 * SPEED;
+
+const CONFIGURATION: &str = r#"
+schema: 1
+
+sources:
+  files:
+    plugin: local-files
+    settings: { roots: ["{media}"] }
+
+outputs:
+  demo:
+    plugin: simulated-output
+    settings: { speed: {speed} }
+
+stations:
+  study:
+    surfaces:
+      - { plugin: virtual-surface, settings: { rows: 3, columns: 5, size: 72 } }
+    output: demo/browser
+    default-profile: everyone
+
+profiles:
+  everyone:
+    name: Everyone
+    home: stories
+
+screens:
+  stories:
+    name: Stories
+    placements:
+      story: { order: 10, item: { source: files, path: story.mp3 } }
+"#;
+
+/// The running program; it is killed when the test ends, also when the test fails.
+struct Running(Child);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// Where the program keeps its state, and how a power cut is made there.
+struct Disk {
+    state: PathBuf,
+    /// The FIFO of LazyFS that takes its commands, and the one where it says that a command is done.
+    lazyfs: Option<(PathBuf, PathBuf)>,
+}
+
+impl Disk {
+    fn from_environment(folder: &Path) -> Self {
+        let variable = |name: &str| std::env::var_os(name).map(PathBuf::from);
+        match variable("JUKELET_POWER_CUT_STATE") {
+            Some(state) => {
+                let fifo =
+                    variable("JUKELET_POWER_CUT_FIFO").expect("JUKELET_POWER_CUT_FIFO is set");
+                let done =
+                    variable("JUKELET_POWER_CUT_DONE").expect("JUKELET_POWER_CUT_DONE is set");
+                let _ = std::fs::remove_dir_all(&state);
+                Disk {
+                    state,
+                    lazyfs: Some((fifo, done)),
+                }
+            }
+            None => Disk {
+                state: folder.join("state"),
+                lazyfs: None,
+            },
+        }
+    }
+
+    /// What the power cut takes besides the program: whatever was written and not synced.
+    fn cut(&self) {
+        if let Some((fifo, done)) = &self.lazyfs {
+            // Opening the FIFO of answers first, so that the answer is not missed; LazyFS opens it to write when it
+            // has one.
+            let answers = std::fs::File::open(done).expect("the FIFO of LazyFS's answers opens");
+            std::fs::write(fifo, "lazyfs::clear-cache\n").expect("LazyFS takes the command");
+            let mut answer = String::new();
+            BufReader::new(answers).read_line(&mut answer).unwrap();
+            assert!(answer.contains("clear-cache"), "LazyFS answered {answer:?}");
+        }
+    }
+
+    /// The position kept in the state database, which must open whole: 0 if nothing is kept yet.
+    fn kept(&self) -> u64 {
+        let database = self.state.join("state.db");
+        if !database.exists() {
+            return 0;
+        }
+        let checked: String = rusqlite::Connection::open(&database)
+            .and_then(|connection| {
+                connection.query_row("PRAGMA integrity_check", [], |row| row.get(0))
+            })
+            .expect("the state database can be checked");
+        assert_eq!(checked, "ok", "the state database is whole");
+        let store = SqliteStore::open(&database).expect("the state database opens");
+        let records = store
+            .scan(COLLECTION, "", 10)
+            .expect("the progress can be read");
+        assert!(records.len() <= 1, "one item, one profile: {records:?}");
+        (records.first()).map_or(0, |record| {
+            let progress: Progress =
+                serde_json::from_slice(&record.value).expect("a progress record");
+            progress.position_ms
+        })
+    }
+}
+
+/// Starts `jukeletd run` on a free port with its state there, and returns it with its address.
+fn start(file: &Path, state: &Path) -> (Running, String) {
+    let mut program = Command::new(env!("CARGO_BIN_EXE_jukeletd"))
+        .args(["run", "--port", "0", "--state"])
+        .arg(state)
+        .arg(file)
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("the program starts");
+    let mut line = String::new();
+    let mut output = BufReader::new(program.stdout.take().unwrap());
+    let program = Running(program);
+    output.read_line(&mut line).unwrap();
+    let address = (line.trim().strip_prefix("Jukelet is running at http://"))
+        .unwrap_or_else(|| panic!("unexpected first line: {line:?}"))
+        .to_owned();
+    // The rest of what it says is not read; it must not block on a full pipe.
+    std::thread::spawn(move || std::io::copy(&mut output, &mut std::io::sink()));
+    (program, address)
+}
+
+/// Presses the story's key through the API.
+fn press(address: &str) {
+    let body = r#"{"surface":"deck","key":0}"#;
+    let mut stream = TcpStream::connect(address).expect("the node accepts connections");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let request = format!(
+        "POST /api/v1/commands/surface.press HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/json\r\n\
+         Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    stream.write_all(request.as_bytes()).unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).unwrap();
+    assert!(answer.starts_with("HTTP/1.1 2"), "{answer}");
+}
+
+/// A small generator of the moments to kill at (xorshift), so that a seed gives the same run again. The seed is odd, as
+/// xorshift stays at zero.
+struct Moments(u64);
+
+impl Moments {
+    /// The next moment, from half a second to nine seconds after the press: before the first write, between writes
+    /// and, now and then, while one is under way.
+    fn next(&mut self) -> Duration {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        Duration::from_millis(500 + self.0 % 8_500)
+    }
+}
+
+#[test]
+fn progress_survives_a_kill_at_any_moment_less_at_most_one_interval() {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("power-cut");
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(folder.join("media")).unwrap();
+    // Any file named as audio is an item of the local files; the simulated output plays nothing of it.
+    std::fs::write(folder.join("media/story.mp3"), b"not really sound").unwrap();
+    let media = folder.join("media").display().to_string();
+    let file = folder.join("home.yaml");
+    let configuration = CONFIGURATION
+        .replace("{media}", &media.replace('\\', "\\\\").replace('"', "\\\""))
+        .replace("{speed}", &SPEED.to_string());
+    std::fs::write(&file, configuration).unwrap();
+    let disk = Disk::from_environment(&folder);
+
+    let seed = match std::env::var("JUKELET_POWER_CUT_SEED") {
+        Ok(seed) => seed.parse::<u64>().expect("the seed is a number") | 1,
+        Err(_) => {
+            SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos() as u64
+                | 1
+        }
+    };
+    let kills =
+        std::env::var("JUKELET_POWER_CUT_KILLS").map_or(KILLS, |kills| kills.parse().unwrap());
+    eprintln!("JUKELET_POWER_CUT_SEED={seed}");
+    let mut moments = Moments(seed);
+
+    let mut kept = disk.kept();
+    for kill in 1..=kills {
+        let (mut program, address) = start(&file, &disk.state);
+        press(&address);
+        let pressed = Instant::now();
+        let moment = moments.next();
+        std::thread::sleep(moment);
+        program.0.kill().expect("the program is killed");
+        program.0.wait().unwrap();
+        // Where the item can have got to at most: from where it was kept, for as long as the press is ago.
+        let reached = kept + SPEED * pressed.elapsed().as_millis() as u64;
+        disk.cut();
+        let now = disk.kept();
+        eprintln!("kill {kill} after {moment:?}: reached at most {reached} ms, kept {now} ms");
+        assert!(
+            now <= reached,
+            "kept {now} ms, further than the item got ({reached} ms)"
+        );
+        assert!(
+            now + WRITE_EVERY + SLACK >= reached,
+            "kept {now} ms of {reached} ms: more than one interval of writing ({WRITE_EVERY} ms) was lost"
+        );
+        assert!(
+            now >= kept,
+            "kept {now} ms, behind the {kept} ms kept before this run"
+        );
+        kept = now;
+    }
+    assert!(kept > 0, "the runs wrote progress at all");
+}

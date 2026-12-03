@@ -50,6 +50,13 @@ JUKELET_UPDATE_SCHEMAS=1 cargo test -p jukelet-api --test documents
 (cd webui && npm run api)
 ```
 
+`cargo test -p jukeletd --test power_cut` kills a running node with SIGKILL at random moments during playback and
+checks that its state database opens and lost at most one interval of progress (NF-REL-2); it prints its seed,
+which `JUKELET_POWER_CUT_SEED` sets again. On Linux CI runs it a second time with the state on
+[LazyFS](https://github.com/dsrhaslab/lazyfs), a FUSE file system that drops what was not synced when it is told
+to, as a power cut does; the job in `ci.yml` shows how LazyFS is built and mounted, and the environment variables
+that point the test at it (`JUKELET_POWER_CUT_STATE`, `JUKELET_POWER_CUT_FIFO`, `JUKELET_POWER_CUT_DONE`).
+
 `npm run e2e` starts the demo and drives its page in a real browser, from a press on a tile to the sound in the
 page; before its first run, fetch the browser with `npx playwright install chromium`.
 

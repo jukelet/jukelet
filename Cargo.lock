@@ -1098,6 +1098,7 @@ version = "0.0.0"
 dependencies = [
  "ctrlc",
  "jukelet-api",
+ "jukelet-core",
  "jukelet-domain",
  "jukelet-host",
  "jukelet-plugin-api",
@@ -1109,6 +1110,7 @@ dependencies = [
  "jukelet-plugin-sonos",
  "jukelet-plugin-streamdeck",
  "rpassword",
+ "rusqlite",
  "serde_json",
  "ureq",
 ]
