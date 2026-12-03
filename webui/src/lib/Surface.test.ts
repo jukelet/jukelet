@@ -1,7 +1,11 @@
 import { fireEvent, render, screen } from "@testing-library/svelte";
 import { describe, expect, it, vi } from "vitest";
 import type { Shown } from "./api";
-import Surface, { DOUBLE_PRESS_MS, LONG_PRESS_MS } from "./Surface.svelte";
+import Surface from "./Surface.svelte";
+
+/** The household's times, other than the node's defaults, so that the tests show that the page takes them. */
+const LONG_PRESS_MS = 1000;
+const DOUBLE_PRESS_MS = 250;
 
 const shown: Shown = {
   screen: "tunes",
@@ -28,6 +32,8 @@ const shown: Shown = {
     { tile: "cccc", label: "", live: "idle", text: "➡", "double-press": false },
     { tile: "dddd", label: "", live: "idle", text: "", "double-press": false },
   ],
+  "long-press-ms": LONG_PRESS_MS,
+  "double-press-ms": DOUBLE_PRESS_MS,
 };
 
 const starting: Shown = {
@@ -135,10 +141,12 @@ describe("a control surface in the browser", () => {
           "double-press": index === 1,
         })),
       };
-      render(Surface, { shown: doubled, onpress });
+      const { rerender } = render(Surface, { shown: doubled, onpress });
       const key = screen.getByRole("button", { name: "Scale" });
       await fireEvent.click(key);
+      expect(key.classList.contains("waiting")).toBe(true);
       await fireEvent.click(key);
+      expect(key.classList.contains("waiting")).toBe(false);
       expect(onpress.mock.calls).toEqual([[1, "double-press"]]);
       await fireEvent.click(key);
       vi.advanceTimersByTime(DOUBLE_PRESS_MS - 1);
@@ -148,15 +156,23 @@ describe("a control surface in the browser", () => {
         [1, "double-press"],
         [1, "press"],
       ]);
-      // A click on another key ends the wait as a press first; a key without a double press does not wait.
+      // A click on another key ends the wait as a press and does nothing more; a key without a double press does
+      // not wait.
+      const other = screen.getByRole("button", {
+        name: "Twinkle, Twinkle, playing",
+      });
       await fireEvent.click(key);
-      await fireEvent.click(
-        screen.getByRole("button", { name: "Twinkle, Twinkle, playing" }),
-      );
+      await fireEvent.click(other);
+      await fireEvent.click(other);
       expect(onpress.mock.calls.slice(2)).toEqual([
         [1, "press"],
         [0, "press"],
       ]);
+      // A surface that turns to another page meanwhile drops the click that waited.
+      await fireEvent.click(key);
+      await rerender({ shown: { ...doubled, page: 1, pages: 2 } });
+      vi.advanceTimersByTime(DOUBLE_PRESS_MS);
+      expect(onpress.mock.calls.slice(4)).toEqual([]);
     } finally {
       vi.useRealTimers();
     }

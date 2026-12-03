@@ -1,19 +1,15 @@
-<script lang="ts" module>
-  /** How long a key is held before its press is a long one, as the node has it when a household sets none. */
-  export const LONG_PRESS_MS = 600;
-  /** How long a click on a key with a double press waits for a second one, as the node has it by default. */
-  export const DOUBLE_PRESS_MS = 300;
-</script>
-
 <script lang="ts">
   // A control surface in the browser: the keys of a device as buttons. The images are the tiles the node
   // rendered for the device, so the page looks as the device does (ADR 0022); the texts make the same keys
   // usable without the images.
   //
-  // Gestures (F-ACT-7): a key held for LONG_PRESS_MS is a long press, sent while it is held, and the click that ends
-  // it sends nothing more. On a key that does something of its own for a double press, a click waits DOUBLE_PRESS_MS
-  // for a second one: two clicks are a double press, one is a press once the wait is over. Every other click is a
-  // press at once. The page says which gesture it means, so the node acts at once.
+  // Gestures (F-ACT-7), with the household's times that the node gives with the screen: a key held for the time of a
+  // long press is a long press, sent while it is held, and the click that ends it sends nothing more. On a key that
+  // does something of its own for a double press, a click waits for a second one and the key is dimmed meanwhile, as
+  // on a device: two clicks are a double press, one is a press once the wait is over. A click on another key ends the
+  // wait as a press and does nothing more, since that press may change what the keys stand for. Every other click is
+  // a press at once. The page says which gesture it means, so the node acts at once. A gesture formed over a while is
+  // dropped if the surface turned to another screen or page meanwhile, as the node drops it for a device.
   import { tileUrl, type Gesture, type Shown } from "./api";
 
   interface Props {
@@ -26,16 +22,22 @@
   /** The key held down and its timer of a long press, and whether the long press was sent. */
   let held: { key: number; timer: ReturnType<typeof setTimeout>; sent: boolean } | undefined;
   /** The key whose click waits for a second one, and its timer. */
-  let waiting: { key: number; timer: ReturnType<typeof setTimeout> } | undefined;
+  let waiting: { key: number; at: string; timer: ReturnType<typeof setTimeout> } | undefined = $state();
+
+  /** The screen and the page the surface shows now, which a gesture formed over a while must still find. */
+  function at(): string {
+    return `${shown.screen} ${shown.page}`;
+  }
 
   function down(key: number): void {
     letGo();
+    const then = at();
     const timer = setTimeout(() => {
-      if (held?.key === key) {
+      if (held?.key === key && at() === then) {
         held.sent = true;
         onpress(key, "long-press");
       }
-    }, LONG_PRESS_MS);
+    }, shown["long-press-ms"]);
     held = { key, timer, sent: false };
   }
 
@@ -58,21 +60,23 @@
     }
     if (waiting) {
       clearTimeout(waiting.timer);
-      const first = waiting.key;
+      const first = waiting;
       waiting = undefined;
-      if (first === key) {
-        onpress(key, "double-press");
+      if (first.at === at()) {
+        onpress(first.key, first.key === key ? "double-press" : "press");
         return;
       }
-      // A click on another key ends the wait of the first as a press, as on the device.
-      onpress(first, "press");
+      // The surface turned meanwhile: the first click is dropped, and this one is a click of its own.
     }
     if (shown.keys[key]?.["double-press"]) {
+      const then = at();
       const timer = setTimeout(() => {
         waiting = undefined;
-        onpress(key, "press");
-      }, DOUBLE_PRESS_MS);
-      waiting = { key, timer };
+        if (at() === then) {
+          onpress(key, "press");
+        }
+      }, shown["double-press-ms"]);
+      waiting = { key, at: then, timer };
       return;
     }
     onpress(key, "press");
@@ -84,6 +88,7 @@
     <button
       type="button"
       class="key {key.live}"
+      class:waiting={waiting?.key === index}
       aria-label={key.text || "Empty key"}
       aria-busy={key.live === "starting" ? "true" : undefined}
       onpointerdown={() => down(index)}
@@ -127,6 +132,10 @@
   .key:focus-visible {
     outline: 3px solid var(--accent);
     outline-offset: 2px;
+  }
+
+  .key.waiting img {
+    filter: brightness(0.5);
   }
 
   .key:active {

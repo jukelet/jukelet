@@ -43,6 +43,8 @@ fn shown() -> Shown {
                 double_press: false,
             },
         ],
+        long_press_ms: 600,
+        double_press_ms: 300,
     }
 }
 
@@ -108,6 +110,7 @@ fn a_screen() {
                 { "tile": "06285bd1355d6429", "label": "", "live": "idle", "text": "",
                   "double-press": false },
             ],
+            "long-press-ms": 600, "double-press-ms": 300,
         }),
     );
 }

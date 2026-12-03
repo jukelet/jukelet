@@ -378,7 +378,7 @@ fn status_says_what_a_running_node_has_and_does() {
         (
             "/api/v1/queries/surface.screen?surface=deck",
             "200 OK",
-            r#"{"screen":"stories","name":"Bajki","rows":4,"columns":8,"page":1,"pages":3,"keys":[]}"#,
+            r#"{"screen":"stories","name":"Bajki","rows":4,"columns":8,"page":1,"pages":3,"keys":[],"long-press-ms":600,"double-press-ms":300}"#,
         ),
         (
             "/api/v1/queries/playback.now-playing?output=speaker/kitchen",
