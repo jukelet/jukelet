@@ -829,10 +829,11 @@ Since milestone 0.2, row G1 (2026-12-03), a profile has favourites (F-ACT-14, de
   away. An item the node does not know is not marked (`unknown-item`), unless it is an entry of a series, as for
   `progress.finish`; a mark can be taken away from any. A list of favourites to play is a collection of row G2
   (`favourites-of`).
-- The record of a favourite keeps the item as the node knew it when it was marked: its title, the forms it plays in,
-  its type and whether it has entries, so that a collection of favourites plays one after a restart before its source
-  describes it again, as a series plays the entries it kept (D62). Records written before G2 keep only the mark, and an
-  item that no source describes now is passed over until it is marked again.
+- The record of a favourite keeps the item as the node knew it when it was marked: its title, the forms it plays in, its
+  type and whether it has entries, so that a collection of favourites plays one after a restart before its source
+  describes it again, as a series plays the entries it kept (D62). Records written before G2 keep only the mark: such an
+  item is passed over while no source describes it, and is kept with its record when the mark is set again with
+  `favourite.set` while the node knows it (the key would take it away).
 
 ### Collections as built
 
@@ -867,7 +868,8 @@ screens:
     container's own entries count, not those of the folders inside it. The core has no source of chance: the draws after
     each start of the node are the same, as for `core.next: shuffle`.
   - `favourites-of`: the favourites of a profile (F-ACT-14), the one marked last first: `profile` for the active profile
-    of the station where it is pressed, or the key of a profile. It takes no `limit`.
+    of the station where it is pressed, or the key of a profile. It takes no `limit`. A profile keyed `profile` cannot
+    be named so, and the configuration says it.
 - Entries that are themselves containers are passed over by the first two rules; a static collection or one of
   favourites may hold an album or a folder, which its list enters. "Recently played" and "most played" need the history
   of milestone 0.5.

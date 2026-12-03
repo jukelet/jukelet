@@ -344,7 +344,10 @@ fn a_collection_is_read_with_its_rule_and_each_mistake_is_said_where_it_is() {
         "schema": 1,
         "outputs": { "speaker": { "plugin": "simulated-output" } },
         "stations": { "hall": { "output": "speaker/one", "default-profile": "mia" } },
-        "profiles": { "mia": { "name": "Mia", "home": "home" } },
+        "profiles": {
+            "mia": { "name": "Mia", "home": "home" },
+            "profile": { "name": "Profile", "home": "home" }
+        },
         "screens": { "home": { "name": "Home", "placements": {
             "nowhere": { "order": 1, "collection": "missing" },
             "both": { "order": 2, "collection": "empty", "item": ONE }
@@ -355,7 +358,8 @@ fn a_collection_is_read_with_its_rule_and_each_mistake_is_said_where_it_is() {
             "two-rules": { "name": "Two", "smart": { "random-of": PODCAST, "favourites-of": "mia" } },
             "too-many": { "name": "Many", "smart": { "random-of": PODCAST, "limit": 1000 } },
             "whose": { "name": "Whose", "smart": { "favourites-of": "nobody" } },
-            "limited": { "name": "Limited", "smart": { "favourites-of": "mia", "limit": 3 } }
+            "limited": { "name": "Limited", "smart": { "favourites-of": "mia", "limit": 3 } },
+            "taken": { "name": "Taken", "smart": { "favourites-of": "profile" } }
         }
     });
     let problems = validate(&serde_json::from_value(wrong).unwrap()).unwrap_err();
@@ -372,6 +376,8 @@ fn a_collection_is_read_with_its_rule_and_each_mistake_is_said_where_it_is() {
         "collections.too-many.smart.limit: a limit is from 1 to 100",
         "collections.whose.smart.favourites-of: there is no profile 'nobody'; `profile` is the active one",
         "collections.limited.smart.limit: a collection of favourites lists them all, and takes no limit",
+        "collections.taken.smart.favourites-of: `profile` is the active profile, so the profile 'profile' cannot be \
+         named here; give it another key",
     ] {
         assert!(
             said.contains(&expected.to_string()),

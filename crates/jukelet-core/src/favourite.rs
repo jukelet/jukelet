@@ -127,7 +127,20 @@ impl Favourites {
     ) -> Option<Write> {
         let at = (profile.clone(), item);
         match favourite {
-            true if self.records.contains_key(&at) => None,
+            // A favourite kept without its item, as the first records were, is kept again with it once it is known.
+            true if self.records.contains_key(&at) => {
+                let described = described.filter(|_| !self.described.contains_key(&item))?;
+                self.described.insert(item, described.clone());
+                let kept = Kept {
+                    marked: self.records[&at],
+                    item: Some(KeptItem::of(described)),
+                };
+                Some(Write::Put {
+                    collection: COLLECTION.into(),
+                    key: key(profile, item),
+                    value: serde_json::to_vec(&kept).expect("a favourite is written as JSON"),
+                })
+            }
             true => {
                 let marked = self.next;
                 self.next += 1;
@@ -226,6 +239,20 @@ mod tests {
         assert!(favourites.restore(records).is_empty());
         assert_eq!(favourites.of(&profile("mia")), vec![item(1)]);
         assert_eq!(favourites.described(item(1)), None);
+        // Marked again once the item is known, it is kept with it, where it was in the order.
+        let write = favourites.set(&profile("mia"), item(1), true, Some(&described(1)));
+        assert!(matches!(write, Some(Write::Put { .. })));
+        assert_eq!(favourites.described(item(1)), Some(&described(1)));
+        assert!(
+            favourites
+                .set(&profile("mia"), item(1), true, Some(&described(1)))
+                .is_none()
+        );
+        let Some(Write::Put { value, .. }) = write else {
+            unreachable!()
+        };
+        let kept: Kept = serde_json::from_slice(&value).unwrap();
+        assert_eq!(kept.marked, 7);
     }
 
     #[test]
