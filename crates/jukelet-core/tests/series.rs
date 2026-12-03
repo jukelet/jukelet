@@ -439,3 +439,48 @@ fn a_series_that_is_written_wrong_is_refused_with_where() {
     );
     assert!(serde_json::from_value::<jukelet_core::config::Document>(written).is_err());
 }
+
+#[test]
+fn a_series_removed_while_its_listing_is_awaited_is_listed_again_when_it_comes_back_and_its_list_goes()
+ {
+    let config = config(by_folder(), json!([]));
+    let mut core = Core::new(setup(&config));
+    let outputs = listed(&mut core, three());
+    let record = kept(&outputs);
+    // Asked, and removed before the host answers.
+    assert_eq!(
+        asked(&core.step(Input::TimePassed { millis: HOUR })),
+        [key("sam")]
+    );
+    let mut without = setup(&config);
+    without.series = Vec::new();
+    let removed = core.step(Input::SetupChanged {
+        setup: Box::new(without.clone()),
+    });
+    assert!(removed.iter().any(|output| matches!(
+        output,
+        Output::Effect(Effect::Store { batch })
+            if batch.contains(&Write::Delete { collection: COLLECTION.into(), key: "sam".into() })
+    )));
+    assert_eq!(core.series(&key("sam")), None);
+    core.step(Input::SetupChanged {
+        setup: Box::new(setup(&config)),
+    });
+    assert_eq!(
+        asked(&core.step(Input::TimePassed { millis: 0 })),
+        [key("sam")]
+    );
+    assert_eq!(titles(&core), Vec::<String>::new(), "its list went with it");
+
+    // The list of a series the configuration no longer has is not restored, and goes from the store.
+    let mut restarted = Core::new(without);
+    let outputs = restarted.step(Input::Restored {
+        collection: COLLECTION.into(),
+        records: record,
+    });
+    assert!(outputs.iter().any(|output| matches!(
+        output,
+        Output::Effect(Effect::Store { batch })
+            if batch.contains(&Write::Delete { collection: COLLECTION.into(), key: "sam".into() })
+    )));
+}

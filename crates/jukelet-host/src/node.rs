@@ -1658,6 +1658,7 @@ impl Node {
         };
         let from = &setup.from;
         let mut said = Vec::new();
+        let source = from.source.clone();
         let listed = match self.sources.get_mut(&from.source) {
             Some(instance) => seasons(instance, from, &setup.name, &mut said),
             None => Err(Listing::Failed(format!(
@@ -1665,6 +1666,11 @@ impl Node {
                 from.source
             ))),
         };
+        // What the source said is logged whether or not its answer came: an answer asked for again may not say it.
+        (self.log).extend(
+            said.into_iter()
+                .map(|line| format!("source '{source}', {line}")),
+        );
         let listed = match listed {
             Err(Listing::Wait) if waited < LISTING_WAIT => {
                 self.listing_series.insert(series, waited);
@@ -1677,11 +1683,6 @@ impl Node {
             Err(Listing::Failed(reason)) => Err(reason),
             Ok(listed) => Ok(listed),
         };
-        let source = from.source.clone();
-        (self.log).extend(
-            said.into_iter()
-                .map(|line| format!("source '{source}', {line}")),
-        );
         match listed {
             Ok((seasons, at)) => {
                 for season in &seasons {
@@ -2933,6 +2934,7 @@ fn entries(
     let source = &mut instance.plugin;
     let mut found = Vec::new();
     let mut cursor = None;
+    let mut more = false;
     loop {
         let page = Page {
             cursor: cursor.take(),
@@ -2943,8 +2945,17 @@ fn entries(
         found.extend(listed.items);
         match listed.next {
             Some(next) if !empty && found.len() < ENTRIES => cursor = Some(next),
+            Some(_) if !empty => {
+                more = true;
+                break;
+            }
             _ => break,
         }
+    }
+    if more || found.len() > ENTRIES {
+        said.push(format!(
+            "container '{external}': only its first {ENTRIES} entries are listed"
+        ));
     }
     found.truncate(ENTRIES);
     let mut listed = Vec::with_capacity(found.len());
@@ -2995,7 +3006,8 @@ type At = (ItemId, String);
 
 /// The seasons of a series' recipe (D64): each entry of its container that is itself a container is a season of its
 /// own entries, and the entries that are not containers are a season of the container's, first; a container without
-/// containers in it is one season. Each comes with where its entries are at the source.
+/// containers in it is one season. Containers within a season are not entries. Each comes with where its entries are
+/// at the source.
 fn seasons(
     instance: &mut SourceInstance,
     from: &ItemAtSource,
@@ -3029,7 +3041,17 @@ fn seasons(
         seasons.push(season(from.id, name.to_owned(), loose, &mut at));
     }
     for container in containers {
-        let inner = entries(instance, &container.external, said)?;
+        let (inner, deeper): (Vec<Listed>, Vec<Listed>) =
+            (entries(instance, &container.external, said)?)
+                .into_iter()
+                .partition(|entry| !entry.item.has_children);
+        // A container in a season, such as the folder of one disc, is not an episode: it is left out, and said.
+        said.extend(deeper.iter().map(|entry| {
+            format!(
+                "container '{}' is in the season '{}' and is not an entry of the series",
+                entry.external, container.item.title
+            )
+        }));
         seasons.push(season(
             container.item.id,
             container.item.title,

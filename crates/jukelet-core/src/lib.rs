@@ -1943,7 +1943,11 @@ impl Core {
                 PIN => self.restore_lockouts(&records),
                 progress::COLLECTION | series::COLLECTION => {
                     let unread = match collection.as_str() {
-                        series::COLLECTION => self.series.restore(records),
+                        series::COLLECTION => {
+                            let (unread, writes) = self.series.restore(records);
+                            self.pending.extend(writes);
+                            unread
+                        }
                         _ => self.progresses.restore(records),
                     };
                     (unread.into_iter())
@@ -2099,7 +2103,8 @@ impl Core {
                     gestures,
                     series,
                 } = *setup;
-                self.series.set(series);
+                let writes = self.series.set(series);
+                self.pending.extend(writes);
                 let same_items = self.playback.has_items(&items);
                 // What the household shares changes first: the stations' lists and screens are made again from it.
                 self.screens = screens;

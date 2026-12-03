@@ -807,7 +807,9 @@ series:
 
 - The recipe's `from` is a container at a source. Each of its entries that is a container is a season of that entry's
   entries; the entries that are not containers are a season of their own, named after the series and first. A
-  container without containers in it is one season (D64). Seasons keep their source's order, and the entries of each
+  container without containers in it is one season (D64). A container within a season, such as the folder of one
+  disc, is not an entry, and the log says so; each container gives its first 500 entries, and the log says when it
+  has more. Seasons keep their source's order, and the entries of each
   are ordered as `order` says: `source`, as the source lists them; `number`, by disc and track from the files' tags, an
   entry without a disc on the first; `released`, by the moment of release, the earliest first; `title-pattern`, by the
   season and episode numbers that the pattern finds anywhere in a title, without regard to case. The pattern has
@@ -819,6 +821,7 @@ series:
   (D63); the API's `series.refresh` comes with the commands of row D4. A refresh keeps the entries in their order,
   appends new ones in the recipe's order, and keeps an entry that its source no longer lists as lost. A recipe that
   changed makes the list anew. A source that cannot be reached leaves the list as it was kept, and the log says so.
+  The list of a series that leaves the configuration goes from the node's state with it.
 - Corrections name entries by identifier or at their source and are applied in order to the kept list, each time:
   `hide` leaves an entry out of the series, `rename` shows it with another name, `move` puts it after another entry
   or, without `after`, to the front. One that names an entry the list does not have changes nothing. The draft's

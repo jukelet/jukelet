@@ -102,7 +102,10 @@ impl Pattern {
                 None => match rest.strip_prefix("{episode}") {
                     Some(after) => (Part::Episode, after),
                     None => {
-                        let end = rest[1..].find('{').map_or(rest.len(), |at| at + 1);
+                        // The text runs to the next brace after its first character, which may be longer than a
+                        // byte.
+                        let first = rest.chars().next().map_or(0, char::len_utf8);
+                        let end = rest[first..].find('{').map_or(rest.len(), |at| at + first);
                         let text = &rest[..end];
                         if text.contains('{') || text.contains('}') {
                             return Err(format!(
@@ -258,8 +261,6 @@ pub struct Refreshed {
 pub(crate) struct AllSeries {
     setups: BTreeMap<ConfigKey, SeriesSetup>,
     kept: BTreeMap<ConfigKey, Kept>,
-    /// The entries of the last listing, as their sources describe them, which is what plays them.
-    pub(crate) listed: BTreeSet<ItemId>,
     /// Since when each series was last listed, in milliseconds; a series not listed since the node started or its
     /// configuration changed is not here.
     since: BTreeMap<ConfigKey, u64>,
@@ -270,13 +271,16 @@ pub(crate) struct AllSeries {
 impl AllSeries {
     pub(crate) fn new(setups: Vec<SeriesSetup>) -> Self {
         let mut all = Self::default();
-        all.set(setups);
+        // Nothing is kept yet, so nothing is removed.
+        let _ = all.set(setups);
         all
     }
 
-    /// Takes the series of a changed configuration. One whose recipe changed is listed anew; one whose corrections
-    /// changed is not, as they are applied to the list it has.
-    pub(crate) fn set(&mut self, setups: Vec<SeriesSetup>) {
+    /// Takes the series of a changed configuration, and gives the writes that remove the lists of the series it no
+    /// longer has. One whose recipe changed is listed anew; one whose corrections changed is not, as they are applied
+    /// to the list it has. A listing asked for a series that is gone or changed is not waited for: the series is
+    /// asked for again.
+    pub(crate) fn set(&mut self, setups: Vec<SeriesSetup>) -> Vec<Write> {
         let setups: BTreeMap<_, _> = (setups.into_iter())
             .map(|setup| (setup.key.clone(), setup))
             .collect();
@@ -285,14 +289,34 @@ impl AllSeries {
                 == self.setups.get(key).map(SeriesSetup::recipe);
             if !same {
                 self.since.remove(key);
+                self.asked.remove(key);
             }
         }
         self.since.retain(|key, _| setups.contains_key(key));
         self.setups = setups;
+        self.forget_unset()
     }
 
-    /// Takes the lists the store kept. A record that cannot be read is passed over and named in the result.
-    pub(crate) fn restore(&mut self, records: Vec<Record>) -> Vec<String> {
+    /// Drops the lists of the series the configuration does not have, and gives the writes that remove them.
+    fn forget_unset(&mut self) -> Vec<Write> {
+        let gone: Vec<ConfigKey> = (self.kept.keys())
+            .filter(|key| !self.setups.contains_key(*key))
+            .cloned()
+            .collect();
+        (gone.into_iter())
+            .map(|key| {
+                self.kept.remove(&key);
+                Write::Delete {
+                    collection: COLLECTION.into(),
+                    key: key.to_string(),
+                }
+            })
+            .collect()
+    }
+
+    /// Takes the lists the store kept, and gives the records that cannot be read, which are passed over, and the
+    /// writes that remove the lists of series the configuration no longer has.
+    pub(crate) fn restore(&mut self, records: Vec<Record>) -> (Vec<String>, Vec<Write>) {
         let mut unread = Vec::new();
         for record in records {
             match (record.key.parse::<ConfigKey>().ok())
@@ -304,7 +328,7 @@ impl AllSeries {
                 None => unread.push(record.key),
             }
         }
-        unread
+        (unread, self.forget_unset())
     }
 
     /// Lets time pass, and gives the series that are due to be listed: those not listed since the node started or
@@ -374,11 +398,6 @@ impl AllSeries {
             .filter(|kept| kept.recipe == recipe)
             .unwrap_or_default();
         let (kept, refreshed) = merge(before, generate(&setup.order, &seasons), recipe, at);
-        self.listed.extend(
-            seasons
-                .iter()
-                .flat_map(|season| season.entries.iter().map(|entry| entry.item.id)),
-        );
         let write = Write::Put {
             collection: COLLECTION.into(),
             key: key.to_string(),
@@ -570,6 +589,10 @@ mod tests {
         let pattern = Pattern::parse("Odcinek {episode}").unwrap();
         assert_eq!(pattern.find("Bing – odcinek 7"), Some((0, 7)));
         assert_eq!(pattern.find("Odcinek specjalny, odcinek 3"), Some((0, 3)));
+        // Text that begins with a letter longer than a byte.
+        let pattern = Pattern::parse("Część {episode}, Ż{season}").unwrap();
+        assert_eq!(pattern.find("część 4, ż2"), Some((2, 4)));
+        assert!(Pattern::parse("Ż{season}–{episode}").is_ok());
         assert!(Pattern::parse("{season}{episode}").is_err());
         assert!(Pattern::parse("Season {season}").is_err());
         assert!(Pattern::parse("{episode} {episode}").is_err());
