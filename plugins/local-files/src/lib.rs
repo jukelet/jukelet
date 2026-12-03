@@ -202,6 +202,7 @@ impl LocalFiles {
             }),
             number,
             released: None,
+            policy: Default::default(),
         }
     }
 

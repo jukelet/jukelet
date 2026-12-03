@@ -14,6 +14,7 @@
 
 extern crate alloc;
 
+pub mod announce;
 pub mod behaviour;
 pub mod collection;
 pub mod config;
@@ -166,6 +167,13 @@ pub enum Input {
     /// The output, still attached, accepts these forms from now on. What it plays goes on and is still Jukelet's,
     /// so that it can still be stopped; a new press is resolved against what it accepts now.
     OutputDeclared { output: ConfigKey, accepts: Accepts },
+    /// The output, attached, makes announcements heard in these ways (contract 0.7); one that has not said has none.
+    OutputAnnounces {
+        output: ConfigKey,
+        strategies: announce::Strategies,
+    },
+    /// Make an announcement heard on an output (ADR 0021): see [`announce`].
+    Announce { request: announce::Request },
     /// Someone asked for the output to stop what it plays. Stopping always works (invariant 4).
     StopRequested { output: ConfigKey },
     /// The output reports its volume, in per cent: the one it was asked for, or one set elsewhere.
@@ -425,6 +433,33 @@ pub enum Event {
         output: ConfigKey,
         item: ItemId,
         stopped: bool,
+    },
+    /// An announcement plays on the output in this way (ADR 0021); a session it plays over is interrupted.
+    Announcing {
+        output: ConfigKey,
+        strategy: announce::Strategy,
+    },
+    /// An announcement was heard and is over.
+    Announced {
+        output: ConfigKey,
+    },
+    /// An announcement was not spoken, and why: "cannot speak now" (F-RULE-5) on the surface whose press asked for it,
+    /// if one did.
+    NotSpoken {
+        output: ConfigKey,
+        surface: Option<SurfaceId>,
+        reason: announce::Unspoken,
+    },
+    /// The output plays again what an announcement interrupted, from where it was.
+    SessionRestored {
+        output: ConfigKey,
+        item: ItemId,
+    },
+    /// The output did not play again what an announcement interrupted, after [`announce::RESTORE_TRIES`] tries: the
+    /// session is left paused where it was, and going on plays it again from there.
+    RestoreFailed {
+        output: ConfigKey,
+        item: ItemId,
     },
     /// A stop was asked for while the output had not made the item audible yet. The start is over, without a mark:
     /// the output is told to stop, and a report about the request is not recorded as playing any more (see
@@ -691,6 +726,24 @@ pub enum Effect {
         plan: Plan,
         /// Where to start, in milliseconds: where the session's owner left the item, or 0 (F-PRG-1, D25).
         start_ms: u64,
+    },
+    /// Tell the output to play an announcement's clip as a request, replacing what it plays now: `pause-resume` and
+    /// `when-silent`. The output reports its transport with [`Input::TransportChanged`] and the same `play`, as for
+    /// [`Effect::Play`].
+    PlayClip {
+        output: ConfigKey,
+        play: PlayId,
+        plan: Plan,
+        title: String,
+    },
+    /// Tell the output to play an announcement's clip over what it plays, by itself: `native-overlay` or `duck`. The
+    /// output reports the clip's transport under `play`; what it played goes on under its own number.
+    Overlay {
+        output: ConfigKey,
+        play: PlayId,
+        plan: Plan,
+        title: String,
+        strategy: announce::Strategy,
     },
     /// Tell the output to stop what it plays. The output reports `Stopped` for the request it was playing.
     Stop { output: ConfigKey },
@@ -3482,6 +3535,11 @@ impl Core {
                 .collect(),
             Input::OutputDeclared { output, accepts } => self.playback.declare(&output, accepts),
             Input::StopRequested { output } => self.playback.stop(output),
+            Input::OutputAnnounces { output, strategies } => {
+                self.playback.announces(&output, strategies);
+                Vec::new()
+            }
+            Input::Announce { request } => self.playback.announce(request),
             Input::TransportChanged {
                 output,
                 play,

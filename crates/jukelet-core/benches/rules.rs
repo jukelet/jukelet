@@ -119,6 +119,7 @@ fn core(config: &Config) -> Core {
             item_type: Some(ItemType::Track),
             has_children: false,
             artwork: false,
+            policy: Default::default(),
         })
         .collect();
     let mut core = Core::new(Setup {

@@ -729,6 +729,7 @@ fn configured(station: &Station) -> Item {
         kind: Some(ItemKind::Station),
         number: None,
         released: None,
+        policy: Default::default(),
     }
 }
 
@@ -745,6 +746,7 @@ fn directory() -> Item {
         kind: None,
         number: None,
         released: None,
+        policy: Default::default(),
     }
 }
 
@@ -761,6 +763,7 @@ fn country(country: &Country) -> Item {
         kind: None,
         number: None,
         released: None,
+        policy: Default::default(),
     }
 }
 
@@ -781,6 +784,7 @@ fn listed(listed: &Listed) -> Item {
         kind: Some(ItemKind::Station),
         number: None,
         released: None,
+        policy: Default::default(),
     }
 }
 

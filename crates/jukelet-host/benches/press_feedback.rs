@@ -196,6 +196,7 @@ impl Plugins for Bench {
             name: "Speaker".into(),
             accepts,
             volume: false,
+            announce: Default::default(),
         };
         let inner = Rc::new(RefCell::new(SimulatedOutput::new(vec![device], host)));
         *self.output.borrow_mut() = Some(inner.clone());

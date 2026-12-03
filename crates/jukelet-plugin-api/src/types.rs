@@ -26,6 +26,16 @@ pub struct Item {
     /// When the item was released, in seconds since 1970 in UTC, as an episode's feed says: a series orders by it
     /// (F-PRG-8).
     pub released: Option<i64>,
+    /// What the source asks of how the item is played (contract 0.7).
+    pub policy: ContentPolicy,
+}
+
+/// What a source asks of how its content is played, as its service's terms require (ADR 0021, Q-01).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ContentPolicy {
+    /// No other sound may be heard over the content, as the Spotify Developer Policy asks: an announcement over it
+    /// ends it, plays alone, and plays it again from where it was, never mixed with it or over it lowered.
+    pub no_overlap: bool,
 }
 
 /// The disc and the track of an item in its album. An item without a disc is on the first: one whose album has a

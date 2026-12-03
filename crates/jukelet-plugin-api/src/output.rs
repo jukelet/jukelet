@@ -30,6 +30,44 @@ pub struct Device {
     pub accepts: AcceptedForms,
     /// Whether the device's volume can be read and set.
     pub volume: bool,
+    /// How the device can make an announcement heard (contract 0.7).
+    pub announce: AnnounceStrategies,
+}
+
+/// The ways a device can make an announcement heard over what it plays (ADR 0021). The core tries them in this order
+/// and takes the first that the device declares and that the content playing allows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct AnnounceStrategies {
+    /// The device mixes the clip over what it plays, or lowers it, and restores it by itself:
+    /// [`announce`](Output::announce).
+    pub native_overlay: bool,
+    /// The device lowers what it plays, plays the clip on a second channel, and restores the volume:
+    /// [`announce`](Output::announce).
+    pub duck: bool,
+    /// The core ends what the device plays, has it play the clip as a request with [`play`](Output::play), and plays
+    /// the item again from where it was.
+    pub pause_resume: bool,
+    /// The core has the device play the clip as a request with [`play`](Output::play), only while nothing of its
+    /// plays.
+    pub when_silent: bool,
+}
+
+/// A strategy in which the device plays the clip over what it plays by itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Overlay {
+    NativeOverlay,
+    Duck,
+}
+
+/// A short sound to be heard over what the device plays (contract 0.7).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Clip {
+    /// The core's number for the clip, which the device's reports about it name, as for a play request.
+    pub play: u64,
+    /// A form the device accepts.
+    pub form: PlayableForm,
+    /// What the clip says, for a device that shows what it plays.
+    pub title: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -89,6 +127,15 @@ pub trait Output {
     /// Goes on playing what the device paused, and reports `playing` for the request; a device that has nothing
     /// paused answers `not-playable`.
     fn resume(&mut self, device: String) -> Result<(), Error>;
+    /// Plays the clip over what the device plays, with a strategy the device declared (contract 0.7). The device
+    /// reports the clip with [`transport_changed`](crate::host_events::HostEvents::transport_changed) under its
+    /// number: `playing` when it is heard, `stopped` when it is over or did not play. What the device played goes on
+    /// under its own number, as loud as before, and is not reported stopped. A device that declared neither strategy
+    /// answers [`Error::NotSupported`], as this default does.
+    fn announce(&mut self, device: String, clip: Clip, strategy: Overlay) -> Result<(), Error> {
+        let _ = (device, clip, strategy);
+        Err(Error::NotSupported)
+    }
     /// The device's volume, in per cent of its loudest.
     fn volume(&mut self, device: String) -> Result<u8, Error>;
     /// Sets the device's volume, in per cent of its loudest; the host sends no more than 100. The device reports

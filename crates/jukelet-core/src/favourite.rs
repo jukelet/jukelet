@@ -70,6 +70,7 @@ impl KeptItem {
             has_children: self.has_children,
             // Its picture is its source's, shown once the source describes it again, as for a series' entries.
             artwork: false,
+            policy: Default::default(),
         }
     }
 }
@@ -223,6 +224,7 @@ mod tests {
             item_type: Some(ItemType::File),
             has_children: false,
             artwork: false,
+            policy: Default::default(),
         }
     }
 

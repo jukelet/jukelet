@@ -1,7 +1,8 @@
 use jukelet_plugin_api::source::Source;
 use jukelet_plugin_api::tree_provider::{Node as TreeNode, NodeKind, NodePage, TreeProvider};
 use jukelet_plugin_api::types::{
-    Artwork, Error, ExternalId, Item, ItemKind, ItemPage, Page, Picture, PlayableForm,
+    Artwork, ContentPolicy, Error, ExternalId, Item, ItemKind, ItemPage, Page, Picture,
+    PlayableForm,
 };
 
 /// One entry of a simulated catalogue: an item with the forms it can be played in and what is inside it.
@@ -16,6 +17,8 @@ pub struct Node {
     pub picture: Option<Picture>,
     /// What kind of item it is: a folder for [`Node::folder`] and a track for [`Node::track`] unless changed.
     pub kind: Option<ItemKind>,
+    /// What the source asks of how it is played: nothing unless changed.
+    pub policy: ContentPolicy,
 }
 
 impl Node {
@@ -28,6 +31,7 @@ impl Node {
             children,
             picture: None,
             kind: Some(ItemKind::Folder),
+            policy: ContentPolicy::default(),
         }
     }
 
@@ -40,12 +44,22 @@ impl Node {
             children: Vec::new(),
             picture: None,
             kind: Some(ItemKind::Track),
+            policy: ContentPolicy::default(),
         }
     }
 
     /// The same entry as another kind of item, or as one whose kind the source does not know.
     pub fn with_kind(self, kind: Option<ItemKind>) -> Self {
         Self { kind, ..self }
+    }
+
+    /// The same entry, with a service's terms that no other sound is heard over it (`no-overlap`), as a Spotify
+    /// track's are.
+    pub fn without_overlap(self) -> Self {
+        Self {
+            policy: ContentPolicy { no_overlap: true },
+            ..self
+        }
     }
 
     /// The same entry, with this picture as its artwork.
@@ -68,6 +82,7 @@ impl Node {
             kind: self.kind,
             number: None,
             released: None,
+            policy: self.policy,
         }
     }
 

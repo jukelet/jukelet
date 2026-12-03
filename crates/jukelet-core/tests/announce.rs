@@ -1,0 +1,535 @@
+//! Core scenarios for announcements (ADR 0021, F-OUT-7, F-PRG-9, S-29): the strategy is the first the output
+//! declares that what plays allows; `pause-resume` plays the session again from where it was, retried once and then
+//! left paused; requests wait per output by priority, a newer one of a kind replaces one that waits, and one that
+//! waited too long is dropped; an announcement that cannot be spoken says so.
+
+use jukelet_core::announce::{Clip, Request, Strategies, Strategy, Unspoken};
+use jukelet_core::profile::{Profile, Profiles};
+use jukelet_core::{
+    Core, Effect, Event, Input, Output, PlayId, STARTING_TIMEOUT, SessionState, Setup,
+    StationSetup, SurfaceId, Transport,
+};
+use jukelet_domain::id::{ConfigKey, ItemId};
+use jukelet_domain::item::{Item, Policy};
+use jukelet_domain::layout::Grid;
+use jukelet_domain::playback::{Accepts, Encoding, Form, Scheme};
+use jukelet_domain::screen::{Action, Placement, Replay, Screen, Target};
+use std::collections::BTreeMap;
+
+const DECK: SurfaceId = SurfaceId(1);
+const STORY: usize = 0;
+const SONG: usize = 1;
+const RADIO: usize = 2;
+const PLAY_PAUSE: usize = 3;
+
+fn speaker() -> ConfigKey {
+    "living-room".parse().unwrap()
+}
+
+fn item(id: &str, title: &str, live: bool, policy: Policy) -> Item {
+    Item {
+        id: ItemId::derive(&"files".parse().unwrap(), id),
+        title: title.into(),
+        forms: vec![Form::HttpStream {
+            scheme: Scheme::Http,
+            url: format!("//media.example/{id}.mp3"),
+            encoding: Encoding::default(),
+            live,
+        }],
+        item_type: None,
+        has_children: false,
+        artwork: false,
+        policy,
+    }
+}
+
+/// A story of the household's own: nothing is asked of how it plays.
+fn story() -> Item {
+    item("story", "The Story", false, Policy::default())
+}
+
+/// A song of a service whose terms say that nothing is heard over it.
+fn song() -> Item {
+    item("song", "The Song", false, Policy { no_overlap: true })
+}
+
+fn radio() -> Item {
+    item("radio", "The Radio", true, Policy::default())
+}
+
+fn node(strategies: Strategies) -> Core {
+    let placements = [
+        Target::Item(story().id),
+        Target::Item(song().id),
+        Target::Item(radio().id),
+        Target::Action(Action::PlayPause {
+            replay: Replay::Always,
+        }),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, target)| Placement {
+        key: format!("key-{index}").parse().unwrap(),
+        order: index as i32,
+        label: String::new(),
+        icon: None,
+        target: Some(target),
+        gestures: Default::default(),
+    });
+    let screens = BTreeMap::from([(
+        "home".parse().unwrap(),
+        Screen::new("home".parse().unwrap(), "Start", placements).unwrap(),
+    )]);
+    let mut core = Core::new(Setup {
+        stations: vec![StationSetup {
+            key: "home".parse().unwrap(),
+            profiles: Profiles::one(Profile::new(
+                "family".parse().unwrap(),
+                "Family",
+                "home".parse().unwrap(),
+            )),
+            output: speaker(),
+            light: None,
+        }],
+        screens,
+        items: vec![story(), song(), radio()],
+        transformers: vec![],
+        behaviours: Default::default(),
+        household_slots: Vec::new(),
+        finished_rule: Default::default(),
+        gestures: Default::default(),
+        series: Vec::new(),
+        collections: Vec::new(),
+        rules: Default::default(),
+    });
+    core.step(Input::SurfaceAttached {
+        surface: DECK,
+        grid: Grid::new(1, 4).unwrap(),
+        name: "deck".into(),
+        station: "home".parse().unwrap(),
+    });
+    core.step(Input::OutputAttached {
+        output: speaker(),
+        accepts: Accepts {
+            schemes: vec![Scheme::Http],
+            ..Accepts::default()
+        },
+    });
+    core.step(Input::OutputAnnounces {
+        output: speaker(),
+        strategies,
+    });
+    core
+}
+
+fn all() -> Strategies {
+    Strategies {
+        native_overlay: false,
+        duck: true,
+        pause_resume: true,
+        when_silent: true,
+    }
+}
+
+fn request(kind: &str, priority: u8) -> Request {
+    Request {
+        output: speaker(),
+        clip: Clip {
+            forms: vec![Form::HttpStream {
+                scheme: Scheme::Http,
+                url: format!("//node.example/{kind}.wav"),
+                encoding: Encoding::default(),
+                live: false,
+            }],
+            title: kind.into(),
+        },
+        kind: kind.into(),
+        priority,
+        within_ms: 10_000,
+        surface: Some(DECK),
+    }
+}
+
+fn announce(core: &mut Core, kind: &str, priority: u8) -> Vec<Output> {
+    core.step(Input::Announce {
+        request: request(kind, priority),
+    })
+}
+
+fn reported(core: &mut Core, play: PlayId, state: Transport) -> Vec<Output> {
+    core.step(Input::TransportChanged {
+        output: speaker(),
+        play,
+        state,
+    })
+}
+
+/// Presses a key that plays an item, and lets the output make it audible at `position_ms`. Returns its request.
+fn playing(core: &mut Core, key: usize, position_ms: u64) -> PlayId {
+    let outputs = core.step(Input::KeyPressed { surface: DECK, key });
+    let play = played(&outputs).expect("the item is played").0;
+    reported(core, play, Transport::Playing);
+    core.step(Input::PositionChanged {
+        output: speaker(),
+        play,
+        elapsed_ms: position_ms,
+        duration_ms: Some(600_000),
+    });
+    play
+}
+
+/// The effects of the outputs on the output, without the tiles they show.
+fn effects(outputs: &[Output]) -> Vec<&Effect> {
+    (outputs.iter())
+        .filter_map(|output| match output {
+            Output::Effect(Effect::ShowTiles { .. }) => None,
+            Output::Effect(effect) => Some(effect),
+            Output::Event(_) => None,
+        })
+        .collect()
+}
+
+fn events(outputs: &[Output]) -> Vec<&Event> {
+    (outputs.iter())
+        .filter_map(|output| match output {
+            Output::Event(event) => Some(event),
+            Output::Effect(_) => None,
+        })
+        .collect()
+}
+
+/// The request and the start of an item the outputs play, if they play one.
+fn played(outputs: &[Output]) -> Option<(PlayId, ItemId, u64)> {
+    effects(outputs)
+        .into_iter()
+        .find_map(|effect| match effect {
+            Effect::Play {
+                play,
+                item,
+                start_ms,
+                ..
+            } => Some((*play, *item, *start_ms)),
+            _ => None,
+        })
+}
+
+/// The clip the outputs hand to the speaker, how, and its request.
+fn clip(outputs: &[Output]) -> Option<(PlayId, Option<Strategy>, String)> {
+    effects(outputs)
+        .into_iter()
+        .find_map(|effect| match effect {
+            Effect::PlayClip { play, title, .. } => Some((*play, None, title.clone())),
+            Effect::Overlay {
+                play,
+                title,
+                strategy,
+                ..
+            } => Some((*play, Some(*strategy), title.clone())),
+            _ => None,
+        })
+}
+
+fn not_spoken(outputs: &[Output]) -> Vec<Unspoken> {
+    events(outputs)
+        .into_iter()
+        .filter_map(|event| match event {
+            Event::NotSpoken { reason, .. } => Some(reason.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn state(core: &Core) -> Option<SessionState> {
+    core.session(&speaker()).map(|session| session.state)
+}
+
+/// S-29: for content of the household's own the output ducks; the session is interrupted while the clip plays, goes
+/// on as it was, and nothing plays it again.
+#[test]
+fn a_story_is_ducked_and_goes_on_by_itself() {
+    let mut core = node(all());
+    playing(&mut core, STORY, 30_000);
+    let outputs = announce(&mut core, "now-playing", 1);
+    let (play, strategy, title) = clip(&outputs).expect("the clip is handed over");
+    assert_eq!(
+        (strategy, title.as_str()),
+        (Some(Strategy::Duck), "now-playing")
+    );
+    assert!(events(&outputs).contains(&&Event::Announcing {
+        output: speaker(),
+        strategy: Strategy::Duck,
+    }));
+    assert_eq!(state(&core), Some(SessionState::Interrupted));
+
+    reported(&mut core, play, Transport::Playing);
+    let outputs = reported(&mut core, play, Transport::Stopped);
+    assert_eq!(events(&outputs), [&Event::Announced { output: speaker() }]);
+    assert_eq!(played(&outputs), None, "nothing is played again");
+    assert_eq!(state(&core), Some(SessionState::Playing));
+}
+
+/// S-29: over a song whose source says that nothing is heard over it, the same output pauses and resumes: the clip
+/// takes the song's place, and the song plays again from where it was. The speaker saying that the song stopped when
+/// the clip replaced it is no end of the session.
+#[test]
+fn a_song_without_overlap_is_paused_and_played_again_from_where_it_was() {
+    let mut core = node(all());
+    let song_play = playing(&mut core, SONG, 30_000);
+    let outputs = announce(&mut core, "now-playing", 1);
+    let (play, strategy, _) = clip(&outputs).expect("the clip is handed over");
+    assert_eq!(strategy, None, "played as a request: pause-resume");
+
+    let outputs = reported(&mut core, song_play, Transport::Stopped);
+    assert_eq!(outputs, []);
+    assert_eq!(state(&core), Some(SessionState::Interrupted));
+    reported(&mut core, play, Transport::Transitioning);
+    reported(&mut core, play, Transport::Playing);
+    let outputs = reported(&mut core, play, Transport::Stopped);
+    let (again, item, start_ms) = played(&outputs).expect("the song plays again");
+    assert_eq!((item, start_ms), (song().id, 30_000));
+    assert_eq!(state(&core), Some(SessionState::Interrupted));
+
+    let outputs = reported(&mut core, again, Transport::Playing);
+    assert!(events(&outputs).contains(&&Event::SessionRestored {
+        output: speaker(),
+        item: song().id,
+    }));
+    assert_eq!(state(&core), Some(SessionState::Playing));
+    // Its reports are the session's again.
+    let outputs = reported(&mut core, again, Transport::Paused);
+    assert!(events(&outputs).iter().any(|event| matches!(
+        event,
+        Event::PlaybackChanged {
+            state: Transport::Paused,
+            ..
+        }
+    )));
+}
+
+/// A radio station is reconnected from its start, as a live stream has no position.
+#[test]
+fn a_radio_station_is_reconnected() {
+    let mut core = node(Strategies {
+        pause_resume: true,
+        ..Strategies::default()
+    });
+    playing(&mut core, RADIO, 50_000);
+    let (play, ..) = clip(&announce(&mut core, "now-playing", 1)).unwrap();
+    let outputs = reported(&mut core, play, Transport::Stopped);
+    let (_, item, start_ms) = played(&outputs).expect("the station plays again");
+    assert_eq!((item, start_ms), (radio().id, 0));
+}
+
+/// `when-silent` plays the clip only while nothing plays; with nothing else declared, an announcement over a story is
+/// not spoken, and says so on the surface that asked.
+#[test]
+fn when_silent_speaks_only_while_nothing_plays() {
+    let mut core = node(Strategies {
+        when_silent: true,
+        ..Strategies::default()
+    });
+    let outputs = announce(&mut core, "hello", 1);
+    let (play, strategy, _) = clip(&outputs).expect("nothing plays: the clip plays");
+    assert_eq!(strategy, None);
+    reported(&mut core, play, Transport::Playing);
+    reported(&mut core, play, Transport::Stopped);
+
+    playing(&mut core, STORY, 0);
+    let outputs = announce(&mut core, "hello", 1);
+    assert_eq!(clip(&outputs), None);
+    assert_eq!(
+        events(&outputs),
+        [&Event::NotSpoken {
+            output: speaker(),
+            surface: Some(DECK),
+            reason: Unspoken::NoStrategy,
+        }]
+    );
+    assert_eq!(state(&core), Some(SessionState::Playing));
+}
+
+/// A paused story that a clip replaced on the output stays paused, and going on plays it again from where it was.
+#[test]
+fn a_paused_story_stays_paused_and_goes_on_from_where_it_was() {
+    let mut core = node(Strategies {
+        when_silent: true,
+        ..Strategies::default()
+    });
+    let story_play = playing(&mut core, STORY, 42_000);
+    reported(&mut core, story_play, Transport::Paused);
+    let (play, ..) = clip(&announce(&mut core, "hello", 1)).expect("paused: the clip plays");
+    reported(&mut core, story_play, Transport::Stopped);
+    reported(&mut core, play, Transport::Playing);
+    let outputs = reported(&mut core, play, Transport::Stopped);
+    assert_eq!(played(&outputs), None, "a paused story is not played");
+    assert_eq!(state(&core), Some(SessionState::Paused));
+
+    let outputs = core.step(Input::KeyPressed {
+        surface: DECK,
+        key: PLAY_PAUSE,
+    });
+    let (_, item, start_ms) = played(&outputs).expect("going on plays it again");
+    assert_eq!((item, start_ms), (story().id, 42_000));
+}
+
+/// A restore that does not play is tried once more; then the session is left paused where it was, and going on plays
+/// it again from there.
+#[test]
+fn a_restore_that_does_not_play_is_tried_once_more_and_then_left_paused() {
+    let mut core = node(all());
+    playing(&mut core, SONG, 30_000);
+    let (play, ..) = clip(&announce(&mut core, "now-playing", 1)).unwrap();
+    reported(&mut core, play, Transport::Playing);
+    let outputs = reported(&mut core, play, Transport::Stopped);
+    let (first, ..) = played(&outputs).unwrap();
+    let outputs = reported(&mut core, first, Transport::Stopped);
+    let (second, item, start_ms) = played(&outputs).expect("tried once more");
+    assert_eq!((item, start_ms), (song().id, 30_000));
+
+    // The second does not become audible in time.
+    let outputs = core.step(Input::TimePassed {
+        millis: STARTING_TIMEOUT.as_millis() as u32,
+    });
+    assert!(effects(&outputs).contains(&&Effect::Stop { output: speaker() }));
+    assert!(events(&outputs).contains(&&Event::RestoreFailed {
+        output: speaker(),
+        item: song().id,
+    }));
+    assert_eq!(state(&core), Some(SessionState::Paused));
+    // A late start of it is stopped, and not taken for the session.
+    let outputs = reported(&mut core, second, Transport::Playing);
+    assert!(effects(&outputs).contains(&&Effect::Stop { output: speaker() }));
+    assert_eq!(state(&core), Some(SessionState::Paused));
+
+    let outputs = core.step(Input::KeyPressed {
+        surface: DECK,
+        key: PLAY_PAUSE,
+    });
+    let (_, item, start_ms) = played(&outputs).expect("going on plays it again");
+    assert_eq!((item, start_ms), (song().id, 30_000));
+}
+
+/// A press that plays something else while the clip replaces the song: the song is not played again after it.
+#[test]
+fn a_press_meanwhile_is_not_undone_by_the_restore() {
+    let mut core = node(all());
+    playing(&mut core, SONG, 30_000);
+    let (play, ..) = clip(&announce(&mut core, "now-playing", 1)).unwrap();
+    let outputs = core.step(Input::KeyPressed {
+        surface: DECK,
+        key: STORY,
+    });
+    assert_eq!(played(&outputs).map(|(_, item, _)| item), Some(story().id));
+    let outputs = reported(&mut core, play, Transport::Stopped);
+    assert_eq!(played(&outputs), None);
+    assert_eq!(
+        core.session(&speaker()).map(|session| session.item),
+        Some(story().id)
+    );
+}
+
+/// A stop meanwhile ends the session: the clip is stopped, and nothing plays again.
+#[test]
+fn a_stop_meanwhile_ends_the_session() {
+    let mut core = node(all());
+    playing(&mut core, SONG, 30_000);
+    let (play, ..) = clip(&announce(&mut core, "now-playing", 1)).unwrap();
+    let outputs = core.step(Input::StopRequested { output: speaker() });
+    assert_eq!(effects(&outputs), [&Effect::Stop { output: speaker() }]);
+    assert_eq!(state(&core), None);
+    let outputs = reported(&mut core, play, Transport::Stopped);
+    assert_eq!(played(&outputs), None);
+}
+
+/// A press on play and pause while an announcement interrupts the session changes nothing, and says so.
+#[test]
+fn play_and_pause_is_refused_while_the_session_is_interrupted() {
+    let mut core = node(all());
+    playing(&mut core, STORY, 0);
+    announce(&mut core, "now-playing", 1);
+    let outputs = core.step(Input::KeyPressed {
+        surface: DECK,
+        key: PLAY_PAUSE,
+    });
+    assert!(effects(&outputs).is_empty());
+    assert!(
+        events(&outputs)
+            .iter()
+            .any(|event| matches!(event, Event::PlayPauseRefused { .. }))
+    );
+}
+
+/// Requests wait while one plays: the higher priority first, a newer one of a kind in the place of the one that
+/// waited, and one that waited too long is dropped.
+#[test]
+fn requests_wait_by_priority_and_a_newer_of_a_kind_replaces_one_that_waits() {
+    let mut core = node(all());
+    let (first, ..) = clip(&announce(&mut core, "first", 1)).unwrap();
+    assert_eq!(announce(&mut core, "low", 1), []);
+    assert_eq!(announce(&mut core, "high", 5), []);
+    let outputs = announce(&mut core, "low", 1);
+    assert_eq!(not_spoken(&outputs), [Unspoken::Replaced]);
+
+    let outputs = reported(&mut core, first, Transport::Stopped);
+    assert_eq!(
+        not_spoken(&outputs),
+        [Unspoken::NotHeard],
+        "the first was never said to play"
+    );
+    let (high, _, title) = clip(&outputs).expect("the next plays");
+    assert_eq!(title, "high");
+    reported(&mut core, high, Transport::Playing);
+
+    // The one that waits ages while "high" plays.
+    let outputs = core.step(Input::TimePassed { millis: 10_001 });
+    assert_eq!(not_spoken(&outputs), [Unspoken::TooLate]);
+    let outputs = reported(&mut core, high, Transport::Stopped);
+    assert_eq!(clip(&outputs), None);
+}
+
+/// An announcement waits while a request of Jukelet's starts, and plays over it once it is audible.
+#[test]
+fn an_announcement_waits_while_a_request_starts() {
+    let mut core = node(all());
+    let outputs = core.step(Input::KeyPressed {
+        surface: DECK,
+        key: STORY,
+    });
+    let (play, ..) = played(&outputs).unwrap();
+    assert_eq!(announce(&mut core, "now-playing", 1), []);
+    let outputs = reported(&mut core, play, Transport::Playing);
+    assert_eq!(
+        clip(&outputs).map(|(_, strategy, _)| strategy),
+        Some(Some(Strategy::Duck))
+    );
+}
+
+/// A clip the output does not make heard in time is given up and stopped, and the song plays again.
+#[test]
+fn a_clip_that_is_not_heard_is_given_up_and_the_song_plays_again() {
+    let mut core = node(all());
+    playing(&mut core, SONG, 30_000);
+    clip(&announce(&mut core, "now-playing", 1)).unwrap();
+    let outputs = core.step(Input::TimePassed {
+        millis: STARTING_TIMEOUT.as_millis() as u32,
+    });
+    assert_eq!(not_spoken(&outputs), [Unspoken::NotHeard]);
+    assert!(effects(&outputs).contains(&&Effect::Stop { output: speaker() }));
+    let (_, item, start_ms) = played(&outputs).expect("the song plays again");
+    assert_eq!((item, start_ms), (song().id, 30_000));
+}
+
+/// An output that is gone, or that declares nothing, cannot speak.
+#[test]
+fn an_output_that_is_gone_or_declares_nothing_cannot_speak() {
+    let mut core = node(Strategies::default());
+    assert_eq!(
+        not_spoken(&announce(&mut core, "hello", 1)),
+        [Unspoken::NoStrategy]
+    );
+    core.step(Input::OutputDetached { output: speaker() });
+    assert_eq!(
+        not_spoken(&announce(&mut core, "hello", 1)),
+        [Unspoken::OutputUnavailable]
+    );
+}

@@ -91,6 +91,7 @@ fn folders_open_and_audio_files_play() {
             kind: Some(ItemKind::Folder),
             number: None,
             released: None,
+            policy: Default::default(),
         }
     );
     assert_eq!(
@@ -106,6 +107,7 @@ fn folders_open_and_audio_files_play() {
             kind: Some(ItemKind::File),
             number: None,
             released: None,
+            policy: Default::default(),
         }
     );
     assert!(

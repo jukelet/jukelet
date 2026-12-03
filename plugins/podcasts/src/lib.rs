@@ -326,6 +326,7 @@ impl Podcasts {
             kind: Some(ItemKind::Podcast),
             number: None,
             released: None,
+            policy: Default::default(),
         }
     }
 
@@ -528,6 +529,7 @@ fn episode(key: &str, episode: &Episode) -> Item {
         kind: Some(ItemKind::Episode),
         number: None,
         released: episode.released.as_ref().map(|(_, moment)| *moment),
+        policy: Default::default(),
     }
 }
 

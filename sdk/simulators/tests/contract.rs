@@ -85,6 +85,7 @@ fn catalogue() -> Vec<Node> {
             children: vec![Node::track("album/1", "So What", track("spotify"))],
             picture: None,
             kind: Some(ItemKind::Album),
+            policy: Default::default(),
         }
         .with_picture(Picture {
             media_type: "image/jpeg".into(),
@@ -151,6 +152,7 @@ fn speakers() -> Speakers {
         name: id.to_uppercase(),
         accepts,
         volume: id != "browser",
+        announce: Default::default(),
     };
     let host = Recorder::new();
     let devices = vec![

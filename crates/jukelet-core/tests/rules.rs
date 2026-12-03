@@ -70,6 +70,7 @@ fn item(item: &str, title: &str, item_type: ItemType, children: bool) -> Item {
         item_type: Some(item_type),
         has_children: children,
         artwork: false,
+        policy: Default::default(),
     }
 }
 

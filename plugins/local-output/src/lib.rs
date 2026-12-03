@@ -15,7 +15,9 @@ pub mod player;
 
 use decode::{Chunk, Origin};
 use jukelet_plugin_api::host_events::HostEvents;
-use jukelet_plugin_api::output::{AcceptedForms, Device, Output, PlayRequest, Transport};
+use jukelet_plugin_api::output::{
+    AcceptedForms, AnnounceStrategies, Device, Output, PlayRequest, Transport,
+};
 use jukelet_plugin_api::types::{Encoding, Error, PlayableForm};
 use player::{Command, Player, Report, Speaker};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -455,6 +457,12 @@ impl Output for LocalOutput {
             name: "Audio output".into(),
             accepts: accepted(),
             volume: true,
+            // The core plays a clip as a request: one sound at a time.
+            announce: AnnounceStrategies {
+                pause_resume: true,
+                when_silent: true,
+                ..AnnounceStrategies::default()
+            },
         };
         Ok(if self.ready { vec![device] } else { vec![] })
     }

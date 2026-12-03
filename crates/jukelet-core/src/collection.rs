@@ -60,6 +60,7 @@ impl CollectionSetup {
             item_type: Some(ItemType::Collection),
             has_children: true,
             artwork: false,
+            policy: Default::default(),
         }
     }
 
@@ -115,6 +116,7 @@ mod tests {
             item_type: None,
             has_children: container,
             artwork: false,
+            policy: Default::default(),
         }
     }
 

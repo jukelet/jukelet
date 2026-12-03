@@ -1,5 +1,5 @@
 use jukelet_plugin_api::host_events::HostEvents;
-use jukelet_plugin_api::output::{Device, Output, PlayRequest, Position, Transport};
+use jukelet_plugin_api::output::{Clip, Device, Output, Overlay, PlayRequest, Position, Transport};
 use jukelet_plugin_api::types::{Encoding, Error, PlayableForm};
 use std::collections::VecDeque;
 
@@ -23,6 +23,8 @@ struct Simulated {
     volume: u8,
     /// Whether the current request is paused.
     paused: bool,
+    /// The clip the device plays over its request, with the reports still to come for it.
+    clip: Option<(Clip, VecDeque<Transport>)>,
 }
 
 /// The volume of a simulated device when it is created, in per cent.
@@ -40,6 +42,7 @@ impl SimulatedOutput {
                 pending: VecDeque::new(),
                 volume: START_VOLUME,
                 paused: false,
+                clip: None,
             })
             .collect();
         Self { devices, host }
@@ -63,8 +66,30 @@ impl SimulatedOutput {
                 }
                 reported = true;
             }
+            if let Some((clip, pending)) = &mut simulated.clip
+                && let Some(state) = pending.pop_front()
+            {
+                (self.host).transport_changed(simulated.device.id.clone(), clip.play, state);
+                reported = true;
+            }
         }
         reported
+    }
+
+    /// The clip the device plays over its request with [`Output::announce`], if it plays one.
+    pub fn clip(&self, device: &str) -> Option<&Clip> {
+        let simulated = (self.devices.iter()).find(|simulated| simulated.device.id == device)?;
+        simulated.clip.as_ref().map(|(clip, _)| clip)
+    }
+
+    /// The clip the device plays over its request comes to its end, and is reported stopped; what the device plays
+    /// goes on.
+    pub fn finish_clip(&mut self, device: &str) -> Result<(), Error> {
+        let simulated = self.find(device)?;
+        if let Some((clip, _)) = simulated.clip.take() {
+            (self.host).transport_changed(device.into(), clip.play, Transport::Stopped);
+        }
+        Ok(())
     }
 
     /// The request the device has now, and whether it plays: it reported playing and is not paused. Nothing for a
@@ -209,6 +234,27 @@ impl Output for SimulatedOutput {
         simulated.paused = false;
         self.host
             .transport_changed(device, play, Transport::Playing);
+        Ok(())
+    }
+
+    /// Takes the clip at once if the device declared the strategy and accepts the form; `playing` follows on the next
+    /// tick, and `stopped` when the test says that it is over ([`finish_clip`](Self::finish_clip)). A clip it played
+    /// before is reported stopped first.
+    fn announce(&mut self, device: String, clip: Clip, strategy: Overlay) -> Result<(), Error> {
+        let simulated = self.find(&device)?;
+        let declared = match strategy {
+            Overlay::NativeOverlay => simulated.device.announce.native_overlay,
+            Overlay::Duck => simulated.device.announce.duck,
+        };
+        if !declared || !accepts(&simulated.device, &clip.form) {
+            return Err(Error::NotSupported);
+        }
+        let replaced = simulated
+            .clip
+            .replace((clip, VecDeque::from([Transport::Playing])));
+        if let Some((replaced, _)) = replaced {
+            (self.host).transport_changed(device, replaced.play, Transport::Stopped);
+        }
         Ok(())
     }
 

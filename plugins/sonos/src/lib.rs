@@ -17,7 +17,9 @@ pub mod worker;
 pub mod xml;
 
 use jukelet_plugin_api::host_events::HostEvents;
-use jukelet_plugin_api::output::{AcceptedForms, Device, Output, PlayRequest, Transport};
+use jukelet_plugin_api::output::{
+    AcceptedForms, AnnounceStrategies, Device, Output, PlayRequest, Transport,
+};
 use jukelet_plugin_api::types::{Encoding, Error, PlayableForm};
 use speaker::Description;
 use std::collections::BTreeMap;
@@ -488,6 +490,13 @@ impl Output for Sonos {
             name: found.description.room.clone(),
             accepts: accepted(),
             volume: true,
+            // The core plays a clip as a request, which the speaker fetches from the node. Its own announcement
+            // (`audioClip`) waits for D40.
+            announce: AnnounceStrategies {
+                pause_resume: true,
+                when_silent: true,
+                ..AnnounceStrategies::default()
+            },
         };
         Ok(self.speakers.iter().map(device).collect())
     }

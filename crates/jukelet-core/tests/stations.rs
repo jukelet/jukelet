@@ -49,6 +49,7 @@ fn item(id: &str, title: &str, has_children: bool) -> Item {
         item_type: None,
         has_children,
         artwork: false,
+        policy: Default::default(),
     }
 }
 
