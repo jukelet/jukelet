@@ -64,7 +64,7 @@ roxmltree = "0.21.2"
 # Keeps the PINs of profiles as Argon2id hashes (F-PRF-4, D26): RustCrypto, MIT OR Apache-2.0.
 argon2 = "0.6.0"
 # Compares the names of files whatever Unicode form they are stored in: macOS stores "ó" as "o" and an accent.
-unicode-normalization = { version = "0.1.26", default-features = false, features = ["std"] }
+unicode-normalization = { version = "0.1.26", default-features = false }
 # Reads the tags and pictures of local files (F-SRC-2) with the format readers the node's own output already links
 # through rodio (ADR 0030); MPL-2.0, listed in deny.toml.
 symphonia = { version = "0.5.5", default-features = false, features = ["aac", "flac", "isomp4", "mp3", "ogg", "wav"] }

@@ -337,6 +337,14 @@ pub const RESUME: &str = "resume";
 pub const LONG_PRESS: &str = "core.gesture.long-press";
 /// The values of [`LONG_PRESS`], its default first.
 pub const AS_A_PRESS: &str = "press";
+/// `core.letters.groups`: what a key of a group of letters does on a screen of a search too small for every letter
+/// (F-EXP-4, D121): `open`, it opens the group's letters, or `narrow`, it narrows the search at once to words whose next
+/// letter is any of the group's. Set for the household or a profile: the screens of a search are made by the core, and
+/// have no rungs of their own.
+pub const LETTER_GROUPS: &str = "core.letters.groups";
+/// The values of [`LETTER_GROUPS`], its default first.
+pub const OPEN: &str = "open";
+pub const NARROW: &str = "narrow";
 /// The values of [`NEXT`], its default first.
 pub const CONTAINER: &str = "container";
 pub const NONE: &str = "none";
@@ -405,6 +413,17 @@ impl Definitions {
             .with(Definition {
                 applies_to: vec![],
                 ..containers(LONG_PRESS, [AS_A_PRESS, NONE])
+            })
+            .with(Definition {
+                applies_to: vec![],
+                places: Places {
+                    household: true,
+                    item_type: false,
+                    screen: false,
+                    placement: false,
+                    item: false,
+                },
+                ..containers(LETTER_GROUPS, [OPEN, NARROW])
             })
     }
 

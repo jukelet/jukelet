@@ -986,6 +986,7 @@ dependencies = [
  "jukelet-domain",
  "serde",
  "serde_json",
+ "unicode-normalization",
 ]
 
 [[package]]

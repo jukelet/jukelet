@@ -21,6 +21,7 @@ pub mod config;
 pub mod counter;
 pub mod favourite;
 pub mod gesture;
+pub mod letters;
 pub mod light;
 mod navigation;
 mod playback;
@@ -49,16 +50,18 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 use behaviour::{
-    BY_TITLE, Behaviours, CONTAINER, Context, HIDDEN, LABEL, LONG_PRESS, NEXT, NEXTS, NONE,
-    ON_ENTER, PLAY, RESUME, SERIES, SERIES_MODE, SHUFFLE, SORT, Value,
+    BY_TITLE, Behaviours, CONTAINER, Context, HIDDEN, LABEL, LETTER_GROUPS, LONG_PRESS, NARROW,
+    NEXT, NEXTS, NONE, ON_ENTER, PLAY, RESUME, SERIES, SERIES_MODE, SHUFFLE, SORT, Value,
 };
 use gesture::{Formed, Keys};
 use jukelet_domain::id::{ConfigKey, ItemId, Slug};
 use jukelet_domain::item::{Item, ItemType};
-use jukelet_domain::layout::Grid;
+use jukelet_domain::layout::{Cell, Grid};
 use jukelet_domain::playback::{Accepts, NotPlayable, Plan, Transformer};
-use jukelet_domain::screen::{Action, Placement, Screen, ScreenId, Slot, SlotContent, Target};
-use jukelet_domain::tile::Tile;
+use jukelet_domain::screen::{
+    Action, Placement, Screen, ScreenId, Search, Slot, SlotContent, Target,
+};
+use jukelet_domain::tile::{Icon, Tile};
 use jukelet_domain::tree::{Node, NodeAt};
 use light::{Light, Lights};
 use navigation::{Navigation, Pressed};
@@ -299,6 +302,21 @@ pub enum Input {
     /// The tree did not list what is below the node: the key that was pressed is marked as refused, if the surface
     /// still shows it.
     NodeNotListed { surface: SurfaceId, node: NodeAt },
+    /// What the trees answered for a search of `node`, as [`Effect::SearchNode`] asked with `prefixes`: child nodes and
+    /// entries, and whether they are all there are (`whole`), so that a screen of letters shows only the letters that
+    /// find something (D120).
+    NodeSearched {
+        surface: SurfaceId,
+        node: NodeAt,
+        prefixes: Vec<String>,
+        nodes: Vec<Node>,
+        entries: Vec<Item>,
+        released: BTreeMap<ItemId, i64>,
+        whole: bool,
+    },
+    /// No tree answered a search of the node: the key that was pressed is marked as refused, if the surface still
+    /// shows it.
+    NodeNotSearched { surface: SurfaceId, node: NodeAt },
     /// What the source of a series' recipe listed at `at` (seconds since 1970 in UTC, as the host's clock has it), as
     /// [`Effect::ListSeries`] asked: the list kept is refreshed and kept again ([`Event::SeriesRefreshed`]).
     SeriesListed {
@@ -619,6 +637,12 @@ pub enum Event {
         surface: SurfaceId,
         node: NodeAt,
     },
+    /// A press searched a node of a tree, or typed a letter of the search, and nothing was found: its trees did not
+    /// answer, or nothing has a word that starts with the letters typed.
+    NodeNotSearched {
+        surface: SurfaceId,
+        node: NodeAt,
+    },
     /// A press entered a collection that has nothing in it now: none of its items is known, its profile has no
     /// favourites, or its container no entries that play. The key is marked as refused.
     CollectionEmpty {
@@ -892,6 +916,17 @@ pub enum Effect {
         node: NodeAt,
         from: Vec<NodeAt>,
     },
+    /// Ask the trees of the sources of the nodes `from` for what a search of `node` by letters narrows (F-EXP-4), and
+    /// answer with [`Input::NodeSearched`] or [`Input::NodeNotSearched`]. Without `prefixes`, each node's child nodes
+    /// and entries, all of them where the request budget lets; with them, the entries whose name has a word that
+    /// starts with one of them, which a tree that does not search answers with what it lists, as without them. The core
+    /// narrows whatever it is given itself (C-17). A press on `surface` began the search, or typed its first letter.
+    SearchNode {
+        surface: SurfaceId,
+        node: NodeAt,
+        from: Vec<NodeAt>,
+        prefixes: Vec<String>,
+    },
     /// Set the output's volume, in per cent. The output reports the volume it took with [`Input::VolumeChanged`].
     SetVolume { output: ConfigKey, percent: u8 },
     /// List the container of the series' recipe and, for each of its entries that is a container, that entry's
@@ -963,6 +998,8 @@ pub struct Core {
     entering: BTreeMap<SurfaceId, Entering>,
     /// The presses that opened a node of a tree whose child nodes and entries were asked for, by surface.
     exploring: BTreeMap<SurfaceId, Exploring>,
+    /// The presses that search a node of a tree, by surface, while its trees answer (F-EXP-4).
+    searching: BTreeMap<SurfaceId, Searching>,
     household_slots: Vec<Slot>,
     /// The keys that are down or wait for a second press, by surface.
     keys: BTreeMap<SurfaceId, Keys>,
@@ -1019,6 +1056,9 @@ struct Station {
     lists: BTreeMap<ItemId, List>,
     /// What is below the nodes of trees whose screens a surface of the station shows or may come back to.
     trees: BTreeMap<NodeAt, Branch>,
+    /// What searches of nodes whose screens of letters or of what was found a surface of the station shows or may come
+    /// back to have to narrow (F-EXP-4).
+    searched: BTreeMap<NodeAt, Searched>,
     /// The PIN being entered on the station, if one is: one at a time, whichever surface shows its digits.
     pin: Option<PinEntry>,
     /// Wrong PINs in a row since the last right one or the last lock.
@@ -1088,6 +1128,7 @@ impl Station {
             toggled: None,
             lists: BTreeMap::new(),
             trees: BTreeMap::new(),
+            searched: BTreeMap::new(),
             pin: None,
             failures: 0,
             locked: None,
@@ -1144,6 +1185,39 @@ struct Branch {
     name: String,
     nodes: Vec<Node>,
     entries: Vec<Item>,
+    /// The grid of the surface that opened the node: where its screen takes more than one page of it, the screen has
+    /// a key that searches it by letters (D122).
+    grid: Option<Grid>,
+}
+
+/// What a search of a node by letters narrows (F-EXP-4).
+#[derive(Debug, Clone)]
+struct Searched {
+    /// The grid of the surface that began the search: a screen of letters takes one page of it where it can (D120).
+    grid: Option<Grid>,
+    /// What the node lists, as its trees answered the search.
+    listing: Candidates,
+    /// What its trees found for a first key typed, by the key's label, where the listing is not whole.
+    first: BTreeMap<String, Candidates>,
+}
+
+/// Child nodes and entries that a search narrows, and whether they are all its trees have (D120).
+#[derive(Debug, Clone, Default)]
+struct Candidates {
+    nodes: Vec<Node>,
+    entries: Vec<Item>,
+    whole: bool,
+}
+
+/// A press that began a search, or typed its first letter, while the trees answer.
+#[derive(Debug, Clone)]
+struct Searching {
+    /// The search with the letter typed, if one was.
+    search: Search,
+    prefixes: Vec<String>,
+    key: usize,
+    /// The screen and page the surface showed: what is found opens, or the key is marked, only while it is the same.
+    at: Option<(ScreenId, usize)>,
 }
 
 /// A press that opened a node of a tree, while the tree lists what is below it.
@@ -1226,6 +1300,7 @@ impl Core {
             series: series::AllSeries::new(setup.series),
             entering: BTreeMap::new(),
             exploring: BTreeMap::new(),
+            searching: BTreeMap::new(),
             household_slots: setup.household_slots,
             keys: BTreeMap::new(),
             timings: setup.gestures,
@@ -1703,6 +1778,7 @@ impl Core {
         self.playback.forget_failure(&output);
         self.entering.remove(&surface);
         self.exploring.remove(&surface);
+        self.searching.remove(&surface);
         self.presses += 1;
         // Where the key is, for the triggers of a press (D100), before the press moves the surface elsewhere.
         let placed = self.stations[s].navigation.place(surface, key);
@@ -2052,6 +2128,8 @@ impl Core {
                 station.navigation.open(surface, ScreenId::Profiles, screen)
             }
             Pressed::Digit { digit } => self.digit(s, surface, digit),
+            Pressed::Search => self.search(s, surface, key),
+            Pressed::Letter { origin } => self.letter(s, surface, key, origin),
             Pressed::Item { item, origin } => {
                 let enter = (self.playback.item(item))
                     .filter(|known| known.has_children)
@@ -2527,30 +2605,44 @@ impl Core {
 
     /// The entries of a node of a tree on the station `s` that its active profile sees, in the provider's order.
     fn tree_order(&self, s: usize, node: &NodeAt) -> Option<Vec<&Item>> {
-        let station = &self.stations[s];
-        let branch = station.trees.get(node)?;
-        let hidden = |entry: &Item| {
-            let context = Context {
-                profile: Some(&station.active),
-                item_type: entry.item_type,
-                item: Some(entry.id),
-                ..Context::default()
-            };
-            self.behaviours.value(HIDDEN, &context) == Some(&Value::Boolean(true))
-        };
+        let branch = self.stations[s].trees.get(node)?;
         Some(
             branch
                 .entries
                 .iter()
-                .filter(|entry| !hidden(entry))
+                .filter(|entry| !self.hidden_for(s, entry))
                 .collect(),
         )
     }
 
+    /// Whether `core.hidden` hides an entry of a tree for the active profile of the station `s` (F-SRC-6).
+    fn hidden_for(&self, s: usize, entry: &Item) -> bool {
+        let context = Context {
+            profile: Some(&self.stations[s].active),
+            item_type: entry.item_type,
+            item: Some(entry.id),
+            ..Context::default()
+        };
+        self.behaviours.value(HIDDEN, &context) == Some(&Value::Boolean(true))
+    }
+
     /// The screen of a node of a tree as the active profile of the station `s` sees it (D49): the node's child nodes,
     /// each a key that opens it, then its entries without those `core.hidden` hides, each a key that plays or enters
-    /// it, under the node's name; with the household's template, or else with "back" first.
+    /// it, under the node's name; with the household's template, or else with "back" first. Where that takes more
+    /// than one page of the grid of the surface that opened the node, a key that searches it by letters comes first
+    /// (F-EXP-4, D122).
     fn tree_screen(&self, s: usize, node: &NodeAt) -> Option<Screen> {
+        let screen = self.tree_screen_with(s, node, false)?;
+        let grid = self.stations[s].trees.get(node)?.grid;
+        match grid.is_some_and(|grid| screen.page(grid, 0).count > 1) {
+            true => self.tree_screen_with(s, node, true),
+            false => Some(screen),
+        }
+    }
+
+    /// The screen of a node of a tree, as [`tree_screen`](Self::tree_screen) says, with the key that searches it or
+    /// without.
+    fn tree_screen_with(&self, s: usize, node: &NodeAt, searched: bool) -> Option<Screen> {
         let branch = self.stations[s].trees.get(node)?;
         let entries = self.tree_order(s, node)?;
         let slots = self.slots_of(s);
@@ -2564,6 +2656,8 @@ impl Core {
             gestures: Default::default(),
         };
         let back = (!back).then(|| placement("back".into(), 0, "", Target::Action(Action::Back)));
+        let search =
+            searched.then(|| placement("search".into(), 0, "", Target::Action(Action::Search)));
         let below = (branch.nodes.iter()).map(|child| {
             Target::Explore(NodeAt {
                 source: node.source.clone(),
@@ -2582,7 +2676,7 @@ impl Core {
                 Target::Item(entry.id),
             )
         });
-        let placements = back.into_iter().chain(nodes).chain(entries);
+        let placements = (back.into_iter()).chain(search).chain(nodes).chain(entries);
         let key = "tree".parse().expect("a valid key");
         let screen = Screen::new(key, branch.name.clone(), placements).ok()?;
         Some(screen.with_slots(slots))
@@ -2655,6 +2749,7 @@ impl Core {
             name: exploring.name,
             nodes,
             entries,
+            grid: self.stations[s].navigation.grid(surface),
         };
         self.stations[s].trees.insert(node.clone(), branch);
         // A node of the household's that would show nothing, as one whose items the node does not know or whose
@@ -2697,7 +2792,8 @@ impl Core {
         let Some(s) = self.station_of(surface) else {
             return Vec::new();
         };
-        let Some(name) = (self.stations[s].trees.get(&node)).map(|branch| branch.name.clone())
+        let Some((name, grid)) =
+            (self.stations[s].trees.get(&node)).map(|branch| (branch.name.clone(), branch.grid))
         else {
             return Vec::new();
         };
@@ -2716,6 +2812,7 @@ impl Core {
             name,
             nodes,
             entries,
+            grid,
         };
         let before = self.stations[s].trees.insert(node.clone(), branch);
         match self.tree_screen(s, &node) {
@@ -2775,6 +2872,424 @@ impl Core {
         (self.station_of(surface)).is_some_and(|s| self.stations[s].trees.contains_key(node))
     }
 
+    /// A press on the key that searches by letters (F-EXP-4, D122). On the screen of a node of a tree, the node's trees
+    /// are asked for what it has, and its letters open when they answer; on what a search found, the letters that
+    /// narrow it further open at once.
+    fn search(&mut self, s: usize, surface: SurfaceId, key: usize) -> Vec<Output> {
+        let at = self.stations[s].navigation.at(surface);
+        match at.as_ref().map(|(id, _)| id) {
+            Some(ScreenId::Tree(node)) => {
+                let search = Search::of(node.clone());
+                self.ask_search(surface, key, at.clone(), search, Vec::new())
+            }
+            Some(ScreenId::Found(search)) => {
+                let search = search.clone();
+                self.open_search(s, surface, key, ScreenId::Letters(search, None))
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Asks the trees of a node what a search of it narrows, as [`Effect::SearchNode`] says, for a press on `surface`.
+    fn ask_search(
+        &mut self,
+        surface: SurfaceId,
+        key: usize,
+        at: Option<(ScreenId, usize)>,
+        search: Search,
+        prefixes: Vec<String>,
+    ) -> Vec<Output> {
+        let node = search.node.clone();
+        let from = match self.trees.get(&node.source) {
+            Some(tree) => tree.from(node.node.as_deref()),
+            None => vec![node.clone()],
+        };
+        let searching = Searching {
+            search,
+            prefixes: prefixes.clone(),
+            key,
+            at,
+        };
+        self.searching.insert(surface, searching);
+        // A node of a tree of the configuration that lists nothing of a source's has all it has already.
+        if from.is_empty() {
+            let whole = Candidates {
+                whole: true,
+                ..Candidates::default()
+            };
+            return self.searched(surface, node, &prefixes, whole, &BTreeMap::new());
+        }
+        vec![Output::Effect(Effect::SearchNode {
+            surface,
+            node,
+            from,
+            prefixes,
+        })]
+    }
+
+    /// A press on a key of letters, from the screen of letters `origin` names (F-EXP-4). A group opens its letters,
+    /// unless `core.letters.groups` says that a group narrows at once (D121); a letter, or such a group, narrows the
+    /// search, and what it finds opens. The first key typed where the node's listing is not whole asks its trees what
+    /// they find for it.
+    fn letter(
+        &mut self,
+        s: usize,
+        surface: SurfaceId,
+        key: usize,
+        origin: Option<Origin>,
+    ) -> Vec<Output> {
+        let Some(Origin { screen, placement }) = origin else {
+            return Vec::new();
+        };
+        let ScreenId::Letters(search, group) = &screen else {
+            return Vec::new();
+        };
+        let Some(label) = (self.stations[s].navigation.screen(&screen))
+            .and_then(|shown| {
+                shown
+                    .placements()
+                    .iter()
+                    .find(|shown| shown.key == placement)
+            })
+            .map(|shown| shown.label.clone())
+            .filter(|label| !label.is_empty())
+        else {
+            return Vec::new();
+        };
+        if group.is_none() && label.chars().count() > 1 && !self.narrows_by_groups(s) {
+            let id = ScreenId::Letters(search.clone(), Some(label));
+            return self.open_search(s, surface, key, id);
+        }
+        let typed = search.then(label.clone());
+        let Some(searched) = self.stations[s].searched.get(&search.node) else {
+            return Vec::new();
+        };
+        if typed.typed.len() == 1 && !searched.listing.whole && !searched.first.contains_key(&label)
+        {
+            let prefixes = self.prefixes(s, &label);
+            let at = self.stations[s].navigation.at(surface);
+            return self.ask_search(surface, key, at, typed, prefixes);
+        }
+        self.open_search(s, surface, key, ScreenId::Found(typed))
+    }
+
+    /// Opens a screen of a search on `surface`; one with nothing on it is refused instead.
+    fn open_search(
+        &mut self,
+        s: usize,
+        surface: SurfaceId,
+        key: usize,
+        id: ScreenId,
+    ) -> Vec<Output> {
+        let screen = match &id {
+            ScreenId::Letters(search, group) => self.letters_screen(s, search, group.as_deref()),
+            ScreenId::Found(search) => self.found_screen(s, search),
+            _ => None,
+        };
+        let navigation = &mut self.stations[s].navigation;
+        match (screen, &id) {
+            (Some(screen), _) => navigation.open(surface, id, screen),
+            (None, ScreenId::Letters(search, _) | ScreenId::Found(search)) => {
+                navigation.refuse(surface, key);
+                let node = search.node.clone();
+                vec![Output::Event(Event::NodeNotSearched { surface, node })]
+            }
+            (None, _) => Vec::new(),
+        }
+    }
+
+    /// The trees answered a search that a press on `surface` waits for: what they have is kept for the search to
+    /// narrow, and the screen of letters, or of what the letter typed found, opens.
+    fn searched(
+        &mut self,
+        surface: SurfaceId,
+        node: NodeAt,
+        prefixes: &[String],
+        found: Candidates,
+        released: &BTreeMap<ItemId, i64>,
+    ) -> Vec<Output> {
+        let awaited = (self.searching.get(&surface))
+            .is_some_and(|pressed| pressed.search.node == node && pressed.prefixes == prefixes);
+        let Some(searching) = awaited.then(|| self.searching.remove(&surface)).flatten() else {
+            return Vec::new();
+        };
+        let Some(s) = self.station_of(surface) else {
+            return Vec::new();
+        };
+        if self.stations[s].navigation.at(surface) != searching.at {
+            return Vec::new();
+        }
+        self.playback.learn(&found.entries);
+        let Candidates {
+            nodes,
+            entries,
+            whole,
+        } = found;
+        let (nodes, entries) = match self.trees.get(&node.source) {
+            None => (nodes, entries),
+            Some(tree) => {
+                let known = |item| self.playback.item(item).cloned();
+                match tree.branch(node.node.as_deref(), entries, released, known) {
+                    Some(branch) => branch,
+                    None => return self.not_searched(surface, node),
+                }
+            }
+        };
+        let found = Candidates {
+            nodes,
+            entries,
+            whole,
+        };
+        let grid = self.stations[s].navigation.grid(surface);
+        let station = &mut self.stations[s];
+        let search = searching.search;
+        let id = match search.typed.first() {
+            None => {
+                let searched = Searched {
+                    grid,
+                    listing: found,
+                    first: BTreeMap::new(),
+                };
+                station.searched.insert(node, searched);
+                ScreenId::Letters(search, None)
+            }
+            Some(first) => {
+                let Some(searched) = station.searched.get_mut(&node) else {
+                    return Vec::new();
+                };
+                searched.first.insert(first.clone(), found);
+                ScreenId::Found(search)
+            }
+        };
+        let outputs = self.open_search(s, surface, searching.key, id);
+        self.forget_lists();
+        outputs
+    }
+
+    /// No tree answered a search that a press on `surface` waits for: the key is marked, if the surface still shows it.
+    fn not_searched(&mut self, surface: SurfaceId, node: NodeAt) -> Vec<Output> {
+        let Some(searching) =
+            (self.searching.remove(&surface)).filter(|pressed| pressed.search.node == node)
+        else {
+            return Vec::new();
+        };
+        if let Some(s) = self.station_of(surface) {
+            let navigation = &mut self.stations[s].navigation;
+            if navigation.at(surface) == searching.at {
+                navigation.refuse(surface, searching.key);
+            }
+        }
+        vec![Output::Event(Event::NodeNotSearched { surface, node })]
+    }
+
+    /// Whether a press on `surface` searches the node and waits for its trees to answer.
+    pub fn awaits_search(&self, surface: SurfaceId, node: &NodeAt) -> bool {
+        (self.searching.get(&surface)).is_some_and(|pressed| pressed.search.node == *node)
+    }
+
+    /// The alphabet of the active profile of the station `s`: its language's, or the household's, which a profile
+    /// without its own has (D119).
+    fn alphabet(&self, s: usize) -> letters::Alphabet {
+        let station = &self.stations[s];
+        let language =
+            (station.profiles.get(&station.active)).and_then(|active| active.language.as_deref());
+        letters::Alphabet::of(language)
+    }
+
+    /// Whether a key of a group of letters narrows the search at once for the active profile of the station `s`, rather
+    /// than opening the group's letters (`core.letters.groups`, D121).
+    fn narrows_by_groups(&self, s: usize) -> bool {
+        let context = Context {
+            profile: Some(&self.stations[s].active),
+            ..Context::default()
+        };
+        matches!(self.behaviours.value(LETTER_GROUPS, &context), Some(Value::Text(word)) if word == NARROW)
+    }
+
+    /// What the trees of a node are asked for when `label` is the first key typed: the letters it finds, each a
+    /// prefix: every letter of the label, and the variants of each base letter among them (D120).
+    fn prefixes(&self, s: usize, label: &str) -> Vec<String> {
+        let alphabet = self.alphabet(s);
+        let mut prefixes: Vec<String> = Vec::new();
+        for letter in label.chars() {
+            let variants = (alphabet.letters())
+                .filter(|other| *other != letter && alphabet.base(*other) == letter);
+            for found in [letter].into_iter().chain(variants) {
+                let found = String::from(found);
+                if !prefixes.contains(&found) {
+                    prefixes.push(found);
+                }
+            }
+        }
+        prefixes
+    }
+
+    /// The name an entry is searched by on the station `s`: as its key is labelled, `core.label`, or its title.
+    fn searched_name<'a>(&'a self, s: usize, entry: &'a Item) -> &'a str {
+        let context = Context {
+            profile: Some(&self.stations[s].active),
+            item_type: entry.item_type,
+            item: Some(entry.id),
+            ..Context::default()
+        };
+        match self.behaviours.value(LABEL, &context) {
+            Some(Value::Text(label)) if !label.is_empty() => label,
+            _ => &entry.title,
+        }
+    }
+
+    /// What a search on the station `s` has after the keys typed: the child nodes and the entries the active profile
+    /// sees with a word whose start the keys find. The entries are those the trees found for the first key where they
+    /// were asked, and the node's listing's otherwise; the child nodes are the listing's, as trees search entries only.
+    fn candidates(&self, s: usize, search: &Search) -> Option<(Vec<&Node>, Vec<&Item>, bool)> {
+        let searched = self.stations[s].searched.get(&search.node)?;
+        let from = (search.typed.first())
+            .and_then(|first| searched.first.get(first))
+            .unwrap_or(&searched.listing);
+        let alphabet = self.alphabet(s);
+        let nodes = (searched.listing.nodes.iter())
+            .filter(|node| alphabet.matches(&search.typed, &node.name))
+            .collect();
+        let entries = (from.entries.iter())
+            .filter(|entry| !self.hidden_for(s, entry))
+            .filter(|entry| alphabet.matches(&search.typed, self.searched_name(s, entry)))
+            .collect();
+        Some((nodes, entries, from.whole))
+    }
+
+    /// The name of a screen of a search: the node's, then the keys typed.
+    fn search_name(&self, s: usize, search: &Search) -> String {
+        let station = &self.stations[s];
+        let name = (station.trees.get(&search.node))
+            .map(|branch| branch.name.clone())
+            .unwrap_or_else(|| search.node.short_name());
+        match search.typed.is_empty() {
+            true => name,
+            false => format!("{name} · {}", search.typed.concat()),
+        }
+    }
+
+    /// The screen of the letters that narrow a search on the station `s` (D120): every letter where they take one page of
+    /// the grid of the surface that began the search, else the base letters, else those in groups (D121); within a
+    /// group, its letters, else its base letters. Where what the search has is whole, only the keys that find
+    /// something are there; none is no screen.
+    fn letters_screen(&self, s: usize, search: &Search, group: Option<&str>) -> Option<Screen> {
+        let grid = self.stations[s].searched.get(&search.node)?.grid;
+        let (nodes, entries, whole) = self.candidates(s, search)?;
+        let alphabet = self.alphabet(s);
+        let following = whole.then(|| {
+            let mut following = BTreeSet::new();
+            let names = (nodes.iter().map(|node| node.name.as_str()))
+                .chain(entries.iter().map(|entry| self.searched_name(s, entry)));
+            for name in names {
+                alphabet.following(&search.typed, name, &mut following);
+            }
+            following
+        });
+        let (every, bases) = match group {
+            Some(group) => alphabet.within(group, following.as_ref()),
+            None => alphabet.keys(following.as_ref()),
+        };
+        if every.is_empty() {
+            return None;
+        }
+        let slots = self.slots_of(s);
+        let back = (slots.iter()).any(|slot| slot.content == SlotContent::Action(Action::Back));
+        let name = self.search_name(s, search);
+        let screen = |labels: &[String]| {
+            let keys = (labels.iter().enumerate()).map(|(index, label)| Placement {
+                key: format!("letter-{index}").parse().expect("a valid key"),
+                order: index as i32 + 1,
+                label: label.clone(),
+                icon: None,
+                target: Some(Target::Action(Action::Letter)),
+                gestures: Default::default(),
+            });
+            let placements = (!back).then(back_placement).into_iter().chain(keys);
+            let screen = Screen::new(
+                "letters".parse().expect("a valid key"),
+                name.clone(),
+                placements,
+            );
+            screen
+                .expect("the keys of letters are distinct")
+                .with_slots(slots.clone())
+        };
+        let fits = |screen: &Screen| grid.is_none_or(|grid| screen.page(grid, 0).count == 1);
+        let all = screen(&every);
+        if fits(&all) {
+            return Some(all);
+        }
+        let based = screen(&bases);
+        if fits(&based) || group.is_some() {
+            return Some(based);
+        }
+        // As many groups as there are keys for letters on a page without paging.
+        let room = grid.map_or(1, |grid| {
+            (screen(&[]).page(grid, 0).cells.iter())
+                .filter(|cell| matches!(cell, Cell::Empty))
+                .count()
+        });
+        Some(screen(&letters::groups(&bases, room)))
+    }
+
+    /// The screen of what a search on the station `s` found (D122): first a key that narrows it by a further letter,
+    /// then the child nodes and the entries whose name has a word that starts with the keys typed. None found is no
+    /// screen.
+    fn found_screen(&self, s: usize, search: &Search) -> Option<Screen> {
+        let (nodes, entries, _) = self.candidates(s, search)?;
+        if nodes.is_empty() && entries.is_empty() {
+            return None;
+        }
+        let slots = self.slots_of(s);
+        let back = (slots.iter()).any(|slot| slot.content == SlotContent::Action(Action::Back));
+        let placement = |key: String, order: usize, label: &str, target: Target| Placement {
+            key: key
+                .parse()
+                .expect("a key of a screen of a search is a slug"),
+            order: order as i32,
+            label: label.into(),
+            icon: None,
+            target: Some(target),
+            gestures: Default::default(),
+        };
+        let narrow = Placement {
+            icon: Some(Icon::Emoji("🔤".into())),
+            ..placement("narrow".into(), 0, "", Target::Action(Action::Search))
+        };
+        let below = (nodes.iter().enumerate()).map(|(index, node)| {
+            let at = NodeAt {
+                source: search.node.source.clone(),
+                node: Some(node.key.clone()),
+            };
+            placement(
+                format!("node-{index}"),
+                index + 1,
+                &node.name,
+                Target::Explore(at),
+            )
+        });
+        let first = nodes.len() + 1;
+        let found = (entries.iter().enumerate()).map(|(index, entry)| {
+            placement(
+                format!("entry-{index}"),
+                first + index,
+                "",
+                Target::Item(entry.id),
+            )
+        });
+        let placements = ((!back).then(back_placement).into_iter())
+            .chain([narrow])
+            .chain(below)
+            .chain(found);
+        let screen = Screen::new(
+            "found".parse().expect("a valid key"),
+            self.search_name(s, search),
+            placements,
+        );
+        Some(screen.ok()?.with_slots(slots))
+    }
+
     /// Makes the lists that surfaces of the station `s` show or may come back to again, as the behaviours or the
     /// profile now say, and forgets the entries of the others.
     fn remake_lists(&mut self, s: usize) {
@@ -2784,6 +3299,10 @@ impl Core {
             let screen = match &id {
                 ScreenId::Children(item) => self.list_screen(s, *item),
                 ScreenId::Tree(node) => self.tree_screen(s, node),
+                ScreenId::Letters(search, group) => {
+                    self.letters_screen(s, search, group.as_deref())
+                }
+                ScreenId::Found(search) => self.found_screen(s, search),
                 ScreenId::Library(_) | ScreenId::Profiles | ScreenId::Pin(_) => continue,
             };
             self.stations[s].navigation.remake(&id, screen);
@@ -2798,11 +3317,18 @@ impl Core {
                 navigation,
                 lists,
                 trees,
+                searched,
                 ..
             } = station;
             lists.retain(|item, _| navigation.made().any(|id| *id == ScreenId::Children(*item)));
             trees.retain(|node, _| {
                 (navigation.made()).any(|id| matches!(id, ScreenId::Tree(shown) if shown == node))
+            });
+            searched.retain(|node, _| {
+                (navigation.made()).any(|id| match id {
+                    ScreenId::Letters(search, _) | ScreenId::Found(search) => search.node == *node,
+                    _ => false,
+                })
             });
         }
         let stations = &self.stations;
@@ -2813,6 +3339,15 @@ impl Core {
                     .any(|list| list.entries.iter().any(|entry| entry.id == item))
                 || (stations.iter().flat_map(|station| station.trees.values()))
                     .any(|branch| branch.entries.iter().any(|entry| entry.id == item))
+                || (stations
+                    .iter()
+                    .flat_map(|station| station.searched.values()))
+                .flat_map(|searched| {
+                    [&searched.listing]
+                        .into_iter()
+                        .chain(searched.first.values())
+                })
+                .any(|found| found.entries.iter().any(|entry| entry.id == item))
         });
     }
 
@@ -3112,7 +3647,11 @@ impl Core {
                     }
                     station.navigation.remake(&id, screen);
                 }
-                ScreenId::Library(_) | ScreenId::Children(_) | ScreenId::Tree(_) => {}
+                ScreenId::Library(_)
+                | ScreenId::Children(_)
+                | ScreenId::Tree(_)
+                | ScreenId::Letters(..)
+                | ScreenId::Found(_) => {}
             }
         }
     }
@@ -3473,6 +4012,7 @@ impl Core {
     fn detach(&mut self, surface: SurfaceId) -> Vec<Output> {
         self.entering.remove(&surface);
         self.exploring.remove(&surface);
+        self.searching.remove(&surface);
         self.keys.remove(&surface);
         let Some(s) = self.station_of(surface) else {
             self.surfaces.remove(&surface);
@@ -3792,6 +4332,23 @@ impl Core {
                 released,
             } => self.explored(surface, node, nodes, entries, &released),
             Input::NodeNotListed { surface, node } => self.not_explored(surface, node),
+            Input::NodeSearched {
+                surface,
+                node,
+                prefixes,
+                nodes,
+                entries,
+                released,
+                whole,
+            } => {
+                let found = Candidates {
+                    nodes,
+                    entries,
+                    whole,
+                };
+                self.searched(surface, node, &prefixes, found, &released)
+            }
+            Input::NodeNotSearched { surface, node } => self.not_searched(surface, node),
             Input::SeriesListed {
                 series,
                 at,
@@ -4672,7 +5229,7 @@ fn lockout_key(station: &ConfigKey) -> String {
 /// "Back" first, for the switcher and the digits of a PIN, whatever the household's template has: its slot of "back"
 /// may not be on a small grid, and these screens must not hold a surface that cannot leave them without a PIN (found
 /// by the review of A3).
-fn back() -> Placement {
+fn back_placement() -> Placement {
     Placement {
         key: "back".parse().expect("a valid key"),
         order: 0,
@@ -4694,7 +5251,7 @@ fn switcher_screen(profiles: &Profiles, slots: &[Slot]) -> Screen {
         target: Some(Target::Profile(profile.key.clone())),
         gestures: Default::default(),
     });
-    let placements = [back()].into_iter().chain(keys);
+    let placements = [back_placement()].into_iter().chain(keys);
     Screen::new(
         "profiles".parse().expect("a valid key"),
         "Profiles",
@@ -4736,7 +5293,10 @@ fn pin_screen(profile: &Profile, shown: PinShown, slots: &[Slot]) -> Screen {
             target: Some(Target::Action(Action::Digit { digit })),
             gestures: Default::default(),
         });
-    let placements = [back()].into_iter().chain([progress]).chain(digits);
+    let placements = [back_placement()]
+        .into_iter()
+        .chain([progress])
+        .chain(digits);
     Screen::new(
         "pin".parse().expect("a valid key"),
         profile.name.clone(),

@@ -300,9 +300,10 @@ fn a_long_node_opens_with_its_first_page_and_the_next_comes_before_the_surface_r
     home.plugins.changed.set(Some(long));
     home.press(0, 1);
     let sam = shown(&home);
-    assert_eq!(labels(&sam), ["Story 1", "Story 2", "Story 3"]);
+    // The key that searches the node by letters comes after "back" (D122).
+    assert_eq!(labels(&sam), ["Story 1", "Story 2"]);
     let first = sam.pages;
-    // A page of the source, 100 entries, at three or four a page of the deck.
+    // A page of the source, 100 entries, at two to four a page of the deck.
     assert_eq!(first, 26);
     // The key "➡" pages on; one page short of the end, the source's next page is asked.
     while shown(&home).page + 3 < first {
@@ -451,4 +452,115 @@ fn a_node_shown_as_kept_is_renewed_although_a_child_node_was_opened_meanwhile() 
     assert_eq!(shown(&home).screen.to_string(), "@tree/catalogue/sam/s1");
     home.press(0, 0);
     assert_eq!(labels(&shown(&home)), ["Sezon 1", "Kot na drzewie", "Most"]);
+}
+
+/// The folder "Strażak Sam" with `count` stories named by numbers, and among them, at `at`, three named by words.
+fn named_among(count: usize, at: usize) -> jukelet_plugin_simulators::SimulatedSource {
+    use jukelet_plugin_simulators::{Node as Entry, SimulatedSource};
+    let names = ["Lis i kot", "Łoś", "Wielki pożar"];
+    let stories = (1..=count)
+        .map(|n| {
+            let name = match n.checked_sub(at) {
+                Some(index) if index < names.len() => names[index].to_owned(),
+                _ => format!("{n}"),
+            };
+            Entry::track(&format!("sam/{n}"), &name, stream("http://files/sam.mp3"))
+        })
+        .collect();
+    SimulatedSource::new(vec![Entry::folder("sam", "Strażak Sam", stories)])
+}
+
+fn twenty() -> jukelet_plugin_simulators::SimulatedSource {
+    named_among(20, 5)
+}
+
+fn beyond_what_is_listed() -> jukelet_plugin_simulators::SimulatedSource {
+    named_among(520, 510)
+}
+
+#[test]
+fn a_node_is_searched_by_the_letters_of_what_its_tree_lists_and_what_is_found_plays() {
+    let document = DOCUMENT.replace("profiles:\n", "household: { language: pl }\nprofiles:\n");
+    let mut home = household(&document);
+    home.plugins.changed.set(Some(twenty));
+    home.press(0, 1);
+    // "Back", the key that searches, then the stories.
+    home.press(0, 1);
+    let letters = shown(&home);
+    assert_eq!(letters.screen.to_string(), "@letters//catalogue/sam");
+    // Every story is listed: only the letters that start a word are there. With "Ł" they take more than six keys, and
+    // the base letters do not: "L" finds "Łoś" too.
+    assert_eq!(labels(&letters), ["I", "K", "L", "P", "W"]);
+    home.press(1, 0);
+    let found = shown(&home);
+    assert_eq!(found.screen.to_string(), "@found/L/catalogue/sam");
+    assert_eq!(labels(&found), ["Lis i kot", "Łoś"]);
+    let events = home.press(0, 2);
+    assert!(
+        matches!(&events[..], [Event::PlayRequested { item: played, .. }] if *played == item("sam/5")),
+        "{events:?}"
+    );
+    assert_eq!(home.node.take_log(), Vec::<String>::new());
+}
+
+#[test]
+fn a_node_longer_than_what_is_listed_asks_its_tree_what_it_finds_for_the_first_letter() {
+    let mut home = household(DOCUMENT);
+    home.plugins.changed.set(Some(beyond_what_is_listed));
+    home.press(0, 1);
+    home.press(0, 1);
+    // The first 500 stories are listed, not all: every letter is there, in groups on six keys (D121).
+    let letters = shown(&home);
+    assert_eq!(
+        labels(&letters),
+        ["ABCDEF", "GHIJKL", "MNOPQR", "STUVWX", "YZ"]
+    );
+    log_is(
+        &mut home,
+        &["source 'catalogue', node 'sam': only its first 500 entries are listed"],
+    );
+    home.press(0, 2);
+    assert_eq!(
+        shown(&home).screen.to_string(),
+        "@letters/:GHIJKL/catalogue/sam"
+    );
+    assert_eq!(labels(&shown(&home)), ["G", "H", "I"]);
+    home.press(1, 2);
+    assert_eq!(labels(&shown(&home)), ["J", "K", "L"]);
+    // "L" asks the tree for the words that start with it: what it finds is beyond what was listed.
+    home.press(0, 2);
+    let found = shown(&home);
+    assert_eq!(found.screen.to_string(), "@found/L/catalogue/sam");
+    assert_eq!(labels(&found), ["Lis i kot"]);
+    assert_eq!(home.node.take_log(), Vec::<String>::new());
+}
+
+/// Says that the node logged exactly these lines since it was last asked.
+fn log_is(home: &mut Household, lines: &[&str]) {
+    assert_eq!(
+        home.node.take_log(),
+        lines
+            .iter()
+            .map(|line| line.to_string())
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn a_profile_whose_language_has_no_alphabet_searches_with_the_latin_letters_and_it_is_said() {
+    let document = DOCUMENT.replace("profiles:\n", "household: { language: tlh }\nprofiles:\n");
+    let mut home = household(&document);
+    log_is(
+        &mut home,
+        &[
+            "profile 'family': there is no alphabet of the language 'tlh'; it searches by letters with those of 'en'",
+        ],
+    );
+    home.plugins.changed.set(Some(twenty));
+    home.press(0, 1);
+    home.press(0, 1);
+    assert_eq!(labels(&shown(&home)), ["I", "K", "L", "P", "W"]);
+    // "Ł" is no Latin letter, and does not decompose: "L" does not find "Łoś".
+    home.press(1, 0);
+    assert_eq!(labels(&shown(&home)), ["Lis i kot"]);
 }
