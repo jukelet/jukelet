@@ -346,6 +346,35 @@ pub const LETTER_GROUPS: &str = "core.letters.groups";
 /// The values of [`LETTER_GROUPS`], its default first.
 pub const OPEN: &str = "open";
 pub const NARROW: &str = "narrow";
+/// `core.account.<source>`: the account the listener hears the items of the source `<source>` with (F-SRC-10), one of
+/// the accounts the source's configuration names. There is one such behaviour for every source with accounts
+/// ([`account`]); its default is the source's `default-account`, or its only account. Set for the household, an item
+/// type or an item, for everyone or for one profile: a tile and a press on it must name the same account wherever
+/// the item is shown, so screens and placements set none.
+pub const ACCOUNT: &str = "core.account";
+
+/// The key of the behaviour that names the account at `source`: `core.account.<source>`.
+pub fn account_key(source: &Slug) -> String {
+    format!("{ACCOUNT}.{source}")
+}
+
+/// The behaviour that names the account at `source`, one of `accounts`, `default` where nothing sets one.
+pub fn account(source: &Slug, accounts: &[Slug], default: &Slug) -> Definition {
+    Definition {
+        key: BehaviourKey(account_key(source)),
+        kind: Kind::OneOf(accounts.iter().map(Slug::to_string).collect()),
+        default: Value::Text(default.to_string()),
+        applies_to: vec![],
+        places: Places {
+            household: true,
+            item_type: true,
+            screen: false,
+            placement: false,
+            item: true,
+        },
+    }
+}
+
 /// The values of [`NEXT`], its default first.
 pub const CONTAINER: &str = "container";
 pub const NONE: &str = "none";

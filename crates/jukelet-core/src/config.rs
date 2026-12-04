@@ -1107,6 +1107,36 @@ pub struct SourceInstance {
     /// entries'. The calls of playback are not counted and never wait.
     #[serde(default = "requests_per_second")]
     pub requests_per_second: NonZeroU16,
+    /// The accounts the household has at the source's service, by their keys (F-SRC-10); none for a source that asks
+    /// for no sign-in. Which of them a listener hears the source with is the behaviour `core.account.<source>`
+    /// ([`crate::behaviour::ACCOUNT`]).
+    #[serde(default)]
+    pub accounts: BTreeMap<Slug, AccountDocument>,
+    /// The account of those whom no value of that behaviour names one for. A source with several accounts names it;
+    /// with one account, it is that one.
+    #[serde(default)]
+    pub default_account: Option<Slug>,
+}
+
+impl SourceInstance {
+    /// The account of those whom nothing names one for: `default-account`, or the only account; none for a source
+    /// without accounts.
+    pub fn default_account(&self) -> Option<&Slug> {
+        (self.default_account.as_ref()).or_else(|| match self.accounts.len() {
+            1 => self.accounts.keys().next(),
+            _ => None,
+        })
+    }
+}
+
+/// An account at a source's service, as written: what people call it. Its sign-in is not configuration: the plugin
+/// keeps it, and says whether the account is signed in.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct AccountDocument {
+    /// The account's name for people, as "Kids"; its key without it.
+    #[serde(default)]
+    pub label: Option<String>,
 }
 
 /// The requests a second of a source whose configuration does not say (D118).
@@ -2569,6 +2599,72 @@ fn template(at: &str, written: &TemplateDocument) -> Result<Vec<Slot>, Vec<Probl
     }
 }
 
+/// `definitions` and, for every source of the document with accounts, the behaviour `core.account.<source>` that
+/// names one of them (F-SRC-10), its default the source's `default-account` or its only account. A source whose
+/// accounts are not written so that one of them is the default has no such behaviour, and a problem.
+fn account_definitions(
+    document: &Document,
+    definitions: &Definitions,
+    problem: &mut impl FnMut(String, String),
+) -> Definitions {
+    let mut definitions = definitions.clone();
+    for (key, source) in &document.sources {
+        let at = format!("sources.{key}");
+        let accounts: Vec<Slug> = source.accounts.keys().cloned().collect();
+        if let Some(named) = &source.default_account
+            && !accounts.contains(named)
+        {
+            problem(
+                format!("{at}.default-account"),
+                match accounts.is_empty() {
+                    true => format!("the source has no accounts; '{named}' is none of `accounts`"),
+                    false => format!(
+                        "there is no account '{named}'; the source has {}",
+                        listed_slugs(&accounts)
+                    ),
+                },
+            );
+            continue;
+        }
+        if accounts.is_empty() {
+            continue;
+        }
+        // The behaviour is named after the source, so the source is the household's own.
+        if key.namespace().is_some() {
+            problem(
+                format!("{at}.accounts"),
+                "a source of a pack has no accounts: an account is the household's".into(),
+            );
+            continue;
+        }
+        match source.default_account() {
+            Some(default) => {
+                definitions =
+                    definitions.with(crate::behaviour::account(key.name(), &accounts, default));
+            }
+            None => problem(
+                format!("{at}.default-account"),
+                format!(
+                    "a source with several accounts names the one of those whom nothing names one for, one of \
+                     {}",
+                    listed_slugs(&accounts)
+                ),
+            ),
+        }
+    }
+    definitions
+}
+
+/// "a", "a and b", "a, b and c".
+fn listed_slugs(names: &[Slug]) -> String {
+    let names: Vec<&str> = names.iter().map(Slug::as_str).collect();
+    match names.as_slice() {
+        [] => String::new(),
+        [only] => (*only).into(),
+        [first @ .., last] => format!("{} and {last}", first.join(", ")),
+    }
+}
+
 /// Something wrong with a document.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Problem {
@@ -2599,6 +2695,9 @@ pub fn validate_with(
             format!("this program reads schema {SCHEMA}, the document says {found}"),
         );
     }
+
+    // The accounts of the sources (F-SRC-10), each source's with the behaviour that names one of them.
+    let definitions = &account_definitions(document, definitions, &mut problem);
 
     // Templates, the household's, and the names of all slots, by which screens drop them.
     let mut templates: BTreeMap<&ConfigKey, Vec<Slot>> = BTreeMap::new();
