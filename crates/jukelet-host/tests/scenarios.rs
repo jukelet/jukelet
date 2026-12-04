@@ -201,7 +201,7 @@ impl Room {
     }
 }
 
-/// S-01, "Continue a series", without its limit criterion (0.3).
+/// S-01, "Continue a series"; its limit criterion is `s_01_an_automatic_start_counts_as_the_limit_says`.
 #[test]
 fn s_01_continue_a_series() {
     let mut room = room(HOUSEHOLD, 30);
@@ -344,7 +344,8 @@ fn s_09_pin_protected_profile() {
     );
 }
 
-/// S-31, "One press, several actions", without its limit criterion (0.3) and its card criterion (S-02). The
+/// S-31, "One press, several actions", without its card criterion (S-02); its limit criterion is
+/// `s_31_a_limit_refuses_the_press_as_a_whole`. The
 /// lullabies are one item, since collections come with row G2; the ceiling criterion is met with the profile's
 /// `volume.max`, as row E3 of the plan says, until rules hold the ceiling (0.3).
 #[test]
@@ -400,5 +401,90 @@ fn s_31_one_press_several_actions() {
     assert_eq!(room.volume(), 45);
     room.plays();
     assert_eq!(room.asked(), Some(("Party".into(), 120_000)));
+    drop(room.plugins);
+}
+
+/// A clock that stands at 2026-12-03 12:00 UTC, synchronised, so that the counts of the day have a date.
+struct Noon;
+
+impl jukelet_host::clock::Clock for Noon {
+    fn read(&self) -> jukelet_host::clock::WallClock {
+        jukelet_host::clock::WallClock {
+            unix_ms: 1_796_299_200_000,
+            synchronised: true,
+        }
+    }
+}
+
+/// The household with Mia's daily limit of the built-in template, with these values.
+fn limited(with: &str) -> String {
+    format!(
+        "{HOUSEHOLD}household: {{ timezone: Europe/Warsaw }}\nrules:\n  mia-limit:\n    scope: {{ profile: mia }}\n    \
+         template: daily-count-limit\n    with: {with}\n"
+    )
+}
+
+/// S-01's limit criterion (rows B3 and B4 of 0.3): when episode 12 ends and episode 13 starts by itself, as `core.next`
+/// of a series says, it counts towards the daily limit only if the limit counts automatic starts.
+#[test]
+fn s_01_an_automatic_start_counts_as_the_limit_says() {
+    for (automatic, counted) in [(true, 2), (false, 1)] {
+        let with = format!(
+            "{{ limit: 50, grace: 0s, items: [ {{ source: catalogue, path: sam }} ], automatic-starts: {automatic} }}"
+        );
+        let mut room = room(&limited(&with), 30);
+        room.node.use_clock(Box::new(Noon));
+        room.node.advance(jukelet_host::node::READ_CLOCK_EVERY);
+        for n in 1..=11 {
+            (room.node)
+                .finish_progress(&Finish {
+                    profile: key("mia"),
+                    item: item(&format!("sam/{n}")),
+                })
+                .unwrap();
+        }
+        room.press("Strażak Sam");
+        room.plays();
+        assert_eq!(room.asked(), Some(("Odcinek 12".into(), 0)));
+        room.ends();
+        room.plays();
+        assert_eq!(room.asked(), Some(("Odcinek 13".into(), 0)));
+        let explain = jukelet_api::rules::Explain {
+            station: None,
+            profile: None,
+            item: None,
+        };
+        let counters = room.node.explain_rules(&explain).unwrap().counters;
+        assert_eq!(
+            counters
+                .iter()
+                .map(|counter| counter.count)
+                .collect::<Vec<_>>(),
+            [counted],
+            "automatic starts {automatic}: {counters:?}"
+        );
+    }
+}
+
+/// S-31's limit criterion (row B4 of 0.3): with the daily limit of the lullabies reached, the press is refused with the
+/// limit's feedback, as a whole, and the volume stays at 45. A limit of 0 is reached at once.
+#[test]
+fn s_31_a_limit_refuses_the_press_as_a_whole() {
+    let mut room = room(
+        &limited("{ limit: 0, items: [ { source: catalogue, path: lullabies } ] }"),
+        45,
+    );
+    // The key says so before it is pressed (D145).
+    let text = room.text("Quiet lullabies");
+    assert!(text.contains("limit"), "{text}");
+    room.press("Quiet lullabies");
+    assert_eq!(room.volume(), 45);
+    assert!(!room.sounds());
+    assert_eq!(room.asked(), None);
+    let log = room.node.take_log();
+    assert!(
+        log.iter().any(|line| line.contains("mia-limit")),
+        "the log names the limit: {log:?}"
+    );
     drop(room.plugins);
 }
