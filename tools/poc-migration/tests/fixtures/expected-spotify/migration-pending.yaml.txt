@@ -1,0 +1,144 @@
+# Written by jukelet-poc-migration: what the configuration of the proof of concept holds and the
+# documents beside this file do not hold yet. It is not a document of the configuration: the layer
+# `files` reads files that end in `.yaml` or `.yml`, and this one does not.
+#
+# Each element says where it is in the PoC's configuration (`from`), where it belongs in Jukelet's
+# (`at`), why it is not there (`reason`) and what it waits for (`waits-for`). `write` is what is to be
+# written at that place, in the schema's form where the schema's draft fixes one: an item of Spotify as
+# `{ source: spotify, uri: … }`, an override of an item as its values with the item they are for, since
+# the key of `items` is an identifier that only the source's plugin can say. `poc` is what the PoC's
+# configuration says where Jukelet has no form for it yet.
+#
+# The PoC's config.yaml stays the source: a later run of the migration, by a version that knows the
+# Spotify source, writes these elements into the documents.
+pending:
+  - kind: artist-settings
+    from: "genres.children.artists[0]"
+    at: screens.children.placements.zespol-wesole-nutki
+    reason: "the entry sets what a press on the artist does and what the artist's screen shows; Jukelet has no behaviours of an artist yet"
+    waits-for: "what an artist's key does and shows: rows C1 and E1 of docs/plan-0.4.md; top tracks are for the parity list of row F2 (D94)"
+    poc:
+      autoplay: true
+      allow_navigation: false
+      show_albums: false
+      show_top_tracks: true
+      top_tracks_limit: 3
+  - kind: artist-settings
+    from: settings.artist
+    at: behaviours
+    reason: "the settings say what a press on any artist does and what an artist's screen shows; Jukelet has no behaviours of an artist yet"
+    waits-for: "what an artist's key does and shows: rows C1 and E1 of docs/plan-0.4.md; top tracks are for the parity list of row F2 (D94)"
+    poc:
+      autoplay: false
+      allow_navigation: true
+      show_albums: true
+      show_top_tracks: true
+      top_tracks_limit: 12
+  - kind: continue
+    from: "genres.fairy_tales.artists[1]"
+    at: screens.fairy-tales.placements.zolw-i-zajac.behaviours
+    reason: "the PoC plays the following playable entries of the screen, up to ten, and starts again at the first; `core.next` has no value yet for the keys of a library screen"
+    waits-for: "`core.next` with `artist` and `group`: row C2 of docs/plan-0.4.md (D32)"
+    write: { core.next: group }
+    poc: { continue: group }
+  - kind: continue
+    from: "genres.fairy_tales.artists[3]"
+    at: screens.fairy-tales-przygody-misia.behaviours
+    reason: "the PoC plays the following playable entries of the screen, up to ten, and starts again at the first; `core.next` has no value yet for the keys of a library screen"
+    waits-for: "`core.next` with `artist` and `group`: row C2 of docs/plan-0.4.md (D32)"
+    write: { core.next: group }
+    poc: { continue: group }
+  - kind: continue
+    from: "genres.fairy_tales.artists[3].items[0]"
+    at: screens.fairy-tales-przygody-misia-sezon-1.behaviours
+    reason: "the PoC plays the following playable entries of the screen, up to ten, and starts again at the first; `core.next` has no value yet for the keys of a library screen"
+    waits-for: "`core.next` with `artist` and `group`: row C2 of docs/plan-0.4.md (D32)"
+    write: { core.next: group }
+    poc: { continue: group }
+  - kind: continue
+    from: "genres.children.artists[0]"
+    at: screens.children.placements.zespol-wesole-nutki.behaviours
+    reason: "the PoC plays the artist's top tracks after a track of Spotify, and nothing after anything else"
+    waits-for: "`core.next` with `artist` and `group`: row C2 of docs/plan-0.4.md (D32)"
+    write: { core.next: artist }
+    poc: { continue: artist }
+  - kind: continue
+    from: "genres.children.artists[2]"
+    at: screens.children.placements.piosenka-o-deszczu.behaviours
+    reason: "the PoC plays the rest of the album after a track of Spotify, and nothing after anything else"
+    waits-for: "the parity list of row F2 of docs/plan-0.4.md (D94): no value of `core.next` continues a key of a library screen with its album"
+    poc: { continue: album }
+  - kind: item-overrides
+    from: "genres.fairy_tales.artists[4]"
+    at: items
+    reason: "labels, icons and hiding of single tracks and episodes are overrides of items, `items.<identifier>`, and an item's identifier is derived from what its source calls it, which no Spotify source says yet"
+    waits-for: "the identifiers of Spotify's items: row C1 of docs/plan-0.4.md"
+    write:
+      - item: { source: spotify, uri: "spotify:episode:0000000000000000000E03" }
+        core.label: "1. Początek"
+        core.icon: { emoji: "1️⃣" }
+      - { item: { source: spotify, uri: "spotify:episode:0000000000000000000E04" }, core.hidden: true }
+      - item: { source: spotify, uri: "spotify:episode:0000000000000000000E05" }
+        core.icon: { file: tiles/episodes/third.png }
+  - kind: item-overrides
+    from: "genres.children.artists[0]"
+    at: items
+    reason: "labels, icons and hiding of single tracks and episodes are overrides of items, `items.<identifier>`, and an item's identifier is derived from what its source calls it, which no Spotify source says yet"
+    waits-for: "the identifiers of Spotify's items: row C1 of docs/plan-0.4.md"
+    write:
+      - { item: { source: spotify, uri: "spotify:track:0000000000000000000T02" }, core.icon: { emoji: "🦕" } }
+      - { item: { source: spotify, uri: "spotify:track:0000000000000000000T03" }, core.icon: { emoji: "🚂" } }
+  - kind: item-overrides
+    from: "genres.podcasts.artists[1]"
+    at: items
+    reason: "labels, icons and hiding of single tracks and episodes are overrides of items, `items.<identifier>`, and an item's identifier is derived from what its source calls it, which no Spotify source says yet"
+    waits-for: "the identifiers of Spotify's items: row C1 of docs/plan-0.4.md"
+    write:
+      - { item: { source: spotify, uri: "spotify:episode:0000000000000000000E07" }, core.label: Pilot }
+  - kind: picture
+    from: "genres.children.artists[2]"
+    at: screens.children.placements.piosenka-o-deszczu.icon
+    reason: "a picture is a PNG or JPEG file named by its path below the configuration's folder, without '..': copy the file there and name it at this place as `icon: { file: … }`"
+    waits-for: "the household: nothing in the plans"
+    poc: { image: "/absolute/rain.png" }
+  - kind: picture
+    from: genres.podcasts
+    at: screens.home.placements.podcasts.icon
+    reason: "a picture is a PNG or JPEG file named by its path below the configuration's folder, without '..': copy the file there and name it at this place as `icon: { file: … }`"
+    waits-for: "the household: nothing in the plans"
+    poc: { image: tiles/genres/podcasty.svg }
+  - kind: remote-picture
+    from: "genres.fairy_tales.artists[2]"
+    at: screens.fairy-tales.placements.kot-w-butach.icon
+    reason: "Jukelet reads pictures from files of the configuration's folder only"
+    waits-for: "pictures read from an address: not planned in a row yet (docs/config-schema.md, section 10)"
+    poc: { image: "https://pictures.example/kot.png" }
+  - kind: spotify-library
+    from: "the main screen (a fixed key of the PoC's program)"
+    at: screens.home.placements.followed-artists
+    reason: "the key 'Ulubieni artyści' opens the artists the account follows, which a Spotify source's tree will offer to `explore`"
+    waits-for: "the account's library as a tree: rows C2 and E1 of docs/plan-0.4.md"
+  - kind: spotify-library
+    from: "the main screen (a fixed key of the PoC's program)"
+    at: screens.home.placements.playlists
+    reason: "the key 'Moje playlisty' opens the account's playlists, which a Spotify source's tree will offer to `explore`"
+    waits-for: "the account's library as a tree: rows C2 and E1 of docs/plan-0.4.md"
+  - kind: spotify-library
+    from: "the main screen (fixed keys of the PoC's program)"
+    at: collections.favourites
+    reason: "the PoC's heart marks a track in the Spotify account, and its key 'Ulubione utwory' lists the account's liked tracks. The documents have the keys with Jukelet's own favourites, which a profile keeps on the node; what the account holds is not among them"
+    waits-for: "favourites written back to the account: row C2 of docs/plan-0.4.md"
+  - kind: spotify-search
+    from: "genres.children.artists[3]"
+    at: screens.children.placements.chor-lesny
+    reason: "the entry has no identifier: the PoC searches Spotify for the artist by the name each time it builds the screen. A placement names its item, so the artist is to be found once and written as `item`"
+    waits-for: "the Spotify source: rows B2 to C2 of docs/plan-0.4.md"
+    write: { order: 40, label: Chór Leśny }
+    poc: { search: artist }
+  - kind: spotify-search
+    from: "genres.podcasts.artists[1]"
+    at: screens.podcasts.placements.historie-z-lasu
+    reason: "the entry has no identifier: the PoC searches Spotify for the show by the name each time it builds the screen. A placement names its item, so the show is to be found once and written as `item`"
+    waits-for: "the Spotify source: rows B2 to C2 of docs/plan-0.4.md"
+    write: { order: 20, label: Historie z lasu }
+    poc: { search: show }

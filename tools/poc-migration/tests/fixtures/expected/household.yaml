@@ -1,0 +1,63 @@
+# Written by jukelet-poc-migration from the configuration of the proof of concept (C-16).
+# The household, its devices and its rules. It is a hand-written document of the layer `files` from now on:
+# the program never rewrites it (ADR 0005), and a later run of the migration refuses to replace it unless told to.
+schema: 1
+
+household: { layout-template: main, language: pl, timezone: Europe/Warsaw }
+
+sources:
+  files:
+    plugin: local-files
+    settings: { roots: ["/srv/jukebox/media"] }
+  radio:
+    plugin: radio
+    settings:
+      directory: false
+      stations:
+        - { key: radio-bajka, name: Radio Bajka, url: "http://radio.example/bajka.mp3" }
+        - { key: radio-jeden, name: Radio Jeden, url: "http://radio.example/one" }
+        - { key: radio-dwa, name: Radio Dwa, url: "http://radio.example:8000/two.aac" }
+
+outputs:
+  sonos:
+    plugin: sonos
+    settings: { hosts: ["192.0.2.10"] }
+
+stations:
+  jukebox:
+    surfaces: [{ plugin: streamdeck }]
+    output: sonos/pokoj-dzieci
+    default-profile: family
+
+profiles:
+  family:
+    name: Family
+    home: home
+    volume: { max: 60 }
+    screens: [home, fairy-tales, fairy-tales-przygody-misia, fairy-tales-przygody-misia-sezon-1, radio]
+
+templates:
+  main:
+    slots: { back: { anchor: top-left, action: nav.back } }
+
+behaviours: { playlist: { core.on-enter: play } }
+
+collections:
+  favourites: { name: Ulubione utwory, smart: { favourites-of: profile } }
+
+speech:
+  recorded: [{ language: pl, text: Na dziś wystarczy., file: sounds/limit.mp3 }]
+
+rules:
+  daily-limit:
+    scope: household
+    template: daily-count-limit
+    with:
+      limit: 2
+      grace: "180s"
+      items:
+        - { source: files, path: bajki/smok wawelski.mp3 }
+        - { source: files, path: bajki/zolw.mp3 }
+        - { source: files, path: bajki/mis/s1/01.mp3 }
+        - { source: radio, path: station/radio-bajka }
+      say: { pl: Na dziś wystarczy. }

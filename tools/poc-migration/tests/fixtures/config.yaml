@@ -1,0 +1,124 @@
+# A made-up configuration of the proof of concept with every construct its loader reads. The household, its
+# names and every identifier are invented; identifiers of Spotify are 22 characters, as real ones are.
+main:
+  title: "Szafa grająca"
+  layout:
+    rows: 4
+    cols: 8
+  buttons:
+    - label: "Unused"
+      action:
+        type: none
+
+settings:
+  artist:
+    autoplay: false
+    allow_navigation: true
+    show_albums: true
+    show_top_tracks: true
+    top_tracks_limit: 12
+  playlist:
+    autoplay: true
+
+genres:
+  fairy_tales:
+    label: "Bajki"
+    icon: "📖"
+    image: "tiles/genres/bajki.png"
+    continue: none
+    daily_limit: true
+    artists:
+      - name: "Smok Wawelski"
+        file: "bajki/smok wawelski.mp3"
+        image: "tiles/smok.jpg"
+      - name: "Żółw i zając"
+        file: "bajki/zolw.mp3"
+        icon: "🐢"
+        image: "tiles/ignored-because-of-the-icon.png"
+        continue: group
+      - name: "Kot w butach"
+        episode_id: "0000000000000000000E01"
+        image: "https://pictures.example/kot.png"
+      - name: "Przygody Misia"
+        icon: "🧸"
+        continue: group
+        items:
+          - name: "Sezon 1"
+            items:
+              - name: "Miś idzie spać"
+                file: "bajki/mis/s1/01.mp3"
+              - name: "Miś i miód"
+                episode_id: "0000000000000000000E02"
+          - name: "Sezon 2"
+            continue: none
+            items:
+              - name: "Miś na wakacjach"
+                track_id: "0000000000000000000T01"
+      - name: "Bajki na dobranoc"
+        show_id: "0000000000000000000S01"
+        episodes:
+          0000000000000000000E03:
+            label: "1. Początek"
+            icon: "1️⃣"
+          0000000000000000000E04:
+            hide: true
+          0000000000000000000E05:
+            image: "tiles/episodes/third.png"
+          # An override that says nothing, which the PoC's loader allows.
+          1111111111111111111E06:
+      - name: "Radio Bajka"
+        stream: "http://radio.example/bajka.mp3"
+
+  children:
+    label: "Dziecięce"
+    icon: "🧒"
+    artists:
+      - name: "Zespół Wesołe Nutki"
+        spotify_id: "0000000000000000000A01"
+        autoplay: true
+        allow_navigation: false
+        show_albums: false
+        show_top_tracks: true
+        top_tracks_limit: 3
+        continue: artist
+        track_icons:
+          0000000000000000000T02: "🦕"
+          0000000000000000000T03: "🚂"
+      - spotify_id: "0000000000000000000A02"
+      - name: "Piosenka o deszczu"
+        track_id: "0000000000000000000T04"
+        continue: album
+        image: "/absolute/rain.png"
+      - name: "Chór Leśny"
+      - name: "Hymn przedszkolaka"
+        file: "piosenki/hymn.mp3"
+        track_id: "0000000000000000000T05"
+        autoplay: true
+
+  podcasts:
+    label: "Podcasty"
+    type: podcast
+    image: "tiles/genres/podcasty.svg"
+    artists:
+      - name: "Nauka dla ciekawych"
+        spotify_id: "0000000000000000000S02"
+      - name: "Historie z lasu"
+        episodes:
+          0000000000000000000E07:
+            label: "Pilot"
+
+  radio:
+    label: "Radio"
+    icon: "📻"
+    artists:
+      - name: "Radio Jeden"
+        stream: "http://radio.example/one"
+        icon: "1️⃣"
+        continue: none
+      - name: "Radio Jeden (kuchnia)"
+        stream: "http://radio.example/one"
+      - name: "Radio Dwa"
+        stream: "http://radio.example:8000/two.aac"
+
+  home:
+    artists: []

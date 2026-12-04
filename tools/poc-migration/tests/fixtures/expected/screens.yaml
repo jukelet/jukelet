@@ -1,0 +1,70 @@
+# Written by jukelet-poc-migration from the configuration of the proof of concept (C-16).
+# The main screen, a screen for each genre and one for each collection inside a genre.
+schema: 1
+
+screens:
+  home:
+    name: Szafa grająca
+    placements:
+      previous: { order: 10, action: playback.previous }
+      play-pause: { order: 20, action: playback.play-pause }
+      next: { order: 30, action: playback.next }
+      volume-down: { order: 40, action: volume.step, with: { by: -5 } }
+      volume-up: { order: 50, action: volume.step, with: { by: 5 } }
+      favourite: { order: 60, action: favourite.toggle }
+      favourites: { order: 70, collection: favourites }
+      fairy-tales:
+        order: 110
+        label: Bajki
+        icon: { emoji: "📖", file: tiles/genres/bajki.png }
+        screen: fairy-tales
+      children: { order: 120, label: Dziecięce, icon: { emoji: "🧒" }, screen: children }
+      podcasts: { order: 130, label: Podcasty, screen: podcasts }
+      radio: { order: 140, label: Radio, icon: { emoji: "📻" }, screen: radio }
+      home-2: { order: 150, label: home, screen: home-2 }
+  fairy-tales:
+    name: Bajki
+    behaviours: { core.next: none }
+    placements:
+      smok-wawelski:
+        order: 10
+        label: Smok Wawelski
+        icon: { file: tiles/smok.jpg }
+        item: { source: files, path: bajki/smok wawelski.mp3 }
+      zolw-i-zajac:
+        order: 20
+        label: Żółw i zając
+        icon: { emoji: "🐢" }
+        item: { source: files, path: bajki/zolw.mp3 }
+      przygody-misia:
+        order: 40
+        label: Przygody Misia
+        icon: { emoji: "🧸" }
+        screen: fairy-tales-przygody-misia
+      radio-bajka: { order: 60, label: Radio Bajka, item: { source: radio, path: station/radio-bajka } }
+  fairy-tales-przygody-misia:
+    name: Przygody Misia
+    placements:
+      sezon-1: { order: 10, label: Sezon 1, screen: fairy-tales-przygody-misia-sezon-1 }
+      sezon-2: { order: 20, label: Sezon 2, screen: fairy-tales-przygody-misia-sezon-2 }
+  fairy-tales-przygody-misia-sezon-1:
+    name: Sezon 1
+    placements:
+      mis-idzie-spac: { order: 10, label: Miś idzie spać, item: { source: files, path: bajki/mis/s1/01.mp3 } }
+  fairy-tales-przygody-misia-sezon-2: { name: Sezon 2, behaviours: { core.next: none } }
+  children: { name: Dziecięce }
+  podcasts: { name: Podcasty }
+  radio:
+    name: Radio
+    placements:
+      radio-jeden:
+        order: 10
+        label: Radio Jeden
+        icon: { emoji: "1️⃣" }
+        item: { source: radio, path: station/radio-jeden }
+      radio-jeden-kuchnia:
+        order: 20
+        label: "Radio Jeden (kuchnia)"
+        item: { source: radio, path: station/radio-jeden }
+      radio-dwa: { order: 30, label: Radio Dwa, item: { source: radio, path: station/radio-dwa } }
+  home-2: { name: home }

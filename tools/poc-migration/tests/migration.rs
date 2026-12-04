@@ -1,0 +1,556 @@
+//! The migration on a made-up configuration of the PoC: what it writes is what `jukelet config check` accepts,
+//! and is the text the fixtures expect.
+
+use jukelet_host::config::Layers;
+use jukelet_poc_migration::{
+    HOUSEHOLD, Migration, Options, PENDING, REPORT, SCREENS, Spotify, migrate, write,
+};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const POC: &str = include_str!("fixtures/config.yaml");
+
+/// The options of the made-up household: everything the PoC keeps outside its `config.yaml`.
+fn options() -> Options {
+    Options {
+        sonos_hosts: vec!["192.0.2.10".to_owned()],
+        media: Some("/srv/jukebox/media".to_owned()),
+        max_volume: 60,
+        volume_step: 5,
+        story_limit: Some(2),
+        story_grace: 180,
+        story_say: Some("Na dziś wystarczy.".to_owned()),
+        story_recording: Some("sounds/limit.mp3".to_owned()),
+        language: Some("pl".to_owned()),
+        timezone: Some("Europe/Warsaw".to_owned()),
+        ..Options::new("pokoj-dzieci")
+    }
+}
+
+/// An empty folder of a test.
+fn folder(name: &str) -> PathBuf {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("migration")
+        .join(name);
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    folder
+}
+
+/// Compares the files of a migration with the fixtures of that name, or writes the fixtures when
+/// `JUKELET_UPDATE_EXPECTED` is set.
+fn expect(migration: &Migration, name: &str) {
+    let expected = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name);
+    for (file, text) in &migration.files {
+        let path = expected.join(file);
+        if std::env::var_os("JUKELET_UPDATE_EXPECTED").is_some() {
+            std::fs::create_dir_all(&expected).unwrap();
+            std::fs::write(&path, text).unwrap();
+        }
+        let wanted = std::fs::read_to_string(&path).unwrap_or_else(|error| {
+            panic!(
+                "{}: {error}; JUKELET_UPDATE_EXPECTED=1 writes it",
+                path.display()
+            )
+        });
+        assert_eq!(
+            *text,
+            wanted,
+            "{}; JUKELET_UPDATE_EXPECTED=1 writes it",
+            path.display()
+        );
+    }
+}
+
+/// Reads a folder as `jukelet config check` does, with the library it uses, and returns the configuration.
+fn checked(folder: &Path) -> jukelet_host::config::Config {
+    let layers = Layers::read(folder, None)
+        .unwrap_or_else(|problems| panic!("the documents are not read: {}", lines(&problems)));
+    layers
+        .config()
+        .unwrap_or_else(|problems| panic!("the configuration is not valid: {}", lines(&problems)))
+}
+
+fn lines(problems: &[jukelet_host::config::Diagnostic]) -> String {
+    problems
+        .iter()
+        .map(|problem| format!("\n{problem}"))
+        .collect()
+}
+
+#[test]
+fn what_is_written_is_a_valid_configuration_and_the_expected_text() {
+    let migration = migrate(POC, &options()).unwrap();
+    expect(&migration, "expected");
+    let folder = folder("pending");
+    write(&migration, &folder, false).unwrap();
+
+    let config = checked(&folder);
+    // The two sources that exist, and no word of the one that does not.
+    let sources: Vec<String> = config.sources.keys().map(ToString::to_string).collect();
+    assert_eq!(sources, ["files", "radio"]);
+    let screens: Vec<String> = config.screens.keys().map(ToString::to_string).collect();
+    assert_eq!(
+        screens,
+        [
+            "children",
+            "fairy-tales",
+            "fairy-tales-przygody-misia",
+            "fairy-tales-przygody-misia-sezon-1",
+            "fairy-tales-przygody-misia-sezon-2",
+            "home",
+            "home-2",
+            "podcasts",
+            "radio",
+        ]
+    );
+    // The limit became a rule of the built-in template, with a counter of its own.
+    assert_eq!(config.rules.iter().count(), 1);
+}
+
+#[test]
+fn every_item_of_spotify_is_pending_with_what_it_waits_for() {
+    let migration = migrate(POC, &options()).unwrap();
+    let count = |kind: &str| {
+        migration
+            .pending
+            .iter()
+            .filter(|element| element.kind == kind)
+            .count()
+    };
+    // Two episodes, three tracks (one entry is a track before it is a file), two artists and two shows.
+    assert_eq!(count("spotify-item"), 9);
+    // An artist and a show that the PoC searches for by name.
+    assert_eq!(count("spotify-search"), 2);
+    assert_eq!(count("item-overrides"), 3);
+    assert_eq!(count("artist-settings"), 2);
+    assert_eq!(count("continue"), 5);
+    assert_eq!(count("remote-picture"), 1);
+    assert_eq!(count("picture"), 2);
+    assert_eq!(count("limit-items"), 1);
+    // The words of the limit were given, so they do not wait.
+    assert_eq!(count("limit-message"), 0);
+    assert_eq!(count("spotify-library"), 3);
+    for element in &migration.pending {
+        assert!(
+            !element.reason.is_empty() && !element.waits_for.is_empty(),
+            "{element:?}"
+        );
+    }
+    let (documents, rest): (Vec<_>, Vec<_>) =
+        (migration.files.iter()).partition(|(name, _)| [HOUSEHOLD, SCREENS].contains(name));
+    for (name, text) in documents {
+        assert!(!text.contains("spotify"), "{name} names Spotify");
+    }
+    // Each identifier of the PoC's file is in the file of pending elements, so that nothing is lost.
+    let pending = &rest.iter().find(|(name, _)| *name == PENDING).unwrap().1;
+    for line in POC.lines() {
+        if let Some(at) = line.find("00000000000000000") {
+            let id = &line[at..at + 22];
+            assert!(pending.contains(id), "{id} is not in {PENDING}");
+        }
+    }
+    let report = &rest.iter().find(|(name, _)| *name == REPORT).unwrap().1;
+    for element in &migration.pending {
+        assert!(
+            report.contains(&element.reason),
+            "the report leaves out: {element:?}"
+        );
+    }
+}
+
+#[test]
+fn items_of_spotify_written_into_the_documents_pass_the_check_too() {
+    let migration = migrate(
+        POC,
+        &Options {
+            spotify: Spotify::Write,
+            ..options()
+        },
+    )
+    .unwrap();
+    expect(&migration, "expected-spotify");
+    let folder = folder("write");
+    write(&migration, &folder, false).unwrap();
+    let config = checked(&folder);
+    assert!(
+        config
+            .sources
+            .keys()
+            .any(|key| key.to_string() == "spotify")
+    );
+    assert!(
+        !migration
+            .pending
+            .iter()
+            .any(|element| element.kind == "spotify-item")
+    );
+    // What has no form yet still waits.
+    assert!(
+        migration
+            .pending
+            .iter()
+            .any(|element| element.kind == "spotify-search")
+    );
+    assert!(
+        migration
+            .pending
+            .iter()
+            .any(|element| element.kind == "item-overrides")
+    );
+}
+
+#[test]
+fn without_a_limit_no_rule_is_written_and_the_report_says_so() {
+    let migration = migrate(
+        POC,
+        &Options {
+            story_limit: None,
+            ..options()
+        },
+    )
+    .unwrap();
+    let household = &migration
+        .files
+        .iter()
+        .find(|(name, _)| *name == HOUSEHOLD)
+        .unwrap()
+        .1;
+    assert!(!household.contains("rules:"));
+    let limit = migration
+        .pending
+        .iter()
+        .find(|element| element.kind == "limit")
+        .unwrap();
+    assert!(limit.reason.contains("--story-limit"));
+}
+
+#[test]
+fn the_words_of_the_limit_wait_until_they_are_given() {
+    let unsaid = Options {
+        story_say: None,
+        story_recording: None,
+        ..options()
+    };
+    let migration = migrate(POC, &unsaid).unwrap();
+    let household = &migration
+        .files
+        .iter()
+        .find(|(name, _)| *name == HOUSEHOLD)
+        .unwrap()
+        .1;
+    assert!(
+        !household.contains("say:") && !household.contains("speech:"),
+        "{household}"
+    );
+    let message = (migration.pending.iter())
+        .find(|element| element.kind == "limit-message")
+        .unwrap();
+    assert!(message.reason.contains("--story-say"));
+    let folder = folder("unsaid");
+    write(&migration, &folder, false).unwrap();
+    checked(&folder);
+}
+
+#[test]
+fn a_limit_whose_items_all_wait_is_not_written_as_a_limit_of_everything() {
+    let poc = "\
+main: { title: T, layout: { rows: 4, cols: 8 } }
+genres:
+  stories:
+    daily_limit: true
+    artists:
+      - { name: One, episode_id: 0000000000000000000E01 }
+";
+    let migration = migrate(poc, &options()).unwrap();
+    let household = &migration
+        .files
+        .iter()
+        .find(|(name, _)| *name == HOUSEHOLD)
+        .unwrap()
+        .1;
+    assert!(!household.contains("rules:"), "{household}");
+    assert!(
+        migration
+            .pending
+            .iter()
+            .any(|element| element.kind == "limit")
+    );
+    let folder = folder("no-rule");
+    write(&migration, &folder, false).unwrap();
+    checked(&folder);
+}
+
+#[test]
+fn files_of_an_earlier_run_are_kept_unless_told_otherwise() {
+    let migration = migrate(POC, &options()).unwrap();
+    let folder = folder("twice");
+    std::fs::write(folder.join(SCREENS), "schema: 1\n# edited by hand\n").unwrap();
+    let refused = write(&migration, &folder, false).unwrap_err();
+    assert!(
+        refused.contains(SCREENS) && refused.contains("--force"),
+        "{refused}"
+    );
+    // Nothing was written, not even the files that were not there.
+    assert!(!folder.join(HOUSEHOLD).exists());
+    assert_eq!(
+        std::fs::read_to_string(folder.join(SCREENS)).unwrap(),
+        "schema: 1\n# edited by hand\n"
+    );
+    write(&migration, &folder, true).unwrap();
+    checked(&folder);
+}
+
+#[test]
+fn a_mistake_in_the_pocs_file_is_said_and_nothing_is_made() {
+    let main = "main: { title: T, layout: { rows: 4, cols: 8 } }\n";
+    let cases = [
+        // An unknown key, with its line.
+        (format!("{main}genres:\n  a:\n    colour: red\n"), "colour"),
+        (
+            format!("{main}genres:\n  a:\n    artists:\n      - {{ name: A, volume: 3 }}\n"),
+            "volume",
+        ),
+        (format!("{main}extra: 1\n"), "extra"),
+        // Not YAML, and not a map.
+        ("main: [unclosed\n".to_owned(), "line"),
+        ("- a list\n".to_owned(), "expected mapping"),
+        (String::new(), "end of input"),
+        // What the PoC's own loader refuses.
+        ("genres: {}\n".to_owned(), "main"),
+        (format!("{main}genres:\n  a:\n    type: film\n"), "film"),
+        (
+            format!("{main}genres:\n  a:\n    continue: forever\n"),
+            "forever",
+        ),
+        (
+            format!("{main}genres:\n  a:\n    artists:\n      - {{ icon: x }}\n"),
+            "genres.a.artists[0]",
+        ),
+        (
+            format!("{main}genres:\n  a:\n    artists:\n      - {{ name: A, file: ../a.mp3 }}\n"),
+            "'..'",
+        ),
+        (
+            format!(
+                "{main}genres:\n  a:\n    artists:\n      - {{ name: A, stream: https://radio.example/a }}\n"
+            ),
+            "http://",
+        ),
+        (
+            format!(
+                "{main}genres:\n  a:\n    artists:\n      - {{ name: A, stream: http://radio.example/a, file: a.mp3 }}\n"
+            ),
+            "cannot be combined with file",
+        ),
+        (
+            format!("{main}genres:\n  a:\n    artists:\n      - {{ name: A, items: [] }}\n"),
+            "at least one",
+        ),
+        (
+            format!(
+                "{main}genres:\n  a:\n    artists:\n      - {{ spotify_id: x, track_id: y }}\n"
+            ),
+            "needs 'name'",
+        ),
+    ];
+    for (text, said) in cases {
+        let refused = migrate(&text, &options()).expect_err(&text);
+        assert!(refused.contains(said), "{text}\nsays: {refused}");
+    }
+}
+
+#[test]
+fn what_the_pocs_file_does_not_hold_is_asked_for() {
+    let files = "main: { title: T, layout: { rows: 4, cols: 8 } }\ngenres:\n  a:\n    artists:\n      - { name: A, file: a.mp3 }\n";
+    let refused = migrate(
+        files,
+        &Options {
+            media: None,
+            ..options()
+        },
+    )
+    .unwrap_err();
+    assert!(refused.contains("--media"), "{refused}");
+    for (options, said) in [
+        (Options::new("Pokój Mii"), "pokoj-mii"),
+        (
+            Options {
+                profile: "Mia".to_owned(),
+                ..options()
+            },
+            "profile",
+        ),
+        (
+            Options {
+                max_volume: 101,
+                ..options()
+            },
+            "100",
+        ),
+        (
+            Options {
+                story_limit: Some(51),
+                ..options()
+            },
+            "50",
+        ),
+        (
+            Options {
+                story_grace: 601,
+                ..options()
+            },
+            "600",
+        ),
+        (
+            Options {
+                language: None,
+                ..options()
+            },
+            "--language",
+        ),
+        (
+            Options {
+                language: Some("de".to_owned()),
+                ..options()
+            },
+            "--language",
+        ),
+        (
+            Options {
+                story_say: None,
+                ..options()
+            },
+            "--story-say",
+        ),
+        (
+            Options {
+                story_recording: Some("../limit.mp3".to_owned()),
+                ..options()
+            },
+            "recording",
+        ),
+        (
+            Options {
+                story_recording: Some("sounds/limit.txt".to_owned()),
+                ..options()
+            },
+            "recording",
+        ),
+    ] {
+        let refused = migrate(files, &options).unwrap_err();
+        assert!(refused.contains(said), "{refused}");
+    }
+}
+
+/// Runs the built program; returns its exit code, standard output and standard error.
+fn program(arguments: &[&str]) -> (Option<i32>, String, String) {
+    let output = Command::new(env!("CARGO_BIN_EXE_jukelet-poc-migration"))
+        .args(arguments)
+        .output()
+        .unwrap();
+    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+    (
+        output.status.code(),
+        text(&output.stdout),
+        text(&output.stderr),
+    )
+}
+
+#[test]
+fn the_program_writes_the_files_and_leaves_the_pocs_file_alone() {
+    let folder = folder("program");
+    let poc = folder.join("poc/config.yaml");
+    std::fs::create_dir_all(poc.parent().unwrap()).unwrap();
+    std::fs::write(&poc, POC).unwrap();
+    let out = folder.join("out");
+    let arguments = [
+        poc.to_str().unwrap(),
+        "--out",
+        out.to_str().unwrap(),
+        "--sonos",
+        "pokoj-dzieci",
+        "--media",
+        "/srv/jukebox/media",
+        "--story-limit",
+        "2",
+    ];
+    let (code, said, problems) = program(&arguments);
+    assert_eq!((code, problems.as_str()), (Some(0), ""), "{said}");
+    assert!(
+        said.contains("Not carried over yet") && said.contains(PENDING),
+        "{said}"
+    );
+    checked(&out);
+    assert_eq!(std::fs::read_to_string(&poc).unwrap(), POC);
+
+    // The pictures the PoC has are copied under their paths; one it does not have is said.
+    let tile = folder.join("poc/tiles/genres/bajki.png");
+    std::fs::create_dir_all(tile.parent().unwrap()).unwrap();
+    std::fs::write(&tile, b"not a picture, but a file").unwrap();
+    let copying = [
+        &arguments[..],
+        &[
+            "--force",
+            "--pictures-from",
+            poc.parent().unwrap().to_str().unwrap(),
+        ],
+    ]
+    .concat();
+    let (code, _, problems) = program(&copying);
+    assert_eq!(code, Some(0), "{problems}");
+    assert_eq!(
+        std::fs::read(out.join("tiles/genres/bajki.png")).unwrap(),
+        b"not a picture, but a file"
+    );
+    assert!(
+        problems.contains("tiles/smok.jpg was not copied"),
+        "{problems}"
+    );
+    assert!(!out.join("tiles/smok.jpg").exists());
+
+    // A second run replaces nothing.
+    let (code, _, problems) = program(&arguments);
+    assert_eq!(code, Some(1));
+    assert!(problems.contains("--force"), "{problems}");
+    let (code, ..) = program(&[&arguments[..], &["--force"]].concat());
+    assert_eq!(code, Some(0));
+
+    // A file that is not there, a mistake in it and a mistake in the arguments are said, each on standard error.
+    let missing = folder.join("none.yaml");
+    let (code, _, problems) = program(&[
+        missing.to_str().unwrap(),
+        "--out",
+        out.to_str().unwrap(),
+        "--sonos",
+        "a",
+    ]);
+    assert_eq!(code, Some(1));
+    assert!(problems.contains("none.yaml"), "{problems}");
+    let broken = folder.join("broken.yaml");
+    std::fs::write(
+        &broken,
+        "main: { title: T, layout: { rows: 4, cols: 8 } }\ncolour: red\n",
+    )
+    .unwrap();
+    let (code, _, problems) = program(&[
+        broken.to_str().unwrap(),
+        "--out",
+        out.to_str().unwrap(),
+        "--sonos",
+        "a",
+    ]);
+    assert_eq!(code, Some(1));
+    assert!(
+        problems.contains("broken.yaml") && problems.contains("colour"),
+        "{problems}"
+    );
+    let (code, _, problems) = program(&[poc.to_str().unwrap(), "--out", out.to_str().unwrap()]);
+    assert_eq!(code, Some(2));
+    assert!(
+        problems.contains("--sonos") && problems.contains("Usage"),
+        "{problems}"
+    );
+}

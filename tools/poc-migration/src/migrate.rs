@@ -1,0 +1,1372 @@
+//! From the PoC's configuration to documents of Jukelet's layer `files` (`docs/config-schema.md`, section 9).
+//!
+//! What Jukelet reads today is written into the documents. What it does not read yet is never left out
+//! unsaid: each such element is a [`Pending`] with the reason and what it waits for, and is written to the file of
+//! pending elements in the form the documents will take it.
+
+use crate::poc::{self, Continue, Entry, GenreType, Kind};
+use crate::yaml::{Yaml, map, texts};
+use std::collections::{BTreeMap, BTreeSet};
+use unicode_normalization::UnicodeNormalization;
+
+/// The names of the files written.
+pub const HOUSEHOLD: &str = "household.yaml";
+pub const SCREENS: &str = "screens.yaml";
+/// Not a document of the layer: the layer reads files that end in `.yaml` or `.yml`.
+pub const PENDING: &str = "migration-pending.yaml.txt";
+pub const REPORT: &str = "migration-report.txt";
+
+/// What an element waits for.
+const SPOTIFY: &str = "the Spotify source: rows B2 to C2 of docs/plan-0.4.md";
+const SPOTIFY_ITEMS: &str = "the identifiers of Spotify's items: row C1 of docs/plan-0.4.md";
+const SPOTIFY_LIBRARY: &str = "the account's library as a tree: rows C2 and E1 of docs/plan-0.4.md";
+const ARTISTS: &str = "what an artist's key does and shows: rows C1 and E1 of docs/plan-0.4.md; top tracks are for \
+                       the parity list of row F2 (D94)";
+const NEXT: &str = "`core.next` with `artist` and `group`: row C2 of docs/plan-0.4.md (D32)";
+const NEXT_ALBUM: &str = "the parity list of row F2 of docs/plan-0.4.md (D94): no value of `core.next` continues \
+                          a key of a library screen with its album";
+const REMOTE_PICTURES: &str = "pictures read from an address: not planned in a row yet (docs/config-schema.md, \
+                               section 10)";
+
+// Why an element waits, and for what.
+const WHY_REMOTE_PICTURE: (&str, &str) = (
+    "Jukelet reads pictures from files of the configuration's folder only",
+    REMOTE_PICTURES,
+);
+const WHY_PICTURE: (&str, &str) = (
+    "a picture is a PNG or JPEG file named by its path below the configuration's folder, without \
+     '..': copy the file there and name it at this place as `icon: { file: … }`",
+    "the household: nothing in the plans",
+);
+const WHY_SPOTIFY_ITEM: (&str, &str) = (
+    "the program has no Spotify source yet, and a node does not apply a configuration that names \
+     one",
+    SPOTIFY,
+);
+const WHY_ARTIST_SETTINGS: (&str, &str) = (
+    "the entry sets what a press on the artist does and what the artist's screen shows; Jukelet \
+     has no behaviours of an artist yet",
+    ARTISTS,
+);
+const WHY_ITEM_OVERRIDES: (&str, &str) = (
+    "labels, icons and hiding of single tracks and episodes are overrides of items, \
+     `items.<identifier>`, and an item's identifier is derived from what its source calls it, \
+     which no Spotify source says yet",
+    SPOTIFY_ITEMS,
+);
+const WHY_FAVOURITES: (&str, &str) = (
+    "the PoC's heart marks a track in the Spotify account, and its key 'Ulubione utwory' lists \
+     the account's liked tracks. The documents have the keys with Jukelet's own favourites, which \
+      a profile keeps on the node; what the account holds is not among them",
+    "favourites written back to the account: row C2 of docs/plan-0.4.md",
+);
+const WHY_EVERY_ARTIST: (&str, &str) = (
+    "the settings say what a press on any artist does and what an artist's screen shows; Jukelet \
+     has no behaviours of an artist yet",
+    ARTISTS,
+);
+const WHY_LIMIT_NOT_SET: (&str, &str) = (
+    "the number of the limit is not in config.yaml: the PoC keeps it, with the grace period, in \
+     the state of its settings page, and limits nothing until it is set there. Run the migration \
+     with --story-limit (and --story-grace) to have the rule written",
+    "the household: the limit's number",
+);
+const WHY_LIMIT_OF_NOTHING: (&str, &str) = (
+    "every item the limit counts waits for the Spotify source, and a limit without items would \
+     count and close everything. The rule is to be written once its items are, with them as its \
+     `items`",
+    SPOTIFY,
+);
+const WHY_LIMIT_ITEMS: (&str, &str) = (
+    "these items of the genres with the limit wait for the Spotify source; until they are written \
+      and added here, the limit neither counts nor closes them",
+    SPOTIFY,
+);
+const WHY_LIMIT_MESSAGE: (&str, &str) = (
+    "a press on a closed key plays a recorded message in the PoC, whose words are in no file of \
+     it. Run the migration with --story-say and --language to have them written as the rule's \
+     `say`, and with --story-recording for the recording itself",
+    "the household: the words of the message",
+);
+
+/// Whether Spotify's items are written into the documents before the program has a Spotify source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Spotify {
+    /// Into the file of pending elements; the documents hold what a node applies today.
+    Pending,
+    /// Into the documents, as the schema's draft writes them. `jukelet config check` accepts them; a node does
+    /// not apply a configuration that names a plugin it does not have.
+    Write,
+}
+
+/// What the PoC keeps outside `config.yaml`, in its environment and in the state of its settings page, and what
+/// Jukelet needs that the PoC does not have.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Options {
+    /// The speaker (the PoC's `SONOS_SPEAKER`) as the Sonos plugin names it: its room as a word.
+    pub sonos: String,
+    /// Addresses of speakers that a search does not find (the PoC's `SONOS_IP`).
+    pub sonos_hosts: Vec<String>,
+    /// The folder of the local files (the PoC's `SONOS_MEDIA_DIR`).
+    pub media: Option<String>,
+    /// The highest volume the volume keys set (the PoC's `STREAMBOX_MAX_VOLUME`).
+    pub max_volume: i64,
+    /// The step of a volume key (the PoC's `STREAMBOX_VOLUME_STEP`).
+    pub volume_step: i64,
+    /// The daily limit of the PoC's settings page; without it the PoC limits nothing.
+    pub story_limit: Option<i64>,
+    /// The seconds a story plays before it counts, of the PoC's settings page.
+    pub story_grace: i64,
+    /// The key and the name of the one profile: the PoC has no profiles.
+    pub profile: String,
+    pub profile_name: String,
+    /// What a press on a story hears once the limit is reached: the household's words, said in `language`. The PoC
+    /// plays a recording (its `STREAMBOX_STORY_LIMIT_MESSAGE`), whose words no file of it holds.
+    pub story_say: Option<String>,
+    /// The recording of those words, a sound file below the folder of the configuration.
+    pub story_recording: Option<String>,
+    pub language: Option<String>,
+    pub timezone: Option<String>,
+    pub spotify: Spotify,
+}
+
+impl Options {
+    /// The PoC's own defaults, for the speaker given.
+    pub fn new(sonos: &str) -> Self {
+        Self {
+            sonos: sonos.to_owned(),
+            sonos_hosts: Vec::new(),
+            media: None,
+            max_volume: 70,
+            volume_step: 10,
+            story_limit: None,
+            story_grace: 60,
+            profile: "family".to_owned(),
+            profile_name: "Family".to_owned(),
+            story_say: None,
+            story_recording: None,
+            language: None,
+            timezone: None,
+            spotify: Spotify::Pending,
+        }
+    }
+
+    fn check(&self) -> Result<(), String> {
+        let key = |text: &str| {
+            !text.is_empty()
+                && !text.starts_with('-')
+                && (text.chars()).all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        };
+        if !key(&self.sonos) {
+            return Err(format!(
+                "the speaker '{}' is not written as the Sonos plugin names it: its room as a word, in lower-case \
+                 letters, digits and hyphens ('Pokój Mii' is 'pokoj-mii')",
+                self.sonos
+            ));
+        }
+        if !key(&self.profile) {
+            return Err(format!(
+                "the profile's key '{}' is not a key: lower-case letters, digits and hyphens",
+                self.profile
+            ));
+        }
+        if self.profile_name.trim().is_empty() {
+            return Err("the profile needs a name".to_owned());
+        }
+        let within = |what: &str, value: i64, from: i64, to: i64| {
+            if (from..=to).contains(&value) {
+                Ok(())
+            } else {
+                Err(format!("{what} is from {from} to {to}, not {value}"))
+            }
+        };
+        let spoken = (self.language.as_deref())
+            .and_then(|tag| tag.split('-').next())
+            .is_some_and(|primary| ["en", "pl"].contains(&primary.to_lowercase().as_str()));
+        match (&self.story_say, &self.story_recording) {
+            (Some(words), _) if words.trim().is_empty() => {
+                return Err("the words of the limit are not empty".to_owned());
+            }
+            (Some(_), _) if !spoken => {
+                return Err(
+                    "the words of the limit are said in the household's language: name it with --language, as pl \
+                     or en, the languages the node speaks"
+                        .to_owned(),
+                );
+            }
+            (None, Some(_)) => {
+                return Err(
+                    "a recording is of the words of the limit: give them with --story-say"
+                        .to_owned(),
+                );
+            }
+            _ => {}
+        }
+        if let Some(file) = &self.story_recording {
+            let lower = file.to_lowercase();
+            let sound = ["aac", "flac", "mp3", "ogg", "opus", "wav"]
+                .iter()
+                .any(|kind| lower.ends_with(&format!(".{kind}")));
+            let inside = !file.starts_with('/')
+                && !file.contains(['\\', ':'])
+                && file.split('/').all(|part| !part.is_empty() && part != "..");
+            if !sound || !inside {
+                return Err(format!(
+                    "the recording '{file}' is not a sound file (aac, flac, mp3, ogg, opus or wav) named by its \
+                     path below the folder of the configuration, without '..'"
+                ));
+            }
+        }
+        within("the highest volume", self.max_volume, 1, 100)?;
+        within("the volume step", self.volume_step, 1, 50)?;
+        within("the grace period, in seconds,", self.story_grace, 0, 600)?;
+        within("the daily limit", self.story_limit.unwrap_or(0), 0, 50)
+    }
+}
+
+/// An element of the PoC's configuration that the documents do not hold yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pending {
+    /// What kind of element it is; the report counts by it.
+    pub kind: &'static str,
+    /// Where it is in the PoC's configuration.
+    pub from: String,
+    /// Where it belongs in Jukelet's.
+    pub at: String,
+    pub reason: String,
+    pub waits_for: &'static str,
+    /// What is to be written at `at`, in the schema's form where the schema fixes one.
+    pub write: Option<Yaml>,
+    /// What the PoC's configuration says, where Jukelet has no form for it yet.
+    pub poc: Option<Yaml>,
+}
+
+/// What a migration made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Migration {
+    /// The files to write, each with its name and its text; the report is the last.
+    pub files: Vec<(&'static str, String)>,
+    /// What was carried over, by kind, with how many.
+    pub carried: Vec<(&'static str, usize)>,
+    pub pending: Vec<Pending>,
+    /// What a person must know or do: differences in behaviour, files to copy.
+    pub notes: Vec<String>,
+    /// The picture files the documents name, by their paths below the folder of the configuration, which are their
+    /// paths below the PoC's folder.
+    pub pictures: Vec<String>,
+}
+
+/// A text as a key: lower case, letters without their diacritics, anything else a hyphen.
+pub fn slug(text: &str) -> String {
+    let mut word = String::new();
+    for character in text.nfd().flat_map(char::to_lowercase) {
+        let plain = match character {
+            'a'..='z' | '0'..='9' => Some(character),
+            'ł' => Some('l'),
+            'ø' => Some('o'),
+            'đ' | 'ð' => Some('d'),
+            'ı' => Some('i'),
+            'ß' => {
+                word.push('s');
+                Some('s')
+            }
+            'æ' => {
+                word.push('a');
+                Some('e')
+            }
+            'œ' => {
+                word.push('o');
+                Some('e')
+            }
+            // The marks that the decomposition leaves after their letters.
+            '\u{300}'..='\u{36f}' => continue,
+            _ => None,
+        };
+        match plain {
+            Some(letter) => word.push(letter),
+            None if !word.is_empty() && !word.ends_with('-') => word.push('-'),
+            None => {}
+        }
+    }
+    let word = word.trim_end_matches('-');
+    if word.is_empty() {
+        "item".to_owned()
+    } else {
+        word.to_owned()
+    }
+}
+
+/// `base`, or `base-2`, `base-3` and so on while the key is taken; the key is then taken.
+fn free(taken: &mut BTreeSet<String>, base: &str) -> String {
+    let mut key = base.to_owned();
+    let mut number = 1;
+    while !taken.insert(key.clone()) {
+        number += 1;
+        key = format!("{base}-{number}");
+    }
+    key
+}
+
+/// A screen being made.
+struct Screen {
+    key: String,
+    name: String,
+    behaviours: Vec<(String, Yaml)>,
+    placements: Vec<(String, Yaml)>,
+    /// The screens its placements open.
+    opens: Vec<String>,
+    /// Whether a placement of it plays something or does something.
+    content: bool,
+}
+
+/// What an entry's placement is made with.
+struct Place<'a> {
+    screen: usize,
+    order: i64,
+    key: String,
+    from: &'a str,
+    label: Option<&'a str>,
+    icon: Option<Yaml>,
+}
+
+struct Migrator<'a> {
+    options: &'a Options,
+    settings: poc::ArtistSettings,
+    screens: Vec<Screen>,
+    screen_keys: BTreeSet<String>,
+    /// The radio stations, each with its key, name and address.
+    stations: Vec<(String, String, String)>,
+    /// The items the daily limit counts and closes, and whether some of them wait.
+    limited: Vec<Yaml>,
+    limited_pending: Vec<Yaml>,
+    pictures: BTreeSet<String>,
+    files: usize,
+    spotify: usize,
+    pending: Vec<Pending>,
+    notes: Vec<String>,
+}
+
+fn item(source: &str, field: &str, id: &str) -> Yaml {
+    map([("source", source.into()), (field, id.into())])
+}
+
+impl Migrator<'_> {
+    fn wait(
+        &mut self,
+        kind: &'static str,
+        from: &str,
+        at: String,
+        (reason, waits_for): (&str, &'static str),
+        write: Option<Yaml>,
+        poc: Option<Yaml>,
+    ) {
+        self.pending.push(Pending {
+            kind,
+            from: from.to_owned(),
+            at,
+            reason: reason.to_owned(),
+            waits_for,
+            write,
+            poc,
+        });
+    }
+
+    /// An icon as a placement writes it. A picture is a file below the folder of the configuration, as Jukelet
+    /// reads pictures; any other waits.
+    fn icon(
+        &mut self,
+        emoji: Option<&str>,
+        image: Option<&str>,
+        from: &str,
+        at: &str,
+    ) -> Option<Yaml> {
+        let mut icon = Vec::new();
+        if let Some(emoji) = emoji.filter(|emoji| !emoji.trim().is_empty()) {
+            icon.push(("emoji".to_owned(), emoji.into()));
+        }
+        if let Some(image) = image.filter(|image| !image.is_empty()) {
+            let path = image.strip_prefix("./").unwrap_or(image);
+            let lower = path.to_lowercase();
+            let remote = lower.starts_with("http://") || lower.starts_with("https://");
+            let kind = [".png", ".jpg", ".jpeg"]
+                .iter()
+                .any(|end| lower.ends_with(end));
+            let inside = !path.starts_with('/')
+                && !path.contains(['\\', ':'])
+                && path.split('/').all(|part| !part.is_empty() && part != "..");
+            if remote {
+                self.wait(
+                    "remote-picture",
+                    from,
+                    format!("{at}.icon"),
+                    WHY_REMOTE_PICTURE,
+                    None,
+                    Some(map([("image", image.into())])),
+                );
+            } else if kind && inside {
+                self.pictures.insert(path.to_owned());
+                icon.push(("file".to_owned(), path.into()));
+            } else {
+                self.wait(
+                    "picture",
+                    from,
+                    format!("{at}.icon"),
+                    WHY_PICTURE,
+                    None,
+                    Some(map([("image", image.into())])),
+                );
+            }
+        }
+        (!icon.is_empty()).then_some(Yaml::Map(icon))
+    }
+
+    /// What `continue` is in Jukelet, where it is written at a screen or a placement: the behaviour, or nothing
+    /// and a pending element.
+    fn next(&mut self, mode: Continue, from: &str, at: &str) -> Option<(String, Yaml)> {
+        let (reason, waits_for) = match mode {
+            Continue::None => return Some(("core.next".to_owned(), "none".into())),
+            Continue::Group => (
+                "the PoC plays the following playable entries of the screen, up to ten, and starts again at \
+                 the first; `core.next` has no value yet for the keys of a library screen",
+                NEXT,
+            ),
+            Continue::Artist => (
+                "the PoC plays the artist's top tracks after a track of Spotify, and nothing after anything else",
+                NEXT,
+            ),
+            Continue::Album => (
+                "the PoC plays the rest of the album after a track of Spotify, and nothing after anything else",
+                NEXT_ALBUM,
+            ),
+        };
+        let write = (mode != Continue::Album).then(|| map([("core.next", mode.word().into())]));
+        self.wait(
+            "continue",
+            from,
+            format!("{at}.behaviours"),
+            (reason, waits_for),
+            write,
+            Some(map([("continue", mode.word().into())])),
+        );
+        None
+    }
+
+    fn screen(&mut self, base: &str, name: &str, next: Option<Continue>, from: &str) -> usize {
+        let key = free(&mut self.screen_keys, base);
+        let at = format!("screens.{key}");
+        let behaviours = next
+            .and_then(|mode| self.next(mode, from, &at))
+            .into_iter()
+            .collect();
+        self.screens.push(Screen {
+            key,
+            name: name.to_owned(),
+            behaviours,
+            placements: Vec::new(),
+            opens: Vec::new(),
+            content: false,
+        });
+        self.screens.len() - 1
+    }
+
+    /// A placement of a screen; `fields` come after its order, label and icon.
+    fn placement(&self, place: &Place, fields: Vec<(String, Yaml)>) -> Yaml {
+        let mut placement = vec![("order".to_owned(), place.order.into())];
+        if let Some(label) = place.label {
+            placement.push(("label".to_owned(), label.into()));
+        }
+        if let Some(icon) = &place.icon {
+            placement.push(("icon".to_owned(), icon.clone()));
+        }
+        placement.extend(fields);
+        Yaml::Map(placement)
+    }
+
+    fn at(&self, place: &Place) -> String {
+        format!(
+            "screens.{}.placements.{}",
+            self.screens[place.screen].key, place.key
+        )
+    }
+
+    /// A placement that the documents hold.
+    fn place(&mut self, place: &Place, fields: Vec<(String, Yaml)>) {
+        let placement = self.placement(place, fields);
+        let screen = &mut self.screens[place.screen];
+        screen.placements.push((place.key.clone(), placement));
+        screen.content = true;
+    }
+
+    /// A placement of an item of Spotify: in the documents if they are asked to hold Spotify's items, and pending
+    /// otherwise. `more` are the placement's fields after its item; `poc` is what the PoC does with the entry that
+    /// the placement does not say.
+    fn spotify(
+        &mut self,
+        place: &Place,
+        uri: &str,
+        limited: bool,
+        more: Vec<(String, Yaml)>,
+        poc: Option<Yaml>,
+    ) {
+        let reference = item("spotify", "uri", uri);
+        let mut fields = vec![("item".to_owned(), reference.clone())];
+        fields.extend(more);
+        self.spotify += 1;
+        if self.options.spotify == Spotify::Write {
+            if limited {
+                self.limited.push(reference);
+            }
+            self.place(place, fields);
+            return;
+        }
+        if limited {
+            self.limited_pending.push(reference);
+        }
+        let write = self.placement(place, fields);
+        self.wait(
+            "spotify-item",
+            place.from,
+            self.at(place),
+            WHY_SPOTIFY_ITEM,
+            Some(write),
+            poc,
+        );
+    }
+
+    /// The entries of a genre or a collection as the placements of its screen. `next` is the `continue` the
+    /// entries have from above, which the screen already holds.
+    fn entries(
+        &mut self,
+        screen: usize,
+        entries: &[Entry],
+        genre: GenreType,
+        next: Option<Continue>,
+        limited: bool,
+        path: &str,
+    ) {
+        let mut keys = BTreeSet::new();
+        for (index, entry) in entries.iter().enumerate() {
+            let from = format!("{path}[{index}]");
+            let kind = entry.kind(genre);
+            let key = free(
+                &mut keys,
+                &slug(
+                    entry
+                        .name()
+                        .or(entry.spotify_id.as_deref())
+                        .unwrap_or("item"),
+                ),
+            );
+            let at = format!("screens.{}.placements.{key}", self.screens[screen].key);
+            // The PoC shows an entry's emoji in place of its picture.
+            let emoji = entry
+                .icon
+                .as_deref()
+                .filter(|emoji| !emoji.trim().is_empty());
+            let image = if emoji.is_some() {
+                None
+            } else {
+                entry.image.as_deref()
+            };
+            let place = Place {
+                screen,
+                order: (index as i64 + 1) * 10,
+                key,
+                from: &from,
+                label: entry.name(),
+                icon: self.icon(emoji, image, &from, &at),
+            };
+            let unread = entry.unread(kind);
+            if !unread.is_empty() {
+                self.notes.push(format!(
+                    "{from}: the PoC does not read {} for an entry of this kind, and neither are they carried over",
+                    unread.join(", ")
+                ));
+            }
+            // An entry's own `continue`; a collection hands it to its screen instead.
+            let own = (entry.continuation)
+                .filter(|mode| *mode != Continue::None || next != Some(Continue::None));
+            let behaviours = |migrator: &mut Self| -> Vec<(String, Yaml)> {
+                (own.and_then(|mode| migrator.next(mode, &from, &at)))
+                    .map(|next| ("behaviours".to_owned(), Yaml::Map(vec![next])))
+                    .into_iter()
+                    .collect()
+            };
+            match kind {
+                Kind::File(path) => {
+                    let reference = item("files", "path", path);
+                    if limited {
+                        self.limited.push(reference.clone());
+                    }
+                    let mut fields = vec![("item".to_owned(), reference)];
+                    fields.extend(behaviours(self));
+                    self.files += 1;
+                    self.place(&place, fields);
+                }
+                Kind::Stream(url) => {
+                    let known = (self.stations.iter()).find(|(_, _, other)| other == url);
+                    let station = match known {
+                        Some((key, ..)) => key.clone(),
+                        None => {
+                            let mut taken = (self.stations.iter())
+                                .map(|(key, ..)| key.clone())
+                                .collect();
+                            let name = entry.name().unwrap_or("station");
+                            let key = free(&mut taken, &slug(name));
+                            self.stations
+                                .push((key.clone(), name.to_owned(), url.to_owned()));
+                            key
+                        }
+                    };
+                    let reference = item("radio", "path", &format!("station/{station}"));
+                    if limited {
+                        self.limited.push(reference.clone());
+                    }
+                    self.place(&place, vec![("item".to_owned(), reference)]);
+                }
+                Kind::Collection(items) => {
+                    let handed = entry.continuation.or(next);
+                    let base = format!("{}-{}", self.screens[screen].key, place.key);
+                    let name = entry.name().unwrap_or(&place.key).to_owned();
+                    let below = self.screen(&base, &name, handed, &from);
+                    self.entries(
+                        below,
+                        items,
+                        genre,
+                        handed,
+                        limited,
+                        &format!("{from}.items"),
+                    );
+                    let opened = self.screens[below].key.clone();
+                    let placement =
+                        self.placement(&place, vec![("screen".to_owned(), opened.as_str().into())]);
+                    let above = &mut self.screens[screen];
+                    above.placements.push((place.key.clone(), placement));
+                    above.opens.push(opened);
+                }
+                Kind::Track(id) | Kind::Episode(id) => {
+                    let what = if matches!(kind, Kind::Track(_)) {
+                        "track"
+                    } else {
+                        "episode"
+                    };
+                    let fields = behaviours(self);
+                    self.spotify(
+                        &place,
+                        &format!("spotify:{what}:{id}"),
+                        limited,
+                        fields,
+                        None,
+                    );
+                }
+                Kind::Artist(id) => {
+                    let effective = (entry.artist.over(&self.settings).iter())
+                        .map(|(key, value)| match *key {
+                            "top_tracks_limit" => ((*key).to_owned(), Yaml::Number(*value)),
+                            _ => ((*key).to_owned(), Yaml::Bool(*value != 0)),
+                        })
+                        .collect();
+                    let said = map([("settings", Yaml::Map(effective))]);
+                    let fields = behaviours(self);
+                    self.spotify(
+                        &place,
+                        &format!("spotify:artist:{id}"),
+                        limited,
+                        fields,
+                        Some(said),
+                    );
+                }
+                Kind::Show(id) => {
+                    self.spotify(
+                        &place,
+                        &format!("spotify:show:{id}"),
+                        limited,
+                        Vec::new(),
+                        None,
+                    );
+                }
+                Kind::Search { show } => {
+                    let what = if show { "show" } else { "artist" };
+                    if limited {
+                        self.limited_pending
+                            .push(format!("the {what} found by the name at {from}").into());
+                    }
+                    let fields = if show { Vec::new() } else { behaviours(self) };
+                    self.spotify += 1;
+                    let write = self.placement(&place, fields);
+                    let reason = format!(
+                        "the entry has no identifier: the PoC searches Spotify for the {what} by the name each \
+                         time it builds the screen. A placement names its item, so the {what} is to be found \
+                         once and written as `item`"
+                    );
+                    let said = map([("search", what.into())]);
+                    self.wait(
+                        "spotify-search",
+                        &from,
+                        at.clone(),
+                        (&reason, SPOTIFY),
+                        Some(write),
+                        Some(said),
+                    );
+                }
+            }
+            // What an entry says of an artist, of an artist's tracks and of a show's episodes.
+            let artist = matches!(kind, Kind::Artist(_) | Kind::Search { show: false });
+            let show = matches!(kind, Kind::Show(_) | Kind::Search { show: true });
+            if artist && entry.artist.any() {
+                self.wait(
+                    "artist-settings",
+                    &from,
+                    at.clone(),
+                    WHY_ARTIST_SETTINGS,
+                    None,
+                    Some(Yaml::Map(artist_settings(&entry.artist))),
+                );
+            }
+            let mut overrides = Vec::new();
+            for (track, emoji) in entry.track_icons.iter().flatten().filter(|_| artist) {
+                overrides.push(map([
+                    (
+                        "item",
+                        item("spotify", "uri", &format!("spotify:track:{track}")),
+                    ),
+                    ("core.icon", map([("emoji", emoji.into())])),
+                ]));
+            }
+            for (episode, said) in entry.episodes.iter().flatten().filter(|_| show) {
+                let Some(said) = said else { continue };
+                let uri = format!("spotify:episode:{episode}");
+                let mut values = vec![("item".to_owned(), item("spotify", "uri", &uri))];
+                if let Some(label) = &said.label {
+                    values.push(("core.label".to_owned(), label.into()));
+                }
+                let emoji = said
+                    .icon
+                    .as_deref()
+                    .filter(|emoji| !emoji.trim().is_empty());
+                let image = if emoji.is_some() {
+                    None
+                } else {
+                    said.image.as_deref()
+                };
+                if let Some(icon) = self.icon(
+                    emoji,
+                    image,
+                    &from,
+                    &format!("items (the episode {episode})"),
+                ) {
+                    values.push(("core.icon".to_owned(), icon));
+                }
+                if said.hide == Some(true) {
+                    values.push(("core.hidden".to_owned(), true.into()));
+                }
+                if values.len() > 1 {
+                    overrides.push(Yaml::Map(values));
+                }
+            }
+            if !overrides.is_empty() {
+                self.wait(
+                    "item-overrides",
+                    &from,
+                    "items".to_owned(),
+                    WHY_ITEM_OVERRIDES,
+                    Some(Yaml::List(overrides)),
+                    None,
+                );
+            }
+        }
+    }
+}
+
+/// The artist settings an entry writes itself.
+fn artist_settings(settings: &poc::ArtistSettings) -> Vec<(String, Yaml)> {
+    let flags = [
+        ("autoplay", settings.autoplay),
+        ("allow_navigation", settings.allow_navigation),
+        ("show_albums", settings.show_albums),
+        ("show_top_tracks", settings.show_top_tracks),
+    ];
+    let mut said: Vec<(String, Yaml)> = (flags.iter())
+        .filter_map(|(key, value)| Some(((*key).to_owned(), Yaml::Bool((*value)?))))
+        .collect();
+    if let Some(limit) = settings.top_tracks_limit {
+        said.push(("top_tracks_limit".to_owned(), limit.into()));
+    }
+    said
+}
+
+/// Makes the documents, the pending elements and the report from the text of a PoC's `config.yaml`.
+pub fn migrate(text: &str, options: &Options) -> Result<Migration, String> {
+    options.check()?;
+    let config = poc::read(text)?;
+    let settings = config.settings.unwrap_or_default();
+    let mut migrator = Migrator {
+        options,
+        settings: settings.artist.clone().unwrap_or_default(),
+        screens: Vec::new(),
+        screen_keys: BTreeSet::new(),
+        stations: Vec::new(),
+        limited: Vec::new(),
+        limited_pending: Vec::new(),
+        pictures: BTreeSet::new(),
+        files: 0,
+        spotify: 0,
+        pending: Vec::new(),
+        notes: Vec::new(),
+    };
+
+    // The main screen: the PoC's fixed keys in its first row, then a key for each genre.
+    let title = if config.main.title.trim().is_empty() {
+        "Music Jukebox"
+    } else {
+        &config.main.title
+    };
+    let home = migrator.screen("home", title, None, "main");
+    let step = options.volume_step;
+    let fixed = [
+        ("previous", map([("action", "playback.previous".into())])),
+        (
+            "play-pause",
+            map([("action", "playback.play-pause".into())]),
+        ),
+        ("next", map([("action", "playback.next".into())])),
+        (
+            "volume-down",
+            map([
+                ("action", "volume.step".into()),
+                ("with", map([("by", (-step).into())])),
+            ]),
+        ),
+        (
+            "volume-up",
+            map([
+                ("action", "volume.step".into()),
+                ("with", map([("by", step.into())])),
+            ]),
+        ),
+        ("favourite", map([("action", "favourite.toggle".into())])),
+        ("favourites", map([("collection", "favourites".into())])),
+    ];
+    for (index, (key, fields)) in fixed.into_iter().enumerate() {
+        let Yaml::Map(fields) = fields else { continue };
+        let place = Place {
+            screen: home,
+            order: (index as i64 + 1) * 10,
+            key: key.to_owned(),
+            from: "main",
+            label: None,
+            icon: None,
+        };
+        migrator.place(&place, fields);
+    }
+    let mut home_keys: BTreeSet<String> = (migrator.screens[home].placements.iter())
+        .map(|(key, _)| key.clone())
+        .collect();
+    let mut limit_asked = false;
+    for (index, (name, genre)) in config.genres.0.iter().enumerate() {
+        let from = format!("genres.{name}");
+        let label = genre
+            .label
+            .as_deref()
+            .filter(|label| !label.is_empty())
+            .unwrap_or(name);
+        let limited = genre.daily_limit == Some(true);
+        limit_asked |= limited;
+        let screen = migrator.screen(&slug(name), label, genre.continuation, &from);
+        migrator.entries(
+            screen,
+            &genre.artists,
+            genre.kind.unwrap_or(GenreType::Music),
+            genre.continuation,
+            limited,
+            &format!("{from}.artists"),
+        );
+        let key = free(&mut home_keys, &migrator.screens[screen].key.clone());
+        let at = format!("screens.home.placements.{key}");
+        let place = Place {
+            screen: home,
+            order: 100 + (index as i64 + 1) * 10,
+            key,
+            from: &from,
+            label: Some(label),
+            icon: migrator.icon(genre.icon.as_deref(), genre.image.as_deref(), &from, &at),
+        };
+        let opened = migrator.screens[screen].key.clone();
+        let placement =
+            migrator.placement(&place, vec![("screen".to_owned(), opened.as_str().into())]);
+        migrator.screens[home]
+            .placements
+            .push((place.key.clone(), placement));
+        migrator.screens[home].opens.push(opened);
+    }
+
+    // The keys of the PoC's main screen that are Spotify's own lists.
+    for (key, name, what) in [
+        (
+            "followed-artists",
+            "Ulubieni artyści",
+            "the artists the account follows",
+        ),
+        ("playlists", "Moje playlisty", "the account's playlists"),
+    ] {
+        let reason = format!(
+            "the key '{name}' opens {what}, which a Spotify source's tree will offer to `explore`"
+        );
+        migrator.wait(
+            "spotify-library",
+            "the main screen (a fixed key of the PoC's program)",
+            format!("screens.home.placements.{key}"),
+            (&reason, SPOTIFY_LIBRARY),
+            None,
+            None,
+        );
+    }
+    migrator.wait(
+        "spotify-library",
+        "the main screen (fixed keys of the PoC's program)",
+        "collections.favourites".to_owned(),
+        WHY_FAVOURITES,
+        None,
+        None,
+    );
+    if settings
+        .artist
+        .as_ref()
+        .is_some_and(poc::ArtistSettings::any)
+    {
+        migrator.wait(
+            "artist-settings",
+            "settings.artist",
+            "behaviours".to_owned(),
+            WHY_EVERY_ARTIST,
+            None,
+            settings
+                .artist
+                .as_ref()
+                .map(|artist| Yaml::Map(artist_settings(artist))),
+        );
+    }
+
+    // The daily limit: one count for every genre that has it, as in the PoC.
+    let mut rules = Vec::new();
+    if limit_asked {
+        let mut with = vec![(
+            "limit".to_owned(),
+            Yaml::Number(options.story_limit.unwrap_or(0)),
+        )];
+        if options.story_grace != 60 {
+            with.push((
+                "grace".to_owned(),
+                format!("{}s", options.story_grace).into(),
+            ));
+        }
+        with.push(("items".to_owned(), Yaml::List(migrator.limited.clone())));
+        let language = options.language.as_deref().unwrap_or_default();
+        if let Some(words) = &options.story_say {
+            with.push(("say".to_owned(), map([(language, words.trim().into())])));
+        }
+        let rule = map([
+            ("scope", "household".into()),
+            ("template", "daily-count-limit".into()),
+            ("with", Yaml::Map(with)),
+        ]);
+        let waiting = Yaml::List(migrator.limited_pending.clone());
+        match options.story_limit {
+            None => migrator.wait(
+                "limit",
+                "daily_limit",
+                "rules.daily-limit".to_owned(),
+                WHY_LIMIT_NOT_SET,
+                None,
+                None,
+            ),
+            Some(_) if migrator.limited.is_empty() => migrator.wait(
+                "limit",
+                "daily_limit",
+                "rules.daily-limit".to_owned(),
+                WHY_LIMIT_OF_NOTHING,
+                Some(rule),
+                Some(map([("items", waiting)])),
+            ),
+            Some(_) => {
+                rules.push(("daily-limit".to_owned(), rule));
+                if !migrator.limited_pending.is_empty() {
+                    migrator.wait(
+                        "limit-items",
+                        "daily_limit",
+                        "rules.daily-limit.with.items".to_owned(),
+                        WHY_LIMIT_ITEMS,
+                        Some(waiting),
+                        None,
+                    );
+                }
+            }
+        }
+        if options.story_say.is_none() {
+            migrator.wait(
+                "limit-message",
+                "the PoC's environment (STREAMBOX_STORY_LIMIT_MESSAGE)",
+                "rules.daily-limit.with.say".to_owned(),
+                WHY_LIMIT_MESSAGE,
+                None,
+                None,
+            );
+        } else if options.story_recording.is_none() {
+            migrator.notes.push(
+                "The words of the limit are said by the profile's voice (`speech.voices`), which these documents do \
+                 not set up; a profile without a voice hears nothing. The PoC plays a recording: --story-recording \
+                 writes it."
+                    .to_owned(),
+            );
+        }
+        migrator.notes.push(
+            "The daily limit counts every listening, a repeat too (D106 of docs/plan-0.3.md); the PoC counts \
+             each different story once a day."
+                .to_owned(),
+        );
+        migrator.notes.push(
+            "The daily limit closes the items it names; the PoC also closes the artists, shows and collections \
+             of a genre with the limit. Jukelet shows 🌙 on a screen or a collection once everything in it is \
+             closed."
+                .to_owned(),
+        );
+    }
+
+    let Migrator {
+        screens,
+        stations,
+        pictures,
+        files,
+        spotify,
+        mut pending,
+        mut notes,
+        ..
+    } = migrator;
+
+    if files > 0 && options.media.is_none() {
+        return Err(
+            "the configuration has local files: name their folder with --media (the PoC's SONOS_MEDIA_DIR)"
+                .to_owned(),
+        );
+    }
+
+    // A screen with nothing to press yet, and every screen that only leads to such screens, is kept from the
+    // profile, as the PoC hides a genre of which nothing plays.
+    let by_key: BTreeMap<&str, &Screen> = screens
+        .iter()
+        .map(|screen| (screen.key.as_str(), screen))
+        .collect();
+    fn alive(screen: &Screen, by_key: &BTreeMap<&str, &Screen>) -> bool {
+        screen.content || (screen.opens.iter()).any(|key| alive(by_key[key.as_str()], by_key))
+    }
+    let empty: Vec<&str> = (screens.iter())
+        .filter(|screen| !alive(screen, &by_key))
+        .map(|screen| screen.key.as_str())
+        .collect();
+    if !empty.is_empty() {
+        notes.push(format!(
+            "{} of the {} screens have nothing to press until what waits is written, and are not attached to the \
+             profile, which hides them and the keys that open them: {}. Add each to `profiles.{}.screens` when \
+             it has a placement, or remove that list once all have.",
+            empty.len(),
+            screens.len(),
+            empty.join(", "),
+            options.profile
+        ));
+    }
+
+    // The document of the household.
+    let mut household = vec![("layout-template".to_owned(), Yaml::from("main"))];
+    if let Some(language) = &options.language {
+        household.push(("language".to_owned(), language.into()));
+    }
+    if let Some(timezone) = &options.timezone {
+        household.push(("timezone".to_owned(), timezone.into()));
+    }
+    let mut sources = Vec::new();
+    if let Some(media) = options.media.as_ref().filter(|_| files > 0) {
+        let settings = map([("roots", texts([media]))]);
+        sources.push((
+            "files".to_owned(),
+            map([("plugin", "local-files".into()), ("settings", settings)]),
+        ));
+    }
+    if !stations.is_empty() {
+        let list = (stations.iter())
+            .map(|(key, name, url)| {
+                map([
+                    ("key", key.into()),
+                    ("name", name.into()),
+                    ("url", url.into()),
+                ])
+            })
+            .collect();
+        // The PoC has no directory of stations.
+        let settings = map([("directory", false.into()), ("stations", Yaml::List(list))]);
+        sources.push((
+            "radio".to_owned(),
+            map([("plugin", "radio".into()), ("settings", settings)]),
+        ));
+    }
+    if options.spotify == Spotify::Write && spotify > 0 {
+        sources.push(("spotify".to_owned(), map([("plugin", "spotify".into())])));
+        notes.push(
+            "The documents name the source plugin `spotify`, which the program does not have yet: `jukelet config \
+             check` accepts them, and a node does not apply them."
+                .to_owned(),
+        );
+    }
+    let mut sonos = vec![("plugin".to_owned(), Yaml::from("sonos"))];
+    if !options.sonos_hosts.is_empty() {
+        sonos.push((
+            "settings".to_owned(),
+            map([("hosts", texts(&options.sonos_hosts))]),
+        ));
+    }
+    let mut profile = vec![
+        ("name".to_owned(), Yaml::from(&options.profile_name)),
+        ("home".to_owned(), "home".into()),
+        (
+            "volume".to_owned(),
+            map([("max", options.max_volume.into())]),
+        ),
+    ];
+    if !empty.is_empty() {
+        let attached = (screens.iter())
+            .filter(|screen| !empty.contains(&screen.key.as_str()))
+            .map(|screen| Yaml::from(&screen.key))
+            .collect();
+        profile.push(("screens".to_owned(), Yaml::List(attached)));
+    }
+    let station = map([
+        (
+            "surfaces",
+            Yaml::List(vec![map([("plugin", "streamdeck".into())])]),
+        ),
+        ("output", format!("sonos/{}", options.sonos).into()),
+        ("default-profile", Yaml::from(&options.profile)),
+    ]);
+    let back = map([("anchor", "top-left".into()), ("action", "nav.back".into())]);
+    let mut sections = vec![
+        ("schema".to_owned(), Yaml::Number(1)),
+        ("household".to_owned(), Yaml::Map(household)),
+        ("sources".to_owned(), Yaml::Map(sources)),
+        ("outputs".to_owned(), map([("sonos", Yaml::Map(sonos))])),
+        ("stations".to_owned(), map([("jukebox", station)])),
+        (
+            "profiles".to_owned(),
+            Yaml::Map(vec![(options.profile.clone(), Yaml::Map(profile))]),
+        ),
+        // The PoC's "back" is the first key of every screen but the main one, where that key is dark.
+        (
+            "templates".to_owned(),
+            map([("main", map([("slots", map([("back", back)]))]))]),
+        ),
+    ];
+    if settings
+        .playlist
+        .as_ref()
+        .and_then(|playlist| playlist.autoplay)
+        == Some(true)
+    {
+        sections.push((
+            "behaviours".to_owned(),
+            map([("playlist", map([("core.on-enter", "play".into())]))]),
+        ));
+        notes.push(
+            "settings.playlist.autoplay is `behaviours.playlist.core.on-enter: play`; it has nothing to act on \
+             until a source has playlists."
+                .to_owned(),
+        );
+    }
+    let favourites = map([
+        ("name", "Ulubione utwory".into()),
+        ("smart", map([("favourites-of", "profile".into())])),
+    ]);
+    sections.push(("collections".to_owned(), map([("favourites", favourites)])));
+    let recorded = (options.story_say.as_ref())
+        .zip(options.story_recording.as_ref())
+        .filter(|_| limit_asked);
+    if let Some((words, file)) = recorded {
+        let language = options.language.as_deref().unwrap_or_default();
+        let recording = map([
+            ("language", language.into()),
+            ("text", words.trim().into()),
+            ("file", file.into()),
+        ]);
+        sections.push((
+            "speech".to_owned(),
+            map([("recorded", Yaml::List(vec![recording]))]),
+        ));
+        notes.push(format!(
+            "The recording of the limit's words is named as {file}: copy it from the PoC's media folder into \
+             the folder of these documents, under that path."
+        ));
+    }
+    if !rules.is_empty() {
+        sections.push(("rules".to_owned(), Yaml::Map(rules)));
+    }
+    let household = crate::yaml::document(
+        "Written by jukelet-poc-migration from the configuration of the proof of concept (C-16).\n\
+         The household, its devices and its rules. It is a hand-written document of the layer `files` from now \
+         on:\nthe program never rewrites it (ADR 0005), and a later run of the migration refuses to replace it \
+         unless told to.",
+        &sections,
+    );
+
+    // The document of the screens.
+    let written: Vec<(String, Yaml)> = (screens.iter())
+        .map(|screen| {
+            let mut fields = vec![("name".to_owned(), Yaml::from(&screen.name))];
+            if !screen.behaviours.is_empty() {
+                fields.push((
+                    "behaviours".to_owned(),
+                    Yaml::Map(screen.behaviours.clone()),
+                ));
+            }
+            if !screen.placements.is_empty() {
+                fields.push((
+                    "placements".to_owned(),
+                    Yaml::Map(screen.placements.clone()),
+                ));
+            }
+            (screen.key.clone(), Yaml::Map(fields))
+        })
+        .collect();
+    let screens_text = crate::yaml::document(
+        "Written by jukelet-poc-migration from the configuration of the proof of concept (C-16).\n\
+         The main screen, a screen for each genre and one for each collection inside a genre.",
+        &[
+            ("schema".to_owned(), Yaml::Number(1)),
+            ("screens".to_owned(), Yaml::Map(written)),
+        ],
+    );
+
+    // What is said of the rest of the PoC's file.
+    notes.push(format!(
+        "main.layout ({} rows of {} keys) is not carried over: a surface's grid is its device's, and the screens \
+         are laid out for it.",
+        config.main.layout.rows, config.main.layout.cols
+    ));
+    if let Some(buttons) = config
+        .main
+        .buttons
+        .as_ref()
+        .filter(|buttons| !buttons.is_empty())
+    {
+        notes.push(format!(
+            "main.buttons ({} of them) is checked by the PoC's loader and used by nothing in its program; it is \
+             not carried over.",
+            buttons.len()
+        ));
+    }
+    if !pictures.is_empty() {
+        notes.push(format!(
+            "{} pictures are named by the paths the PoC has them at, below its folder. --pictures-from copies \
+             them into the folder of these documents, under the same paths; `jukelet config check` names each \
+             that is missing.",
+            pictures.len()
+        ));
+    }
+    notes.push(
+        "The now-playing picture that the PoC draws on its play and pause key is not carried over: the key \
+         shows ⏸ and ▶️. A placement or a slot with `widget: now-playing` shows what plays."
+            .to_owned(),
+    );
+    pending.sort_by(|a, b| a.kind.cmp(b.kind));
+
+    let placements = |keep: &dyn Fn(&Yaml) -> bool| -> usize {
+        (screens.iter())
+            .flat_map(|screen| &screen.placements)
+            .filter(|(_, placement)| keep(placement))
+            .count()
+    };
+    let has = |placement: &Yaml, key: &str| match placement {
+        Yaml::Map(fields) => fields.iter().any(|(field, _)| field == key),
+        _ => false,
+    };
+    let carried = vec![
+        ("screens", screens.len()),
+        (
+            "keys that open a screen",
+            placements(&|placement| has(placement, "screen")),
+        ),
+        (
+            "keys of the PoC's main screen (playback, volume, favourites)",
+            7,
+        ),
+        ("local files", files),
+        ("radio stations", stations.len()),
+        (
+            "items of Spotify (written, though no node applies them yet)",
+            if options.spotify == Spotify::Write {
+                placements(&|placement| {
+                    matches!(placement, Yaml::Map(fields) if fields.iter().any(|(field, value)| {
+                        field == "item" && has(value, "uri")
+                    }))
+                })
+            } else {
+                0
+            },
+        ),
+        ("pictures", pictures.len()),
+        (
+            "rules",
+            usize::from(sections.iter().any(|(key, _)| key == "rules")),
+        ),
+    ];
+
+    let pending_text = pending_document(&pending);
+    let mut migration = Migration {
+        files: vec![
+            (HOUSEHOLD, household),
+            (SCREENS, screens_text),
+            (PENDING, pending_text),
+        ],
+        carried,
+        pending,
+        notes,
+        pictures: pictures.into_iter().collect(),
+    };
+    let report = crate::report::text(&migration);
+    migration.files.push((REPORT, report));
+    Ok(migration)
+}
+
+/// The file of pending elements: YAML, and no document of the layer.
+fn pending_document(pending: &[Pending]) -> String {
+    let list = (pending.iter())
+        .map(|element| {
+            let mut fields = vec![
+                ("kind".to_owned(), Yaml::from(element.kind)),
+                ("from".to_owned(), Yaml::from(&element.from)),
+                ("at".to_owned(), Yaml::from(&element.at)),
+                ("reason".to_owned(), Yaml::from(&element.reason)),
+                ("waits-for".to_owned(), Yaml::from(element.waits_for)),
+            ];
+            if let Some(write) = &element.write {
+                fields.push(("write".to_owned(), write.clone()));
+            }
+            if let Some(poc) = &element.poc {
+                fields.push(("poc".to_owned(), poc.clone()));
+            }
+            Yaml::Map(fields)
+        })
+        .collect();
+    crate::yaml::document(
+        "Written by jukelet-poc-migration: what the configuration of the proof of concept holds and the\n\
+         documents beside this file do not hold yet. It is not a document of the configuration: the layer\n\
+         `files` reads files that end in `.yaml` or `.yml`, and this one does not.\n\
+         \n\
+         Each element says where it is in the PoC's configuration (`from`), where it belongs in Jukelet's\n\
+         (`at`), why it is not there (`reason`) and what it waits for (`waits-for`). `write` is what is to be\n\
+         written at that place, in the schema's form where the schema's draft fixes one: an item of Spotify as\n\
+         `{ source: spotify, uri: … }`, an override of an item as its values with the item they are for, since\n\
+         the key of `items` is an identifier that only the source's plugin can say. `poc` is what the PoC's\n\
+         configuration says where Jukelet has no form for it yet.\n\
+         \n\
+         The PoC's config.yaml stays the source: a later run of the migration, by a version that knows the\n\
+         Spotify source, writes these elements into the documents.",
+        &[("pending".to_owned(), Yaml::List(list))],
+    )
+}
