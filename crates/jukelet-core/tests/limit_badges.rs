@@ -468,3 +468,63 @@ fn the_words_of_a_feedback_are_in_a_language_of_the_nodes_messages() {
         ]
     );
 }
+
+/// Mia is spoken to in Polish, and the stories once closed say so in Polish.
+fn saying(after: Option<u32>) -> Config {
+    let mut rules = closed("limit", after);
+    rules["stories-closed"]["then"][0]["feedback"]["say"] =
+        json!({ "pl": "Na dziś bajki się skończyły." });
+    let mut written = document(rules);
+    written["profiles"]["mia"]["language"] = json!("pl");
+    validate(&serde_json::from_value(written).unwrap()).expect("the document is valid")
+}
+
+#[test]
+fn a_queue_that_a_limit_ends_by_itself_says_nothing() {
+    let (mut core, _) = start(&saying(Some(1)));
+    // The collection's list, whose first story plays with the other after it; then it counts once it is heard, and
+    // the stories are closed.
+    let (_, list) = tiles(&press(&mut core, TALES_KEY)).unwrap();
+    assert_eq!(list[1].label, "Wolf");
+    let play = played(&press(&mut core, 1)).expect("the collection plays");
+    core.step(Input::TransportChanged {
+        output: output(),
+        play,
+        state: Transport::Playing,
+    });
+    core.step(Input::PositionChanged {
+        output: output(),
+        play,
+        elapsed_ms: 59_000,
+        duration_ms: Some(60_000),
+    });
+    // It ends by itself: the next story of the queue is refused, and no one pressed anything.
+    let ended = core.step(Input::TransportChanged {
+        output: output(),
+        play,
+        state: Transport::Stopped,
+    });
+    assert!(limited(&ended), "{ended:?}");
+    assert_eq!(said(&ended), []);
+    // A press on the other story is refused and hears the words.
+    assert_eq!(said(&press(&mut core, 2)).len(), 1);
+}
+
+#[test]
+fn a_volume_ceiling_says_nothing() {
+    let rules = json!({ "quiet": {
+        "scope": { "profile": "mia" },
+        "then": [ {
+            "restrict": { "volume.max": 40 },
+            "feedback": { "badge": "max", "say": { "pl": "Głośniej nie można." } }
+        } ]
+    } });
+    let problems = validate(&serde_json::from_value(document(rules)).unwrap()).unwrap_err();
+    assert!(
+        problems
+            .iter()
+            .any(|problem| problem.path == "rules.quiet.then.0.feedback.say"
+                && problem.message.starts_with("volume.max says nothing")),
+        "{problems:?}"
+    );
+}

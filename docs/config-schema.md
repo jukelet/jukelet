@@ -1170,16 +1170,18 @@ rules:
     or `except`); `unlock: []` and a series the configuration does not have are errors.
 - `feedback: { badge }` is `limit`, `lock` or `max`; without it `lock` for `play`, `explore` and `unlock` and `max` for
   `volume.max` (D97). `explore` and `unlock` do not take `max`.
-- Since row D4 (F-RULE-5, D110), `feedback` may take `say`, the household's own words by language tag, as
-  `say: { pl: "To już wszystkie bajki na dziś.", en: "No more stories today." }`. A press that the restriction refuses
-  (`Event::PlayRefused` of an item, a folder or a collection, `Event::ScreenRefused`, `Event::ExploreRefused`) hears
-  the words in the language of the station's active profile, in its voice, as "Speech as built" says: an announcement
-  of the kind `refusal`, with the priority 2, that waits at most 10 s, once a press. Without words in that language,
-  or for a refusal of a rule's action, which no one pressed, nothing is said, and the badge is the feedback. A tag's
-  primary subtag is `en` or `pl`, the languages of the node's messages; the words are said without the spaces around
-  them and are not empty; two tags of one language are an error. The core holds no words of its own for a refusal:
-  they are the household's (D110). The words are made ahead of time with the core's messages, so that they are said
-  offline too, and a recording of the same text is said instead of them.
+- Since row D4 (F-RULE-5, D110), `feedback` may take `say`, the household's own words by language tag, as `say: { pl:
+  "To już wszystkie bajki na dziś.", en: "No more stories today." }`. A press that the restriction refuses
+  (`Event::PlayRefused` of an item, a folder or a collection, `Event::ScreenRefused`, `Event::ExploreRefused`) hears the
+  words in the language of the station's active profile, in its voice, as "Speech as built" says: an announcement of the
+  kind `refusal`, with the priority 2, that waits at most 10 s, once a press; the profile is the one that pressed, also
+  when a rule of the same moment switches it. Without words in that language, for a refusal of a rule's action, and for
+  the next item of a queue that goes on by itself, which no one pressed, nothing is said, and the badge is the feedback.
+  `volume.max` takes no `say`: a press at its ceiling is no refusal, and the keys show `max`. A tag's primary subtag is
+  `en` or `pl`, the languages of the node's messages; the words are said without the spaces around them and are not
+  empty; two tags of one language are an error. The core holds no words of its own for a refusal: they are the
+  household's (D110). The words are made ahead of time with the core's messages, so that they are said offline too, and
+  a recording of the same text is said instead of them.
 - Since row B4 (D145), a `play: deny` whose feedback is `limit` shows before a press: the key of an item it denies to
   the active profile shows 🌙 (the badge `limit`) while it does, and so does the key of a folder or another container it
   denies, of a collection whose items it all denies (or the container whose entries it lists; never one of favourites),
