@@ -128,7 +128,9 @@ the proof of concept, the program the reference household ran before Jukelet, in
 [section 9 of the configuration schema](docs/config-schema.md) says what becomes what. Its tests use a made-up
 configuration (`tools/poc-migration/tests/fixtures/config.yaml`) and compare what it writes with the files beside
 it, which `JUKELET_UPDATE_EXPECTED=1 cargo test -p jukelet-poc-migration` writes again after a change of the mapping.
-Nothing of a real household's configuration belongs in the repository.
+It reads what it wrote with the code of `jukelet config check` before it puts a file in its place, which is why it
+depends on `jukelet-host`; nothing depends on it. Nothing of a real household's configuration belongs in the
+repository.
 
 `cargo deny` needs [cargo-deny](https://github.com/EmbarkStudios/cargo-deny). CI also builds the portable crates
 for `xtensa-esp32s3-none-elf`, which needs Espressif's compiler (installed with
