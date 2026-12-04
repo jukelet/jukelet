@@ -12,6 +12,15 @@
 mod api;
 pub use api::Media;
 
+/// What a sound is for: the announcement it becomes once it is made (F-ACT-11).
+struct Said {
+    output: ConfigKey,
+    kind: String,
+    priority: u8,
+    within_ms: u64,
+    surface: Option<SurfaceId>,
+}
+
 #[cfg(test)]
 mod tests;
 
@@ -20,7 +29,9 @@ use crate::clock::{Clock, Zone};
 use crate::connectivity::{Host, Probe};
 use crate::http;
 use crate::identity::Identity;
+use crate::messages::Messages;
 use crate::pictures::{self as named, Origin as Had, Pictures};
+use crate::speech::{Job, Made, Speech};
 use jukelet_api::playback::Now;
 use jukelet_api::station::Blocking;
 use jukelet_api::stream;
@@ -28,6 +39,7 @@ use jukelet_api::surface::Shown;
 use jukelet_core::announce::Unspoken;
 use jukelet_core::config::{self, Config, ItemAtSource, PluginInstance, Shift, Station};
 use jukelet_core::letters;
+use jukelet_core::message::{Language, Message};
 use jukelet_core::series::{ListedEntry, ListedSeason};
 use jukelet_core::storage::{MemoryStore, Record, Store, StoreError};
 use jukelet_core::time::Confidence;
@@ -330,6 +342,10 @@ pub struct Node {
     sending: Arc<std::sync::atomic::AtomicUsize>,
     /// How many requests were sent whose answers the node has not taken yet.
     unanswered: usize,
+    /// The core's messages in each of their languages, as the node says them (ADR 0034).
+    messages: Result<Messages, String>,
+    /// The engines that make the sound of what the node says, and the sounds they made (F-ACT-11).
+    speech: Speech<(Said, String)>,
     checking: bool,
     waiting: VecDeque<PinJob>,
     /// Whether the node gives the core what it kept before, when a lock that comes back is not a new one.
@@ -655,6 +671,12 @@ impl Node {
             requests: mpsc::channel(),
             sending: Arc::default(),
             unanswered: 0,
+            messages: Messages::new(),
+            // Until the program that runs the node gives it a place in its state folder, the sounds are kept for as
+            // long as the system keeps its temporary files.
+            speech: Speech::new(
+                std::env::temp_dir().join(format!("jukelet-speech-{}", std::process::id())),
+            ),
             checking: false,
             waiting: VecDeque::new(),
             restoring: false,
@@ -947,6 +969,118 @@ impl Node {
         self.step(Input::WebhookCalled { hook });
         self.pump();
         true
+    }
+
+    /// Says `message` on the output of `station`, in the language and the voice of its active profile (F-ACT-11): the
+    /// sound is made by the voice's engine, or taken from the sounds made before, and announced on the output as
+    /// `kind` with `priority`, if the output is free within `within`. What came of it is said in the events and, when
+    /// it was not spoken, in the log; `surface` is the one whose press asked for it.
+    pub fn say(
+        &mut self,
+        station: ConfigKey,
+        message: Message,
+        kind: String,
+        priority: u8,
+        within: Duration,
+        surface: Option<SurfaceId>,
+    ) {
+        self.step(Input::Say {
+            station,
+            message,
+            kind,
+            priority,
+            within_ms: u64::try_from(within.as_millis()).unwrap_or(u64::MAX),
+            surface,
+        });
+        self.pump();
+    }
+
+    /// Keeps the sounds of what the node says in `folder`, the node's state folder's own, so that what was said once is
+    /// said again without its engine, also after a restart.
+    pub fn use_speech_folder(&mut self, folder: PathBuf) {
+        self.speech.keep_in(folder);
+    }
+
+    /// Asks for the sound of `message` in `language` and the voice `voice`, for an announcement as `said` says it; or
+    /// answers at once why it cannot be made.
+    fn speak(
+        &mut self,
+        said: Said,
+        message: &Message,
+        language: Language,
+        voice: &ConfigKey,
+    ) -> Option<Input> {
+        let text = (self.messages.as_ref())
+            .map_err(|reason| format!("the core's messages cannot be read: {reason}"))
+            .and_then(|messages| messages.format(language, message));
+        let made = text.and_then(|text| match self.config.voices.get(voice) {
+            Some(voice) => Ok((voice.clone(), text)),
+            None => Err(format!("the configuration has no voice '{voice}' any more")),
+        });
+        match made {
+            Ok((voice, text)) => {
+                self.speech.ask(Job {
+                    voice,
+                    language,
+                    text: text.clone(),
+                    then: (said, text),
+                });
+                None
+            }
+            Err(reason) => Some(Input::NotSaid {
+                output: said.output,
+                surface: said.surface,
+                reason,
+            }),
+        }
+    }
+
+    /// Announces the sounds the engines made, and gives the core the reason of those they could not make.
+    fn take_speech(&mut self) {
+        for made in self.speech.take() {
+            self.spoken(made);
+        }
+    }
+
+    fn spoken(&mut self, made: Made<(Said, String)>) {
+        let (said, title) = made.then;
+        let input = match made.result {
+            Ok(path) => Input::Announce {
+                request: jukelet_core::announce::Request {
+                    output: said.output,
+                    clip: jukelet_core::announce::Clip {
+                        forms: vec![Form::LocalFile {
+                            path: path.to_string_lossy().into_owned(),
+                            encoding: Encoding {
+                                container: "wav".parse().ok(),
+                                codec: "pcm".parse().ok(),
+                            },
+                        }],
+                        title,
+                    },
+                    kind: said.kind,
+                    priority: said.priority,
+                    within_ms: said.within_ms,
+                    surface: said.surface,
+                },
+            },
+            Err(reason) => Input::NotSaid {
+                output: said.output,
+                surface: said.surface,
+                reason,
+            },
+        };
+        self.step(input);
+    }
+
+    /// Waits until the engines have made every sound asked for, at most `timeout`, and announces them. For tests only,
+    /// with the feature `test-support`: it blocks the node's thread.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn wait_for_speech(&mut self, timeout: Duration) {
+        for made in self.speech.wait(timeout) {
+            self.spoken(made);
+        }
+        self.pump();
     }
 
     /// Gives the core the answers of the HTTP requests that came.
@@ -1793,6 +1927,7 @@ impl Node {
         self.take_pictures();
         self.take_pin_checks();
         self.take_requests();
+        self.take_speech();
         let mut handled = 0;
         loop {
             // Taken out in its own statement, so that the queue is free while the report is handled.
@@ -2237,6 +2372,12 @@ impl Node {
                                 },
                                 // A newer one of its kind is said instead.
                                 Unspoken::Replaced => String::new(),
+                                Unspoken::NoVoice => {
+                                    "the profile has no voice, nor has the household".to_owned()
+                                }
+                                Unspoken::NotMade(reason) => {
+                                    format!("its sound cannot be made: {reason}")
+                                }
                             };
                             if !why.is_empty() {
                                 self.log.push(format!(
@@ -2474,6 +2615,27 @@ impl Node {
                     request,
                 }) => {
                     if let Some(answer) = self.send_request(rule, station, request) {
+                        checked.push(answer);
+                    }
+                }
+                CoreOutput::Effect(Effect::Speak {
+                    output,
+                    message,
+                    language,
+                    voice,
+                    kind,
+                    priority,
+                    within_ms,
+                    surface,
+                }) => {
+                    let said = Said {
+                        output,
+                        kind,
+                        priority,
+                        within_ms,
+                        surface,
+                    };
+                    if let Some(answer) = self.speak(said, &message, language, &voice) {
                         checked.push(answer);
                     }
                 }

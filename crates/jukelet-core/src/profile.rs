@@ -49,6 +49,9 @@ pub struct Profile {
     /// The language of the profile, as a language tag (`pl`), or the household's where the profile has none of its
     /// own; none where neither has one. Its alphabet is what a search by letters shows (F-EXP-4, D119).
     pub language: Option<String>,
+    /// The voice the profile is spoken to in, by its key in the configuration's voices, or the household's where the
+    /// profile has none of its own; none where neither has one, and the node does not speak to it (F-ACT-11).
+    pub voice: Option<ConfigKey>,
 }
 
 /// What of the library of screens a profile sees (F-SCR-1, F-SCR-3): the screens attached to it, the placements it
@@ -120,6 +123,7 @@ impl Profile {
             stays_while_playing: false,
             screens: ProfileScreens::default(),
             language: None,
+            voice: None,
         }
     }
 

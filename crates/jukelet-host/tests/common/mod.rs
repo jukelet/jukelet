@@ -434,8 +434,12 @@ impl Plugins for Simulators {
             .flatten()
             .filter_map(|word| word.as_str().map(String::from))
             .collect();
+        // With `local-files: true`, the device plays files of the node itself, as a speaker the node drives does.
+        let local_files =
+            (settings.get("local-files")).is_some_and(|local| local.as_bool() == Some(true));
         let accepts = AcceptedForms {
             http_schemes: schemes.into_iter().map(Into::into).collect(),
+            local_files,
             containers: plays.clone(),
             codecs: plays,
             ..AcceptedForms::default()

@@ -23,4 +23,5 @@ mod proxy;
 #[cfg(feature = "test-support")]
 pub use http::reach_a_test_server;
 pub mod server;
+pub mod speech;
 pub mod storage;

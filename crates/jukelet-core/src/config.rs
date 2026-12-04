@@ -32,6 +32,7 @@ use crate::rules::{
     PlaybackEvent, Restriction, Rule as RuleSetup, Rules, Scope, Trigger,
 };
 use crate::series::{Correction, Order, Pattern, SeriesSetup};
+use crate::speech::{self, SpeechDocument, Voice};
 use crate::tree::{Defined, TreeSetup};
 use crate::volume::LOUDEST;
 use alloc::boxed::Box;
@@ -100,6 +101,9 @@ pub struct Document {
     /// Named lists of steps that a press and a rule run (F-ACT-5, D126 to D128).
     #[serde(default)]
     pub scenes: BTreeMap<ConfigKey, SceneDocument>,
+    /// The voices the node speaks in (F-ACT-11, D109).
+    #[serde(default)]
+    pub speech: Option<SpeechDocument>,
 }
 
 /// A scene as written: its steps, in order (F-ACT-5).
@@ -504,6 +508,9 @@ pub struct HouseholdDocument {
     /// The household's language, as a language tag (`pl`, `en-GB`): the language of a profile that names none (D119).
     #[serde(default)]
     pub language: Option<String>,
+    /// The household's voice, by its key in `speech.voices`: the voice of a profile that names none.
+    #[serde(default)]
+    pub voice: Option<ConfigKey>,
 }
 
 /// The household's times of the gestures, as written: `600ms`, `1s`.
@@ -1112,6 +1119,9 @@ pub struct ProfileDocument {
     /// The profile's language, as a language tag (`pl`); without it, the household's (D119).
     #[serde(default)]
     pub language: Option<String>,
+    /// The profile's voice, by its key in `speech.voices`; without it, the household's.
+    #[serde(default)]
+    pub voice: Option<ConfigKey>,
     /// The ceiling of the volume keys of a station that has this profile (F-RULE-3). Without it, they go up to 100.
     #[serde(default)]
     pub volume: Option<VolumeDocument>,
@@ -1428,6 +1438,8 @@ pub struct Config {
     pub timezone: Option<String>,
     /// The HTTP requests that rules send, by their keys (F-ACT-4).
     pub requests: BTreeMap<ConfigKey, Request>,
+    /// The voices the node speaks in, by their keys (F-ACT-11).
+    pub voices: BTreeMap<ConfigKey, Voice>,
 }
 
 /// A station of the node: a place with its surfaces, its output and the profiles that listen there (ADR 0013).
@@ -2836,6 +2848,21 @@ pub fn validate_with(
     let household_language = (document.household.as_ref())
         .and_then(|household| household.language.as_ref())
         .filter(|written| self::language("household.language", written, &mut problem));
+    let voices = speech::voices(document.speech.as_ref(), &mut problem);
+    let written_voices = document.speech.as_ref().map(|speech| &speech.voices);
+    let voice = |path: &str, key: &ConfigKey, problem: &mut dyn FnMut(String, String)| {
+        let known = written_voices.is_some_and(|voices| voices.contains_key(key));
+        if !known {
+            problem(
+                path.into(),
+                format!("there is no voice '{key}' in speech.voices"),
+            );
+        }
+        known
+    };
+    let household_voice = (document.household.as_ref())
+        .and_then(|household| household.voice.as_ref())
+        .filter(|key| voice("household.voice", key, &mut problem));
     let mut profiles = BTreeMap::new();
     for (key, profile) in &document.profiles {
         let icon = (profile.icon.as_ref())
@@ -2851,6 +2878,11 @@ pub fn validate_with(
         known.language = (profile.language.as_ref())
             .filter(|written| self::language(&path, written, &mut problem))
             .or(household_language)
+            .cloned();
+        let path = format!("profiles.{key}.voice");
+        known.voice = (profile.voice.as_ref())
+            .filter(|written| voice(&path, written, &mut problem))
+            .or(household_voice)
             .cloned();
         if let Some(SwitchDocument {
             pin: Some(PinDocument::Required),
@@ -3160,6 +3192,7 @@ pub fn validate_with(
             timezone: (document.household.as_ref())
                 .and_then(|household| household.timezone.clone()),
             requests,
+            voices,
         }),
         false => Err(problems),
     }

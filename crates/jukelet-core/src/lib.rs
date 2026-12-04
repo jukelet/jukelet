@@ -33,6 +33,7 @@ pub mod rule_log;
 pub mod rules;
 pub mod schedule;
 pub mod series;
+pub mod speech;
 pub mod storage;
 pub mod time;
 pub(crate) mod timer;
@@ -249,6 +250,24 @@ pub enum Input {
     /// The incoming webhook `hook` was called with its token (F-ACT-4, D45): the rules it triggers fire, on each
     /// station they bind.
     WebhookCalled { hook: Slug },
+    /// Say `message` on the output of `station`, in the language and the voice of its active profile (F-ACT-11): the
+    /// core answers with [`Effect::Speak`], or says that it cannot speak there when the profile has no voice. `kind`,
+    /// `priority` and `within_ms` are those of the announcement it becomes ([`announce::Request`]); `surface` is the
+    /// one whose press asked for it.
+    Say {
+        station: ConfigKey,
+        message: message::Message,
+        kind: String,
+        priority: u8,
+        within_ms: u64,
+        surface: Option<SurfaceId>,
+    },
+    /// The host could not make the sound of an [`Effect::Speak`], and why: the announcement is not spoken.
+    NotSaid {
+        output: ConfigKey,
+        surface: Option<SurfaceId>,
+        reason: String,
+    },
     /// What came of an [`Effect::SendRequest`], of a rule or of a press (`rule` none): the status the server answered,
     /// or why there was no answer (F-ACT-4).
     RequestDone {
@@ -960,6 +979,18 @@ pub enum Effect {
         rule: Option<ConfigKey>,
         station: ConfigKey,
         request: ConfigKey,
+    },
+    /// Make the sound of `message`, in `language` and with the configuration's voice `voice`, and announce it on
+    /// `output` with [`Input::Announce`]; or say with [`Input::NotSaid`] why it cannot be made (F-ACT-11, ADR 0021).
+    Speak {
+        output: ConfigKey,
+        message: message::Message,
+        language: message::Language,
+        voice: ConfigKey,
+        kind: String,
+        priority: u8,
+        within_ms: u64,
+        surface: Option<SurfaceId>,
     },
 }
 
@@ -4340,6 +4371,47 @@ impl Core {
                 self.occurred.push((Occurrence::Called(hook.clone()), 0));
                 vec![Output::Event(Event::WebhookCalled { hook })]
             }
+            Input::Say {
+                station,
+                message,
+                kind,
+                priority,
+                within_ms,
+                surface,
+            } => {
+                let Some(s) = self.station(&station) else {
+                    return Vec::new();
+                };
+                let station = &self.stations[s];
+                let output = station.output.clone();
+                let profile = station.active_profile();
+                match &profile.voice {
+                    Some(voice) => vec![Output::Effect(Effect::Speak {
+                        output,
+                        message,
+                        language: message::Language::of(profile.language.as_deref()),
+                        voice: voice.clone(),
+                        kind,
+                        priority,
+                        within_ms,
+                        surface,
+                    })],
+                    None => vec![Output::Event(Event::NotSpoken {
+                        output,
+                        surface,
+                        reason: announce::Unspoken::NoVoice,
+                    })],
+                }
+            }
+            Input::NotSaid {
+                output,
+                surface,
+                reason,
+            } => vec![Output::Event(Event::NotSpoken {
+                output,
+                surface,
+                reason: announce::Unspoken::NotMade(reason),
+            })],
             Input::ResetCounter { profile, counter } => {
                 match self.counters.reset(&profile, &counter) {
                     Some(write) => {
