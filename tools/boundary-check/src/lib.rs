@@ -64,7 +64,7 @@ pub fn layer(name: &str) -> Option<Layer> {
         // The SDK is what a plugin author builds against: the contract and nothing behind it.
         "jukelet-sdk" => (false, &["jukelet-plugin-api"]),
         // Repository tooling stands outside the layers and uses none of them.
-        "jukelet-boundary-check" => (false, &[]),
+        name if TOOLING.contains(&name) => (false, &[]),
         // The portable protocol part of a first-party plugin (ADR 0003): what the device speaks, without a
         // transport, so that the plugin on a host and the firmware can share it.
         _ if protocol_part(name) => (true, &["jukelet-plugin-api"]),
@@ -79,6 +79,11 @@ pub fn layer(name: &str) -> Option<Layer> {
         links_plugins: name == "jukeletd",
     })
 }
+
+/// Repository tooling (ADR 0019, `tools/`): programs for work on the repository and, with the migration of the
+/// PoC's configuration (C-16), on the reference household. None is part of what is released, and none is core
+/// code: the migration names the output of the household it migrates.
+pub const TOOLING: &[&str] = &["jukelet-boundary-check", "jukelet-poc-migration"];
 
 /// A workspace crate as far as the check needs it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -229,7 +234,7 @@ pub fn core_code(crate_name: &str) -> bool {
         && crate_name != SIMULATORS;
     layer(crate_name).is_some_and(|layer| !layer.links_plugins)
         && !plugin
-        && crate_name != "jukelet-boundary-check"
+        && !TOOLING.contains(&crate_name)
 }
 
 /// Whether a first-party plugin is an output, as the first words of its description say. The description is the
@@ -657,6 +662,7 @@ mod tests {
             "jukelet-plugin-sonos",
             "jukelet-plugin-streamdeck-protocol",
             "jukelet-boundary-check",
+            "jukelet-poc-migration",
             "jukelet-new",
         ] {
             assert!(!core_code(name), "{name}");

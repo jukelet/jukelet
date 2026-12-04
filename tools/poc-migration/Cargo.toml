@@ -1,0 +1,21 @@
+[package]
+name = "jukelet-poc-migration"
+description = "Repository tooling: turns the configuration of the proof of concept into documents of the layer `files` (C-16)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { workspace = true, features = ["std"] }
+serde-saphyr = { workspace = true }
+unicode-normalization = { workspace = true, features = ["std"] }
+
+[dev-dependencies]
+# The tests read what the tool writes as `jukelet config check` reads it.
+jukelet-host = { workspace = true }

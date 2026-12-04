@@ -1198,6 +1198,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "jukelet-poc-migration"
+version = "0.0.0"
+dependencies = [
+ "jukelet-host",
+ "serde",
+ "serde-saphyr",
+ "unicode-normalization",
+]
+
+[[package]]
 name = "jukelet-render"
 version = "0.0.0"
 dependencies = [
