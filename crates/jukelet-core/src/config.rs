@@ -3347,14 +3347,17 @@ fn rule_counter(
 ) -> Option<Counter> {
     let grace_ms = match &written.grace {
         None => Some(0),
-        Some(grace) => match millis(grace).filter(|ms| *ms <= LONGEST_GRACE_S * 1000) {
+        // As `180s`, `500ms` or `3m`, the forms a template's duration takes (D131).
+        Some(grace) => match (millis(grace).or_else(|| seconds(grace)?.checked_mul(1000)))
+            .filter(|ms| *ms <= LONGEST_GRACE_S * 1000)
+        {
             Some(ms) => Some(u64::from(ms)),
             None => {
                 problem(
                     format!("{at}.grace"),
                     format!(
-                        "a grace period is a whole number of seconds or milliseconds, as 180s, up to \
-                         {LONGEST_GRACE_S}s; found '{grace}'"
+                        "a grace period is a whole number of milliseconds, seconds or minutes, as 180s, \
+                         up to {LONGEST_GRACE_S}s; found '{grace}'"
                     ),
                 );
                 None

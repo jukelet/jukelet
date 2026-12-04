@@ -1,8 +1,8 @@
 //! Rule templates (ADR 0009, D37, D131): a rule with holes, and the values a rule fills them with.
 //!
 //! The section `rule-templates` names templates; each has `parameters` and a `rule`, an ordinary rule without a
-//! `scope` whose values may be **holes**: a text that is `$` and a parameter's name, or `$rule`, the key of the rule
-//! made from the template. A hole is a whole value, never part of a text. A rule of the section `rules` that writes
+//! `scope` whose values may be **holes**: a text that is `$` and a parameter's name, or `$rule`, the name of the key
+//! of the rule made from the template. A hole is a whole value, never part of a text. A rule of the section `rules` that writes
 //! `template` names one, gives its values in `with`, and writes its own `scope`:
 //!
 //! ```yaml
@@ -52,7 +52,7 @@ enum Kind {
     /// A whole number, within `min` and `max`.
     Number,
     Boolean,
-    /// A time, as `90s`, `20m`, `2h` or `500ms`, within `min` and `max`.
+    /// A time, as `90s`, `20m` or `2h`, within `min` and `max`: what every time of a rule reads.
     Duration,
     /// A time of day, as `HH:MM`.
     Time,
@@ -103,7 +103,7 @@ impl Kind {
             },
             Kind::Duration => match value.as_str().and_then(duration_ms) {
                 Some(ms) => Ok(Some(i128::from(ms))),
-                None => Err("a time, as 90s, 20m, 2h or 500ms, up to a day".into()),
+                None => Err("a time, as 90s, 20m or 2h, up to a day".into()),
             },
             Kind::Boolean => match value.is_boolean() {
                 true => Ok(None),
@@ -529,7 +529,11 @@ fn make(
         }
     }
     let mut values = BTreeMap::new();
-    values.insert(String::from(RULE_HOLE), Some(Value::String(key.into())));
+    // The name of the rule's key, without the namespace of a pack, which a counter's name does not take.
+    let name = key
+        .parse::<ConfigKey>()
+        .map_or(key.into(), |key| key.name().to_string());
+    values.insert(String::from(RULE_HOLE), Some(Value::String(name)));
     for (name, parameter) in &template.parameters {
         let value = match (given.get(name), &parameter.default) {
             (Some(value), _) => match parameter.check(value) {
@@ -593,20 +597,17 @@ fn fill(value: &Value, values: &BTreeMap<String, Option<Value>>) -> Option<Value
     }
 }
 
-/// A duration as a parameter writes it, in milliseconds: `500ms`, `90s`, `20m`, `2h`, up to a day.
+/// A duration as a parameter writes it, in milliseconds: `90s`, `20m`, `2h`, up to a day. Milliseconds are left out,
+/// since not every time of a rule takes them (`catch-up` does not).
 fn duration_ms(written: &str) -> Option<u64> {
-    let (digits, factor) = if let Some(digits) = written.strip_suffix("ms") {
-        (digits, 1)
-    } else {
-        let unit = written.chars().last()?;
-        let factor = match unit {
-            's' => 1000,
-            'm' => 60_000,
-            'h' => 3_600_000,
-            _ => return None,
-        };
-        (written.strip_suffix(unit)?, factor)
+    let unit = written.chars().last()?;
+    let factor = match unit {
+        's' => 1000,
+        'm' => 60_000,
+        'h' => 3_600_000,
+        _ => return None,
     };
+    let digits = written.strip_suffix(unit)?;
     // Digits only: the number parser would also take a sign.
     if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
@@ -745,6 +746,21 @@ mod tests {
     }
 
     #[test]
+    fn the_hole_of_the_rule_is_the_name_of_its_key() {
+        let mut written = document(json!({
+            "rule-templates": {
+                "own": { "rule": { "counter": { "name": "$rule" } } },
+            },
+            "rules": { "kids/stories": { "scope": "household", "template": "own" } },
+        }));
+        assert_eq!(expand(&mut written).problems, []);
+        assert_eq!(
+            written["rules"]["kids/stories"]["counter"]["name"],
+            json!("stories")
+        );
+    }
+
+    #[test]
     fn parameters_are_checked_by_their_kind() {
         let parameter = |kind| Parameter {
             kind,
@@ -754,7 +770,7 @@ mod tests {
             max: None,
         };
         assert!(parameter(Kind::Duration).check(&json!("20m")).is_ok());
-        assert!(parameter(Kind::Duration).check(&json!("500ms")).is_ok());
+        assert!(parameter(Kind::Duration).check(&json!("500ms")).is_err());
         assert!(parameter(Kind::Duration).check(&json!("25h")).is_err());
         assert!(parameter(Kind::Duration).check(&json!("-5s")).is_err());
         assert!(parameter(Kind::Time).check(&json!("07:30")).is_ok());

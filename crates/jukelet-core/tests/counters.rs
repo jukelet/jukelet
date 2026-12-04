@@ -521,7 +521,7 @@ fn counters_written_wrong_are_refused_where_they_are() {
     for (path, expected) in [
         (
             "rules.first.grace",
-            "a grace period is a whole number of seconds",
+            "a grace period is a whole number of milliseconds, seconds or minutes",
         ),
         (
             "rules.first.counter.window",

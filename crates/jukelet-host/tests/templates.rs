@@ -47,7 +47,7 @@ fn every_built_in_template_makes_a_rule_the_node_reads() {
   sam-a-day:
     scope: { profile: family }
     template: daily-count-limit
-    with: { limit: 1, items: [ { source: catalogue, path: sam } ] }
+    with: { limit: 1, grace: 5m, items: [ { source: catalogue, path: sam } ] }
   night:
     scope: household
     template: quiet-hours
@@ -82,7 +82,7 @@ fn every_built_in_template_makes_a_rule_the_node_reads() {
                 "window": "day",
                 "counts": { "items": [ { "source": "catalogue", "path": "sam" } ], "automatic-starts": true },
             },
-            "grace": "60s",
+            "grace": "5m",
             "if": { "counter": "sam-a-day", "at-least": 1 },
             "then": [ {
                 "restrict": { "play": "deny", "items": [ { "source": "catalogue", "path": "sam" } ] },
