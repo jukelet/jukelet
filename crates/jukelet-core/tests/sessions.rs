@@ -179,7 +179,7 @@ fn a_session_belongs_to_the_profile_that_started_it_whoever_pauses_it() {
     assert_eq!(
         core.session(&key("speaker"))
             .map(|session| (session.item, session.surface)),
-        Some((story(), DECK))
+        Some((story(), Some(DECK)))
     );
     core.step(report(started, Transport::Playing));
     core.step(switch("leo"));

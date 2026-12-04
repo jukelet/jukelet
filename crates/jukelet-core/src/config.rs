@@ -27,8 +27,8 @@ use crate::light::{Dim, Light};
 use crate::profile::{Lockout, Profile, ProfileScreens, Profiles};
 use crate::progress::FinishedRule;
 use crate::rules::{
-    Condition, Feedback, FeedbackBadge, ItemFilter, Limit, Restriction, Rule as RuleSetup, Rules,
-    Scope,
+    Action as RuleAction, Condition, Days, Feedback, FeedbackBadge, ItemFilter, Limit,
+    PlaybackEvent, Restriction, Rule as RuleSetup, Rules, Scope, Trigger,
 };
 use crate::series::{Correction, Order, Pattern, SeriesSetup};
 use crate::tree::{Defined, TreeSetup};
@@ -131,9 +131,9 @@ impl TreeDocument {
     }
 }
 
-/// A rule as written (ADR 0009): whom it binds, when it holds, what it sets, and the counter it keeps (row B3). Triggers
-/// (`when`), one-off actions (`do`) and templates are not read yet: they come with rows B2 and B4 of 0.3, and are
-/// refused until then.
+/// A rule as written (ADR 0009): whom it binds, when it holds, what it sets, and the counter it keeps (row B3), or with
+/// a trigger what it does when the trigger fires (row B2, D100 to D103). Templates are not read yet: they come with
+/// row B4 of 0.3, and are refused until then.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct RuleDocument {
@@ -142,7 +142,10 @@ pub struct RuleDocument {
     /// The condition; without it, the rule holds always.
     #[serde(default, rename = "if")]
     pub condition: Option<ConditionDocument>,
-    /// What the rule sets while it holds, at least one effect.
+    /// What sets the rule's actions off (D100); without it, the rule sets restrictions.
+    #[serde(default)]
+    pub when: Option<TriggerDocument>,
+    /// What the rule sets while it holds, or with a trigger what it does when the trigger fires: at least one effect.
     pub then: Vec<EffectDocument>,
     /// The counter the rule keeps (F-RULE-1, D106).
     #[serde(default)]
@@ -150,6 +153,50 @@ pub struct RuleDocument {
     /// How long an item must be heard before it counts, as `180s` (D107); without it, as soon as it is heard.
     #[serde(default)]
     pub grace: Option<String>,
+    /// For a trigger of the time of day: `fire` to fire while the time is uncertain, `skip` not to, the default (D103).
+    #[serde(default)]
+    pub when_uncertain: Option<String>,
+    /// For a trigger of the time of day: how late it still fires after a jump of the clock to a trusted time, as
+    /// `30m`; not at all without it (D103).
+    #[serde(default)]
+    pub catch_up: Option<String>,
+}
+
+/// A rule's trigger as written: exactly one of `time`, `inactivity`, `playback`, `press`, `profile` and `timer`, with
+/// the fields that go with it (D100).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct TriggerDocument {
+    /// The household's time of day, as `HH:MM`.
+    #[serde(default)]
+    pub time: Option<String>,
+    /// With `time`: the days of the week it fires on, as `mon` to `sun`; every day without it.
+    #[serde(default)]
+    pub days: Option<Vec<String>>,
+    /// How long nobody pressed a key of a station while its output played, as `20m`.
+    #[serde(default)]
+    pub inactivity: Option<String>,
+    /// `started`, `ended` or `stopped`.
+    #[serde(default)]
+    pub playback: Option<String>,
+    /// With `playback`: the items it fires for, as `play: deny` selects them (D95); every item without them.
+    #[serde(default)]
+    pub items: Option<Vec<ItemReference>>,
+    /// With `playback`: the item types it fires for.
+    #[serde(default)]
+    pub types: Option<Vec<String>>,
+    /// A placement of a screen of the configuration, as `<screen>/<placement>`.
+    #[serde(default)]
+    pub press: Option<String>,
+    /// `switched`.
+    #[serde(default)]
+    pub profile: Option<String>,
+    /// With `profile`: the profile it fires for when a station switches to it; any without it.
+    #[serde(default)]
+    pub to: Option<ConfigKey>,
+    /// The name of a timer that rules start.
+    #[serde(default)]
+    pub timer: Option<String>,
 }
 
 /// A counter as written: its name, unique in the household, its window, and what it counts.
@@ -221,14 +268,46 @@ pub struct ConditionDocument {
     pub at_least: Option<i64>,
 }
 
-/// An effect of a rule as written: a standing restriction, and the feedback shown when it bites.
+/// An effect of a rule as written: a standing restriction (`restrict`) and the feedback shown when it bites, or for a
+/// rule with a trigger a one-off action (`do`) and what it is done with (`with`); F-RULE-7 in data.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct EffectDocument {
-    pub restrict: RestrictDocument,
+    #[serde(default)]
+    pub restrict: Option<RestrictDocument>,
     /// Without it, a lock for `play: deny` and "max" for `volume.max`.
     #[serde(default)]
     pub feedback: Option<FeedbackDocument>,
+    /// The action, as `volume.set` (D101).
+    #[serde(default, rename = "do")]
+    pub action: Option<String>,
+    #[serde(default)]
+    pub with: Option<RuleWithDocument>,
+}
+
+/// What a rule's action is done with, as written. Numbers are read wide, so that one out of range is refused with
+/// the range.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct RuleWithDocument {
+    /// The volume `volume.set` sets, in per cent.
+    #[serde(default)]
+    pub percent: Option<i64>,
+    /// How far `volume.step` goes.
+    #[serde(default)]
+    pub by: Option<i64>,
+    /// The item `play` plays.
+    #[serde(default)]
+    pub item: Option<ItemReference>,
+    /// The profile `profile.switch` makes active.
+    #[serde(default)]
+    pub profile: Option<ConfigKey>,
+    /// The timer `timer.start` and `timer.cancel` act on.
+    #[serde(default)]
+    pub timer: Option<String>,
+    /// How long after `timer.start` the timer runs out, as `20m`.
+    #[serde(default)]
+    pub after: Option<String>,
 }
 
 /// A restriction as written: one key, `play` or `volume.max`, and for `play` the items it selects (D95).
@@ -2711,7 +2790,7 @@ pub fn validate_with(
 
     let series = series_setups(document, &mut problem);
     let collections = collection_setups(document, &mut items, &mut problem);
-    let rules = rule_setups(document, &mut problem);
+    let rules = rule_setups(document, &mut items, &mut problem);
     let trees = tree_setups(document, &mut items, &mut problem);
 
     match problems.is_empty() {
@@ -2740,7 +2819,11 @@ pub fn validate_with(
 
 /// The rules of the document, each with its scope, condition and restrictions read (ADR 0009, D95 to D98). One with a
 /// problem is left out.
-fn rule_setups(document: &Document, problem: &mut impl FnMut(String, String)) -> Rules {
+fn rule_setups(
+    document: &Document,
+    items: &mut BTreeMap<ItemId, ItemAtSource>,
+    problem: &mut impl FnMut(String, String),
+) -> Rules {
     let mut rules = Vec::new();
     // The names of the counters, which a condition of any rule may read; a name used twice is wrong where it is used
     // again, in the order of the rules' keys.
@@ -2767,17 +2850,99 @@ fn rule_setups(document: &Document, problem: &mut impl FnMut(String, String)) ->
         let condition = (written.condition.as_ref())
             .map(|condition| rule_condition(&format!("{at}.if"), condition, 0, &names, &mut wrong));
         let counter = rule_counter(document, &at, written, &mut wrong);
+        let trigger = (written.when.as_ref())
+            .and_then(|when| rule_trigger(document, &format!("{at}.when"), when, &mut wrong));
+        let timed = matches!(trigger, Some(Trigger::Time { .. }));
         if written.then.is_empty() {
             wrong(
                 format!("{at}.then"),
-                "a rule sets at least one restriction".into(),
+                "a rule sets at least one restriction, or with `when` does at least one action"
+                    .into(),
             );
         }
         let mut restrictions = Vec::new();
+        let mut actions = Vec::new();
         for (index, effect) in written.then.iter().enumerate() {
             let at = format!("{at}.then.{index}");
-            if let Some(restriction) = restriction(document, &at, effect, &mut wrong) {
-                restrictions.push(restriction);
+            match (&effect.restrict, &effect.action, &written.when) {
+                (Some(restrict), None, None) => {
+                    if effect.with.is_some() {
+                        wrong(format!("{at}.with"), "a restriction takes no `with`".into());
+                    }
+                    let feedback = effect.feedback.as_ref();
+                    if let Some(restriction) = restriction(document, &at, restrict, feedback, &mut wrong) {
+                        restrictions.push(restriction);
+                    }
+                }
+                (None, Some(name), Some(_)) => {
+                    if effect.feedback.is_some() {
+                        wrong(
+                            format!("{at}.feedback"),
+                            "feedback is shown when a restriction bites; an action has none".into(),
+                        );
+                    }
+                    let with = effect.with.as_ref();
+                    if let Some(action) = rule_action(document, items, &at, name, with, &mut wrong) {
+                        actions.push(action);
+                    }
+                }
+                (Some(_), None, Some(_)) => wrong(
+                    format!("{at}.restrict"),
+                    "a rule with `when` does actions (`do`) when it fires; restrictions belong to a rule without it"
+                        .into(),
+                ),
+                (None, Some(_), None) => wrong(
+                    format!("{at}.do"),
+                    "an action (`do`) is done when a trigger fires; the rule has no `when`".into(),
+                ),
+                _ => wrong(
+                    at,
+                    "an effect is exactly one of `restrict` and `do`".into(),
+                ),
+            }
+        }
+        let fire_when_uncertain = match written.when_uncertain.as_deref() {
+            None | Some("skip") => false,
+            Some("fire") => true,
+            Some(other) => {
+                wrong(
+                    format!("{at}.when-uncertain"),
+                    format!("`when-uncertain` is `fire` or `skip`; found '{other}'"),
+                );
+                false
+            }
+        };
+        let catch_up_ms = match written.catch_up.as_deref() {
+            None => 0,
+            Some(written) => match seconds(written).and_then(|seconds| seconds.checked_mul(1000)) {
+                Some(ms) => ms,
+                None => {
+                    wrong(
+                        format!("{at}.catch-up"),
+                        format!("a time is written as `90s`, `30m` or `2h`; found '{written}'"),
+                    );
+                    0
+                }
+            },
+        };
+        for (field, given) in [
+            ("when-uncertain", written.when_uncertain.is_some()),
+            ("catch-up", written.catch_up.is_some()),
+        ] {
+            if given && !timed && written.when.is_some() {
+                wrong(
+                    format!("{at}.{field}"),
+                    format!(
+                        "`{field}` is for a trigger of the time of day (`when: {{ time: … }}`)"
+                    ),
+                );
+            } else if given && written.when.is_none() {
+                wrong(
+                    format!("{at}.{field}"),
+                    format!(
+                        "`{field}` is for a rule with a trigger of the time of day; it is not built for conditions"
+                    ),
+                );
             }
         }
         if let (true, Some(scope)) = (fine, scope) {
@@ -2787,6 +2952,10 @@ fn rule_setups(document: &Document, problem: &mut impl FnMut(String, String)) ->
                 condition,
                 restrictions,
                 counter,
+                trigger,
+                actions,
+                fire_when_uncertain,
+                catch_up_ms,
             });
         }
     }
@@ -3107,13 +3276,373 @@ fn minute(written: &str) -> Option<u16> {
     (hours < 24 && minutes < 60).then_some(hours * 60 + minutes)
 }
 
+/// A rule's trigger written at `at`, or none and a problem (D100).
+fn rule_trigger(
+    document: &Document,
+    at: &str,
+    written: &TriggerDocument,
+    problem: &mut impl FnMut(String, String),
+) -> Option<Trigger> {
+    let TriggerDocument {
+        time,
+        days,
+        inactivity,
+        playback,
+        items,
+        types,
+        press,
+        profile,
+        to,
+        timer,
+    } = written;
+    let given = [
+        time.is_some(),
+        inactivity.is_some(),
+        playback.is_some(),
+        press.is_some(),
+        profile.is_some(),
+        timer.is_some(),
+    ];
+    if given.iter().filter(|given| **given).count() != 1 {
+        problem(
+            at.into(),
+            "a trigger is exactly one of time, inactivity, playback, press, profile and timer"
+                .into(),
+        );
+        return None;
+    }
+    let mut fine = true;
+    for (field, given, with) in [
+        ("days", days.is_some(), time.is_some().then_some("time")),
+        (
+            "items",
+            items.is_some(),
+            playback.is_some().then_some("playback"),
+        ),
+        (
+            "types",
+            types.is_some(),
+            playback.is_some().then_some("playback"),
+        ),
+        ("to", to.is_some(), profile.is_some().then_some("profile")),
+    ] {
+        if given && with.is_none() {
+            let owner = match field {
+                "days" => "time",
+                "to" => "profile",
+                _ => "playback",
+            };
+            problem(
+                format!("{at}.{field}"),
+                format!("`{field}` goes with a trigger of `{owner}`"),
+            );
+            fine = false;
+        }
+    }
+    if !fine {
+        return None;
+    }
+    if let Some(time) = time {
+        let Some(minute) = minute(time) else {
+            problem(
+                format!("{at}.time"),
+                "a time of day is written as HH:MM, from 00:00 to 23:59".into(),
+            );
+            return None;
+        };
+        let mut every = Days::ALL;
+        if let Some(days) = days {
+            every = Days::NONE;
+            for (index, day) in days.iter().enumerate() {
+                match Days::WORDS.iter().position(|word| word == day) {
+                    Some(position) => every = every.with(position),
+                    None => {
+                        problem(
+                            format!("{at}.days.{index}"),
+                            format!(
+                                "a day is one of mon, tue, wed, thu, fri, sat and sun; found '{day}'"
+                            ),
+                        );
+                        return None;
+                    }
+                }
+            }
+            if every.is_empty() {
+                problem(
+                    format!("{at}.days"),
+                    "a schedule names at least one day".into(),
+                );
+                return None;
+            }
+        }
+        return Some(Trigger::Time {
+            minute,
+            days: every,
+        });
+    }
+    if let Some(inactivity) = inactivity {
+        return match seconds(inactivity).filter(|seconds| *seconds > 0) {
+            Some(seconds) if seconds.checked_mul(1000).is_some() => {
+                Some(Trigger::Inactivity { ms: seconds * 1000 })
+            }
+            _ => {
+                problem(
+                    format!("{at}.inactivity"),
+                    format!(
+                        "a time is written as `90s`, `20m` or `2h`, and is not 0; found '{inactivity}'"
+                    ),
+                );
+                None
+            }
+        };
+    }
+    if let Some(playback) = playback {
+        let Some(event) = PlaybackEvent::ALL
+            .into_iter()
+            .find(|event| event.as_str() == playback)
+        else {
+            problem(
+                format!("{at}.playback"),
+                format!("a playback trigger is started, ended or stopped; found '{playback}'"),
+            );
+            return None;
+        };
+        let filter = item_filter(document, at, items.as_deref(), types.as_deref(), problem);
+        return Some(Trigger::Playback { event, filter });
+    }
+    if let Some(press) = press {
+        let placed = (press.split_once('/')).and_then(|(screen, placement)| {
+            let screen: ConfigKey = screen.parse().ok()?;
+            let placement: Slug = placement.parse().ok()?;
+            (document.screens.get(&screen))
+                .is_some_and(|written| written.placements.contains_key(&placement))
+                .then_some((screen, placement))
+        });
+        return match placed {
+            Some((screen, placement)) => Some(Trigger::Press { screen, placement }),
+            None => {
+                problem(
+                    format!("{at}.press"),
+                    format!(
+                        "a press names a placement of a screen as `<screen>/<placement>`; there is no '{press}'"
+                    ),
+                );
+                None
+            }
+        };
+    }
+    if let Some(profile) = profile {
+        if profile != "switched" {
+            problem(
+                format!("{at}.profile"),
+                format!("a profile trigger is `switched`; found '{profile}'"),
+            );
+            return None;
+        }
+        if let Some(to) = to
+            && !document.profiles.contains_key(to)
+        {
+            problem(format!("{at}.to"), format!("there is no profile '{to}'"));
+            return None;
+        }
+        return Some(Trigger::ProfileSwitched { to: to.clone() });
+    }
+    let timer = timer.as_deref().unwrap_or_default();
+    match timer.parse::<Slug>() {
+        Ok(timer) => Some(Trigger::Timer(timer)),
+        Err(_) => {
+            problem(
+                format!("{at}.timer"),
+                format!("a timer is named by one lower-case word; found '{timer}'"),
+            );
+            None
+        }
+    }
+}
+
+/// The actions a rule does (D101), each with the fields of its `with`.
+const RULE_ACTIONS: [(&str, &[&str]); 7] = [
+    ("volume.set", &["percent"]),
+    ("volume.step", &["by"]),
+    ("playback.stop", &[]),
+    ("play", &["item"]),
+    ("profile.switch", &["profile"]),
+    ("timer.start", &["timer", "after"]),
+    ("timer.cancel", &["timer"]),
+];
+
+/// A rule's action written at `at` with the name `name`, or none and a problem (D101). The item `play` plays is added
+/// to `items`, so that the node describes it.
+fn rule_action(
+    document: &Document,
+    items: &mut BTreeMap<ItemId, ItemAtSource>,
+    at: &str,
+    name: &str,
+    with: Option<&RuleWithDocument>,
+    problem: &mut impl FnMut(String, String),
+) -> Option<RuleAction> {
+    let Some((name, takes)) = RULE_ACTIONS.into_iter().find(|(known, _)| *known == name) else {
+        let message = match ActionDocument::deserialize(serde::de::value::StrDeserializer::<
+            serde::de::value::Error,
+        >::new(name))
+        {
+            Ok(_) => format!(
+                "a rule does not do '{name}': it needs someone at a station's keys; a rule does {}",
+                RULE_ACTIONS.map(|(name, _)| name).join(", ")
+            ),
+            Err(_) => format!(
+                "there is no action '{name}'; a rule does {}",
+                RULE_ACTIONS.map(|(name, _)| name).join(", ")
+            ),
+        };
+        problem(format!("{at}.do"), message);
+        return None;
+    };
+    let empty = RuleWithDocument {
+        percent: None,
+        by: None,
+        item: None,
+        profile: None,
+        timer: None,
+        after: None,
+    };
+    let with = with.unwrap_or(&empty);
+    let given = [
+        ("percent", with.percent.is_some()),
+        ("by", with.by.is_some()),
+        ("item", with.item.is_some()),
+        ("profile", with.profile.is_some()),
+        ("timer", with.timer.is_some()),
+        ("after", with.after.is_some()),
+    ];
+    let mut fine = true;
+    for (field, given) in given {
+        if given && !takes.contains(&field) {
+            problem(
+                format!("{at}.with.{field}"),
+                match takes {
+                    [] => format!("`{name}` takes no `with`"),
+                    _ => format!(
+                        "`{name}` takes {} in `with`, not `{field}`",
+                        takes.join(" and ")
+                    ),
+                },
+            );
+            fine = false;
+        }
+    }
+    for field in takes {
+        if !given
+            .iter()
+            .any(|(given, written)| given == field && *written)
+        {
+            problem(
+                format!("{at}.with"),
+                format!("`{name}` needs `{field}` in `with`"),
+            );
+            fine = false;
+        }
+    }
+    if !fine {
+        return None;
+    }
+    let timer = |problem: &mut dyn FnMut(String, String)| {
+        let written = with.timer.as_deref().unwrap_or_default();
+        let parsed = written.parse::<Slug>().ok();
+        if parsed.is_none() {
+            problem(
+                format!("{at}.with.timer"),
+                format!("a timer is named by one lower-case word; found '{written}'"),
+            );
+        }
+        parsed
+    };
+    match name {
+        "volume.set" => {
+            let percent = with.percent.unwrap_or_default();
+            match u8::try_from(percent)
+                .ok()
+                .filter(|percent| *percent <= LOUDEST)
+            {
+                Some(percent) => Some(RuleAction::VolumeSet(percent)),
+                None => {
+                    problem(
+                        format!("{at}.with.percent"),
+                        format!("a volume is from 0 to {LOUDEST} per cent; found {percent}"),
+                    );
+                    None
+                }
+            }
+        }
+        "volume.step" => {
+            let by = with.by.unwrap_or_default();
+            match by != 0 && (-VOLUME_STEP..=VOLUME_STEP).contains(&by) {
+                true => Some(RuleAction::VolumeStep(by as i8)),
+                false => {
+                    problem(
+                        format!("{at}.with.by"),
+                        format!(
+                            "a volume step is from -{VOLUME_STEP} to {VOLUME_STEP} points, and not 0; found {by}"
+                        ),
+                    );
+                    None
+                }
+            }
+        }
+        "playback.stop" => Some(RuleAction::Stop),
+        "play" => {
+            let at = format!("{at}.with.item");
+            match with.item.as_ref()? {
+                ItemReference::Identifier(id) => Some(RuleAction::Play(*id)),
+                ItemReference::AtSource(reference) => {
+                    let item = at_source(document, &at, reference, problem)?;
+                    let id = item.id;
+                    items.entry(id).or_insert(item);
+                    Some(RuleAction::Play(id))
+                }
+            }
+        }
+        "profile.switch" => {
+            let profile = with.profile.clone()?;
+            if !document.profiles.contains_key(&profile) {
+                problem(
+                    format!("{at}.with.profile"),
+                    format!("there is no profile '{profile}'"),
+                );
+                return None;
+            }
+            Some(RuleAction::SwitchProfile(profile))
+        }
+        "timer.start" => {
+            let timer = timer(problem)?;
+            let written = with.after.as_deref().unwrap_or_default();
+            match seconds(written)
+                .filter(|seconds| *seconds > 0)
+                .and_then(|seconds| seconds.checked_mul(1000))
+            {
+                Some(after_ms) => Some(RuleAction::StartTimer { timer, after_ms }),
+                None => {
+                    problem(
+                        format!("{at}.with.after"),
+                        format!(
+                            "a time is written as `90s`, `20m` or `2h`, and is not 0; found '{written}'"
+                        ),
+                    );
+                    None
+                }
+            }
+        }
+        _ => timer(problem).map(RuleAction::CancelTimer),
+    }
+}
+
 fn restriction(
     document: &Document,
     at: &str,
-    written: &EffectDocument,
+    restrict: &RestrictDocument,
+    feedback: Option<&FeedbackDocument>,
     problem: &mut impl FnMut(String, String),
 ) -> Option<Restriction> {
-    let restrict = &written.restrict;
     let at_restrict = format!("{at}.restrict");
     let limit = match (restrict.play, restrict.volume_max) {
         (Some(PlayDocument::Deny), None) => Limit::PlayDeny(item_filter(
@@ -3152,7 +3681,7 @@ fn restriction(
             return None;
         }
     };
-    let feedback = match &written.feedback {
+    let feedback = match feedback {
         None => Feedback::default_for(&limit),
         Some(feedback) => {
             let badge =

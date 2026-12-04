@@ -159,7 +159,7 @@ fn changed(item: &Item, state: Transport) -> Vec<Event> {
 
 fn refused(item: ItemId, reason: Refusal) -> Vec<Event> {
     vec![Event::PlayRefused {
-        surface: DECK,
+        surface: Some(DECK),
         item,
         reason,
     }]
@@ -205,7 +205,7 @@ fn a_press_on_a_tile_plays_its_item_and_the_tile_follows_the_output() {
     assert_eq!(
         events(&outputs),
         [Event::PlayRequested {
-            surface: DECK,
+            surface: Some(DECK),
             output: living_room(),
             item: radio().id
         }]

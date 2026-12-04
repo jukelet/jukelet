@@ -27,9 +27,11 @@ mod playback;
 pub mod profile;
 pub mod progress;
 pub mod rules;
+pub mod schedule;
 pub mod series;
 pub mod storage;
 pub mod time;
+pub(crate) mod timer;
 pub mod tree;
 mod volume;
 
@@ -39,7 +41,7 @@ pub use playback::{FAILED_SHOWN, STARTING_TIMEOUT, STOPS_AFTER_END, SessionState
 pub use volume::{LOUDEST, VOLUME_ANSWER, VolumeRefusal};
 
 use alloc::boxed::Box;
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
@@ -124,8 +126,8 @@ pub struct SessionInfo {
     pub owner: ConfigKey,
     pub item: ItemId,
     pub state: SessionState,
-    /// The surface whose press started it.
-    pub surface: SurfaceId,
+    /// The surface whose press started it; none when a rule's action started it (D101).
+    pub surface: Option<SurfaceId>,
 }
 
 /// What the core is told: a command to carry out or an event that happened outside it.
@@ -396,9 +398,9 @@ pub enum Event {
     OutputDetached {
         output: ConfigKey,
     },
-    /// A press asked for the item and the output was told to play it.
+    /// A press asked for the item and the output was told to play it; without a surface, a rule's action asked (D101).
     PlayRequested {
-        surface: SurfaceId,
+        surface: Option<SurfaceId>,
         output: ConfigKey,
         item: ItemId,
     },
@@ -415,9 +417,9 @@ pub enum Event {
         surface: SurfaceId,
         series: ConfigKey,
     },
-    /// A press asked for the item and it was not played.
+    /// A press asked for the item and it was not played; without a surface, a rule's action asked (D101).
     PlayRefused {
-        surface: SurfaceId,
+        surface: Option<SurfaceId>,
         item: ItemId,
         reason: Refusal,
     },
@@ -610,9 +612,10 @@ pub enum Event {
         surface: SurfaceId,
         collection: ConfigKey,
     },
-    /// A press on a volume key changed nothing, for this reason; the key is marked as refused.
+    /// A press on a volume key changed nothing, for this reason; the key is marked as refused. Without a surface, a
+    /// rule's action changed nothing (D101).
     VolumeRefused {
-        surface: SurfaceId,
+        surface: Option<SurfaceId>,
         output: ConfigKey,
         reason: VolumeRefusal,
         /// At the ceiling, the rule whose `volume.max` it is (ADR 0009); none for the active profile's ceiling and for
@@ -635,9 +638,10 @@ pub enum Event {
         step: usize,
     },
     /// `volume.set` asked for more than the station's ceiling, and the volume is set to the ceiling (ADR 0009): the
-    /// key is marked as refused, as a volume key at the ceiling is, and a list of steps goes on.
+    /// key is marked as refused, as a volume key at the ceiling is, and a list of steps goes on. Without a surface, a
+    /// rule's action asked (D101).
     VolumeCapped {
-        surface: SurfaceId,
+        surface: Option<SurfaceId>,
         output: ConfigKey,
         asked: u8,
         ceiling: u8,
@@ -675,6 +679,73 @@ pub enum Event {
         counter: Slug,
         profile: ConfigKey,
     },
+    /// A rule's trigger fired and its condition held on the station: its actions follow on it, in order, for the
+    /// station's active profile (D100, D101). What an action did, or why it did nothing, is said as a press's would
+    /// be, without a surface.
+    RuleFired {
+        rule: ConfigKey,
+        station: ConfigKey,
+    },
+    /// A rule's schedule did not fire at the moment `at_ms`, in milliseconds since 1970 in UTC (D103).
+    ScheduleSkipped {
+        rule: ConfigKey,
+        at_ms: u64,
+        why: schedule::Skipped,
+    },
+    /// A rule fired that the actions of other rules in the same step set off, more than [`RULE_ROUNDS`] in a row: it
+    /// and what it would set off are not done, so that rules that set one another off do not run forever.
+    RuleChainCut {
+        rule: ConfigKey,
+        station: ConfigKey,
+    },
+    /// A rule started the station's timer, or started it again; it runs out at `deadline_ms`, in the time service's
+    /// time (D102).
+    TimerStarted {
+        station: ConfigKey,
+        timer: Slug,
+        deadline_ms: u64,
+    },
+    /// A rule could not start the station's timer: the node has not read a clock yet, and a timer runs in the time
+    /// service's time (D102).
+    TimerNotStarted {
+        station: ConfigKey,
+        timer: Slug,
+    },
+    /// The station's timer ran out.
+    TimerRanOut {
+        station: ConfigKey,
+        timer: Slug,
+    },
+    /// A rule cancelled the station's timer before it ran out.
+    TimerCancelled {
+        station: ConfigKey,
+        timer: Slug,
+    },
+}
+
+/// How many times in one step the actions of rules may set off further rules, after the first that the step set off
+/// (D100).
+pub const RULE_ROUNDS: usize = 4;
+
+/// Something that happened in a step and may set off rules' triggers (D100).
+#[derive(Debug, Clone)]
+enum Occurrence {
+    /// A rule's schedule fired, by the rule's index.
+    Scheduled(usize),
+    /// Nobody pressed a key of the station `s` for as long as the rule at the index says, while its output played.
+    Inactive { s: usize, rule: usize },
+    /// A key of the station `s` was pressed with this placement of a screen of the configuration.
+    Pressed {
+        s: usize,
+        screen: ConfigKey,
+        placement: Slug,
+    },
+    /// The station `s` switched to the profile.
+    Switched { s: usize, profile: ConfigKey },
+    /// An item started, ended or stopped on an output.
+    Lived(playback::Lived),
+    /// The station's timer ran out.
+    TimedOut { s: usize, timer: Slug },
 }
 
 /// What came of checking a PIN.
@@ -704,6 +775,8 @@ pub enum SwitchRefusal {
 pub enum Switch {
     /// Someone asked for it: a key of the profile, or a client of the API.
     Asked,
+    /// A rule's action switched it (D101); the rule is said before, in [`Event::RuleFired`].
+    Rule,
     /// Nobody touched a surface of the station for as long as the profile allows, and the station went back to its
     /// default profile (F-PRF-8, F-PRF-12).
     Returned,
@@ -863,6 +936,12 @@ pub struct Core {
     rules: rules::Rules,
     /// The counters of the rules, with their counts (F-RULE-1).
     counters: counter::Counters,
+    /// How far the rules' schedules were handled (D103).
+    schedules: schedule::Schedules,
+    /// The timers the rules' actions started, by station (D102).
+    timers: timer::Timers,
+    /// What happened in the step that may set off rules' triggers, for its end (D100).
+    occurred: Vec<Occurrence>,
 }
 
 /// A station as the core runs it: what is the station's own rather than the household's (ADR 0013).
@@ -898,6 +977,10 @@ struct Station {
     /// The number of the latest press whose state was kept for "oops", or of the last oops that ran: the state of an
     /// older press that waited for a container's entries is not kept once they start.
     kept_press: u64,
+    /// Milliseconds the station's output played since the last press on a surface of the station, for the triggers of
+    /// inactivity, and the rules of those that fired since then (D100).
+    quiet: u64,
+    quiet_fired: BTreeSet<usize>,
 }
 
 /// What a station's output played and at what volume before a press that started something there, and the record
@@ -957,7 +1040,15 @@ impl Station {
             locked: None,
             before: None,
             kept_press: 0,
+            quiet: 0,
+            quiet_fired: BTreeSet::new(),
         }
+    }
+
+    /// Someone pressed a key of the station: the time of the triggers of inactivity starts again (D100).
+    fn touched(&mut self) {
+        self.quiet = 0;
+        self.quiet_fired.clear();
     }
 
     /// The station's active profile.
@@ -1091,6 +1182,9 @@ impl Core {
             presses: 0,
             counters: counter::Counters::new(counters_of(&setup.rules)),
             rules: setup.rules,
+            schedules: schedule::Schedules::default(),
+            timers: timer::Timers::default(),
+            occurred: Vec::new(),
         };
         core.settle_ceilings();
         core
@@ -1243,7 +1337,7 @@ impl Core {
     fn play(
         &mut self,
         s: usize,
-        surface: SurfaceId,
+        surface: Option<SurfaceId>,
         item: ItemId,
         origin: Option<Origin>,
         actor: &ConfigKey,
@@ -1386,6 +1480,11 @@ impl Core {
         let shown = shown(&self.screens, &self.behaviours, chosen);
         let from = core::mem::replace(&mut station.active, profile.clone());
         station.idle = 0;
+        self.occurred.push(Occurrence::Switched {
+            s,
+            profile: profile.clone(),
+        });
+        let station = &mut self.stations[s];
         // The keys may mean something else for the new listener, so a press on play and pause no longer waits for
         // its answer, as after a change of the configuration that changes the keys.
         station.toggled = None;
@@ -1480,6 +1579,8 @@ impl Core {
         self.entering.remove(&surface);
         self.exploring.remove(&surface);
         self.presses += 1;
+        // Where the key is, for the triggers of a press (D100), before the press moves the surface elsewhere.
+        let placed = self.stations[s].navigation.place(surface, key);
         let pressed = self.stations[s].navigation.press(surface, key, gesture);
         // What the press may change is kept for "oops", unless it is an oops (D70).
         let keeps = match &pressed {
@@ -1505,6 +1606,13 @@ impl Core {
             started: None,
         });
         let outputs = self.pressed(s, surface, key, pressed);
+        if let Some((Some(screen), Some(placement), _)) = placed {
+            self.occurred.push(Occurrence::Pressed {
+                s,
+                screen,
+                placement,
+            });
+        }
         if let Some(before) = before {
             // A container entered to play its entries starts one once its source lists them (D74): the state before
             // the press waits with the press, and is kept if an entry starts then. A list of steps that entered one is
@@ -1601,7 +1709,7 @@ impl Core {
             Some(_) if kept => Vec::new(),
             Some(left) => self.play(
                 s,
-                surface,
+                Some(surface),
                 left.item,
                 left.origin,
                 &active,
@@ -1621,7 +1729,7 @@ impl Core {
         if !outputs.iter().any(refuses)
             && let Some(volume) = before.volume
         {
-            let volume = self.volumes.set(surface, &output, volume);
+            let volume = self.volumes.set(Some(surface), &output, volume);
             outputs.splice(0..0, volume);
         }
         if outputs.iter().any(refuses) {
@@ -1661,14 +1769,14 @@ impl Core {
                 outputs
             }
             Pressed::Volume { by } => {
-                let outputs = self.volumes.step(surface, &output, by);
+                let outputs = self.volumes.step(Some(surface), &output, by);
                 if matches!(outputs[..], [Output::Event(Event::VolumeRefused { .. })]) {
                     self.stations[s].navigation.refuse(surface, key);
                 }
                 outputs
             }
             Pressed::VolumeSet { percent } => {
-                let outputs = self.volumes.set(surface, &output, percent);
+                let outputs = self.volumes.set(Some(surface), &output, percent);
                 let refused = outputs.iter().any(|output| {
                     matches!(
                         output,
@@ -1697,7 +1805,7 @@ impl Core {
                     })],
                     None if let Some((item, denial)) = denied => {
                         vec![Output::Event(Event::PlayRefused {
-                            surface,
+                            surface: Some(surface),
                             item,
                             reason: Refusal::Restricted {
                                 rule: denial.rule,
@@ -1906,8 +2014,16 @@ impl Core {
                     None if resume => self.progresses.start(&active, item),
                     None => 0,
                 };
-                let outputs =
-                    self.play(s, surface, item, origin, &active, &active, start_ms, queue);
+                let outputs = self.play(
+                    s,
+                    Some(surface),
+                    item,
+                    origin,
+                    &active,
+                    &active,
+                    start_ms,
+                    queue,
+                );
                 if matches!(outputs[..], [Output::Event(Event::PlayRefused { .. })]) {
                     self.stations[s].navigation.refuse(surface, key);
                 }
@@ -2017,7 +2133,16 @@ impl Core {
         let active = self.stations[s].active.clone();
         let start_ms = (self.playback.here(&output, item, &active))
             .unwrap_or_else(|| self.progresses.start(&active, item));
-        let outputs = self.play(s, surface, item, origin, &active, &active, start_ms, queue);
+        let outputs = self.play(
+            s,
+            Some(surface),
+            item,
+            origin,
+            &active,
+            &active,
+            start_ms,
+            queue,
+        );
         if matches!(outputs[..], [Output::Event(Event::PlayRefused { .. })]) {
             self.stations[s].navigation.refuse(surface, key);
         }
@@ -2086,7 +2211,7 @@ impl Core {
         let active = self.stations[s].active.clone();
         let outputs = self.play(
             s,
-            surface,
+            Some(surface),
             item,
             None,
             &active,
@@ -3119,6 +3244,7 @@ impl Core {
         // Any input on a surface is someone at the station, also a press that only wakes it.
         let station = &mut self.stations[s];
         station.idle = 0;
+        station.touched();
         if let Some(woke) = station.lights.press(surface) {
             // The press woke the surface; whoever pressed could not see what the key was.
             self.keys.entry(surface).or_default().woke(key);
@@ -3137,6 +3263,7 @@ impl Core {
         };
         let station = &mut self.stations[s];
         station.idle = 0;
+        station.touched();
         let seen = (self.keys.get(&surface)).is_some_and(|keys| keys.holds(key));
         if !seen && let Some(woke) = station.lights.press(surface) {
             return woke;
@@ -3351,6 +3478,7 @@ impl Core {
                     // Whoever chose saw the screen: the surface wakes and the key does what it says.
                     let station = &mut self.stations[s];
                     station.idle = 0;
+                    station.touched();
                     let mut outputs = station.lights.press(surface).unwrap_or_default();
                     // A key that waited for a second press on the device acts first, as a press on another key would
                     // make it. If that changed what the keys stand for, the key chosen is not the one that was seen,
@@ -3391,6 +3519,20 @@ impl Core {
                         })
                     })
                     .collect(),
+                schedule::COLLECTION | timer::COLLECTION => {
+                    let unread = match collection.as_str() {
+                        schedule::COLLECTION => self.schedules.restore(records),
+                        _ => self.timers.restore(records),
+                    };
+                    (unread.into_iter())
+                        .map(|key| {
+                            Output::Event(Event::StateNotRead {
+                                collection: collection.clone(),
+                                key,
+                            })
+                        })
+                        .collect()
+                }
                 favourite::COLLECTION => (self.favourites.restore(records).into_iter())
                     .map(|key| {
                         Output::Event(Event::StateNotRead {
@@ -3635,10 +3777,15 @@ impl Core {
                 for s in 0..self.stations.len() {
                     // A profile that stays while its own session plays does not count that time (F-PRF-12).
                     let held = self.held(s);
+                    let sounding = self.playback.sounding(&self.stations[s].output);
                     let station = &mut self.stations[s];
                     match held {
                         true => station.idle = 0,
                         false => station.idle = station.idle.saturating_add(u64::from(millis)),
+                    }
+                    // Inactivity counts while the output plays (D100).
+                    if sounding {
+                        station.quiet = station.quiet.saturating_add(u64::from(millis));
                     }
                     // What a press changed can be undone for the household's time (D71).
                     let within = u64::from(self.timings.oops_ms);
@@ -3715,6 +3862,10 @@ impl Core {
                 } = *setup;
                 self.counters.set(counters_of(&rules));
                 self.rules = rules;
+                // The triggers of inactivity are known by their rules' places, which the change may move.
+                for station in &mut self.stations {
+                    station.quiet_fired.clear();
+                }
                 self.trees = by_key(trees);
                 let writes = self.series.set(series);
                 self.pending.extend(writes);
@@ -3880,6 +4031,13 @@ impl Core {
         }
         // What was heard for long enough counts, before the rules that read the counts are settled.
         events.extend(self.settle_counters());
+        // What the step did may set off rules' triggers, and the time it brought their schedules and timers (D100).
+        for output in self.run_rules() {
+            match output {
+                Output::Event(_) => events.push(output),
+                _ => effects.push(output),
+            }
+        }
         // The ceilings follow the rules that bind the stations now: the time of day, the active profile and the
         // configuration may have changed with the step.
         self.settle_ceilings();
@@ -3910,6 +4068,203 @@ impl Core {
             .chain(effects)
             .chain(kept)
             .collect()
+    }
+
+    /// Runs the rules that the step set off (D100 to D103): its presses, switches of profiles and what started and
+    /// ended on the outputs, and the schedules, timers and inactivity that the time it brought reached. A rule fires
+    /// on each station it binds where its condition holds, and its actions run there in order; what they set off
+    /// runs after, for at most [`RULE_ROUNDS`] rounds.
+    fn run_rules(&mut self) -> Vec<Output> {
+        let lived = self.playback.take_lived();
+        if self.rules.triggered().next().is_none() {
+            self.occurred.clear();
+            return Vec::new();
+        }
+        self.occurred
+            .extend(lived.into_iter().map(Occurrence::Lived));
+        let mut outputs = Vec::new();
+        if let Some(now) = self.clock.now() {
+            let passed = self.schedules.pass(&self.rules, &now);
+            self.pending.extend(passed.write);
+            outputs.extend((passed.skipped.into_iter()).map(|(rule, at_ms, why)| {
+                Output::Event(Event::ScheduleSkipped { rule, at_ms, why })
+            }));
+            (self.occurred).extend(passed.fire.into_iter().map(Occurrence::Scheduled));
+            let (due, writes) = self.timers.run_out(now.unix_ms);
+            self.pending.extend(writes);
+            for (station, timer) in due {
+                if let Some(s) = self.station(&station) {
+                    self.occurred.push(Occurrence::TimedOut {
+                        s,
+                        timer: timer.clone(),
+                    });
+                }
+                outputs.push(Output::Event(Event::TimerRanOut { station, timer }));
+            }
+        }
+        let inactive: Vec<(usize, u64)> = (self.rules.triggered())
+            .filter_map(|(index, rule)| match rule.trigger {
+                Some(rules::Trigger::Inactivity { ms }) => Some((index, u64::from(ms))),
+                _ => None,
+            })
+            .collect();
+        for (s, station) in self.stations.iter_mut().enumerate() {
+            for &(rule, ms) in &inactive {
+                if station.quiet >= ms && station.quiet_fired.insert(rule) {
+                    self.occurred.push(Occurrence::Inactive { s, rule });
+                }
+            }
+        }
+        // The actions find the ceilings that apply now, as a press would.
+        self.settle_ceilings();
+        for round in 0..=RULE_ROUNDS {
+            let occurred = core::mem::take(&mut self.occurred);
+            if occurred.is_empty() {
+                break;
+            }
+            for occurrence in occurred {
+                for (rule, s) in self.set_off(&occurrence) {
+                    match round < RULE_ROUNDS {
+                        true => outputs.extend(self.fire(rule, s)),
+                        false => outputs.push(Output::Event(Event::RuleChainCut {
+                            rule: self
+                                .rules
+                                .get(rule)
+                                .map(|rule| rule.key.clone())
+                                .expect("a rule that was found"),
+                            station: self.stations[s].key.clone(),
+                        })),
+                    }
+                }
+            }
+        }
+        self.occurred.clear();
+        outputs
+    }
+
+    /// The rules the occurrence sets off, by their indexes, each with a station it fires on: one it binds, whose
+    /// active profile it binds, and where its condition holds.
+    fn set_off(&self, occurrence: &Occurrence) -> Vec<(usize, usize)> {
+        use rules::Trigger;
+        let stations: Vec<usize> = match occurrence {
+            Occurrence::Scheduled(_) => (0..self.stations.len()).collect(),
+            Occurrence::Inactive { s, .. }
+            | Occurrence::Pressed { s, .. }
+            | Occurrence::Switched { s, .. }
+            | Occurrence::TimedOut { s, .. } => vec![*s],
+            Occurrence::Lived(lived) => self.stations_on(&lived.output),
+        };
+        let mut found = Vec::new();
+        for (index, rule) in self.rules.triggered() {
+            let fires = match (occurrence, &rule.trigger) {
+                (Occurrence::Scheduled(at), Some(Trigger::Time { .. })) => *at == index,
+                (Occurrence::Inactive { rule, .. }, Some(Trigger::Inactivity { .. })) => {
+                    *rule == index
+                }
+                (
+                    Occurrence::Pressed {
+                        screen, placement, ..
+                    },
+                    Some(Trigger::Press {
+                        screen: on,
+                        placement: at,
+                    }),
+                ) => screen == on && placement == at,
+                (Occurrence::Switched { profile, .. }, Some(Trigger::ProfileSwitched { to })) => {
+                    to.as_ref().is_none_or(|to| to == profile)
+                }
+                (Occurrence::Lived(lived), Some(Trigger::Playback { event, filter })) => {
+                    lived.event == *event && self.selected(filter, lived.item)
+                }
+                (Occurrence::TimedOut { timer, .. }, Some(Trigger::Timer(name))) => timer == name,
+                _ => false,
+            };
+            if !fires {
+                continue;
+            }
+            for &s in &stations {
+                let facts = self.facts(s, &self.stations[s].active);
+                if rule.scope.binds(&facts)
+                    && (rule.condition.as_ref()).is_none_or(|condition| condition.holds(&facts))
+                {
+                    found.push((index, s));
+                }
+            }
+        }
+        found
+    }
+
+    /// Whether the item filter selects `item`, as the node knows it (D95, D99).
+    fn selected(&self, filter: &rules::ItemFilter, item: ItemId) -> bool {
+        let ancestors = self.playback.ancestors(item);
+        filter.selects(&rules::Played {
+            item,
+            item_type: self.playback.item(item).and_then(|known| known.item_type),
+            ancestors: &ancestors,
+            through: self.playback.through(item),
+        })
+    }
+
+    /// The rule at `rule` fires on the station `s`: its actions run there, in order (D101).
+    fn fire(&mut self, rule: usize, s: usize) -> Vec<Output> {
+        let Some(rule) = self.rules.get(rule) else {
+            return Vec::new();
+        };
+        let actions = rule.actions.clone();
+        let mut outputs = vec![Output::Event(Event::RuleFired {
+            rule: rule.key.clone(),
+            station: self.stations[s].key.clone(),
+        })];
+        for action in &actions {
+            outputs.extend(self.rule_act(s, action));
+        }
+        outputs
+    }
+
+    /// A rule's action on the station `s`, for its active profile, through the command gate as a press's (D101): a
+    /// ceiling holds the volume, and what a rule denies does not play.
+    fn rule_act(&mut self, s: usize, action: &rules::Action) -> Vec<Output> {
+        let output = self.stations[s].output.clone();
+        let station = self.stations[s].key.clone();
+        match action {
+            rules::Action::VolumeSet(percent) => self.volumes.set(None, &output, *percent),
+            rules::Action::VolumeStep(by) => self.volumes.step(None, &output, *by),
+            rules::Action::Stop => self.playback.stop(output),
+            rules::Action::Play(item) => {
+                let active = self.stations[s].active.clone();
+                let start_ms = self.progresses.start(&active, *item);
+                self.play(s, None, *item, None, &active, &active, start_ms, None)
+            }
+            rules::Action::SwitchProfile(profile) => {
+                self.switch_profile(s, profile.clone(), Switch::Rule)
+            }
+            rules::Action::StartTimer { timer, after_ms } => match self.clock.now() {
+                Some(now) => {
+                    let deadline_ms = now.unix_ms.saturating_add(u64::from(*after_ms));
+                    let write = self.timers.start(&station, timer, deadline_ms);
+                    self.keep(write);
+                    vec![Output::Event(Event::TimerStarted {
+                        station,
+                        timer: timer.clone(),
+                        deadline_ms,
+                    })]
+                }
+                None => vec![Output::Event(Event::TimerNotStarted {
+                    station,
+                    timer: timer.clone(),
+                })],
+            },
+            rules::Action::CancelTimer(timer) => match self.timers.cancel(&station, timer) {
+                Some(write) => {
+                    self.keep(write);
+                    vec![Output::Event(Event::TimerCancelled {
+                        station,
+                        timer: timer.clone(),
+                    })]
+                }
+                None => Vec::new(),
+            },
+        }
     }
 
     /// Asks the store to keep this write with the others of the step.
@@ -4058,6 +4413,8 @@ fn counters_of(rules: &rules::Rules) -> Vec<counter::Counter> {
 /// it with [`Input::Restored`]. Journals are not read at the start; history is read where it is shown.
 pub const RESTORED: &[&str] = &[
     PIN,
+    schedule::COLLECTION,
+    timer::COLLECTION,
     favourite::COLLECTION,
     progress::COLLECTION,
     series::COLLECTION,

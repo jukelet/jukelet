@@ -231,7 +231,7 @@ fn a_press_plays_on_its_station_s_output_for_its_station_s_profile() {
             owner: key("family"),
             item: story(),
             state: SessionState::Starting,
-            surface: STUDY_DECK,
+            surface: Some(STUDY_DECK),
         })
     );
     // The kitchen's switch to Mia owns nothing on the study's speaker; the kitchen's own speaker plays nothing.

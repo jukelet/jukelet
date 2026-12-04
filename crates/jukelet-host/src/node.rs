@@ -1946,33 +1946,75 @@ impl Node {
                             "the output '{output}' is not there; the volume key did nothing"
                         )),
                         Event::VolumeCapped {
+                            surface,
                             output,
                             asked,
                             ceiling,
                             rule,
-                            ..
                         } => {
                             let whose = match rule {
                                 Some(rule) => format!("the ceiling of the rule '{rule}'"),
                                 None => "the station's ceiling".into(),
                             };
+                            let who = match surface {
+                                Some(_) => "a key",
+                                None => "a rule's action",
+                            };
                             self.log.push(format!(
-                                "a key asked for the volume {asked} on '{output}', above {whose}; it is set to \
+                                "{who} asked for the volume {asked} on '{output}', above {whose}; it is set to \
                                  {ceiling}"
                             ))
                         }
                         // A press a rule refused names the rule (ADR 0009), so that a parent finds why.
                         Event::PlayRefused {
+                            surface,
                             item,
                             reason: jukelet_core::Refusal::Restricted { rule, feedback },
-                            ..
                         } => {
                             let title = self.titles.get(item).map_or("an item", String::as_str);
                             let badge = feedback.badge.as_str();
+                            self.log.push(match surface {
+                                Some(_) => format!(
+                                    "the rule '{rule}' does not let '{title}' play now; the key was refused \
+                                     ({badge})"
+                                ),
+                                None => format!(
+                                    "the rule '{rule}' does not let '{title}' play now; a rule's action did not \
+                                     play it"
+                                ),
+                            })
+                        }
+                        // A rule's action that did not play says why (D101): the press's own refusals are on its key.
+                        Event::PlayRefused {
+                            surface: None,
+                            item,
+                            reason,
+                        } => {
+                            let title = self.titles.get(item).map_or("an item", String::as_str);
                             self.log.push(format!(
-                                "the rule '{rule}' does not let '{title}' play now; the key was refused ({badge})"
+                                "a rule's action did not play '{title}': {reason:?}"
                             ))
                         }
+                        Event::RuleFired { rule, station } => self.log.push(format!(
+                            "the rule '{rule}' fired on the station '{station}'"
+                        )),
+                        Event::ScheduleSkipped { rule, why, .. } => self.log.push(match why {
+                            jukelet_core::schedule::Skipped::Uncertain => format!(
+                                "the schedule of the rule '{rule}' came while the time is uncertain; it did not fire"
+                            ),
+                            jukelet_core::schedule::Skipped::Late => format!(
+                                "the schedule of the rule '{rule}' was missed longer ago than its catch-up; it is \
+                                 skipped"
+                            ),
+                        }),
+                        Event::RuleChainCut { rule, station } => self.log.push(format!(
+                            "the rule '{rule}' was set off on the station '{station}' by rules that set one another \
+                             off; it did not fire"
+                        )),
+                        Event::TimerNotStarted { station, timer } => self.log.push(format!(
+                            "the timer '{timer}' of the station '{station}' did not start: the node has not read a \
+                             clock yet"
+                        )),
                         Event::Undone { .. } => self
                             .log
                             .push("oops: what played before the last press is back".into()),
@@ -2095,6 +2137,7 @@ impl Node {
                                 jukelet_core::Switch::Unselectable => {
                                     ", because the configuration no longer lets it choose that profile"
                                 }
+                                jukelet_core::Switch::Rule => ", because a rule switched it",
                             };
                             self.log.push(format!(
                                 "the station '{station}' listens as the profile '{profile}' now, in place of \

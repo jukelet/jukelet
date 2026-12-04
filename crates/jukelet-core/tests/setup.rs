@@ -339,7 +339,7 @@ fn what_plays_goes_on_and_the_next_press_follows_the_new_setup() {
     assert_eq!(
         events(&outputs),
         [Event::PlayRequested {
-            surface: DECK,
+            surface: Some(DECK),
             output: key("kitchen"),
             item: story(3).id
         }]

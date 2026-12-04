@@ -237,7 +237,7 @@ fn an_entry_plays_and_an_entry_that_is_a_container_is_entered_in_turn() {
     enter_folder(&mut core);
     let played = core.step(press(2));
     assert!(events(&played).contains(&&Event::PlayRequested {
-        surface: DECK,
+        surface: Some(DECK),
         output: key("speaker"),
         item: id(APPLE),
     }));
@@ -258,7 +258,7 @@ fn on_enter_play_plays_a_container_its_source_can_play_as_a_whole() {
     })));
     let album = core.step(press(0));
     assert!(events(&album).contains(&&Event::PlayRequested {
-        surface: DECK,
+        surface: Some(DECK),
         output: key("speaker"),
         item: id(ALBUM),
     }));
@@ -278,7 +278,7 @@ fn on_enter_play_plays_a_container_its_source_can_play_as_a_whole() {
         released: Default::default(),
     });
     assert!(events(&listed).contains(&&Event::PlayRequested {
-        surface: DECK,
+        surface: Some(DECK),
         output: key("speaker"),
         item: id(ZEBRA),
     }));
