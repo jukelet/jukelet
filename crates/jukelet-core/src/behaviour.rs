@@ -332,11 +332,12 @@ pub const SERIES_MODE: &str = "core.series.mode";
 pub const NEXT_ENTRY: &str = "next";
 pub const RESUME: &str = "resume";
 /// `core.gesture.long-press`: what a long press does on a key that binds none of its own (F-ACT-7, D57): `press`, what a
-/// press does, on the key's release, or `none`, nothing, so that a child who holds a key does not start it. `speak-name`
-/// comes with speech (F-ACT-8).
+/// press does, on the key's release; `none`, nothing, so that a child who holds a key does not start it; or
+/// `speak-name`, "what's this?", which says the key's name and does not do what it does (F-ACT-9).
 pub const LONG_PRESS: &str = "core.gesture.long-press";
 /// The values of [`LONG_PRESS`], its default first.
 pub const AS_A_PRESS: &str = "press";
+pub const SPEAK_NAME: &str = "speak-name";
 /// `core.letters.groups`: what a key of a group of letters does on a screen of a search too small for every letter
 /// (F-EXP-4, D121): `open`, it opens the group's letters, or `narrow`, it narrows the search at once to words whose next
 /// letter is any of the group's. Set for the household or a profile: the screens of a search are made by the core, and
@@ -383,9 +384,9 @@ impl Definitions {
             applies_to: vec![],
             places: on_items,
         };
-        let containers = |key: &str, words: [&str; 2]| Definition {
+        let containers = |key: &str, words: &[&str]| Definition {
             key: key.parse().expect("the core's behaviours have valid keys"),
-            kind: Kind::OneOf(words.map(String::from).to_vec()),
+            kind: Kind::OneOf(words.iter().copied().map(String::from).collect()),
             default: Value::Text(words[0].into()),
             applies_to: CONTAINERS.to_vec(),
             places: Places::EVERYWHERE,
@@ -394,12 +395,12 @@ impl Definitions {
             .with(definition(LABEL, Kind::Text, Value::Text(String::new())))
             .with(definition(ICON, Kind::Icon, Value::Icon(None)))
             .with(definition(HIDDEN, Kind::Boolean, Value::Boolean(false)))
-            .with(containers(ON_ENTER, [LIST, PLAY]))
-            .with(containers(SORT, [AS_THE_SOURCE, BY_TITLE]))
+            .with(containers(ON_ENTER, &[LIST, PLAY]))
+            .with(containers(SORT, &[AS_THE_SOURCE, BY_TITLE]))
             .with(Definition {
                 kind: Kind::OneOf(NEXTS.map(String::from).to_vec()),
                 applies_to: (CONTAINERS.into_iter()).chain([ItemType::Series]).collect(),
-                ..containers(NEXT, [CONTAINER, NONE])
+                ..containers(NEXT, &[CONTAINER, NONE])
             })
             // A series is no item: the mode is set everywhere but on items.
             .with(Definition {
@@ -408,11 +409,11 @@ impl Definitions {
                     item: false,
                     ..Places::EVERYWHERE
                 },
-                ..containers(SERIES_MODE, [NEXT_ENTRY, RESUME])
+                ..containers(SERIES_MODE, &[NEXT_ENTRY, RESUME])
             })
             .with(Definition {
                 applies_to: vec![],
-                ..containers(LONG_PRESS, [AS_A_PRESS, NONE])
+                ..containers(LONG_PRESS, &[AS_A_PRESS, NONE, SPEAK_NAME])
             })
             .with(Definition {
                 applies_to: vec![],
@@ -423,7 +424,7 @@ impl Definitions {
                     placement: false,
                     item: false,
                 },
-                ..containers(LETTER_GROUPS, [OPEN, NARROW])
+                ..containers(LETTER_GROUPS, &[OPEN, NARROW])
             })
     }
 

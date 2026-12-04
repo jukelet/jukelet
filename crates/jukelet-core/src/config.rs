@@ -1053,6 +1053,8 @@ pub enum SlotActionDocument {
     FavouriteToggle,
     #[serde(rename = "playback.oops")]
     Oops,
+    #[serde(rename = "say.now-playing")]
+    SayNowPlaying,
 }
 
 /// The template a screen chooses: a template's key, or `false` for none at all.
@@ -1431,6 +1433,12 @@ pub enum ActionDocument {
     /// Undoes what the last press that started something on the station changed (F-ACT-3, D73).
     #[serde(rename = "playback.oops")]
     Oops,
+    /// Says what the station's output plays (F-ACT-8).
+    #[serde(rename = "say.now-playing")]
+    SayNowPlaying,
+    /// Says the name of the key, as it is drawn (F-ACT-9).
+    #[serde(rename = "say.tile-name")]
+    SayTileName,
     /// The actions that a rule does too (D126), read as a rule's are.
     #[serde(rename = "playback.stop")]
     Stop,
@@ -1965,6 +1973,8 @@ fn own_step(
         ActionDocument::Previous => Action::Previous,
         ActionDocument::FavouriteToggle => Action::Favourite,
         ActionDocument::Oops => Action::Oops,
+        ActionDocument::SayNowPlaying => Action::SayNowPlaying,
+        ActionDocument::SayTileName => Action::SayTileName,
         ActionDocument::ProfileSwitcher => Action::Switcher,
         ActionDocument::VolumeStep => {
             return volume_step(true, taking, with, at, problem)
@@ -2482,6 +2492,9 @@ fn template(at: &str, written: &TemplateDocument) -> Result<Vec<Slot>, Vec<Probl
             (Some(SlotActionDocument::Next), None) => SlotContent::Action(Action::Next),
             (Some(SlotActionDocument::Previous), None) => SlotContent::Action(Action::Previous),
             (Some(SlotActionDocument::Oops), None) => SlotContent::Action(Action::Oops),
+            (Some(SlotActionDocument::SayNowPlaying), None) => {
+                SlotContent::Action(Action::SayNowPlaying)
+            }
             (Some(SlotActionDocument::FavouriteToggle), None) => {
                 SlotContent::Action(Action::Favourite)
             }
@@ -2824,6 +2837,12 @@ pub fn validate_with(
                 (None, Some(ActionDocument::Next), _) => Some(Target::Action(Action::Next)),
                 (None, Some(ActionDocument::Previous), _) => Some(Target::Action(Action::Previous)),
                 (None, Some(ActionDocument::Oops), _) => Some(Target::Action(Action::Oops)),
+                (None, Some(ActionDocument::SayNowPlaying), _) => {
+                    Some(Target::Action(Action::SayNowPlaying))
+                }
+                (None, Some(ActionDocument::SayTileName), _) => {
+                    Some(Target::Action(Action::SayTileName))
+                }
                 (None, Some(ActionDocument::FavouriteToggle), _) => {
                     Some(Target::Action(Action::Favourite))
                 }

@@ -1090,8 +1090,8 @@ templates:
     for (old, new, expected) in [
         (
             "nav.next-page }",
-            "say.now-playing }",
-            "templates.navigation.slots.later.action: unknown variant `say.now-playing`",
+            "say.tile-name }",
+            "templates.navigation.slots.later.action: unknown variant `say.tile-name`",
         ),
         (
             "nav.next-page }",

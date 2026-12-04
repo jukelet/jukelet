@@ -2,7 +2,7 @@
 //! virtual Stream Deck, a simulated speaker, the simulated source and, for S-20, the radio source over a made-up
 //! directory and the local files. Each test is named after its scenario and covers its criteria as D38 reads them.
 //! S-28 is in `scenarios.rs`, in Mia's room of the scenarios of 0.2, beside the criteria of S-01 and S-31 that waited
-//! for rules; S-03 waits for row D4. S-04 and S-23 came with row B5.
+//! for rules. S-04 and S-23 came with row B5.
 
 mod common;
 
@@ -20,12 +20,13 @@ use jukelet_host::connectivity::{Host, Probe, Reach};
 use jukelet_host::node::{DESCRIBE_SOON, Node, Plugins, READ_CLOCK_EVERY, Settings};
 use jukelet_host::storage::SqliteStore;
 use jukelet_plugin_api::host_events::HostEvents;
-use jukelet_plugin_api::output::Output;
+use jukelet_plugin_api::output::{NowPlaying, Output};
 use jukelet_plugin_api::source::Source;
 use jukelet_plugin_api::surface::Image;
 use jukelet_plugin_api::surface::Surface;
 use jukelet_plugin_local_files::LocalFiles;
-use jukelet_plugin_radio::{Fetch, Radio};
+use jukelet_plugin_radio::{Fetch, Radio, Station};
+use jukelet_plugin_simulators::SimulatedOutput;
 use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -885,4 +886,195 @@ fn s_23_a_mode_does_not_reset_a_limit() {
     assert_eq!(active_mode(&node), None);
     assert_eq!(stories_today(&node), 3);
     assert!(said(&node, 0).contains("limit"), "{}", said(&node, 0));
+}
+
+/// The simulators, with the radio source over one station of the configuration, Radio Zet.
+struct Tuner(Simulators);
+
+impl Plugins for Tuner {
+    fn source(&self, plugin: &Slug, settings: &Settings) -> Result<Box<dyn Source>, String> {
+        match plugin.as_str() {
+            "radio" => Ok(Box::new(Radio::answering_at_once(
+                vec![Station {
+                    key: "zet".into(),
+                    name: "Radio Zet".into(),
+                    url: "http://stream.test/zet.mp3".into(),
+                }],
+                None,
+            ))),
+            _ => self.0.source(plugin, settings),
+        }
+    }
+
+    fn output(
+        &self,
+        plugin: &Slug,
+        settings: &Settings,
+        host: Box<dyn HostEvents>,
+    ) -> Result<Box<dyn Output>, String> {
+        self.0.output(plugin, settings, host)
+    }
+
+    fn surface(
+        &self,
+        plugin: &Slug,
+        settings: &Settings,
+        host: Box<dyn HostEvents>,
+    ) -> Result<Box<dyn Surface>, String> {
+        self.0.surface(plugin, settings, host)
+    }
+}
+
+/// The household of S-03: a child's profile that speaks Polish in the voice `fake`, whose engine writes a WAV header
+/// and the text it was given; a key of the radio, counted by a limit, and a key of "what's this song?". The speaker
+/// sets its volume and makes an announcement by pausing what it plays and playing it again afterwards.
+const RADIO_ROOM: &str = r#"
+schema: 1
+sources:
+  radio: { plugin: radio }
+outputs:
+  browser:
+    plugin: simulated-output
+    settings: { plays: [mp3, wav, pcm], local-files: true, volume: true, announce: [pause-resume] }
+stations:
+  demo:
+    surfaces:
+      - { plugin: virtual-surface, settings: { rows: 2, columns: 3, size: 72 } }
+    output: browser/tab
+    default-profile: kids
+profiles:
+  kids: { name: Dzieci, home: home, language: pl, voice: fake }
+screens:
+  home:
+    name: Home
+    placements:
+      zet: { order: 10, item: { source: radio, path: station/zet }, label: Radio }
+      what: { order: 20, action: say.now-playing }
+rules:
+  radio-a-day:
+    scope: { profile: kids }
+    template: daily-count-limit
+    with: { limit: 5, grace: 0s, items: [ { source: radio, path: station/zet } ] }
+speech:
+  voices:
+    fake: { command: [sh, -c, '{ printf ''RIFF\0\0\0\0WAVE''; cat; } > "$1"', engine, '{output}'] }
+"#;
+
+/// Presses "what's this song?" and plays the announcement to its end; the words the speaker was handed, and the
+/// events of the press and of the radio played again after it.
+fn ask_the_song(node: &mut Node, plugins: &Tuner) -> (String, Vec<Event>) {
+    let surface = plugins.0.surface.borrow().clone().unwrap();
+    let output = plugins.0.output.borrow().clone().unwrap();
+    surface.borrow_mut().press("deck", 0, 1).unwrap();
+    node.pump();
+    node.wait_for_speech(Duration::from_secs(10));
+    node.pump();
+    let said = output
+        .borrow()
+        .taken("tab")
+        .expect("the speaker was handed the words")
+        .title
+        .clone();
+    for _ in 0..2 {
+        output.borrow_mut().tick();
+        node.pump();
+    }
+    output.borrow_mut().finish("tab").unwrap();
+    node.pump();
+    for _ in 0..2 {
+        output.borrow_mut().tick();
+        node.pump();
+    }
+    (said, node.take_events())
+}
+
+fn radio_today(node: &Node) -> u32 {
+    let explain = Explain {
+        station: None,
+        profile: None,
+        item: None,
+    };
+    let counters: Vec<CounterCount> = node.explain_rules(&explain).unwrap().counters;
+    (counters.iter())
+        .find(|count| count.rule.to_string() == "radio-a-day")
+        .expect("the limit's counter is explained")
+        .count
+}
+
+/// S-03, "What's this song?" during radio: the station names its song in its stream, and a press says its title and
+/// artist in the profile's language and voice; a station that names none is said not to tell. After each, the same
+/// station plays again at the volume it had, and the limit that counts the radio does not count it again. A live
+/// stream has no progress, and history comes in 0.5.
+#[test]
+fn s_03_whats_this_song_during_radio() {
+    let here = folder("s-03");
+    let plugins = Tuner(Simulators::default());
+    let config = parse(RADIO_ROOM, "home.yaml").unwrap();
+    let store = Box::new(SqliteStore::open(here.join("state.db")).unwrap());
+    let cache = Cache::open(&here.join("cache")).unwrap();
+    let mut node =
+        Node::start_cached(&here, store, cache, &config, &plugins, None).expect("the node starts");
+    node.use_clock(Box::new(Noon));
+    node.use_speech_folder(here.join("speech"));
+    let output = plugins.0.output.borrow().clone().unwrap();
+    let surface = plugins.0.surface.borrow().clone().unwrap();
+    let radio = |output: &SimulatedOutput| {
+        let taken = output.taken("tab").expect("the speaker plays");
+        (taken.title.clone(), taken.form.clone())
+    };
+
+    surface.borrow_mut().press("deck", 0, 0).unwrap();
+    node.pump();
+    for _ in 0..2 {
+        output.borrow_mut().tick();
+        node.pump();
+    }
+    node.advance(READ_CLOCK_EVERY);
+    assert!(played(&node.take_events()));
+    let playing = radio(&output.borrow());
+    let volume = output.borrow_mut().volume("tab".into()).unwrap();
+    assert_eq!(radio_today(&node), 1);
+
+    output.borrow_mut().report_metadata(
+        "tab",
+        NowPlaying {
+            title: Some("Dziewczyna z Ipanemy".into()),
+            artist: Some("Astrud Gilberto".into()),
+            album: None,
+        },
+    );
+    node.pump();
+    let (said, events) = ask_the_song(&mut node, &plugins);
+    assert_eq!(
+        said,
+        "Teraz gra: Dziewczyna z Ipanemy. Wykonawca: Astrud Gilberto."
+    );
+    assert_eq!(radio(&output.borrow()), playing, "{events:?}");
+    assert_eq!(
+        output.borrow().current("tab").map(|(_, plays)| plays),
+        Some(true)
+    );
+    assert_eq!(output.borrow_mut().volume("tab".into()).unwrap(), volume);
+
+    // The station stops naming its songs, as between them.
+    output
+        .borrow_mut()
+        .report_metadata("tab", NowPlaying::default());
+    node.pump();
+    let (said, events) = ask_the_song(&mut node, &plugins);
+    assert_eq!(said, "Ta stacja nie mówi, co gra.");
+    assert_eq!(radio(&output.borrow()), playing, "{events:?}");
+    assert_eq!(
+        output.borrow().current("tab").map(|(_, plays)| plays),
+        Some(true)
+    );
+    assert_eq!(output.borrow_mut().volume("tab".into()).unwrap(), volume);
+
+    node.advance(READ_CLOCK_EVERY);
+    assert_eq!(
+        radio_today(&node),
+        1,
+        "the announcements did not count as plays"
+    );
+    let _ = std::fs::remove_dir_all(&here);
 }

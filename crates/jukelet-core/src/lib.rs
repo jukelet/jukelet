@@ -54,7 +54,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 use behaviour::{
     BY_TITLE, Behaviours, CONTAINER, Context, HIDDEN, LABEL, LETTER_GROUPS, LONG_PRESS, NARROW,
-    NEXT, NEXTS, NONE, ON_ENTER, PLAY, RESUME, SERIES, SERIES_MODE, SHUFFLE, SORT, Value,
+    NEXT, NEXTS, NONE, ON_ENTER, PLAY, RESUME, SERIES, SERIES_MODE, SHUFFLE, SORT, SPEAK_NAME,
+    Value,
 };
 use gesture::{Formed, Keys};
 use jukelet_domain::id::{ConfigKey, ItemId, Slug};
@@ -212,6 +213,14 @@ pub enum Input {
         play: PlayId,
         elapsed_ms: u64,
         duration_ms: Option<u64>,
+    },
+    /// The output says what it plays within a request, as the song a radio station names in its stream (F-ACT-8):
+    /// "what's this song?" says it. Each is none when it says none.
+    MetadataChanged {
+        output: ConfigKey,
+        play: PlayId,
+        title: Option<String>,
+        artist: Option<String>,
     },
     /// The node is about to stop: where every session is in its item is kept, as a pause would keep it (ADR 0012).
     ShuttingDown,
@@ -643,6 +652,13 @@ pub enum Event {
     /// A press on the key of favourites changed nothing: the station's output plays and holds paused nothing of
     /// Jukelet's. The key is marked as refused.
     FavouriteRefused {
+        surface: SurfaceId,
+        output: ConfigKey,
+    },
+    /// A press that says something had nothing to say (F-ACT-8, F-ACT-9): "what's this song?" while the station's
+    /// output plays and holds paused nothing of Jukelet's, or "what's this?" on a key drawn without words. The key is
+    /// marked as refused.
+    SayRefused {
         surface: SurfaceId,
         output: ConfigKey,
     },
@@ -1430,6 +1446,17 @@ pub const REFUSAL_PRIORITY: u8 = 2;
 /// How long a refusal's words may wait for the output, in milliseconds: later they no longer answer the press.
 pub const REFUSAL_WITHIN_MS: u64 = 10_000;
 
+/// The kind of the announcement of "what's this song?" (F-ACT-8): a newer press replaces one that waits.
+pub const NOW_PLAYING_KIND: &str = "now-playing";
+
+/// The kind of the announcement of "what's this?" (F-ACT-9): a newer long press replaces one that waits.
+pub const TILE_NAME_KIND: &str = "tile-name";
+
+/// The priority of an answer to a press that asks, "what's this song?" and "what's this?", among the announcements
+/// that wait for an output, and how long it may wait, in milliseconds: later it no longer answers the press.
+pub const ANSWER_PRIORITY: u8 = 2;
+pub const ANSWER_WITHIN_MS: u64 = 10_000;
+
 impl Core {
     pub fn new(setup: Setup) -> Self {
         let stations = (setup.stations.into_iter())
@@ -1880,8 +1907,7 @@ impl Core {
             else {
                 continue;
             };
-            let station = &self.stations[s];
-            let profile = station.active_profile();
+            let profile = self.stations[s].active_profile();
             let language = message::Language::of(profile.language.as_deref());
             let Some(words) = feedback.say.get(&language) else {
                 continue;
@@ -1890,19 +1916,102 @@ impl Core {
                 continue;
             }
             surfaces.push(surface);
-            said.push(Output::Effect(Effect::Speak {
-                output: station.output.clone(),
-                message: message::Message::new(message::HOUSEHOLD_WORDS)
-                    .with("words", message::Value::Text(words.clone())),
-                language,
-                voice: profile.voice.clone(),
-                kind: REFUSAL_KIND.into(),
-                priority: REFUSAL_PRIORITY,
-                within_ms: REFUSAL_WITHIN_MS,
-                surface: Some(surface),
-            }));
+            let message = message::Message::new(message::HOUSEHOLD_WORDS)
+                .with("words", message::Value::Text(words.clone()));
+            said.push(self.speak(
+                s,
+                message,
+                REFUSAL_KIND,
+                REFUSAL_PRIORITY,
+                REFUSAL_WITHIN_MS,
+                Some(surface),
+            ));
         }
         said
+    }
+
+    /// `message`, said on the output of the station `s` in the language and the voice of its active profile.
+    fn speak(
+        &self,
+        s: usize,
+        message: message::Message,
+        kind: &str,
+        priority: u8,
+        within_ms: u64,
+        surface: Option<SurfaceId>,
+    ) -> Output {
+        let station = &self.stations[s];
+        let profile = station.active_profile();
+        Output::Effect(Effect::Speak {
+            output: station.output.clone(),
+            message,
+            language: message::Language::of(profile.language.as_deref()),
+            voice: profile.voice.clone(),
+            kind: kind.into(),
+            priority,
+            within_ms,
+            surface,
+        })
+    }
+
+    /// "What's this song?" on the station `s` (F-ACT-8): what its output plays or holds paused of Jukelet's, by the
+    /// title and the artist the output says it plays, as a radio station names its song, else by the item's title; a
+    /// live stream whose output says nothing is a station that does not tell. It is said as an announcement, so that
+    /// what plays goes on as it was after it, and it is no press that plays: progress, limits and history do not hear
+    /// of it. With nothing there the key is marked as refused.
+    fn say_now_playing(&mut self, s: usize, surface: SurfaceId, key: usize) -> Vec<Output> {
+        let output = self.stations[s].output.clone();
+        let Some(session) = self.playback.session(&output) else {
+            self.stations[s].navigation.refuse(surface, key);
+            return vec![Output::Event(Event::SayRefused { surface, output })];
+        };
+        let text = |text: &str| message::Value::Text(text.into());
+        let told = &session.told;
+        let message = match (&told.title, &told.artist) {
+            (Some(title), Some(artist)) => message::Message::new(message::NOW_PLAYING_BY)
+                .with("title", text(title))
+                .with("artist", text(artist)),
+            (Some(said), None) | (None, Some(said)) => {
+                message::Message::new(message::NOW_PLAYING).with("title", text(said))
+            }
+            (None, None) if session.live() => message::Message::new(message::STATION_DOES_NOT_SAY),
+            (None, None) => {
+                let title = (self.playback.title(session.item())).unwrap_or(session.title());
+                message::Message::new(message::NOW_PLAYING).with("title", text(title))
+            }
+        };
+        vec![self.speak(
+            s,
+            message,
+            NOW_PLAYING_KIND,
+            ANSWER_PRIORITY,
+            ANSWER_WITHIN_MS,
+            Some(surface),
+        )]
+    }
+
+    /// "What's this?" on the key `key` of a surface of the station `s` (F-ACT-9): its name, as it is drawn, and not what
+    /// it does. A key drawn without words is marked as refused.
+    fn say_tile_name(&mut self, s: usize, surface: SurfaceId, key: usize) -> Vec<Output> {
+        let name = self.stations[s]
+            .navigation
+            .tile_name(surface, key)
+            .map(String::from);
+        let Some(name) = name else {
+            self.stations[s].navigation.refuse(surface, key);
+            let output = self.stations[s].output.clone();
+            return vec![Output::Event(Event::SayRefused { surface, output })];
+        };
+        let message =
+            message::Message::new(message::TILE_NAME).with("name", message::Value::Text(name));
+        vec![self.speak(
+            s,
+            message,
+            TILE_NAME_KIND,
+            ANSWER_PRIORITY,
+            ANSWER_WITHIN_MS,
+            Some(surface),
+        )]
     }
 
     /// The index of the station a surface is attached to.
@@ -2865,6 +2974,8 @@ impl Core {
                 }
                 outputs
             }
+            Pressed::SayNowPlaying => self.say_now_playing(s, surface, key),
+            Pressed::SayTileName => self.say_tile_name(s, surface, key),
             Pressed::Favourite => {
                 // What the station's output plays or holds paused, also while it starts: the item of its session,
                 // which for a queue is the entry, not its container (D66).
@@ -4999,9 +5110,10 @@ impl Core {
         let binds = self.stations[s].navigation.binds(surface, key);
         let gesture = match gesture {
             Gesture::LongPress if !binds.long_press => match self.long_press(s, surface, key) {
-                true => Gesture::Press,
+                LongPress::AsAPress => Gesture::Press,
                 // The long press does nothing, so that a child who holds a key does not start it.
-                false => return Vec::new(),
+                LongPress::Nothing => return Vec::new(),
+                LongPress::SpeakName => return self.say_tile_name(s, surface, key),
             },
             Gesture::DoublePress if !binds.double_press => Gesture::Press,
             gesture => gesture,
@@ -5009,9 +5121,9 @@ impl Core {
         self.press(s, surface, key, gesture)
     }
 
-    /// Whether a long press on a key without one of its own does what a press does (`core.gesture.long-press`), for the
-    /// station's active profile, where the key is.
-    fn long_press(&self, s: usize, surface: SurfaceId, key: usize) -> bool {
+    /// What a long press on a key without one of its own does (`core.gesture.long-press`), for the station's active
+    /// profile, where the key is.
+    fn long_press(&self, s: usize, surface: SurfaceId, key: usize) -> LongPress {
         let station = &self.stations[s];
         let place = station.navigation.place(surface, key);
         let (screen, placement, item) = place.unwrap_or((None, None, None));
@@ -5026,7 +5138,11 @@ impl Core {
             item,
             mode: self.modes.active(&station.key),
         };
-        !matches!(self.behaviours.value(LONG_PRESS, &context), Some(Value::Text(word)) if word == NONE)
+        match self.behaviours.value(LONG_PRESS, &context) {
+            Some(Value::Text(word)) if word == NONE => LongPress::Nothing,
+            Some(Value::Text(word)) if word == SPEAK_NAME => LongPress::SpeakName,
+            _ => LongPress::AsAPress,
+        }
     }
 
     /// A surface leaves its station: what waits for a press on it is dropped, and where it was is remembered under its
@@ -5287,6 +5403,16 @@ impl Core {
                 (self.playback).position_changed(&output, play, elapsed_ms, duration_ms);
                 Vec::new()
             }
+            Input::MetadataChanged {
+                output,
+                play,
+                title,
+                artist,
+            } => {
+                let told = playback::Told { title, artist };
+                (self.playback).metadata_changed(&output, play, told);
+                Vec::new()
+            }
             // A counter the household does not have changes nothing, not even a count kept under its name.
             Input::ResetCounter { counter, .. } if !self.counters.has(&counter) => Vec::new(),
             Input::WebhookCalled { hook } => {
@@ -5300,24 +5426,10 @@ impl Core {
                 priority,
                 within_ms,
                 surface,
-            } => {
-                let Some(s) = self.station(&station) else {
-                    return Vec::new();
-                };
-                let station = &self.stations[s];
-                let output = station.output.clone();
-                let profile = station.active_profile();
-                vec![Output::Effect(Effect::Speak {
-                    output,
-                    message,
-                    language: message::Language::of(profile.language.as_deref()),
-                    voice: profile.voice.clone(),
-                    kind,
-                    priority,
-                    within_ms,
-                    surface,
-                })]
-            }
+            } => match self.station(&station) {
+                Some(s) => vec![self.speak(s, message, &kind, priority, within_ms, surface)],
+                None => Vec::new(),
+            },
             Input::NotSaid {
                 output,
                 surface,
@@ -6811,6 +6923,13 @@ fn by_item(
 
 /// Whether an output of a step says that the step was refused, which refuses its whole list (ADR 0009). A volume key
 /// at the ceiling or at silence changes nothing and is no refusal: the volume is as far as the step could take it.
+/// What a long press does on a key that binds none of its own (`core.gesture.long-press`).
+enum LongPress {
+    AsAPress,
+    Nothing,
+    SpeakName,
+}
+
 fn refuses(output: &Output) -> bool {
     match output {
         Output::Event(Event::VolumeRefused { reason, .. }) => {

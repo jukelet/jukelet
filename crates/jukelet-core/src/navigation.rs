@@ -216,6 +216,10 @@ pub(crate) enum Pressed {
     Previous,
     /// The key marks what the station's output plays as a favourite of the active profile, or takes the mark away.
     Favourite,
+    /// The key says what the station's output plays (F-ACT-8).
+    SayNowPlaying,
+    /// The key says its own name (F-ACT-9).
+    SayTileName,
     /// The key does a one-off action that a rule does too (D126).
     Command(Command),
     /// The key shows this item, from this placement.
@@ -676,6 +680,8 @@ impl Navigation {
             Some(Target::Action(Action::Next)) => return Pressed::Next,
             Some(Target::Action(Action::Previous)) => return Pressed::Previous,
             Some(Target::Action(Action::Favourite)) => return Pressed::Favourite,
+            Some(Target::Action(Action::SayNowPlaying)) => return Pressed::SayNowPlaying,
+            Some(Target::Action(Action::SayTileName)) => return Pressed::SayTileName,
             Some(Target::Action(Action::Oops)) => return Pressed::Oops,
             Some(Target::Screen(to)) if self.closed.contains_key(&to) => {
                 let denial = self.closed[&to].clone();
@@ -768,6 +774,14 @@ impl Navigation {
             }
             _ => Some((library, None, None)),
         }
+    }
+
+    /// The words of the key the surface shows at `key`, as it was last drawn: its label, which for an item is the item's
+    /// title where the placement gives none (F-ACT-9). None for a key drawn without words, as an icon alone.
+    pub(crate) fn tile_name(&self, surface: SurfaceId, key: usize) -> Option<&str> {
+        let (_, _, _, tiles) = self.surfaces.get(&surface)?.sent.as_ref()?;
+        let label = tiles.get(key)?.label.trim();
+        (!label.is_empty()).then_some(label)
     }
 
     /// Marks the key as pressed while it waits to see whether a second press follows (D58).
@@ -1287,6 +1301,8 @@ fn tile(
         Some(Target::Action(Action::Volume { .. })) => (None, Some("🔊")),
         Some(Target::Action(Action::VolumeSet { .. })) => (None, Some("🔈")),
         Some(Target::Action(Action::Oops)) => (None, Some("⏪")),
+        Some(Target::Action(Action::SayNowPlaying)) => (None, Some("🎵")),
+        Some(Target::Action(Action::SayTileName)) => (None, Some("❔")),
         // What a press does: pause while the station's output plays, else play.
         Some(Target::Action(Action::PlayPause { .. })) if playback.plays() => (None, Some("⏸")),
         Some(Target::Action(Action::PlayPause { .. })) => (None, Some("▶️")),
