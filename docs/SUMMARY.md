@@ -66,6 +66,7 @@
   - [0032. The tree provider port in the plugin contract](adr/0032-tree-provider-port.md)
   - [0033. Trusted time replaces an uncertain time that is ahead of it](adr/0033-trusted-time-replaces-uncertain-time-ahead.md)
   - [0034. Messages are formatted on hosts; the Embedded variant formats only the core's own](adr/0034-messages-formatted-on-hosts.md)
+  - [0035. Steps of a sequence do not wait for what fails later](adr/0035-steps-do-not-wait-for-a-failure.md)
 
 # About
 
