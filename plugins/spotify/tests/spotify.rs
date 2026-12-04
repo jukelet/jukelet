@@ -7,7 +7,7 @@ use jukelet_plugin_spotify::client::{
     ACCESS_HOLDS, ACCESS_HOLDS_AT_LEAST, Client, Clock, Failure, Me, RENEW_BEFORE, SignedIn, Why,
 };
 use jukelet_plugin_spotify::http::{Exchange, Method, Request, Response, fields};
-use jukelet_plugin_spotify::limits::{Limits, WAIT_LONGEST, WAIT_UNSAID};
+use jukelet_plugin_spotify::limits::{Budget, Limits, Urgency, WAIT_LONGEST, WAIT_UNSAID, WINDOW};
 use jukelet_plugin_spotify::pkce;
 use jukelet_plugin_spotify::sign_in::{App, Hosts, NotACode, Pending, REDIRECT, begin};
 use jukelet_plugin_spotify::tokens::{InMemory, Kept, Standing, TokenStore};
@@ -290,6 +290,7 @@ fn made_up() -> Me {
     Me {
         account: "made-up-account-1".into(),
         name: Some("Made Up".into()),
+        user: Some("made-up-user".into()),
     }
 }
 
@@ -682,6 +683,38 @@ fn a_wait_holds_for_every_account_of_the_app_and_has_an_end() {
     world.accounts.will_say(granted(2, true));
     world.api.will_say(me());
     assert!(guest.me().is_ok());
+}
+
+#[test]
+fn exploration_leaves_room_for_playback_in_the_count_of_requests() {
+    let world = world().signed_in();
+    let limits = Limits::with(Budget {
+        all: 2,
+        exploration: 1,
+    });
+    let mut client = world.client_of(ACCOUNT, limits.clone());
+    world.api.will_say(me());
+    assert!(client.get(Urgency::Exploration, "/me").is_ok());
+    // A second request for a screen is not sent; one for playback is, and the next is not either.
+    let asked = world.api.seen().len();
+    let window = u32::try_from(WINDOW).unwrap();
+    assert_eq!(
+        client.get(Urgency::Exploration, "/me"),
+        Err(Failure::RateLimited { seconds: window })
+    );
+    assert_eq!(world.api.seen().len(), asked);
+    world.api.will_say(me());
+    assert!(client.get(Urgency::Playback, "/me").is_ok());
+    assert_eq!(
+        client.get(Urgency::Playback, "/me"),
+        Err(Failure::RateLimited { seconds: window })
+    );
+    assert_eq!(world.api.seen().len(), asked + 1);
+    // The plugin's own count is no wait the service asked for: it ends with the window.
+    assert_eq!(limits.waiting(START), None);
+    world.later(WINDOW);
+    world.api.will_say(me());
+    assert!(client.get(Urgency::Exploration, "/me").is_ok());
 }
 
 #[test]

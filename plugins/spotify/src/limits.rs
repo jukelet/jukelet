@@ -1,9 +1,15 @@
-//! What the accounts of one app share: the wait the service asked for.
+//! What the accounts of one app share: the wait the service asked for, and the count of what was asked of it.
 //!
 //! The service counts the requests of an app, whichever account they are for, and its quota belongs to the
 //! developer account the app was registered with. So a "wait" said to one account holds for all of them: the host
 //! gives every client of one app the same [`Limits`].
+//!
+//! The service publishes neither the size of its rate limit nor that of a quota, only that the rate is counted
+//! over a rolling window of 30 seconds. So that a household's browsing never takes the requests its playback
+//! needs, the plugin counts its own requests over such a window and keeps a ceiling of its own ([`Budget`]):
+//! exploration is refused at a lower count than playback is, and a request refused here was never sent.
 
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// How long the client waits after a 429 that names no time, or names it in a way the client does not read (the
@@ -23,14 +29,87 @@ pub struct Wait {
     pub quota: bool,
 }
 
+/// The window the requests are counted over, in seconds, as the service's rate limit is.
+pub const WINDOW: u64 = 30;
+
+/// What a request is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Urgency {
+    /// Someone pressed a key to hear something, or what plays is watched: asked before anything else.
+    Playback,
+    /// Lists and descriptions for screens: asked while the count leaves room for playback.
+    Exploration,
+}
+
+/// How many requests the plugin sends within one [`WINDOW`]. These are the plugin's own ceilings, not numbers of
+/// the service, which publishes none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Budget {
+    /// In all.
+    pub all: u32,
+    /// Of which for exploration: the rest is kept for playback.
+    pub exploration: u32,
+}
+
+impl Default for Budget {
+    fn default() -> Self {
+        Self {
+            all: 30,
+            exploration: 20,
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+struct Counted {
+    /// Until when nothing is asked, and whether it is the quota that said so.
+    until: Option<(u64, bool)>,
+    /// When each request of the last window was sent, the oldest first.
+    sent: VecDeque<u64>,
+    budget: Budget,
+}
+
 /// The limits of one app, shared by the clients of its accounts.
 #[derive(Debug, Clone, Default)]
-pub struct Limits(Arc<Mutex<Option<(u64, bool)>>>);
+pub struct Limits(Arc<Mutex<Counted>>);
 
 impl Limits {
+    /// Limits with ceilings other than the plugin's own.
+    pub fn with(budget: Budget) -> Self {
+        Self(Arc::new(Mutex::new(Counted {
+            budget,
+            ..Counted::default()
+        })))
+    }
+
+    /// Counts a request that is about to be sent at `now`, or refuses it: the seconds after which the count has
+    /// room for one of its urgency again. A refused request is not counted.
+    pub fn admit(&self, now: u64, urgency: Urgency) -> Result<(), u32> {
+        let mut counted = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        // What left the window is forgotten, and so is what a clock that was set back put in the future.
+        counted
+            .sent
+            .retain(|sent| *sent <= now && now - *sent < WINDOW);
+        let ceiling = match urgency {
+            Urgency::Playback => counted.budget.all,
+            Urgency::Exploration => counted.budget.exploration.min(counted.budget.all),
+        };
+        let count = counted.sent.len();
+        let ceiling = usize::try_from(ceiling).unwrap_or(usize::MAX);
+        if count < ceiling {
+            counted.sent.push_back(now);
+            return Ok(());
+        }
+        // Room comes when as many have left the window as are over the ceiling, and one more.
+        let leaves = counted.sent.get(count - ceiling).copied().unwrap_or(now);
+        let seconds = (leaves + WINDOW).saturating_sub(now).clamp(1, WINDOW);
+        Err(u32::try_from(seconds).unwrap_or(1))
+    }
+
     /// The wait that holds at `now`, in seconds since 1970, if any.
     pub fn waiting(&self, now: u64) -> Option<Wait> {
-        let mut until = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut counted = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let until = &mut counted.until;
         let (end, quota) = (*until)?;
         match end.checked_sub(now) {
             Some(left) if left > 0 => Some(Wait {
@@ -56,7 +135,8 @@ impl Limits {
             })
             .clamp(1, WAIT_LONGEST);
         let end = now.saturating_add(u64::from(seconds));
-        let mut until = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut counted = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let until = &mut counted.until;
         match *until {
             Some((held, quota)) if held > end && held - now <= u64::from(WAIT_LONGEST) => Wait {
                 seconds: u32::try_from(held - now).unwrap_or(WAIT_LONGEST),
@@ -73,6 +153,34 @@ impl Limits {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn playback_is_asked_when_exploration_no_longer_is() {
+        let limits = Limits::with(Budget {
+            all: 5,
+            exploration: 3,
+        });
+        let other = limits.clone();
+        for second in 0..3 {
+            assert_eq!(limits.admit(100 + second, Urgency::Exploration), Ok(()));
+        }
+        // The count is the app's: another account's exploration waits until the first request leaves the window.
+        assert_eq!(other.admit(103, Urgency::Exploration), Err(27));
+        assert_eq!(other.admit(103, Urgency::Playback), Ok(()));
+        assert_eq!(other.admit(104, Urgency::Playback), Ok(()));
+        // With the ceiling of all reached playback waits too, and exploration for more to leave.
+        assert_eq!(limits.admit(105, Urgency::Playback), Err(25));
+        assert_eq!(limits.admit(105, Urgency::Exploration), Err(27));
+        // A refused request is not counted: at second 130 the first has left, which makes room for playback.
+        assert_eq!(limits.admit(129, Urgency::Playback), Err(1));
+        assert_eq!(limits.admit(130, Urgency::Playback), Ok(()));
+        assert_eq!(limits.admit(130, Urgency::Exploration), Err(3));
+        assert_eq!(limits.admit(200, Urgency::Exploration), Ok(()));
+        // A clock set back forgets what it put in the future and does not make the wait longer than a window.
+        assert_eq!(limits.admit(10, Urgency::Exploration), Ok(()));
+        assert_eq!(Budget::default().all, 30);
+        assert!(Budget::default().exploration < Budget::default().all);
+    }
 
     #[test]
     fn a_wait_is_bounded_and_shared() {
