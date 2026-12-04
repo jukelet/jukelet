@@ -304,7 +304,33 @@ impl Node {
                 badge: (explained.denial.as_ref())
                     .map(|denial| denial.feedback.badge.as_str().into()),
             }),
+            counters: (self.core.counts(profile).into_iter())
+                .map(|count| rules::CounterCount {
+                    counter: count.counter.to_string(),
+                    rule: count.rule,
+                    count: count.count,
+                    at_least: count.at_least,
+                })
+                .collect(),
         })
+    }
+
+    /// `counters.reset`: sets a profile's count of a counter to 0 for today (D108).
+    pub fn reset_counter(&mut self, reset: &rules::Reset) -> Result<(), Error> {
+        self.known_profile(&reset.profile)?;
+        let counter = (reset.counter.parse().ok())
+            .filter(|counter| self.core.has_counter(counter))
+            .ok_or_else(|| Error {
+                kind: ErrorKind::Validation,
+                message: format!("the household has no counter '{}'", reset.counter),
+                reason: Some("no-such-counter".into()),
+            })?;
+        self.step(Input::ResetCounter {
+            profile: reset.profile.clone(),
+            counter,
+        });
+        self.pump();
+        Ok(())
     }
 
     /// `behaviour.explain`: the value of a behaviour in a context, and every place of the cascade that sets one
