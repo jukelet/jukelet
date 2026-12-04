@@ -447,6 +447,11 @@ PoC's `config.yaml` and writes documents of the layer `files`. It is used on the
 is not part of the 1.0 product; `CONTRIBUTING.md` says how it is run. It only reads the PoC's file, and it replaces
 no file of an earlier run unless it is told to: what it wrote is hand-written from then on (ADR 0005).
 
+Before a file is put in its place, the documents are read as a node reads them, with the code of `jukelet config
+check`; documents it would refuse are not written, and nothing of an earlier run is replaced by them. Nothing is
+written through a link. Pictures are copied on request, and a file of the PoC is never written, also when both
+folders are one.
+
 It writes four files into the folder it is given:
 
 | File | What it holds |
@@ -492,11 +497,22 @@ What waits, and for what; each is an element of the pending file:
 | `continue: album` | No value of `core.next` continues a key of a library screen with its album | The parity list (D94) |
 | The keys "followed artists" and "my playlists", and favourites kept in the account | They are the account's library | Rows C2 and E1 |
 | The items of Spotify that the limit counts | They are added to the rule's `items` when they are written. A limit whose items all wait is not written, since a limit without items counts everything | Rows B2 to C2 |
+| A track of Spotify with no `continue`, its own or handed down | The PoC follows it with the rest of its album, or with its artist's tracks when the album has that one track; a placement of a library screen plays alone | The parity list (D94) |
 | A picture at an address, an absolute path or of another kind than PNG and JPEG | Section 10: pictures are files of the configuration's folder | The household; remote pictures are in no row |
 
 A screen that has nothing to press until its items are written, and every screen that only leads to such screens,
-is left out of `profiles.<profile>.screens`, which hides it and the keys that open it, as the PoC hides a genre of
-which nothing plays; the report names them.
+is left out of `profiles.<profile>.screens`, which hides it and the keys that open it (F-SCR-1), as the PoC hides a
+genre of which nothing plays; the report names them.
+
+What the PoC's file says and the PoC never does is not carried over, and the report says so for each place: an
+`image` beside an `icon` on an entry, `continue: artist` or `album` on a file or an episode, a key that the PoC does
+not read for an entry of its kind, an entry with neither an identifier nor a name. Whether an artist or a show among
+a rule's `items` covers its tracks and episodes is not known before row C1, and the pending file says so where it
+matters.
+
+The PoC's file is read as YAML 1.2, and the PoC reads it as YAML 1.1. A text is taken as it is written: an unquoted
+`no`, `012`, `1:30` or a date in a name or a label stays that text, where the PoC would have made a truth value, a
+number or a date of it and refused it or shown it otherwise. `daily_limit` is `true` or `false`.
 
 With `--spotify write` the items of Spotify are written into the documents instead, with a source `spotify`. `jukelet
 config check` accepts that today, because it does not know which plugins a node has; no node applies it. Which of
@@ -511,7 +527,8 @@ What this section said before the program was written, and what changed (2026-12
 - "`track_icons` and episode labels become item overrides": they will, once a Spotify source says the identifiers.
 - "`daily_limit` becomes a rule from the daily-count template": it does. The number and the grace period are not in
   `config.yaml`, and neither are the speaker, the media folder, the volume ceiling and step, or the words of the
-  limit's message; the program takes each as an option, with the PoC's own defaults.
+  limit's message; the program takes each as an option, with the PoC's own defaults. An option of the limit without
+  its number, or the number without a genre that has the limit, is refused: no half of a limit is written.
 - The PoC counts each different story once a day, and the template counts every listening (D106); the report says so.
 
 ## 10. Schema 1 as built
