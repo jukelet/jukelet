@@ -151,7 +151,12 @@ table).
   per strategy on the reference speaker (R-06).
 
 **Exit criteria**
-- S-03, S-04, S-16, S-20, S-23, S-27, S-28 pass.
+- S-03, S-04, S-16, S-20, S-23, S-27, S-28 pass, read as D38 of [`plan-0.3.md`](plan-0.3.md) reads them (decided by
+  the owner on 2026-12-03): S-04's parent raises the volume through the API, as for 0.2, since the parent panel is
+  0.5; S-16's Spotify tiles are tiles of a source that needs the internet, the radio on the devices and the
+  simulated source in tests, since Spotify joins in 0.4; S-28 passes without its card criterion, since card readers
+  were taken out; S-03's "not recorded in history" is checked as the progress and limit counters, since history is
+  0.5.
 - The PoC's story limit, including grace period, closed category, 🌙 badge and voice message, is reproduced by a
   rule template with no limit-specific code in the core (V-8), verified by review of the core crate.
 

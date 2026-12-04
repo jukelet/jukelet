@@ -46,4 +46,6 @@ other decisions depend on them. ADR 0027 was added during milestone M0, when the
 ADR 0028 was added during milestone 0.1, when the node first wrote a file, and ADR 0029 with the first network
 speaker (D4 of `plan-0.1.md`), ADR 0030 with the node's own audio output (D5) and ADR 0031 with the stream proxy
 (D17). ADR 0032 was added during milestone 0.3, when the tree provider port was first built (D48 of
-`plan-0.3.md`). ADR 0033 was added then too, for a clock far ahead (D47).
+`plan-0.3.md`). ADR 0033 was added then too, for a clock far ahead (D47), ADR 0034 when the `fluent` crates were
+found not to build for the core's targets (D125), and ADR 0035 for a step of a sequence that fails after it was
+handed over (D129).
