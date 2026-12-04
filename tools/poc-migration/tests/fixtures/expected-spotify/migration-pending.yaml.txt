@@ -68,6 +68,12 @@ pending:
     reason: "the PoC plays the rest of the album after a track of Spotify, and nothing after anything else"
     waits-for: "the parity list of row F2 of docs/plan-0.4.md (D94): no value of `core.next` continues a key of a library screen with its album"
     poc: { continue: album }
+  - kind: continue-default
+    from: "genres.children.artists[4]"
+    at: screens.children.placements.hymn-przedszkolaka.behaviours
+    reason: "neither the entry nor what it is in has `continue`: the PoC then follows the track with the rest of its album, or with its artist's tracks when the album has that one track. A placement of a library screen plays its item alone"
+    waits-for: "the parity list of row F2 of docs/plan-0.4.md (D94): nothing continues a single track with its album, or with its artist's tracks, unasked"
+    poc: { continue: "album, or artist after a single" }
   - kind: item-overrides
     from: "genres.fairy_tales.artists[4]"
     at: items

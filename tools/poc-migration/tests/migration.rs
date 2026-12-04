@@ -18,7 +18,7 @@ fn options() -> Options {
         max_volume: 60,
         volume_step: 5,
         story_limit: Some(2),
-        story_grace: 180,
+        story_grace: Some(180),
         story_say: Some("Na dziś wystarczy.".to_owned()),
         story_recording: Some("sounds/limit.mp3".to_owned()),
         language: Some("pl".to_owned()),
@@ -208,6 +208,9 @@ fn without_a_limit_no_rule_is_written_and_the_report_says_so() {
         POC,
         &Options {
             story_limit: None,
+            story_grace: None,
+            story_say: None,
+            story_recording: None,
             ..options()
         },
     )
@@ -364,7 +367,7 @@ fn a_mistake_in_the_pocs_file_is_said_and_nothing_is_made() {
 
 #[test]
 fn what_the_pocs_file_does_not_hold_is_asked_for() {
-    let files = "main: { title: T, layout: { rows: 4, cols: 8 } }\ngenres:\n  a:\n    artists:\n      - { name: A, file: a.mp3 }\n";
+    let files = "main: { title: T, layout: { rows: 4, cols: 8 } }\ngenres:\n  a:\n    daily_limit: true\n    artists:\n      - { name: A, file: a.mp3 }\n";
     let refused = migrate(
         files,
         &Options {
@@ -399,7 +402,7 @@ fn what_the_pocs_file_does_not_hold_is_asked_for() {
         ),
         (
             Options {
-                story_grace: 601,
+                story_grace: Some(601),
                 ..options()
             },
             "600",
@@ -410,6 +413,23 @@ fn what_the_pocs_file_does_not_hold_is_asked_for() {
                 ..options()
             },
             "--language",
+        ),
+        // A half of a limit is not written: its grace period, its words and its recording need its number.
+        (
+            Options {
+                story_limit: None,
+                ..options()
+            },
+            "--story-limit",
+        ),
+        (
+            Options {
+                story_limit: None,
+                story_say: None,
+                story_recording: None,
+                ..options()
+            },
+            "--story-grace",
         ),
         (
             Options {
@@ -635,8 +655,11 @@ fn pictures_are_copied_and_a_file_of_the_poc_is_never_written() {
     let folder = folder("pictures");
     let (poc, out) = (folder.join("poc"), folder.join("out"));
     let migration = migrate(POC, &options()).unwrap();
+    // Those the documents name and those that only pending elements name are copied alike.
     assert!(migration.pictures.len() >= 2, "{:?}", migration.pictures);
-    for picture in &migration.pictures {
+    assert!(!migration.pictures_pending.is_empty());
+    let all = migration.pictures.len() + migration.pictures_pending.len();
+    for picture in (migration.pictures.iter()).chain(&migration.pictures_pending) {
         let path = poc.join(picture);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, format!("the picture {picture}")).unwrap();
@@ -651,7 +674,7 @@ fn pictures_are_copied_and_a_file_of_the_poc_is_never_written() {
     let first = out.join(&migration.pictures[0]);
     std::fs::write(&first, "a picture of an earlier run").unwrap();
     let kept = copy_pictures(&migration, &poc, &out, false).unwrap();
-    assert_eq!(kept.len(), migration.pictures.len());
+    assert_eq!(kept.len(), all);
     assert!(kept[0].contains("already there"), "{kept:?}");
     assert_eq!(
         std::fs::read(&first).unwrap(),
@@ -668,7 +691,7 @@ fn pictures_are_copied_and_a_file_of_the_poc_is_never_written() {
 
     // The PoC's folder as the folder of the documents: every picture is the PoC's own file, and is left.
     let own = copy_pictures(&migration, &poc, &poc, true).unwrap();
-    assert_eq!(own.len(), migration.pictures.len());
+    assert_eq!(own.len(), all);
     assert!(
         own.iter().all(|line| line.contains("the PoC's own file")),
         "{own:?}"
@@ -693,7 +716,170 @@ fn pictures_are_copied_and_a_file_of_the_poc_is_never_written() {
             symlink(entry.path(), through.join(entry.file_name())).unwrap();
         }
         let led = copy_pictures(&migration, &poc, &through, true).unwrap();
-        assert_eq!(led.len(), migration.pictures.len(), "{led:?}");
+        assert_eq!(led.len(), all, "{led:?}");
         assert_eq!(files(&poc), pictures);
     }
+}
+
+fn kinds(migration: &Migration, kind: &str) -> Vec<jukelet_poc_migration::Pending> {
+    (migration.pending.iter())
+        .filter(|element| element.kind == kind)
+        .cloned()
+        .collect()
+}
+
+fn file<'a>(migration: &'a Migration, name: &str) -> &'a str {
+    &(migration.files.iter())
+        .find(|(file, _)| *file == name)
+        .unwrap()
+        .1
+}
+
+/// The fewest options: a speaker and the folder of the files.
+fn plain() -> Options {
+    Options {
+        media: Some("/srv/media".to_owned()),
+        ..Options::new("room")
+    }
+}
+
+const MAIN: &str = "main: { title: T, layout: { rows: 4, cols: 8 } }\n";
+
+#[test]
+fn what_follows_a_track_without_continue_in_the_poc_is_said() {
+    let poc = format!(
+        "{MAIN}genres:
+  songs:
+    artists:
+      - {{ name: Alone, track_id: 0000000000000000000T01 }}
+      - {{ name: Asked, track_id: 0000000000000000000T02, continue: none }}
+      - {{ name: Episode, episode_id: 0000000000000000000E01 }}
+      - {{ name: File, file: a.mp3, continue: album }}
+      - {{ name: Artist, spotify_id: 0000000000000000000A01 }}
+  quiet:
+    continue: none
+    artists:
+      - {{ name: Handed, track_id: 0000000000000000000T03 }}
+"
+    );
+    let migration = migrate(&poc, &plain()).unwrap();
+    // Only the track that nothing speaks for: the PoC follows it with its album or its artist.
+    let unasked = kinds(&migration, "continue-default");
+    assert_eq!(unasked.len(), 1, "{unasked:?}");
+    assert_eq!(unasked[0].from, "genres.songs.artists[0]");
+    assert!(unasked[0].reason.contains("rest of its album"));
+    assert!(unasked[0].waits_for.contains("D94"));
+    assert_eq!(unasked[0].write, None);
+    // A file is followed by nothing in the PoC whatever `continue: album` says: no continuation is promised.
+    assert!(kinds(&migration, "continue").is_empty());
+    let report = file(&migration, REPORT);
+    assert!(
+        report.contains("genres.songs.artists[3]: `continue: album` does nothing in the PoC"),
+        "{report}"
+    );
+    assert!(report.contains("1 artists have no `continue`"), "{report}");
+}
+
+#[test]
+fn a_picture_that_the_poc_never_shows_is_said() {
+    let poc = format!(
+        "{MAIN}genres:
+  songs:
+    artists:
+      - {{ name: Both, file: a.mp3, icon: \"🐻\", image: tiles/unseen.png }}
+      - name: Show
+        show_id: 0000000000000000000S01
+        episodes:
+          0000000000000000000E01: {{ icon: \"🦊\", image: tiles/hidden.png }}
+          0000000000000000000E02: {{ image: tiles/waits.png }}
+"
+    );
+    let migration = migrate(&poc, &plain()).unwrap();
+    let report = file(&migration, REPORT);
+    assert!(
+        report.contains(
+            "genres.songs.artists[0]: the entry has an `icon` and an `image` (tiles/unseen.png)"
+        ),
+        "{report}"
+    );
+    assert!(
+        report.contains(
+            "the episode 0000000000000000000E01 has an `icon` and an `image` (tiles/hidden.png)"
+        ),
+        "{report}"
+    );
+    // A picture that only a pending element names is not counted among those of the documents.
+    assert_eq!(migration.pictures, [""; 0]);
+    assert_eq!(migration.pictures_pending, ["tiles/waits.png"]);
+    assert!(
+        migration
+            .carried
+            .contains(&("pictures the documents name", 0)),
+        "{:?}",
+        migration.carried
+    );
+    assert!(
+        report.contains("1 more pictures are named only by elements that wait"),
+        "{report}"
+    );
+}
+
+#[test]
+fn nothing_given_for_the_limit_is_dropped_and_no_half_of_it_is_written() {
+    // No genre has the limit: the number has nothing to limit.
+    let poc =
+        format!("{MAIN}genres:\n  songs:\n    artists:\n      - {{ name: A, file: a.mp3 }}\n");
+    let refused = migrate(&poc, &options()).unwrap_err();
+    assert!(
+        refused.contains("--story-limit") && refused.contains("daily_limit"),
+        "{refused}"
+    );
+
+    // Every item of the limit waits: the rule waits whole, with its words, and so does the recording.
+    let poc = format!(
+        "{MAIN}genres:
+  stories:
+    daily_limit: true
+    artists:
+      - {{ name: One, episode_id: 0000000000000000000E01 }}
+      - {{ name: Found by name }}
+"
+    );
+    let migration = migrate(&poc, &options()).unwrap();
+    let household = file(&migration, HOUSEHOLD);
+    for half in ["rules:", "speech:", "say:", "limit.mp3"] {
+        assert!(!household.contains(half), "{half} in {household}");
+    }
+    let report = file(&migration, REPORT);
+    assert!(!report.contains("copy it from the PoC's media"), "{report}");
+    let pending = file(&migration, PENDING);
+    let limit = kinds(&migration, "limit");
+    assert_eq!(limit.len(), 1);
+    assert_eq!(limit[0].at, "rules.daily-limit");
+    for part in [
+        "limit: 2",
+        "180s",
+        "say:",
+        "Na dziś wystarczy.",
+        "spotify:episode:0000000000000000000E01",
+    ] {
+        assert!(pending.contains(part), "{part} is not in {pending}");
+    }
+    let recording = kinds(&migration, "limit-recording");
+    assert_eq!(recording.len(), 1);
+    assert_eq!(recording[0].at, "speech.recorded");
+    assert!(pending.contains("file: sounds/limit.mp3"), "{pending}");
+
+    // The entry written by name is named in the reason, and `write` holds items only.
+    assert!(
+        limit[0].reason.contains("genres.stories.artists[1]"),
+        "{:?}",
+        limit[0]
+    );
+    assert!(!pending.contains("found by the name"), "{pending}");
+    assert!(
+        limit[0].reason.contains("is not known before row C1"),
+        "{:?}",
+        limit[0]
+    );
 }
