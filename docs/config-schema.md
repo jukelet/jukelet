@@ -1289,6 +1289,40 @@ rules:
   - `rules.explain` lists the profile's counters, those of the rules that do not bind another profile only, with its
     count today and the `at-least` values that read them there; the command `counters.reset` and
     `jukelet counters reset <counter> --profile <profile>` set a count to 0 for today.
+- Since row B4b (D132, D133) a counter may count time, and a `play: deny` may stop what plays when it starts to hold.
+  The template `daily-time-limit` writes both; forty-five minutes of episodes a day:
+
+  ```yaml
+  rules:
+    mia-episodes:
+      scope: { profile: mia }
+      counter:
+        name: episode-minutes
+        window: day
+        counts-time: true
+        counts: { types: [episode] }
+      if: { counter: episode-minutes, at-least-minutes: 45 }
+      then:
+        - restrict: { play: deny, types: [episode], overrun: 5m, fade: 30s }
+          feedback: { badge: limit }
+  ```
+
+  - `counts-time: true` counts the time the items are heard, in the same sessions and with the same filter as a
+    counter of items: time paused or interrupted by an announcement is not heard. Its count is the whole minutes, which
+    the condition reads with `at-least-minutes` (`at-least` on it, or `at-least-minutes` on a counter of items, is an
+    error); `rules.explain` says `minutes: true` of it. It has no grace period: `grace` with it is an error. The time
+    is kept in the state database as each minute is full, so a restart loses less than one.
+  - `overrun`, a time up to `1h` (`0s` stops at once), is how long what plays when the `play: deny` starts to deny it
+    goes on; then it fades out over `fade` (`30s` without it; `5s` to `5m`) and stops. The overrun runs in the time
+    service's time, once per station and rule, and is kept through a restart; whatever the rule denies that plays there
+    after it, resumed after a pause or played again, fades out at once. It is forgotten when the rule no longer holds
+    on the station (another day, `counters.reset`, another active profile). The rule log has an `overrun-over` entry
+    when it is over. Without `overrun` a `play: deny` lets what plays go on, as a count limit does (C-08); `overrun` on
+    another restriction, or `fade` without `overrun`, is an error.
+  - A fade lowers the output's volume every 2 s, from the volume it had towards 0, then stops the output, which keeps
+    its position as at any stop, and sets the volume back to what it had. A press on the station, refused or not,
+    ends a fade and sets the volume back; what plays goes on. An output whose volume the node does not know stops at
+    once.
 - Since row B2 (D100 to D103), a rule may have a trigger, `when`, instead of restrictions: its `then` is then a list
   of one-off actions, each `{ do: <action>, with: { … } }`, and a rule without `when` has only `restrict` effects;
   mixing them is an error.
@@ -1359,8 +1393,8 @@ rules:
   station or a rule if asked; one answer reads at most a thousand entries and says where to read on (`more-after`).
   `jukelet rules log [--station <station>] [--rule <rule>]` prints it. The journal of blocked interactions is
   stamped with the time service's time and its confidence too, since 0.3.
-- Not yet: spoken feedback (`say`, row D4), modes (row B5), a counter of time and the fade and overrun of a limit
-  (row B4b), and other windows of a counter; each is refused with an error. Templates: see "Rule templates as built".
+- Not yet: spoken feedback (`say`, row D4), modes (row B5), and other windows of a counter; each is refused with an
+  error. Templates: see "Rule templates as built".
 
 ### Rule templates as built
 
@@ -1390,9 +1424,10 @@ rules:
   | `volume-ceiling-by-time` | `from`, `until`, `percent` (0 to 100) | `volume.max` between the two times |
   | `schedule` | `at`, `days`, `item`, `catch-up` | Plays the item at the time of day |
   | `return-to-default-profile` | `at`, `days`, `profile` | Switches the station to the profile at the time of day |
+  | `daily-time-limit` | `minutes` (0 to 1440), `items`, `types`, `overrun` (`5m`; `0s` to `1h`), `fade` (`30s`; `5s` to `5m`), `automatic-starts` (`true`) | Keeps a counter of time named after the rule; once the profile has heard `minutes` of the items today, they are denied with the badge `limit`, and what plays goes on for `overrun`, then fades out and stops |
+  | `sleep-timer` | `after` (`20m`; `1m` to `4h`), `fade` (`30s`; `5s` to `5m`) | Fades out and stops what plays once nobody has pressed a key of the station for `after` |
 
-  `items`, `types`, `days` and `catch-up` may be left out; the others without a default must be given. The time limit
-  and the sleep timer come with row B4b.
+  `items`, `types`, `days` and `catch-up` may be left out; the others without a default must be given.
 - A template is written in the section `rule-templates`:
 
   ```yaml
@@ -1627,6 +1662,13 @@ rules:
   it runs out, what plays on the station stops, whatever it is, and the rules with `when: { timer: … }` fire. It is a
   timer as any other (D102): kept through a restart, moved when started again, taken away by `timer.cancel`. The latest
   start says whether it stops: `timer.start` of the same name makes it a timer that does not. A rule can write it too.
+- Since row B4b (D133, D134) `playback.stop` takes `fade`, a time from `5s` to `5m`: what plays fades out over it
+  first, as a limit's overrun does, and stops at once where nothing plays or its volume is not known. With `after`, it
+  takes `from`: `start`, the default, counts the time from when the action ran; `last-press` starts the timer again at
+  every press on the station, a refused one too, so that it stops once nobody has pressed for that long. `from`
+  without `after` is an error. The template `sleep-timer` (`after`, `20m` by default, and `fade`) writes the rule
+  `when: { inactivity: <after> }` with `playback.stop` and its `fade`, which stops once nobody has pressed for that
+  long while something plays; a stop at a time of day is a rule with `when: { time }`.
 - A press runs a scene as its steps (`scene.run` as a gesture's action or a step of its list): they are checked on a
   copy of the core and the press is refused as a whole if one would be, with `StepsRefused`, as any list of steps is
   (D128). There `play` does what a key of the item does. A press's list has at most 16 steps with those of its scenes,
