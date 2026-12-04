@@ -191,6 +191,11 @@ pub enum Action {
     /// `favourite.toggle`: the item that the station's output plays or holds paused becomes a favourite of the
     /// station's active profile, or stops being one (F-ACT-14, D66).
     Favourite,
+    /// `say.now-playing`: "what's this song?", said on the station's output: what it plays of Jukelet's, by what the
+    /// output says it plays, as the song a radio station names, or by the item's title (F-ACT-8).
+    SayNowPlaying,
+    /// `say.tile-name`: "what's this?", the name of the key as it is drawn, said on the station's output (F-ACT-9).
+    SayTileName,
 }
 
 /// Which item the key of play and pause plays again when nothing of Jukelet's plays or is paused (D19).

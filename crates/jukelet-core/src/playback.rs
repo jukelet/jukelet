@@ -287,6 +287,15 @@ pub(crate) struct Session {
     pub(crate) started: u64,
     /// Whether it started by itself, as a queue that goes on, rather than at a press.
     pub(crate) by_itself: bool,
+    /// What the output last said it plays within the request, as the song a radio station names (F-ACT-8).
+    pub(crate) told: Told,
+}
+
+/// What an output says it plays within a request: a title and an artist, each if it says one.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Told {
+    pub(crate) title: Option<String>,
+    pub(crate) artist: Option<String>,
 }
 
 /// What a session was when a press came, for "oops" to play again (D70, D72).
@@ -312,9 +321,19 @@ pub enum SessionState {
 }
 
 impl Session {
+    /// Whether it plays a live stream, as a radio station.
+    pub(crate) fn live(&self) -> bool {
+        self.live
+    }
+
     /// The item it plays.
     pub(crate) fn item(&self) -> ItemId {
         self.asked.item
+    }
+
+    /// The title of the item it plays, as it was when the item was asked for.
+    pub(crate) fn title(&self) -> &str {
+        &self.asked.title
     }
 
     /// Whether it was last seen within [`END_SEEN`](crate::progress::END_SEEN) of its end: what an item that the
@@ -669,6 +688,7 @@ impl Playback {
             interrupted: false,
             detached: false,
             depth: self.cause,
+            told: Told::default(),
         });
         let mut outputs: Vec<Output> = clip.into_iter().collect();
         outputs.extend([
@@ -908,6 +928,17 @@ impl Playback {
         if elapsed_ms.abs_diff(session.noted_ms) >= crate::progress::WRITE_EVERY {
             session.noted_ms = elapsed_ms;
             self.notes.extend(session.note(false));
+        }
+    }
+
+    /// The output says what it plays within a request, as the song a radio station names (F-ACT-8). One about a
+    /// request that was replaced is passed over.
+    pub(crate) fn metadata_changed(&mut self, output: &ConfigKey, play: PlayId, told: Told) {
+        if let Some(session) = (self.outputs.get_mut(output))
+            .and_then(|attached| attached.playing.as_mut())
+            .filter(|session| session.play == play)
+        {
+            session.told = told;
         }
     }
 

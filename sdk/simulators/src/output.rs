@@ -1,5 +1,7 @@
 use jukelet_plugin_api::host_events::HostEvents;
-use jukelet_plugin_api::output::{Clip, Device, Output, Overlay, PlayRequest, Position, Transport};
+use jukelet_plugin_api::output::{
+    Clip, Device, NowPlaying, Output, Overlay, PlayRequest, Position, Transport,
+};
 use jukelet_plugin_api::types::{Encoding, Error, PlayableForm};
 use std::collections::VecDeque;
 
@@ -132,6 +134,18 @@ impl SimulatedOutput {
             duration_ms,
         };
         self.host.position_changed(device.into(), play, position);
+    }
+
+    /// The device says what it plays within its current request, as a speaker does of the song a radio station names
+    /// in its stream; nothing happens on a device that plays nothing.
+    pub fn report_metadata(&mut self, device: &str, metadata: NowPlaying) {
+        let Ok(simulated) = self.find(device) else {
+            return;
+        };
+        let Some(play) = simulated.current else {
+            return;
+        };
+        self.host.metadata_changed(device.into(), play, metadata);
     }
 
     /// The item on the device comes to its end, as a file does.

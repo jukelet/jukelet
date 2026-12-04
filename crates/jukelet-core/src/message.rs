@@ -64,6 +64,18 @@ pub fn catalogue(language: Language) -> &'static str {
 /// its value `words` is the text.
 pub const HOUSEHOLD_WORDS: &str = "household-words";
 
+/// What plays now, by its title alone (F-ACT-8): its value `title` is the title.
+pub const NOW_PLAYING: &str = "now-playing";
+
+/// What plays now, by its title and its artist (F-ACT-8): its values `title` and `artist`.
+pub const NOW_PLAYING_BY: &str = "now-playing-by";
+
+/// That a station does not say what it plays (F-ACT-8).
+pub const STATION_DOES_NOT_SAY: &str = "station-does-not-say";
+
+/// The name of a key, as it is drawn (F-ACT-9): its value `name`.
+pub const TILE_NAME: &str = "tile-name";
+
 /// A message of the core's catalogues and the values it is said with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Message {

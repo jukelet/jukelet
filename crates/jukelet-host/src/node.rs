@@ -166,6 +166,12 @@ enum Report {
         play: u64,
         position: Position,
     },
+    Metadata {
+        output: usize,
+        device: String,
+        play: u64,
+        metadata: NowPlaying,
+    },
 }
 
 #[derive(Clone, Copy)]
@@ -238,9 +244,18 @@ impl HostEvents for Sink {
         }
     }
 
-    // What an output says it plays is not used yet: the node takes it up with the now-playing metadata of row C4 of
-    // the plan for 0.1.
-    fn metadata_changed(&mut self, _device: String, _play: u64, _metadata: NowPlaying) {}
+    /// What a device says it plays within a request, as the song a radio station names, goes to the core for "what's
+    /// this song?" (F-ACT-8).
+    fn metadata_changed(&mut self, device: String, play: u64, metadata: NowPlaying) {
+        if let Origin::Output(output) = self.origin {
+            self.queue.borrow_mut().push_back(Report::Metadata {
+                output,
+                device,
+                play,
+                metadata,
+            });
+        }
+    }
 
     fn volume_changed(&mut self, device: String, percent: u8) {
         if let Origin::Output(output) = self.origin {
@@ -2213,6 +2228,29 @@ impl Node {
                         play: PlayId(play),
                         elapsed_ms: position.elapsed_ms,
                         duration_ms: position.duration_ms,
+                    });
+                }
+                Report::Metadata {
+                    output,
+                    device,
+                    play,
+                    metadata,
+                } => {
+                    let known = self.outputs.get(&output);
+                    let Some(key) = known.and_then(|known| known.devices.get(&device)).cloned()
+                    else {
+                        continue;
+                    };
+                    // What says nothing is no metadata: a title or an artist of spaces is none.
+                    let said = |text: Option<String>| {
+                        text.map(|text| text.trim().to_owned())
+                            .filter(|text| !text.is_empty())
+                    };
+                    self.step(Input::MetadataChanged {
+                        output: key,
+                        play: PlayId(play),
+                        title: said(metadata.title),
+                        artist: said(metadata.artist),
                     });
                 }
             }
