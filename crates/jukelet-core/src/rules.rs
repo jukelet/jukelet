@@ -184,7 +184,7 @@ pub enum ModeEnd {
     /// `until`: the next time the household's time of day is this many minutes after midnight.
     At(u16),
     /// `for`: this many milliseconds after it starts.
-    After(u32),
+    After(u64),
 }
 
 impl Action {

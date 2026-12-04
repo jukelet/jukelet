@@ -1381,7 +1381,7 @@ fn tile(
         // the busy indicator takes the top left one while an entry starts.
         Some(Target::Series(series)) => {
             let usable = |entry| {
-                playback.usable(entry, lead.behaviours, &lead.profile.key)
+                playback.usable(entry, lead.behaviours, &lead.profile.key, lead.mode)
                     && !(lead.locked.passed.get(series))
                         .is_some_and(|passed| passed.contains(&entry))
             };

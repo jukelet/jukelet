@@ -3779,16 +3779,6 @@ fn rule_condition(
         );
         return wrong;
     }
-    if let Some(mode) = mode {
-        if !modes.contains_key(mode) {
-            problem(
-                format!("{at}.mode"),
-                format!("there is no mode '{mode}' in modes"),
-            );
-            return wrong;
-        }
-        return Condition::Mode(mode.clone());
-    }
     if (at_least.is_some() || at_least_minutes.is_some()) && counter.is_none() {
         let field = match at_least.is_some() {
             true => "at-least",
@@ -3799,6 +3789,16 @@ fn rule_condition(
             format!("{field} says how much of a counter; this condition names no counter"),
         );
         return wrong;
+    }
+    if let Some(mode) = mode {
+        if !modes.contains_key(mode) {
+            problem(
+                format!("{at}.mode"),
+                format!("there is no mode '{mode}' in modes"),
+            );
+            return wrong;
+        }
+        return Condition::Mode(mode.clone());
     }
     if let Some(counter) = counter {
         let name = counter.parse::<Slug>().ok();
@@ -4597,8 +4597,7 @@ pub fn mode_end(
             (".until", message)
         }),
         (None, Some(lasting)) => (seconds(lasting).filter(|seconds| *seconds > 0))
-            .and_then(|seconds| seconds.checked_mul(1000))
-            .map(ModeEnd::After)
+            .map(|seconds| ModeEnd::After(u64::from(seconds) * 1000))
             .ok_or_else(|| {
                 let message = format!(
                     "a time is written as `90s`, `20m` or `2h`, and is not 0; found '{lasting}'"

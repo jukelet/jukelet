@@ -2573,6 +2573,7 @@ impl Node {
                                 jukelet_core::ModeEnding::Stopped => "it was stopped",
                                 jukelet_core::ModeEnding::RanOut => "its end came",
                                 jukelet_core::ModeEnding::Removed => "the configuration no longer has it",
+                                jukelet_core::ModeEnding::Replaced => "another mode started",
                             };
                             self.log.push(format!(
                                 "the mode '{mode}' ended on the station '{station}': {why}"

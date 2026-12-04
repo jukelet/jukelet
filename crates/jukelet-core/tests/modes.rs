@@ -215,12 +215,17 @@ fn start(config: &Config) -> Core {
 
 /// A trusted reading of the clock at `unix_ms`, with running time that moved as much since noon.
 fn clock(core: &mut Core, unix_ms: u64) -> Vec<Output> {
+    clock_offset(core, unix_ms, 3600)
+}
+
+/// As [`clock`], with the household `offset_s` seconds ahead of UTC.
+fn clock_offset(core: &mut Core, unix_ms: u64, offset_s: i32) -> Vec<Output> {
     core.step(Input::ClockRead {
         reading: Reading {
             running_ms: unix_ms.saturating_sub(NOON) + 1_000,
             unix_ms,
             synchronised: true,
-            offset_s: 3600,
+            offset_s,
         },
     })
 }
@@ -545,7 +550,7 @@ fn a_modes_own_rules_bind_only_while_it_is_active() {
 fn a_mode_started_by_the_api_ends_after_its_time_and_survives_a_restart() {
     let config = config(json!({}), json!({}));
     let mut core = start(&config);
-    let outputs = start_mode(&mut core, "evening", ModeEnd::After(2 * 60 * MINUTE as u32));
+    let outputs = start_mode(&mut core, "evening", ModeEnd::After(2 * 60 * MINUTE));
     let until_ms = NOON + 2 * 60 * MINUTE;
     assert!(outputs.contains(&Output::Event(Event::ModeStarted {
         station: key("hall"),
@@ -612,8 +617,12 @@ fn a_mode_with_an_end_waits_for_the_clock_and_one_started_again_takes_the_new_en
         until_ms: Some(NOON + 60_000),
     })));
     assert_eq!(sent(&outputs), None);
-    // Another mode takes its place.
+    // Another mode takes its place, and the one before ends.
     let outputs = start_mode(&mut core, "night", ModeEnd::Never);
+    assert_eq!(
+        ended(&outputs),
+        Some((key("evening"), ModeEnding::Replaced))
+    );
     assert!(outputs.contains(&Output::Event(Event::ModeStarted {
         station: key("hall"),
         mode: key("night"),
@@ -785,6 +794,14 @@ fn what_is_wrong_with_a_mode_is_said_where_it_is() {
             ("rules.on.if.mode", "there is no mode 'dusk' in modes"),
         ),
         (
+            json!({ "on": { "scope": "household", "if": { "mode": "evening", "at-least": 3 }, "then": [ { "restrict": { "volume.max": 20 } } ] } }),
+            json!({}),
+            (
+                "rules.on.if.at-least",
+                "at-least says how much of a counter; this condition names no counter",
+            ),
+        ),
+        (
             json!({ "twice": { "scope": "household", "then": [ { "restrict": { "volume.max": 20 } } ] } }),
             json!({ "evening": { "rules": { "twice": { "scope": "household", "then": [ { "restrict": { "volume.max": 20 } } ] } } } }),
             (
@@ -833,5 +850,44 @@ fn a_press_does_not_start_a_mode() {
             .any(|problem| problem.path.ends_with("with.scene")
                 && problem.message.contains("a press does not do `mode.start`")),
         "{found:?}"
+    );
+}
+
+/// An end at a time of day is the household's: when the clocks change overnight, the mode still ends at 07:00 as the
+/// household reads it then.
+#[test]
+fn an_end_at_a_time_of_day_follows_a_change_of_the_clocks() {
+    let config = config(json!({}), json!({}));
+    for (offset_s, ends_at) in [
+        (7200, at(7, 0) + DAY - 60 * MINUTE),
+        (0, at(7, 0) + DAY + 60 * MINUTE),
+    ] {
+        let mut core = start(&config);
+        clock(&mut core, at(20, 0));
+        start_mode(&mut core, "evening", ModeEnd::At(7 * 60));
+        assert_eq!(
+            ended(&clock_offset(&mut core, ends_at - 1_000, offset_s)),
+            None
+        );
+        assert_eq!(
+            core.mode(&key("hall")).and_then(|(_, until_ms)| until_ms),
+            Some(ends_at),
+            "the end the API reports moves with the clocks"
+        );
+        let outputs = clock_offset(&mut core, ends_at + 1_000, offset_s);
+        assert_eq!(
+            ended(&outputs),
+            Some((key("evening"), ModeEnding::RanOut)),
+            "offset {offset_s}"
+        );
+    }
+}
+
+#[test]
+fn a_mode_may_last_longer_than_a_month() {
+    let hours = 1200;
+    assert_eq!(
+        jukelet_core::config::mode_end(None, Some(&format!("{hours}h"))),
+        Ok(ModeEnd::After(hours * 60 * MINUTE))
     );
 }
