@@ -2312,6 +2312,27 @@ impl Core {
                 // A node of a tree of the configuration that lists nothing of a source's needs nobody to answer.
                 let exploration = &self.stations[s].exploration;
                 let from = self.listed_from(exploration, &node, core::slice::from_ref(&route));
+                // A node of the household's that has nothing of its own and lists only what the rules deny is denied
+                // by the first of those rules.
+                if from.is_empty()
+                    && let Some(tree) = self.trees.get(&node.source)
+                    && !tree.lists_own(node.node.as_deref())
+                {
+                    let mut through = vec![node.clone()];
+                    through.extend_from_slice(&route);
+                    let denial = (tree.from(node.node.as_deref()).iter())
+                        .find_map(|listed| exploration.denial(listed, &through));
+                    if let Some(denial) = denial {
+                        self.exploring.remove(&surface);
+                        self.stations[s].navigation.refuse(surface, key);
+                        return vec![Output::Event(Event::ExploreRefused {
+                            surface,
+                            node,
+                            rule: denial.rule,
+                            feedback: denial.feedback,
+                        })];
+                    }
+                }
                 if from.is_empty() {
                     return self.explored(surface, node, Vec::new(), Vec::new(), &BTreeMap::new());
                 }
@@ -3030,8 +3051,8 @@ impl Core {
         self.stations[s].trees.insert(node.clone(), branch);
         // A node of the household's that would show nothing, as one whose items the node does not know or whose
         // entries are all hidden for the profile, is refused rather than opened empty.
-        let empty = (self.stations[s].trees.get(&node))
-            .is_some_and(|branch| branch.nodes.is_empty())
+        // Child nodes the rules hide are none (D124).
+        let empty = (self.shown_nodes(s, &node)).is_none_or(|shown| shown.is_empty())
             && self
                 .tree_order(s, &node)
                 .is_some_and(|entries| entries.is_empty());
@@ -3095,8 +3116,7 @@ impl Core {
         match self.tree_screen(s, &node) {
             Some(screen)
                 if (self.tree_order(s, &node)).is_some_and(|shown| !shown.is_empty())
-                    || (self.stations[s].trees.get(&node))
-                        .is_some_and(|branch| !branch.nodes.is_empty()) =>
+                    || (self.shown_nodes(s, &node)).is_some_and(|shown| !shown.is_empty()) =>
             {
                 self.stations[s]
                     .navigation
@@ -3343,15 +3363,19 @@ impl Core {
             entries,
             whole,
         } = found;
+        // The top that shows the allowed branches searches those, which the search was given, not the tree's roots.
+        let branches = node.node.is_none()
+            && (self.station_of(surface))
+                .is_some_and(|s| self.stations[s].exploration.roots(&node.source).is_some());
         let (nodes, entries) = match self.trees.get(&node.source) {
-            None => (nodes, entries),
-            Some(tree) => {
+            Some(tree) if !branches => {
                 let known = |item| self.playback.item(item).cloned();
                 match tree.branch(node.node.as_deref(), entries, released, known) {
                     Some(branch) => branch,
                     None => return self.refuse_search(surface, node, searching),
                 }
             }
+            _ => (nodes, entries),
         };
         let mut found = Candidates {
             nodes,

@@ -4352,6 +4352,14 @@ fn restriction(
             }
         }
     };
+    // The word "max" says a volume goes no higher, which a node does not.
+    if matches!(limit, Limit::ExploreDeny(_)) && feedback.badge == FeedbackBadge::Max {
+        problem(
+            format!("{at}.feedback.badge"),
+            "the badge of explore is limit or lock".into(),
+        );
+        return None;
+    }
     Some(Restriction { limit, feedback })
 }
 

@@ -539,6 +539,13 @@ fn explore_takes_nodes_of_known_sources_and_trees_and_no_items() {
         ]
     );
     assert_eq!(
+        problems(json!({ "r": { "scope": "household", "then": [{
+            "restrict": { "explore": "deny" },
+            "feedback": { "badge": "max" }
+        }] } })),
+        ["rules.r.then.0.feedback.badge: the badge of explore is limit or lock"]
+    );
+    assert_eq!(
         problems(rule(json!({ "play": "deny", "explore": "deny" }))),
         [
             "rules.r.then.0.restrict: a restriction sets exactly one key: play, volume.max or explore"
@@ -832,5 +839,85 @@ fn a_refused_press_cancels_the_one_that_waits_for_its_tree() {
             .iter()
             .any(|event| matches!(event, Event::ScreenShown { .. })),
         "{answered:?}"
+    );
+}
+
+#[test]
+fn a_search_of_the_top_of_a_tree_of_the_configuration_finds_allowed_branches_below_its_roots() {
+    let names = [
+        "ambient", "blues", "country", "disco", "electro", "folk", "gospel", "house",
+    ];
+    let children: Vec<Json> = (names.iter())
+        .map(|name| json!({ "key": name, "name": name, "from": [format!("radio/tag/{name}")] }))
+        .collect();
+    let except: Vec<String> = (names.iter()).map(|name| format!("kids/{name}")).collect();
+    let extra = json!({
+        "trees": { "kids": { "roots": [
+            { "key": "genres", "name": "Genres", "children": children },
+            { "key": "music", "name": "Music", "from": ["radio/tag/rock"] }
+        ] } },
+        "screens": { "home": { "placements": { "top": { "order": 6, "explore": "kids" } } } }
+    });
+    let rules = json!({ "genres-only": {
+        "scope": "household",
+        "then": [{ "restrict": { "explore": "deny", "except": except } }]
+    } });
+    let mut core = start(&config_with(rules, extra));
+    let top = press(&mut core, 5);
+    let (screen, labels) = shown(&top);
+    assert_eq!(screen, ScreenId::Tree(node("kids")));
+    assert_eq!(labels[..3], ["↩", "🔍", "ambient"]);
+    let letters = press(&mut core, 1);
+    assert_eq!(
+        shown(&letters).1,
+        ["↩", "AB", "C", "D", "E", "F", "G", "H"].map(String::from)
+    );
+}
+
+#[test]
+fn a_node_of_a_tree_of_the_configuration_whose_child_nodes_the_rules_all_hide_is_refused() {
+    let extra = json!({
+        "trees": { "kids": { "roots": [{
+            "key": "music",
+            "name": "Music",
+            "children": [
+                { "key": "rock", "name": "Rock", "from": ["radio/tag/rock"] },
+                { "key": "metal", "name": "Metal", "from": ["radio/tag/metal"] }
+            ]
+        }] } }
+    });
+    let rules = json!({ "no-loud": {
+        "scope": "household",
+        "then": [{ "restrict": { "explore": "deny", "nodes": ["kids/rock", "kids/metal"] } }]
+    } });
+    let mut core = start(&config_with(rules, extra));
+    let pressed = press(&mut core, 4);
+    assert_eq!(
+        events(&pressed),
+        [&Event::NodeNotListed {
+            surface: DECK,
+            node: node("kids/music"),
+        }]
+    );
+    assert_eq!(shown(&pressed).0, ScreenId::Library(key("home")));
+}
+
+#[test]
+fn a_node_of_a_tree_of_the_configuration_that_lists_only_denied_nodes_is_refused_by_their_rule() {
+    let extra = json!({
+        "trees": { "kids": { "roots": [{ "key": "music", "name": "Music", "from": ["radio/tag/rock"] }] } }
+    });
+    let rules = json!({ "no-rock": {
+        "scope": "household",
+        "then": [{ "restrict": { "explore": "deny", "nodes": ["radio/tag/rock"] } }]
+    } });
+    let mut core = start(&config_with(rules, extra));
+    let pressed = press(&mut core, 4);
+    assert_eq!(effects(&pressed), Vec::<&Effect>::new());
+    assert!(
+        events(&pressed).iter().any(
+            |event| matches!(event, Event::ExploreRefused { rule, .. } if *rule == key("no-rock"))
+        ),
+        "{pressed:?}"
     );
 }

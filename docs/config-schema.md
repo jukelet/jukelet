@@ -1156,7 +1156,7 @@ rules:
     continues the other's after `/`, as a folder is in the one above it; `<source>` holds the whole tree. A node of a
     tree of the configuration is inside its parents there, whose keys do not say so. `nodes: []` is an error.
 - `feedback: { badge }` is `limit`, `lock` or `max`; without it `lock` for `play` and `explore` and `max` for
-  `volume.max` (D97).
+  `volume.max` (D97). `explore` does not take `max`.
 - Several restrictions on one key: any `play: deny` that selects an item refuses it, and the lowest `volume.max`
   holds; the rule named is the first by key order. A press on a denied item is refused (`Refusal::Restricted` with
   the rule and its feedback), the key is marked as refused and the log names the rule; a list of steps that would
@@ -1192,6 +1192,8 @@ rules:
     of a search of it, leaves it for the screen before, a library screen where the whole branch is denied; so does one
     on the top of a tree whose allowed branches changed, and a node whose tree answers after it became denied does not
     open; nor does a node of a tree of the configuration whose `from` the rules changed, which a press asks for again.
+    A node of a tree of the configuration whose child nodes the rules all hide and that lists nothing else is refused
+    as not listed; one that lists only denied nodes is refused by their rule.
     A screen is one for every surface of a station: it stays while one surface reached it by a way that is allowed,
     as through a branch of `except`; a surface that leaves and comes back keeps its way.
   - `explore` keeps nothing from playing; that is `play: deny`. A profile's `exploration` of section 5 is not read: the
