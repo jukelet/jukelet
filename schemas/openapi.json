@@ -1677,7 +1677,7 @@
             "type": "string"
           },
           "key": {
-            "description": "The restriction key: `play` or `volume.max`.",
+            "description": "The restriction key: `play`, `volume.max` or `explore`.",
             "type": "string"
           },
           "rule": {
@@ -1750,7 +1750,7 @@
             "type": "string"
           },
           "restrictions": {
-            "description": "Every restriction that applies now, in the order of the rules' keys. When several set one key, the strictest\nwins: any `play: deny` that selects an item, the lowest `volume.max`.",
+            "description": "Every restriction that applies now, in the order of the rules' keys. When several set one key, the strictest\nwins: any `play: deny` that selects an item, the lowest `volume.max`, any `explore: deny` that selects a node of a\ntree.",
             "items": {
               "$ref": "#/components/schemas/RuleRestriction"
             },

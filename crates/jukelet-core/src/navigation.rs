@@ -398,6 +398,14 @@ impl Navigation {
         events
     }
 
+    /// Whether the surface shows a screen that `which` picks, or may come back to one.
+    pub(crate) fn reaches(&self, surface: SurfaceId, which: impl Fn(&ScreenId) -> bool) -> bool {
+        (self.surfaces.get(&surface)).is_some_and(|shown| {
+            which(&shown.trail.at.screen)
+                || shown.trail.history.iter().any(|visit| which(&visit.screen))
+        })
+    }
+
     /// Whether an attached surface shows the screen `id`.
     pub(crate) fn shows(&self, id: &ScreenId) -> bool {
         (self.surfaces.values()).any(|shown| shown.trail.at.screen == *id)

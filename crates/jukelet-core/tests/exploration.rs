@@ -517,6 +517,12 @@ fn explore_takes_nodes_of_known_sources_and_trees_and_no_items() {
         ]
     );
     assert_eq!(
+        problems(rule(json!({ "explore": "deny", "nodes": [] }))),
+        [
+            "rules.r.then.0.restrict.nodes: nodes names at least one node; without it explore denies every node"
+        ]
+    );
+    assert_eq!(
         problems(rule(json!({ "explore": "deny", "items": [SONG] }))),
         [
             "rules.r.then.0.restrict: items and types select what play denies; explore takes nodes and except"
@@ -560,4 +566,106 @@ fn a_search_of_the_top_that_shows_the_allowed_branches_searches_those_branches_w
         shown(&letters).1,
         ["↩", "AB", "C", "D", "E", "F", "G", "H"].map(String::from)
     );
+}
+
+/// Mia may not explore rock at night.
+fn no_rock_at_night() -> Json {
+    json!({ "no-rock-at-night": {
+        "scope": { "profile": "mia" },
+        "if": { "time-between": ["19:00", "07:00"] },
+        "then": [{ "restrict": { "explore": "deny", "nodes": ["radio/tag/rock"] } }]
+    } })
+}
+
+#[test]
+fn a_node_that_becomes_denied_while_its_tree_answers_does_not_open() {
+    let mut core = start(&config(no_rock_at_night()));
+    let asked = press(&mut core, 2);
+    assert!(matches!(effects(&asked)[..], [Effect::ListNode { .. }]));
+    clock(&mut core, EVENING);
+    let answered = listed(&mut core, "radio/tag/rock", Vec::new());
+    assert!(
+        events(&answered)
+            .iter()
+            .any(|event| matches!(event, Event::ExploreRefused { rule, .. } if *rule == key("no-rock-at-night"))),
+        "{answered:?}"
+    );
+    assert_eq!(shown(&answered).0, ScreenId::Library(key("home")));
+}
+
+#[test]
+fn the_top_that_showed_the_allowed_branches_is_left_when_they_change() {
+    let rules = json!({ "children-at-noon": {
+        "scope": { "profile": "mia" },
+        "if": { "time-between": ["11:00", "13:00"] },
+        "then": [{ "restrict": { "explore": "deny", "except": ["radio/tag/children"] } }]
+    } });
+    let mut core = start(&config(rules));
+    let top = press(&mut core, 0);
+    assert_eq!(shown(&top).1, ["↩", "children"].map(String::from));
+    // Without the rule the top shows what the radio lists, which it was never asked for: the screen is left.
+    let evening = clock(&mut core, EVENING);
+    assert_eq!(shown(&evening).0, ScreenId::Library(key("home")));
+    let asked = press(&mut core, 0);
+    assert!(matches!(effects(&asked)[..], [Effect::ListNode { .. }]));
+}
+
+#[test]
+fn a_screen_reached_through_an_allowed_branch_on_one_surface_stays_whatever_another_surface_took() {
+    const PHONE: SurfaceId = SurfaceId(2);
+    let rules = json!({ "tags-at-night": {
+        "scope": { "profile": "mia" },
+        "if": { "time-between": ["19:00", "07:00"] },
+        "then": [{ "restrict": { "explore": "deny", "except": ["radio/tags"] } }]
+    } });
+    let mut core = start(&config(rules));
+    // The deck reaches the branch of children through the tags.
+    press(&mut core, 3);
+    listed(
+        &mut core,
+        "radio/tags",
+        vec![child("tag/children", "Dla dzieci")],
+    );
+    press(&mut core, 1);
+    listed(&mut core, "radio/tag/children", Vec::new());
+    // The phone opens it from the library, after the deck.
+    core.step(Input::SurfaceAttached {
+        surface: PHONE,
+        grid: Grid::new(2, 4).unwrap(),
+        name: "phone".into(),
+        station: key("hall"),
+    });
+    core.step(Input::KeyPressed {
+        surface: PHONE,
+        key: 1,
+    });
+    core.step(Input::NodeListed {
+        surface: PHONE,
+        node: node("radio/tag/children"),
+        nodes: Vec::new(),
+        entries: vec![song()],
+        released: Default::default(),
+    });
+    // At night the deck's way is allowed, so the screen, one for the station, stays.
+    let evening = clock(&mut core, EVENING);
+    assert!(
+        !events(&evening)
+            .iter()
+            .any(|event| matches!(event, Event::ScreenShown { .. })),
+        "{evening:?}"
+    );
+    // Once the deck has left it, only the phone's way is left, which is denied: the phone leaves it in the same step.
+    let back = press(&mut core, 0);
+    let shown_on = |surface| {
+        events(&back).into_iter().find_map(|event| match event {
+            Event::ScreenShown {
+                surface: on,
+                screen,
+                ..
+            } if *on == surface => Some(screen.clone()),
+            _ => None,
+        })
+    };
+    assert_eq!(shown_on(DECK), Some(ScreenId::Tree(node("radio/tags"))));
+    assert_eq!(shown_on(PHONE), Some(ScreenId::Library(key("home"))));
 }
