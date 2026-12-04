@@ -224,11 +224,12 @@ it may run only as a separate program, as ADR 0021 already has the engine run. e
 rules ("Queen" as `ɡvˈin`). The owner listened to six voices: Supertonic 3 read English titles best, and `gosia` has the
 nicest voice.
 
-**Decided** (D135 of `plan-0.3.md`, 2026-12-04) – The owner chose Supertonic 3 as the default engine and voice over
-`gosia` in Piper: it reads English titles best and needs no espeak-ng. On a Raspberry Pi 4 it can speak only what is
-made ahead without a wait: fixed utterances are made ahead (D3), and dynamic text such as a title takes several seconds
-there. The use restrictions of Open RAIL-M are listed with the licences of what the image installs (Q-10). Whether
-titles get a language hint is settled in D3 with this engine.
+**Decided** (D109 and D135 of `plan-0.3.md`, 2026-12-04) – Jukelet bundles no engine and no weights; a household chooses
+its own, and a node without one uses recorded and cached speech (D109). The documents and examples recommend Supertonic
+3 first: it reads English titles best and needs no espeak-ng (D135). On a Raspberry Pi 4 it can speak only what is made
+ahead without a wait: fixed utterances are made ahead (D3), and dynamic text such as a title takes several seconds
+there. The use restrictions of its weights under Open RAIL-M are shown beside it (D109). Whether titles get a language
+hint is settled in D3.
 
 ## R-08 Radio metadata
 
