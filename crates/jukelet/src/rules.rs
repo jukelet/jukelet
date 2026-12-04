@@ -164,6 +164,7 @@ fn because(reason: RefusedBecause) -> &'static str {
         RefusedBecause::OutputUnavailable => "the output is not there",
         RefusedBecause::NotPlayable => "the output cannot play the item",
         RefusedBecause::Offline => "the item needs a connection that is away",
+        RefusedBecause::AuthorisationNeeded => "the item needs an account that is not signed in",
         RefusedBecause::AtCeiling => "the volume is at its ceiling",
         RefusedBecause::Silent => "the volume is at 0",
         RefusedBecause::VolumeUnknown => "the output has not said its volume",
