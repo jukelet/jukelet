@@ -355,8 +355,8 @@ pub struct RuleWithDocument {
     pub scene: Option<ConfigKey>,
 }
 
-/// A restriction as written: one key, `play`, `volume.max` or `explore`; for `play` the items it selects (D95), and for
-/// `explore` the nodes (D123).
+/// A restriction as written: one key, `play`, `volume.max`, `explore` or `unlock`; for `play` the items it selects
+/// (D95), for `explore` the nodes (D123), and for `unlock` the keys of series (D155).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct RestrictDocument {

@@ -987,9 +987,10 @@ series:
   which the core makes: a key after "back" for each entry that the station's output plays and the active profile sees,
   in the series' order, named after the series; under a rule's `unlock`, those up to the first not finished (D155). It
   is made again when what it lists changes, as when an entry is finished. An entry pressed there plays, and after it the
-  series' next entries that the profile sees and the output plays, as `core.next` says for the profile: `none` stops,
-  `shuffle` draws them. While the series has no entries, as before it is first listed, a press is refused with
-  `SeriesRefused`, as one of "continue series" is.
+  series' next entries that the profile sees and the output plays, as `core.next` says for the profile and the type
+  `series`: `none` stops, `shuffle` draws them; under `unlock` they go in the series' order, passing over what a `play:
+  deny` keeps from the profile, as a draw would mostly meet locked entries. While the series has no entries, as before
+  it is first listed, a press is refused with `SeriesRefused`, as one of "continue series" is.
 - The key is named after the series unless the placement has a label, shows that it plays while an entry of the series
   plays, and has the badge "12/70" in its top right corner: how many of the entries a press chooses from the active
   profile finished, of how many there are (F-PRG-7); an entry the output cannot play or the profile does not see is not
@@ -1235,7 +1236,8 @@ rules:
 
   - Of the series' entries that its source still lists, those after the first one the profile has not finished are
     locked; when it finished them all, none is. An entry the station's output cannot play, the profile does not see or
-    a `play: deny` keeps from it is passed over and holds back nothing, and "continue series" passes it over too.
+    a `play: deny` keeps from it is passed over and holds back nothing, and "continue series" passes it over too; the
+    count of the series' key does not count it, as it does not count one the profile does not see.
   - An entry that both a `play: deny` and an `unlock` refuse is refused with the first of the two rules by key.
   - A locked entry is refused wherever a press, a list of steps, `playback.next`, a play again or a queue going on by
     itself would start it, as `play: deny` refuses (`Refusal::Restricted` with the rule); its key anywhere, in a list,

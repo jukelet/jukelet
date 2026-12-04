@@ -49,8 +49,8 @@ pub struct Explained {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub time_of_day: Option<String>,
     /// Every restriction that applies now, in the order of the rules' keys. When several set one key, the strictest
-    /// wins: any `play: deny` that selects an item, the lowest `volume.max`, any `explore: deny` that selects a node of a
-    /// tree, any `unlock` that names a series.
+    /// wins: any `play: deny` that selects an item, the lowest `volume.max`, any `explore: deny` that selects a node of
+    /// a tree, any `unlock` that names a series.
     pub restrictions: Vec<Restriction>,
     /// How high the volume keys of the station go for the profile, in per cent.
     pub volume_ceiling: u8,

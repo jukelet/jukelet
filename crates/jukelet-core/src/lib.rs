@@ -1618,10 +1618,10 @@ impl Core {
         })
     }
 
-    /// The rule that refuses to play `item` on the station `s` for `profile`, who acts there: the item as the node knows
-    /// it, with the containers its source keeps it in (D99) and those it was listed through (D95).
-    /// Of a `play: deny` and an `unlock` that both refuse it, the rule named is the first by key, as of several rules
-    /// that set one key.
+    /// The rule that refuses to play `item` on the station `s` for `profile`, who acts there: the item as the node
+    /// knows it, with the containers its source keeps it in (D99) and those it was listed through (D95). Of a `play:
+    /// deny` and an `unlock` that both refuse it, the rule named is the first by key, as of several rules that set one
+    /// key.
     fn denial(&self, s: usize, profile: &ConfigKey, item: ItemId) -> Option<rules::Denial> {
         if self.rules.is_empty() {
             return None;
@@ -1662,21 +1662,28 @@ impl Core {
     }
 
     /// The entries of series that `unlock` keeps from the active profile of the station `s` now, with the badge of the
-    /// rule's feedback: what their keys show (D155).
-    fn locked_entries(&self, s: usize) -> BTreeMap<ItemId, rules::FeedbackBadge> {
-        let mut locked = BTreeMap::new();
+    /// rule's feedback, which their keys show, and those a `play: deny` keeps from it, which it passes over (D155).
+    fn locked_entries(&self, s: usize) -> navigation::Unlocked {
+        let mut unlocked = navigation::Unlocked::default();
         if self.rules.is_empty() {
-            return locked;
+            return unlocked;
         }
         let active = &self.stations[s].active;
         for (series, denial) in self.rules.unlocking(&self.facts(s, active)) {
             if let Some((entries, open)) = self.unlocked(s, active, &series) {
-                for entry in entries.into_iter().skip(open + 1) {
-                    locked.entry(entry).or_insert(denial.feedback.badge);
+                for (at, entry) in entries.into_iter().enumerate() {
+                    if self.play_denial(s, active, entry).is_some() {
+                        unlocked.passed.insert(entry);
+                    } else if at > open {
+                        unlocked
+                            .locked
+                            .entry(entry)
+                            .or_insert(denial.feedback.badge);
+                    }
                 }
             }
         }
-        locked
+        unlocked
     }
 
     /// The entries of `series` that `profile` can play on the station `s`, in the series' order, and the place of the
@@ -2754,16 +2761,29 @@ impl Core {
                 self.queue_among(s, item, next, listed)
             }
             // The screen of a series' entries goes on through the series, from its entries that the station's output
-            // plays, whatever it shows: each passes the gate when it starts, which under `unlock` lets the next one play
-            // once the one before is finished (D156).
+            // plays, whatever it shows: each passes the gate when it starts, which under `unlock` lets the next one
+            // play once the one before is finished (D156). Under `unlock` it passes over what a `play: deny` keeps from
+            // the profile, as `unlock` does, and goes in the series' order whatever `core.next` draws: a draw would
+            // mostly meet entries still locked.
             ScreenId::Series(series) => {
+                let active = self.stations[s].active.clone();
+                let unlocks = (self.rules.unlocking(&self.facts(s, &active)).iter())
+                    .any(|(locked, _)| locked == series);
                 let mut listed = self.series.playable(series)?;
-                listed.retain(|entry| self.usable(s, *entry));
+                listed.retain(|entry| {
+                    *entry == item
+                        || (self.usable(s, *entry)
+                            && !(unlocks && self.play_denial(s, &active, *entry).is_some()))
+                });
                 let context = Context {
-                    profile: Some(&self.stations[s].active),
+                    profile: Some(&active),
+                    item_type: Some(ItemType::Series),
                     ..Context::default()
                 };
-                let next = next_word(self.behaviours.value(NEXT, &context));
+                let next = match next_word(self.behaviours.value(NEXT, &context)) {
+                    SHUFFLE if unlocks => CONTAINER,
+                    next => next,
+                };
                 self.queue_among(s, item, next, listed)
             }
             _ => None,
@@ -2975,9 +2995,15 @@ impl Core {
             for series in made {
                 let id = ScreenId::Series(series.clone());
                 let screen = self.series_screen(s, &series);
-                if screen.as_ref() != self.stations[s].navigation.made_screen(&id) {
-                    gone |= screen.is_none();
-                    self.stations[s].navigation.remake(&id, screen);
+                if screen.as_ref() == self.stations[s].navigation.made_screen(&id) {
+                    continue;
+                }
+                match screen {
+                    Some(screen) => events.extend(self.stations[s].navigation.remade(&id, screen)),
+                    None => {
+                        gone = true;
+                        self.stations[s].navigation.remake(&id, None);
+                    }
                 }
             }
             if gone {
@@ -5448,7 +5474,7 @@ impl Core {
                 false => (self.rules).play_denials(&self.facts(s, &self.stations[s].active)),
             })
             .collect();
-        let locked: Vec<BTreeMap<ItemId, rules::FeedbackBadge>> = (0..self.stations.len())
+        let locked: Vec<navigation::Unlocked> = (0..self.stations.len())
             .map(|s| self.locked_entries(s))
             .collect();
         let mut tiles = Vec::new();
