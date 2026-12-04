@@ -1,9 +1,51 @@
-use jukelet_plugin_api::source::Source;
+use jukelet_plugin_api::source::{AccountState, Source};
 use jukelet_plugin_api::tree_provider::{Node as TreeNode, NodeKind, NodePage, TreeProvider};
 use jukelet_plugin_api::types::{
     Artwork, ContentPolicy, Error, ExternalId, Item, ItemKind, ItemPage, Page, Picture,
     PlayableForm,
 };
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+/// The accounts of a simulated source and whether each is signed in (F-SRC-9, F-SRC-10). A copy is a hand on the
+/// same accounts: a test keeps one, and lets a sign-in run out or signs in again while the source is in use.
+#[derive(Debug, Clone, Default)]
+pub struct Accounts(Rc<RefCell<BTreeMap<String, bool>>>);
+
+impl Accounts {
+    /// These accounts, all signed in.
+    pub fn signed_in(accounts: &[&str]) -> Self {
+        let accounts = accounts.iter().map(|account| ((*account).to_owned(), true));
+        Self(Rc::new(RefCell::new(accounts.collect())))
+    }
+
+    /// The sign-in of `account` runs out: the source says so from now on. An account the source did not have is one
+    /// it has now, not signed in.
+    pub fn run_out(&self, account: &str) {
+        self.0.borrow_mut().insert(account.to_owned(), false);
+    }
+
+    /// `account` is signed in, again or for the first time.
+    pub fn sign_in(&self, account: &str) {
+        self.0.borrow_mut().insert(account.to_owned(), true);
+    }
+
+    fn states(&self) -> Vec<AccountState> {
+        (self.0.borrow().iter())
+            .map(|(account, authorised)| AccountState {
+                account: account.clone(),
+                authorised: *authorised,
+            })
+            .collect()
+    }
+
+    /// Whether the source can ask its service: it has no accounts, or one of them is signed in.
+    fn any_signed_in(&self) -> bool {
+        let accounts = self.0.borrow();
+        accounts.is_empty() || accounts.values().any(|authorised| *authorised)
+    }
+}
 
 /// One entry of a simulated catalogue: an item with the forms it can be played in and what is inside it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -112,16 +154,29 @@ impl Node {
 
 /// A source with a fixed catalogue, and a tree of it (ADR 0032): every entry that can only be opened is a node,
 /// keyed by its identifier, with such entries inside it as its child nodes and the others as its entries.
+///
+/// It has no accounts unless it is given some ([`with_accounts`](Self::with_accounts)). With accounts, it is a
+/// service that asks for a sign-in: while none of them is signed in, it answers every question about its catalogue
+/// with [`Error::AuthorisationNeeded`]; while one is, it answers as without accounts, whichever the listener's is.
 #[derive(Debug, Clone)]
 pub struct SimulatedSource {
     roots: Vec<Node>,
+    accounts: Accounts,
 }
 
 impl SimulatedSource {
     /// A source that offers `roots` and everything inside them. Identifiers must be distinct in the whole
     /// catalogue.
     pub fn new(roots: Vec<Node>) -> Self {
-        Self { roots }
+        Self {
+            roots,
+            accounts: Accounts::default(),
+        }
+    }
+
+    /// The same source as a service with these accounts, which the caller keeps a hand on.
+    pub fn with_accounts(self, accounts: Accounts) -> Self {
+        Self { accounts, ..self }
     }
 
     fn find(&self, id: &str) -> Result<&Node, Error> {
@@ -130,14 +185,24 @@ impl SimulatedSource {
 
     /// The entry `id` with the entries it is inside of, the nearest first.
     fn locate(&self, id: &str) -> Result<(&Node, Vec<ExternalId>), Error> {
+        self.signed_in()?;
         self.roots
             .iter()
             .find_map(|root| root.find(id))
             .ok_or(Error::NotFound)
     }
 
+    /// Nothing, or that the service needs a sign-in to answer.
+    fn signed_in(&self) -> Result<(), Error> {
+        match self.accounts.any_signed_in() {
+            true => Ok(()),
+            false => Err(Error::AuthorisationNeeded),
+        }
+    }
+
     /// The entry a node of the tree stands for, with the entries it is inside of.
     fn branch(&self, key: &str) -> Result<(&Node, Vec<ExternalId>), Error> {
+        self.signed_in()?;
         self.locate(key)
             .ok()
             .filter(|(node, _)| node.is_branch())
@@ -185,6 +250,7 @@ fn paged<T: Clone>(all: &[T], page: &Page) -> Result<(Vec<T>, Option<String>), E
 
 impl TreeProvider for SimulatedSource {
     fn roots(&mut self) -> Result<Vec<TreeNode>, Error> {
+        self.signed_in()?;
         Ok((self.roots.iter())
             .filter(|root| root.is_branch())
             .map(Node::tree_node)
@@ -236,6 +302,7 @@ impl TreeProvider for SimulatedSource {
 
 impl Source for SimulatedSource {
     fn roots(&mut self) -> Result<Vec<Item>, Error> {
+        self.signed_in()?;
         Ok(self
             .roots
             .iter()
@@ -280,6 +347,10 @@ impl Source for SimulatedSource {
 
     fn artwork(&mut self, id: ExternalId) -> Result<Picture, Error> {
         self.find(&id)?.picture.clone().ok_or(Error::NotFound)
+    }
+
+    fn accounts(&mut self) -> Result<Vec<AccountState>, Error> {
+        Ok(self.accounts.states())
     }
 
     fn tree(&mut self) -> Option<&mut dyn TreeProvider> {
