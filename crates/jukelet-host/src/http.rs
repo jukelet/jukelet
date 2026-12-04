@@ -129,7 +129,7 @@ const EXCHANGE: Duration = Duration::from_secs(15);
 const LARGEST_ANSWER: u64 = 4 * 1024 * 1024;
 
 /// The answer to an [`exchange`]: whatever the server said, a refusal too.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Answer {
     pub status: u16,
     /// The headers of the answer whose values are text, their names in lower case, in the order they came.
@@ -137,11 +137,39 @@ pub struct Answer {
     pub body: Vec<u8>,
 }
 
+/// An answer may hold what a service gave for the asker alone, as tokens or a cookie, so it is shown by its status
+/// and its size only.
+impl core::fmt::Debug for Answer {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(
+            f,
+            "Answer {{ status: {}, {} headers, {} bytes }}",
+            self.status,
+            self.headers.len(),
+            self.body.len()
+        )
+    }
+}
+
 /// Sends a request and gives the answer with its headers and its body, whichever status it has, or says why there
 /// was none: for a source that speaks to the API of its service, on a thread of its own (ADR 0031), within
 /// [`EXCHANGE`] and up to [`LARGEST_ANSWER`] bytes. As for [`send`], no loopback address is reached and a redirect
 /// is not followed, so that what the request carries, a token among it, goes nowhere but where it was sent.
 pub fn exchange(request: &Outgoing) -> Result<Answer, Failed> {
+    exchange_within(request, EXCHANGE, LARGEST_ANSWER)
+}
+
+/// An [`exchange`] with bounds of the test's choosing, so that the bounds are tested without waiting them out.
+#[cfg(feature = "test-support")]
+pub fn exchange_bounded(
+    request: &Outgoing,
+    within: Duration,
+    largest: u64,
+) -> Result<Answer, Failed> {
+    exchange_within(request, within, largest)
+}
+
+fn exchange_within(request: &Outgoing, within: Duration, largest: u64) -> Result<Answer, Failed> {
     let failed = |said: String, kind: String| {
         let problem = store_problem().map_or(String::new(), |problem| format!(" ({problem})"));
         Failed {
@@ -150,7 +178,7 @@ pub fn exchange(request: &Outgoing) -> Result<Answer, Failed> {
         }
     };
     let response =
-        call(request, EXCHANGE).map_err(|error| failed(error.to_string(), kind(&error)))?;
+        call(request, within).map_err(|error| failed(error.to_string(), kind(&error)))?;
     let status = response.status().as_u16();
     let headers = (response.headers().iter())
         .filter_map(|(name, value)| {
@@ -162,14 +190,16 @@ pub fn exchange(request: &Outgoing) -> Result<Answer, Failed> {
     response
         .into_body()
         .into_with_config()
-        .limit(LARGEST_ANSWER)
+        .limit(largest)
         .reader()
         .read_to_end(&mut body)
         .map_err(|error| {
-            failed(
-                error.to_string(),
-                "the answer could not be read to its end".into(),
-            )
+            let kind = match error.get_ref().and_then(|inner| inner.downcast_ref()) {
+                Some(ureq::Error::Timeout(_)) => "no answer in time",
+                Some(ureq::Error::BodyExceedsLimit(_)) => "the answer is larger than is taken",
+                _ => "the answer could not be read to its end",
+            };
+            failed(error.to_string(), kind.into())
         })?;
     Ok(Answer {
         status,
@@ -321,4 +351,21 @@ pub(crate) fn agent() -> &'static ureq::Agent {
             Away::default(),
         )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_answer_is_shown_without_what_it_holds() {
+        let answer = Answer {
+            status: 200,
+            headers: vec![("set-cookie".into(), "made-up-cookie".into())],
+            body: b"{\"access_token\":\"made-up-token\"}".to_vec(),
+        };
+        let shown = format!("{answer:?}");
+        assert!(!shown.contains("made-up"), "{shown}");
+        assert!(shown.contains("200"), "{shown}");
+    }
 }

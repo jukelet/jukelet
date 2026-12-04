@@ -2,10 +2,11 @@
 //! to the API of its service.
 
 use jukelet_core::request::Method;
-use jukelet_host::http::{Answer, Outgoing, exchange};
+use jukelet_host::http::{Answer, Outgoing, exchange, exchange_bounded};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::sync::mpsc;
+use std::time::Duration;
 
 /// A server on this machine that gives `answer` to one request and hands the request over as it came.
 fn server(answer: &'static str) -> (String, mpsc::Receiver<String>) {
@@ -105,4 +106,72 @@ fn a_server_that_is_not_there_is_a_failure_that_names_no_address() {
     })
     .expect_err("nothing listens there");
     assert!(!failed.kind.contains("secret-path"), "{}", failed.kind);
+}
+
+/// A server on this machine that reads the head of one request and then does what the test says with the
+/// connection.
+fn server_that(then: impl FnOnce(std::net::TcpStream) + Send + 'static) -> Outgoing {
+    jukelet_host::http::reach_this_machine();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/things", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut reader = BufReader::new(stream);
+        let mut line = String::new();
+        while reader.read_line(&mut line).unwrap() > 2 {
+            line.clear();
+        }
+        then(reader.into_inner());
+    });
+    Outgoing {
+        method: Method::Get,
+        url,
+        headers: Vec::new(),
+        body: None,
+    }
+}
+
+#[test]
+fn an_exchange_ends_when_its_time_is_over() {
+    let (done, wait) = mpsc::channel::<()>();
+    let request = server_that(move |stream| {
+        // Nothing is answered while the test waits.
+        let _ = wait.recv();
+        drop(stream);
+    });
+    let began = std::time::Instant::now();
+    let failed = exchange_bounded(&request, Duration::from_millis(300), 1024)
+        .expect_err("the server does not answer");
+    assert_eq!(failed.kind, "no answer in time");
+    assert!(began.elapsed() < Duration::from_secs(5));
+    drop(done);
+
+    // The time is for the whole exchange: a body that does not come to its end is not waited for either.
+    let (done, wait) = mpsc::channel::<()>();
+    let request = server_that(move |mut stream| {
+        let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nbegun");
+        let _ = wait.recv();
+    });
+    let failed = exchange_bounded(&request, Duration::from_millis(300), 1024)
+        .expect_err("the body does not end");
+    assert_eq!(failed.kind, "no answer in time");
+    drop(done);
+}
+
+#[test]
+fn an_answer_larger_than_is_taken_is_a_failure() {
+    let answer = |length: usize| {
+        move |mut stream: std::net::TcpStream| {
+            let head =
+                format!("HTTP/1.1 200 OK\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n");
+            let _ = stream.write_all(head.as_bytes());
+            let _ = stream.write_all(&vec![b'a'; length]);
+        }
+    };
+    let within = Duration::from_secs(15);
+    let taken = exchange_bounded(&server_that(answer(1024)), within, 1024).unwrap();
+    assert_eq!(taken.body.len(), 1024);
+    let failed = exchange_bounded(&server_that(answer(1025)), within, 1024)
+        .expect_err("one byte more than is taken");
+    assert_eq!(failed.kind, "the answer is larger than is taken");
 }
