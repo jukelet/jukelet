@@ -97,8 +97,6 @@ pub(crate) struct Volumes {
     outputs: BTreeMap<ConfigKey, Level>,
     /// The outputs on which an announcement plays, each with the ceiling its volume was last checked against.
     announcing: BTreeMap<ConfigKey, u8>,
-    /// What an announcement held of the outputs that detached while it did, until they attach again.
-    away: BTreeMap<ConfigKey, Held>,
 }
 
 impl Volumes {
@@ -107,7 +105,6 @@ impl Volumes {
             ceilings: BTreeMap::new(),
             outputs: BTreeMap::new(),
             announcing: BTreeMap::new(),
-            away: BTreeMap::new(),
         }
     }
 
@@ -152,23 +149,16 @@ impl Volumes {
         }
     }
 
-    /// An output that attaches starts with its volume unknown, until it reports it.
-    /// What an announcement held of it before it detached is kept, so that its volume comes back once it reports one.
+    /// An output that attaches starts with its volume unknown, until it reports it. One that attaches, or attaches
+    /// again, while an announcement held its volume down keeps the volume it was lowered to: what it had before is not
+    /// known to be its volume any more, and a quiet output is the safe one.
     pub(crate) fn attach(&mut self, output: ConfigKey) {
-        let held = self.away.remove(&output);
-        self.outputs.insert(
-            output,
-            Level {
-                held,
-                ..Level::default()
-            },
-        );
+        self.announcing.remove(&output);
+        self.outputs.insert(output, Level::default());
     }
 
     pub(crate) fn detach(&mut self, output: &ConfigKey) {
-        if let Some(held) = self.outputs.remove(output).and_then(|level| level.held) {
-            self.away.insert(output.clone(), held);
-        }
+        self.outputs.remove(output);
         self.announcing.remove(output);
     }
 
@@ -195,9 +185,8 @@ impl Volumes {
         let Some(level) = self.outputs.get_mut(output).filter(|_| heading > ceiling) else {
             return Vec::new();
         };
-        if level.held.is_some_and(|held| held.changed) {
-            return Vec::new();
-        }
+        // A volume changed while the announcement played is lowered too when the ceiling falls below it; it then stays
+        // where the ceiling put it.
         let held = level.held.get_or_insert(Held {
             was: heading,
             to: ceiling,
@@ -355,17 +344,6 @@ impl Volumes {
             held.changed = true;
         }
         level.known = Some(percent);
-        // An output that detached while an announcement held its volume down gets it back with its first report.
-        if !self.announcing.contains_key(output)
-            && let Some(held) = level.held.take()
-        {
-            level.asked = None;
-            level.pending = 0;
-            return match !held.changed && percent != held.was {
-                true => ask(output, level, percent, held.was),
-                false => Vec::new(),
-            };
-        }
         match level.asked {
             Some(asked) if !asked.answered_by(percent) => Vec::new(),
             _ => {

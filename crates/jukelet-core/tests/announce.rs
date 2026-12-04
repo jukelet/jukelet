@@ -924,22 +924,23 @@ fn a_volume_known_only_after_the_announcement_began_is_held_then() {
     );
 }
 
-/// A speaker that leaves and comes back while an announcement holds its volume down gets its volume back once it
-/// reports one.
+/// A speaker that leaves and comes back while an announcement holds its volume down stays at the volume it was lowered
+/// to: the core does not raise a volume it no longer knows to be the one it lowered.
 #[test]
-fn a_speaker_that_comes_back_gets_its_volume_back() {
+fn a_speaker_that_comes_back_stays_quiet() {
     let mut core = node_at(all(), 30);
     volume(&mut core, 60);
     playing(&mut core, STORY, 30_000);
     clip(&announce(&mut core, "now-playing", 1)).unwrap();
     volume(&mut core, 30);
     core.step(Input::OutputDetached { output: speaker() });
-    core.step(Input::OutputAttached {
+    let outputs = core.step(Input::OutputAttached {
         output: speaker(),
         accepts: Accepts {
             schemes: vec![Scheme::Http],
             ..Accepts::default()
         },
     });
-    assert_eq!(volumes(&volume(&mut core, 30)), [60]);
+    assert_eq!(volumes(&outputs), Vec::<u8>::new());
+    assert_eq!(volumes(&volume(&mut core, 30)), Vec::<u8>::new());
 }
