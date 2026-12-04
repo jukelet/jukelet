@@ -133,6 +133,9 @@ fn what(what: &RuleDid) -> String {
             Restricted::Explore { node } => {
                 format!("{station}: the rule {rule} refused to explore {node}")
             }
+            Restricted::Open { screen } => {
+                format!("{station}: the rule {rule} refused to open the screen {screen}")
+            }
         },
         RuleDid::RequestDone {
             rule,

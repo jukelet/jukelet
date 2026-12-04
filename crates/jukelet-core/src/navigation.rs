@@ -13,12 +13,13 @@
 //! surface that shows it goes back to the newest screen of its history that is left, or home.
 
 use crate::behaviour::{Behaviours, Context, ICON, LABEL, Value};
+use crate::collection::{self, CollectionSetup};
 use crate::favourite::Favourites;
 use crate::gesture::{Binds, Gesture};
 use crate::playback::{OnOutput, Origin};
 use crate::profile::{Profile, Profiles};
 use crate::progress::{Progress, Progresses};
-use crate::rules::{Exploration, FeedbackBadge};
+use crate::rules::{Denial, Exploration, FeedbackBadge, PlayDenials};
 use crate::series::AllSeries;
 use crate::{Effect, Event, Output, SurfaceId};
 use alloc::collections::BTreeMap;
@@ -51,6 +52,9 @@ pub(crate) struct Navigation {
     surfaces: BTreeMap<SurfaceId, Shown>,
     /// Where the surfaces that left were, by their names; the one that left longest ago first.
     departed: Vec<(String, Trail)>,
+    /// The screens of the library that a rule with the badge `limit` closes to the station's active profile, as the
+    /// tiles last showed them: every item of theirs is denied so (D145). A press does not open one.
+    closed: BTreeMap<ConfigKey, Denial>,
 }
 
 /// A screen at a page.
@@ -229,6 +233,11 @@ pub(crate) enum Pressed {
         series: ConfigKey,
         origin: Option<Origin>,
     },
+    /// The key would open this screen of the library, which a rule with the badge `limit` closes (D145).
+    Closed {
+        screen: ConfigKey,
+        denial: Denial,
+    },
 }
 
 /// The page of a visit on a grid, if its screen is there.
@@ -272,6 +281,7 @@ impl Navigation {
             home,
             surfaces: BTreeMap::new(),
             departed: Vec::new(),
+            closed: BTreeMap::new(),
         }
     }
 
@@ -647,6 +657,10 @@ impl Navigation {
             Some(Target::Action(Action::Previous)) => return Pressed::Previous,
             Some(Target::Action(Action::Favourite)) => return Pressed::Favourite,
             Some(Target::Action(Action::Oops)) => return Pressed::Oops,
+            Some(Target::Screen(to)) if self.closed.contains_key(&to) => {
+                let denial = self.closed[&to].clone();
+                return Pressed::Closed { screen: to, denial };
+            }
             Some(Target::Screen(to)) if self.screens.library.contains_key(&to) => {
                 trail.visit(ScreenId::Library(to))
             }
@@ -780,8 +794,22 @@ impl Navigation {
         series: &AllSeries,
         ceiling: Option<(u8, bool)>,
         exploration: &Exploration,
+        denials: &PlayDenials,
+        collections: &BTreeMap<ItemId, CollectionSetup>,
     ) -> Vec<Output> {
         let mut effects = Vec::new();
+        // The screens of the library that the rules close now, before any tile shows a key into one.
+        self.closed = match denials.is_empty() {
+            true => BTreeMap::new(),
+            false => (self.screens.library.iter())
+                .filter_map(|(key, screen)| {
+                    Some((
+                        key.clone(),
+                        closed_screen(screen, denials, collections, playback)?,
+                    ))
+                })
+                .collect(),
+        };
         for (&surface, shown) in &mut self.surfaces {
             let trail = &shown.trail;
             let (page, pages, tiles) = match resolve(&self.screens, &trail.at, shown.grid) {
@@ -798,6 +826,9 @@ impl Navigation {
                         series,
                         ceiling,
                         exploration,
+                        denials,
+                        collections,
+                        closed: &self.closed,
                     };
                     let tiles = (page.cells.iter().enumerate())
                         .map(|(key, cell)| {
@@ -890,6 +921,12 @@ struct Lead<'a> {
     ceiling: Option<(u8, bool)>,
     /// What the rules let the active profile explore: the lock of a library key into a tree (D124).
     exploration: &'a Exploration,
+    /// What the rules deny the active profile to play: the 🌙 of a key of a limit (D145).
+    denials: &'a PlayDenials,
+    /// The collections, which a limit closes when it closes all they list.
+    collections: &'a BTreeMap<ItemId, CollectionSetup>,
+    /// The screens of the library a limit closes.
+    closed: &'a BTreeMap<ConfigKey, Denial>,
 }
 
 impl Lead<'_> {
@@ -1119,6 +1156,63 @@ fn owner(lead: &Lead, playback: OnOutput<'_>) -> Option<Badge> {
 }
 
 /// What a key that stands for `target` looks like now, with the label and the icon its placement gives.
+/// The rule that closes `item` to the active profile with the badge `limit` (D145): one that denies the item itself, as
+/// a press on it would be refused, or, for a collection, every item it lists, or the container it lists the entries of.
+/// A collection of favourites, which changes with every mark, is never closed so. A denial with another badge shows
+/// only when a press meets it (D97).
+pub(crate) fn closed_item(
+    item: ItemId,
+    denials: &PlayDenials,
+    collections: &BTreeMap<ItemId, CollectionSetup>,
+    playback: OnOutput<'_>,
+) -> Option<Denial> {
+    if denials.is_empty() {
+        return None;
+    }
+    let limit = |denial: Denial| (denial.feedback.badge == FeedbackBadge::Limit).then_some(denial);
+    if let Some(denial) = playback.denial(item, denials) {
+        return limit(denial);
+    }
+    match &collections.get(&item)?.rule {
+        collection::Rule::Static(items) => {
+            let mut denials = items.iter().map(|item| playback.denial(*item, denials));
+            let first = limit(denials.next()??)?;
+            denials
+                .all(|denial| {
+                    denial.is_some_and(|denial| denial.feedback.badge == FeedbackBadge::Limit)
+                })
+                .then_some(first)
+        }
+        collection::Rule::Latest { of, .. } | collection::Rule::Random { of, .. } => {
+            limit(playback.denial(*of, denials)?)
+        }
+        collection::Rule::Favourites(_) => None,
+    }
+}
+
+/// The rule that closes a screen of the library with the badge `limit` (D145): it has an item, and every key of it
+/// that plays or opens something is an item a limit closes; the first such item's rule. Keys of navigation, of the
+/// volume and of widgets do not count; a key into another screen, a series, a tree or a profile keeps it open.
+fn closed_screen(
+    screen: &Screen,
+    denials: &PlayDenials,
+    collections: &BTreeMap<ItemId, CollectionSetup>,
+    playback: OnOutput<'_>,
+) -> Option<Denial> {
+    let mut first = None;
+    for placement in screen.placements() {
+        match &placement.target {
+            Some(Target::Item(item)) => {
+                let denial = closed_item(*item, denials, collections, playback)?;
+                first.get_or_insert(denial);
+            }
+            Some(Target::Action(_) | Target::Widget(_)) | None => {}
+            Some(_) => return None,
+        }
+    }
+    first
+}
+
 fn tile(
     target: Option<&Target>,
     label: &str,
@@ -1222,9 +1316,15 @@ fn tile(
                 true => Some(BadgeKind::Offline),
                 false => (playback.title(*item).is_none()).then_some(BadgeKind::Unavailable),
             };
-            let top_right = unavailable.or_else(|| {
-                (lead.favourites.is(&lead.profile.key, *item)).then_some(BadgeKind::Favourite)
-            });
+            // A limit that closes the item says so before a press (D145), after what is away and before a favourite.
+            let top_right = unavailable
+                .or_else(|| {
+                    closed_item(*item, lead.denials, lead.collections, playback)
+                        .map(|_| BadgeKind::Limit)
+                })
+                .or_else(|| {
+                    (lead.favourites.is(&lead.profile.key, *item)).then_some(BadgeKind::Favourite)
+                });
             (kind.into_iter().map(|kind| (kind, Corner::TopLeft)))
                 .chain(top_right.map(|kind| (kind, Corner::TopRight)))
                 .map(|(kind, corner)| Badge { kind, corner })
@@ -1262,6 +1362,11 @@ fn tile(
                 corner: Corner::TopRight,
             }]
         }
+        // A screen of the library whose items a limit all closes (D145).
+        Some(Target::Screen(to)) if lead.closed.contains_key(to) => vec![Badge {
+            kind: BadgeKind::Limit,
+            corner: Corner::TopRight,
+        }],
         // A profile the station does not offer: a press is refused.
         Some(Target::Profile(profile)) if lead.profiles.get(profile).is_none() => vec![Badge {
             kind: BadgeKind::Unavailable,

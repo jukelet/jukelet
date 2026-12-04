@@ -1462,6 +1462,24 @@
               "node"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "To open the screen of the library, whose items the rule's limit all denies.",
+            "properties": {
+              "command": {
+                "const": "open",
+                "type": "string"
+              },
+              "screen": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "command",
+              "screen"
+            ],
+            "type": "object"
           }
         ]
       },

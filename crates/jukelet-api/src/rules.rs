@@ -363,4 +363,6 @@ pub enum Restricted {
     },
     /// To explore the node of a tree, `<source>` or `<source>/<node key>`, which the rule denies.
     Explore { node: String },
+    /// To open the screen of the library, whose items the rule's limit all denies.
+    Open { screen: String },
 }

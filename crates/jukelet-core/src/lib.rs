@@ -671,6 +671,14 @@ pub enum Event {
         rule: ConfigKey,
         feedback: rules::Feedback,
     },
+    /// A press would have opened a screen of the library whose items a rule with the badge `limit` all denies to the
+    /// active profile (D145): the key is marked as refused, and the rule and its feedback are named.
+    ScreenRefused {
+        surface: SurfaceId,
+        screen: ConfigKey,
+        rule: ConfigKey,
+        feedback: rules::Feedback,
+    },
     /// A press searched a node of a tree, or typed a letter of the search, and nothing was found: its trees did not
     /// answer, or nothing has a word that starts with the letters typed.
     NodeNotSearched {
@@ -1626,6 +1634,22 @@ impl Core {
         self.rules.denial(&self.facts(s, profile), &played)
     }
 
+    /// The rule that closes `item` with the badge `limit` to the active profile of the station `s`, as its key shows it
+    /// (D145).
+    fn closed_item(&self, s: usize, item: ItemId) -> Option<rules::Denial> {
+        if self.rules.is_empty() {
+            return None;
+        }
+        let station = &self.stations[s];
+        let denials = self.rules.play_denials(&self.facts(s, &station.active));
+        navigation::closed_item(
+            item,
+            &denials,
+            &self.collections,
+            self.playback.on(&station.output),
+        )
+    }
+
     /// The command gate of playback (ADR 0009): `item` plays on the output of the station `s`, as
     /// [`Playback::play`] says, unless a rule denies it to `actor`, the profile that acts, and then the press is refused
     /// with the rule and its feedback. `owner` owns the session that plays it: the actor, or for "oops" and for a
@@ -2248,10 +2272,33 @@ impl Core {
             Pressed::Digit { digit } => self.digit(s, surface, digit),
             Pressed::Search => self.search(s, surface, key),
             Pressed::Letter { origin } => self.letter(s, surface, key, origin),
+            Pressed::Closed { screen, denial } => {
+                self.stations[s].navigation.refuse(surface, key);
+                vec![Output::Event(Event::ScreenRefused {
+                    surface,
+                    screen,
+                    rule: denial.rule,
+                    feedback: denial.feedback,
+                })]
+            }
             Pressed::Item { item, origin } => {
                 let enter = (self.playback.item(item))
                     .filter(|known| known.has_children)
                     .map(|known| self.enter(s, known, origin.as_ref()));
+                // A container or a collection that a limit closes is not entered (D145): what it lists is all denied.
+                if let Some(Enter::List | Enter::Entries) = enter
+                    && let Some(denial) = self.closed_item(s, item)
+                {
+                    self.stations[s].navigation.refuse(surface, key);
+                    return vec![Output::Event(Event::PlayRefused {
+                        surface: Some(surface),
+                        item,
+                        reason: Refusal::Restricted {
+                            rule: denial.rule,
+                            feedback: denial.feedback,
+                        },
+                    })];
+                }
                 if let Some(then @ (Enter::List | Enter::Entries)) = enter {
                     if self.collections.contains_key(&item) {
                         return self.enter_collection(s, surface, key, item, origin, then);
@@ -5221,8 +5268,15 @@ impl Core {
         self.settle_ceilings();
         self.settle_announcement_volumes(&mut events, &mut effects);
         events.extend(self.settle_exploration());
+        // What the rules deny each station's active profile to play, which its keys show of a limit (D145).
+        let denials: Vec<rules::PlayDenials> = (0..self.stations.len())
+            .map(|s| match self.rules.is_empty() {
+                true => rules::PlayDenials::default(),
+                false => (self.rules).play_denials(&self.facts(s, &self.stations[s].active)),
+            })
+            .collect();
         let mut tiles = Vec::new();
-        for station in &mut self.stations {
+        for (station, denials) in self.stations.iter_mut().zip(&denials) {
             let profiles = &station.profiles;
             let profile = (profiles.get(&station.active)).unwrap_or(profiles.default_profile());
             tiles.extend(station.navigation.refresh(
@@ -5235,6 +5289,8 @@ impl Core {
                 &self.series,
                 self.volumes.at_ceiling(&station.output),
                 &station.exploration,
+                denials,
+                &self.collections,
             ));
         }
         // What the step asked to keep goes last, as one batch, after what anyone sees or hears.
@@ -5546,6 +5602,18 @@ impl Core {
                     rule,
                     rule_log::Command::Explore {
                         node: alloc::string::ToString::to_string(node),
+                    },
+                ),
+                Output::Event(Event::ScreenRefused {
+                    surface,
+                    screen,
+                    rule,
+                    ..
+                }) => (
+                    surface,
+                    rule,
+                    rule_log::Command::Open {
+                        screen: alloc::string::ToString::to_string(screen),
                     },
                 ),
                 _ => continue,
@@ -5943,6 +6011,7 @@ fn refuses(output: &Output) -> bool {
         Output::Event(
             Event::PlayRefused { .. }
             | Event::ExploreRefused { .. }
+            | Event::ScreenRefused { .. }
             | Event::SeriesRefused { .. }
             | Event::PlayPauseRefused { .. }
             | Event::SkipRefused { .. }
