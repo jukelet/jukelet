@@ -782,6 +782,13 @@ impl Migrator<'_> {
                         None,
                     );
                 }
+                Kind::Nothing => {
+                    self.notes.push(format!(
+                        "{from}: the entry has neither an identifier nor a name to search for. The PoC shows no \
+                         key for it, and neither do the documents."
+                    ));
+                    continue;
+                }
                 Kind::Search { show } => {
                     let what = if show { "show" } else { "artist" };
                     if limited {

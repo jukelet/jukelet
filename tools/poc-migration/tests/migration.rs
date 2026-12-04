@@ -322,6 +322,15 @@ fn a_mistake_in_the_pocs_file_is_said_and_nothing_is_made() {
         ("- a list\n".to_owned(), "expected mapping"),
         (String::new(), "end of input"),
         // What the PoC's own loader refuses.
+        // A text is not a truth, though it spells one.
+        (
+            format!("{main}genres:\n  a:\n    daily_limit: \"true\"\n"),
+            "true or false, written without quotes",
+        ),
+        (
+            format!("{main}genres:\n  a:\n    daily_limit: 1\n"),
+            "true or false, written without quotes",
+        ),
         ("genres: {}\n".to_owned(), "main"),
         (format!("{main}genres:\n  a:\n    type: film\n"), "film"),
         (
@@ -544,6 +553,20 @@ fn the_program_writes_the_files_and_leaves_the_pocs_file_alone() {
         "{problems}"
     );
     assert!(!out.join("tiles/smok.jpg").exists());
+
+    // A value is not an option.
+    let (code, _, problems) = program(&[
+        poc.to_str().unwrap(),
+        "--out",
+        "--force",
+        "--sonos",
+        "pokoj-dzieci",
+    ]);
+    assert_eq!(code, Some(2), "{problems}");
+    assert!(
+        problems.contains("--out needs a value, and '--force' is an option"),
+        "{problems}"
+    );
 
     // A second run replaces nothing.
     let (code, _, problems) = program(&arguments);
@@ -916,4 +939,50 @@ fn the_summary_counts_each_kind_by_what_its_elements_wait_for() {
     assert_eq!(waits("spotify-library"), 2);
     assert_eq!(summary.matches("  continue: waits for").count(), 2);
     assert_eq!(summary.matches("  spotify-library: waits for").count(), 2);
+}
+
+#[test]
+fn the_limit_of_a_genre_is_true_or_false_or_not_there() {
+    for (written, limited) in [
+        ("true", true),
+        ("false", false),
+        ("null", false),
+        ("~", false),
+    ] {
+        let poc = format!(
+            "{MAIN}genres:\n  a:\n    daily_limit: {written}\n    artists:\n      - {{ name: A, file: a.mp3 }}\n"
+        );
+        let options = Options {
+            story_limit: limited.then_some(1),
+            ..plain()
+        };
+        let migration =
+            migrate(&poc, &options).unwrap_or_else(|refused| panic!("{written}: {refused}"));
+        assert_eq!(
+            file(&migration, HOUSEHOLD).contains("rules:"),
+            limited,
+            "{written}"
+        );
+    }
+}
+
+#[test]
+fn an_entry_with_nothing_to_find_has_no_key_as_in_the_poc() {
+    // The PoC's loader lets a name pass that is there and empty; its screens then have nothing to search for.
+    let poc = format!(
+        "{MAIN}genres:\n  a:\n    artists:\n      - {{ name: \"\" }}\n      - {{ spotify_id: \"\" }}\n      - {{ name: A, file: a.mp3 }}\n"
+    );
+    let migration = migrate(&poc, &plain()).unwrap();
+    assert!(kinds(&migration, "spotify-search").is_empty());
+    let report = file(&migration, REPORT);
+    for entry in ["genres.a.artists[0]", "genres.a.artists[1]"] {
+        assert!(
+            report.contains(&format!(
+                "{entry}: the entry has neither an identifier nor a name"
+            )),
+            "{report}"
+        );
+    }
+    let screens = file(&migration, SCREENS);
+    assert_eq!(screens.matches("item:").count(), 1, "{screens}");
 }

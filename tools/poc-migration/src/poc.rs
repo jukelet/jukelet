@@ -181,8 +181,36 @@ pub struct Genre {
     pub artists: Vec<Entry>,
     #[serde(default, rename = "continue")]
     pub continuation: Option<Continue>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "true_or_false")]
     pub daily_limit: Option<bool>,
+}
+
+/// `true` or `false` as written, and nothing else: the PoC's loader refuses a `daily_limit` that is a text, as
+/// `"true"` in quotes is, where a reader that takes a text for what it spells would let it pass.
+fn true_or_false<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<bool>, D::Error> {
+    struct Written;
+    impl<'de> Visitor<'de> for Written {
+        type Value = Option<bool>;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+            formatter.write_str("true or false, written without quotes")
+        }
+
+        fn visit_bool<E>(self, value: bool) -> Result<Self::Value, E> {
+            Ok(Some(value))
+        }
+
+        fn visit_unit<E>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_none<E>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+    }
+    deserializer.deserialize_any(Written)
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -249,6 +277,9 @@ pub enum Kind<'a> {
     Search {
         show: bool,
     },
+    /// Neither an identifier nor a name to search for: the PoC's loader lets the entry pass, as its `name` is
+    /// there, and its screens show no key for it.
+    Nothing,
 }
 
 /// A text that is there and not empty: the PoC takes an empty one as none.
@@ -281,7 +312,8 @@ impl Entry {
             (_, _, _, _, _, Some(id), _) => Kind::Show(id),
             (.., Some(id)) if podcast => Kind::Show(id),
             (.., Some(id)) => Kind::Artist(id),
-            _ => Kind::Search { show: podcast },
+            _ if self.name().is_some() => Kind::Search { show: podcast },
+            _ => Kind::Nothing,
         }
     }
 
