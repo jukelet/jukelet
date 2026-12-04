@@ -448,6 +448,15 @@ impl Navigation {
         self.screens.made.get(id)
     }
 
+    /// A screen the core made is made again with what it shows changed: surfaces on it stay, on the nearest page it
+    /// has, and say so if the page changed.
+    pub(crate) fn remade(&mut self, id: &ScreenId, screen: Screen) -> Vec<Output> {
+        match self.screens.made.contains_key(id) {
+            true => self.replace(id.clone(), screen),
+            false => Vec::new(),
+        }
+    }
+
     /// A screen the core made is made again, as a change of the configuration may change it, or is no longer there
     /// (`None`). Surfaces stay on it, on the nearest page it still has, or leave it as they leave a screen that is
     /// gone, when [`set`](Self::set) settles them.
@@ -807,7 +816,7 @@ impl Navigation {
         exploration: &Exploration,
         denials: &PlayDenials,
         collections: &BTreeMap<ItemId, CollectionSetup>,
-        locked: &BTreeMap<ItemId, FeedbackBadge>,
+        locked: &Unlocked,
     ) -> Vec<Output> {
         let mut effects = Vec::new();
         // The screens of the library that the rules close now, before any tile shows a key into one.
@@ -940,9 +949,18 @@ struct Lead<'a> {
     collections: &'a BTreeMap<ItemId, CollectionSetup>,
     /// The screens of the library a limit closes.
     closed: &'a BTreeMap<ConfigKey, Denial>,
-    /// The entries of series that `unlock` keeps from the active profile now, with the badge of the rule's feedback
-    /// (D155).
-    locked: &'a BTreeMap<ItemId, FeedbackBadge>,
+    /// What `unlock` keeps from the active profile now, and passes over (D155).
+    locked: &'a Unlocked,
+}
+
+/// What the rules' `unlock` does to the entries of series for the active profile of a station now (D155).
+#[derive(Debug, Default)]
+pub(crate) struct Unlocked {
+    /// The entries kept from it, with the badge of the rule's feedback, which their keys show.
+    pub(crate) locked: BTreeMap<ItemId, FeedbackBadge>,
+    /// The entries that a `play: deny` keeps from it, which `unlock` and "continue series" pass over: the count of the
+    /// series' key does not count them, as it does not count those the profile does not see.
+    pub(crate) passed: alloc::collections::BTreeSet<ItemId>,
 }
 
 impl Lead<'_> {
@@ -1333,7 +1351,7 @@ fn tile(
                 false => (playback.title(*item).is_none()).then_some(BadgeKind::Unavailable),
             };
             // An entry of a series that `unlock` keeps from the profile says so wherever it is (D155, S-28).
-            let locked = (lead.locked.get(item)).map(|badge| match badge {
+            let locked = (lead.locked.locked.get(item)).map(|badge| match badge {
                 FeedbackBadge::Limit => BadgeKind::Limit,
                 FeedbackBadge::Lock | FeedbackBadge::Max => BadgeKind::Lock,
             });
@@ -1355,7 +1373,10 @@ fn tile(
         // How many entries of the series the active profile finished, of how many (F-PRG-7), in the top right corner:
         // the busy indicator takes the top left one while an entry starts.
         Some(Target::Series(series)) => {
-            let usable = |entry| playback.usable(entry, lead.behaviours, &lead.profile.key);
+            let usable = |entry| {
+                playback.usable(entry, lead.behaviours, &lead.profile.key)
+                    && !lead.locked.passed.contains(&entry)
+            };
             (lead
                 .series
                 .count(series, lead.progresses, &lead.profile.key, usable))

@@ -396,13 +396,14 @@ impl Screen {
 
 /// What a surface shows: a screen of the configuration's library, or one that the core makes itself: the list of a
 /// container's entries (row C3 of the plan of 0.2), the profile switcher and the PIN digits (row A3), and a node of a
-/// source's tree (row E1a of the plan of 0.3). Each is a
+/// source's tree (row E1a of the plan of 0.3), a search of one (row E4) and the entries of a series (row B6). Each is a
 /// variant; code that tells screens apart names every variant, so that a new one is handled where it must be.
 ///
 /// It is written as text, as the API shows it: a library screen as its configuration key (`stories`,
 /// `classic-tales/stories`). Screens that the core makes are written so that they can be no configuration key: a
 /// list as the item's identifier (`itm_…`), the switcher as `@profiles`, the PIN of a profile as `@pin/<key>`, and a
-/// node of a tree as `@tree/<source>/<node key>`, or `@tree/<source>` for the top of the tree.
+/// node of a tree as `@tree/<source>/<node key>`, or `@tree/<source>` for the top of the tree, a search as
+/// `@letters/…` and `@found/…`, and the entries of a series as `@series/<key>`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ScreenId {
     Library(ConfigKey),

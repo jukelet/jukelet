@@ -1786,7 +1786,7 @@
             "type": "string"
           },
           "restrictions": {
-            "description": "Every restriction that applies now, in the order of the rules' keys. When several set one key, the strictest\nwins: any `play: deny` that selects an item, the lowest `volume.max`, any `explore: deny` that selects a node of a\ntree, any `unlock` that names a series.",
+            "description": "Every restriction that applies now, in the order of the rules' keys. When several set one key, the strictest\nwins: any `play: deny` that selects an item, the lowest `volume.max`, any `explore: deny` that selects a node of\na tree, any `unlock` that names a series.",
             "items": {
               "$ref": "#/components/schemas/RuleRestriction"
             },
@@ -1994,7 +1994,7 @@
             "type": "integer"
           },
           "screen": {
-            "description": "The screen the surface shows: a library screen's configuration key, the identifier of the container whose\nentries it lists (`itm_…`), the switcher of the station's profiles (`@profiles`), the digits that ask for\nthe PIN of a profile (`@pin/<profile>`), or a node of a source's tree (`@tree/<source>/<node key>`, or\n`@tree/<source>` for the tree's roots), the letters that search a node of a tree\n(`@letters/<keys typed>[:<group>]/<node>`, the keys typed joined by `+`, `<node>` as after `@tree/`) or what\nthe keys typed found there (`@found/<keys typed>/<node>`). Other screens that the node makes itself are added\nto this text with the rows that make them, in a form that can be no configuration key.",
+            "description": "The screen the surface shows: a library screen's configuration key, the identifier of the container whose\nentries it lists (`itm_…`), the switcher of the station's profiles (`@profiles`), the digits that ask for the\nPIN of a profile (`@pin/<profile>`), or a node of a source's tree (`@tree/<source>/<node key>`, or\n`@tree/<source>` for the tree's roots), the letters that search a node of a tree (`@letters/<keys\ntyped>[:<group>]/<node>`, the keys typed joined by `+`, `<node>` as after `@tree/`) or what the keys typed found\nthere (`@found/<keys typed>/<node>`), or the entries of a series (`@series/<key>`, row B6 of the plan of 0.3).\nOther screens that the node makes itself are added to this text with the rows that make them, in a form that can\nbe no configuration key.",
             "type": "string"
           }
         },

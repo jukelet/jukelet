@@ -192,3 +192,30 @@ rules:
         }]
     );
 }
+
+#[test]
+fn explain_names_a_restriction_of_a_series_in_order() {
+    let document = HOUSEHOLD.to_owned()
+        + r#"
+series:
+  sam:
+    name: Fireman Sam
+    recipe: { from: { source: catalogue, path: sam } }
+rules:
+  sam-in-order:
+    scope: household
+    then:
+      - restrict: { unlock: [sam] }
+"#;
+    let home = household(&document);
+    let explained = home.node.explain_rules(&explain()).unwrap();
+    assert_eq!(
+        explained.restrictions,
+        [Restriction {
+            rule: key("sam-in-order"),
+            key: "unlock".into(),
+            value: json!(["sam"]),
+            badge: "lock".into(),
+        }]
+    );
+}

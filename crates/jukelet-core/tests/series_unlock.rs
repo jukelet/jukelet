@@ -27,6 +27,8 @@ const CONTINUE: usize = 0;
 const ENTRIES: usize = 1;
 const NINTH: usize = 2;
 const BROWSE: usize = 3;
+const QUIET_NINTH: usize = 4;
+const NEXT: usize = 5;
 
 fn key(text: &str) -> ConfigKey {
     text.parse().unwrap()
@@ -81,7 +83,12 @@ fn document_with(rules: Json, extra: Json) -> Json {
                 "sam": { "order": 1, "series": "sam" },
                 "episodes": { "order": 2, "series-entries": "sam" },
                 "ninth": { "order": 3, "item": episode(9).to_string() },
-                "browse": { "order": 4, "explore": "files", "label": "Files" }
+                "browse": { "order": 4, "explore": "files", "label": "Files" },
+                "quiet-ninth": { "order": 5, "item": episode(9).to_string(), "gestures": { "press": [
+                    { "do": "volume.set", "with": { "percent": 20 } },
+                    { "do": "tile.default" }
+                ] } },
+                "next": { "order": 6, "action": "playback.next" }
             } }
         },
         "series": {
@@ -350,8 +357,8 @@ fn a_later_entry_elsewhere_has_a_lock_and_is_refused_with_the_rule_for_mia_only(
 
 #[test]
 fn an_entry_reached_by_exploring_its_source_is_shown_locked_and_refused() {
-    // S-28: episode 9 reached otherwise than through the series, here on the screen of the source's tree, which a search
-    // of it shows as well.
+    // S-28: episode 9 reached otherwise than through the series, here on the screen of the source's tree, which a
+    // search of it shows as well.
     let mut core = start(in_order(), 1..=4, &[]);
     let asked_for = press(&mut core, BROWSE);
     assert!(
@@ -523,4 +530,66 @@ fn the_key_of_the_entries_is_refused_while_the_series_is_not_listed() {
         output,
         Output::Event(Event::SeriesRefused { series, .. }) if *series == key("sam")
     )));
+}
+
+#[test]
+fn a_list_of_steps_and_the_next_key_are_refused_at_a_locked_entry() {
+    let mut core = start(in_order(), 1..=4, &[]);
+    // The steps would set the volume and play episode 9: they are refused as a whole.
+    let pressed = press(&mut core, QUIET_NINTH);
+    assert_eq!(asked(&pressed), None);
+    assert!(
+        !pressed
+            .iter()
+            .any(|output| matches!(output, Output::Effect(Effect::SetVolume { .. })))
+    );
+    assert!(
+        pressed
+            .iter()
+            .any(|output| matches!(output, Output::Event(Event::StepsRefused { .. })))
+    );
+    assert_eq!(
+        refused_by(&pressed).map(|(_, rule, _)| rule),
+        Some(key("sam-in-order"))
+    );
+    // While episode 5 plays, the next one is locked: `playback.next` is refused with the rule.
+    let (play, item) = asked(&press(&mut core, CONTINUE)).expect("the fifth plays");
+    assert_eq!(item, episode(5));
+    core.step(Input::TransportChanged {
+        output: key("speaker"),
+        play,
+        state: Transport::Playing,
+    });
+    let skipped = press(&mut core, NEXT);
+    assert_eq!(asked(&skipped), None);
+    assert_eq!(
+        refused_by(&skipped).map(|(item, rule, _)| (item, rule)),
+        Some((episode(6), key("sam-in-order")))
+    );
+}
+
+#[test]
+fn the_queue_from_the_screen_passes_over_a_denied_entry_and_goes_in_order_under_shuffle() {
+    // Episode 6 is denied to Mia, and her `core.next` is `shuffle`: from episode 5 the queue goes on to 7.
+    let mut rules = in_order();
+    rules["no-six"] = json!({
+        "scope": { "profile": "mia" },
+        "then": [{ "restrict": { "play": "deny", "items": [episode(6).to_string()] } }]
+    });
+    let shuffled = json!({ "profiles": { "mia": { "behaviours": { "core.next": "shuffle" } } } });
+    let (mut core, home) = start_with(rules, shuffled, 1..=4, &[]);
+    // The key of the series counts what Mia can play: episode 6 is passed over, as one she does not see.
+    assert_eq!(
+        home[CONTINUE].badges,
+        [Badge {
+            kind: BadgeKind::Count { done: 4, total: 9 },
+            corner: Corner::TopRight,
+        }]
+    );
+    let shown = tiles(&press(&mut core, ENTRIES)).expect("the screen of the series is shown");
+    assert_eq!(labels(&shown), episodes(1..=5));
+    let (play, item) = asked(&press(&mut core, 5)).expect("the fifth episode plays");
+    assert_eq!(item, episode(5));
+    let ended = ends(&mut core, play);
+    assert_eq!(asked(&ended).map(|(_, item)| item), Some(episode(7)));
 }
