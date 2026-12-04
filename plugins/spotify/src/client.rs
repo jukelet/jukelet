@@ -3,19 +3,25 @@
 //!
 //! What the service's answers mean here:
 //!
-//! - 401 from the Web API: the access token is not taken. The client renews it once and asks again.
+//! - 401 from the Web API: the access token is not taken. The client renews it once and asks again. A second 401
+//!   is said as it is and ends nothing: the token endpoint has just taken the refresh token, so the sign-in holds.
 //! - 400 `invalid_grant` from the token endpoint: the refresh token has ended, six months after the sign-in, or was
-//!   taken back. The tokens are forgotten, and the account needs a sign-in.
-//! - 429: too many requests. With `"reason": "QUOTA_EXCEEDED"` in its body it is the quota of the developer account
-//!   the app belongs to, otherwise the rate limit of the app. Either way the client asks nothing more of the Web API
-//!   until the time the answer names has passed.
+//!   taken back. Only this ends a sign-in: the tokens are forgotten, and the account needs a new one.
+//! - 429, from the Web API or the token endpoint: too many requests. With `"reason": "QUOTA_EXCEEDED"` in its body
+//!   it is the quota of the developer account the app belongs to, otherwise the rate limit of the app. Either way
+//!   no client of the app ([`Limits`]) asks anything more until the time the answer names has passed. The one
+//!   request made within a wait is the change of a code for tokens, since a code holds for minutes only.
 //! - 403: the service refuses the account: it is not on the list of the app's users, or the app's owner has no
 //!   Premium subscription. The service's documents do not tell the two apart.
+//! - 5xx: the service is not well. It is said as a service that cannot be reached, which is asked again later.
+//!
+//! Tokens the service has given are never lost to a store that fails: the client keeps them in its memory, goes on
+//! with them, and tries the store again each time it is asked something ([`Client::not_kept`]).
 
-use crate::http::{Exchange, Method, Request, Response, form};
+use crate::http::{Exchange, Method, Request, Response, form, sentence, word};
+use crate::limits::{Limits, Wait};
 use crate::sign_in::{App, Hosts, NotACode, Pending};
 use crate::tokens::{Kept, Standing, TokenStore};
-use serde::Deserialize;
 use std::sync::Arc;
 
 /// The time, in seconds since 1970, as the host's time service has it.
@@ -24,9 +30,13 @@ pub type Clock = Arc<dyn Fn() -> u64 + Send + Sync>;
 /// How long before its end an access token is renewed, so that a request sent with it arrives while it holds.
 pub const RENEW_BEFORE: u64 = 60;
 
-/// How long the client waits after a 429 that names no time: the service publishes neither the size of a quota nor
-/// when it fills again.
-pub const WAIT_UNSAID: u32 = 60;
+/// How long an access token is taken to hold when the token endpoint does not say: the hour the service's
+/// documents name. A token that ends sooner is refused with 401 and renewed then.
+pub const ACCESS_HOLDS: u64 = 3600;
+
+/// The shortest time an access token is taken to hold, whatever the token endpoint says: twice [`RENEW_BEFORE`],
+/// so that a token is never due for renewal at the moment it is given and each request asks for another.
+pub const ACCESS_HOLDS_AT_LEAST: u64 = 2 * RENEW_BEFORE;
 
 /// Why an account needs a sign-in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,8 +45,12 @@ pub enum Why {
     NeverSignedIn,
     /// The service refused the refresh token on or after the day the sign-in was taken to end.
     RanOut,
-    /// The service refused the tokens before that day: the listener took the app's access back, or the app changed.
+    /// The service refused the refresh token before that day: the listener took the app's access back, or the app
+    /// changed.
     TakenBack,
+    /// What is kept for it cannot be read as tokens: it was cut short, or written by a version that keeps them
+    /// otherwise. It stays where it is until a sign-in replaces it.
+    Unreadable,
 }
 
 /// Why the client could not do what was asked.
@@ -55,12 +69,25 @@ pub enum Failure {
     RateLimited { seconds: u32 },
     /// The quota of the developer account is used up; nothing is asked for this many seconds.
     QuotaExceeded { seconds: u32 },
-    /// The service could not be reached, in the host's words.
+    /// The service could not be reached, in the host's words, or answered that it is not well (5xx).
     Unreachable(String),
     /// An answer the client does not know, by its status and the service's word for it, if it gave one.
     Unexpected { status: u16, said: String },
-    /// The tokens could not be read or kept, in the store's words.
+    /// The store of the tokens could not be asked, in its words.
     Store(String),
+}
+
+impl From<Wait> for Failure {
+    fn from(wait: Wait) -> Self {
+        match wait.quota {
+            true => Failure::QuotaExceeded {
+                seconds: wait.seconds,
+            },
+            false => Failure::RateLimited {
+                seconds: wait.seconds,
+            },
+        }
+    }
 }
 
 impl From<Failure> for jukelet_plugin_api::types::Error {
@@ -96,12 +123,58 @@ pub struct Me {
     pub name: Option<String>,
 }
 
-#[derive(Deserialize)]
+/// A sign-in that was finished: the service gave tokens, and the account is signed in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignedIn {
+    /// Who signed in, or why the service did not say yet: it could not be reached, or asked to wait. The account
+    /// is signed in all the same, and [`Client::me`] asks again.
+    pub who: Result<Me, Failure>,
+    /// Why the tokens are in the node's memory only, in the store's words, when the store did not take them: the
+    /// sign-in then ends with the program unless a later try keeps them.
+    pub not_kept: Option<String>,
+}
+
+/// What the token endpoint gave.
 struct Granted {
-    access_token: String,
-    expires_in: u64,
-    refresh_token: Option<String>,
+    access: String,
+    /// For how many seconds the access token holds.
+    holds: u64,
+    refresh: Option<String>,
     scope: Option<String>,
+}
+
+impl Granted {
+    /// Reads the answer leniently: an answer with tokens is taken whatever else it holds and however it writes the
+    /// time, since an answer that cannot be read loses a refresh token the service has already replaced.
+    fn read(body: &[u8]) -> Option<Self> {
+        let body: serde_json::Value = serde_json::from_slice(body).ok()?;
+        let text = |name: &str| {
+            (body.get(name).and_then(|value| value.as_str()))
+                .filter(|text| !text.is_empty())
+                .map(str::to_owned)
+        };
+        let seconds = |seconds: f64| {
+            (seconds.is_finite() && seconds >= 0.0).then(|| {
+                // Whole seconds of a time that is in measure; a longer one is as good as the longest.
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                let whole = seconds.min(4_000_000_000.0) as u64;
+                whole
+            })
+        };
+        let holds = match body.get("expires_in") {
+            Some(serde_json::Value::Number(number)) => number.as_f64().and_then(seconds),
+            Some(serde_json::Value::String(text)) => {
+                text.trim().parse::<f64>().ok().and_then(seconds)
+            }
+            _ => None,
+        };
+        Some(Self {
+            access: text("access_token")?,
+            holds: holds.unwrap_or(ACCESS_HOLDS).max(ACCESS_HOLDS_AT_LEAST),
+            refresh: text("refresh_token"),
+            scope: text("scope"),
+        })
+    }
 }
 
 /// The client of one account.
@@ -113,8 +186,10 @@ pub struct Client {
     exchange: Exchange,
     clock: Clock,
     store: Box<dyn TokenStore + Send>,
-    /// Until when nothing is asked of the Web API, and whether it is the quota that said so.
-    waits: Option<(u64, bool)>,
+    /// What the clients of the app's accounts share.
+    limits: Limits,
+    /// Tokens the store did not take, with its words: they are used from here and offered to the store again.
+    unsaved: Option<(Kept, String)>,
 }
 
 impl core::fmt::Debug for Client {
@@ -124,6 +199,7 @@ impl core::fmt::Debug for Client {
 }
 
 impl Client {
+    /// The client of the account kept under `account`. Every client of one app is given the same `limits`.
     pub fn new(
         app: App,
         hosts: Hosts,
@@ -131,6 +207,7 @@ impl Client {
         exchange: Exchange,
         clock: Clock,
         store: Box<dyn TokenStore + Send>,
+        limits: Limits,
     ) -> Self {
         Self {
             app,
@@ -139,7 +216,8 @@ impl Client {
             exchange,
             clock,
             store,
-            waits: None,
+            limits,
+            unsaved: None,
         }
     }
 
@@ -147,30 +225,65 @@ impl Client {
         (self.clock)()
     }
 
-    fn kept(&self) -> Result<Option<Kept>, Failure> {
+    /// The tokens of the account: those the store did not take yet, or those it holds.
+    fn read(&self) -> Result<Option<Kept>, Failure> {
+        if let Some((kept, _)) = &self.unsaved {
+            return Ok(Some(kept.clone()));
+        }
         match self.store.load(&self.account).map_err(Failure::Store)? {
-            Some(text) => Kept::from_text(&text).map(Some).map_err(Failure::Store),
+            Some(text) => match Kept::from_text(&text) {
+                Ok(kept) => Ok(Some(kept)),
+                Err(_) => Err(Failure::SignInNeeded(Why::Unreadable)),
+            },
             None => Ok(None),
         }
     }
 
-    fn keep(&mut self, kept: &Kept) -> Result<(), Failure> {
-        (self.store.save(&self.account, &kept.to_text())).map_err(Failure::Store)
+    /// The tokens of the account, after offering the store those it did not take.
+    fn kept(&mut self) -> Result<Option<Kept>, Failure> {
+        if let Some((kept, _)) = self.unsaved.clone() {
+            self.keep(&kept);
+        }
+        self.read()
+    }
+
+    /// Gives the tokens to the store. If it does not take them they stay in the client's memory, so that tokens
+    /// the service gave, a refresh token that replaced the one before among them, are not lost with the failure.
+    fn keep(&mut self, kept: &Kept) {
+        self.unsaved = match self.store.save(&self.account, &kept.to_text()) {
+            Ok(()) => None,
+            Err(said) => Some((kept.clone(), said)),
+        };
+    }
+
+    /// Why the account's tokens are in the node's memory only, in the store's words, if the store did not take
+    /// them when it was last offered them.
+    pub fn not_kept(&self) -> Option<&str> {
+        self.unsaved.as_ref().map(|(_, said)| said.as_str())
     }
 
     /// How the account's sign-in stands now; none when it is not signed in.
     pub fn standing(&self) -> Result<Option<Standing>, Failure> {
-        Ok(self.kept()?.map(|kept| kept.standing(self.now())))
+        Ok(self.read()?.map(|kept| kept.standing(self.now())))
     }
 
     /// Signs the account out on the node: its tokens are forgotten. The service keeps the listener's agreement,
     /// which the listener takes back in their account's settings.
     pub fn forget(&mut self) -> Result<(), Failure> {
+        self.unsaved = None;
         self.store.clear(&self.account).map_err(Failure::Store)
     }
 
     fn send(&self, request: &Request) -> Result<Response, Failure> {
         (self.exchange)(request).map_err(Failure::Unreachable)
+    }
+
+    /// What a 429 means: the wait it asks for is taken for the whole app, and given as the failure.
+    fn limited(&self, response: &Response) -> Failure {
+        let quota = said(response).reason.as_deref() == Some("QUOTA_EXCEEDED");
+        (self.limits)
+            .wait(self.now(), response.header("retry-after"), quota)
+            .into()
     }
 
     /// Asks the token endpoint. `Ok(Err(word))` is its refusal by the word it gave (`invalid_grant`).
@@ -184,27 +297,30 @@ impl Client {
             )],
             body: Some(form(fields)),
         })?;
-        if response.status == 200 {
-            return serde_json::from_slice(&response.body).map(Ok).map_err(|_| {
-                Failure::Unexpected {
+        let refusal = || {
+            let body: serde_json::Value =
+                serde_json::from_slice(&response.body).unwrap_or(serde_json::Value::Null);
+            (body.get("error").and_then(|error| error.as_str())).map(word)
+        };
+        match response.status {
+            200 => Granted::read(&response.body)
+                .map(Ok)
+                .ok_or(Failure::Unexpected {
                     status: 200,
                     said: "without tokens".into(),
-                }
-            });
-        }
-        #[derive(Deserialize)]
-        struct Refusal {
-            error: String,
-        }
-        match serde_json::from_slice::<Refusal>(&response.body) {
-            Ok(refusal) if response.status == 400 => Ok(Err(refusal.error)),
-            Ok(refusal) => Err(Failure::Unexpected {
-                status: response.status,
-                said: word(&refusal.error),
-            }),
-            Err(_) => Err(Failure::Unexpected {
-                status: response.status,
-                said: String::new(),
+                }),
+            429 => Err(self.limited(&response)),
+            status @ 500..=599 => Err(unwell(status)),
+            400 => match refusal() {
+                Some(refused) => Ok(Err(refused)),
+                None => Err(Failure::Unexpected {
+                    status: 400,
+                    said: String::new(),
+                }),
+            },
+            status => Err(Failure::Unexpected {
+                status,
+                said: refusal().unwrap_or_default(),
             }),
         }
     }
@@ -212,7 +328,12 @@ impl Client {
     /// Finishes a sign-in with what the listener pasted: takes the code out of it, changes it for tokens with the
     /// proof key, keeps them with the time as the day of the sign-in, and asks the service who signed in, which
     /// also shows whether it lets the account use the app.
-    pub fn finish(&mut self, pending: &Pending, pasted: &str) -> Result<Me, Failure> {
+    ///
+    /// Once the service has given tokens the code is spent and the account is signed in, so whatever happens
+    /// after that is said inside [`SignedIn`] and not as a failure of the sign-in. The two answers that are a
+    /// failure all the same: the service refuses the account (403; the tokens stay, for the day the household puts
+    /// the account on the app's list), or takes the tokens back at once.
+    pub fn finish(&mut self, pending: &Pending, pasted: &str) -> Result<SignedIn, Failure> {
         let code = pending.code(pasted).map_err(Failure::NotACode)?;
         let now = self.now();
         let granted = self.token(&[
@@ -228,25 +349,33 @@ impl Client {
             Err(refused) => {
                 return Err(Failure::Unexpected {
                     status: 400,
-                    said: word(&refused),
+                    said: refused,
                 });
             }
         };
-        let Some(refresh) = granted.refresh_token else {
+        let Some(refresh) = granted.refresh else {
             return Err(Failure::Unexpected {
                 status: 200,
                 said: "without a refresh token".into(),
             });
         };
         self.keep(&Kept {
-            access: granted.access_token,
-            access_until: now.saturating_add(granted.expires_in),
+            access: granted.access,
+            access_until: now.saturating_add(granted.holds),
             refresh,
             signed_in: now,
             scope: granted.scope.unwrap_or_default(),
-        })?;
-        self.waits = None;
-        self.me()
+        });
+        let who = match self.me() {
+            Err(failure @ (Failure::NotAllowed(_) | Failure::SignInNeeded(_))) => {
+                return Err(failure);
+            }
+            who => who,
+        };
+        Ok(SignedIn {
+            who,
+            not_kept: self.not_kept().map(str::to_owned),
+        })
     }
 
     /// Gets a new access token with the refresh token, and keeps the new refresh token if the service gives one.
@@ -260,15 +389,13 @@ impl Client {
         match granted {
             Ok(granted) => {
                 let renewed = Kept {
-                    access: granted.access_token,
-                    access_until: now.saturating_add(granted.expires_in),
-                    refresh: granted
-                        .refresh_token
-                        .unwrap_or_else(|| kept.refresh.clone()),
+                    access: granted.access,
+                    access_until: now.saturating_add(granted.holds),
+                    refresh: granted.refresh.unwrap_or_else(|| kept.refresh.clone()),
                     signed_in: kept.signed_in,
                     scope: granted.scope.unwrap_or_else(|| kept.scope.clone()),
                 };
-                self.keep(&renewed)?;
+                self.keep(&renewed);
                 Ok(renewed)
             }
             Err(refused) if refused == "invalid_grant" => {
@@ -281,60 +408,52 @@ impl Client {
             }
             Err(refused) => Err(Failure::Unexpected {
                 status: 400,
-                said: word(&refused),
+                said: refused,
             }),
         }
     }
 
     /// Asks the Web API with GET for a path under `/v1`, as `/me`, and gives the JSON of its answer.
     pub fn get(&mut self, path: &str) -> Result<serde_json::Value, Failure> {
-        let now = self.now();
-        if let Some((until, quota)) = self.waits {
-            match until.checked_sub(now) {
-                Some(left) if left > 0 => {
-                    let seconds = u32::try_from(left).unwrap_or(u32::MAX);
-                    return Err(match quota {
-                        true => Failure::QuotaExceeded { seconds },
-                        false => Failure::RateLimited { seconds },
-                    });
-                }
-                _ => self.waits = None,
-            }
-        }
+        let response = self.answered(Method::Get, path, None)?;
+        serde_json::from_slice(&response.body).map_err(|_| Failure::Unexpected {
+            status: 200,
+            said: "with a body that is not JSON".into(),
+        })
+    }
+
+    /// Asks the Web API and gives its answer if it is one of success; any other is the failure it means.
+    fn answered(
+        &mut self,
+        method: Method,
+        path: &str,
+        body: Option<&str>,
+    ) -> Result<Response, Failure> {
         let Some(mut kept) = self.kept()? else {
             return Err(Failure::SignInNeeded(Why::NeverSignedIn));
         };
-        if now.saturating_add(RENEW_BEFORE) >= kept.access_until {
+        if let Some(wait) = self.limits.waiting(self.now()) {
+            return Err(wait.into());
+        }
+        if self.now().saturating_add(RENEW_BEFORE) >= kept.access_until {
             kept = self.renew(&kept)?;
         }
-        let mut response = self.ask(path, &kept)?;
+        let mut response = self.ask(method, path, body, &kept)?;
         if response.status == 401 {
             kept = self.renew(&kept)?;
-            response = self.ask(path, &kept)?;
-            if response.status == 401 {
-                // A token the service has just given and does not take: asking again would not end.
-                self.forget()?;
-                return Err(Failure::SignInNeeded(Why::TakenBack));
-            }
+            response = self.ask(method, path, body, &kept)?;
         }
         match response.status {
-            200 => serde_json::from_slice(&response.body).map_err(|_| Failure::Unexpected {
-                status: 200,
-                said: "with a body that is not JSON".into(),
+            200..=299 => Ok(response),
+            // After a renewal too: the token endpoint took the refresh token a moment ago, so this is no end of
+            // the sign-in, and asking a third time would not end.
+            401 => Err(Failure::Unexpected {
+                status: 401,
+                said: said(&response).message,
             }),
-            429 => {
-                let seconds = (response.header("retry-after"))
-                    .and_then(|value| value.trim().parse::<u32>().ok())
-                    .unwrap_or(WAIT_UNSAID)
-                    .max(1);
-                let quota = said(&response).reason.as_deref() == Some("QUOTA_EXCEEDED");
-                self.waits = Some((self.now().saturating_add(u64::from(seconds)), quota));
-                Err(match quota {
-                    true => Failure::QuotaExceeded { seconds },
-                    false => Failure::RateLimited { seconds },
-                })
-            }
+            429 => Err(self.limited(&response)),
             403 => Err(Failure::NotAllowed(said(&response).message)),
+            status @ 500..=599 => Err(unwell(status)),
             status => Err(Failure::Unexpected {
                 status,
                 said: said(&response).message,
@@ -342,12 +461,22 @@ impl Client {
         }
     }
 
-    fn ask(&self, path: &str, kept: &Kept) -> Result<Response, Failure> {
+    fn ask(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&str>,
+        kept: &Kept,
+    ) -> Result<Response, Failure> {
+        let mut headers = vec![("Authorization".into(), format!("Bearer {}", kept.access))];
+        if body.is_some() {
+            headers.push(("Content-Type".into(), "application/json".into()));
+        }
         self.send(&Request {
-            method: Method::Get,
+            method,
             url: format!("{}/v1{path}", self.hosts.api),
-            headers: vec![("Authorization".into(), format!("Bearer {}", kept.access))],
-            body: None,
+            headers,
+            body: body.map(str::to_owned),
         })
     }
 
@@ -366,6 +495,11 @@ impl Client {
             }),
         }
     }
+}
+
+/// A 5xx: the service is there and not well, which for the one who waits is a service that cannot be reached.
+fn unwell(status: u16) -> Failure {
+    Failure::Unreachable(format!("the service answered {status}"))
 }
 
 /// What a refusal of the Web API says: a `message` and for a quota a `reason`, inside an object `error` or at the
@@ -389,20 +523,4 @@ fn said(response: &Response) -> Said {
         message: text("message").unwrap_or_default(),
         reason: text("reason"),
     }
-}
-
-/// A word of the service, as `invalid_client`, kept short and plain so that an answer cannot write into a log.
-fn word(text: &str) -> String {
-    (text.chars())
-        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
-        .take(40)
-        .collect()
-}
-
-/// A sentence of the service without control characters, and no longer than a line.
-fn sentence(text: &str) -> String {
-    (text.chars())
-        .filter(|c| !c.is_control())
-        .take(120)
-        .collect()
 }

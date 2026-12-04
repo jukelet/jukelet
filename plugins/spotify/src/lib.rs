@@ -10,10 +10,12 @@
 //! - [`pkce`]: the proof key of a sign-in.
 //! - [`sign_in`]: the app, the address a listener opens, and the code in what the listener brings back.
 //! - [`tokens`]: the tokens of an account, the day its sign-in ends, and the port they are kept behind.
+//! - [`limits`]: the wait the service asked for, which the accounts of one app share.
 //! - [`client`]: the client of one account, which renews its tokens and reads the service's refusals.
 
 pub mod client;
 pub mod http;
+pub mod limits;
 pub mod pkce;
 pub mod sign_in;
 pub mod tokens;
