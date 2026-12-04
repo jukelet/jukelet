@@ -76,34 +76,7 @@ pub struct Outgoing {
 /// redirect is not followed: its status is the answer, so that a server cannot send the request, with its secrets,
 /// somewhere else. The body of the answer is not read.
 pub fn send(request: &Outgoing) -> Result<u16, Failed> {
-    use jukelet_core::request::Method;
-    let agent = agent();
-    let url = request.url.as_str();
-    fn prepared<B>(
-        mut builder: ureq::RequestBuilder<B>,
-        headers: &[(String, String)],
-    ) -> ureq::RequestBuilder<B> {
-        for (name, value) in headers {
-            builder = builder.header(name.as_str(), value.as_str());
-        }
-        (builder.config())
-            .timeout_global(Some(ACTION))
-            .max_redirects(0)
-            .build()
-    }
-    let body = request.body.as_deref().unwrap_or_default().as_bytes();
-    let headers = &request.headers;
-    let answered = match (request.method, &request.body) {
-        (Method::Get, _) => prepared(agent.get(url), headers).call(),
-        (Method::Delete, None) => prepared(agent.delete(url), headers).call(),
-        (Method::Delete, Some(_)) => prepared(agent.delete(url), headers)
-            .force_send_body()
-            .send(body),
-        (Method::Post, _) => prepared(agent.post(url), headers).send(body),
-        (Method::Put, _) => prepared(agent.put(url), headers).send(body),
-        (Method::Patch, _) => prepared(agent.patch(url), headers).send(body),
-    };
-    match answered {
+    match call(request, ACTION) {
         Ok(response) => Ok(response.status().as_u16()),
         Err(error) => {
             let problem = store_problem().map_or(String::new(), |problem| format!(" ({problem})"));
@@ -113,6 +86,96 @@ pub fn send(request: &Outgoing) -> Result<u16, Failed> {
             })
         }
     }
+}
+
+/// Makes the request with the node's client, within `within` in all, and gives the answer without following a
+/// redirect.
+fn call(
+    request: &Outgoing,
+    within: Duration,
+) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
+    use jukelet_core::request::Method;
+    let agent = agent();
+    let url = request.url.as_str();
+    fn prepared<B>(
+        mut builder: ureq::RequestBuilder<B>,
+        headers: &[(String, String)],
+        within: Duration,
+    ) -> ureq::RequestBuilder<B> {
+        for (name, value) in headers {
+            builder = builder.header(name.as_str(), value.as_str());
+        }
+        (builder.config())
+            .timeout_global(Some(within))
+            .max_redirects(0)
+            .build()
+    }
+    let body = request.body.as_deref().unwrap_or_default().as_bytes();
+    let headers = &request.headers;
+    match (request.method, &request.body) {
+        (Method::Get, _) => prepared(agent.get(url), headers, within).call(),
+        (Method::Delete, None) => prepared(agent.delete(url), headers, within).call(),
+        (Method::Delete, Some(_)) => prepared(agent.delete(url), headers, within)
+            .force_send_body()
+            .send(body),
+        (Method::Post, _) => prepared(agent.post(url), headers, within).send(body),
+        (Method::Put, _) => prepared(agent.put(url), headers, within).send(body),
+        (Method::Patch, _) => prepared(agent.patch(url), headers, within).send(body),
+    }
+}
+
+/// How long an [`exchange`] may take in all, and how large an answer it takes.
+const EXCHANGE: Duration = Duration::from_secs(15);
+const LARGEST_ANSWER: u64 = 4 * 1024 * 1024;
+
+/// The answer to an [`exchange`]: whatever the server said, a refusal too.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Answer {
+    pub status: u16,
+    /// The headers of the answer whose values are text, their names in lower case, in the order they came.
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+}
+
+/// Sends a request and gives the answer with its headers and its body, whichever status it has, or says why there
+/// was none: for a source that speaks to the API of its service, on a thread of its own (ADR 0031), within
+/// [`EXCHANGE`] and up to [`LARGEST_ANSWER`] bytes. As for [`send`], no loopback address is reached and a redirect
+/// is not followed, so that what the request carries, a token among it, goes nowhere but where it was sent.
+pub fn exchange(request: &Outgoing) -> Result<Answer, Failed> {
+    let failed = |said: String, kind: String| {
+        let problem = store_problem().map_or(String::new(), |problem| format!(" ({problem})"));
+        Failed {
+            said: format!("{said}{problem}"),
+            kind: format!("{kind}{problem}"),
+        }
+    };
+    let response =
+        call(request, EXCHANGE).map_err(|error| failed(error.to_string(), kind(&error)))?;
+    let status = response.status().as_u16();
+    let headers = (response.headers().iter())
+        .filter_map(|(name, value)| {
+            let value = value.to_str().ok()?;
+            Some((name.as_str().to_ascii_lowercase(), value.to_owned()))
+        })
+        .collect();
+    let mut body = Vec::new();
+    response
+        .into_body()
+        .into_with_config()
+        .limit(LARGEST_ANSWER)
+        .reader()
+        .read_to_end(&mut body)
+        .map_err(|error| {
+            failed(
+                error.to_string(),
+                "the answer could not be read to its end".into(),
+            )
+        })?;
+    Ok(Answer {
+        status,
+        headers,
+        body,
+    })
 }
 
 /// Why a request had no answer, as the client said it and as a kind of failure only.
