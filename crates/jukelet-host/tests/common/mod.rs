@@ -17,7 +17,9 @@ use jukelet_plugin_api::source::Source;
 use jukelet_plugin_api::surface::{Device as Deck, Image, KeyGrid, Surface};
 use jukelet_plugin_api::tree_provider::TreeProvider;
 use jukelet_plugin_api::types::{Error, HttpStream, PlayableForm, ServiceUri};
-use jukelet_plugin_simulators::{Node as Entry, SimulatedOutput, SimulatedSource, VirtualSurface};
+use jukelet_plugin_simulators::{
+    Accounts, Node as Entry, SimulatedOutput, SimulatedSource, VirtualSurface,
+};
 use jukelet_render::{FontSet, Profile, Theme, render};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -220,6 +222,26 @@ impl Output for Fickle {
     }
 }
 
+/// What a simulated source with `settings: { service: true }` offers: a streaming service that asks for a sign-in,
+/// with the accounts of [`Simulators::accounts`]. Its identifiers are none of the catalogue's.
+pub fn service() -> SimulatedSource {
+    SimulatedSource::new(vec![
+        Entry::folder(
+            "songs",
+            "Songs",
+            vec![
+                Entry::track("songs/1", "First song", stream("https://service.example/1")),
+                Entry::track(
+                    "songs/2",
+                    "Second song",
+                    stream("https://service.example/2"),
+                ),
+            ],
+        ),
+        Entry::track("tune", "Tune", stream("https://service.example/tune")),
+    ])
+}
+
 /// The catalogue a source has from the next time it is asked, when the test set one.
 pub type Changed = Rc<std::cell::Cell<Option<fn() -> SimulatedSource>>>;
 
@@ -286,6 +308,10 @@ impl Source for Remote {
         id: jukelet_plugin_api::types::ExternalId,
     ) -> Result<jukelet_plugin_api::types::Picture, Error> {
         self.reach()?.artwork(id)
+    }
+    /// A source knows its accounts without asking its service.
+    fn accounts(&mut self) -> Result<Vec<jukelet_plugin_api::source::AccountState>, Error> {
+        self.catalogue.accounts()
     }
     fn tree(&mut self) -> Option<&mut dyn TreeProvider> {
         Some(self)
@@ -370,6 +396,8 @@ pub struct Simulators {
     pub short: Rc<std::cell::Cell<bool>>,
     /// While set, the trees answer that they do not search, as the local files do.
     pub unsearched: Rc<std::cell::Cell<bool>>,
+    /// The accounts of the sources with `settings: { service: true }`, for the test to sign in and to let run out.
+    pub accounts: Accounts,
     pub fickle: RefCell<Option<Rc<RefCell<FickleState>>>>,
     pub output: RefCell<Option<Rc<RefCell<SimulatedOutput>>>>,
     pub surface: RefCell<Option<Rc<RefCell<VirtualSurface>>>>,
@@ -378,12 +406,17 @@ pub struct Simulators {
 }
 
 impl Plugins for Simulators {
-    fn source(&self, plugin: &Slug, _: &Settings) -> Result<Box<dyn Source>, String> {
+    /// `simulated-source`, with `settings: { service: true }` for a service with accounts ([`service`]).
+    fn source(&self, plugin: &Slug, settings: &Settings) -> Result<Box<dyn Source>, String> {
         match plugin.as_str() {
             "simulated-source" => {
                 self.sources.set(self.sources.get() + 1);
+                let catalogue = match settings.get("service").and_then(|value| value.as_bool()) {
+                    Some(true) => service().with_accounts(self.accounts.clone()),
+                    _ => catalogue(),
+                };
                 Ok(Box::new(Remote {
-                    catalogue: catalogue(),
+                    catalogue,
                     offline: self.offline.clone(),
                     asked: self.asked.clone(),
                     changed: self.changed.clone(),

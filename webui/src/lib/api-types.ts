@@ -453,6 +453,21 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description An account at a source's service, as `node.overview` describes it. */
+        AccountDetails: {
+            /** @description Its key in the configuration, which the behaviour `core.account.<source>` names it by. */
+            account: string;
+            /** @description Whether it is the account of those for whom nothing names another. */
+            default: boolean;
+            /** @description What people call it: the configuration's label, or its key. */
+            label: string;
+            /**
+             * @description Whether its source says that it is signed in. While it is not, the tiles of the source's items show
+             *     "authorisation needed" for the profiles that listen with it, and a press on one plays nothing. An account whose
+             *     source has not said yet counts as signed in.
+             */
+            "signed-in": boolean;
+        };
         /** @description The mode active on a station. */
         ActiveMode: {
             key: string;
@@ -546,6 +561,12 @@ export interface components {
             "keeps-changes": boolean;
             /** @description The attached outputs, in the order of their names. */
             outputs: string[];
+            /**
+             * @description The sources that the configuration gives accounts, in the order of their names, each with its accounts and
+             *     whether they are signed in (F-SRC-9, F-SRC-10), so that a client says which sign-in is missing.
+             * @default []
+             */
+            sources: components["schemas"]["SourceDetails"][];
             /**
              * @description Each station of `stations`, in that order, with its output and its attached surfaces, so that a client shows a
              *     surface and follows the output its presses play on (row A5 of the plan of 0.2).
@@ -1177,6 +1198,12 @@ export interface components {
          * @enum {string}
          */
         Skipped: "uncertain" | "late";
+        /** @description A source with accounts, as `node.overview` describes it. */
+        SourceDetails: {
+            /** @description Its accounts, in the order of their keys. */
+            accounts: components["schemas"]["AccountDetails"][];
+            source: string;
+        };
         /**
          * @description `station.start-mode`: make a mode the active one of a station, in place of the one active there, as a rule's
          *     `mode.start` does (D158). It ends `until` the household's time of day, as `HH:MM`, or after the time `for` gives, as

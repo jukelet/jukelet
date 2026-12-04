@@ -308,6 +308,15 @@ fn the_overview_of_a_node() {
             surfaces: vec!["deck".parse().unwrap()],
         }],
         keeps_changes: true,
+        sources: vec![jukelet_api::node::SourceDetails {
+            source: "stream".parse().unwrap(),
+            accounts: vec![jukelet_api::node::AccountDetails {
+                account: "kids".into(),
+                label: "The children's".into(),
+                default: true,
+                signed_in: false,
+            }],
+        }],
     };
     is_written_as(
         &described,
@@ -317,6 +326,12 @@ fn the_overview_of_a_node() {
             "station-details": [
                 { "station": "living-room", "output": "demo/browser", "surfaces": ["deck"] },
             ],
+            "sources": [{
+                "source": "stream",
+                "accounts": [
+                    { "account": "kids", "label": "The children's", "default": true, "signed-in": false },
+                ],
+            }],
         }),
     );
     // A node of before the fields were there keeps none and names no station.
@@ -325,6 +340,7 @@ fn the_overview_of_a_node() {
     assert!(!older.keeps_changes);
     assert!(older.stations.is_empty());
     assert!(older.station_details.is_empty());
+    assert!(older.sources.is_empty());
 }
 
 #[test]
