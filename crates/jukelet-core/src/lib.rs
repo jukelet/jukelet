@@ -27,6 +27,7 @@ mod playback;
 pub mod profile;
 pub mod progress;
 pub mod request;
+pub mod rule_log;
 pub mod rules;
 pub mod schedule;
 pub mod series;
@@ -982,6 +983,8 @@ pub struct Core {
     /// The requests of rules asked for while the rules one occurrence set off fire, each by its rule: a request is
     /// sent once each time its rule fires, not once on each station it fires on.
     requested: BTreeSet<(ConfigKey, ConfigKey)>,
+    /// What the rules did in the step, for the rule log (D104), stamped and kept at the step's end.
+    logged: Vec<rule_log::What>,
 }
 
 /// A station as the core runs it: what is the station's own rather than the household's (ADR 0013).
@@ -1227,6 +1230,7 @@ impl Core {
             occurred: Vec::new(),
             depth: 0,
             requested: BTreeSet::new(),
+            logged: Vec::new(),
         };
         core.settle_ceilings();
         core
@@ -4146,6 +4150,11 @@ impl Core {
         }
         // What the rules' actions stopped or replaced is kept with the step too.
         self.keep_notes();
+        // What the rules did goes to their log, with what a press asked for that a rule restricted (D104).
+        self.log_restricted(&events);
+        let logged = core::mem::take(&mut self.logged);
+        self.pending
+            .extend(rule_log::append(self.clock.now().as_ref(), logged));
         // The ceilings follow the rules that bind the stations now: the time of day, the active profile and the
         // configuration may have changed with the step.
         self.settle_ceilings();
@@ -4190,9 +4199,14 @@ impl Core {
         if let Some(now) = self.clock.now() {
             let passed = self.schedules.pass(&self.rules, &now);
             self.pending.extend(passed.write);
-            outputs.extend((passed.skipped.into_iter()).map(|(rule, at_ms, why)| {
-                Output::Event(Event::ScheduleSkipped { rule, at_ms, why })
-            }));
+            for (rule, at_ms, why) in passed.skipped {
+                self.logged.push(rule_log::What::ScheduleSkipped {
+                    rule: rule.clone(),
+                    moment: at_ms,
+                    why,
+                });
+                outputs.push(Output::Event(Event::ScheduleSkipped { rule, at_ms, why }));
+            }
             (self.occurred).extend(
                 passed
                     .fire
@@ -4209,6 +4223,10 @@ impl Core {
                     };
                     self.occurred.push((timed_out, 0));
                 }
+                self.logged.push(rule_log::What::TimerRanOut {
+                    station: station.clone(),
+                    timer: timer.clone(),
+                });
                 outputs.push(Output::Event(Event::TimerRanOut { station, timer }));
             }
         }
@@ -4254,10 +4272,13 @@ impl Core {
                 for (rule, s) in self.set_off(&occurrence) {
                     if depth > RULE_ROUNDS {
                         let rule = (self.rules.get(rule)).map(|rule| rule.key.clone());
-                        outputs.push(Output::Event(Event::RuleChainCut {
-                            rule: rule.expect("a rule that was found"),
-                            station: self.stations[s].key.clone(),
-                        }));
+                        let rule = rule.expect("a rule that was found");
+                        let station = self.stations[s].key.clone();
+                        self.logged.push(rule_log::What::ChainCut {
+                            rule: rule.clone(),
+                            station: station.clone(),
+                        });
+                        outputs.push(Output::Event(Event::RuleChainCut { rule, station }));
                         continue;
                     }
                     self.depth = depth + 1;
@@ -4372,15 +4393,64 @@ impl Core {
             return Vec::new();
         };
         let actions = rule.actions.clone();
-        let rule_key = rule.key.clone();
+        let (rule, station) = (rule.key.clone(), self.stations[s].key.clone());
         let mut outputs = vec![Output::Event(Event::RuleFired {
-            rule: rule.key.clone(),
-            station: self.stations[s].key.clone(),
+            rule: rule.clone(),
+            station: station.clone(),
         })];
+        self.logged.push(rule_log::What::Fired {
+            rule: rule.clone(),
+            station: station.clone(),
+        });
         for action in &actions {
-            outputs.extend(self.rule_act(s, &rule_key, action));
+            let acted = self.rule_act(s, &rule, action);
+            self.logged.push(rule_log::What::Acted {
+                rule: rule.clone(),
+                station: station.clone(),
+                action: action.name().into(),
+                outcome: outcome(&acted),
+            });
+            outputs.extend(acted);
         }
         outputs
+    }
+
+    /// Notes in the rule log what a press on a station asked for that a rule restricted: an item a rule denies, and a
+    /// volume key refused or held at a rule's ceiling (D104). What a rule's own action met is noted with the action.
+    fn log_restricted(&mut self, events: &[Output]) {
+        for event in events {
+            let (surface, rule, command) = match event {
+                Output::Event(Event::PlayRefused {
+                    surface: Some(surface),
+                    item,
+                    reason: Refusal::Restricted { rule, .. },
+                }) => (surface, rule, rule_log::Command::Play { item: *item }),
+                Output::Event(Event::VolumeRefused {
+                    surface: Some(surface),
+                    reason: VolumeRefusal::Ceiling,
+                    rule: Some(rule),
+                    ..
+                }) => (surface, rule, rule_log::Command::Volume { to: None }),
+                Output::Event(Event::VolumeCapped {
+                    surface: Some(surface),
+                    ceiling,
+                    rule: Some(rule),
+                    ..
+                }) => (
+                    surface,
+                    rule,
+                    rule_log::Command::Volume { to: Some(*ceiling) },
+                ),
+                _ => continue,
+            };
+            if let Some(s) = self.station_of(*surface) {
+                self.logged.push(rule_log::What::Restricted {
+                    rule: rule.clone(),
+                    station: self.stations[s].key.clone(),
+                    command,
+                });
+            }
+        }
     }
 
     /// A rule's action on the station `s`, for its active profile, through the command gate as a press's (D101): a
@@ -4447,6 +4517,48 @@ impl Core {
     fn keep(&mut self, write: storage::Write) {
         self.pending.push(write);
     }
+}
+
+/// What became of a rule's action, by what it led to (D104).
+fn outcome(outputs: &[Output]) -> rule_log::Outcome {
+    use rule_log::{Outcome, Reason};
+    for output in outputs {
+        let Output::Event(event) = output else {
+            continue;
+        };
+        match event {
+            Event::PlayRefused { reason, .. } => {
+                let (reason, rule) = match reason {
+                    Refusal::Restricted { rule, .. } => (Reason::Restricted, Some(rule.clone())),
+                    Refusal::UnknownItem => (Reason::UnknownItem, None),
+                    Refusal::OutputUnavailable { .. } => (Reason::OutputUnavailable, None),
+                    Refusal::NotPlayable(_) => (Reason::NotPlayable, None),
+                    Refusal::Offline => (Reason::Offline, None),
+                };
+                return Outcome::Refused { reason, rule };
+            }
+            Event::VolumeRefused { reason, rule, .. } => {
+                let reason = match reason {
+                    VolumeRefusal::Unknown => Reason::VolumeUnknown,
+                    VolumeRefusal::Ceiling => Reason::AtCeiling,
+                    VolumeRefusal::Silent => Reason::Silent,
+                    VolumeRefusal::OutputUnavailable => Reason::OutputUnavailable,
+                };
+                let rule = rule.clone();
+                return Outcome::Refused { reason, rule };
+            }
+            Event::VolumeCapped { ceiling, rule, .. } => {
+                let (to, rule) = (*ceiling, rule.clone());
+                return Outcome::Held { to, rule };
+            }
+            Event::TimerNotStarted { .. } => {
+                let reason = Reason::NoClock;
+                return Outcome::Refused { reason, rule: None };
+            }
+            _ => {}
+        }
+    }
+    rule_log::Outcome::Done
 }
 
 /// A PIN being entered.

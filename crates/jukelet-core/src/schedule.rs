@@ -25,7 +25,8 @@ pub const COLLECTION: &str = "schedules";
 pub const KEY: &str = "handled";
 
 /// Why a schedule did not fire.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum Skipped {
     /// Its time came while the time is uncertain, and the rule does not say `when-uncertain: fire`. It may still fire
     /// when the time is trusted, within its `catch-up`.
