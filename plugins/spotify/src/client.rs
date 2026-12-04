@@ -19,7 +19,7 @@
 //! with them, and tries the store again each time it is asked something ([`Client::not_kept`]).
 
 use crate::http::{Exchange, Method, Request, Response, form, sentence, word};
-use crate::limits::{Limits, Wait};
+use crate::limits::{Limits, Urgency, Wait};
 use crate::sign_in::{App, Hosts, NotACode, Pending};
 use crate::tokens::{Kept, Standing, TokenStore};
 use std::sync::Arc;
@@ -65,7 +65,8 @@ pub enum Failure {
     CodeRefused,
     /// The service refuses the account (403), in its words.
     NotAllowed(String),
-    /// Too many requests of the app; nothing is asked for this many seconds.
+    /// Too many requests of the app, as the service said or by the plugin's own count; what was asked is not
+    /// asked for this many seconds.
     RateLimited { seconds: u32 },
     /// The quota of the developer account is used up; nothing is asked for this many seconds.
     QuotaExceeded { seconds: u32 },
@@ -121,6 +122,8 @@ pub struct Me {
     pub account: String,
     /// The name the account shows, if it has one.
     pub name: Option<String>,
+    /// The identifier the service names the account's user by where it says who owns a playlist, if it gave one.
+    pub user: Option<String>,
 }
 
 /// A sign-in that was finished: the service gave tokens, and the account is signed in.
@@ -413,9 +416,15 @@ impl Client {
         }
     }
 
-    /// Asks the Web API with GET for a path under `/v1`, as `/me`, and gives the JSON of its answer.
-    pub fn get(&mut self, path: &str) -> Result<serde_json::Value, Failure> {
-        let response = self.answered(Method::Get, path, None)?;
+    /// The clock the client was given.
+    pub fn clock(&self) -> Clock {
+        self.clock.clone()
+    }
+
+    /// Asks the Web API with GET for a path under `/v1`, as `/me`, and gives the JSON of its answer. What the
+    /// request is for decides whether it is sent while the app's count of requests is high ([`Limits::admit`]).
+    pub fn get(&mut self, urgency: Urgency, path: &str) -> Result<serde_json::Value, Failure> {
+        let response = self.answered(urgency, Method::Get, path, None)?;
         serde_json::from_slice(&response.body).map_err(|_| Failure::Unexpected {
             status: 200,
             said: "with a body that is not JSON".into(),
@@ -425,6 +434,7 @@ impl Client {
     /// Asks the Web API and gives its answer if it is one of success; any other is the failure it means.
     fn answered(
         &mut self,
+        urgency: Urgency,
         method: Method,
         path: &str,
         body: Option<&str>,
@@ -438,9 +448,15 @@ impl Client {
         if self.now().saturating_add(RENEW_BEFORE) >= kept.access_until {
             kept = self.renew(&kept)?;
         }
+        let admit = |client: &Self| {
+            (client.limits.admit(client.now(), urgency))
+                .map_err(|seconds| Failure::RateLimited { seconds })
+        };
+        admit(self)?;
         let mut response = self.ask(method, path, body, &kept)?;
         if response.status == 401 {
             kept = self.renew(&kept)?;
+            admit(self)?;
             response = self.ask(method, path, body, &kept)?;
         }
         match response.status {
@@ -482,12 +498,14 @@ impl Client {
 
     /// Who is signed in: the first question after a sign-in, which every account that may use the app is answered.
     pub fn me(&mut self) -> Result<Me, Failure> {
-        let answer = self.get("/me")?;
+        // Asked at a sign-in, which someone waits for.
+        let answer = self.get(Urgency::Playback, "/me")?;
         let text = |name: &str| answer.get(name).and_then(|value| value.as_str());
         match text("account_id").or(text("id")) {
             Some(account) => Ok(Me {
                 account: account.to_owned(),
                 name: text("display_name").map(str::to_owned),
+                user: text("id").map(str::to_owned),
             }),
             None => Err(Failure::Unexpected {
                 status: 200,
