@@ -326,19 +326,16 @@ rules:
         with: { mode: evening, until: "07:00" }
     catch-up: 30m
 
-  sleep-timer:
-    scope: { station: mia }
-    when: { inactivity: 20m, while: { mode: evening } }
-    then:
-      - do: playback.fade-out
-        with: { over: 60s }
-
 modes:
   evening:
-    name: { message: modes.evening }
+    name: Evening
     screens: [lullabies-screen]
     behaviours: { core.next: collection }
-    rules: []
+    rules:
+      evening-sleep:                   # binds only while the evening is active on a station
+        template: sleep-timer
+        scope: household
+        with: { after: 20m }
 
 scenes:
   good-night:
@@ -350,6 +347,10 @@ scenes:
 
 A rule's effect is either `do:` (a one-off action) or `restrict:` (a standing restriction), which is how F-RULE-7
 is expressed in data.
+
+The draft wrote the sleep timer as a household's rule with `when: { inactivity: 20m, while: { mode: evening } }` and
+a mode's name as `{ message: … }`. As built (row B5, "Modes as built"), a rule that holds only under a mode is one of
+the mode's `rules`, a household's rule reads the mode with `if: { mode: evening }`, and the name is text.
 
 ## 7. Content packs (F-COL-2, F-COL-3)
 
@@ -470,6 +471,7 @@ and folders are its items (open point 6) |
 | `trees` | Trees the household writes (milestone 0.3, row E2; F-EXP-3): `roots`, each node with `key`, `name` and at least one of `children`, `items` and `from`, and `order`, as "Trees as built" says; a placement opens one with `explore: <tree>[/<node key>]` (D115) |
 | `items` | Behaviour values for single items, by their identifier, wherever they appear (ADR 0010, rungs 8 and 9; milestone 0.2, row C1): so far the overrides `core.label`, `core.icon` and `core.hidden` (F-SRC-6; row C2), as "Behaviours as built" says |
 | `rules` | Standing restrictions (milestone 0.3, row B1; ADR 0009): `scope`, `if` and `then` with `restrict` and `feedback` (`play`, `volume.max`, since row E5 `explore`, and since row B6 `unlock`), since row B3 `counter` and `grace`, and since row B2 triggers and actions: `when`, `then` with `do` and `with`, `when-uncertain` and `catch-up`, as "Rules as built" says. Not read: `template` and `say` |
+| `modes` | Overlays on a station (milestone 0.3, row B5; ADR 0013): `name`, and the optional `screens`, `behaviours` (rung 10) and `rules`, started by a rule's `mode.start` or the API, as "Modes as built" says |
 
 Everything else in this document, and every unknown key, is refused with an error. A document never means less
 than it says: one that sets a limit must not load without the limit.
@@ -742,7 +744,7 @@ read at these places:
   `core.next` comes with row D3 (decided by the owner on 2026-12-01). A collection (row G2) is set as an item is, at
   rungs 8 and 9, under `collections.<key>.behaviours`, and by its type `collection` at rungs 3 and 5. Values that a
   collection, or any container, gives the entries of its list, which ADR 0010 puts at rungs 6 and 7, are not built: its
-  entries take the values of their own places. Rung 10, a mode, comes with modes (milestone 0.3).
+  entries take the values of their own places. Rung 10 is a mode's, as "Modes as built" says.
 - A container is an item with entries: an album, a folder, a playlist, a podcast, as its source describes it, or a
   collection (row G2). Two behaviours say what a press on one does (row C3, 2026-12-01). They are set in every place:
   in the household and a profile, by item type for `album`, `folder`, `playlist`, `podcast` and `collection` (the
@@ -1365,7 +1367,9 @@ rules:
     `press: <screen>/<placement>`, a placement of a screen of the configuration, after the press is handled;
     `profile: switched`, with an optional `to: <profile>`; `timer: <name>`, when a timer that a rule started runs
     out; and since row C2 `webhook: <name>`, when the incoming webhook of that name is called, on every station the
-    rule binds (see "Incoming webhooks as built"). Cards, entities of Home Assistant and modes come with their rows.
+    rule binds (see "Incoming webhooks as built"). Cards and entities of Home Assistant come with their rows; a
+    change of mode is no trigger (row B5): the rule that starts a mode does what goes with it, and a mode's own rules
+    bind while it is active.
   - The actions are `volume.set` (`percent`), `volume.step` (`by`), `playback.stop`, `play` (`item`, a reference as a
     placement's `item` writes it), `profile.switch` (`profile`), `timer.start` (`timer`, a name, and `after`, a time)
     and `timer.cancel` (`timer`), and since row C2 `http.request` (`request`, a key of `http-requests`; see "HTTP
@@ -1406,8 +1410,7 @@ rules:
   station or a rule if asked; one answer reads at most a thousand entries and says where to read on (`more-after`).
   `jukelet rules log [--station <station>] [--rule <rule>]` prints it. The journal of blocked interactions is
   stamped with the time service's time and its confidence too, since 0.3.
-- Not yet: modes (row B5) and other windows of a counter; each is refused with an error. Templates: see "Rule templates
-  as built".
+- Not yet: other windows of a counter, which are refused with an error. Templates: see "Rule templates as built".
 
 ### Rule templates as built
 
@@ -1477,6 +1480,66 @@ rules:
   - A template of the household with the name of a built-in one merges with it as any value of a lower layer does
     (ADR 0005): it may change a parameter or the rule, and `$remove: true` takes a parameter away.
 - Not built: the form description that the panel shows (0.5).
+
+### Modes as built
+
+Since milestone 0.3 (row B5, 2026-12-04; F-PRF-13, ADR 0013, D157, D158) the section `modes` is read:
+
+```yaml
+modes:
+  evening:
+    name: Evening                      # text, as people read it
+    screens: [lullabies]               # optional: the only screens shown, the first one home
+    behaviours:                        # rung 10 of the cascade, written as the household's are
+      core.next: collection
+      album: { core.on-enter: play }
+    rules:                             # bind only where the mode is active
+      evening-sleep: { template: sleep-timer, scope: household, with: { after: 20m } }
+
+rules:
+  evening:
+    scope: { station: mia-room }
+    when: { time: "20:00" }
+    then:
+      - do: mode.start
+        with: { mode: evening, until: "07:00" }   # or `for: 2h`, or neither: until it is stopped
+  no-radio-in-the-evening:
+    scope: household
+    if: { mode: evening }
+    then:
+      - restrict: { play: deny, items: [ { source: radio, path: trojka } ] }
+```
+
+- A mode is active on a station, at most one at a time. The active profile, its counters, its progress and what plays
+  stay as they are when a mode starts or ends: a mode resets no count (S-23).
+- `screens` names screens of the section `screens`, each once. While the mode is active they are the only screens its
+  station shows: the surfaces go to the first when it starts, home leads there, and a key to another screen is dark,
+  the keys after it closing up as they do for a screen a profile does not see. Lists, trees and the screens of series
+  opened from the mode's screens open as before. When the mode ends, the surfaces go to the active profile's home. A
+  mode without `screens` keeps the profile's.
+- `behaviours` are rung 10 of the cascade (ADR 0010), above every other place: by item type first, then for every
+  item, written and checked as the household's are; `behaviours.explain` names them as
+  `modes.<mode>.behaviours[.<type>].<behaviour>`.
+- `rules` are rules as the section `rules` has them, templates included, and bind only on a station where the mode is
+  active. Their keys are unique among all rules, the household's and every mode's; they keep no `counter` of their own
+  and read the household's, whose count a mode does not change. `scope` is written as for any rule.
+- The condition `{ mode: <mode> }` holds where that mode is active, in `if` and inside `all`, `any` and `not`.
+- The action `mode.start` takes `mode` and at most one of `until` (a time of day, `HH:MM`: the next such time of the
+  household's day) and `for` (a time, `90s`, `20m`, `2h`). It starts the mode on each station the rule fires on, in
+  place of the one before; started again, the same mode only takes its new end. A mode with an end does not start
+  before the node has a time, and the rule log says `no-clock`. `mode.stop` stops the active mode; with `mode` only
+  if that one is active, `not-running` otherwise.
+- A press does not start or stop a mode: a scene that does either is refused where a key runs it.
+- The active mode of each station and its end are kept in the node's state, so a restart keeps it; one whose end
+  passed meanwhile ends when the node reads the time. A mode the configuration no longer has ends where it was active.
+- A mode that ends while one of its rules lets an item overrun (row B4) forgets that overrun, so what plays goes on; a
+  fade that has begun runs to its stop.
+- The node logs `ModeStarted`, `ModeNotStarted` and `ModeEnded` (stopped, ran out or removed). The API has the query
+  `station.mode` (the active mode, its end in RFC 3339, and the modes there are) and the commands
+  `station.start-mode` (`station`, `mode`, and `until` or `for`; `no-such-mode`, `malformed`, `no-clock`) and
+  `station.stop-mode`.
+- Not yet: a mode of a profile (D157 chose the station), an event of the stream when a mode starts or ends, and a
+  panel of the WebUI.
 
 ### Messages as built
 
