@@ -1170,6 +1170,16 @@ rules:
     or `except`); `unlock: []` and a series the configuration does not have are errors.
 - `feedback: { badge }` is `limit`, `lock` or `max`; without it `lock` for `play`, `explore` and `unlock` and `max` for
   `volume.max` (D97). `explore` and `unlock` do not take `max`.
+- Since row D4 (F-RULE-5, D110), `feedback` may take `say`, the household's own words by language tag, as
+  `say: { pl: "To już wszystkie bajki na dziś.", en: "No more stories today." }`. A press that the restriction refuses
+  (`Event::PlayRefused` of an item, a folder or a collection, `Event::ScreenRefused`, `Event::ExploreRefused`) hears
+  the words in the language of the station's active profile, in its voice, as "Speech as built" says: an announcement
+  of the kind `refusal`, with the priority 2, that waits at most 10 s, once a press. Without words in that language,
+  or for a refusal of a rule's action, which no one pressed, nothing is said, and the badge is the feedback. A tag's
+  primary subtag is `en` or `pl`, the languages of the node's messages; the words are said without the spaces around
+  them and are not empty; two tags of one language are an error. The core holds no words of its own for a refusal:
+  they are the household's (D110). The words are made ahead of time with the core's messages, so that they are said
+  offline too, and a recording of the same text is said instead of them.
 - Since row B4 (D145), a `play: deny` whose feedback is `limit` shows before a press: the key of an item it denies to
   the active profile shows 🌙 (the badge `limit`) while it does, and so does the key of a folder or another container it
   denies, of a collection whose items it all denies (or the container whose entries it lists; never one of favourites),
@@ -1394,21 +1404,24 @@ rules:
   station or a rule if asked; one answer reads at most a thousand entries and says where to read on (`more-after`).
   `jukelet rules log [--station <station>] [--rule <rule>]` prints it. The journal of blocked interactions is
   stamped with the time service's time and its confidence too, since 0.3.
-- Not yet: spoken feedback (`say`, row D4), modes (row B5), and other windows of a counter; each is refused with an
-  error. Templates: see "Rule templates as built".
+- Not yet: modes (row B5) and other windows of a counter; each is refused with an error. Templates: see "Rule templates
+  as built".
 
 ### Rule templates as built
 
 Since row B4 of milestone 0.3 (D37, D131, D146), a rule may be made from a template: a rule with holes, which the
 release brings in the layer `defaults` and a household may write too. The PoC's story limit, three stories a day
-counted after a minute, with 🌙 on the closed stories:
+counted after a minute, with 🌙 on the closed stories and the household's words for a refused press:
 
 ```yaml
 rules:
   mia-stories:
     scope: { profile: mia }
     template: daily-count-limit
-    with: { limit: 3, items: [ { source: files, path: Bajki } ] }
+    with:
+      limit: 3
+      items: [ { source: files, path: Bajki } ]
+      say: { pl: "To już wszystkie bajki na dziś." }
 ```
 
 - A rule made from a template writes `template`, the template's name, `with`, the values of its parameters, and its
@@ -1420,15 +1433,16 @@ rules:
 
   | Template | Parameters | What it does |
   |---|---|---|
-  | `daily-count-limit` | `limit` (0 to 50), `items`, `types`, `grace` (`60s`; `0s` to `600s`), `automatic-starts` (`true`) | Keeps a counter named after the rule; once the profile has played `limit` of the items today, they are denied with the badge `limit`. 0 denies them at once |
-  | `quiet-hours` | `from`, `until`, `items`, `types` | Denies the items (every item without `items` and `types`) between the two times, with the badge `limit` |
+  | `daily-count-limit` | `limit` (0 to 50), `items`, `types`, `grace` (`60s`; `0s` to `600s`), `automatic-starts` (`true`), `say` | Keeps a counter named after the rule; once the profile has played `limit` of the items today, they are denied with the badge `limit`, and a refused press hears `say`. 0 denies them at once |
+  | `quiet-hours` | `from`, `until`, `items`, `types`, `say` | Denies the items (every item without `items` and `types`) between the two times, with the badge `limit`, and a refused press hears `say` |
   | `volume-ceiling-by-time` | `from`, `until`, `percent` (0 to 100) | `volume.max` between the two times |
   | `schedule` | `at`, `days`, `item`, `catch-up` | Plays the item at the time of day |
   | `return-to-default-profile` | `at`, `days`, `profile` | Switches the station to the profile at the time of day |
-  | `daily-time-limit` | `minutes` (0 to 1440), `items`, `types`, `overrun` (`5m`; `0s` to `1h`), `fade` (`30s`; `5s` to `5m`), `automatic-starts` (`true`) | Keeps a counter of time named after the rule; once the profile has heard `minutes` of the items today, they are denied with the badge `limit`, and what plays goes on for `overrun`, then fades out and stops |
+  | `daily-time-limit` | `minutes` (0 to 1440), `items`, `types`, `overrun` (`5m`; `0s` to `1h`), `fade` (`30s`; `5s` to `5m`), `automatic-starts` (`true`), `say` | Keeps a counter of time named after the rule; once the profile has heard `minutes` of the items today, they are denied with the badge `limit`, a refused press hears `say`, and what plays goes on for `overrun`, then fades out and stops |
   | `sleep-timer` | `after` (`20m`; `1m` to `4h`), `fade` (`30s`; `5s` to `5m`) | Fades out and stops what plays once nobody has pressed a key of the station for `after` |
 
-  `items`, `types`, `days` and `catch-up` may be left out; the others without a default must be given.
+  `items`, `types`, `days`, `catch-up` and `say` may be left out; the others without a default must be given. `say`
+  is the household's words by language, as a feedback's `say` (row D4, D146); left out, a refused press hears nothing.
 - A template is written in the section `rule-templates`:
 
   ```yaml
@@ -1447,7 +1461,8 @@ rules:
   - `parameters` names each parameter (lower-case letters, digits and hyphens, not `rule`) with its `type`: `number`
     (a whole number), `boolean`, `duration` (`90s`, `20m`, `2h`, up to a day), `time` (`HH:MM`), `item` (an
     item as a placement's `item` writes it), `items` (a list of them), `types` (a list of item types), `days` (a list
-    of `mon` to `sun`), `profile` and `key` (a key). It may have a `default`, or `optional: true`, and a number or a
+    of `mon` to `sun`), `profile`, `key` (a key) and, since row D4, `words` (words by language tag, as a feedback's
+    `say`). It may have a `default`, or `optional: true`, and a number or a
     duration `min` and `max`. Only the shape of a value is checked against its type; what it means, as whether a
     profile exists, is checked in the rule made, as in any rule.
   - `rule` is a rule without `scope`. A value of it that is a text `$<parameter>` is a hole, which the parameter's
@@ -1562,17 +1577,17 @@ speech:
   from the `piper1-gpl` project) is GPL-3.0 and runs espeak-ng, which is GPL, for its Polish voices. The commands
   above follow the engines' own documentation as read on 2026-12-04 (sherpa-onnx's page "Supertonic", Piper's
   `docs/CLI.md`); paths and model names are the household's.
-- **Made ahead of time** (ADR 0021, NF-OFF-1): when the node starts, when its configuration changes and when it is
-  given its state folder, it asks its engines for the sound of every core message that takes no values, in each
-  voice and language of the profiles its stations can be switched to, except the texts whose recording can be
-  played then: a recording's file removed later is said by the voice, whose engine makes its sound when it is said.
-  These
-  sounds are made at low priority: a sound to be said goes first, and stops the engine of one made ahead, which is
-  made again after it. A newer batch replaces the one before, whose sounds not yet begun are not made. The sounds of the
-  last batch are kept beside the 200 above and are never the ones that go first. Why a sound made ahead failed is
-  said in the log once in a batch, a recording that cannot be played when it is new, and the node goes on.
-- Not built yet: what says a message: a press of "what's this song?" and a rule's `say` (row D4). `Node::say` says
-  one for now.
+- **Made ahead of time** (ADR 0021, NF-OFF-1): when the node starts, when its configuration changes and when it is given
+  its state folder, it asks its engines for the sound of every core message that takes no values and of the words of
+  every rule's feedback (`say`, "Rules as built"), in each voice and language of the profiles its stations can be
+  switched to, except the texts whose recording can be played then: a recording's file removed later is said by the
+  voice, whose engine makes its sound when it is said. These sounds are made at low priority: a sound to be said goes
+  first, and stops the engine of one made ahead, which is made again after it. A newer batch replaces the one before,
+  whose sounds not yet begun are not made. The sounds of the last batch are kept beside the 200 above and are never the
+  ones that go first. Why a sound made ahead failed is said in the log once in a batch, a recording that cannot be
+  played when it is new, and the node goes on.
+- What says a message: a press that a rule refuses, with the words of its feedback (row D4). Not built yet: a press of
+  "what's this song?" (row D4); `Node::say` says one for now.
 
 ### HTTP requests as built
 
