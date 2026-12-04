@@ -344,6 +344,8 @@ pub enum RefusedBecause {
     NotPlayable,
     /// The item needs a connection that is away.
     Offline,
+    /// The item needs an account of its source that is not signed in.
+    AuthorisationNeeded,
     /// The volume is at the ceiling already.
     AtCeiling,
     /// The volume is at 0 already.

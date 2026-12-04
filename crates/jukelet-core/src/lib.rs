@@ -414,6 +414,23 @@ pub enum Input {
         internet: bool,
         unreached: Vec<ItemId>,
     },
+    /// What the host knows of the sign-ins of its sources now (F-SRC-9), in place of what it said before: every source
+    /// with an account that is not signed in. A tile of an item of such a source shows the badge "authorisation
+    /// needed" for a profile that hears the source with such an account (`core.account.<source>`, F-SRC-10), and a
+    /// press on it is refused at once; everything else is as before, and when the account is signed in again the
+    /// tiles are made again. Until the host says otherwise, no account waits for a sign-in.
+    Authorisation { needed: Vec<NeedsSignIn> },
+}
+
+/// A source with accounts that are not signed in, as [`Input::Authorisation`] names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NeedsSignIn {
+    pub source: ConfigKey,
+    /// Its accounts that are not signed in, by their keys in the configuration.
+    pub accounts: Vec<Slug>,
+    /// The items of the source that the host knows: those the screens name, described or not, and the entries the
+    /// source listed.
+    pub items: Vec<ItemId>,
 }
 
 /// One request to an output to play something. The core numbers its requests, and the output names the request
@@ -971,6 +988,9 @@ pub enum Refusal {
     NotPlayable(NotPlayable),
     /// The item needs a connection that is away: the internet, or the service of its source (ADR 0018, NF-OFF-2).
     Offline,
+    /// The account the session's owner hears the item with at its source is not signed in (F-SRC-9): the source,
+    /// and the account.
+    AuthorisationNeeded { source: ConfigKey, account: Slug },
     /// A rule denies the item to whoever acts (ADR 0009, D95): the rule, and the feedback it names.
     Restricted {
         rule: ConfigKey,
@@ -1871,7 +1891,31 @@ impl Core {
             })];
         }
         let output = self.stations[s].output.clone();
+        if let Some(refused) = self.unauthorised(&output, surface, item, owner) {
+            return refused;
+        }
         (self.playback).play(&output, surface, item, origin, owner, start_ms, queue)
+    }
+
+    /// The refusal of a play of `item` on `output` for `owner`, when the account the owner hears it with at its source
+    /// is not signed in (F-SRC-9): the session would be the owner's, so the account is theirs, whoever pressed. An
+    /// item that is offline is refused for that instead, as its tile says ([`Playback::play`]).
+    fn unauthorised(
+        &self,
+        output: &ConfigKey,
+        surface: Option<SurfaceId>,
+        item: ItemId,
+        owner: &ConfigKey,
+    ) -> Option<Vec<Output>> {
+        if self.playback.offline(output, item) {
+            return None;
+        }
+        let (source, account) = (self.playback).unauthorised(item, &self.behaviours, owner)?;
+        Some(vec![Output::Event(Event::PlayRefused {
+            surface,
+            item,
+            reason: Refusal::AuthorisationNeeded { source, account },
+        })])
     }
 
     /// The index of a station by its key.
@@ -5641,6 +5685,11 @@ impl Core {
                     .collect();
                 self.corrected(profile, writes)
             }
+            Input::Authorisation { needed } => {
+                // The tiles are made again at the end of every step; nothing else depends on the change.
+                self.playback.sign(needed);
+                Vec::new()
+            }
             Input::Connectivity {
                 network,
                 internet,
@@ -5929,15 +5978,25 @@ impl Core {
                     start_ms,
                     Some(following.queue),
                 ),
-                None => (self.playback).play(
-                    &following.output,
-                    following.surface,
-                    item,
-                    None,
-                    &following.owner,
-                    start_ms,
-                    Some(following.queue),
-                ),
+                None => {
+                    let refused = self.unauthorised(
+                        &following.output,
+                        following.surface,
+                        item,
+                        &following.owner,
+                    );
+                    refused.unwrap_or_else(|| {
+                        (self.playback).play(
+                            &following.output,
+                            following.surface,
+                            item,
+                            None,
+                            &following.owner,
+                            start_ms,
+                            Some(following.queue),
+                        )
+                    })
+                }
             };
             if (played.iter()).any(|output| matches!(output, Output::Effect(Effect::Play { .. }))) {
                 self.playback.started_by_itself(&following.output);
@@ -6650,6 +6709,7 @@ fn outcome(outputs: &[Output]) -> rule_log::Outcome {
                     Refusal::OutputUnavailable { .. } => (Reason::OutputUnavailable, None),
                     Refusal::NotPlayable(_) => (Reason::NotPlayable, None),
                     Refusal::Offline => (Reason::Offline, None),
+                    Refusal::AuthorisationNeeded { .. } => (Reason::AuthorisationNeeded, None),
                 };
                 return Outcome::Refused { reason, rule };
             }

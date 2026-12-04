@@ -1377,11 +1377,16 @@ fn tile(
                 Progress { position_ms, .. } if *position_ms > 0 => Some(BadgeKind::InProgress),
                 _ => None,
             });
-            // What needs a connection that is away is offline, whether the node knows it or not (ADR 0018). Either
+            // What needs a connection that is away is offline, whether the node knows it or not (ADR 0018); what the
+            // active profile hears with an account that is not signed in needs the sign-in, whether the node knows it
+            // or not (F-SRC-9), and says so only while its connection is there, as nobody signs in without one. Each
             // says why a press does nothing, and goes before the mark of a favourite in their corner (D67).
-            let unavailable = match playback.offline(*item) {
-                true => Some(BadgeKind::Offline),
-                false => (playback.title(*item).is_none()).then_some(BadgeKind::Unavailable),
+            let unavailable = if playback.offline(*item) {
+                Some(BadgeKind::Offline)
+            } else if playback.unauthorised(*item, lead.behaviours, &lead.profile.key) {
+                Some(BadgeKind::AuthorisationNeeded)
+            } else {
+                (playback.title(*item).is_none()).then_some(BadgeKind::Unavailable)
             };
             // An entry of a series that `unlock` keeps from the profile says so wherever it is (D155, S-28).
             let locked = (lead.locked.locked.get(item)).map(|badge| match badge {

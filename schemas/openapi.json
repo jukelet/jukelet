@@ -1378,6 +1378,11 @@
             "type": "string"
           },
           {
+            "const": "authorisation-needed",
+            "description": "The item needs an account of its source that is not signed in.",
+            "type": "string"
+          },
+          {
             "const": "at-ceiling",
             "description": "The volume is at the ceiling already.",
             "type": "string"

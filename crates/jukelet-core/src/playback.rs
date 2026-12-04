@@ -85,6 +85,17 @@ pub(crate) struct Playback {
     network_away: bool,
     internet_away: bool,
     unreached: BTreeSet<ItemId>,
+    /// The sources with accounts that are not signed in, each with those accounts and the items the host knows of the
+    /// source (F-SRC-9); none until the host says otherwise.
+    unsigned: Vec<Unsigned>,
+}
+
+/// A source with accounts that are not signed in: the accounts, and the items of the source.
+#[derive(Debug, Clone)]
+struct Unsigned {
+    source: ConfigKey,
+    accounts: BTreeSet<Slug>,
+    items: BTreeSet<ItemId>,
 }
 
 /// What plays after a session's item, in order (D24: the queue is the core's, which hands the output one item at a
@@ -427,7 +438,47 @@ impl Playback {
             network_away: false,
             internet_away: false,
             unreached: BTreeSet::new(),
+            unsigned: Vec::new(),
         }
+    }
+
+    /// The accounts that are not signed in now, in place of what the host said before.
+    pub(crate) fn sign(&mut self, needed: Vec<crate::NeedsSignIn>) {
+        self.unsigned = (needed.into_iter())
+            .map(|needed| Unsigned {
+                source: needed.source,
+                accounts: needed.accounts.into_iter().collect(),
+                items: needed.items.into_iter().collect(),
+            })
+            .collect();
+    }
+
+    /// The source of `item` and the account `profile` hears it with there, if that account is not signed in
+    /// (F-SRC-9). The account is the one the behaviour `core.account.<source>` names for the profile and the item
+    /// (F-SRC-10); a source the configuration gives no accounts has no such behaviour, and none of its items waits for
+    /// a sign-in.
+    pub(crate) fn unauthorised(
+        &self,
+        item: ItemId,
+        behaviours: &Behaviours,
+        profile: &ConfigKey,
+    ) -> Option<(ConfigKey, Slug)> {
+        let context = Context {
+            profile: Some(profile),
+            item_type: self.item(item).and_then(|known| known.item_type),
+            item: Some(item),
+            ..Context::default()
+        };
+        (self.unsigned.iter())
+            .filter(|unsigned| unsigned.items.contains(&item))
+            .find_map(|unsigned| {
+                let key = crate::behaviour::account_key(unsigned.source.name());
+                let Some(Value::Text(account)) = behaviours.value(&key, &context) else {
+                    return None;
+                };
+                let account = (unsigned.accounts.iter()).find(|one| one.as_str() == account)?;
+                Some((unsigned.source.clone(), account.clone()))
+            })
     }
 
     /// What the host knows of its connections now, in place of what it said before.
@@ -1366,6 +1417,16 @@ impl<'a> OnOutput<'a> {
     /// Whether the item needs a connection that is away (ADR 0018).
     pub(crate) fn offline(&self, item: ItemId) -> bool {
         self.playback.offline(self.output, item)
+    }
+
+    /// Whether the account `profile` hears the item with at its source is not signed in (F-SRC-9).
+    pub(crate) fn unauthorised(
+        &self,
+        item: ItemId,
+        behaviours: &Behaviours,
+        profile: &ConfigKey,
+    ) -> bool {
+        (self.playback.unauthorised(item, behaviours, profile)).is_some()
     }
 
     /// What the output plays of Jukelet's and how, or the start that timed out on it.

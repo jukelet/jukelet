@@ -1,17 +1,31 @@
-//! Source accounts (F-SRC-10; row B1 of 0.4): a source's configuration names its accounts, and the behaviour
-//! `core.account.<source>` says which of them a listener hears the source with.
+//! Source accounts and the state "authorisation needed" (F-SRC-9, F-SRC-10; row B1 of 0.4): a source's configuration
+//! names its accounts, the behaviour `core.account.<source>` says which of them a listener hears the source with, and
+//! while that account is not signed in the tiles of the source's items show the badge and a press on one is refused at
+//! once. Everything else plays as before, and the badge goes when the account is signed in again.
 
 use jukelet_core::behaviour::{BehaviourKey, Context, Place, Value};
 use jukelet_core::config::{Config, validate};
+use jukelet_core::rule_log::Reason;
+use jukelet_core::{
+    Core, Effect, Event, Input, NeedsSignIn, Output, Refusal, Setup, StationSetup, SurfaceId,
+};
 use jukelet_domain::id::{ConfigKey, ItemId, Slug};
 use jukelet_domain::item::{Item, ItemType};
-use jukelet_domain::playback::{Encoding, Form, Scheme};
+use jukelet_domain::layout::Grid;
+use jukelet_domain::playback::{Accepts, Encoding, Form, Scheme};
+use jukelet_domain::tile::{Badge, BadgeKind, Corner, Tile};
 use serde_json::{Value as Json, json};
 
+const DECK: SurfaceId = SurfaceId(1);
 const LULLABY: &str = "itm_0000000000000000000000001a";
 const JAZZ: &str = "itm_0000000000000000000000001b";
 const STORY: &str = "itm_0000000000000000000000000c";
 const GONE: &str = "itm_0000000000000000000000000d";
+const LULLABY_KEY: usize = 0;
+const JAZZ_KEY: usize = 1;
+const STORY_KEY: usize = 2;
+const GONE_KEY: usize = 3;
+const DAD_KEY: usize = 4;
 
 fn id(text: &str) -> ItemId {
     text.parse().unwrap()
@@ -93,6 +107,102 @@ fn problems(document: Json) -> Vec<(String, String)> {
         .into_iter()
         .map(|problem| (problem.path, problem.message))
         .collect()
+}
+
+fn output() -> ConfigKey {
+    key("speaker/one")
+}
+
+/// A node with its speaker and its deck attached; the lullaby and the album of jazz are the service's, the story a
+/// file, and the fourth key names an item of the service that the node was not given.
+fn start(config: &Config) -> Core {
+    let mut core = Core::new(Setup {
+        stations: vec![StationSetup {
+            key: config.stations[0].key.clone(),
+            profiles: config.stations[0].profiles.clone(),
+            output: output(),
+            light: None,
+        }],
+        screens: config.screens.clone(),
+        items: vec![
+            track(LULLABY, "Lullaby", ItemType::Track),
+            track(JAZZ, "Jazz", ItemType::Album),
+            track(STORY, "Story", ItemType::File),
+        ],
+        transformers: Vec::new(),
+        behaviours: config.behaviours.clone(),
+        household_slots: config.household_slots.clone(),
+        finished_rule: config.finished_rule,
+        gestures: config.gestures,
+        series: Vec::new(),
+        collections: Vec::new(),
+        trees: Vec::new(),
+        modes: Vec::new(),
+        rules: config.rules.clone(),
+    });
+    core.step(Input::OutputAttached {
+        output: output(),
+        accepts: Accepts {
+            schemes: vec![Scheme::Http],
+            ..Accepts::default()
+        },
+    });
+    core.step(Input::SurfaceAttached {
+        surface: DECK,
+        grid: Grid::new(1, 5).unwrap(),
+        name: "deck".into(),
+        station: key("hall"),
+    });
+    core
+}
+
+/// The host says that these accounts of the service are not signed in.
+fn signed_out(accounts: &[&str]) -> Input {
+    Input::Authorisation {
+        needed: match accounts {
+            [] => Vec::new(),
+            accounts => vec![NeedsSignIn {
+                source: key("service"),
+                accounts: accounts.iter().map(|account| slug(account)).collect(),
+                items: vec![id(LULLABY), id(JAZZ), id(GONE)],
+            }],
+        },
+    }
+}
+
+fn press(core: &mut Core, key: usize) -> Vec<Output> {
+    core.step(Input::KeyPressed { surface: DECK, key })
+}
+
+fn tiles(outputs: &[Output]) -> Vec<Tile> {
+    (outputs.iter().rev())
+        .find_map(|output| match output {
+            Output::Effect(Effect::ShowTiles { tiles, .. }) => Some(tiles.clone()),
+            _ => None,
+        })
+        .expect("the tiles are made again")
+}
+
+/// The badge of each key's top right corner.
+fn badges(outputs: &[Output]) -> Vec<Option<BadgeKind>> {
+    (tiles(outputs).iter())
+        .map(|tile| {
+            (tile.badges.iter())
+                .find(|badge| badge.corner == Corner::TopRight)
+                .map(|badge| badge.kind.clone())
+        })
+        .collect()
+}
+
+fn refused(outputs: &[Output]) -> Option<&Refusal> {
+    outputs.iter().find_map(|output| match output {
+        Output::Event(Event::PlayRefused { reason, .. }) => Some(reason),
+        _ => None,
+    })
+}
+
+fn played(outputs: &[Output]) -> bool {
+    (outputs.iter()).any(|output| matches!(output, Output::Effect(Effect::Play { .. })))
 }
 
 /// The account `profile` hears `item` of the service with, and the rung it comes from.
@@ -247,5 +357,136 @@ fn accounts_that_are_written_wrongly_are_refused_with_the_place() {
              and items"
                 .to_owned()
         )]
+    );
+}
+
+/// S-19 in the core: the account Mia hears the service with is not signed in. Her tiles of the service show the
+/// badge and a press on one is refused at once and plays nothing; the file plays, and Dad, who hears the service with
+/// another account, plays what Mia cannot. When the account is signed in again the badges go and the tiles play.
+#[test]
+fn the_tiles_of_an_account_that_is_not_signed_in_show_the_badge_and_refuse_a_press() {
+    let needs = Some(BadgeKind::AuthorisationNeeded);
+    let config = config(document());
+    let mut core = start(&config);
+
+    let out = core.step(signed_out(&["kids"]));
+    // The item the node does not know is the service's too: what it needs is the sign-in, not a file put back.
+    assert_eq!(
+        badges(&out),
+        [needs.clone(), needs.clone(), None, needs.clone(), None]
+    );
+    for pressed in [LULLABY_KEY, JAZZ_KEY, GONE_KEY] {
+        let outputs = press(&mut core, pressed);
+        assert_eq!(
+            refused(&outputs),
+            Some(&Refusal::AuthorisationNeeded {
+                source: key("service"),
+                account: slug("kids"),
+            }),
+            "{outputs:?}"
+        );
+        assert!(!played(&outputs), "{outputs:?}");
+        let tile = &tiles(&outputs)[pressed];
+        assert_eq!(tile.live, jukelet_domain::tile::Live::Refused);
+        assert_eq!(
+            tile.badges,
+            [Badge {
+                kind: BadgeKind::AuthorisationNeeded,
+                corner: Corner::TopRight,
+            }]
+        );
+    }
+    // Everything else works as before.
+    let story = press(&mut core, STORY_KEY);
+    assert!(played(&story) && refused(&story).is_none(), "{story:?}");
+    assert!(core.session(&output()).is_some());
+
+    // Dad hears the service with the account `family`, which is signed in.
+    let dad = press(&mut core, DAD_KEY);
+    assert_eq!(
+        badges(&dad)[..GONE_KEY],
+        [None, None, None],
+        "the badge is of the profile's account"
+    );
+    assert_eq!(badges(&dad)[GONE_KEY], Some(BadgeKind::Unavailable));
+    let jazz = press(&mut core, JAZZ_KEY);
+    assert!(played(&jazz), "{jazz:?}");
+
+    // His account runs out too, and Mia's is signed in again.
+    let swapped = core.step(signed_out(&["family"]));
+    assert_eq!(
+        badges(&swapped)[..GONE_KEY],
+        [needs.clone(), needs.clone(), None]
+    );
+    assert!(
+        core.session(&output()).is_some(),
+        "what plays goes on playing"
+    );
+    let lullaby = press(&mut core, LULLABY_KEY);
+    assert!(
+        matches!(
+            refused(&lullaby),
+            Some(Refusal::AuthorisationNeeded { account, .. }) if *account == slug("family")
+        ),
+        "{lullaby:?}"
+    );
+
+    // Every account is signed in again: the badges go without anything else, and the tiles play.
+    let back = core.step(signed_out(&[]));
+    assert_eq!(badges(&back)[..GONE_KEY], [None, None, None]);
+    assert_eq!(badges(&back)[GONE_KEY], Some(BadgeKind::Unavailable));
+    let lullaby = press(&mut core, LULLABY_KEY);
+    assert!(
+        played(&lullaby) && refused(&lullaby).is_none(),
+        "{lullaby:?}"
+    );
+}
+
+/// An item that is offline says so, and not that it needs a sign-in: nobody signs in without the connection.
+#[test]
+fn an_item_that_is_offline_says_that_first() {
+    let config = config(document());
+    let mut core = start(&config);
+    core.step(signed_out(&["kids"]));
+    let away = core.step(Input::Connectivity {
+        network: true,
+        internet: true,
+        unreached: vec![id(LULLABY)],
+    });
+    assert_eq!(badges(&away)[LULLABY_KEY], Some(BadgeKind::Offline));
+    assert_eq!(
+        badges(&away)[JAZZ_KEY],
+        Some(BadgeKind::AuthorisationNeeded)
+    );
+    let pressed = press(&mut core, LULLABY_KEY);
+    assert_eq!(refused(&pressed), Some(&Refusal::Offline), "{pressed:?}");
+}
+
+/// A source the configuration gives no accounts has no account to wait for, whatever the host says of it.
+#[test]
+fn a_source_without_accounts_in_the_configuration_waits_for_no_sign_in() {
+    let config = config(document());
+    let mut core = start(&config);
+    let said = core.step(Input::Authorisation {
+        needed: vec![NeedsSignIn {
+            source: key("files"),
+            accounts: vec![slug("kids")],
+            items: vec![id(STORY)],
+        }],
+    });
+    assert!(
+        said.iter()
+            .all(|output| !matches!(output, Output::Effect(Effect::ShowTiles { .. }))),
+        "nothing changes: {said:?}"
+    );
+    assert!(played(&press(&mut core, STORY_KEY)));
+}
+
+/// The reason is one the rule log keeps and the API reads, in the words of both.
+#[test]
+fn the_rule_log_names_the_reason() {
+    assert_eq!(
+        serde_json::to_value(Reason::AuthorisationNeeded).unwrap(),
+        json!("authorisation-needed")
     );
 }
