@@ -1,4 +1,4 @@
-//! Rules (ADR 0009): which restrictions hold now, and why a command is refused (D96).
+//! Rules (ADR 0009): which restrictions hold now, why a command is refused (D96), and the counters of limits (D108).
 
 use crate::{Kind, Operation};
 use alloc::string::String;
@@ -60,6 +60,40 @@ pub struct Explained {
     /// For the item asked about: whether a press on it would play, or be refused and by which rule.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub item: Option<ItemVerdict>,
+    /// The household's counters, with what the profile has played today of each (D108): "today 0 of 1".
+    pub counters: Vec<CounterCount>,
+}
+
+/// A counter's count for the profile today (F-RULE-1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct CounterCount {
+    pub counter: String,
+    /// The rule that keeps it.
+    #[schemars(with = "String")]
+    pub rule: ConfigKey,
+    /// How many items the profile has played today that counted: each once it was heard for the rule's grace period.
+    pub count: u32,
+    /// The counts the rules' conditions compare it with (`at-least`), lowest first: the first is a limit, when a rule
+    /// denies at it.
+    pub at_least: Vec<u32>,
+}
+
+/// `counters.reset`: sets a profile's count of a counter to 0 for today, as a parent who gives one more does (D108).
+/// Refused for a counter or a profile the household does not have.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+#[schemars(rename = "CountersReset")]
+pub struct Reset {
+    pub counter: String,
+    #[schemars(with = "String")]
+    pub profile: ConfigKey,
+}
+
+impl Operation for Reset {
+    const NAME: &'static str = "counters.reset";
+    const KIND: Kind = Kind::Command;
+    type Output = ();
 }
 
 /// A restriction that applies.

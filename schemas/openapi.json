@@ -118,6 +118,58 @@
         ],
         "type": "object"
       },
+      "CounterCount": {
+        "additionalProperties": false,
+        "description": "A counter's count for the profile today (F-RULE-1).",
+        "properties": {
+          "at-least": {
+            "description": "The counts the rules' conditions compare it with (`at-least`), lowest first: the first is a limit, when a rule\ndenies at it.",
+            "items": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "count": {
+            "description": "How many items the profile has played today that counted: each once it was heard for the rule's grace period.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "counter": {
+            "type": "string"
+          },
+          "rule": {
+            "description": "The rule that keeps it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "counter",
+          "rule",
+          "count",
+          "at-least"
+        ],
+        "type": "object"
+      },
+      "CountersReset": {
+        "additionalProperties": false,
+        "description": "`counters.reset`: sets a profile's count of a counter to 0 for today, as a parent who gives one more does (D108).\nRefused for a counter or a profile the household does not have.",
+        "properties": {
+          "counter": {
+            "type": "string"
+          },
+          "profile": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "counter",
+          "profile"
+        ],
+        "type": "object"
+      },
       "Described": {
         "additionalProperties": false,
         "description": "What a node has.",
@@ -1145,6 +1197,13 @@
         "additionalProperties": false,
         "description": "What the rules say now.",
         "properties": {
+          "counters": {
+            "description": "The household's counters, with what the profile has played today of each (D108): \"today 0 of 1\".",
+            "items": {
+              "$ref": "#/components/schemas/CounterCount"
+            },
+            "type": "array"
+          },
           "item": {
             "anyOf": [
               {
@@ -1195,7 +1254,8 @@
           "station",
           "profile",
           "restrictions",
-          "volume-ceiling"
+          "volume-ceiling",
+          "counters"
         ],
         "type": "object"
       },
@@ -1596,6 +1656,44 @@
           }
         },
         "summary": "`config.change`: change the managed layer"
+      }
+    },
+    "/api/v1/commands/counters.reset": {
+      "post": {
+        "operationId": "counters.reset",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CountersReset"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "null"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "summary": "`counters.reset`: sets a profile's count of a counter to 0 for today, as a parent who gives one more does (D108). Refused for a counter or a profile the household does not have"
       }
     },
     "/api/v1/commands/favourite.set": {

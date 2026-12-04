@@ -21,6 +21,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/commands/counters.reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** `counters.reset`: sets a profile's count of a counter to 0 for today, as a parent who gives one more does (D108). Refused for a counter or a profile the household does not have */
+        post: operations["counters.reset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/commands/favourite.set": {
         parameters: {
             query?: never;
@@ -407,6 +424,30 @@ export interface components {
             /** @description The edits, made in this order. */
             edits: components["schemas"]["Edit"][];
         };
+        /** @description A counter's count for the profile today (F-RULE-1). */
+        CounterCount: {
+            /**
+             * @description The counts the rules' conditions compare it with (`at-least`), lowest first: the first is a limit, when a rule
+             *     denies at it.
+             */
+            "at-least": number[];
+            /**
+             * Format: uint32
+             * @description How many items the profile has played today that counted: each once it was heard for the rule's grace period.
+             */
+            count: number;
+            counter: string;
+            /** @description The rule that keeps it. */
+            rule: string;
+        };
+        /**
+         * @description `counters.reset`: sets a profile's count of a counter to 0 for today, as a parent who gives one more does (D108).
+         *     Refused for a counter or a profile the household does not have.
+         */
+        CountersReset: {
+            counter: string;
+            profile: string;
+        };
         /** @description What a node has. */
         Described: {
             /**
@@ -787,6 +828,8 @@ export interface components {
         };
         /** @description What the rules say now. */
         RulesExplained: {
+            /** @description The household's counters, with what the profile has played today of each (D108): "today 0 of 1". */
+            counters: components["schemas"]["CounterCount"][];
             /** @description For the item asked about: whether a press on it would play, or be refused and by which rule. */
             item?: components["schemas"]["ItemVerdict"] | null;
             profile: string;
@@ -958,6 +1001,39 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["Change"];
+            };
+        };
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": null;
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "counters.reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CountersReset"];
             };
         };
         responses: {

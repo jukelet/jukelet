@@ -94,6 +94,10 @@ enum Ask {
     Stop(Stop, oneshot::Sender<Result<(), Error>>),
     Finish(Finish, oneshot::Sender<Result<(), Error>>),
     SetFavourite(SetFavourite, oneshot::Sender<Result<(), Error>>),
+    ResetCounter(
+        jukelet_api::rules::Reset,
+        oneshot::Sender<Result<(), Error>>,
+    ),
     Favourites(
         Favourites,
         oneshot::Sender<Result<serde_json::Value, Error>>,
@@ -357,6 +361,7 @@ fn run(
             Ok(Ask::Stop(stop, answer)) => drop(answer.send(node.stop(&stop))),
             Ok(Ask::Finish(finish, answer)) => drop(answer.send(node.finish_progress(&finish))),
             Ok(Ask::SetFavourite(set, answer)) => drop(answer.send(node.set_favourite(&set))),
+            Ok(Ask::ResetCounter(reset, answer)) => drop(answer.send(node.reset_counter(&reset))),
             Ok(Ask::Favourites(query, answer)) => {
                 drop(answer.send(node.favourites(&query).map(json)))
             }
@@ -596,6 +601,15 @@ async fn command(State(api): State<Api>, Path(name): Path<String>, body: Bytes) 
                 .into_response_or_error(),
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
+        jukelet_api::rules::Reset::NAME => {
+            match serde_json::from_slice::<jukelet_api::rules::Reset>(&body) {
+                Ok(reset) => answer(&api, |reply| Ask::ResetCounter(reset, reply))
+                    .await
+                    .map(json)
+                    .into_response_or_error(),
+                Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
+            }
+        }
         SetFavourite::NAME => match serde_json::from_slice::<SetFavourite>(&body) {
             Ok(set) => answer(&api, |reply| Ask::SetFavourite(set, reply))
                 .await
