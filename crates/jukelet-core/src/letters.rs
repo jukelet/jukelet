@@ -12,6 +12,7 @@
 use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec::Vec;
+use unicode_normalization::UnicodeNormalization;
 
 /// The alphabets the program knows, as `data/alphabets.txt` writes them.
 const ALPHABETS: &str = include_str!("../data/alphabets.txt");
@@ -173,11 +174,15 @@ pub fn groups(bases: &[String], most: usize) -> Vec<String> {
     groups
 }
 
-/// The words of a name, each as its characters in capitals.
-fn words(name: &str) -> impl Iterator<Item = Vec<char>> + '_ {
-    (name.split(|character: char| !character.is_alphanumeric()))
+/// The words of a name, each as its characters in capitals. The name is composed first (NFC), so that a letter
+/// written as a base and a combining mark, as some tags and feeds write them, is one letter of its word.
+fn words(name: &str) -> impl Iterator<Item = Vec<char>> {
+    let composed: String = name.nfc().collect();
+    let words: Vec<Vec<char>> = (composed.split(|character: char| !character.is_alphanumeric()))
         .filter(|word| !word.is_empty())
         .map(|word| word.chars().flat_map(char::to_uppercase).collect())
+        .collect();
+    words.into_iter()
 }
 
 /// The character a capital's canonical decomposition starts with: `E` of `É`, `И` of `Й`; the capital itself where it
@@ -253,6 +258,10 @@ mod tests {
         // A group finds what each of its letters does (D121).
         assert!(polish.matches(&typed(&["KLM"]), "Łódź"));
         assert!(!polish.matches(&typed(&["ABC"]), "Łódź"));
+        // A name written with combining marks is composed first: "E" and a mark is one letter.
+        assert!(polish.matches(&typed(&["E", "M"]), "E\u{301}mile"));
+        assert!(!polish.matches(&typed(&["M"]), "E\u{301}mile"));
+        assert!(polish.matches(&typed(&["L", "Ó"]), "Ło\u{301}dź"));
         // Digits part no words, and nothing typed finds every name.
         assert!(!polish.matches(&typed(&["T"]), "3 świnki"));
         assert!(polish.matches(&[], "3 świnki"));

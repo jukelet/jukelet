@@ -615,6 +615,26 @@ fn what_a_letter_finds_before_its_tree_stops_answering_is_shown_and_said() {
 }
 
 #[test]
+fn a_letter_on_a_long_node_whose_tree_does_not_search_narrows_what_was_listed() {
+    let mut home = household(DOCUMENT);
+    home.plugins.changed.set(Some(|| named_among(520, 5)));
+    home.plugins.unsearched.set(true);
+    home.press(0, 1);
+    home.press(0, 1);
+    home.press(1, 0);
+    home.node.take_log();
+    // One question, which the tree answers that it does not search; the node is not listed again.
+    let paged = home.plugins.paged.get();
+    home.press(0, 1);
+    assert_eq!(home.plugins.paged.get(), paged + 1);
+    let found = shown(&home);
+    assert_eq!(found.screen.to_string(), "@found/L/catalogue/sam");
+    // English letters: "L" does not find "Łoś".
+    assert_eq!(labels(&found), ["Lis i kot"]);
+    assert_eq!(home.node.take_log(), Vec::<String>::new());
+}
+
+#[test]
 fn a_node_cut_short_within_the_last_page_it_lists_is_not_taken_as_whole() {
     let mut home = household(DOCUMENT);
     home.plugins.changed.set(Some(beyond_what_is_listed));

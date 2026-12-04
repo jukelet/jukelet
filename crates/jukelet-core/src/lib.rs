@@ -314,9 +314,13 @@ pub enum Input {
         released: BTreeMap<ItemId, i64>,
         whole: bool,
     },
-    /// No tree answered a search of the node: the key that was pressed is marked as refused, if the surface still
-    /// shows it.
-    NodeNotSearched { surface: SurfaceId, node: NodeAt },
+    /// No tree answered a search of the node for `prefixes`, as [`Effect::SearchNode`] asked: the key that was
+    /// pressed is marked as refused, if the surface still shows it.
+    NodeNotSearched {
+        surface: SurfaceId,
+        node: NodeAt,
+        prefixes: Vec<String>,
+    },
     /// What the source of a series' recipe listed at `at` (seconds since 1970 in UTC, as the host's clock has it), as
     /// [`Effect::ListSeries`] asked: the list kept is refreshed and kept again ([`Event::SeriesRefreshed`]).
     SeriesListed {
@@ -919,8 +923,9 @@ pub enum Effect {
     /// Ask the trees of the sources of the nodes `from` for what a search of `node` by letters narrows (F-EXP-4), and
     /// answer with [`Input::NodeSearched`] or [`Input::NodeNotSearched`]. Without `prefixes`, each node's child nodes
     /// and entries, all of them where the request budget lets; with them, the entries whose name has a word that
-    /// starts with one of them, which a tree that does not search answers with what it lists, as without them. The core
-    /// narrows whatever it is given itself (C-17). A press on `surface` began the search, or typed its first letter.
+    /// starts with one of them, of which a tree that does not search answers none, and not whole: the core then narrows
+    /// what was listed. The core narrows whatever it is given itself (C-17), and adds to what a letter finds what was
+    /// listed that it finds. A press on `surface` began the search, or typed its first letter.
     SearchNode {
         surface: SurfaceId,
         node: NodeAt,
@@ -2954,7 +2959,7 @@ impl Core {
             .map(|shown| shown.label.clone())
             .filter(|label| !label.is_empty())
         else {
-            return Vec::new();
+            return self.refuse_letter(s, surface, key, search.node.clone());
         };
         if group.is_none() && label.chars().count() > 1 && !self.narrows_by_groups(s) {
             let id = ScreenId::Letters(search.clone(), Some(label));
@@ -2962,7 +2967,7 @@ impl Core {
         }
         let typed = search.then(label.clone());
         let Some(searched) = self.stations[s].searched.get(&search.node) else {
-            return Vec::new();
+            return self.refuse_letter(s, surface, key, search.node.clone());
         };
         if typed.typed.len() == 1 && !searched.listing.whole && !searched.first.contains_key(&label)
         {
@@ -2971,6 +2976,18 @@ impl Core {
             return self.ask_search(surface, key, at, typed, prefixes);
         }
         self.open_search(s, surface, key, ScreenId::Found(typed))
+    }
+
+    /// Marks a key of letters that has no search to narrow, as one of a screen kept after its search was forgotten.
+    fn refuse_letter(
+        &mut self,
+        s: usize,
+        surface: SurfaceId,
+        key: usize,
+        node: NodeAt,
+    ) -> Vec<Output> {
+        self.stations[s].navigation.refuse(surface, key);
+        vec![Output::Event(Event::NodeNotSearched { surface, node })]
     }
 
     /// Opens a screen of a search on `surface`; one with nothing on it is refused instead.
@@ -3040,32 +3057,43 @@ impl Core {
             entries,
             whole,
         };
-        // What was listed and has a word that starts with the first letter is found too: a tree that did not answer
-        // in time found only part, and a tree's own matching may differ from the core's.
+        // What was listed and has a word that starts with the first letter is found too, first, as the tree orders
+        // it: a tree that did not answer in time found only part, and a tree's own matching may differ from the core's.
+        // What the tree found beyond it follows, in the order the tree found it.
         if let (Some(first), Some(searched)) = (
             searching.search.typed.first(),
             self.stations[s].searched.get(&node),
         ) {
             let alphabet = self.alphabet(s);
             let typed = [first.clone()];
-            let listed: Vec<Item> = (searched.listing.entries.iter())
-                .filter(|entry| !found.entries.iter().any(|taken| taken.id == entry.id))
+            let mut listed: Vec<Item> = (searched.listing.entries.iter())
                 .filter(|entry| alphabet.matches(&typed, self.searched_name(s, entry)))
                 .cloned()
                 .collect();
-            found.entries.extend(listed);
+            let beyond: Vec<Item> = (found.entries.into_iter())
+                .filter(|entry| !listed.iter().any(|taken| taken.id == entry.id))
+                .collect();
+            listed.extend(beyond);
+            found.entries = listed;
         }
         let grid = self.stations[s].navigation.grid(surface);
         let station = &mut self.stations[s];
         let search = searching.search;
         let id = match search.typed.first() {
             None => {
-                let searched = Searched {
-                    grid,
-                    listing: found,
-                    first: BTreeMap::new(),
-                };
-                station.searched.insert(node, searched);
+                // A node searched again, as from another surface of the station, keeps what its letters found and
+                // the grid its keys are laid out for, so that a screen of the search already shown stays as it is.
+                match station.searched.get_mut(&node) {
+                    Some(searched) => searched.listing = found,
+                    None => {
+                        let searched = Searched {
+                            grid,
+                            listing: found,
+                            first: BTreeMap::new(),
+                        };
+                        station.searched.insert(node, searched);
+                    }
+                }
                 ScreenId::Letters(search, None)
             }
             Some(first) => {
@@ -3085,10 +3113,15 @@ impl Core {
     }
 
     /// No tree answered a search that a press on `surface` waits for: the key is marked, if the surface still shows it.
-    fn not_searched(&mut self, surface: SurfaceId, node: NodeAt) -> Vec<Output> {
-        let Some(searching) =
-            (self.searching.remove(&surface)).filter(|pressed| pressed.search.node == node)
-        else {
+    fn not_searched(
+        &mut self,
+        surface: SurfaceId,
+        node: NodeAt,
+        prefixes: &[String],
+    ) -> Vec<Output> {
+        let awaited = (self.searching.get(&surface))
+            .is_some_and(|pressed| pressed.search.node == node && pressed.prefixes == prefixes);
+        let Some(searching) = awaited.then(|| self.searching.remove(&surface)).flatten() else {
             return Vec::new();
         };
         self.refuse_search(surface, node, searching)
@@ -4376,7 +4409,11 @@ impl Core {
                 };
                 self.searched(surface, node, &prefixes, found, &released)
             }
-            Input::NodeNotSearched { surface, node } => self.not_searched(surface, node),
+            Input::NodeNotSearched {
+                surface,
+                node,
+                prefixes,
+            } => self.not_searched(surface, node, &prefixes),
             Input::SeriesListed {
                 series,
                 at,
