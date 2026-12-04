@@ -52,7 +52,7 @@ schema: 1
 | `items` | Overrides and behaviour values for individual items | 0010 |
 | `scenes` | Named action sequences | – |
 | `http-requests` | Named HTTP requests that rules send (F-ACT-4) | – |
-| `speech` | Speech providers, voices, recorded utterances | 0021 |
+| `speech` | Voices as engine commands (recorded utterances to come) | 0021 |
 | `plugins` | Installed plugins, granted permissions, settings | 0004 |
 | `packs` | Installed packs and their versions (managed by the program) | 0005 |
 
@@ -116,7 +116,7 @@ profiles:
     visibility: public            # public | private
     template: child               # the template it was created from; informational
     language: pl
-    voice: { provider: piper, voice: gosia-medium }
+    voice: gosia                  # a key of speech.voices; without it, the household's
     switch:
       pin: { secret: profile-mia-pin }     # optional
       card-replaces-pin: true
@@ -1290,6 +1290,70 @@ which are Fluent files kept with the core, `crates/jukelet-core/messages/en.ftl`
   (D110, built in row D4), not from the core.
 - Messages of the household, of packs and of plugins, and the WebUI's translations, are not read yet. On the Embedded
   variant, when it is built, only the core's messages are said (ADR 0034).
+
+### Speech as built
+
+Since row D3 of milestone 0.3 (ADR 0021, D41, D109, D135), the node says a message in a **voice** of the
+configuration: a speech engine that the household installs and the node runs as an external program, never linked.
+Jukelet bundles no engine and no weights, in no image, demo or installer; it reads only the command of the engine:
+
+```yaml
+household:
+  language: pl
+  voice: supertonic                 # the voice of a profile that names none
+profiles:
+  leo: { name: Leo, home: stories, language: en, voice: lessac }
+
+speech:
+  voices:
+    # Recommended (D135): Supertonic 3 through sherpa-onnx, which reads English titles best and needs no espeak-ng.
+    supertonic:
+      command:
+        - sherpa-onnx-offline-tts
+        - --supertonic-duration-predictor=/opt/supertonic-3/duration_predictor.int8.onnx
+        - --supertonic-text-encoder=/opt/supertonic-3/text_encoder.int8.onnx
+        - --supertonic-vector-estimator=/opt/supertonic-3/vector_estimator.int8.onnx
+        - --supertonic-vocoder=/opt/supertonic-3/vocoder.int8.onnx
+        - --supertonic-tts-json=/opt/supertonic-3/tts.json
+        - --supertonic-unicode-indexer=/opt/supertonic-3/unicode_indexer.bin
+        - --supertonic-voice-style=/opt/supertonic-3/voice.bin
+        - --sid=0
+        - --lang={language}
+        - --output-filename={output}
+        - "{text}"
+    # Piper with a Polish voice, faster on a slow board; its text comes on the standard input.
+    gosia:
+      command: [python3, -m, piper_tts, -m, pl_PL-gosia-medium, -f, "{output}"]
+    lessac:
+      command: [python3, -m, piper_tts, -m, en_US-lessac-medium, -f, "{output}"]
+```
+
+- A voice is its `command`: the program, then its arguments, run without a shell. In an argument, `{output}` stands
+  for the WAV file the engine writes and must be in one of them; `{text}` for the text, and a command without it is
+  given the text on its standard input; `{language}` for the language of the text, the tag of the core's catalogue
+  it was formatted from (`pl`, `en`). Each may stand inside a longer argument, as `--output-filename={output}`.
+- A profile speaks in its own `voice`, else in the household's; a voice that `speech.voices` does not have is a
+  problem where it is named. A profile with neither is not spoken to: what the node would say to it is "cannot speak
+  now", and the log says that the profile has no voice.
+- The text is the core's message formatted in the profile's language ("Messages as built"). The node makes its sound
+  with the voice's engine, one engine at a time on a thread of its own, and stops one that has not finished within
+  60 s; on a board slower than real time a sentence takes several seconds. The sound is announced on the station's
+  output as any announcement is (ADR 0021): the output must play WAV files of the node, itself or through the node's
+  file server.
+- A sound is kept in the state folder (`speech/`), named by what makes it (the voice's command, the language and the
+  text), with a text file beside it that holds all three, so that a text said again in the same voice and language is
+  not made again, also after a restart. Without a state folder the sounds are kept in the system's temporary folder.
+- An engine that cannot be started, ends with an error, does not finish in time or writes no WAV file is said in
+  the log with its last line of error output, and the announcement is not spoken.
+- The licences are those of what the household installs, not Jukelet's: sherpa-onnx is Apache-2.0; the weights of
+  Supertonic 3 are under Open RAIL-M (the BigScience template of 2022-08-18, read at
+  huggingface.co/Supertone/supertonic-3 on 2026-12-04), whose 13 use restrictions bind the household, whose A(e) asks
+  that machine-generated speech be disclosed, and whose §7 reserves remote restriction of use; Piper (`piper-tts`,
+  from the `piper1-gpl` project) is GPL-3.0 and runs espeak-ng, which is GPL, for its Polish voices. The commands
+  above follow the engines' own documentation as read on 2026-12-04 (sherpa-onnx's page "Supertonic", Piper's
+  `docs/CLI.md`); paths and model names are the household's.
+- Not built yet: recorded utterances, sounds made ahead of time when the configuration changes (row D3), and what
+  says a message: a press of "what's this song?" and a rule's `say` (row D4). `Node::say` says one for now.
 
 ### HTTP requests as built
 
