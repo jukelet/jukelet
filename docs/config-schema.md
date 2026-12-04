@@ -1190,8 +1190,9 @@ rules:
 
   - `when` is exactly one of: `time: "HH:MM"`, the household's time of day, with an optional `days` (`mon` to `sun`,
     every day without it); `inactivity: <time>` (`90s`, `20m`, `2h`), nobody pressed a key of a station for that long
-    while its output played, counted in running time, once until the next press; `playback: started | ended |
-    stopped`, with the optional `items` and `types` of D95: started is when the output reports the item audible,
+    while its output played, counted in running time, once until the next press; the count starts again when the
+    output stops playing, and a change of the configuration does not fire such a rule again; `playback: started |
+    ended | stopped`, with the optional `items` and `types` of D95: started is when the output reports the item audible,
     ended when it came to its end by itself, stopped when it stopped before (stopped, taken over or replaced);
     `press: <screen>/<placement>`, a placement of a screen of the configuration, after the press is handled;
     `profile: switched`, with an optional `to: <profile>`; `timer: <name>`, when a timer that a rule started runs
@@ -1203,14 +1204,17 @@ rules:
   - A rule fires on each station it binds (every station for `household`, the station, the station of the output, the
     stations where the profile is active) where its `if` holds, and its actions run there in order, for the station's
     active profile, through the same gate as a press: a ceiling holds `volume.set`, a `play: deny` refuses `play`, and
-    the node's log says so. Actions that set off further rules run in the same step, at most 4 rounds deep.
+    the node's log says so. What the actions set off runs after them: after the first rule, which a press, the time or
+    the output set off, four more may follow in a row, and the sixth is cut and said. A chain through what plays counts
+    across the steps in which the output reports it.
   - A timer belongs to a station; starting one that runs starts it again. It runs out in the time service's time and
     is kept in the state database, so after a restart it runs out when its time has passed, or at once if that time
     went by while the node was off. A timer started before the node has read any clock does not start.
   - A schedule fires at most once a household day. While the time is uncertain it does not fire, unless the rule says
     `when-uncertain: fire` (`skip` is the default); when the time becomes trusted, a moment missed since the last
     trusted time fires if it is no older than the rule's `catch-up` and is skipped and said otherwise. Without
-    `catch-up` nothing is made up. The time the node was off counts as missed, from what the state database kept.
+    `catch-up` nothing is made up. The time the node was off counts as missed, from what the state database kept;
+    a rule that is new in the configuration makes up for nothing from before the node first saw it.
     `when-uncertain` and `catch-up` go with `when: { time: … }` only.
 - Not yet: templates and spoken feedback (`template`, `say`; rows B4 and D4), modes (row B5) and other windows of a
   counter; each is refused with an error. The rule log of F-RULE-6 is row B2b.

@@ -1,6 +1,6 @@
 //! Rules with triggers on a node (row B2a of 0.3, D100 to D102): a press sets off a rule that starts a timer, the timer
 //! is kept in the state database, and after a restart it runs out when its time has passed, setting off the rule that
-//! stops playback.
+//! stops playback; a trigger of inactivity is told the running time while the output plays.
 
 mod common;
 
@@ -28,8 +28,7 @@ impl Clock for At {
 }
 
 fn document() -> String {
-    format!(
-        "{HOUSEHOLD}household: {{ timezone: Europe/Warsaw }}\n{}",
+    document_with(
         r#"rules:
   sleep-after-sam:
     scope: { station: demo }
@@ -42,8 +41,12 @@ fn document() -> String {
     when: { timer: sleep }
     then:
       - do: playback.stop
-"#
+"#,
     )
+}
+
+fn document_with(rules: &str) -> String {
+    format!("{HOUSEHOLD}household: {{ timezone: Europe/Warsaw }}\n{rules}")
 }
 
 fn folder(test: &str) -> PathBuf {
@@ -57,7 +60,11 @@ fn folder(test: &str) -> PathBuf {
 
 /// A node over the state database in `folder`, with the simulators and a clock at `unix_ms`, which it has read.
 fn start(folder: &Path, unix_ms: u64) -> (Node, Simulators) {
-    let config = jukelet_host::config::parse(&document(), "home.yaml").unwrap();
+    start_with(folder, unix_ms, &document())
+}
+
+fn start_with(folder: &Path, unix_ms: u64, document: &str) -> (Node, Simulators) {
+    let config = jukelet_host::config::parse(document, "home.yaml").unwrap();
     let store = Box::new(SqliteStore::open(folder.join("state.db")).unwrap());
     let plugins = Simulators::default();
     let mut node =
@@ -104,4 +111,34 @@ fn a_timer_a_press_started_runs_out_after_a_restart_and_stops_playback() {
         )),
         "{events:?}"
     );
+}
+
+#[test]
+fn a_trigger_of_inactivity_fires_on_a_node_while_nothing_else_waits() {
+    let rules = r#"rules:
+  sleep:
+    scope: household
+    when: { inactivity: 20m }
+    then:
+      - do: playback.stop
+"#;
+    let (mut node, plugins) = start_with(&folder("inactivity"), NOON, &document_with(rules));
+    let surface = plugins.surface.borrow().clone().unwrap();
+    surface.borrow_mut().press("deck", 0, 0).unwrap();
+    node.pump();
+    let output = plugins.output.borrow().clone().unwrap();
+    // Asked for, then audible.
+    for _ in 0..2 {
+        output.borrow_mut().tick();
+        node.pump();
+    }
+    node.take_events();
+    let mut fired = false;
+    for _ in 0..25 {
+        node.advance(std::time::Duration::from_secs(60));
+        fired |= (node.take_events().iter()).any(
+            |event| matches!(event, Event::RuleFired { rule, .. } if rule.to_string() == "sleep"),
+        );
+    }
+    assert!(fired, "the rule fired within 25 minutes of playing");
 }

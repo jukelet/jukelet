@@ -283,6 +283,7 @@ impl Playback {
                 output: output.clone(),
                 item,
                 event: crate::rules::PlaybackEvent::Stopped,
+                depth: self.cause,
             });
         }
         Self::ended(&mut self.last, output, Ending::Stopped);

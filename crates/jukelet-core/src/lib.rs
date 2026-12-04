@@ -692,8 +692,8 @@ pub enum Event {
         at_ms: u64,
         why: schedule::Skipped,
     },
-    /// A rule fired that the actions of other rules in the same step set off, more than [`RULE_ROUNDS`] in a row: it
-    /// and what it would set off are not done, so that rules that set one another off do not run forever.
+    /// A rule was set off by more than [`RULE_ROUNDS`] rules in a row after the first: it and what it would set off are
+    /// not done, so that rules that set one another off do not run forever.
     RuleChainCut {
         rule: ConfigKey,
         station: ConfigKey,
@@ -723,9 +723,10 @@ pub enum Event {
     },
 }
 
-/// How many times in one step the actions of rules may set off further rules, after the first that the step set off
-/// (D100).
-pub const RULE_ROUNDS: usize = 4;
+/// How many rules in a row the actions of rules may set off after the first, which a press, the time or the output set
+/// off (D100): the first and four more fire, and a sixth is cut. A chain through what plays counts across the steps
+/// the output's reports take.
+pub const RULE_ROUNDS: u8 = 4;
 
 /// Something that happened in a step and may set off rules' triggers (D100).
 #[derive(Debug, Clone)]
@@ -940,8 +941,11 @@ pub struct Core {
     schedules: schedule::Schedules,
     /// The timers the rules' actions started, by station (D102).
     timers: timer::Timers,
-    /// What happened in the step that may set off rules' triggers, for its end (D100).
-    occurred: Vec<Occurrence>,
+    /// What happened in the step that may set off rules' triggers, for its end (D100), with how many rules in a row
+    /// led to each.
+    occurred: Vec<(Occurrence, u8)>,
+    /// While the actions of a rule run, how many rules in a row led to them, for what they set off; 0 otherwise.
+    depth: u8,
 }
 
 /// A station as the core runs it: what is the station's own rather than the household's (ADR 0013).
@@ -980,7 +984,7 @@ struct Station {
     /// Milliseconds the station's output played since the last press on a surface of the station, for the triggers of
     /// inactivity, and the rules of those that fired since then (D100).
     quiet: u64,
-    quiet_fired: BTreeSet<usize>,
+    quiet_fired: BTreeSet<ConfigKey>,
 }
 
 /// What a station's output played and at what volume before a press that started something there, and the record
@@ -1185,6 +1189,7 @@ impl Core {
             schedules: schedule::Schedules::default(),
             timers: timer::Timers::default(),
             occurred: Vec::new(),
+            depth: 0,
         };
         core.settle_ceilings();
         core
@@ -1480,10 +1485,13 @@ impl Core {
         let shown = shown(&self.screens, &self.behaviours, chosen);
         let from = core::mem::replace(&mut station.active, profile.clone());
         station.idle = 0;
-        self.occurred.push(Occurrence::Switched {
-            s,
-            profile: profile.clone(),
-        });
+        self.occurred.push((
+            Occurrence::Switched {
+                s,
+                profile: profile.clone(),
+            },
+            self.depth,
+        ));
         let station = &mut self.stations[s];
         // The keys may mean something else for the new listener, so a press on play and pause no longer waits for
         // its answer, as after a change of the configuration that changes the keys.
@@ -1562,6 +1570,24 @@ impl Core {
             || self.keys.values().any(Keys::waits)
             || self.series.waits()
             || self.counters.waits()
+            || self.counts_inactivity()
+    }
+
+    /// Whether a station's output plays while a rule's trigger of inactivity has yet to fire there: its time is
+    /// running time, which [`Input::TimePassed`] brings (D100).
+    fn counts_inactivity(&self) -> bool {
+        let mut inactive = (self.rules.triggered())
+            .filter(|(_, rule)| matches!(rule.trigger, Some(rules::Trigger::Inactivity { .. })))
+            .peekable();
+        inactive.peek().is_some()
+            && self.stations.iter().any(|station| {
+                self.playback.sounding(&station.output)
+                    && (self.rules.triggered())
+                        .filter(|(_, rule)| {
+                            matches!(rule.trigger, Some(rules::Trigger::Inactivity { .. }))
+                        })
+                        .any(|(_, rule)| !station.quiet_fired.contains(&rule.key))
+            })
     }
 
     /// Whether a key that is down or waits for a second press counts the time (F-ACT-7): the times of its gestures
@@ -1607,11 +1633,12 @@ impl Core {
         });
         let outputs = self.pressed(s, surface, key, pressed);
         if let Some((Some(screen), Some(placement), _)) = placed {
-            self.occurred.push(Occurrence::Pressed {
+            let pressed = Occurrence::Pressed {
                 s,
                 screen,
                 placement,
-            });
+            };
+            self.occurred.push((pressed, self.depth));
         }
         if let Some(before) = before {
             // A container entered to play its entries starts one once its source lists them (D74): the state before
@@ -3862,10 +3889,6 @@ impl Core {
                 } = *setup;
                 self.counters.set(counters_of(&rules));
                 self.rules = rules;
-                // The triggers of inactivity are known by their rules' places, which the change may move.
-                for station in &mut self.stations {
-                    station.quiet_fired.clear();
-                }
                 self.trees = by_key(trees);
                 let writes = self.series.set(series);
                 self.pending.extend(writes);
@@ -4075,71 +4098,98 @@ impl Core {
     /// on each station it binds where its condition holds, and its actions run there in order; what they set off
     /// runs after, for at most [`RULE_ROUNDS`] rounds.
     fn run_rules(&mut self) -> Vec<Output> {
-        let lived = self.playback.take_lived();
-        if self.rules.triggered().next().is_none() {
-            self.occurred.clear();
-            return Vec::new();
-        }
-        self.occurred
-            .extend(lived.into_iter().map(Occurrence::Lived));
         let mut outputs = Vec::new();
+        // The schedules and timers follow the time also while no rule has a trigger, so that a rule written later
+        // does not find the time since then missed, and a timer runs out when its time comes.
         if let Some(now) = self.clock.now() {
             let passed = self.schedules.pass(&self.rules, &now);
             self.pending.extend(passed.write);
             outputs.extend((passed.skipped.into_iter()).map(|(rule, at_ms, why)| {
                 Output::Event(Event::ScheduleSkipped { rule, at_ms, why })
             }));
-            (self.occurred).extend(passed.fire.into_iter().map(Occurrence::Scheduled));
+            (self.occurred).extend(
+                passed
+                    .fire
+                    .into_iter()
+                    .map(|rule| (Occurrence::Scheduled(rule), 0)),
+            );
             let (due, writes) = self.timers.run_out(now.unix_ms);
             self.pending.extend(writes);
             for (station, timer) in due {
                 if let Some(s) = self.station(&station) {
-                    self.occurred.push(Occurrence::TimedOut {
+                    let timed_out = Occurrence::TimedOut {
                         s,
                         timer: timer.clone(),
-                    });
+                    };
+                    self.occurred.push((timed_out, 0));
                 }
                 outputs.push(Output::Event(Event::TimerRanOut { station, timer }));
             }
         }
-        let inactive: Vec<(usize, u64)> = (self.rules.triggered())
+        let inactive: Vec<(usize, ConfigKey, u64)> = (self.rules.triggered())
             .filter_map(|(index, rule)| match rule.trigger {
-                Some(rules::Trigger::Inactivity { ms }) => Some((index, u64::from(ms))),
+                Some(rules::Trigger::Inactivity { ms }) => {
+                    Some((index, rule.key.clone(), u64::from(ms)))
+                }
                 _ => None,
             })
             .collect();
         for (s, station) in self.stations.iter_mut().enumerate() {
-            for &(rule, ms) in &inactive {
-                if station.quiet >= ms && station.quiet_fired.insert(rule) {
-                    self.occurred.push(Occurrence::Inactive { s, rule });
+            for (rule, key, ms) in &inactive {
+                if station.quiet >= *ms && station.quiet_fired.insert(key.clone()) {
+                    self.occurred
+                        .push((Occurrence::Inactive { s, rule: *rule }, 0));
                 }
             }
         }
         // The actions find the ceilings that apply now, as a press would.
         self.settle_ceilings();
-        for round in 0..=RULE_ROUNDS {
+        // What each rule's actions set off is one rule further down the chain; what plays carries that on to the steps
+        // in which the output reports it.
+        loop {
+            let lived = self.playback.take_lived();
+            self.forget_quiet(&lived);
+            (self.occurred).extend(lived.into_iter().map(|lived| {
+                let depth = lived.depth;
+                (Occurrence::Lived(lived), depth)
+            }));
             let occurred = core::mem::take(&mut self.occurred);
             if occurred.is_empty() {
                 break;
             }
-            for occurrence in occurred {
+            for (occurrence, depth) in occurred {
                 for (rule, s) in self.set_off(&occurrence) {
-                    match round < RULE_ROUNDS {
-                        true => outputs.extend(self.fire(rule, s)),
-                        false => outputs.push(Output::Event(Event::RuleChainCut {
-                            rule: self
-                                .rules
-                                .get(rule)
-                                .map(|rule| rule.key.clone())
-                                .expect("a rule that was found"),
+                    if depth > RULE_ROUNDS {
+                        let rule = (self.rules.get(rule)).map(|rule| rule.key.clone());
+                        outputs.push(Output::Event(Event::RuleChainCut {
+                            rule: rule.expect("a rule that was found"),
                             station: self.stations[s].key.clone(),
-                        })),
+                        }));
+                        continue;
                     }
+                    self.depth = depth + 1;
+                    self.playback.cause = depth + 1;
+                    outputs.extend(self.fire(rule, s));
+                    self.depth = 0;
+                    self.playback.cause = 0;
                 }
             }
         }
-        self.occurred.clear();
         outputs
+    }
+
+    /// The inactivity of a station starts again when its output plays nothing any more, so that what played before
+    /// does not count towards what plays next (D100).
+    fn forget_quiet(&mut self, lived: &[playback::Lived]) {
+        for lived in lived {
+            if lived.event != rules::PlaybackEvent::Started
+                && self.playback.session(&lived.output).is_none()
+            {
+                for s in self.stations_on(&lived.output) {
+                    self.stations[s].touched();
+                }
+            }
+        }
     }
 
     /// The rules the occurrence sets off, by their indexes, each with a station it fires on: one it binds, whose

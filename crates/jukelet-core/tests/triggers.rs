@@ -457,7 +457,7 @@ fn a_jump_to_trusted_time_fires_what_it_missed_within_its_catch_up_and_skips_the
 
 #[test]
 fn a_schedule_missed_while_the_node_was_off_is_caught_up_from_what_the_store_kept() {
-    let config = config(json!({
+    let rules = json!({
         "morning": {
             "scope": "household",
             "when": { "time": "13:00" },
@@ -470,7 +470,16 @@ fn a_schedule_missed_while_the_node_was_off_is_caught_up_from_what_the_store_kep
             "catch-up": "30m",
             "then": [ { "do": "volume.set", "with": { "percent": 20 } } ]
         }
-    }));
+    });
+    let mut written_later = rules.clone();
+    // Written while the node was off: it makes up for nothing from before the node saw it.
+    written_later["at-seven"] = json!({
+        "scope": "household",
+        "when": { "time": "19:00" },
+        "catch-up": "6h",
+        "then": [ { "do": "volume.set", "with": { "percent": 10 } } ]
+    });
+    let (config, written_later) = (config(rules), config(written_later));
     let mut core = start(&config);
     let kept = writes(&clock(&mut core, at(13, 0) + 1_000, true));
     let records: Vec<Record> = (kept.into_iter())
@@ -485,7 +494,7 @@ fn a_schedule_missed_while_the_node_was_off_is_caught_up_from_what_the_store_kep
         .collect();
     assert_eq!(records.len(), 1);
     // The node is off from then until 20:10.
-    let mut core = unclocked(&config);
+    let mut core = unclocked(&written_later);
     core.step(Input::Restored {
         collection: "schedules".into(),
         records,
@@ -637,9 +646,10 @@ fn a_rule_switches_the_profile_and_rules_that_set_one_another_off_are_cut() {
         station: key("hall"),
         profile: key("dad"),
     });
+    // The first, set off by the switch asked for, and four more in a row; the sixth is cut.
     assert_eq!(
         fired(&outputs),
-        ["a-to-mia", "b-to-dad", "a-to-mia", "b-to-dad"]
+        ["a-to-mia", "b-to-dad", "a-to-mia", "b-to-dad", "a-to-mia"]
     );
     assert!(outputs.iter().any(|output| matches!(
         output,
@@ -649,9 +659,70 @@ fn a_rule_switches_the_profile_and_rules_that_set_one_another_off_are_cut() {
         })
     )));
     assert!(outputs.contains(&Output::Event(Event::RuleChainCut {
-        rule: key("a-to-mia"),
+        rule: key("b-to-dad"),
         station: key("hall"),
     })));
+}
+
+#[test]
+fn rules_that_set_one_another_off_through_what_plays_are_cut_across_steps() {
+    let config = config(json!({
+        "a-song-then-episode": {
+            "scope": "household",
+            "when": { "playback": "started", "items": [SONG] },
+            "then": [ { "do": "play", "with": { "item": EPISODE } } ]
+        },
+        "b-episode-then-song": {
+            "scope": "household",
+            "when": { "playback": "started", "items": [EPISODE] },
+            "then": [ { "do": "play", "with": { "item": SONG } } ]
+        }
+    }));
+    let mut core = start(&config);
+    let (_, mut outputs) = play(&mut core, SONG_KEY);
+    let mut all = Vec::new();
+    // Each start the output reports is its own step.
+    for _ in 0..10 {
+        all.extend(fired(&outputs));
+        let Some((play, _)) = played(&outputs) else {
+            break;
+        };
+        outputs = transport(&mut core, play, Transport::Playing);
+    }
+    assert_eq!(all.len(), 5, "{all:?}");
+    assert!(outputs.contains(&Output::Event(Event::RuleChainCut {
+        rule: key("b-episode-then-song"),
+        station: key("hall"),
+    })));
+}
+
+#[test]
+fn a_schedule_written_later_makes_up_for_nothing_from_before_it_was_written() {
+    let before = config(json!({}));
+    let after = config(json!({
+        "noon-and-a-half": {
+            "scope": "household",
+            "when": { "time": "12:30" },
+            "catch-up": "6h",
+            "then": [ { "do": "volume.set", "with": { "percent": 20 } } ]
+        }
+    }));
+    let mut core = start(&before);
+    clock(&mut core, at(13, 0), true);
+    core.step(Input::SetupChanged {
+        setup: Box::new(setup(&after)),
+    });
+    assert_eq!(
+        fired(&clock(&mut core, at(13, 1), true)),
+        Vec::<String>::new()
+    );
+    // The next day it fires at its time.
+    let tomorrow = at(12, 30) + 24 * 60 * MINUTE;
+    clock(&mut core, tomorrow - MINUTE, true);
+    assert_eq!(
+        fired(&clock(&mut core, tomorrow + 1_000, true)),
+        ["noon-and-a-half"]
+    );
 }
 
 #[test]
@@ -814,6 +885,62 @@ fn inactivity_counts_running_time_while_the_output_plays_and_a_press_starts_it_a
     let outputs = pass(&mut core, 5);
     assert_eq!(fired(&outputs), ["sleep"]);
     assert!(stopped(&outputs));
-    // It fires once until someone presses a key again.
+    // It fires once until someone presses a key again, also when the configuration is applied again.
+    assert!(!core.waits(), "nothing counts once it fired");
+    core.step(Input::SetupChanged {
+        setup: Box::new(setup(&config)),
+    });
     assert_eq!(fired(&pass(&mut core, 30)), Vec::<String>::new());
+}
+
+#[test]
+fn inactivity_asks_for_running_time_while_it_counts() {
+    let config = config(json!({
+        "sleep": {
+            "scope": "household",
+            "when": { "inactivity": "20m" },
+            "then": [ { "do": "volume.step", "with": { "by": -10 } } ]
+        }
+    }));
+    let mut core = start(&config);
+    assert!(!core.waits(), "nothing plays");
+    play(&mut core, SONG_KEY);
+    assert!(
+        core.waits(),
+        "the output plays and the rule has yet to fire"
+    );
+}
+
+#[test]
+fn what_played_before_a_stop_does_not_count_towards_what_plays_next() {
+    let config = config(json!({
+        "sleep": {
+            "scope": "household",
+            "when": { "inactivity": "20m" },
+            "then": [ { "do": "playback.stop" } ]
+        },
+        "radio-at-one": {
+            "scope": "household",
+            "when": { "time": "13:00" },
+            "then": [ { "do": "play", "with": { "item": SONG } } ]
+        }
+    }));
+    let pass = |core: &mut Core, minutes: u32| {
+        core.step(Input::TimePassed {
+            millis: minutes * 60_000,
+        })
+    };
+    let mut core = start(&config);
+    let (play, _) = play(&mut core, SONG_KEY);
+    pass(&mut core, 15);
+    // Stopped through the API, with no key pressed.
+    core.step(Input::StopRequested { output: output() });
+    transport(&mut core, play, Transport::Stopped);
+    clock(&mut core, at(12, 59), true);
+    let outputs = clock(&mut core, at(13, 0) + 1_000, true);
+    assert_eq!(fired(&outputs), ["radio-at-one"]);
+    let (play, _) = played(&outputs).expect("the rule plays");
+    transport(&mut core, play, Transport::Playing);
+    assert_eq!(fired(&pass(&mut core, 6)), Vec::<String>::new());
+    assert_eq!(fired(&pass(&mut core, 14)), ["sleep"]);
 }

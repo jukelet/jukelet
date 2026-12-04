@@ -1931,20 +1931,31 @@ impl Node {
                         // A key that changed nothing for want of a volume is worth a line; the ceiling and silence
                         // are what the keys are for, and say so on the key.
                         Event::VolumeRefused {
+                            surface,
                             output,
                             reason: jukelet_core::VolumeRefusal::Unknown,
                             ..
-                        } => self.log.push(format!(
-                            "the output '{output}' has not said its volume, or has none to set; the volume key did \
-                             nothing"
-                        )),
+                        } => {
+                            let who = match surface {
+                                Some(_) => "the volume key",
+                                None => "a rule's action",
+                            };
+                            self.log.push(format!(
+                                "the output '{output}' has not said its volume, or has none to set; {who} did nothing"
+                            ))
+                        }
                         Event::VolumeRefused {
+                            surface,
                             output,
                             reason: jukelet_core::VolumeRefusal::OutputUnavailable,
                             ..
-                        } => self.log.push(format!(
-                            "the output '{output}' is not there; the volume key did nothing"
-                        )),
+                        } => {
+                            let who = match surface {
+                                Some(_) => "the volume key",
+                                None => "a rule's action",
+                            };
+                            self.log.push(format!("the output '{output}' is not there; {who} did nothing"))
+                        }
                         Event::VolumeCapped {
                             surface,
                             output,
