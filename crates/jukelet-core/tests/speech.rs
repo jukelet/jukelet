@@ -219,7 +219,7 @@ fn without_a_voice_or_when_its_sound_cannot_be_made_the_node_cannot_speak_now() 
     let outputs = core.step(Input::NotSaid {
         output: key("speaker/one"),
         surface: Some(DECK),
-        reason: "the voice's engine 'piper' cannot be started".into(),
+        reason: Unspoken::NotMade("the voice's engine 'piper' cannot be started".into()),
     });
     assert_eq!(
         outputs,

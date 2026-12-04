@@ -8,6 +8,7 @@ mod common;
 
 use common::*;
 use jukelet_core::Event;
+use jukelet_core::announce::Unspoken;
 use jukelet_core::message::{Message, Value};
 use jukelet_plugin_api::types::PlayableForm;
 use std::path::{Path, PathBuf};
@@ -146,15 +147,27 @@ fn the_time_a_sound_takes_to_make_is_time_it_waited_and_a_newer_one_of_its_kind_
     let said = home.node.take_log();
     assert!(
         said.iter()
-            .any(|line| line.contains("longer than it may wait")),
+            .any(|line| line.contains("it waited longer than it may")),
         "{said:?}"
     );
     assert!(sound(&home).is_none());
 
+    home.node.take_events();
     ask(&mut home, "Pierwsza", Duration::from_secs(10));
     ask(&mut home, "Druga", Duration::from_secs(10));
     home.node.wait_for_speech(Duration::from_secs(10));
     let (title, _) = sound(&home).expect("the output was handed a sound");
     assert_eq!(title, "Teraz gra: Druga.");
+    let events = home.node.take_events();
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            Event::NotSpoken {
+                reason: Unspoken::Replaced,
+                ..
+            }
+        )),
+        "{events:?}"
+    );
     let _ = std::fs::remove_dir_all(&folder);
 }

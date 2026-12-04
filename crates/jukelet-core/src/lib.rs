@@ -262,11 +262,13 @@ pub enum Input {
         within_ms: u64,
         surface: Option<SurfaceId>,
     },
-    /// The host could not make the sound of an [`Effect::Speak`], and why: the announcement is not spoken.
+    /// The host did not announce what an [`Effect::Speak`] asked for, and why: its sound could not be made
+    /// ([`announce::Unspoken::NotMade`]), took longer to make than the announcement may wait, or a newer one of its
+    /// kind was asked for meanwhile.
     NotSaid {
         output: ConfigKey,
         surface: Option<SurfaceId>,
-        reason: String,
+        reason: announce::Unspoken,
     },
     /// What came of an [`Effect::SendRequest`], of a rule or of a press (`rule` none): the status the server answered,
     /// or why there was no answer (F-ACT-4).
@@ -4410,7 +4412,7 @@ impl Core {
             } => vec![Output::Event(Event::NotSpoken {
                 output,
                 surface,
-                reason: announce::Unspoken::NotMade(reason),
+                reason,
             })],
             Input::ResetCounter { profile, counter } => {
                 match self.counters.reset(&profile, &counter) {

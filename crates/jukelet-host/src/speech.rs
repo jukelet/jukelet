@@ -19,8 +19,8 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime};
 
-/// How long an engine may take for one text before it is stopped. A board slower than real time, as a Raspberry Pi 4
-/// is with some engines, takes several seconds for a sentence.
+/// How long an engine may take for one text before it is stopped: long enough for a sentence on a board on which the
+/// engine is slower than real time.
 pub const TIMEOUT: Duration = Duration::from_secs(60);
 
 /// How many sounds are kept at most. A sound of a sentence is some hundred kilobytes.
@@ -55,7 +55,11 @@ pub struct Speech<T> {
     /// Where the sounds are kept; none until the first sound, when a private temporary folder is made if the node was
     /// given no folder.
     folder: Option<PathBuf>,
-    jobs: Option<mpsc::Sender<Job<T>>>,
+    /// Whether the folder is the private temporary one, which is removed with the service.
+    temporary: bool,
+    /// The jobs for the thread, each with the folder its sound is kept in: one thread for the service's life, so that
+    /// a new folder does not start a second engine beside the first.
+    jobs: Option<mpsc::Sender<(PathBuf, Job<T>)>>,
     made: (mpsc::Sender<Made<T>>, mpsc::Receiver<Made<T>>),
     /// How many jobs were asked for whose sound the node has not taken yet.
     waiting: usize,
@@ -67,11 +71,20 @@ impl<T: Send + 'static> Default for Speech<T> {
     }
 }
 
+impl<T> Drop for Speech<T> {
+    fn drop(&mut self) {
+        if let (true, Some(folder)) = (self.temporary, &self.folder) {
+            let _ = std::fs::remove_dir_all(folder);
+        }
+    }
+}
+
 impl<T: Send + 'static> Speech<T> {
     /// A speech service that keeps its sounds in a temporary folder of its own until it is given one.
     pub fn new() -> Self {
         Self {
             folder: None,
+            temporary: false,
             jobs: None,
             made: mpsc::channel(),
             waiting: 0,
@@ -80,34 +93,40 @@ impl<T: Send + 'static> Speech<T> {
 
     /// Keeps the sounds made from now on in `folder`, which is made when it is first needed.
     pub fn keep_in(&mut self, folder: PathBuf) {
-        self.jobs = None;
+        if let (true, Some(old)) = (self.temporary, &self.folder) {
+            let _ = std::fs::remove_dir_all(old);
+        }
+        self.temporary = false;
         self.folder = Some(folder);
     }
 
     /// Asks for the sound of a job; what came of it is among what [`Speech::take`] gives, now or later.
     pub fn ask(&mut self, job: Job<T>) {
         self.waiting += 1;
-        let job = match &self.jobs {
-            Some(jobs) => match jobs.send(job) {
-                Ok(()) => return,
-                Err(mpsc::SendError(job)) => job,
-            },
-            None => job,
-        };
         let folder = match &self.folder {
             Some(folder) => folder.clone(),
             None => match private_folder() {
-                Ok(folder) => self.folder.insert(folder).clone(),
+                Ok(folder) => {
+                    self.temporary = true;
+                    self.folder.insert(folder).clone()
+                }
                 Err(reason) => return self.failed(job, reason),
             },
         };
+        let job = match &self.jobs {
+            Some(jobs) => match jobs.send((folder.clone(), job)) {
+                Ok(()) => return,
+                Err(mpsc::SendError((_, job))) => job,
+            },
+            None => job,
+        };
         // The thread is started at the first job, and again if it ended.
-        let (jobs, taken) = mpsc::channel::<Job<T>>();
+        let (jobs, taken) = mpsc::channel::<(PathBuf, Job<T>)>();
         let made = self.made.0.clone();
         let started = std::thread::Builder::new()
             .name("jukelet-speech".into())
             .spawn(move || {
-                for job in taken {
+                for (folder, job) in taken {
                     let making = || make(&folder, &job.voice, job.language, &job.text, TIMEOUT);
                     // A job that fails in an unforeseen way is still answered, so that the node is not left waiting.
                     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(making))
@@ -120,7 +139,7 @@ impl<T: Send + 'static> Speech<T> {
             });
         match started {
             Ok(_) => {
-                let _ = jobs.send(job);
+                let _ = jobs.send((folder, job));
                 self.jobs = Some(jobs);
             }
             Err(error) => self.failed(
@@ -338,19 +357,31 @@ fn run(
         let _ = child.kill();
         let _ = child.wait();
     };
-    // Read from the start, so that an engine that says much before it reads its input is not stopped by a full pipe.
+    // Read from the start, so that an engine that says much is not stopped by a full pipe; the end of what it said is
+    // kept, where an engine says why it failed.
     let (told, reason) = mpsc::channel();
     if let Some(mut stderr) = child.stderr.take() {
         std::thread::spawn(move || {
             let mut said = Vec::new();
-            let _ = (&mut stderr).take(STDERR as u64).read_to_end(&mut said);
+            let mut chunk = [0; 1024];
+            while let Ok(read) = stderr.read(&mut chunk) {
+                if read == 0 {
+                    break;
+                }
+                said.extend_from_slice(&chunk[..read]);
+                if said.len() > STDERR {
+                    said.drain(..said.len() - STDERR);
+                }
+            }
             let _ = told.send(String::from_utf8_lossy(&said).into_owned());
-            let _ = std::io::copy(&mut stderr, &mut std::io::sink());
         });
     }
+    // Written on a thread of its own, so that an engine that reads none of it does not keep the timeout from counting.
     if let Some(mut stdin) = child.stdin.take() {
-        // A short text fits in the pipe; an engine that ends without reading it fails below by its status.
-        let _ = stdin.write_all(text.as_bytes());
+        let text = text.to_owned();
+        std::thread::spawn(move || {
+            let _ = stdin.write_all(text.as_bytes());
+        });
     }
     let until = Instant::now() + timeout;
     let status = loop {
@@ -370,6 +401,9 @@ fn run(
             }
         }
     };
+    // What the engine left running is its own and is stopped too. While a process of the group runs, the group's
+    // number is not given to another; once none runs, there is nothing to stop.
+    stop(&mut child);
     if status.success() {
         return Ok(());
     }
@@ -541,6 +575,15 @@ mod tests {
             "{said}"
         );
 
+        // An engine that says much says why it failed at the end.
+        let talkative = voice(
+            &here,
+            "i=0; while [ $i -lt 200 ]; do echo 'config: a line of the engine s settings' >&2; i=$((i+1)); done; \
+             echo 'cannot open voice.bin' >&2; exit 1",
+        );
+        let said = make(&sounds, &talkative, Language::Pl, "Tekst.", TIMEOUT).unwrap_err();
+        assert!(said.ends_with("cannot open voice.bin"), "{said}");
+
         // Nothing an engine wrote is left behind when it fails.
         let half = voice(&here, r#"printf 'RIFF' > "$1"; exit 1"#);
         make(&sounds, &half, Language::Pl, "Tekst.", TIMEOUT).unwrap_err();
@@ -639,7 +682,8 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let mode = std::fs::metadata(&folder).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o700);
-        let _ = std::fs::remove_dir_all(&folder);
+        drop(speech);
+        assert!(!folder.exists(), "the private folder goes with the service");
         let _ = std::fs::remove_dir_all(&here);
     }
 
