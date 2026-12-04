@@ -276,10 +276,10 @@ fn every_letter_is_there_where_it_fits_and_a_base_letter_finds_its_variants_and_
 
 #[test]
 fn a_group_opens_its_letters_unless_the_household_says_that_groups_narrow_at_once() {
-    // Six keys: "back" and five others, for seven base letters: groups of two.
+    // Six keys: "back" and five others, for seven base letters: five groups, the first two of two letters.
     let mut core = start(&config(json!({})), 3, 2);
     let letters = search_jazz(&mut core, true);
-    assert_eq!(shown(&letters).1, ["↩", "BD", "EL", "MT", "Z"]);
+    assert_eq!(shown(&letters).1, ["↩", "BD", "EL", "M", "T", "Z"]);
     let group = core.step(press(2));
     assert_eq!(
         shown(&group),
@@ -340,9 +340,10 @@ fn a_listing_that_is_not_whole_shows_every_letter_and_asks_the_tree_for_the_firs
         released: Default::default(),
         whole: true,
     });
-    assert_eq!(shown(&found).1, ["↩", "🔤", "Lis"]);
-    // What the tree found for the first letter is what further letters narrow, and what they find is whole.
-    assert_eq!(shown(&core.step(press(1))).1, ["↩", "I"]);
+    // What the tree found comes first, then what was listed and the tree did not find, as "Łona" here.
+    assert_eq!(shown(&found).1, ["↩", "🔤", "Lis", "Łona"]);
+    // Further letters narrow them both, and what they find is whole.
+    assert_eq!(shown(&core.step(press(1))).1, ["↩", "I", "O"]);
 }
 
 #[test]
@@ -370,23 +371,31 @@ fn a_search_whose_trees_do_not_answer_and_a_letter_that_finds_nothing_are_refuse
     );
     assert_eq!(shown(&refused).0, ScreenId::Tree(jazz()));
 
-    // A listing that is not whole shows letters that may find nothing among what it has.
+    // A listing that is not whole shows letters that may find nothing: "A" finds nothing among what it has.
     let mut core = start(&config(json!({})), 8, 4);
     search_jazz(&mut core, false);
-    core.step(press(12));
-    let nothing = core.step(Input::NodeSearched {
+    let prefixes = vec![String::from("A"), String::from("Ą")];
+    let answer = |whole| Input::NodeSearched {
         surface: DECK,
         node: jazz(),
-        prefixes: vec!["L".into(), "Ł".into()],
+        prefixes: prefixes.clone(),
         nodes: Vec::new(),
         entries: Vec::new(),
         released: Default::default(),
-        whole: true,
-    });
-    assert!(events(&nothing).contains(&&Event::NodeNotSearched {
+        whole,
+    };
+    let refused = Event::NodeNotSearched {
         surface: DECK,
-        node: jazz()
-    }));
+        node: jazz(),
+    };
+    // A tree that answered only part, as one out of time, is asked again at the next press of the letter.
+    core.step(press(1));
+    assert!(events(&core.step(answer(false))).contains(&&refused));
+    let again = core.step(press(1));
+    assert!(matches!(effects(&again)[..], [Effect::SearchNode { .. }]));
+    // One whose answer is whole is not.
+    assert!(events(&core.step(answer(true))).contains(&&refused));
+    assert!(events(&core.step(press(1))).contains(&&refused));
 }
 
 #[test]

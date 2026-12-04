@@ -3031,15 +3031,30 @@ impl Core {
                 let known = |item| self.playback.item(item).cloned();
                 match tree.branch(node.node.as_deref(), entries, released, known) {
                     Some(branch) => branch,
-                    None => return self.not_searched(surface, node),
+                    None => return self.refuse_search(surface, node, searching),
                 }
             }
         };
-        let found = Candidates {
+        let mut found = Candidates {
             nodes,
             entries,
             whole,
         };
+        // What was listed and has a word that starts with the first letter is found too: a tree that did not answer
+        // in time found only part, and a tree's own matching may differ from the core's.
+        if let (Some(first), Some(searched)) = (
+            searching.search.typed.first(),
+            self.stations[s].searched.get(&node),
+        ) {
+            let alphabet = self.alphabet(s);
+            let typed = [first.clone()];
+            let listed: Vec<Item> = (searched.listing.entries.iter())
+                .filter(|entry| !found.entries.iter().any(|taken| taken.id == entry.id))
+                .filter(|entry| alphabet.matches(&typed, self.searched_name(s, entry)))
+                .cloned()
+                .collect();
+            found.entries.extend(listed);
+        }
         let grid = self.stations[s].navigation.grid(surface);
         let station = &mut self.stations[s];
         let search = searching.search;
@@ -3057,7 +3072,10 @@ impl Core {
                 let Some(searched) = station.searched.get_mut(&node) else {
                     return Vec::new();
                 };
-                searched.first.insert(first.clone(), found);
+                // What finds nothing and is not whole is not kept, so that the letter asks the tree again.
+                if found.whole || !found.entries.is_empty() {
+                    searched.first.insert(first.clone(), found);
+                }
                 ScreenId::Found(search)
             }
         };
@@ -3073,6 +3091,16 @@ impl Core {
         else {
             return Vec::new();
         };
+        self.refuse_search(surface, node, searching)
+    }
+
+    /// Marks the key of a search that found no node to search, if the surface still shows it.
+    fn refuse_search(
+        &mut self,
+        surface: SurfaceId,
+        node: NodeAt,
+        searching: Searching,
+    ) -> Vec<Output> {
         if let Some(s) = self.station_of(surface) {
             let navigation = &mut self.stations[s].navigation;
             if navigation.at(surface) == searching.at {
