@@ -96,6 +96,14 @@ Notes:
   screen with emoji in the same runs; reading 5, 14 and 31 pictures took 15 to 16, 42 to 44 and 92 to 103 ms at the
   median, about 3 ms a picture. Nothing was measured on a Raspberry Pi, where decoding is expected to be several
   times slower; no budget covers the time until pictures arrive.
+- Since milestone 0.3 (row E3 of `plan-0.3.md`) it also measures the **transition to a node of a source's tree**: a
+  press on a placement that explores a folder of 500 stories of the simulated source, to the last tile of the node's
+  screen being handed to the surface. The node lists the source's first page, 100 entries, on its own thread before the
+  screen is drawn, and the next one only when a surface comes near it, so the cold budget covers one page of an
+  in-process tree; a tree that answers over the network answers `timeout` first, and its node is drawn when the answer
+  comes, or at once from the cache if it was listed before (D117). Warm is into the node and back, its tiles drawn
+  before; cold the first opening on a new node. On an Apple M3 Pro on 2026-12-04 the 95th percentiles were 0.15 to 0.18
+  ms warm and 0.59, 1.5 and 5.5 ms cold on 6, 15 and 32 keys; nothing was measured on a Raspberry Pi.
 - Since milestone 0.2 (row C1 of `plan-0.2.md`) `crates/jukelet-core/benches/behaviours.rs` measures the **behaviour
   cascade** (ADR 0010) on a full screen: four behaviours resolved for each of 32 placements for one profile, in a
   configuration that sets every behaviour at every rung the context reaches, for that profile and another, on 20 screens
