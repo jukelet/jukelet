@@ -833,3 +833,120 @@ fn a_span_is_said_in_its_largest_unit_and_the_next() {
     assert_eq!(super::span(90_000_000), "1 day 1 h");
     assert_eq!(super::span(730 * 86_400_000), "730 days 0 h");
 }
+
+/// A synchronised clock that stands at a time.
+struct StandingClock(u64);
+
+impl crate::clock::Clock for StandingClock {
+    fn read(&self) -> crate::clock::WallClock {
+        crate::clock::WallClock {
+            unix_ms: self.0,
+            synchronised: true,
+        }
+    }
+}
+
+/// A blocked interaction is stamped with the time service's time and its confidence (D104), and before the node has
+/// read a clock with the system's time and none.
+#[test]
+fn a_blocked_interaction_is_stamped_with_the_time_service() {
+    let config = parse(HOUSEHOLD, "home.yaml").unwrap();
+    let plugins = Simulated::default();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    let station = config.stations[0].key.clone();
+    node.journal_blocked(
+        station.clone(),
+        Blocking::Locked { seconds: 1 },
+        &mut Vec::new(),
+    );
+    node.use_clock(Box::new(StandingClock(1_800_000_000_000)));
+    node.advance(READ_CLOCK_EVERY);
+    node.journal_blocked(
+        station.clone(),
+        Blocking::Locked { seconds: 2 },
+        &mut Vec::new(),
+    );
+    let blocked = (node.station_blocked(&jukelet_api::station::Blocked {
+        station,
+        after: None,
+    }))
+    .unwrap()
+    .blocked;
+    assert_eq!(blocked[0].confidence, None);
+    assert_eq!(blocked[1].at, "2027-01-15T08:00:00Z");
+    assert_eq!(
+        blocked[1].confidence,
+        Some(jukelet_api::rules::Confidence::Trusted)
+    );
+}
+
+/// The rule log is kept as the journal of blocked interactions is (D104): ninety days, or a thousand entries; a query
+/// gives a hundred at a time, of the station and the rule asked for.
+#[test]
+fn the_rule_log_is_kept_and_read_as_the_journal_of_blocked_interactions() {
+    use jukelet_api::rules::{Log, RuleDid};
+    use jukelet_core::rule_log::{Entry, JOURNAL, What};
+    const DAY: u64 = 24 * 60 * 60 * 1000;
+    let now = 1_800_000_000_000;
+    let config = parse(HOUSEHOLD, "home.yaml").unwrap();
+    let plugins = Simulated::default();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    node.use_clock(Box::new(StandingClock(now)));
+    node.advance(READ_CLOCK_EVERY);
+    let fired = |rule: &str, station: &str| What::Fired {
+        rule: rule.parse().unwrap(),
+        station: station.parse().unwrap(),
+    };
+    let append = |at: u64, what: What| jukelet_core::storage::Write::Append {
+        journal: JOURNAL.into(),
+        entry: serde_json::to_vec(&Entry {
+            at: Some(at),
+            confidence: Some(jukelet_core::time::Confidence::Trusted),
+            what,
+        })
+        .unwrap(),
+    };
+    // A thousand old entries, then two now, in two steps: past a thousand, the oldest go.
+    let old: Vec<_> = (0..1000)
+        .map(|n| append(now - 200 * DAY + n, fired("evening", "home")))
+        .collect();
+    node.carry_out(vec![CoreOutput::Effect(Effect::Store { batch: old })], true);
+    let batch = vec![
+        append(now, fired("morning", "home")),
+        append(now, fired("evening", "other")),
+    ];
+    node.carry_out(vec![CoreOutput::Effect(Effect::Store { batch })], true);
+    let all = node.rules_log(&Log::default()).unwrap().entries;
+    assert_eq!(all.len(), 100);
+    assert_eq!(all[0].position, 3);
+    // Of one rule, and of one station.
+    let morning = node
+        .rules_log(&Log {
+            rule: Some("morning".parse().unwrap()),
+            ..Log::default()
+        })
+        .unwrap()
+        .entries;
+    assert_eq!(morning.len(), 1);
+    assert_eq!(morning[0].position, 1001);
+    assert!(
+        matches!(&morning[0].what, RuleDid::Fired { rule, .. } if rule.to_string() == "morning")
+    );
+    let after = node
+        .rules_log(&Log {
+            after: Some(1001),
+            ..Log::default()
+        })
+        .unwrap()
+        .entries;
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0].position, 1002);
+    // A station the node does not have is refused.
+    assert!(
+        node.rules_log(&Log {
+            station: Some("other".parse().unwrap()),
+            ..Log::default()
+        })
+        .is_err()
+    );
+}

@@ -2,11 +2,13 @@
 //!
 //! `jukelet config` reads the documents of a configuration from disk, as `jukeletd run` does, and needs no
 //! running node: `check` says whether they would be applied, `show` prints what they merge to, and `diff`
-//! lists what the managed layer overrides (ADR 0005). `jukelet status` asks a running node what it has, and
-//! `jukelet counters reset` sets a count of a limit to 0 there (D108).
+//! lists what the managed layer overrides (ADR 0005). `jukelet status` asks a running node what it has,
+//! `jukelet counters reset` sets a count of a limit to 0 there (D108), and `jukelet rules log` prints what its rules
+//! did (D104).
 
 mod config;
 mod counters;
+mod rules;
 mod status;
 
 use std::io::Write;
@@ -19,6 +21,7 @@ Usage: jukelet config check <configuration> [--managed <file>]
        jukelet config diff <configuration> --managed <file>
        jukelet status [--node <host:port>]
        jukelet counters reset <counter> --profile <profile> [--node <host:port>]
+       jukelet rules log [--station <station>] [--rule <rule>] [--node <host:port>]
        jukelet --version
 
   config check   Read a configuration and say whether a node would apply it, or what is wrong with it,
@@ -29,6 +32,8 @@ Usage: jukelet config check <configuration> [--managed <file>]
   status         Ask a running node for its surfaces and outputs and what they do now.
   counters reset Set a profile's count of a counter to 0 for today on a running node, as when a parent
                  gives one more story.
+  rules log      Print what the rules of a running node did, oldest first: what fired, what each action came
+                 to, the schedules skipped and the presses a rule restricted, of one station or rule if asked.
 
   <configuration>   A file, or a folder with every *.yaml and *.yml file in and below it.
   --managed <file>  The file with what was changed through the program; it need not exist.
@@ -53,6 +58,11 @@ enum Command {
         managed: PathBuf,
     },
     Status {
+        node: String,
+    },
+    RulesLog {
+        station: Option<String>,
+        rule: Option<String>,
         node: String,
     },
     ResetCounter {
@@ -123,6 +133,29 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
             Ok(Command::ResetCounter {
                 counter: counter.ok_or("counters reset needs the name of a counter")?,
                 profile: profile.ok_or("counters reset needs --profile: whose count it is")?,
+                node,
+            })
+        }
+        Some("rules") => {
+            match arguments.next() {
+                Some("log") => {}
+                Some(other) => return Err(format!("there is no command 'rules {other}'")),
+                None => return Err("rules needs one of: log".into()),
+            }
+            let (mut station, mut rule, mut node) = (None, None, "127.0.0.1:7878".to_string());
+            while let Some(argument) = arguments.next() {
+                match argument {
+                    "--node" => node = arguments.next().ok_or("--node needs a value")?.into(),
+                    "--station" => {
+                        station = Some(arguments.next().ok_or("--station needs a value")?.into());
+                    }
+                    "--rule" => rule = Some(arguments.next().ok_or("--rule needs a value")?.into()),
+                    other => return Err(format!("rules log has no argument '{other}'")),
+                }
+            }
+            Ok(Command::RulesLog {
+                station,
+                rule,
                 node,
             })
         }
@@ -208,6 +241,11 @@ fn main() -> ExitCode {
             profile,
             node,
         }) => counters::reset(&node, &counter, &profile),
+        Ok(Command::RulesLog {
+            station,
+            rule,
+            node,
+        }) => rules::log(&node, station.as_deref(), rule.as_deref()),
         Err(problem) => {
             let _ = write!(std::io::stderr(), "jukelet: {problem}\n\n{USAGE}");
             return ExitCode::from(2);
@@ -326,6 +364,18 @@ mod tests {
         assert_eq!(
             command("counters undo"),
             Err("there is no command 'counters undo'".into())
+        );
+        assert_eq!(
+            command("rules log --station hall --node 127.0.0.1:9000"),
+            Ok(Command::RulesLog {
+                station: Some("hall".into()),
+                rule: None,
+                node: "127.0.0.1:9000".into()
+            })
+        );
+        assert_eq!(
+            command("rules log evening"),
+            Err("rules log has no argument 'evening'".into())
         );
         assert_eq!(command("serve"), Err("there is no command 'serve'".into()));
     }

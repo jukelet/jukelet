@@ -10,7 +10,7 @@ use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::favourite::{Favourite, FavouriteList, Favourites, SetFavourite};
 use jukelet_api::node::{Described, StationDetails};
 use jukelet_api::playback::{Now, NowPlaying, Playing, State, Stop};
-use jukelet_api::rules;
+use jukelet_api::rules::{self, LogEntry, Logged, RuleDid};
 use jukelet_api::screen::{Used, Users};
 use jukelet_api::series::{
     Entries, Entry as SeriesEntry, Finish, Progress as SeriesProgress, Refresh, Restart, Series,
@@ -478,6 +478,7 @@ impl Node {
                     Ok(journaled) => blocked.push(Interaction {
                         position: entry.position,
                         at: utc(journaled.at),
+                        confidence: journaled.confidence.map(confidence),
                         what: journaled.what,
                     }),
                     Err(error) => self.log.push(format!(
@@ -492,6 +493,43 @@ impl Node {
             station: query.station.clone(),
             blocked,
         })
+    }
+
+    /// `rules.log`: what the rules did, as the core journaled it (D104), oldest first, at most [`LOGGED_AT_ONCE`]
+    /// entries of the station and the rule asked for; the journal is read until there are that many or it ends. An
+    /// entry the node cannot read is passed over and said in the log.
+    pub fn rules_log(&mut self, query: &rules::Log) -> Result<Logged, Error> {
+        if let Some(station) = &query.station {
+            self.station(station)?;
+        }
+        let mut from = query.after.map_or(1, |after| after.saturating_add(1));
+        let mut entries = Vec::new();
+        'read: while entries.len() < LOGGED_AT_ONCE {
+            let read = (self
+                .store
+                .read(jukelet_core::rule_log::JOURNAL, from, LOGGED_AT_ONCE))
+            .map_err(|error| Error {
+                kind: ErrorKind::Unavailable,
+                message: format!("the rule log cannot be read: {error}"),
+                reason: None,
+            })?;
+            let Some(last) = read.last().map(|entry| entry.position) else {
+                break;
+            };
+            for entry in read {
+                match logged(entry.position, &entry.entry) {
+                    Ok(logged) if !wanted(query, &logged.what) => {}
+                    Ok(_) if entries.len() == LOGGED_AT_ONCE => break 'read,
+                    Ok(logged) => entries.push(logged),
+                    Err(error) => self.log.push(format!(
+                        "the entry {} of the rule log cannot be read: {error}",
+                        entry.position
+                    )),
+                }
+            }
+            from = last.saturating_add(1);
+        }
+        Ok(Logged { entries })
     }
 
     /// `screen.users`: the profiles that use a screen of the library: those selectable on a station of the node that
@@ -904,6 +942,52 @@ pub(super) fn media_secret() -> [u8; 16] {
     let mut secret = [0; 16];
     getrandom::fill(&mut secret).expect("the system gives random bytes");
     secret
+}
+
+/// How many entries one answer of `rules.log` gives at most.
+const LOGGED_AT_ONCE: usize = 100;
+
+/// An entry of the rule log as the API gives it: the core's entry, whose `what` has the API's shape but for the moment
+/// of a schedule, with its times in UTC as RFC 3339 writes them.
+fn logged(position: u64, entry: &[u8]) -> Result<LogEntry, serde_json::Error> {
+    let entry: jukelet_core::rule_log::Entry = serde_json::from_slice(entry)?;
+    let mut what = serde_json::to_value(&entry.what)?;
+    if let Some(moment) = what.get_mut("moment") {
+        *moment = moment.as_u64().map(utc).into();
+    }
+    let what = serde_json::from_value(what)?;
+    Ok(LogEntry {
+        position,
+        at: entry.at.map(utc),
+        confidence: entry.confidence.map(confidence),
+        what,
+    })
+}
+
+/// The API's name of a confidence of the time service.
+fn confidence(confidence: jukelet_core::time::Confidence) -> jukelet_api::rules::Confidence {
+    match confidence {
+        jukelet_core::time::Confidence::Trusted => jukelet_api::rules::Confidence::Trusted,
+        jukelet_core::time::Confidence::Uncertain => jukelet_api::rules::Confidence::Uncertain,
+    }
+}
+
+/// Whether a query of the rule log asks for an entry: of its station and its rule, when it names them.
+fn wanted(query: &rules::Log, what: &RuleDid) -> bool {
+    {
+        let (rule, station) = match what {
+            RuleDid::Fired { rule, station }
+            | RuleDid::Acted { rule, station, .. }
+            | RuleDid::ChainCut { rule, station }
+            | RuleDid::Restricted { rule, station, .. } => (Some(rule), Some(station)),
+            RuleDid::ScheduleSkipped { rule, .. } => (Some(rule), None),
+            RuleDid::TimerRanOut { station, .. } => (None, Some(station)),
+        };
+        let fits = |asked: &Option<ConfigKey>, has: Option<&ConfigKey>| {
+            asked.as_ref().is_none_or(|asked| has == Some(asked))
+        };
+        fits(&query.rule, rule) && fits(&query.station, station)
+    }
 }
 
 /// How many blocked interactions one answer of `station.blocked` gives at most.

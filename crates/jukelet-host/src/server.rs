@@ -118,6 +118,10 @@ enum Ask {
         jukelet_api::rules::Explain,
         oneshot::Sender<Result<serde_json::Value, Error>>,
     ),
+    RulesLog(
+        jukelet_api::rules::Log,
+        oneshot::Sender<Result<serde_json::Value, Error>>,
+    ),
     Screen(Screen, oneshot::Sender<Result<serde_json::Value, Error>>),
     NowPlaying(
         NowPlaying,
@@ -390,6 +394,7 @@ fn run(
             Ok(Ask::ExplainRules(query, answer)) => {
                 drop(answer.send(node.explain_rules(&query).map(json)))
             }
+            Ok(Ask::RulesLog(query, answer)) => drop(answer.send(node.rules_log(&query).map(json))),
             Ok(Ask::Screen(query, answer)) => drop(answer.send(node.screen(&query).map(json))),
             Ok(Ask::NowPlaying(query, answer)) => {
                 drop(answer.send(node.now_playing(&query).map(json)))
@@ -709,6 +714,10 @@ async fn query(State(api): State<Api>, Path(name): Path<String>, uri: Uri) -> Re
         },
         jukelet_api::rules::Explain::NAME => match read::<jukelet_api::rules::Explain>(&uri) {
             Ok(query) => answer(&api, |reply| Ask::ExplainRules(query, reply)).await,
+            Err(error) => Err(error),
+        },
+        jukelet_api::rules::Log::NAME => match read::<jukelet_api::rules::Log>(&uri) {
+            Ok(query) => answer(&api, |reply| Ask::RulesLog(query, reply)).await,
             Err(error) => Err(error),
         },
         Overview::NAME => match read::<Overview>(&uri) {

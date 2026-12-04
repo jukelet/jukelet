@@ -60,6 +60,7 @@ fn every_operation_has_its_path_and_its_method() {
             "profile.favourites",
             "progress.finish",
             "rules.explain",
+            "rules.log",
             "screen.users",
             "series.entries",
             "series.refresh",

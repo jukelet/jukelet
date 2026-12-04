@@ -3,7 +3,7 @@
     "schemas": {
       "Blocked": {
         "additionalProperties": false,
-        "description": "`station.blocked`: the interactions a station blocked (S-09, F-RULE-5, D31 of the plan of 0.2): wrong PINs, the\nlocks they set and the presses refused while switching was locked, oldest first, as the node journals them with\nthe time it had. A node keeps every one of the last 90 days and older ones only while it has no more than a\nthousand in all, and keeps them only with a state folder. `after` gives only those after a position an earlier\nanswer gave; at most a hundred come in one answer.",
+        "description": "`station.blocked`: the interactions a station blocked (S-09, F-RULE-5, D31 of the plan of 0.2): wrong PINs, the\nlocks they set and the presses refused while switching was locked, oldest first, as the node journals them with\nthe time service's time and its confidence (D104 of the plan of 0.3). A node keeps every one of the last 90 days\nand older ones only while it has no more than a thousand in all, and keeps them only with a state folder. `after`\ngives only those after a position an earlier answer gave; at most a hundred come in one answer.",
         "properties": {
           "after": {
             "format": "uint64",
@@ -117,6 +117,21 @@
           "edits"
         ],
         "type": "object"
+      },
+      "Confidence": {
+        "description": "How far a time can be relied on (ADR 0018).",
+        "oneOf": [
+          {
+            "const": "trusted",
+            "description": "From a synchronised clock.",
+            "type": "string"
+          },
+          {
+            "const": "uncertain",
+            "description": "The last known time moved on by running time, or a clock that is not synchronised.",
+            "type": "string"
+          }
+        ]
       },
       "CounterCount": {
         "additionalProperties": false,
@@ -689,10 +704,20 @@
       },
       "Interaction": {
         "additionalProperties": false,
-        "description": "An interaction the station blocked: its position in the journal, when, as the node's clock had it, in UTC as RFC\n3339 writes it, and what it was.",
+        "description": "An interaction the station blocked: its position in the journal; when, as the time service had it, in UTC as RFC\n3339 writes it, with the confidence of that time, which is missing for the system's time before the node read a\nclock and for entries a node wrote before 0.3; and what it was.",
         "properties": {
           "at": {
             "type": "string"
+          },
+          "confidence": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Confidence"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "position": {
             "format": "uint64",
@@ -811,6 +836,57 @@
           }
         ]
       },
+      "LogEntry": {
+        "additionalProperties": false,
+        "description": "An entry of the rule log: its position in the journal; when, in UTC as RFC 3339 writes it, with the confidence of\nthat time, both missing for what happened before the node read a clock; and what.",
+        "properties": {
+          "at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "confidence": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Confidence"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "position": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "what": {
+            "$ref": "#/components/schemas/RuleDid"
+          }
+        },
+        "required": [
+          "position",
+          "what"
+        ],
+        "type": "object"
+      },
+      "Logged": {
+        "additionalProperties": false,
+        "description": "Entries of the rule log.",
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/LogEntry"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "entries"
+        ],
+        "type": "object"
+      },
       "Message": {
         "additionalProperties": false,
         "description": "From the server: something the client follows has changed.",
@@ -894,6 +970,76 @@
           "output"
         ],
         "type": "object"
+      },
+      "Outcome": {
+        "description": "What became of an action.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "It was done.",
+            "properties": {
+              "result": {
+                "const": "done",
+                "type": "string"
+              }
+            },
+            "required": [
+              "result"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A volume was held to a ceiling: that of `rule`, or of the active profile without one.",
+            "properties": {
+              "result": {
+                "const": "held",
+                "type": "string"
+              },
+              "rule": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "to": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "result",
+              "to"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "It was not done: why, and the rule that refused it, if one did.",
+            "properties": {
+              "reason": {
+                "$ref": "#/components/schemas/RefusedBecause"
+              },
+              "result": {
+                "const": "refused",
+                "type": "string"
+              },
+              "rule": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "result",
+              "reason"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "Overridden": {
         "additionalProperties": false,
@@ -1120,6 +1266,56 @@
         ],
         "type": "object"
       },
+      "RefusedBecause": {
+        "description": "Why an action was not done.",
+        "oneOf": [
+          {
+            "const": "restricted",
+            "description": "A rule denies it to the active profile.",
+            "type": "string"
+          },
+          {
+            "const": "unknown-item",
+            "description": "The item is not one the node knows.",
+            "type": "string"
+          },
+          {
+            "const": "output-unavailable",
+            "description": "The output is not attached.",
+            "type": "string"
+          },
+          {
+            "const": "not-playable",
+            "description": "The item cannot reach the output.",
+            "type": "string"
+          },
+          {
+            "const": "offline",
+            "description": "The item needs a connection that is away.",
+            "type": "string"
+          },
+          {
+            "const": "at-ceiling",
+            "description": "The volume is at the ceiling already.",
+            "type": "string"
+          },
+          {
+            "const": "silent",
+            "description": "The volume is at 0 already.",
+            "type": "string"
+          },
+          {
+            "const": "volume-unknown",
+            "description": "The output has not said its volume.",
+            "type": "string"
+          },
+          {
+            "const": "no-clock",
+            "description": "A timer needs the time, and the node has not read a clock.",
+            "type": "string"
+          }
+        ]
+      },
       "Restart": {
         "additionalProperties": false,
         "description": "`series.restart`: start a series again for a profile (D65): every entry it began starts from its beginning,\nunfinished.",
@@ -1136,6 +1332,205 @@
           "profile"
         ],
         "type": "object"
+      },
+      "Restricted": {
+        "description": "What a press asked for that a rule restricted.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "To play the item, which the rule denies.",
+            "properties": {
+              "command": {
+                "const": "play",
+                "type": "string"
+              },
+              "item": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "command",
+              "item"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "To raise the volume, which the rule's ceiling refused, or held to `to`.",
+            "properties": {
+              "command": {
+                "const": "volume",
+                "type": "string"
+              },
+              "to": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "command"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "RuleDid": {
+        "description": "What a rule did, or what was done to it.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "A rule's trigger fired on the station.",
+            "properties": {
+              "kind": {
+                "const": "fired",
+                "type": "string"
+              },
+              "rule": {
+                "type": "string"
+              },
+              "station": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "rule",
+              "station"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "One action of a rule that fired, by its name in the configuration (`volume.set`), and what became of it.",
+            "properties": {
+              "action": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "acted",
+                "type": "string"
+              },
+              "outcome": {
+                "$ref": "#/components/schemas/Outcome"
+              },
+              "rule": {
+                "type": "string"
+              },
+              "station": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "rule",
+              "station",
+              "action",
+              "outcome"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A rule's schedule did not fire at the moment, in UTC as RFC 3339 writes it: the time was `uncertain`, or the\nmoment was longer ago than its `catch-up` (`late`).",
+            "properties": {
+              "kind": {
+                "const": "schedule-skipped",
+                "type": "string"
+              },
+              "moment": {
+                "type": "string"
+              },
+              "rule": {
+                "type": "string"
+              },
+              "why": {
+                "$ref": "#/components/schemas/Skipped"
+              }
+            },
+            "required": [
+              "kind",
+              "rule",
+              "moment",
+              "why"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A rule set off by too many rules in a row was not fired.",
+            "properties": {
+              "kind": {
+                "const": "chain-cut",
+                "type": "string"
+              },
+              "rule": {
+                "type": "string"
+              },
+              "station": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "rule",
+              "station"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A timer of the station ran out.",
+            "properties": {
+              "kind": {
+                "const": "timer-ran-out",
+                "type": "string"
+              },
+              "station": {
+                "type": "string"
+              },
+              "timer": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "station",
+              "timer"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A press on the station asked for something a rule restricts.",
+            "properties": {
+              "command": {
+                "$ref": "#/components/schemas/Restricted"
+              },
+              "kind": {
+                "const": "restricted",
+                "type": "string"
+              },
+              "rule": {
+                "type": "string"
+              },
+              "station": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "rule",
+              "station",
+              "command"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "RuleRestriction": {
         "additionalProperties": false,
@@ -1257,6 +1652,33 @@
           "volume-ceiling",
           "counters"
         ],
+        "type": "object"
+      },
+      "RulesLog": {
+        "additionalProperties": false,
+        "description": "`rules.log`: what the household's rules did (F-RULE-6, D104), oldest first, as the node journals it with the time\nservice's time and its confidence: the rules that fired, each action and what became of it, the schedules\nskipped, the chains of rules cut, the timers that ran out, and the presses a rule restricted. A node keeps every\nentry of the last 90 days and older ones only while it has no more than a thousand in all, and keeps them only with\na state folder. `after` gives only those after a position an earlier answer gave; `station` and `rule` give only\nthose of that station or rule; at most a hundred come in one answer.",
+        "properties": {
+          "after": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "rule": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "station": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "Screen": {
@@ -1399,6 +1821,14 @@
           "double-press-ms"
         ],
         "type": "object"
+      },
+      "Skipped": {
+        "description": "Why a schedule did not fire.",
+        "enum": [
+          "uncertain",
+          "late"
+        ],
+        "type": "string"
       },
       "State": {
         "description": "The state of what is playing.",
@@ -2311,6 +2741,71 @@
         "summary": "`rules.explain`: what the household's rules say now on a station for a profile: every restriction that applies, the ceiling of the volume keys and the rule it comes from, and, for an item, whether a press on it would be refused and by which rule"
       }
     },
+    "/api/v1/queries/rules.log": {
+      "get": {
+        "operationId": "rules.log",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "rule",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "station",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Logged"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "summary": "`rules.log`: what the household's rules did (F-RULE-6, D104), oldest first, as the node journals it with the time service's time and its confidence: the rules that fired, each action and what became of it, the schedules skipped, the chains of rules cut, the timers that ran out, and the presses a rule restricted"
+      }
+    },
     "/api/v1/queries/screen.users": {
       "get": {
         "operationId": "screen.users",
@@ -2447,7 +2942,7 @@
             "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
           }
         },
-        "summary": "`station.blocked`: the interactions a station blocked (S-09, F-RULE-5, D31 of the plan of 0.2): wrong PINs, the locks they set and the presses refused while switching was locked, oldest first, as the node journals them with the time it had"
+        "summary": "`station.blocked`: the interactions a station blocked (S-09, F-RULE-5, D31 of the plan of 0.2): wrong PINs, the locks they set and the presses refused while switching was locked, oldest first, as the node journals them with the time service's time and its confidence (D104 of the plan of 0.3)"
       }
     },
     "/api/v1/queries/station.profile": {

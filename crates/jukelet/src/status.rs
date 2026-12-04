@@ -82,7 +82,7 @@ fn exchange(node: &str, name: &str, request: &str) -> Result<Value, String> {
     }
 }
 
-fn read<T: serde::de::DeserializeOwned>(
+pub(crate) fn read<T: serde::de::DeserializeOwned>(
     node: &str,
     name: &str,
     argument: &str,
