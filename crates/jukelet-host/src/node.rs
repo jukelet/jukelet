@@ -327,6 +327,8 @@ pub struct Node {
     /// The answers of the HTTP requests of rules, each sent on a thread of its own, and how many are on their way.
     requests: (mpsc::Sender<Input>, mpsc::Receiver<Input>),
     sending: Arc<std::sync::atomic::AtomicUsize>,
+    /// How many requests were sent whose answers the node has not taken yet.
+    unanswered: usize,
     checking: bool,
     waiting: VecDeque<PinJob>,
     /// Whether the node gives the core what it kept before, when a lock that comes back is not a new one.
@@ -647,6 +649,7 @@ impl Node {
             pins: mpsc::channel(),
             requests: mpsc::channel(),
             sending: Arc::default(),
+            unanswered: 0,
             checking: false,
             waiting: VecDeque::new(),
             restoring: false,
@@ -904,13 +907,14 @@ impl Node {
                         reason: redacted(reason, &secrets),
                     },
                 };
-                // The answer is in the channel before the request stops counting, so that one that waits for none to
-                // be on its way finds every answer there.
-                let _ = sender.send(done(outcome));
                 sending.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+                let _ = sender.send(done(outcome));
             });
         match started {
-            Ok(_) => None,
+            Ok(_) => {
+                self.unanswered += 1;
+                None
+            }
             Err(error) => {
                 self.sending
                     .fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
@@ -922,6 +926,7 @@ impl Node {
     /// Gives the core the answers of the HTTP requests that came.
     fn take_requests(&mut self) {
         while let Ok(answer) = self.requests.1.try_recv() {
+            self.unanswered = self.unanswered.saturating_sub(1);
             self.step(answer);
         }
     }
@@ -931,15 +936,13 @@ impl Node {
     #[cfg(any(test, feature = "test-support"))]
     pub fn wait_for_requests(&mut self, timeout: Duration) {
         let until = std::time::Instant::now() + timeout;
-        loop {
-            let on_their_way = self.sending.load(std::sync::atomic::Ordering::Acquire);
-            self.take_requests();
-            if on_their_way == 0 {
-                return;
-            }
+        while self.unanswered > 0 {
             let left = until.saturating_duration_since(std::time::Instant::now());
             match self.requests.1.recv_timeout(left) {
-                Ok(answer) => self.step(answer),
+                Ok(answer) => {
+                    self.unanswered -= 1;
+                    self.step(answer);
+                }
                 Err(_) => return,
             }
         }
@@ -3836,7 +3839,7 @@ fn fill_in(
 
 /// `reason` with every secret in it left out.
 fn redacted(mut reason: String, secrets: &[String]) -> String {
-    for secret in secrets {
+    for secret in secrets.iter().filter(|secret| !secret.is_empty()) {
         reason = reason.replace(secret.as_str(), "[secret]");
     }
     reason

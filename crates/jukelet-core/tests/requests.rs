@@ -4,6 +4,7 @@
 
 use jukelet_core::config::{Config, Problem, validate};
 use jukelet_core::request::{Method, Request, Value};
+use jukelet_core::time::Reading;
 use jukelet_core::{
     Core, Effect, Event, Input, Output, RequestOutcome, Setup, StationSetup, SurfaceId,
 };
@@ -183,7 +184,8 @@ fn what_a_request_may_not_be_is_refused_where_it_is_written() {
         "d": { "method": "GET", "url": "http://lights.example/", "headers": { "X-Two": "a\nb" } },
         "e": { "method": "GET", "url": "http://lights.example/", "body": "x" },
         "f": { "method": "GET", "url": { "secret": "Not A Name" } },
-        "g": { "method": "GET", "url": "http://lights.example/", "headers": { "Bad Name": "x" } }
+        "g": { "method": "GET", "url": "http://lights.example/", "headers": { "Bad Name": "x" } },
+        "h": { "method": "GET", "url": "http://lights.example/", "headers": { "X-Key": "a", "x-key": "b" } }
     });
     let found = problems(wrong, json!({}));
     let paths: Vec<&str> = found.iter().map(|(path, _)| path.as_str()).collect();
@@ -197,6 +199,7 @@ fn what_a_request_may_not_be_is_refused_where_it_is_written() {
             "http-requests.e.body",
             "http-requests.f.url.secret",
             "http-requests.g.headers.Bad Name",
+            "http-requests.h.headers.x-key",
         ],
         "{found:?}"
     );
@@ -222,4 +225,62 @@ fn a_rule_sends_only_a_request_of_the_configuration() {
             "`http.request` needs `request` in `with`".into()
         )]
     );
+}
+
+/// A household rule that fires on two stations at once sends its request once.
+#[test]
+fn a_rule_that_fires_on_two_stations_sends_its_request_once() {
+    let mut document = document(
+        lights(),
+        json!({
+            "lights-at-eight": {
+                "scope": "household",
+                "when": { "time": "20:00" },
+                "then": [ { "do": "http.request", "with": { "request": "lights-off" } } ]
+            }
+        }),
+    );
+    document["outputs"]["kitchen"] = json!({ "plugin": "simulated-output" });
+    document["stations"]["kitchen"] = json!({ "output": "kitchen/one", "default-profile": "mia" });
+    let config = validate(&serde_json::from_value(document).unwrap()).expect("valid");
+    let mut core = Core::new(Setup {
+        stations: (config.stations.iter())
+            .map(|station| StationSetup {
+                key: station.key.clone(),
+                profiles: station.profiles.clone(),
+                output: key(&format!("{}/{}", station.output, station.device)),
+                light: None,
+            })
+            .collect(),
+        screens: config.screens.clone(),
+        items: Vec::new(),
+        transformers: Vec::new(),
+        behaviours: config.behaviours.clone(),
+        household_slots: config.household_slots.clone(),
+        finished_rule: config.finished_rule,
+        gestures: config.gestures,
+        series: Vec::new(),
+        collections: Vec::new(),
+        trees: Vec::new(),
+        rules: config.rules.clone(),
+    });
+    // 19:59 and then 20:00 in a household an hour ahead of UTC.
+    const AT_1959: u64 = 1_796_324_340_000;
+    let read = |unix_ms: u64| Input::ClockRead {
+        reading: Reading {
+            running_ms: unix_ms - AT_1959 + 1_000,
+            unix_ms,
+            synchronised: true,
+            offset_s: 3600,
+        },
+    };
+    core.step(read(AT_1959));
+    let outputs = core.step(read(AT_1959 + 60_000));
+    let fired = (outputs.iter())
+        .filter(|output| matches!(output, Output::Event(Event::RuleFired { .. })))
+        .count();
+    let sent = (outputs.iter())
+        .filter(|output| matches!(output, Output::Effect(Effect::SendRequest { .. })))
+        .count();
+    assert_eq!((fired, sent), (2, 1));
 }

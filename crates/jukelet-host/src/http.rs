@@ -71,8 +71,8 @@ pub struct Outgoing {
 }
 
 /// Sends the request of an HTTP action and gives the status of the answer, whichever it is, or says why there was
-/// none, within [`ACTION`]. The client is the node's: it connects to no address of this machine, so that a request
-/// cannot reach the node's own API, and reaches the local network, as local integrations need (threat model 4.11). A
+/// none, within [`ACTION`]. The client is the node's: it connects to no loopback address, where the node's API
+/// listens, and reaches the local network, as local integrations need (threat model 4.11). A
 /// redirect is not followed: its status is the answer, so that a server cannot send the request, with its secrets,
 /// somewhere else. The body of the answer is not read.
 pub fn send(request: &Outgoing) -> Result<u16, String> {

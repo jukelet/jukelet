@@ -131,8 +131,19 @@ fn request(
         fine = false;
     }
     let mut headers = Vec::new();
+    let mut names = alloc::collections::BTreeSet::new();
     for (name, written) in &written.headers {
         let at = format!("{at}.headers.{name}");
+        if !names.insert(name.to_ascii_lowercase()) {
+            problem(
+                at,
+                format!(
+                    "the header '{name}' is written twice: names of headers are the same in any case"
+                ),
+            );
+            fine = false;
+            continue;
+        }
         if name.is_empty() || !name.bytes().all(token) {
             problem(
                 at,
