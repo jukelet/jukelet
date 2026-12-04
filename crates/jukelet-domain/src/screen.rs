@@ -95,6 +95,9 @@ pub enum Target {
     /// A series, by its key in the configuration: "continue series" (F-PRG-3, ADR 0012). A press plays the entry
     /// that comes next for the active profile; the key shows how many of its entries the profile finished.
     Series(ConfigKey),
+    /// The entries of a series, by its key in the configuration (`series-entries`, D156): a press opens the screen the
+    /// core makes of them ([`ScreenId::Series`]).
+    SeriesEntries(ConfigKey),
     /// A node of a source's tree, or the top of the tree (`explore`, D49): a press opens the screen the core makes of
     /// it ([`ScreenId::Tree`]).
     Explore(NodeAt),
@@ -418,6 +421,9 @@ pub enum ScreenId {
     Letters(Search, Option<String>),
     /// What of a node of a tree has a word that starts with the keys typed (F-EXP-4, C-17, D122).
     Found(Search),
+    /// The entries of a series in its order, each a key that plays it; under `unlock`, those up to the first the active
+    /// profile has not finished (F-PRG-3, D156).
+    Series(ConfigKey),
 }
 
 /// A search of a node of a tree by letters: the node, and the keys typed so far, each as its key is labelled: a letter,
@@ -460,7 +466,8 @@ impl ScreenId {
             | ScreenId::Pin(_)
             | ScreenId::Tree(_)
             | ScreenId::Letters(..)
-            | ScreenId::Found(_) => None,
+            | ScreenId::Found(_)
+            | ScreenId::Series(_) => None,
         }
     }
 
@@ -474,7 +481,8 @@ impl ScreenId {
             | ScreenId::Profiles
             | ScreenId::Tree(_)
             | ScreenId::Letters(..)
-            | ScreenId::Found(_) => false,
+            | ScreenId::Found(_)
+            | ScreenId::Series(_) => false,
         }
     }
 }
@@ -488,6 +496,8 @@ const TREE: &str = "@tree/";
 /// How the letters of a search begin, and what of a node a search found.
 const LETTERS: &str = "@letters/";
 const FOUND: &str = "@found/";
+/// How the screen of a series' entries begins.
+const SERIES: &str = "@series/";
 /// What comes between the keys typed, and before the group of a screen of letters.
 const TYPED: char = '+';
 const GROUP: char = ':';
@@ -519,6 +529,7 @@ impl fmt::Display for ScreenId {
                 typed(f, &search.typed)?;
                 write!(f, "/{}", search.node)
             }
+            ScreenId::Series(series) => write!(f, "{SERIES}{series}"),
         }
     }
 }
@@ -562,6 +573,9 @@ impl core::str::FromStr for ScreenId {
         }
         if let Some(profile) = text.strip_prefix(PIN) {
             return profile.parse().map(ScreenId::Pin);
+        }
+        if let Some(series) = text.strip_prefix(SERIES) {
+            return series.parse().map(ScreenId::Series);
         }
         if let Some(node) = text.strip_prefix(TREE) {
             return node.parse().map(ScreenId::Tree);

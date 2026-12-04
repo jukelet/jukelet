@@ -325,7 +325,8 @@ pub const BY_TITLE: &str = "title";
 pub const NEXT: &str = "core.next";
 /// `core.series.mode`: what "continue series" plays (F-PRG-3, ADR 0012): `next`, the first entry the active profile has
 /// not finished, from its start; `resume`, the unfinished entry the profile played last, where it left it, or else as
-/// `next` does. `unlock` comes with milestone 0.3. Set for everyone or a profile, on the type `series`, a screen or the
+/// `next` does. `unlock` is no mode but a rule, `restrict: { unlock }`, under which `next` holds (D155). Set for everyone
+/// or a profile, on the type `series`, a screen or the
 /// placement of a series.
 pub const SERIES_MODE: &str = "core.series.mode";
 /// The values of [`SERIES_MODE`], its default first.

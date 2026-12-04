@@ -286,6 +286,10 @@ impl Node {
                 value: match &restriction.limit {
                     Limit::PlayDeny(_) | Limit::ExploreDeny(_) => "deny".into(),
                     Limit::VolumeMax(percent) => (*percent).into(),
+                    Limit::Unlock(series) => (series.iter())
+                        .map(ToString::to_string)
+                        .collect::<Vec<String>>()
+                        .into(),
                 },
                 badge: restriction.feedback.badge.as_str().into(),
             })
