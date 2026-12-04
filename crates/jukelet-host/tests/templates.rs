@@ -314,7 +314,7 @@ fn the_pocs_story_limit_is_the_daily_count_limit_template() {
     );
     assert!(
         document.contains("category:"),
-        "the fixture has an album key"
+        "the fixture no longer has the album placement to replace"
     );
     let config = parse(&document, "home.yaml").unwrap();
     let folder = folder("story-limit");
@@ -346,7 +346,7 @@ fn the_pocs_story_limit_is_the_daily_count_limit_template() {
         })
     };
     let counted = |events: &[Event]| {
-        (events.iter()).any(|event| matches!(event, Event::Counted { count: 1, .. }))
+        (events.iter()).any(|event| matches!(event, Event::Counted { counter, count: 1, .. } if counter.to_string() == "stories-a-day"))
     };
     let moons = |node: &Node| -> Vec<String> {
         let shown = node
