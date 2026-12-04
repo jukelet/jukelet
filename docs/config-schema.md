@@ -1218,8 +1218,22 @@ rules:
     `catch-up` nothing is made up. The time the node was off counts as missed, from what the state database kept;
     a rule that is new in the configuration makes up for nothing from before the node first saw it.
     `when-uncertain` and `catch-up` go with `when: { time: … }` only.
+- The rule log (F-RULE-6, D104, row B2b): what the rules did is kept in the journal `rules` of the state database,
+  each entry with the time service's time and its confidence, none before the node read a clock. It has:
+  - each rule that fired, and on which station;
+  - each of its actions, with what became of it: done, held to a ceiling and by which rule, or refused, why and by
+    which rule;
+  - the schedules skipped, and why;
+  - the chains of rules cut;
+  - the timers that ran out;
+  - each press that asked for an item a rule denies, or met a rule's volume ceiling.
+
+  It keeps what the journal of blocked interactions keeps: every entry of the last 90 days, and older ones only while
+  it has no more than a thousand. The API's query `rules.log` reads it, oldest first, a hundred at a time, of a
+  station or a rule if asked; `jukelet rules log [--station <station>] [--rule <rule>]` prints it. The journal of
+  blocked interactions is stamped with the time service's time and its confidence too, since 0.3.
 - Not yet: templates and spoken feedback (`template`, `say`; rows B4 and D4), modes (row B5) and other windows of a
-  counter; each is refused with an error. The rule log of F-RULE-6 is row B2b.
+  counter; each is refused with an error.
 
 ### HTTP requests as built
 
