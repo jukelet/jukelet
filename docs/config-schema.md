@@ -468,7 +468,7 @@ and folders are its items (open point 6) |
 | `collections` | Static and smart collections (milestone 0.2, row G2): `name`, exactly one of `static` and `smart`, and `behaviours`, as "Collections as built" says; a placement takes one with `collection: <key>` |
 | `trees` | Trees the household writes (milestone 0.3, row E2; F-EXP-3): `roots`, each node with `key`, `name` and at least one of `children`, `items` and `from`, and `order`, as "Trees as built" says; a placement opens one with `explore: <tree>[/<node key>]` (D115) |
 | `items` | Behaviour values for single items, by their identifier, wherever they appear (ADR 0010, rungs 8 and 9; milestone 0.2, row C1): so far the overrides `core.label`, `core.icon` and `core.hidden` (F-SRC-6; row C2), as "Behaviours as built" says |
-| `rules` | Standing restrictions (milestone 0.3, row B1; ADR 0009): `scope`, `if` and `then` with `restrict` and `feedback`, and since row B3 `counter` and `grace`, as "Rules as built" says. Not read: `when`, `do`, `template`, `when-uncertain`, `catch-up` and `say` |
+| `rules` | Standing restrictions (milestone 0.3, row B1; ADR 0009): `scope`, `if` and `then` with `restrict` and `feedback`, since row B3 `counter` and `grace`, and since row B2 triggers and actions: `when`, `then` with `do` and `with`, `when-uncertain` and `catch-up`, as "Rules as built" says. Not read: `template` and `say` |
 
 Everything else in this document, and every unknown key, is refused with an error. A document never means less
 than it says: one that sets a limit must not load without the limit.
@@ -1168,8 +1168,52 @@ rules:
   - `rules.explain` lists the profile's counters, those of the rules that do not bind another profile only, with its
     count today and the `at-least` values that read them there; the command `counters.reset` and
     `jukelet counters reset <counter> --profile <profile>` set a count to 0 for today.
-- Not yet: triggers (`when`) and one-off actions (`do`, row B2), templates and spoken feedback (`template`, `say`;
-  rows B4 and D4), modes (row B5), other windows of a counter and `when-uncertain`; each is refused with an error.
+- Since row B2 (D100 to D103), a rule may have a trigger, `when`, instead of restrictions: its `then` is then a list
+  of one-off actions, each `{ do: <action>, with: { … } }`, and a rule without `when` has only `restrict` effects;
+  mixing them is an error.
+
+  ```yaml
+  rules:
+    evening:
+      scope: { station: mia }
+      when: { time: "20:00", days: [mon, tue, wed, thu, fri] }
+      catch-up: 30m
+      then:
+        - do: volume.set
+          with: { percent: 20 }
+    sleep-timer:
+      scope: { station: mia }
+      when: { inactivity: 20m }
+      then:
+        - do: playback.stop
+  ```
+
+  - `when` is exactly one of: `time: "HH:MM"`, the household's time of day, with an optional `days` (`mon` to `sun`,
+    every day without it); `inactivity: <time>` (`90s`, `20m`, `2h`), nobody pressed a key of a station for that long
+    while its output played, counted in running time, once until the next press; `playback: started | ended |
+    stopped`, with the optional `items` and `types` of D95: started is when the output reports the item audible,
+    ended when it came to its end by itself, stopped when it stopped before (stopped, taken over or replaced);
+    `press: <screen>/<placement>`, a placement of a screen of the configuration, after the press is handled;
+    `profile: switched`, with an optional `to: <profile>`; `timer: <name>`, when a timer that a rule started runs
+    out. Cards, webhooks, entities of Home Assistant and modes come with their rows.
+  - The actions are `volume.set` (`percent`), `volume.step` (`by`), `playback.stop`, `play` (`item`, a reference as a
+    placement's `item` writes it), `profile.switch` (`profile`), `timer.start` (`timer`, a name, and `after`, a time)
+    and `timer.cancel` (`timer`). Navigation, the profile switcher, play and pause, next and previous, oops and
+    favourites need someone at the keys and are refused.
+  - A rule fires on each station it binds (every station for `household`, the station, the station of the output, the
+    stations where the profile is active) where its `if` holds, and its actions run there in order, for the station's
+    active profile, through the same gate as a press: a ceiling holds `volume.set`, a `play: deny` refuses `play`, and
+    the node's log says so. Actions that set off further rules run in the same step, at most 4 rounds deep.
+  - A timer belongs to a station; starting one that runs starts it again. It runs out in the time service's time and
+    is kept in the state database, so after a restart it runs out when its time has passed, or at once if that time
+    went by while the node was off. A timer started before the node has read any clock does not start.
+  - A schedule fires at most once a household day. While the time is uncertain it does not fire, unless the rule says
+    `when-uncertain: fire` (`skip` is the default); when the time becomes trusted, a moment missed since the last
+    trusted time fires if it is no older than the rule's `catch-up` and is skipped and said otherwise. Without
+    `catch-up` nothing is made up. The time the node was off counts as missed, from what the state database kept.
+    `when-uncertain` and `catch-up` go with `when: { time: … }` only.
+- Not yet: templates and spoken feedback (`template`, `say`; rows B4 and D4), modes (row B5) and other windows of a
+  counter; each is refused with an error. The rule log of F-RULE-6 is row B2b.
 
 ### Layers as built
 
