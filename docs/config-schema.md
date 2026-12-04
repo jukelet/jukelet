@@ -81,6 +81,7 @@ sources:
     accounts:
       family: { label: Family }
       kids: { label: Kids }
+    default-account: family
 
 outputs:
   sonos:
@@ -129,7 +130,6 @@ profiles:
       - classic-tales/stories
     home: stories
     layout-template: child
-    source-accounts: { spotify: kids }
     session-protection: false
     volume: { max: 35 }
     content: { explicit: deny }
@@ -142,6 +142,7 @@ profiles:
     progress: true
     behaviours:                    # rung 4 and 5 of ADR 0010
       core.gesture.long-press: speak-name
+      core.account.spotify: kids   # the account she hears Spotify with (F-SRC-10)
       album: { core.on-enter: play }
     rules: [mia-story-limit]       # rules scoped to this profile may also be defined inline
 
@@ -151,14 +152,13 @@ profiles:
     return: { after-inactivity: 30m }      # cannot be disabled for a private profile
     allow-switch-back-on-device: true
     screens: [music, jazz]
-    source-accounts: { spotify: family }
     session-protection: true
     history: false
     statistics: false
 ```
 
-A profile definition in a pack may contain everything except `switch`, `source-accounts` and references to
-secrets; those are set on the device.
+A profile definition in a pack may contain everything except `switch`, the account of a source
+(`core.account.<source>`) and references to secrets; those are set on the device.
 
 ## 4. Screens, templates and placements
 
@@ -541,7 +541,7 @@ of layers in `config::layers`) and
 | Section | Read so far |
 |---|---|
 | `schema` | Must be 1 |
-| `sources`, `outputs` | `plugin` and free-form `settings` per instance; a source also takes `requests-per-second`, from 1 to 65535, how many requests the calls of exploration make of it a second at most (10 without it; milestone 0.3, row E3, D118, as "Trees as built" says); the output plugin `local-output` takes `volume`, from 0 to 100 per cent, the volume it starts at (ADR 0030, row C6); the output plugin `sonos` takes `hosts`, a list of addresses of speakers to use besides those a search finds, and names each speaker by its room as a word (ADR 0029, milestone 0.1, row C7); the source plugin `radio` takes `stations`, a list of `{ key, name, url }` with an `http` or `https` address, each the item `station/<key>`, listed in that order, and `directory`, `true` (without it), `false`, or the address of a radio-browser server; the directory's stations are the items `radio-browser/<uuid>` (row C4); the source plugin `podcasts` takes `feeds`, a list of `{ key, url, name }` with an `http` or `https` address of an RSS feed and an optional name in place of the feed's own title, each the item `feed/<key>` whose children are its episodes `episode/<key>/<guid>`, the newest first, and `every`, how often a feed is read again, a time as `30m` or `2h` of at least five minutes (`1h` without it) (milestone 0.2, row G3); the source plugin `local-files` takes `roots`, a list of exactly one folder, whose files
+| `sources`, `outputs` | `plugin` and free-form `settings` per instance; a source also takes `accounts` and `default-account` (milestone 0.4, row B1, as "Accounts as built" says) and `requests-per-second`, from 1 to 65535, how many requests the calls of exploration make of it a second at most (10 without it; milestone 0.3, row E3, D118, as "Trees as built" says); the output plugin `local-output` takes `volume`, from 0 to 100 per cent, the volume it starts at (ADR 0030, row C6); the output plugin `sonos` takes `hosts`, a list of addresses of speakers to use besides those a search finds, and names each speaker by its room as a word (ADR 0029, milestone 0.1, row C7); the source plugin `radio` takes `stations`, a list of `{ key, name, url }` with an `http` or `https` address, each the item `station/<key>`, listed in that order, and `directory`, `true` (without it), `false`, or the address of a radio-browser server; the directory's stations are the items `radio-browser/<uuid>` (row C4); the source plugin `podcasts` takes `feeds`, a list of `{ key, url, name }` with an `http` or `https` address of an RSS feed and an optional name in place of the feed's own title, each the item `feed/<key>` whose children are its episodes `episode/<key>/<guid>`, the newest first, and `every`, how often a feed is read again, a time as `30m` or `2h` of at least five minutes (`1h` without it) (milestone 0.2, row G3); the source plugin `local-files` takes `roots`, a list of exactly one folder, whose files
 and folders are its items (open point 6) |
 | `stations` | One or more (milestone 0.2, row A5), each read and checked on its own; two stations may not share an `output` (D84 of `plan-0.2.md`). Each has `surfaces` (`plugin` and `settings` each; every device the plugin reports is used, and the API names a surface by its device's name, so that a node says in its log, once while it lasts, a name that devices of two surfaces have: each works in its place, but the API reaches only one by it; `virtual-surface` takes `rows`, `columns`, `size` and `id`, the name of its one device, `deck` without it; row A4), `output` (`<output>/<device>`), `default-profile`, `selectable-profiles` (the profiles that can be chosen on the station, in the order it offers them, each once and the default among them; only the default without it; milestone 0.2, row A1), `brightness` (0 to 100 per cent), `dim: { after-inactivity, to }` (a time as `90s`, `2m` or `1h`, and a brightness no higher than the station's), `hidden-edge` (0 to 20 per cent of a key's side that the station's surfaces do not show at each edge, 0 without it; the tiles are drawn inside it; milestone 0.1, row B5; the station as its source decided by the owner on 2026-12-01, `plan-0.1.md`, section 1, D14) and `shift: { right, down }` (whole device pixels, -8 to 8 each, negative for left and up, each 0 without it and overridable alone; the image every device of the station's surfaces is sent for a key, hidden edge included, is moved by it, what moves out of the key is cut and the strip that opens is the tile's background, so a shift larger than the hidden edge cuts the tile on the side it moves towards; the rendered tile and the copy of a surface that the API serves to the browser are not moved; built at the owner's request for the owner's XL and applied on the device only, as the owner decided on 2026-12-01, `plan-0.1.md`, section 1, D14 and D16). `pin-lockout: { failures, for }` locks the switching to profiles with a PIN after that many wrong PINs in a row, for that long (1 to 20, and a time as `5m`; 3 and `5m` without it; milestone 0.2, row A3). Without `brightness` and `dim` a surface is left as bright as it is. The surface plugin `streamdeck` takes no settings and can be a surface once; `match:` of the draft is not built |
 | `household` | `layout-template`: the template of every screen that does not choose its own; `finished-rule` (milestone 0.2, row D2; F-PRG-4): exactly one of `listened-share` (from 0.001 to 1) and `remaining` (a time as `30s`), `{ listened-share: 0.9 }` without it, as "Progress as built" says; `gestures: { long-press-after, double-press-within }` (milestone 0.2, row E1; D59): how long a key is held before its press is a long one, from 300 ms to 2 s, 600 ms without it, and how soon a second press must follow to make a double press, from 150 to 600 ms, 300 ms without it, each written as `600ms` or `1s`; `oops-within` (milestone 0.2, row E3; D71): how long after a press an oops undoes it, from 30 s to 30 min, 5 min without it, written as `90s` or `5m`; `timezone` (milestone 0.3, row A1; ADR 0018): the household's time zone by its name in the IANA time zone database, as `Europe/Warsaw`, whose date and times of day the household's are; the zone of the system the node runs on without it; a name the database of the node's machine does not have is refused; `language` (row E4, D119): a language tag, as `pl` or `en-GB`, the language of each profile that names none, whose letters a search by letters shows, as "Trees as built" says |
@@ -883,6 +883,56 @@ read at these places:
   unless one is given), a screen, a placement, an item and an item type, and every place that sets one there, from the
   highest rung down to the default, each with its rung and the keys that lead to it, as above. Each is what would
   apply if the places above it were cleared. A placement's item is the item unless one is given.
+
+### Accounts as built
+
+Since milestone 0.4 (row B1 of [`plan-0.4.md`](plan-0.4.md), 2026-12-04) a source has accounts (F-SRC-10) and its
+tiles say when one of them needs a sign-in (F-SRC-9). The shape is decision D-new-accounts-config of that plan, built
+as recommended and waiting for the owner.
+
+```yaml
+sources:
+  spotify:
+    plugin: spotify
+    accounts:
+      family: { label: Family }
+      kids: {}
+    default-account: family
+profiles:
+  mia:
+    behaviours: { core.account.spotify: kids }
+```
+
+- `sources.<source>.accounts` is a map from an account's key, a word as a key of the configuration is, to
+  `{ label }`, what people call the account; without a label it is called by its key. The key is what the source's
+  plugin is told and what it reports the sign-in of (`plugin-api.md`, contract 0.9). No name of the account at its
+  service and no secret is written here: the sign-in is the plugin's, and tokens are kept with the identity data
+  (F-CFG-10, D87).
+- `default-account` names the account of everyone for whom nothing names another. A source with several accounts
+  must have it; with one account, that account is the default, and `default-account` may be left out. A source
+  without accounts takes neither, and nothing below applies to it.
+- Every source with accounts has a behaviour `core.account.<source>` (ADR 0010), whose values are the keys of its
+  accounts and whose default is the default account. It is set for the household, for an item type and for an item,
+  each for everyone or for one profile (rungs 2 to 5, 8 and 9 of "Behaviours as built"; on rung 8 under
+  `items.<item>` only). It is not set on a screen or a placement: the account an item is heard with is the same
+  wherever the item is shown, so that a tile, a press on it and a queue that goes on by itself name the same account.
+  `behaviour.explain` explains it as any behaviour.
+- The draft's `profiles.<profile>.source-accounts: { spotify: kids }` is not read. It could say the account of a
+  profile only; F-SRC-10 asks for the cascade, which also gives one playlist the family's account for everyone.
+- A source of a pack (a key with a namespace) takes no accounts: an account is the household's. Validation says so,
+  as it says an unknown `default-account`, a missing one where there are several accounts, and a value of
+  `core.account.<source>` that is none of the source's accounts, each with its place. That a pack's profile sets no
+  account, as section 3 says, is not checked yet: packs do not define profiles so far.
+- While an account is not signed in, as its source says, the tiles of the source's items show the badge
+  "authorisation needed" for the profiles that hear the source with that account, and a press on one is refused at
+  once and plays nothing; other profiles, other sources, rules and limits are not touched. An item that is also
+  offline says "offline" instead. The account is the one of the session's owner, whoever pressed, and an entry that a
+  queue goes on to by itself is refused in the same way. The node asks its sources every 15 s, so the badge comes and goes
+  within that time, without a restart. The API's `node.overview` lists every source with accounts, and each account
+  with its label, whether it is the default and whether it is signed in.
+- Not built yet: the sign-in itself and the notice of a sign-in that ran out (row B2, D87), a plugin being told
+  which account a call or a play is for (rows C1 and D1), and the refusal of a second stream on a busy account
+  (row D5).
 
 ### Progress as built
 
