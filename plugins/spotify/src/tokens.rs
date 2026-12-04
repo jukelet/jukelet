@@ -16,9 +16,9 @@ pub const SIGN_IN_HOLDS: u64 = 180 * DAY;
 /// (S-19, R-01: "some weeks before expiry").
 pub const SOON: u64 = 21 * DAY;
 
-/// The tokens of one account, as they are kept.
+/// The tokens of one account, as they are kept. What a later version keeps beside them is passed over when an
+/// earlier one reads them, so that going back a version does not sign every account out.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Kept {
     pub access: String,
     /// When the access token ends, in seconds since 1970.
@@ -27,6 +27,7 @@ pub struct Kept {
     /// When the listener signed in, in seconds since 1970: the six months count from here.
     pub signed_in: u64,
     /// What the listener allowed, as the service wrote it.
+    #[serde(default)]
     pub scope: String,
 }
 
@@ -149,6 +150,9 @@ mod tests {
         assert!(!shown.contains("made-up"), "{shown}");
         let failed = Kept::from_text("{\"access\":\"made-up-access\"").unwrap_err();
         assert!(!failed.contains("made-up"), "{failed}");
+        // What a later version wrote beside them is passed over.
+        let later = kept.to_text().replacen('{', "{\"kept_by\":2,", 1);
+        assert_eq!(Kept::from_text(&later), Ok(kept.clone()));
 
         let mut store = InMemory::default();
         assert_eq!(store.load("family"), Ok(None));

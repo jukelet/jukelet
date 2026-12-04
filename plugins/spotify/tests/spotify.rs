@@ -3,14 +3,17 @@
 //! service.
 
 use jukelet_plugin_spotify::Spotify;
-use jukelet_plugin_spotify::client::{Client, Clock, Failure, Me, RENEW_BEFORE, WAIT_UNSAID, Why};
+use jukelet_plugin_spotify::client::{
+    ACCESS_HOLDS, ACCESS_HOLDS_AT_LEAST, Client, Clock, Failure, Me, RENEW_BEFORE, SignedIn, Why,
+};
 use jukelet_plugin_spotify::http::{Exchange, Method, Request, Response, fields};
+use jukelet_plugin_spotify::limits::{Limits, WAIT_LONGEST, WAIT_UNSAID};
 use jukelet_plugin_spotify::pkce;
 use jukelet_plugin_spotify::sign_in::{App, Hosts, NotACode, Pending, REDIRECT, begin};
 use jukelet_plugin_spotify::tokens::{InMemory, Kept, Standing, TokenStore};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 const CLIENT_ID: &str = "0123456789abcdef0123456789abcdef";
@@ -147,15 +150,19 @@ fn exchange() -> Exchange {
     })
 }
 
-/// A store whose contents the test can read while the client holds it.
+/// A store whose contents the test can read while the client holds it, and which the test can make refuse what
+/// it is given.
 #[derive(Clone, Default)]
-struct Shared(Arc<Mutex<InMemory>>);
+struct Shared(Arc<Mutex<InMemory>>, Arc<AtomicBool>);
 
 impl TokenStore for Shared {
     fn load(&self, account: &str) -> Result<Option<String>, String> {
         self.0.lock().unwrap().load(account)
     }
     fn save(&mut self, account: &str, text: &str) -> Result<(), String> {
+        if self.1.load(Ordering::SeqCst) {
+            return Err("the made-up store is full".into());
+        }
         self.0.lock().unwrap().save(account, text)
     }
     fn clear(&mut self, account: &str) -> Result<(), String> {
@@ -164,6 +171,10 @@ impl TokenStore for Shared {
 }
 
 impl Shared {
+    fn refuses(&self, refuses: bool) {
+        self.1.store(refuses, Ordering::SeqCst);
+    }
+
     fn kept(&self) -> Option<Kept> {
         (self.load(ACCOUNT).unwrap()).map(|text| Kept::from_text(&text).unwrap())
     }
@@ -177,6 +188,7 @@ struct World {
     store: Shared,
     app: App,
     hosts: Hosts,
+    limits: Limits,
     client: Client,
 }
 
@@ -196,6 +208,7 @@ fn world() -> World {
         accounts: accounts.url.clone(),
         api: api.url.clone(),
     };
+    let limits = Limits::default();
     let client = Client::new(
         app.clone(),
         hosts.clone(),
@@ -203,6 +216,7 @@ fn world() -> World {
         exchange(),
         clock,
         Box::new(store.clone()),
+        limits.clone(),
     );
     World {
         accounts,
@@ -211,6 +225,7 @@ fn world() -> World {
         store,
         app,
         hosts,
+        limits,
         client,
     }
 }
@@ -227,6 +242,21 @@ impl World {
 
     fn later(&self, seconds: u64) {
         self.now.fetch_add(seconds, Ordering::SeqCst);
+    }
+
+    /// The client of another account of the same app, or of the same account as a node that started again has it,
+    /// over the same hosts, clock and store.
+    fn client_of(&self, account: &str, limits: Limits) -> Client {
+        let now = self.now.clone();
+        Client::new(
+            self.app.clone(),
+            self.hosts.clone(),
+            account,
+            exchange(),
+            Arc::new(move || now.load(Ordering::SeqCst)),
+            Box::new(self.store.clone()),
+            limits,
+        )
     }
 
     /// Signs the account in at the time of the clock, with tokens numbered 1.
@@ -253,6 +283,14 @@ fn granted(number: u32, refresh: bool) -> Reply {
              \"scope\":\"user-library-read user-read-playback-state\"{refresh}}}"
         ),
     )
+}
+
+/// Who the stand-in says is signed in.
+fn made_up() -> Me {
+    Me {
+        account: "made-up-account-1".into(),
+        name: Some("Made Up".into()),
+    }
 }
 
 fn me() -> Reply {
@@ -293,9 +331,9 @@ fn a_pasted_address_signs_the_account_in() {
     let pasted = format!("{REDIRECT}?code=made-up-code&state={}", pending.state());
     assert_eq!(
         world.client.finish(&pending, &pasted),
-        Ok(Me {
-            account: "made-up-account-1".into(),
-            name: Some("Made Up".into()),
+        Ok(SignedIn {
+            who: Ok(made_up()),
+            not_kept: None,
         })
     );
 
@@ -454,7 +492,7 @@ fn a_token_the_api_does_not_take_is_renewed_once() {
     let mut world = world().signed_in();
     world.api.will_say(json(
         401,
-        "{\"error\":{\"status\":401,\"message\":\"The access token expired\"}}",
+        "{\"error\":{\"status\":401,\"message\":\"made up: the token is not taken\"}}",
     ));
     world.accounts.will_say(granted(2, true));
     world.api.will_say(me());
@@ -463,16 +501,35 @@ fn a_token_the_api_does_not_take_is_renewed_once() {
     assert_eq!(bearer(&asked[1]), "Bearer made-up-access-1");
     assert_eq!(bearer(&asked[2]), "Bearer made-up-access-2");
 
-    // A token just given and still refused ends the sign-in instead of asking for ever.
+    // A token just given and still refused is said as it is, and is not asked with a third time. It ends
+    // nothing: the token endpoint took the refresh token a moment ago, so the sign-in holds, and the tokens it
+    // gave are kept for when the Web API is itself again.
     world.api.will_say(json(401, "{}"));
     world.accounts.will_say(granted(3, true));
-    world.api.will_say(json(401, "{}"));
+    world.api.will_say(json(
+        401,
+        "{\"error\":{\"status\":401,\"message\":\"made up\"}}",
+    ));
     assert_eq!(
         world.client.me(),
-        Err(Failure::SignInNeeded(Why::TakenBack))
+        Err(Failure::Unexpected {
+            status: 401,
+            said: "made up".into(),
+        })
     );
-    assert_eq!(world.store.kept(), None);
     assert_eq!(world.api.seen().len(), 5);
+    assert_eq!(world.store.kept().unwrap().refresh, "made-up-refresh-3");
+    assert_eq!(
+        world.client.standing(),
+        Ok(Some(Standing::Holds { days: 180 }))
+    );
+    world.api.will_say(me());
+    assert_eq!(world.client.me(), Ok(made_up()));
+    assert_eq!(
+        bearer(world.api.seen().last().unwrap()),
+        "Bearer made-up-access-3"
+    );
+    assert_eq!(world.accounts.seen().len(), 3);
 }
 
 #[test]
@@ -587,6 +644,288 @@ fn a_quota_is_told_from_the_rate_limit() {
 }
 
 #[test]
+fn a_wait_holds_for_every_account_of_the_app_and_has_an_end() {
+    let mut world = world().signed_in();
+    // A second account of the same app, signed in with the same made-up tokens.
+    let text = world.store.load(ACCOUNT).unwrap().unwrap();
+    world.store.clone().save("guest", &text).unwrap();
+    let mut guest = world.client_of("guest", world.limits.clone());
+    // And an account of another app, which the wait is not for.
+    let mut elsewhere = world.client_of("guest", Limits::default());
+
+    // A time without measure is cut to a day.
+    world.api.will_say((
+        429,
+        vec!["Retry-After: 4294967295"],
+        "{\"error\":{\"status\":429,\"message\":\"made up\"}}".into(),
+    ));
+    assert_eq!(
+        world.client.me(),
+        Err(Failure::RateLimited {
+            seconds: WAIT_LONGEST
+        })
+    );
+    let asked = world.api.seen().len();
+    world.later(10);
+    assert_eq!(
+        guest.me(),
+        Err(Failure::RateLimited {
+            seconds: WAIT_LONGEST - 10
+        })
+    );
+    assert_eq!(world.api.seen().len(), asked);
+    world.api.will_say(me());
+    assert!(elsewhere.me().is_ok());
+
+    // After the day the service is asked again. The access token has ended meanwhile.
+    world.later(u64::from(WAIT_LONGEST) - 10);
+    world.accounts.will_say(granted(2, true));
+    world.api.will_say(me());
+    assert!(guest.me().is_ok());
+}
+
+#[test]
+fn a_token_endpoint_that_says_wait_is_waited_for() {
+    let mut world = world().signed_in();
+    world.later(ACCESS_HOLDS);
+    world.accounts.will_say((
+        429,
+        vec!["Retry-After: 30"],
+        "{\"error\":\"made_up_too_many\"}".into(),
+    ));
+    assert_eq!(world.client.me(), Err(Failure::RateLimited { seconds: 30 }));
+    let (accounts, api) = (world.accounts.seen().len(), world.api.seen().len());
+    assert_eq!(api, 1, "the Web API is not asked with a token that ended");
+
+    // Until the time has passed the token endpoint is not asked again, and the tokens stay.
+    world.later(29);
+    assert_eq!(world.client.me(), Err(Failure::RateLimited { seconds: 1 }));
+    assert_eq!(world.accounts.seen().len(), accounts);
+    assert_eq!(world.store.kept().unwrap().refresh, "made-up-refresh-1");
+    world.later(1);
+    world.accounts.will_say(granted(2, true));
+    world.api.will_say(me());
+    assert!(world.client.me().is_ok());
+
+    // A service that is not well is one that cannot be reached, at either host, and ends nothing.
+    world.later(ACCESS_HOLDS);
+    world.accounts.will_say(json(503, "not JSON"));
+    assert_eq!(
+        world.client.me(),
+        Err(Failure::Unreachable("the service answered 503".into()))
+    );
+    world.accounts.will_say(granted(3, true));
+    world.api.will_say(json(502, "{}"));
+    assert_eq!(
+        world.client.me(),
+        Err(Failure::Unreachable("the service answered 502".into()))
+    );
+    assert_eq!(world.store.kept().unwrap().refresh, "made-up-refresh-3");
+}
+
+#[test]
+fn tokens_are_taken_however_the_token_endpoint_writes_them() {
+    let mut world = world().signed_in();
+    let answer = |number: u32, expires: &str| {
+        json(
+            200,
+            &format!(
+                "{{\"access_token\":\"made-up-access-{number}\",\"refresh_token\":\"made-up-refresh-{number}\",\
+                 \"made_up_field\":[1,2]{expires}}}"
+            ),
+        )
+    };
+    let renewed = |world: &mut World, number: u32, expires: &str| {
+        world.later(2 * ACCESS_HOLDS);
+        world.accounts.will_say(answer(number, expires));
+        world.api.will_say(me());
+        assert!(world.client.me().is_ok(), "{expires}");
+        let kept = world.store.kept().unwrap();
+        assert_eq!(kept.refresh, format!("made-up-refresh-{number}"));
+        // The scope the listener allowed stays when an answer does not repeat it.
+        assert_eq!(kept.scope, "user-library-read user-read-playback-state");
+        kept.access_until - world.now.load(Ordering::SeqCst)
+    };
+    assert_eq!(renewed(&mut world, 2, ",\"expires_in\":3600.0"), 3600);
+    assert_eq!(renewed(&mut world, 3, ",\"expires_in\":\"1800\""), 1800);
+    assert_eq!(renewed(&mut world, 4, ""), ACCESS_HOLDS);
+    assert_eq!(renewed(&mut world, 5, ",\"expires_in\":null"), ACCESS_HOLDS);
+    assert_eq!(renewed(&mut world, 6, ",\"expires_in\":-5"), ACCESS_HOLDS);
+    assert_eq!(
+        renewed(&mut world, 7, ",\"expires_in\":1e300"),
+        4_000_000_000
+    );
+
+    // A token said to hold for less than it takes to renew one is not renewed with every request.
+    let mut world = self::world().signed_in();
+    assert_eq!(
+        renewed(&mut world, 2, ",\"expires_in\":30"),
+        ACCESS_HOLDS_AT_LEAST
+    );
+    let asked = world.accounts.seen().len();
+    world.later(ACCESS_HOLDS_AT_LEAST - RENEW_BEFORE - 1);
+    world.api.will_say(me());
+    assert!(world.client.me().is_ok());
+    assert_eq!(world.accounts.seen().len(), asked);
+
+    // An answer without an access token is none, and the tokens there are stay.
+    world.later(ACCESS_HOLDS);
+    world
+        .accounts
+        .will_say(json(200, "{\"token_type\":\"Bearer\"}"));
+    assert_eq!(
+        world.client.me(),
+        Err(Failure::Unexpected {
+            status: 200,
+            said: "without tokens".into(),
+        })
+    );
+    assert_eq!(world.store.kept().unwrap().refresh, "made-up-refresh-2");
+}
+
+#[test]
+fn renewed_tokens_outlive_a_store_that_fails() {
+    let mut world = world().signed_in();
+    world.later(ACCESS_HOLDS);
+    world.store.refuses(true);
+    world.accounts.will_say(granted(2, true));
+    world.api.will_say(me());
+    // The request is answered with the new token, and the client says the tokens are not kept.
+    assert_eq!(world.client.me(), Ok(made_up()));
+    assert_eq!(world.client.not_kept(), Some("the made-up store is full"));
+    assert_eq!(world.store.kept().unwrap().refresh, "made-up-refresh-1");
+
+    // The next renewal sends the refresh token the service gave last, not the one the store still has.
+    world.later(ACCESS_HOLDS);
+    world.accounts.will_say(granted(3, true));
+    world.api.will_say(me());
+    assert!(world.client.me().is_ok());
+    let asked = world.accounts.seen();
+    assert_eq!(
+        asked.last().unwrap().field("refresh_token").as_deref(),
+        Some("made-up-refresh-2")
+    );
+    assert_eq!(
+        world.client.standing(),
+        Ok(Some(Standing::Holds { days: 179 }))
+    );
+
+    // Once the store takes things again it is given them with the next request, without asking the service.
+    world.store.refuses(false);
+    world.api.will_say(me());
+    assert!(world.client.me().is_ok());
+    assert_eq!(world.client.not_kept(), None);
+    assert_eq!(world.accounts.seen().len(), asked.len());
+    let kept = world.store.kept().unwrap();
+    assert_eq!(kept.refresh, "made-up-refresh-3");
+    assert_eq!(kept.signed_in, START);
+}
+
+#[test]
+fn a_sign_in_the_store_does_not_take_is_a_sign_in_all_the_same() {
+    let mut world = world();
+    world.store.refuses(true);
+    world.accounts.will_say(granted(1, true));
+    world.api.will_say(me());
+    let pending = world.pending();
+    assert_eq!(
+        world.client.finish(&pending, "made-up-code"),
+        Ok(SignedIn {
+            who: Ok(made_up()),
+            not_kept: Some("the made-up store is full".into()),
+        })
+    );
+    assert_eq!(world.store.kept(), None);
+    world.api.will_say(me());
+    assert!(world.client.me().is_ok());
+    // Signing out forgets them in the memory too.
+    world.client.forget().unwrap();
+    assert_eq!(
+        world.client.me(),
+        Err(Failure::SignInNeeded(Why::NeverSignedIn))
+    );
+}
+
+#[test]
+fn a_sign_in_is_finished_when_the_tokens_came_whatever_comes_after() {
+    // The service gives tokens and then does not say who signed in: the code is spent, so the sign-in is said to
+    // be finished, with why the account is not known yet.
+    let unknown = |reply: Reply, why: Failure| {
+        let mut world = world();
+        world.accounts.will_say(granted(1, true));
+        world.api.will_say(reply);
+        let pending = world.pending();
+        assert_eq!(
+            world.client.finish(&pending, "made-up-code"),
+            Ok(SignedIn {
+                who: Err(why),
+                not_kept: None,
+            })
+        );
+        assert_eq!(world.store.kept().unwrap().refresh, "made-up-refresh-1");
+        world
+    };
+    unknown(
+        json(503, "{}"),
+        Failure::Unreachable("the service answered 503".into()),
+    );
+    unknown(
+        json(200, "not JSON"),
+        Failure::Unexpected {
+            status: 200,
+            said: "with a body that is not JSON".into(),
+        },
+    );
+    let mut world = unknown(
+        (429, vec!["Retry-After: 20"], "{}".into()),
+        Failure::RateLimited { seconds: 20 },
+    );
+    world.later(20);
+    world.api.will_say(me());
+    assert_eq!(world.client.me(), Ok(made_up()));
+
+    // A sign-in within a wait of the app: the code is changed for tokens, since it holds for minutes only, and
+    // the Web API is not asked before the wait is over.
+    let mut world = self::world();
+    world.limits.wait(START, Some("600"), true);
+    world.accounts.will_say(granted(1, true));
+    let pending = world.pending();
+    assert_eq!(
+        world.client.finish(&pending, "made-up-code"),
+        Ok(SignedIn {
+            who: Err(Failure::QuotaExceeded { seconds: 600 }),
+            not_kept: None,
+        })
+    );
+    assert!(world.api.seen().is_empty());
+    assert!(world.store.kept().is_some());
+}
+
+#[test]
+fn kept_tokens_that_cannot_be_read_ask_for_a_sign_in() {
+    let mut world = world();
+    (world.store.clone())
+        .save(ACCOUNT, "{\"access\":\"made-up-acc")
+        .unwrap();
+    assert_eq!(
+        world.client.me(),
+        Err(Failure::SignInNeeded(Why::Unreadable))
+    );
+    assert_eq!(
+        world.client.standing(),
+        Err(Failure::SignInNeeded(Why::Unreadable))
+    );
+    assert_eq!(
+        jukelet_plugin_api::types::Error::from(Failure::SignInNeeded(Why::Unreadable)),
+        jukelet_plugin_api::types::Error::AuthorisationNeeded
+    );
+    assert!(world.accounts.seen().is_empty() && world.api.seen().is_empty());
+    // A sign-in replaces them.
+    let world = world.signed_in();
+    assert_eq!(world.store.kept().unwrap().refresh, "made-up-refresh-1");
+}
+
+#[test]
 fn an_account_the_service_refuses_is_said_so_and_stays_signed_in() {
     let mut world = world();
     world.accounts.will_say(granted(1, true));
@@ -627,6 +966,7 @@ fn a_service_that_cannot_be_reached_is_said_without_a_token() {
             Arc::new(move || now.load(Ordering::SeqCst))
         },
         Box::new(world.store.clone()),
+        Limits::default(),
     );
     let Err(Failure::Unreachable(said)) = client.me() else {
         panic!("the service is not there");
