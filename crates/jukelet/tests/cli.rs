@@ -151,6 +151,27 @@ fn check_says_which_icon_files_cannot_be_shown() {
     );
 }
 
+/// Nor does a recording that cannot be played, since the voice says its text instead.
+#[test]
+fn check_says_which_recordings_cannot_be_played() {
+    let household = format!(
+        "{HOUSEHOLD}speech:\n  recorded:\n    \
+         - {{ language: pl, text: Dobranoc., file: recordings/dobranoc.wav }}\n    \
+         - {{ language: en, text: Good night., file: recordings/good-night.wav }}\n"
+    );
+    let (folder, _) = folder("check-recordings", &household, None);
+    std::fs::create_dir_all(folder.join("recordings")).unwrap();
+    std::fs::write(folder.join("recordings/dobranoc.wav"), "RIFF").unwrap();
+    let (code, out, said) = jukelet(&folder, &["config", "check", "home.yaml"]);
+    assert_eq!(code, Some(0), "{said}");
+    assert!(out.starts_with("The configuration is valid"), "{out}");
+    assert_eq!(
+        said,
+        "jukelet: the recording of 'Good night.' in 'en', 'recordings/good-night.wav', cannot be played, and the \
+         voice says its text instead: there is no such file\n"
+    );
+}
+
 #[test]
 fn show_prints_what_the_layers_merge_to_and_where_each_value_is_written() {
     let (folder, _) = folder("show", HOUSEHOLD, Some(MANAGED));

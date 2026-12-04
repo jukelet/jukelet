@@ -25,6 +25,7 @@ use crate::collection::{self, CollectionSetup, Rule, Whose};
 use crate::counter::Counter;
 use crate::gesture::{self, Timings};
 use crate::light::{Dim, Light};
+use crate::message::Language;
 use crate::profile::{Lockout, Profile, ProfileScreens, Profiles};
 use crate::progress::FinishedRule;
 use crate::request::{self, Request, RequestDocument};
@@ -33,7 +34,7 @@ use crate::rules::{
     Overrun, PlaybackEvent, Restriction, Rule as RuleSetup, Rules, Scope, Trigger,
 };
 use crate::series::{Correction, Order, Pattern, SeriesSetup};
-use crate::speech::{self, SpeechDocument, Voice};
+use crate::speech::{self, Recording, SpeechDocument, Voice};
 use crate::tree::{Defined, TreeSetup};
 use crate::volume::LOUDEST;
 use alloc::boxed::Box;
@@ -1489,6 +1490,8 @@ pub struct Config {
     pub requests: BTreeMap<ConfigKey, Request>,
     /// The voices the node speaks in, by their keys (F-ACT-11).
     pub voices: BTreeMap<ConfigKey, Voice>,
+    /// The recordings said instead of texts, by the language and the text, without the spaces around it (F-ACT-11).
+    pub recordings: BTreeMap<(Language, String), Recording>,
 }
 
 /// A station of the node: a place with its surfaces, its output and the profiles that listen there (ADR 0013).
@@ -1967,7 +1970,11 @@ fn own_step(
 /// Whether a language is written as a language tag: a primary subtag of two or three letters, then subtags of letters
 /// and digits after hyphens (`pl`, `en-GB`, `sr-Latn`); a problem at `path` says so where it is not. A language the
 /// alphabets do not know is no problem: it searches with the default alphabet, and the host says so (D120).
-fn language(path: &str, written: &str, problem: &mut impl FnMut(String, String)) -> bool {
+pub(crate) fn language(
+    path: &str,
+    written: &str,
+    problem: &mut impl FnMut(String, String),
+) -> bool {
     let mut subtags = written.split('-');
     let primary = subtags.next().unwrap_or_default();
     let valid = (2..=3).contains(&primary.len())
@@ -2197,13 +2204,8 @@ fn layout(
 }
 
 /// Checks the path of a picture file as written; whether the file is there, and is a picture, is the host's to
-/// find. A path is relative to the folder of the configuration, with `/` between folders, and stays inside it:
-/// it is not absolute and has no `..`, so that a document, also one a change through the API writes, cannot
-/// name a file elsewhere on the machine. Links inside the folder are the host's to check. The path is returned
-/// without `.` folders, so that `a.png` and `./a.png` name one picture, which is read once.
+/// find. The path is checked as [`config_file`] checks one, and names a PNG or JPEG file.
 pub(crate) fn picture_file(path: &str) -> Result<String, String> {
-    const RELATIVE: &str = "a picture file is named by its path relative to the folder of the configuration, \
-                            with `/` between folders";
     if path.contains("://") {
         return Err(
             "pictures at remote addresses are not read yet; save the picture in the folder of the \
@@ -2211,25 +2213,36 @@ pub(crate) fn picture_file(path: &str) -> Result<String, String> {
                 .into(),
         );
     }
-    if path.is_empty() || path.starts_with('/') || path.contains('\\') || path.contains(':') {
-        return Err(RELATIVE.into());
-    }
-    if path.split('/').any(|part| part.is_empty() || part == "..") {
-        return Err(format!(
-            "{RELATIVE}, and stays inside it: no `..` and no empty folder names"
-        ));
-    }
+    let path = config_file(path, "a picture file")?;
     let extension = path
         .rsplit_once('.')
         .map(|(_, extension)| extension.to_ascii_lowercase());
     match extension.as_deref() {
-        Some("png" | "jpg" | "jpeg") => {
-            let parts: Vec<&str> = path.split('/').filter(|part| *part != ".").collect();
-            Ok(parts.join("/"))
-        }
+        Some("png" | "jpg" | "jpeg") => Ok(path),
         Some("svg") => Err("SVG pictures are not read yet; save the picture as PNG".into()),
         _ => Err("a picture file is a PNG or JPEG picture, named `.png`, `.jpg` or `.jpeg`".into()),
     }
+}
+
+/// Checks the path of a file of the configuration as written, `what` naming the file: whether the file is there is
+/// the host's to find. A path is relative to the folder of the configuration, with `/` between folders, and stays
+/// inside it: it is not absolute and has no `..`, so that a document, also one a change through the API writes,
+/// cannot name a file elsewhere on the machine. Links inside the folder are the host's to check. The path is
+/// returned without `.` folders, so that `a.png` and `./a.png` name one file, which is read once.
+pub(crate) fn config_file(path: &str, what: &str) -> Result<String, String> {
+    let relative = format!(
+        "{what} is named by its path relative to the folder of the configuration, with `/` between folders"
+    );
+    if path.is_empty() || path.starts_with('/') || path.contains('\\') || path.contains(':') {
+        return Err(relative);
+    }
+    if path.split('/').any(|part| part.is_empty() || part == "..") {
+        return Err(format!(
+            "{relative}, and stays inside it: no `..` and no empty folder names"
+        ));
+    }
+    let parts: Vec<&str> = path.split('/').filter(|part| *part != ".").collect();
+    Ok(parts.join("/"))
 }
 
 /// What of the library the profile written at `at` sees: the screens attached to it, the placements it hides on them,
@@ -2883,6 +2896,7 @@ pub fn validate_with(
         .and_then(|household| household.language.as_ref())
         .filter(|written| self::language("household.language", written, &mut problem));
     let voices = speech::voices(document.speech.as_ref(), &mut problem);
+    let recordings = speech::recordings(document.speech.as_ref(), config_file, &mut problem);
     let written_voices = document.speech.as_ref().map(|speech| &speech.voices);
     let voice = |path: &str, key: &ConfigKey, problem: &mut dyn FnMut(String, String)| {
         let known = written_voices.is_some_and(|voices| voices.contains_key(key));
@@ -3227,6 +3241,7 @@ pub fn validate_with(
                 .and_then(|household| household.timezone.clone()),
             requests,
             voices,
+            recordings,
         }),
         false => Err(problems),
     }

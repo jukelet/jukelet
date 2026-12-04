@@ -12,7 +12,14 @@
 mod api;
 pub use api::Media;
 
-/// What a sound is for: the announcement it becomes once it is made (F-ACT-11).
+/// What a sound is for (F-ACT-11): the announcement it becomes once it is made, with the text it says, or none, as it
+/// is made ahead of time for the configuration of this number.
+enum Sound {
+    Said(Said, String),
+    Ahead(u64),
+}
+
+/// The announcement a sound becomes once it is made.
 struct Said {
     output: ConfigKey,
     kind: String,
@@ -349,7 +356,15 @@ pub struct Node {
     /// The core's messages in each of their languages, as the node says them (ADR 0034).
     messages: Result<Messages, String>,
     /// The engines that make the sound of what the node says, and the sounds they made (F-ACT-11).
-    speech: Speech<(Said, String)>,
+    speech: Speech<Sound>,
+    /// The folder of the configuration, that the files it names are relative to.
+    config_folder: Option<PathBuf>,
+    /// Whether the sounds of the texts said without values are to be asked for ahead of time, since the
+    /// configuration or the folder of the sounds changed; how many times they were; and whether those last asked for
+    /// are still wanted.
+    ahead_due: bool,
+    ahead_asked: u64,
+    ahead_wanted: Arc<std::sync::atomic::AtomicBool>,
     /// The number of the last sound asked for, by the output and the kind of its announcement: a newer one of a kind
     /// takes the place of one still being made, as it does of one that waits for the output.
     speaking: BTreeMap<(ConfigKey, String), (u64, Arc<std::sync::atomic::AtomicBool>)>,
@@ -684,6 +699,10 @@ impl Node {
             // Until the program that runs the node gives it a place in its state folder, the sounds are kept in a
             // private temporary folder.
             speech: Speech::new(),
+            config_folder: folder.clone(),
+            ahead_due: false,
+            ahead_asked: 0,
+            ahead_wanted: Arc::default(),
             speaking: BTreeMap::new(),
             asked: 0,
             checking: false,
@@ -764,6 +783,9 @@ impl Node {
             node.refresh_surface(surface);
         }
         node.pump();
+        // Not at the start's own pump, but at the next, so that a program that gives the node the folder of its
+        // sounds right after the start has them made there, not in a temporary folder.
+        node.ahead_due = true;
         Ok(node)
     }
 
@@ -1009,52 +1031,136 @@ impl Node {
     /// said again without its engine, also after a restart.
     pub fn use_speech_folder(&mut self, folder: PathBuf) {
         self.speech.keep_in(folder);
+        self.ahead_due = true;
     }
 
-    /// Asks for the sound of `message` in `language` and the voice `voice`, for an announcement as `said` says it; or
-    /// answers at once why it cannot be made.
+    /// Asks for the sounds of the texts the node says without values ahead of time (ADR 0021, NF-OFF-1): of each of
+    /// the core's messages without values, in the language and the voice of each profile of a station, unless the
+    /// text has a recording. Those asked for before and not made yet are no longer wanted. A recording that cannot be
+    /// played is said in the log.
+    fn make_ahead(&mut self) {
+        self.ahead_due = false;
+        self.ahead_wanted
+            .store(false, std::sync::atomic::Ordering::Release);
+        self.ahead_wanted = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        self.ahead_asked += 1;
+        for (key, recording) in &self.config.recordings {
+            if let Err(reason) = self.recording(&recording.file) {
+                let (language, text) = key;
+                self.log.push(format!(
+                    "the recording of '{text}' in '{language}', '{}', cannot be played: {reason}",
+                    recording.file
+                ));
+            }
+        }
+        let Ok(messages) = &self.messages else {
+            return;
+        };
+        let profiles = (self.config.stations.iter())
+            .flat_map(|station| station.profiles.selectable())
+            .filter_map(|profile| {
+                let voice = profile.voice.as_ref()?;
+                let voice = self.config.voices.get(voice)?;
+                Some((voice, Language::of(profile.language.as_deref())))
+            });
+        let mut jobs: Vec<Job<Sound>> = Vec::new();
+        for (voice, language) in profiles {
+            let fixed = crate::messages::keys(language).unwrap_or_default();
+            let texts = (fixed.into_iter())
+                .filter(|(_, values)| values.is_empty())
+                .filter_map(|(key, _)| messages.format(language, &Message::new(key)).ok())
+                .filter(|text| {
+                    let recorded = (language, text.trim().to_owned());
+                    !self.config.recordings.contains_key(&recorded)
+                });
+            for text in texts {
+                let known = jobs
+                    .iter()
+                    .any(|job| job.voice == *voice && job.language == language && job.text == text);
+                if !known {
+                    jobs.push(Job {
+                        voice: voice.clone(),
+                        language,
+                        text,
+                        then: Sound::Ahead(self.ahead_asked),
+                        wanted: self.ahead_wanted.clone(),
+                    });
+                }
+            }
+        }
+        self.speech.ahead(jobs);
+    }
+
+    /// The path of a recording's file, below the folder of the configuration; or why it cannot be played.
+    fn recording(&self, file: &str) -> Result<PathBuf, String> {
+        let Some(folder) = &self.config_folder else {
+            return Err(
+                "this node plays no files of its configuration: it was started without its folder"
+                    .into(),
+            );
+        };
+        crate::speech::recording(folder, file)
+    }
+
+    /// Asks for the sound of `message` in `language`, for an announcement as `said` says it: the recording of its text,
+    /// or the sound of the voice `voice`; or answers at once why it cannot be made. A recording that cannot be played
+    /// is said in the log, and the voice speaks instead.
     fn speak(
         &mut self,
         said: Said,
         message: &Message,
         language: Language,
-        voice: &ConfigKey,
+        voice: Option<&ConfigKey>,
     ) -> Option<Input> {
         let text = (self.messages.as_ref())
             .map_err(|reason| format!("the core's messages cannot be read: {reason}"))
             .and_then(|messages| messages.format(language, message));
-        let made = text.and_then(|text| match self.config.voices.get(voice) {
-            Some(voice) => Ok((voice.clone(), text)),
-            None => Err(format!("the configuration has no voice '{voice}' any more")),
-        });
         // A newer one of its kind takes the place of an older one, also when it fails at once: the older is not made if
         // its turn has not come, and not announced if it has.
         let at = (said.output.clone(), said.kind.clone());
         if let Some((_, older)) = self.speaking.remove(&at) {
             older.store(false, std::sync::atomic::Ordering::Release);
         }
-        match made {
-            Ok((voice, text)) => {
-                self.asked += 1;
-                let mut said = said;
-                said.number = self.asked;
-                let wanted = Arc::new(std::sync::atomic::AtomicBool::new(true));
-                self.speaking.insert(at, (said.number, wanted.clone()));
-                self.speech.ask(Job {
-                    voice,
-                    language,
-                    text: text.clone(),
-                    then: (said, text),
-                    wanted,
-                });
-                None
+        let text = match text {
+            Ok(text) => text,
+            Err(reason) => return Some(not_said(said, Unspoken::NotMade(reason))),
+        };
+        let recorded = (language, text.trim().to_owned());
+        if let Some(recording) = self.config.recordings.get(&recorded) {
+            match self.recording(&recording.file) {
+                Ok(path) => {
+                    let form = Form::LocalFile {
+                        path: path.to_string_lossy().into_owned(),
+                        encoding: recording.encoding.clone(),
+                    };
+                    return Some(announced(said, form, text, 0));
+                }
+                Err(reason) => self.log.push(format!(
+                    "the recording of '{text}' in '{language}', '{}', cannot be played: {reason}",
+                    recording.file
+                )),
             }
-            Err(reason) => Some(Input::NotSaid {
-                output: said.output,
-                surface: said.surface,
-                reason: Unspoken::NotMade(reason),
-            }),
         }
+        let Some(voice) = voice else {
+            return Some(not_said(said, Unspoken::NoVoice));
+        };
+        let Some(voice) = self.config.voices.get(voice).cloned() else {
+            let reason = format!("the configuration has no voice '{voice}' any more");
+            return Some(not_said(said, Unspoken::NotMade(reason)));
+        };
+        self.asked += 1;
+        let mut said = said;
+        said.number = self.asked;
+        let wanted = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        self.speaking.insert(at, (said.number, wanted.clone()));
+        self.speech.ask(Job {
+            voice,
+            language,
+            text: text.clone(),
+            then: Sound::Said(said, text),
+            wanted,
+        });
+        None
     }
 
     /// Announces the sounds the engines made, and gives the core the reason of those they could not make.
@@ -1064,8 +1170,22 @@ impl Node {
         }
     }
 
-    fn spoken(&mut self, made: Made<(Said, String)>) {
-        let (said, title) = made.then;
+    fn spoken(&mut self, made: Made<Sound>) {
+        let (said, title) = match made.then {
+            Sound::Said(said, title) => (said, title),
+            // Why a sound made ahead for the configuration as it is could not be made is worth a line; it is made
+            // again when it is said.
+            Sound::Ahead(asked) => {
+                if let (Err(reason), false, true) =
+                    (made.result, made.skipped, asked == self.ahead_asked)
+                {
+                    self.log.push(format!(
+                        "a sound made ahead of time cannot be made: {reason}"
+                    ));
+                }
+                return;
+            }
+        };
         let at = (said.output.clone(), said.kind.clone());
         // The time its sound took is time it waited.
         let waited = u64::try_from(said.asked.elapsed().as_millis()).unwrap_or(u64::MAX);
@@ -1089,30 +1209,17 @@ impl Node {
             self.speaking.remove(&at);
         }
         let input = match result {
-            Ok(path) => Input::Announce {
-                request: jukelet_core::announce::Request {
-                    output: said.output,
-                    clip: jukelet_core::announce::Clip {
-                        forms: vec![Form::LocalFile {
-                            path: path.to_string_lossy().into_owned(),
-                            encoding: Encoding {
-                                container: "wav".parse().ok(),
-                                codec: "pcm".parse().ok(),
-                            },
-                        }],
-                        title,
+            Ok(path) => {
+                let form = Form::LocalFile {
+                    path: path.to_string_lossy().into_owned(),
+                    encoding: Encoding {
+                        container: "wav".parse().ok(),
+                        codec: "pcm".parse().ok(),
                     },
-                    kind: said.kind,
-                    priority: said.priority,
-                    within_ms: said.within_ms - waited,
-                    surface: said.surface,
-                },
-            },
-            Err(reason) => Input::NotSaid {
-                output: said.output,
-                surface: said.surface,
-                reason,
-            },
+                };
+                announced(said, form, title, waited)
+            }
+            Err(reason) => not_said(said, reason),
         };
         self.step(input);
     }
@@ -1447,6 +1554,7 @@ impl Node {
         // The shift changes what the devices are sent, not what is drawn or served.
         let sent_elsewhere = hidden || shifts(&self.config) != shifts(config) || !placed.is_empty();
         self.config = config.clone();
+        self.ahead_due = true;
         if let Some(zone) = zone {
             // The core is told the offset of the new zone at the next tick.
             self.zone = zone;
@@ -1971,6 +2079,9 @@ impl Node {
         self.take_pictures();
         self.take_pin_checks();
         self.take_requests();
+        if self.ahead_due {
+            self.make_ahead();
+        }
         self.take_speech();
         let mut handled = 0;
         loop {
@@ -2725,7 +2836,7 @@ impl Node {
                         asked: std::time::Instant::now(),
                         number: 0,
                     };
-                    if let Some(answer) = self.speak(said, &message, language, &voice) {
+                    if let Some(answer) = self.speak(said, &message, language, voice.as_ref()) {
                         checked.push(answer);
                     }
                 }
@@ -4573,6 +4684,32 @@ fn read_whole(store: &dyn Store, collection: &str) -> Result<Vec<Record>, StoreE
 }
 
 /// The picture a tile shows as its icon, if it shows one.
+/// The announcement of a sound in `form`, as `said` asked for it, which waited `waited` ms for its sound.
+fn announced(said: Said, form: Form, title: String, waited: u64) -> Input {
+    Input::Announce {
+        request: jukelet_core::announce::Request {
+            output: said.output,
+            clip: jukelet_core::announce::Clip {
+                forms: vec![form],
+                title,
+            },
+            kind: said.kind,
+            priority: said.priority,
+            within_ms: said.within_ms.saturating_sub(waited),
+            surface: said.surface,
+        },
+    }
+}
+
+/// Why what `said` asked for is not announced.
+fn not_said(said: Said, reason: Unspoken) -> Input {
+    Input::NotSaid {
+        output: said.output,
+        surface: said.surface,
+        reason,
+    }
+}
+
 fn picture_of(tile: &Tile) -> Option<&ImageRef> {
     match &tile.icon {
         Some(Icon::Picture { image, .. }) => Some(image),
