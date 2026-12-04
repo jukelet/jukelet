@@ -4,6 +4,7 @@
 mod common;
 
 use common::*;
+use jukelet_api::surface::Screen;
 use jukelet_core::Event;
 use jukelet_core::Refusal;
 use jukelet_core::rules::FeedbackBadge;
@@ -13,6 +14,7 @@ use jukelet_host::node::{Node, READ_CLOCK_EVERY};
 use jukelet_host::storage::SqliteStore;
 use serde_json::json;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// 2026-12-03 12:00 UTC.
 const NOON: u64 = 1_796_299_200_000;
@@ -289,4 +291,93 @@ fn the_daily_count_limit_closes_the_items_once_it_is_reached() {
 fn a_daily_count_limit_of_zero_closes_the_items_at_once() {
     let (mut node, plugins) = start("zero", 0);
     assert!(limited(&play_sam(&mut node, &plugins)));
+}
+
+/// The PoC's story limit, as V-8 asks it of 0.3's exit criterion (row G3): the built-in template, not a rule written
+/// for the test, with its default grace period. A story heard for less than the grace period, as a mistaken press is,
+/// does not count; one heard for longer does, and then the category is closed: its key and its stories show 🌙 and a
+/// press on either is refused, while what is outside the category still plays. The voice message waits for row D4.
+#[test]
+fn the_pocs_story_limit_is_the_daily_count_limit_template() {
+    let document = household(
+        r#"rules:
+  stories-a-day:
+    scope: { profile: family }
+    template: daily-count-limit
+    with: { limit: 1, items: [ { source: catalogue, path: sam } ] }
+"#,
+    )
+    .replacen(
+        "album: { order: 30, item: { source: catalogue, path: album } }",
+        "category: { order: 30, item: { source: catalogue, path: sam } }",
+        1,
+    );
+    assert!(
+        document.contains("category:"),
+        "the fixture has an album key"
+    );
+    let config = parse(&document, "home.yaml").unwrap();
+    let folder = folder("story-limit");
+    let store = Box::new(SqliteStore::open(folder.join("state.db")).unwrap());
+    let plugins = Simulators::default();
+    let mut node =
+        Node::start_keeping(&folder, store, &config, &plugins, None).expect("the node starts");
+    node.use_clock(Box::new(Noon));
+    let surface = plugins.surface.borrow().clone().unwrap();
+    let output = plugins.output.borrow().clone().unwrap();
+    // Presses a key of the first row and lets the output start what it asked for; what the node said.
+    let press = |node: &mut Node, column: u8, heard: Duration| {
+        surface.borrow_mut().press("deck", 0, column).unwrap();
+        node.pump();
+        for _ in 0..2 {
+            output.borrow_mut().tick();
+            node.pump();
+        }
+        node.advance(heard);
+        node.take_events()
+    };
+    let refused = |events: &[Event]| {
+        events.iter().any(|event| {
+            matches!(
+                event,
+                Event::PlayRefused { reason: Refusal::Restricted { rule, feedback }, .. }
+                    if rule.to_string() == "stories-a-day" && feedback.badge == FeedbackBadge::Limit
+            )
+        })
+    };
+    let counted = |events: &[Event]| {
+        (events.iter()).any(|event| matches!(event, Event::Counted { count: 1, .. }))
+    };
+    let moons = |node: &Node| -> Vec<String> {
+        let shown = node
+            .screen(&Screen {
+                surface: "deck".parse().unwrap(),
+            })
+            .unwrap();
+        (shown.keys.into_iter())
+            .filter(|key| key.text.contains("limit reached"))
+            .map(|key| key.label)
+            .collect()
+    };
+    const SAM: u8 = 0;
+    const RADIO: u8 = 1;
+    const CATEGORY: u8 = 2;
+
+    // A story pressed by mistake and left after 30 s, within the 60 s of grace, does not count.
+    let mistake = press(&mut node, SAM, Duration::from_secs(30));
+    assert!(!refused(&mistake) && !counted(&mistake), "{mistake:?}");
+    let radio = press(&mut node, RADIO, Duration::from_secs(5));
+    assert!(!counted(&radio), "{radio:?}");
+    assert!(moons(&node).is_empty());
+
+    // The story played again and heard past the grace period counts, and closes the category.
+    let story = press(&mut node, SAM, Duration::from_secs(61));
+    assert!(!refused(&story) && counted(&story), "{story:?}");
+    assert_eq!(moons(&node), ["Wielki pożar", "Strażak Sam"]);
+
+    // Neither the story nor its category is let in; the radio, outside the category, still plays.
+    assert!(refused(&press(&mut node, SAM, Duration::ZERO)));
+    assert!(refused(&press(&mut node, CATEGORY, Duration::ZERO)));
+    assert!(!refused(&press(&mut node, RADIO, Duration::ZERO)));
+    assert_eq!(moons(&node), ["Wielki pożar", "Strażak Sam"]);
 }
