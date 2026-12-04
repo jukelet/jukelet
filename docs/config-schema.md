@@ -1157,6 +1157,15 @@ rules:
     tree of the configuration is inside its parents there, whose keys do not say so. `nodes: []` is an error.
 - `feedback: { badge }` is `limit`, `lock` or `max`; without it `lock` for `play` and `explore` and `max` for
   `volume.max` (D97). `explore` does not take `max`.
+- Since row B4 (D145), a `play: deny` whose feedback is `limit` shows before a press: the key of an item it denies to
+  the active profile shows 🌙 (the badge `limit`) while it does, and so does the key of a folder or another container
+  it denies, of a collection whose items it all denies (or the container whose entries it lists; never one of
+  favourites), and of a screen of the library whose keys that play or open something are all items so denied, with
+  at least one. A press does not enter such a container, collection or screen: it is refused with the rule and its
+  feedback (`Event::PlayRefused`, `Event::ScreenRefused`), and the rule log keeps it (`command: open` with the screen
+  for a screen). The 🌙 follows the rule: it comes when a count reaches the limit or a window opens, and goes with
+  another profile or the next day. `lock` and `max` show only when a press meets them. Where several rules deny an
+  item, the first by key order gives its badge, as it gives the refusal.
 - Several restrictions on one key: any `play: deny` that selects an item refuses it, and the lowest `volume.max`
   holds; the rule named is the first by key order. A press on a denied item is refused (`Refusal::Restricted` with
   the rule and its feedback), the key is marked as refused and the log names the rule; a list of steps that would
@@ -1226,9 +1235,9 @@ rules:
     paused or interrupted by an announcement is not heard, and an item that ends before that, replaced, stopped or at
     its end, does not count (D107). Without it, an item counts as soon as it is heard. `grace` without `counter` is an
     error.
-  - The condition `{ counter: <name>, at-least: <n> }`, `n` from 1, holds while the acting profile has played at
-    least `n` items of that counter today; a counter that no rule keeps is an error. So a limit is a counter and a
-    `play: deny` of the same items at its count.
+  - The condition `{ counter: <name>, at-least: <n> }`, `n` from 0, holds while the acting profile has played at
+    least `n` items of that counter today, so `0` holds always (a limit of 0, D146); a counter that no rule keeps is
+    an error. So a limit is a counter and a `play: deny` of the same items at its count.
   - A count is of the household date (D108). Under an uncertain time the date does not move, so the count does not
     reset (S-27); when a trusted time brings another date, every count of the day before is dropped. Before the node
     has read any clock, nothing counts: an item heard then counts once there is a date. Counts are kept in the state
@@ -1308,8 +1317,68 @@ rules:
   station or a rule if asked; one answer reads at most a thousand entries and says where to read on (`more-after`).
   `jukelet rules log [--station <station>] [--rule <rule>]` prints it. The journal of blocked interactions is
   stamped with the time service's time and its confidence too, since 0.3.
-- Not yet: templates and spoken feedback (`template`, `say`; rows B4 and D4), modes (row B5) and other windows of a
-  counter; each is refused with an error.
+- Not yet: spoken feedback (`say`, row D4), modes (row B5), a counter of time and the fade and overrun of a limit
+  (row B4b), and other windows of a counter; each is refused with an error. Templates: see "Rule templates as built".
+
+### Rule templates as built
+
+Since row B4 of milestone 0.3 (D37, D131, D146), a rule may be made from a template: a rule with holes, which the
+release brings in the layer `defaults` and a household may write too. The PoC's story limit, three stories a day
+counted after a minute, with 🌙 on the closed stories:
+
+```yaml
+rules:
+  mia-stories:
+    scope: { profile: mia }
+    template: daily-count-limit
+    with: { limit: 3, items: [ { source: files, path: Bajki } ] }
+```
+
+- A rule made from a template writes `template`, the template's name, `with`, the values of its parameters, and its
+  own `scope`; nothing else. When the configuration is read, the rule the template makes takes its place, before
+  anything else reads the rules: `jukelet config show` shows that rule, with its values where the rule is written.
+  What is wrong with the values is said at `rules.<rule>.with`; what is wrong with the rule made is said at its path,
+  "in the rule the template makes". A rule whose template is missing or wrong is not made.
+- The built-in templates (D146), in `crates/jukelet-host/src/config/defaults.yaml`:
+
+  | Template | Parameters | What it does |
+  |---|---|---|
+  | `daily-count-limit` | `limit` (0 to 50), `items`, `types`, `grace` (`60s`; `0s` to `600s`), `automatic-starts` (`true`) | Keeps a counter named after the rule; once the profile has played `limit` of the items today, they are denied with the badge `limit`. 0 denies them at once |
+  | `quiet-hours` | `from`, `until`, `items`, `types` | Denies the items (every item without `items` and `types`) between the two times, with the badge `limit` |
+  | `volume-ceiling-by-time` | `from`, `until`, `percent` (0 to 100) | `volume.max` between the two times |
+  | `schedule` | `at`, `days`, `item`, `catch-up` | Plays the item at the time of day |
+  | `return-to-default-profile` | `at`, `days`, `profile` | Switches the station to the profile at the time of day |
+
+  `items`, `types`, `days` and `catch-up` may be left out; the others without a default must be given. The time limit
+  and the sleep timer come with row B4b.
+- A template is written in the section `rule-templates`:
+
+  ```yaml
+  rule-templates:
+    no-album-after:
+      parameters:
+        from: { type: time }
+        album: { type: item }
+      rule:
+        if: { time-between: [$from, "06:00"] }
+        then:
+          - restrict: { play: deny, items: [$album] }
+            feedback: { badge: limit }
+  ```
+
+  - `parameters` names each parameter (lower-case letters, digits and hyphens, not `rule`) with its `type`: `number`
+    (a whole number), `boolean`, `duration` (`500ms`, `90s`, `20m`, `2h`, up to a day), `time` (`HH:MM`), `item` (an
+    item as a placement's `item` writes it), `items` (a list of them), `types` (a list of item types), `days` (a list
+    of `mon` to `sun`), `profile` and `key` (a key). It may have a `default`, or `optional: true`, and a number or a
+    duration `min` and `max`. Only the shape of a value is checked against its type; what it means, as whether a
+    profile exists, is checked in the rule made, as in any rule.
+  - `rule` is a rule without `scope`. A value of it that is a text `$<parameter>` is a hole, which the parameter's
+    value fills whole; `$rule` is the key of the rule made, which names a counter that is the rule's own. A hole is a
+    whole value, never part of a text. A hole of an optional parameter that is not given leaves out the field or the
+    entry of a list it stands for. Every hole names a parameter, and every parameter is used.
+  - A template of the household with the name of a built-in one merges with it as any value of a lower layer does
+    (ADR 0005): it may change a parameter or the rule, and `$remove: true` takes a parameter away.
+- Not built: the form description that the panel shows (0.5), and a message a template says (`say`, row D4).
 
 ### Messages as built
 
