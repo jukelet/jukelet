@@ -1,7 +1,8 @@
 //! The scenarios of milestone 0.2 (row H1 of `plan-0.2.md`) as tests of a node with the simulators of demo mode: a
 //! virtual Stream Deck XL of 32 keys, a simulated speaker whose volume can be set and a simulated source. Each test
-//! is named after its scenario and covers the criteria of 0.2; the criteria of 0.3 (limits, rules holding a ceiling)
-//! and of the card readers (S-02) wait for their milestones. S-18 is `one_screen_two_devices.rs`.
+//! is named after its scenario and covers the criteria of 0.2; the criteria of 0.3 that this room shows are here too
+//! (the limits of S-01 and S-31, and S-28), and the other scenarios of 0.3 are `scenarios_0_3.rs`. The card readers'
+//! criteria (S-02, S-28's card) wait for their milestone. S-18 is `one_screen_two_devices.rs`.
 
 mod common;
 
@@ -151,6 +152,11 @@ impl Room {
 
     fn labels(&self) -> Vec<String> {
         self.keys().into_iter().map(|shown| shown.text).collect()
+    }
+
+    /// The text of the key at `at`.
+    fn text_at(&self, at: usize) -> String {
+        self.keys()[at].text.clone()
     }
 
     /// The text of the key labelled `label`.
@@ -487,4 +493,84 @@ fn s_31_a_limit_refuses_the_press_as_a_whole() {
         "the log names the limit: {log:?}"
     );
     drop(room.plugins);
+}
+
+/// S-28, "Unlock mode holds on every path", without its card criterion (D38): the series is in unlock mode for Mia,
+/// and episode 5 is the first she has not finished. The series' screen shows episodes 1 to 5; episode 9 reached
+/// through the album it belongs to, through the source's tree or through a search of it is shown locked, and a press
+/// on it plays nothing.
+#[test]
+fn s_28_unlock_mode_holds_on_every_path() {
+    let document = HOUSEHOLD.replace(
+        "      leo: { order: 7, action: profile.switch, with: { profile: leo } }\n",
+        "      leo: { order: 7, action: profile.switch, with: { profile: leo } }
+      episodes: { order: 8, series-entries: sam, label: Episodes }
+      album: { order: 9, item: { source: catalogue, path: sam }, label: Album }
+      browse: { order: 10, explore: catalogue/sam, label: Browse }
+",
+    ) + "rules:
+  sam-in-order:
+    scope: { profile: mia }
+    then:
+      - restrict: { unlock: [sam] }
+";
+    assert!(
+        document.contains("label: Browse"),
+        "the fixture no longer has Leo's key"
+    );
+    let mut room = room(&document, 30);
+    for n in 1..=4 {
+        (room.node)
+            .finish_progress(&Finish {
+                profile: key("mia"),
+                item: item(&format!("sam/{n}")),
+            })
+            .unwrap();
+    }
+    room.node.pump();
+    let wait = |room: &mut Room| {
+        for _ in 0..4 {
+            room.node.advance(Duration::from_millis(100));
+        }
+    };
+
+    // The series' screen shows episodes 1 to 5, after the key back.
+    room.press("Episodes");
+    let shown: Vec<String> = room
+        .labels()
+        .into_iter()
+        .filter(|text| !text.is_empty())
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            "↩",
+            "Odcinek 1, finished",
+            "Odcinek 2, finished",
+            "Odcinek 3, finished",
+            "Odcinek 4, finished",
+            "Odcinek 5"
+        ]
+    );
+    room.press("↩");
+
+    // Episode 9 by the album it belongs to, by the source's tree and by a search there: locked, and refused.
+    for path in [&["Album"][..], &["Browse"], &["Browse", "🔍", "O"]] {
+        for label in path {
+            room.press(label);
+            wait(&mut room);
+        }
+        assert_eq!(room.text("Odcinek 9"), "Odcinek 9, locked", "{path:?}");
+        assert_eq!(room.text("Odcinek 5"), "Odcinek 5", "{path:?}");
+        room.press("Odcinek 9");
+        assert_eq!(
+            room.text("Odcinek 9"),
+            "Odcinek 9, cannot be played, locked",
+            "{path:?}"
+        );
+        assert_eq!(room.asked(), None, "{path:?}: nothing plays");
+        while room.text_at(0) == "↩" {
+            room.press("↩");
+        }
+    }
 }
