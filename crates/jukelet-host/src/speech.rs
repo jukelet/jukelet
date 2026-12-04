@@ -327,6 +327,14 @@ fn work<T>(
         };
         if result.as_ref().is_err_and(|reason| reason == GAVE_WAY) {
             ahead.push_front(sent);
+            // The sound to be said is counted before it is sent: it is waited for, so that the engine of the one
+            // made ahead is not started again and stopped until it comes.
+            while said.is_empty() {
+                match taken.recv() {
+                    Ok(sent) => ahead_or_said(sent, &mut said, &mut ahead),
+                    Err(_) => return,
+                }
+            }
             continue;
         }
         let then = sent.job.then;

@@ -2591,7 +2591,9 @@ impl Node {
                                 // A newer one of its kind is said instead.
                                 Unspoken::Replaced => String::new(),
                                 Unspoken::NoVoice => {
-                                    "the profile has no voice, nor has the household".to_owned()
+                                    "the profile has no voice, nor has the household, and the text no \
+                                     recording"
+                                        .to_owned()
                                 }
                                 Unspoken::NotMade(reason) => {
                                     format!("its sound cannot be made: {reason}")

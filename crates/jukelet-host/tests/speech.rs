@@ -119,7 +119,8 @@ fn a_sound_that_cannot_be_made_or_a_profile_without_a_voice_is_said_in_the_log()
     let said = home.node.take_log();
     assert!(
         said.contains(
-            &"cannot speak now on the output 'browser/tab': the profile has no voice, nor has the household"
+            &"cannot speak now on the output 'browser/tab': the profile has no voice, nor has the household, \
+              and the text no recording"
                 .to_owned()
         ),
         "{said:?}"
