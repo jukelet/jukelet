@@ -6,11 +6,22 @@ home already has. A browser and AI agents manage the same device.
 
 ## Status
 
-The specification and the architecture are written, and milestone M0 of the [roadmap](docs/roadmap.md) is being
-built: a walking skeleton with simulated devices. Nothing here can be installed for a household yet.
+Milestones M0, 0.1 and 0.2 of the [roadmap](docs/roadmap.md) are built, and 0.3 (rules and voice) is under way;
+[`docs/plan-0.3.md`](docs/plan-0.3.md) says what of it is done. There is no release yet: Jukelet is built from
+source, for people who want to try it or help to build it, not yet for a household that wants a finished device.
 
-What runs today is the demo: a node with a virtual control surface, a simulated output and a few generated
-tunes, started with one command after cloning. It needs no account, no device and no network.
+What a node does today:
+
+- shows tiles on a Stream Deck with 15 or 32 keys, and the same surface in a browser;
+- plays on Sonos speakers and on the sound device of the machine it runs on;
+- plays local files, internet radio (configured stations and the radio-browser directory) and podcasts;
+- keeps profiles for the people of a household, series that continue where they stopped, favourites, gestures
+  and collections;
+- reads its configuration from YAML files and applies an edit while it runs.
+
+[CONTRIBUTING.md](CONTRIBUTING.md) says how to run a node with these devices. The quickest way to see Jukelet is
+the demo: a node with a virtual control surface, a simulated output and a few generated tunes, started with one
+command after cloning. It needs no account, no device and no network.
 
 ```sh
 cargo demo
