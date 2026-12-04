@@ -72,6 +72,8 @@ pub(crate) struct Schedules {
     known: Option<BTreeSet<ConfigKey>>,
     /// For a rule that was not known, when the node first saw it: it looks from there.
     since: BTreeMap<ConfigKey, u64>,
+    /// The time of the first reading the schedules were passed with since the node started.
+    first_ms: Option<u64>,
 }
 
 impl Schedules {
@@ -80,6 +82,10 @@ impl Schedules {
     pub(crate) fn pass(&mut self, rules: &Rules, now: &Now) -> Passed {
         let trusted = now.confidence == Confidence::Trusted;
         let any_from = *self.any_ms.get_or_insert(now.unix_ms);
+        self.first_ms.get_or_insert(now.unix_ms);
+        // Before any trusted reading the first reading starts the span, uncertain or not: it is the best the node knows
+        // of when it started, and a node without a clock of its own starts on an uncertain time, which is what a
+        // catch-up after synchronisation is for.
         let trusted_from = *self.trusted_ms.get_or_insert(now.unix_ms);
         let mut passed = Passed::default();
         let mut changed = false;
@@ -161,12 +167,12 @@ impl Schedules {
                             .map_or(kept.trusted_ms, |ms| ms.min(kept.trusted_ms)),
                     );
                     self.any_ms = Some(self.any_ms.map_or(kept.any_ms, |ms| ms.min(kept.any_ms)));
-                    // A rule the record does not name is new, and starts where the node first saw it.
+                    // A rule the record does not name is new, and starts where the node first saw it: at the first
+                    // reading since it started, which came before the record.
                     let seen = self.known.take().unwrap_or_default();
                     for rule in seen.difference(&kept.rules) {
-                        self.since
-                            .entry(rule.clone())
-                            .or_insert(self.any_ms.unwrap_or_default());
+                        let first = self.first_ms.unwrap_or_default();
+                        self.since.entry(rule.clone()).or_insert(first);
                     }
                     self.known = Some(kept.rules);
                 }

@@ -278,7 +278,7 @@ impl Playback {
             });
         }
         self.notes.extend(session.note(true));
-        if session.audible.is_some() && !session.detached {
+        if session.audible.is_some() {
             self.lived.push(super::Lived {
                 output: output.clone(),
                 item,

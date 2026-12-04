@@ -631,7 +631,7 @@ impl Playback {
         let start_ms = if live { 0 } else { start_ms };
         if let Some(replaced) = &attached.playing {
             self.notes.extend(replaced.note(true));
-            if replaced.audible.is_some() && !replaced.detached {
+            if replaced.audible.is_some() {
                 self.lived.push(Lived {
                     output: output.clone(),
                     item: replaced.asked.item,
