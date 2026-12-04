@@ -1,7 +1,9 @@
 //! The persistent cache of what sources said of their items (NF-OFF-3, D43): a folder `cache` in the state folder,
 //! with a file for each item in `items`, so that the tiles of library screens have the titles and the forms their
 //! sources gave them when the sources cannot be reached, after a restart too; and beside it the item's artwork, as
-//! its source gave it.
+//! its source gave it. Beside them, a file for each node of a source's tree that was listed, its child nodes and
+//! entries, so that an exploration screen opens at once as it was, and while its source cannot be reached (F-EXP-9,
+//! D117).
 //!
 //! The cache may be deleted, whole or file by file, without losing anything a listener did: what is missing is asked
 //! of the sources again. A description is kept for [`LIVES`], as the plugin contract gives no lifetime of its own yet,
@@ -9,9 +11,10 @@
 //! wear the card of a board. The folder is kept under its bound by dropping the files that were used least recently
 //! first: a file is used when it is written or read, marked so at most once a day.
 
-use jukelet_domain::id::ItemId;
+use jukelet_domain::id::{ConfigKey, ItemId, Slug};
 use jukelet_domain::item::{Item, ItemType, Policy};
 use jukelet_domain::playback::{Encoding, Form, Scheme};
+use jukelet_domain::tree::Node;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::Write as _;
@@ -239,6 +242,71 @@ impl Cache {
     }
 
     /// Why a picture could not be kept, if that was not said yet.
+    /// The file of what a node of a source's tree listed, `None` for the tree's roots: named by a digest of the source
+    /// and the node, as a node's key may be any text. A source's key has no `/`, so the roots and a node differ.
+    fn node_file(&self, source: &ConfigKey, node: Option<&str>) -> PathBuf {
+        let kind: Slug = "tree-node".parse().expect("a valid slug");
+        let at = match node {
+            Some(key) => format!("{source}/{key}"),
+            None => source.to_string(),
+        };
+        self.items
+            .join(format!("node-{}.json", ItemId::derive(&kind, &at)))
+    }
+
+    /// What the cache holds of what a node of a source's tree listed at `now` (D117), if it holds it and its life is
+    /// not over; a file that cannot be read, or whose life is over, is removed, as an item's is.
+    pub fn node(
+        &self,
+        source: &ConfigKey,
+        node: Option<&str>,
+        now: SystemTime,
+    ) -> Option<(Vec<Node>, Vec<Entry>)> {
+        let path = self.node_file(source, node);
+        let kept = (fs::read(&path).ok())
+            .and_then(|text| serde_json::from_slice::<KeptNode>(&text).ok())
+            // A file of another node, renamed by hand, is not this one's.
+            .filter(|kept| kept.source == source.to_string() && kept.node.as_deref() == node)
+            .filter(|kept| !over(kept.kept_s, now));
+        let listing = kept.and_then(|kept| kept.listing.read());
+        match listing {
+            Some(_) => touch(&path),
+            None => self.remove(&path),
+        }
+        listing
+    }
+
+    /// Keeps what a node of a source's tree listed at `now`, unless the cache holds the same and half its life is not
+    /// over, as an item's description is kept.
+    pub fn keep_node(
+        &self,
+        source: &ConfigKey,
+        node: Option<&str>,
+        nodes: &[Node],
+        entries: &[Entry],
+        now: SystemTime,
+    ) -> Result<(), String> {
+        let path = self.node_file(source, node);
+        let listing = KeptListing::of(nodes, entries);
+        if let Some(kept) =
+            (fs::read(&path).ok()).and_then(|text| serde_json::from_slice::<KeptNode>(&text).ok())
+            && kept.listing == listing
+            && (0..=(LIVES.as_secs() / 2) as i64)
+                .contains(&seconds(now).saturating_sub(kept.kept_s))
+        {
+            touch(&path);
+            return Ok(());
+        }
+        let kept = KeptNode {
+            kept_s: seconds(now),
+            source: source.to_string(),
+            node: node.map(str::to_owned),
+            listing,
+        };
+        let text = serde_json::to_vec(&kept).map_err(|error| error.to_string())?;
+        self.write(&path, &text, true)
+    }
+
     pub fn take_unsaid(&self) -> Option<String> {
         self.unsaid
             .lock()
@@ -327,6 +395,102 @@ fn touch(path: &Path) {
     }
     if let Ok(file) = fs::File::options().write(true).open(path) {
         let _ = file.set_modified(now);
+    }
+}
+
+/// An entry that a node of a source's tree listed, with where its source has it (D117).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Entry {
+    pub item: Item,
+    pub external: String,
+    /// Where its artwork is on the network, if its source gives an address.
+    pub artwork_url: Option<String>,
+    pub number: Option<(Option<u32>, u32)>,
+    /// When its source released it, in seconds since 1970 in UTC.
+    pub released: Option<i64>,
+}
+
+/// What a node of a source's tree listed, in a file of the cache.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+struct KeptNode {
+    /// When the source listed it, in seconds since 1970 in UTC, by the node's clock.
+    kept_s: i64,
+    source: String,
+    node: Option<String>,
+    listing: KeptListing,
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+struct KeptListing {
+    nodes: Vec<KeptChild>,
+    entries: Vec<KeptEntry>,
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+struct KeptChild {
+    key: String,
+    name: String,
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+struct KeptEntry {
+    item: Described,
+    external: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    artwork_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    number: Option<(Option<u32>, u32)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    released: Option<i64>,
+}
+
+impl KeptListing {
+    fn of(nodes: &[Node], entries: &[Entry]) -> Self {
+        Self {
+            nodes: (nodes.iter())
+                .map(|node| KeptChild {
+                    key: node.key.clone(),
+                    name: node.name.clone(),
+                })
+                .collect(),
+            entries: (entries.iter())
+                .map(|entry| KeptEntry {
+                    item: Described::of(&entry.item),
+                    external: entry.external.clone(),
+                    artwork_url: entry.artwork_url.clone(),
+                    number: entry.number,
+                    released: entry.released,
+                })
+                .collect(),
+        }
+    }
+
+    /// The listing as it was kept; none when an entry has words the domain does not take any more, as after a change
+    /// of the program, so that the whole node is asked of its source again.
+    fn read(self) -> Option<(Vec<Node>, Vec<Entry>)> {
+        let nodes = (self.nodes.into_iter())
+            .map(|child| Node {
+                key: child.key,
+                name: child.name,
+            })
+            .collect();
+        let entries = (self.entries.into_iter())
+            .map(|entry| {
+                let id = entry.item.id.parse().ok()?;
+                Some(Entry {
+                    item: entry.item.to_item(id)?,
+                    external: entry.external,
+                    artwork_url: entry.artwork_url,
+                    number: entry.number,
+                    released: entry.released,
+                })
+            })
+            .collect::<Option<_>>()?;
+        Some((nodes, entries))
     }
 }
 
@@ -532,6 +696,49 @@ mod tests {
     }
 
     const DAY: Duration = Duration::from_secs(24 * 3600);
+
+    #[test]
+    fn what_a_node_listed_is_kept_for_that_node_until_its_life_is_over() {
+        let cache = Cache::open(&folder("node")).unwrap();
+        let now = UNIX_EPOCH + Duration::from_secs(1_796_299_200);
+        let source: ConfigKey = "radio".parse().unwrap();
+        let nodes = vec![Node {
+            key: "tag/jazz".into(),
+            name: "Jazz".into(),
+        }];
+        let entries = vec![Entry {
+            item: station("Trójka"),
+            external: "trojka".into(),
+            artwork_url: Some("https://images.example/trojka.png".into()),
+            number: Some((None, 3)),
+            released: Some(1_796_000_000),
+        }];
+        assert_eq!(cache.node(&source, Some("tags"), now), None);
+        cache
+            .keep_node(&source, Some("tags"), &nodes, &entries, now)
+            .unwrap();
+        assert_eq!(
+            cache.node(&source, Some("tags"), now + 29 * DAY),
+            Some((nodes.clone(), entries.clone()))
+        );
+        // The roots and another node of the source, and the node of another source, are not that node.
+        assert_eq!(cache.node(&source, None, now), None);
+        assert_eq!(cache.node(&source, Some("tag"), now), None);
+        assert_eq!(
+            cache.node(&"files".parse().unwrap(), Some("tags"), now),
+            None
+        );
+        cache.keep_node(&source, None, &nodes, &[], now).unwrap();
+        assert_eq!(
+            cache.node(&source, None, now),
+            Some((nodes.clone(), Vec::new()))
+        );
+        assert_eq!(cache.node(&source, Some("tags"), now + 31 * DAY), None);
+        assert!(
+            !cache.node_file(&source, Some("tags")).exists(),
+            "a file whose life is over is removed"
+        );
+    }
 
     #[test]
     fn an_item_is_kept_and_read_back_as_it_was_until_its_life_is_over() {

@@ -177,3 +177,99 @@ fn a_change_of_the_requests_a_second_alone_keeps_the_source_it_had() {
         "the new rate counts at once"
     );
 }
+
+fn cache_folder(test: &str) -> std::path::PathBuf {
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("tree-cache")
+        .join(test);
+    let _ = std::fs::remove_dir_all(&path);
+    std::fs::create_dir_all(&path).unwrap();
+    path
+}
+
+/// The catalogue with a second story in the folder "Strażak Sam".
+fn grown() -> jukelet_plugin_simulators::SimulatedSource {
+    use jukelet_plugin_simulators::{Node as Entry, SimulatedSource};
+    SimulatedSource::new(vec![Entry::folder(
+        "sam",
+        "Strażak Sam",
+        vec![
+            Entry::track("sam/1", "Wielki pożar", stream("http://files/sam-1.mp3")),
+            Entry::track("sam/2", "Kot na drzewie", stream("http://files/sam-2.mp3")),
+        ],
+    )])
+}
+
+#[test]
+fn a_node_listed_once_is_shown_as_the_cache_kept_it_while_its_source_is_out_of_reach() {
+    let folder = cache_folder("out-of-reach");
+    let mut first = household_in(DOCUMENT, &folder, Simulators::default());
+    first.press(0, 1);
+    assert_eq!(labels(&shown(&first)), ["Wielki pożar"]);
+    drop(first);
+    let plugins = Simulators::default();
+    plugins.offline.set(true);
+    let mut home = household_in(DOCUMENT, &folder, plugins);
+    home.node.take_log();
+    home.press(0, 1);
+    let sam = shown(&home);
+    assert_eq!(sam.screen.to_string(), "@tree/catalogue/sam");
+    assert_eq!(labels(&sam), ["Wielki pożar"]);
+    assert_eq!(
+        home.node.take_log(),
+        [
+            "the tree of source 'catalogue' did not list the node 'sam': Unreachable(\"the catalogue does not answer\"); \
+             it is shown as the cache kept it"
+        ]
+    );
+    // What the cache kept plays as what the source listed would.
+    let events = home.press(0, 1);
+    assert!(
+        matches!(&events[..], [Event::PlayRequested { item: played, .. }] if *played == item("sam/1")),
+        "{events:?}"
+    );
+}
+
+#[test]
+fn a_node_is_shown_at_once_as_the_cache_kept_it_and_again_as_its_source_answers() {
+    let folder = cache_folder("at-once");
+    let mut first = household_in(DOCUMENT, &folder, Simulators::default());
+    first.press(0, 1);
+    drop(first);
+    let mut home = household_in(DOCUMENT, &folder, Simulators::default());
+    home.plugins.waiting.set(2);
+    home.plugins.changed.set(Some(grown));
+    home.press(0, 1);
+    let sam = shown(&home);
+    assert_eq!(
+        sam.screen.to_string(),
+        "@tree/catalogue/sam",
+        "shown at once"
+    );
+    assert_eq!(labels(&sam), ["Wielki pożar"]);
+    for _ in 0..2 {
+        home.node.advance(Duration::from_millis(20));
+        home.node.pump();
+    }
+    assert_eq!(labels(&shown(&home)), ["Wielki pożar", "Kot na drzewie"]);
+    assert_eq!(home.node.take_log(), Vec::<String>::new());
+    // The cache now holds what the source answered.
+    drop(home);
+    let plugins = Simulators::default();
+    plugins.offline.set(true);
+    let mut home = household_in(DOCUMENT, &folder, plugins);
+    home.press(0, 1);
+    assert_eq!(labels(&shown(&home)), ["Wielki pożar", "Kot na drzewie"]);
+}
+
+#[test]
+fn a_node_never_listed_is_refused_while_its_source_is_out_of_reach_even_with_a_cache() {
+    let folder = cache_folder("never-listed");
+    let plugins = Simulators::default();
+    plugins.offline.set(true);
+    let mut home = household_in(DOCUMENT, &folder, plugins);
+    home.press(0, 1);
+    let shown = shown(&home);
+    assert_eq!(shown.screen, ScreenId::Library("stories".parse().unwrap()));
+    assert_eq!(shown.keys[1].live, Live::Refused);
+}

@@ -775,3 +775,42 @@ fn a_node_whose_entries_are_all_hidden_is_refused_too() {
         }]
     );
 }
+
+#[test]
+fn a_node_listed_again_is_shown_again_with_what_it_lists_now() {
+    let mut core = start(&config(json!({})));
+    open_stories(&mut core);
+    let sam = node("files/Stories/Strażak Sam");
+    core.step(press(1));
+    let listed = |entries: Vec<Item>| Input::NodeListed {
+        surface: DECK,
+        node: sam.clone(),
+        nodes: Vec::new(),
+        entries,
+        released: Default::default(),
+    };
+    let fire = item(FIRE, "Wielki pożar", ItemType::File, stream("fire"));
+    core.step(listed(vec![fire.clone()]));
+    // The source answers after the cache: nobody waits, and the screen is made again with its answer.
+    let tree = item(TREE, "Cat in a tree", ItemType::File, stream("tree"));
+    let outputs = core.step(listed(vec![fire.clone(), tree.clone()]));
+    assert_eq!(labels(&outputs), ["↩", "Wielki pożar", "Cat in a tree"]);
+    // An answer that would show nothing leaves what is shown.
+    let outputs = core.step(listed(Vec::new()));
+    assert!(shown(&outputs).is_none(), "{outputs:?}");
+    // Back on the node above, a node never opened is not made.
+    core.step(press(0));
+    let outputs = core.step(Input::NodeListed {
+        surface: DECK,
+        node: node("files/Other"),
+        nodes: Vec::new(),
+        entries: vec![tree],
+        released: Default::default(),
+    });
+    assert!(outputs.is_empty(), "{outputs:?}");
+    let outputs = core.step(listed(vec![fire]));
+    assert!(
+        shown(&outputs).is_none(),
+        "the surface shows another screen"
+    );
+}
