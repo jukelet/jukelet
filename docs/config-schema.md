@@ -1098,13 +1098,11 @@ rules:
 - `then` is a list of at least one effect, each a `restrict` with exactly one of:
   - `play: deny`, with an optional item filter (D95): `items`, references to items as a placement's `item` writes
     them, and `types`, item types (`track`, `album`, `folder`, `episode`, …). An item named selects itself and every
-    entry the node listed through it, at any depth; a type selects every item of that type; without either the
-    restriction selects every item. The node knows what an entry was listed through from listing it: an entry
-    reached without being listed through the folder named (a key, a favourite or a series of a folder inside it, or
-    an entry kept from before a restart whose folder the node has not listed again since) is selected only if it is
-    named or by its type. Episodes of a series are listed through their season and the series' container, also when
-    they are restored. Entries of a source's tree (row E1a) are not listed through a container, and are selected by
-    their type only;
+    item inside it, at any depth; a type selects every item of that type; without either the restriction selects
+    every item. An item is inside a container that its source says it is in (D99: the folders above a file, the feed
+    of an episode, the radio directory for its stations), however the node reaches it: from a list, a key or a
+    favourite of its own, a tree, or kept from before a restart. It is also inside what the node listed it through,
+    as the episodes of a series are through their season and the series' container, also when they are restored;
   - `volume.max`, from 0 to 100 per cent.
 - `feedback: { badge }` is `limit`, `lock` or `max`; without it `lock` for `play` and `max` for `volume.max` (D97).
 - Several restrictions on one key: any `play: deny` that selects an item refuses it, and the lowest `volume.max`
