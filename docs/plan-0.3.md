@@ -180,7 +180,7 @@ What the tracks share, and how they keep out of each other's way:
 | No. | Pull request | Hardware | Done |
 |---|---|---|---|
 | C1 | Scenes (F-ACT-5): the section `scenes`, named sequences on the executor of 0.2; a scene may call a scene, a cycle is an error; the step that stops playback after a time, which is a timer of B2 | no | |
-| C2 | HTTP actions and incoming webhooks (F-ACT-4, D45): named requests with method, headers and body, secrets from the identity data, the limits of threat model 4.11; a webhook as a trigger of a rule | no | |
+| C2 | HTTP actions and incoming webhooks (F-ACT-4, D45): named requests with method, headers and body, secrets from the identity data, the limits of threat model 4.11; a webhook as a trigger of a rule | no | In two pull requests. The first, HTTP actions: the section `http-requests` and the action `http.request` (config-schema.md, "HTTP requests as built"); secrets kept in `identity.json` and set with `jukeletd secret`; the host sends each request on a thread through the client of ADR 0031, which refuses this machine's addresses and reaches the local network, within 10 s, without following a redirect (a choice beyond 4.11, so that secrets go nowhere else) and with secrets left out of what is said; the outcome comes back as `Input::RequestDone` and the event `HttpRequestDone`, for the rule log of B2b. Tested in the core (reading, refusals, the effect and the outcome) and on a node against a server of the test on this machine; not against a real integration. The second, webhooks, is to come |
 
 ### D. Speech and announcements (ADR 0021; S-03)
 
