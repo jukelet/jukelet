@@ -14,25 +14,80 @@ criteria are not code: two weeks of use, and runs by hand against a real account
 
 ## 1. Where 0.4 starts
 
-This plan was written two milestones ahead, while 0.2 was being built (`main` at `1e0704b`). What follows is what
-0.2 and 0.3 are planned to leave, taken from their plans and not read in the code. **The first session of 0.4 reads
-`main` again and corrects this section and the stages** before any stage starts.
+This plan was written two milestones ahead, on 2026-12-01, while 0.2 was being built (`main` at `1e0704b`), from the
+plans of 0.2 and 0.3 and not from the code. Its first session read `main` again on 2026-12-04 (at `ecce4d5`) and
+corrected this section: the contract (`crates/jukelet-plugin-api/wit/plugin.wit`, version 0.8), the host, the core
+and the simulators were read, with `plan-0.1.md`, `plan-0.2.md` and `plan-0.3.md` as they are now. Milestone 0.2 is
+closed (row H3 of its plan). Of 0.3 the rows B5 (modes), D4 (what is said), G2 (the run by hand) and the rest of G1,
+G3 and G4 were not done on that day; 0.4 starts beside them. The bullets say what is there.
 
-- **From 0.2**: profiles, stations and the PIN; the behaviour cascade; owned sessions, progress, the queue in the
-  core, series; gestures, sequences, "oops"; favourites kept as listener state, their writing back to an account
-  waiting for a source that has favourites; `core.next` without the values `artist` and `group`, which wait for a
-  source that has artists (D32).
-- **From 0.3**: the rule engine with restrictions in the command gate; the time and connectivity services and the
-  persistent cache; the announcement service with content-policy flags in the contract, set so far by the
-  simulated source only; the tree provider port, generated screens, letter search, the request limiter with
-  priorities, exploration governed by the profile.
-- **Not there**: source accounts, the state "authorisation needed", any source that signs in, any output that is
-  driven through a service's API, foreign sessions, the item menu, pinning.
-- **Open from 0.1**: D3, the right to open a Stream Deck on Linux. On 2026-12-01 the deck of the reference
-  household was attached to a Linux machine on which the node has no right to the `hidraw` devices; the node has
-  not been run on a deck attached to Linux.
-- **What is known of Spotify** is in `open-questions.md`, section 1.1, and `risks.md`, R-01 to R-05 and R-15, as
-  read on 2026-11-29. Its rules changed four times in two years; A1 reads them again before anything is built.
+- **From 0.2**: profiles, stations and the PIN; the behaviour cascade, rungs 1 to 9; one owned session per output,
+  progress per profile and item, the queue in the core, series; gestures (short, long and double press), action
+  sequences, "oops". Favourites are a profile's, kept as listener state (`jukelet_core::favourite`); nothing writes
+  one back to a source, and the source contract has no function that could. `core.next` has `none`, `container`,
+  `series` and `shuffle`; `artist` and `group` wait for a source that has artists (D32).
+- **From 0.3**: rules with restrictions in the command gate (`play: deny`, `volume.max`, `explore: deny`, `unlock`),
+  triggers, one-off actions, timers, counters, scenes, HTTP actions and webhooks, the rule templates; the time and
+  connectivity services; the persistent cache of descriptions, artwork and listed nodes; the announcement service
+  and the speech service; the tree provider port, screens made from nodes, configured trees, letter search;
+  exploration governed by rules. Modes and rung 10 of the cascade are not built yet (row B5 of 0.3). Of row D4 of
+  0.3 the spoken refusals are built (pull request #185, merged on 2026-12-04); "what's this?" and "what's this
+  song?", which S-29 starts from, are not yet.
+- **Content-policy flags**: the contract's `item.policy` has one flag, `no-overlap` (contract 0.7), which the
+  simulated source can set (`Node::without_overlap`) and the announcement service obeys. "No alarm use", "metadata
+  must be shown" and a cache lifetime are not in the contract; ADR 0015 names them, and the draft of `plugin-api.md`
+  writes them (`no-alarm`, `metadata-required`, `cache-ttl-s`). Nothing in the core refuses a rule by a flag.
+- **The cache's lifetime**: an entry lives 30 days after its last use (D43, D117) and is asked again behind what is
+  shown. The contract gives no lifetime, so a source cannot shorten that (rows A3 and E3 of 0.3, "not done").
+- **The request limiter** is a budget of the host for each source (`requests-per-second`, 10 unless written, D118):
+  it counts the pages that exploration asks of a source's tree and of its containers, and playback is not counted
+  and never waits. It has no priorities beyond that, and it counts calls of the plugin, not the requests the plugin
+  makes of its service: a call that costs several requests there is one to the host. The contract's error
+  `rate-limited(seconds)` exists, and the host does not read it: it is handled as any other failure.
+- **The tree provider port** (ADR 0032, contract 0.6): `roots`, `child-nodes`, `entries` and `entries-by-prefix`,
+  each paged with a cursor, offered beside `source` (`Source::tree()`, the world `tree-source-plugin`). A search is
+  within one node, by the start of a word; a provider that cannot search answers `not-supported`, and the core then
+  filters the node's listing, of which it reads at most 500 child nodes and 500 entries (row E4 of 0.3). A node has
+  `explicit`, an item has not, and no restriction filters explicit entries (D123).
+- **The simulated source** (`sdk/simulators`) has a fixed catalogue of folders and tracks with a kind, a picture,
+  ancestors and `no-overlap`, and a tree of its folders. It has no accounts, no sign-in, no failure it can be told
+  to give, no artists and no search of its own.
+- **Outputs**: Sonos and the node's own output, driven by the node itself. An output declares the services whose
+  URIs its device plays (`accepted-forms.services`), and a form may be a `service-uri`; Sonos declares none, and no
+  source gives such a form. The core's resolution already matches forms against what a device accepts (ADR 0015);
+  nothing shows the matrix of F-OUT-5.
+- **Takeover**: a request that its output reports stopped away from its end is taken for a takeover, and the core
+  does not take the speaker back (row D3 of 0.2); the simulated output can be told that someone else plays. The
+  contract says nothing of what the other plays ("nothing is reported of what the other plays"), so the foreign
+  session of F-SES-8 has nothing to show until the contract tells it.
+- **Not there**: source accounts in what is built (the contract as built, the configuration that is read, the
+  core; the draft of `plugin-api.md` has `accounts` and an account with every call of a source); the state
+  "authorisation needed" (the contract's error `authorisation-needed` exists and nothing reads it); any source that
+  signs in; any output that is driven through a service's API; foreign sessions; the item menu; pinning; a program
+  in `tools/` that reads the PoC's configuration.
+- **A long press** is bound per placement (F-ACT-15), and row D4 of 0.3 gives a tile without a binding "what's
+  this?" on it (F-ACT-9). F-EXP-6 puts the item menu on a long press in exploration; E2 has to say which of the two
+  a long press does there.
+- **Open from 0.1**: D3, the right to open a Stream Deck on Linux. The plugin uses hidapi's `hidraw` backend
+  written in Rust on Linux; it is built there by CI and has never been run there, and the repository has no udev
+  rule (`CONTRIBUTING.md` only says that the right is needed). On 2026-12-01 the deck of the reference household was
+  attached to a Linux machine on which the node has no right to the `hidraw` devices.
+- **What is known of Spotify** is in `open-questions.md`, section 1.1, and `risks.md`, R-01 to R-05 and R-15, read
+  on 2026-11-29 and again by row A1 on 2026-12-04.
+
+What this changes in the rows, which are left as written and read with it:
+
+- **B1** brings accounts to the contract and to the simulated source, which has neither; the error
+  `authorisation-needed` is already there to be read.
+- **C1** adds three flags and a lifetime to the contract, a new version of it, and makes the cache obey the
+  lifetime; "the limiter of 0.3" does not count a service's requests or read `rate-limited`, so the row builds both:
+  the plugin counts its own requests, and the host waits as long as `rate-limited` says.
+- **C2** and **E1**: a search of the whole catalogue has no place in the port but a node of the plugin's own whose
+  `entries-by-prefix` asks the service; "the start of any word" is what the core's filter does, not what a service's
+  search promises.
+- **D4** needs the contract to say what plays when it is not Jukelet's request.
+- **D6** needs the flag "no alarm use" of C1, and S-29's "what's this song?" needs row D4 of 0.3.
+- **F3** has no udev rule to start from.
 
 The hardware pipeline is 0.5 (owner, 2026-12-01): 0.4 shows its hardware criteria once by hand, recorded in
 section 4. No test in CI reaches Spotify; CI runs the scenarios against the simulated source (roadmap, 0.4).
