@@ -150,8 +150,18 @@ fn variables(pattern: &fluent_syntax::ast::Pattern<&str>, names: &mut Vec<String
 mod tests {
     use super::*;
 
-    fn left(count: i64) -> Message {
-        Message::new("stories-left").with("count", Value::Number(count))
+    /// The formatter with the core's catalogues, and in each language one message more that only the tests know.
+    fn with(extra: &[(Language, &str)]) -> Messages {
+        let mut messages = Messages::new().unwrap();
+        for (language, text) in extra {
+            let resource =
+                FluentResource::try_new(format!("{}\n{text}\n", catalogue(*language))).unwrap();
+            let mut bundle = FluentBundle::new_concurrent(vec![language.tag().parse().unwrap()]);
+            bundle.set_use_isolating(false);
+            bundle.add_resource(resource).unwrap();
+            messages.bundles.insert(*language, bundle);
+        }
+        messages
     }
 
     #[test]
@@ -173,11 +183,7 @@ mod tests {
         for language in Language::ALL {
             for (key, names) in keys(language).unwrap() {
                 let message = (names.into_iter()).fold(Message::new(key), |message, name| {
-                    let value = match name.as_str() {
-                        "count" => Value::Number(3),
-                        _ => Value::Text("Kołysanka".into()),
-                    };
-                    message.with(name, value)
+                    message.with(name, Value::Text("Kołysanka".into()))
                 });
                 let said = messages.format(language, &message).unwrap();
                 assert!(!said.is_empty() && !said.contains('{'), "{said}");
@@ -187,26 +193,27 @@ mod tests {
 
     #[test]
     fn a_number_chooses_the_plural_of_its_language() {
-        let messages = Messages::new().unwrap();
-        let said = |language, count| messages.format(language, &left(count)).unwrap();
-        assert_eq!(
-            said(Language::En, 0),
-            "There are no stories left for today."
-        );
-        assert_eq!(said(Language::En, 1), "One story is left for today.");
-        assert_eq!(said(Language::En, 2), "2 stories are left for today.");
-        assert_eq!(
-            said(Language::Pl, 0),
-            "Na dziś nie zostało już żadnych bajek."
-        );
-        assert_eq!(
-            said(Language::Pl, 1),
-            "Na dziś została jeszcze jedna bajka."
-        );
-        assert_eq!(said(Language::Pl, 2), "Na dziś zostały jeszcze 2 bajki.");
-        assert_eq!(said(Language::Pl, 5), "Na dziś zostało jeszcze 5 bajek.");
-        assert_eq!(said(Language::Pl, 22), "Na dziś zostały jeszcze 22 bajki.");
-        assert_eq!(said(Language::Pl, 12), "Na dziś zostało jeszcze 12 bajek.");
+        let messages = with(&[
+            (
+                Language::En,
+                "minutes = { $count ->\n    [one] one minute\n   *[other] { $count } minutes\n}",
+            ),
+            (
+                Language::Pl,
+                "minutes = { $count ->\n    [one] jedna minuta\n    [few] { $count } minuty\n   *[many] { $count } minut\n}",
+            ),
+        ]);
+        let said = |language, count| {
+            let message = Message::new("minutes").with("count", Value::Number(count));
+            messages.format(language, &message).unwrap()
+        };
+        assert_eq!(said(Language::En, 1), "one minute");
+        assert_eq!(said(Language::En, 2), "2 minutes");
+        assert_eq!(said(Language::Pl, 1), "jedna minuta");
+        assert_eq!(said(Language::Pl, 2), "2 minuty");
+        assert_eq!(said(Language::Pl, 5), "5 minut");
+        assert_eq!(said(Language::Pl, 12), "12 minut");
+        assert_eq!(said(Language::Pl, 22), "22 minuty");
     }
 
     #[test]
@@ -222,25 +229,12 @@ mod tests {
 
     #[test]
     fn a_message_a_language_lacks_is_said_in_english() {
-        let mut messages = Messages::new().unwrap();
-        let mut bundle = FluentBundle::new_concurrent(vec!["pl".parse().unwrap()]);
-        bundle.set_use_isolating(false);
-        let only = "limit-reached = To była ostatnia bajka na dziś.".to_owned();
-        bundle
-            .add_resource(FluentResource::try_new(only).unwrap())
-            .unwrap();
-        messages.bundles.insert(Language::Pl, bundle);
+        let messages = with(&[(Language::En, "only-in-english = Only in English.")]);
         assert_eq!(
             messages
-                .format(Language::Pl, &Message::new("station-does-not-say"))
+                .format(Language::Pl, &Message::new("only-in-english"))
                 .unwrap(),
-            "This station does not say what it plays."
-        );
-        assert_eq!(
-            messages
-                .format(Language::Pl, &Message::new("limit-reached"))
-                .unwrap(),
-            "To była ostatnia bajka na dziś."
+            "Only in English."
         );
     }
 
@@ -252,11 +246,11 @@ mod tests {
             missing.unwrap_err(),
             "the messages in 'en' have no 'no-such-message'"
         );
-        let without = messages.format(Language::En, &Message::new("stories-left"));
+        let without = messages.format(Language::En, &Message::new("now-playing"));
         assert!(
             without
                 .unwrap_err()
-                .contains("'stories-left' in 'en' cannot be said")
+                .contains("'now-playing' in 'en' cannot be said")
         );
     }
 }

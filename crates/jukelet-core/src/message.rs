@@ -63,7 +63,7 @@ pub fn catalogue(language: Language) -> &'static str {
 /// A message of the core's catalogues and the values it is said with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Message {
-    /// The message's key in every catalogue, as `stories-left`.
+    /// The message's key in every catalogue, as `now-playing`.
     pub key: String,
     /// The values its placeables and its plural and select expressions take, by name.
     pub values: Vec<(String, Value)>,

@@ -1279,13 +1279,14 @@ which are Fluent files kept with the core, `crates/jukelet-core/messages/en.ftl`
 - The core names a message by its key and gives its values, numbers and texts; it formats nothing. A host formats it
   in the language the profile it speaks to is spoken to in, with the `fluent` crates, without the marks of
   bidirectional isolation that Fluent puts around a value, since the text is spoken. A number chooses the plural form
-  of the language (`2 bajki`, `5 bajek`). A message that the language has no text of is said in English.
+  of the language (`2 minuty`, `5 minut`). A message that the language has no text of is said in English.
 - That language comes from the profile's `language` as D119 resolves it, the profile's own, else the household's, else
   English: the catalogue of the tag's primary subtag, in any case (`pl`, `pl-PL` and `PL` are Polish), and English for
   a tag of any other language. Such a tag is no error: its letters still serve a search by letters (row E4).
 - Every catalogue has every message, with the same values; a test of the host says so, and that each is said in
-  every language. So far the catalogues hold what rows D3 and D4 speak first: what plays now, a station that does not
-  say, the last story of the day and how many are left.
+  every language. So far the catalogues hold what plays now and a station that does not say. The core's messages
+  assume nothing of what a household plays or counts: how a limit is spoken takes its words from the configuration
+  (row D4), not from the core.
 - Messages of the household, of packs and of plugins, and the WebUI's translations, are not read yet. On the Embedded
   variant, when it is built, only the core's messages are said (ADR 0034).
 
