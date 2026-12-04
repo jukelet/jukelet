@@ -469,7 +469,7 @@ and folders are its items (open point 6) |
 | `collections` | Static and smart collections (milestone 0.2, row G2): `name`, exactly one of `static` and `smart`, and `behaviours`, as "Collections as built" says; a placement takes one with `collection: <key>` |
 | `trees` | Trees the household writes (milestone 0.3, row E2; F-EXP-3): `roots`, each node with `key`, `name` and at least one of `children`, `items` and `from`, and `order`, as "Trees as built" says; a placement opens one with `explore: <tree>[/<node key>]` (D115) |
 | `items` | Behaviour values for single items, by their identifier, wherever they appear (ADR 0010, rungs 8 and 9; milestone 0.2, row C1): so far the overrides `core.label`, `core.icon` and `core.hidden` (F-SRC-6; row C2), as "Behaviours as built" says |
-| `rules` | Standing restrictions (milestone 0.3, row B1; ADR 0009): `scope`, `if` and `then` with `restrict` and `feedback`, since row B3 `counter` and `grace`, and since row B2 triggers and actions: `when`, `then` with `do` and `with`, `when-uncertain` and `catch-up`, as "Rules as built" says. Not read: `template` and `say` |
+| `rules` | Standing restrictions (milestone 0.3, row B1; ADR 0009): `scope`, `if` and `then` with `restrict` and `feedback` (`play`, `volume.max`, and since row E5 `explore`), since row B3 `counter` and `grace`, and since row B2 triggers and actions: `when`, `then` with `do` and `with`, `when-uncertain` and `catch-up`, as "Rules as built" says. Not read: `template` and `say` |
 
 Everything else in this document, and every unknown key, is refused with an error. A document never means less
 than it says: one that sets a limit must not load without the limit.
@@ -1107,7 +1107,8 @@ screens:
     does not search, as none of the sources of 0.3 does, is narrowed from what it listed. One that has not answered
     within 10 s is said in the log, and what it found so far is shown; a letter for which it found nothing asks again
     when it is pressed again.
-- Not yet: a profile's `exploration` (row E5), the icons of nodes, and sorting a node's entries by title; a key for
+- Rules govern which nodes a profile may explore (row E5), as "Rules as built" says.
+- Not yet: the icons of nodes, and sorting a node's entries by title; a key for
   names that start with a digit, and searching by typing on a phone or through MCP (F-EXP-4). A query that a source
   runs, as `query: { tags, language }` in section 5, is not built (D116).
 
@@ -1147,8 +1148,14 @@ rules:
     of an episode, the radio directory for its stations), however the node reaches it: from a list, a key or a
     favourite of its own, a tree, or kept from before a restart. It is also inside what the node listed it through,
     as the episodes of a series are through their season and the series' container, also when they are restored;
-  - `volume.max`, from 0 to 100 per cent.
-- `feedback: { badge }` is `limit`, `lock` or `max`; without it `lock` for `play` and `max` for `volume.max` (D97).
+  - `volume.max`, from 0 to 100 per cent;
+  - since row E5 (2026-12-04), `explore: deny`, with an optional filter of nodes (D123): `nodes`, the nodes of trees it
+    denies, and `except`, the only nodes it lets be explored, each written as a placement's `explore` writes it
+    (`<source>`, `<source>/<node key>`, or a node of a tree of the configuration). Without `nodes` it denies every
+    node. A node is inside another that is itself, that it was reached through, or of the same source whose key
+    continues the other's after `/`, as a folder is in the one above it; `<source>` holds the whole tree.
+- `feedback: { badge }` is `limit`, `lock` or `max`; without it `lock` for `play` and `explore` and `max` for
+  `volume.max` (D97).
 - Several restrictions on one key: any `play: deny` that selects an item refuses it, and the lowest `volume.max`
   holds; the rule named is the first by key order. A press on a denied item is refused (`Refusal::Restricted` with
   the rule and its feedback), the key is marked as refused and the log names the rule; a list of steps that would
@@ -1159,6 +1166,30 @@ rules:
   without a press. A ceiling that falls below the volume does not lower it (F-RULE-3). A volume key that goes no
   higher, and a `volume.set` above the ceiling, show the badge `max`.
 - The API's query `rules.explain` says what holds now for a station, a profile and optionally an item (D96).
+- Exploration (F-EXP-7, D123, D124). Mia may explore only the radio's branch for children, and nobody rock at night:
+
+  ```yaml
+  rules:
+    mia-children-only:
+      scope: { profile: mia }
+      then:
+        - restrict: { explore: deny, except: [radio/tag/children] }
+    no-rock-at-night:
+      scope: household
+      if: { time-between: ["19:00", "07:00"] }
+      then:
+        - restrict: { explore: deny, nodes: [radio/tag/rock] }
+  ```
+
+  - Any `explore: deny` that selects a node keeps it from the profile, so several `except` lists intersect.
+  - A key of the library into a denied node keeps its place with the badge `lock`, and a press on it is refused with
+    the rule's name (`Event::ExploreRefused`), in the log too. Denied nodes are not shown on the screens of trees, not
+    found by a search by letters, and not asked for by a tree of the configuration's `from`.
+  - Under `except`, the top of a source's tree, `explore: <source>`, shows the allowed branches of that source.
+  - What the rules allow is settled again after every step: a surface on the screen of a node that becomes denied, or
+    of a search of it, leaves it for the screen before, a library screen where the whole branch is denied.
+  - `explore` keeps nothing from playing; that is `play: deny`. A profile's `exploration` of section 5 is not read: the
+    rules govern exploration instead (D123). Exploration behind the PIN and a filter of explicit entries are not built.
 - Since row B3 (2026-12-04) a rule may keep a counter, which a condition of any rule reads (F-RULE-1, D105 to D108).
   The PoC's "one story a day, counted after 180 s":
 
