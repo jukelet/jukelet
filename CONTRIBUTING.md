@@ -107,6 +107,9 @@ listener, on the local network, that serves the files the node hands to outputs 
 local network only. The API stays on this machine. With `0.0.0.0` the node names itself to speakers by the first
 private IPv4 address of its interfaces; on a machine with several, or with a full-tunnel VPN, name the address
 (`--media 192.168.1.10:7879`). The address is read when the node starts.
+In the same way `--hooks 0.0.0.0:7880` takes incoming webhooks from the local network, `POST /hooks/<token>` and
+nothing else; `jukeletd hook <name> --state <folder>` makes a token, and a rule with `when: { webhook: <name> }`
+fires when it is called (`docs/config-schema.md`, "Incoming webhooks as built").
 An output with `plugin: sonos` is every Sonos speaker on the local network, each named by its room as a word
 (`Pokój Mii` is `pokoj-mii`), so a station plays on it with `output: <output>/<room>`. Speakers are searched for every
 minute; `settings: { hosts: [192.168.1.20] }` adds addresses for a network or a machine where the search finds none.

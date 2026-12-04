@@ -1197,7 +1197,8 @@ rules:
     ended when it came to its end by itself, stopped when it stopped before (stopped, taken over or replaced);
     `press: <screen>/<placement>`, a placement of a screen of the configuration, after the press is handled;
     `profile: switched`, with an optional `to: <profile>`; `timer: <name>`, when a timer that a rule started runs
-    out. Cards, webhooks, entities of Home Assistant and modes come with their rows.
+    out; and since row C2 `webhook: <name>`, when the incoming webhook of that name is called, on every station the
+    rule binds (see "Incoming webhooks as built"). Cards, entities of Home Assistant and modes come with their rows.
   - The actions are `volume.set` (`percent`), `volume.step` (`by`), `playback.stop`, `play` (`item`, a reference as a
     placement's `item` writes it), `profile.switch` (`profile`), `timer.start` (`timer`, a name, and `after`, a time)
     and `timer.cancel` (`timer`), and since row C2 `http.request` (`request`, a key of `http-requests`; see "HTTP
@@ -1279,6 +1280,32 @@ rules:
   answer. What came of the request, the status of the answer or why
   there was none, is said in the node's log and as the event `HttpRequestDone`; a request whose secret is not set is
   not sent. Nothing that is said of a request holds its secrets.
+
+### Incoming webhooks as built
+
+Since row C2 of milestone 0.3 (F-ACT-4, D45), a rule can fire when something on the local network calls the node:
+
+```yaml
+rules:
+  bell-stops-the-music:
+    scope: household
+    when: { webhook: door-bell }
+    then:
+      - do: playback.stop
+```
+
+- `jukeletd hook <name> --state <folder>` makes a token for the webhook of that name (one lower-case word), keeps it
+  in the identity data of the state folder (`identity.json`, beside the PINs and secrets) and prints the path to call,
+  `/hooks/<token>`. A token is 256 random bits as 64 hexadecimal digits; a new one replaces the old, and `--clear`
+  takes the webhook away. A node reads the tokens when it starts. The name is not checked against the configuration:
+  a webhook without a rule sets nothing off, and a rule of a webhook without a token never fires.
+- `jukeletd run --hooks <address>:<port>` takes webhooks on a listener of its own, which serves `POST /hooks/{token}`
+  and nothing else, to senders on loopback, private and link-local addresses only, as the listener of `--media`
+  (D1 of `plan-0.1.md`); without it the node takes none. The API stays on the node's own machine.
+- The token of a webhook is answered `204` and sets off the rules with `when: { webhook: <name> }`, each once, on every
+  station it binds; any other token is answered `404`, as a path the listener does not serve. Tokens are compared
+  whole, in a time that does not depend on how much of a guess is right. The body of the request is not read, and it
+  carries nothing to the rules. A call is said in the node's log, by the webhook's name, never by its token.
 - Incoming webhooks, a rule's `when: { webhook: … }`, are the second half of row C2.
 
 ### Layers as built
