@@ -1202,6 +1202,7 @@ name = "jukelet-poc-migration"
 version = "0.0.0"
 dependencies = [
  "jukelet-host",
+ "jukelet-plugin-sonos",
  "serde",
  "serde-saphyr",
  "unicode-normalization",

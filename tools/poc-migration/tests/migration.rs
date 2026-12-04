@@ -3,7 +3,7 @@
 
 use jukelet_host::config::Layers;
 use jukelet_poc_migration::{
-    HOUSEHOLD, Migration, Options, PENDING, REPORT, SCREENS, Spotify, migrate, write,
+    HOUSEHOLD, Migration, Options, PENDING, REPORT, SCREENS, Spotify, copy_pictures, migrate, write,
 };
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -413,6 +413,20 @@ fn what_the_pocs_file_does_not_hold_is_asked_for() {
         ),
         (
             Options {
+                sonos_hosts: vec!["192.0.2.10:1400".to_owned()],
+                ..options()
+            },
+            "--sonos-host",
+        ),
+        (
+            Options {
+                sonos_hosts: vec!["the speaker".to_owned()],
+                ..options()
+            },
+            "--sonos-host",
+        ),
+        (
+            Options {
                 language: Some("de".to_owned()),
                 ..options()
             },
@@ -553,4 +567,133 @@ fn the_program_writes_the_files_and_leaves_the_pocs_file_alone() {
         problems.contains("--sonos") && problems.contains("Usage"),
         "{problems}"
     );
+}
+
+/// The files of a folder and below it, each with its path and its content.
+fn files(folder: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut found = Vec::new();
+    let mut folders = vec![folder.to_owned()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() && !path.is_symlink() {
+                folders.push(path);
+            } else {
+                let content = std::fs::read(&path).unwrap_or_default();
+                found.push((path, content));
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+#[test]
+fn documents_a_node_would_refuse_are_not_written_and_replace_nothing() {
+    let folder = folder("refused");
+    write(&migrate(POC, &options()).unwrap(), &folder, false).unwrap();
+    let before = files(&folder);
+
+    // A time zone that no database has: the node's reader refuses it, and only it knows.
+    let nowhere = Options {
+        timezone: Some("Mars/Nowhere".to_owned()),
+        ..options()
+    };
+    let refused = write(&migrate(POC, &nowhere).unwrap(), &folder, true).unwrap_err();
+    assert!(refused.contains("nothing was written"), "{refused}");
+    assert!(refused.contains("household.timezone"), "{refused}");
+    assert!(refused.contains("Mars/Nowhere"), "{refused}");
+    // Every file of the earlier run is as it was, and nothing was left beside them.
+    assert_eq!(files(&folder), before);
+}
+
+#[cfg(unix)]
+#[test]
+fn nothing_is_written_through_a_link() {
+    let folder = folder("link");
+    let out = folder.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    let outside = folder.join("outside.yaml");
+    std::fs::write(&outside, "a file of somebody else\n").unwrap();
+    std::os::unix::fs::symlink(&outside, out.join(SCREENS)).unwrap();
+
+    let migration = migrate(POC, &options()).unwrap();
+    for replace in [false, true] {
+        let refused = write(&migration, &out, replace).unwrap_err();
+        assert!(refused.contains("is a link"), "{refused}");
+        assert_eq!(
+            std::fs::read_to_string(&outside).unwrap(),
+            "a file of somebody else\n"
+        );
+        // No file was written beside the link either.
+        assert!(!out.join(HOUSEHOLD).exists());
+    }
+}
+
+#[test]
+fn pictures_are_copied_and_a_file_of_the_poc_is_never_written() {
+    let folder = folder("pictures");
+    let (poc, out) = (folder.join("poc"), folder.join("out"));
+    let migration = migrate(POC, &options()).unwrap();
+    assert!(migration.pictures.len() >= 2, "{:?}", migration.pictures);
+    for picture in &migration.pictures {
+        let path = poc.join(picture);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, format!("the picture {picture}")).unwrap();
+    }
+    let pictures = files(&poc);
+
+    // Copied; then kept without `replace`, and replaced with it.
+    assert_eq!(
+        copy_pictures(&migration, &poc, &out, false).unwrap(),
+        [""; 0]
+    );
+    let first = out.join(&migration.pictures[0]);
+    std::fs::write(&first, "a picture of an earlier run").unwrap();
+    let kept = copy_pictures(&migration, &poc, &out, false).unwrap();
+    assert_eq!(kept.len(), migration.pictures.len());
+    assert!(kept[0].contains("already there"), "{kept:?}");
+    assert_eq!(
+        std::fs::read(&first).unwrap(),
+        b"a picture of an earlier run"
+    );
+    assert_eq!(
+        copy_pictures(&migration, &poc, &out, true).unwrap(),
+        [""; 0]
+    );
+    assert_eq!(
+        std::fs::read_to_string(&first).unwrap(),
+        format!("the picture {}", migration.pictures[0])
+    );
+
+    // The PoC's folder as the folder of the documents: every picture is the PoC's own file, and is left.
+    let own = copy_pictures(&migration, &poc, &poc, true).unwrap();
+    assert_eq!(own.len(), migration.pictures.len());
+    assert!(
+        own.iter().all(|line| line.contains("the PoC's own file")),
+        "{own:?}"
+    );
+    assert_eq!(files(&poc), pictures);
+
+    // A link from the folder of the documents to the PoC's file, and a folder that is such a link.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        std::fs::remove_file(&first).unwrap();
+        symlink(poc.join(&migration.pictures[0]), &first).unwrap();
+        let linked = copy_pictures(&migration, &poc, &out, true).unwrap();
+        assert_eq!(linked.len(), 1, "{linked:?}");
+        assert!(linked[0].contains("is a link"), "{linked:?}");
+        assert_eq!(files(&poc), pictures);
+
+        let through = folder.join("through");
+        std::fs::create_dir_all(&through).unwrap();
+        for entry in std::fs::read_dir(&poc).unwrap() {
+            let entry = entry.unwrap();
+            symlink(entry.path(), through.join(entry.file_name())).unwrap();
+        }
+        let led = copy_pictures(&migration, &poc, &through, true).unwrap();
+        assert_eq!(led.len(), migration.pictures.len(), "{led:?}");
+        assert_eq!(files(&poc), pictures);
+    }
 }

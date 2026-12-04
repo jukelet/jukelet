@@ -164,6 +164,10 @@ impl Options {
                 self.sonos
             ));
         }
+        for host in &self.sonos_hosts {
+            jukelet_plugin_sonos::check_host(host)
+                .map_err(|reason| format!("--sonos-host: {reason}"))?;
+        }
         if !key(&self.profile) {
             return Err(format!(
                 "the profile's key '{}' is not a key: lower-case letters, digits and hyphens",

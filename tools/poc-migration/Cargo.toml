@@ -12,10 +12,10 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+# What is written is read as a node reads it, with the code of `jukelet config check`, before a file is put in
+# its place; an address of a speaker is checked as the Sonos plugin checks it.
+jukelet-host = { workspace = true }
+jukelet-plugin-sonos = { workspace = true }
 serde = { workspace = true, features = ["std"] }
 serde-saphyr = { workspace = true }
 unicode-normalization = { workspace = true, features = ["std"] }
-
-[dev-dependencies]
-# The tests read what the tool writes as `jukelet config check` reads it.
-jukelet-host = { workspace = true }
