@@ -52,7 +52,7 @@ schema: 1
 | `items` | Overrides and behaviour values for individual items | 0010 |
 | `scenes` | Named action sequences | – |
 | `http-requests` | Named HTTP requests that rules send (F-ACT-4) | – |
-| `speech` | Voices as engine commands (recorded utterances to come) | 0021 |
+| `speech` | Voices as engine commands and recorded utterances | 0021 |
 | `plugins` | Installed plugins, granted permissions, settings | 0004 |
 | `packs` | Installed packs and their versions (managed by the program) | 0005 |
 
@@ -1513,6 +1513,9 @@ speech:
       command: [python3, -m, piper_tts, --data-dir, /opt/piper-voices, -m, pl_PL-gosia-medium, -f, "{output}"]
     lessac:
       command: [python3, -m, piper_tts, --data-dir, /opt/piper-voices, -m, en_US-lessac-medium, -f, "{output}"]
+  recorded:
+    # A sound file of the configuration, said instead of its text in its language, also to a profile without a voice.
+    - { language: pl, text: "Ta stacja nie mówi, co gra.", file: sounds/nie-mowi.ogg }
 ```
 
 - A voice is its `command`: the program, then its arguments, run without a shell. In an argument, `{output}` stands
@@ -1522,8 +1525,17 @@ speech:
   text that would begin an argument with `-` is given a space before it, so that the engine does not read it as an
   option; an engine that accepts `--` before its text may have it in its command as well.
 - A profile speaks in its own `voice`, else in the household's; a voice that `speech.voices` does not have is a
-  problem where it is named. A profile with neither is not spoken to: what the node would say to it is "cannot speak
-  now", and the log says that the profile has no voice.
+  problem where it is named. A profile with neither is told only what has a recording (below); anything else the
+  node would say to it is "cannot speak now", and the log says that the profile has no voice.
+- A **recording** in `speech.recorded` is a sound file said instead of a text: its `language` (a tag whose primary
+  subtag is `en` or `pl`, as the catalogues), its `text` as the node formats it, and its `file`, a path relative to
+  the configuration's folder, checked as the file of a picture is (no absolute path, no `..`, no `\`, no `:`), with
+  the extension `aac`, `flac`, `mp3`, `ogg`, `opus` or `wav`, which says its encoding. The text is compared without
+  the spaces around it; two recordings of the same language and text are a problem. When the formatted text of a
+  message has a recording in the profile's language, the node announces the file and runs no engine, whether the
+  profile has a voice or not. A recording whose file is missing, is not a plain file or leads out of the
+  configuration's folder through a link is said in the log, and the voice says the text instead; `jukelet config
+  check` names such recordings as well. The output must play the recording's encoding.
 - The text is the core's message formatted in the profile's language ("Messages as built"). The node makes its sound
   with the voice's engine, one engine at a time on a thread of its own, and stops one that has not finished within
   60 s, with every process it started; on a board slower than real time a sentence takes several seconds. The time
@@ -1550,8 +1562,15 @@ speech:
   from the `piper1-gpl` project) is GPL-3.0 and runs espeak-ng, which is GPL, for its Polish voices. The commands
   above follow the engines' own documentation as read on 2026-12-04 (sherpa-onnx's page "Supertonic", Piper's
   `docs/CLI.md`); paths and model names are the household's.
-- Not built yet: recorded utterances, sounds made ahead of time when the configuration changes (row D3), and what
-  says a message: a press of "what's this song?" and a rule's `say` (row D4). `Node::say` says one for now.
+- **Made ahead of time** (ADR 0021, NF-OFF-1): when the node starts, when its configuration changes and when it is
+  given its state folder, it asks its engines for the sound of every core message that takes no values, in each
+  voice and language of the profiles its stations can be switched to, except the texts that have a recording. These
+  sounds are made at low priority: a sound to be said goes first, and waits at most for the one sound made ahead that
+  is being made. A newer batch replaces the one before, whose sounds not yet begun are not made. The sounds of the
+  last batch are kept besides the 200 above and are never the ones that go first. A sound made ahead that fails is
+  said in the log, and the node goes on.
+- Not built yet: what says a message: a press of "what's this song?" and a rule's `say` (row D4). `Node::say` says
+  one for now.
 
 ### HTTP requests as built
 
