@@ -26,12 +26,13 @@ use crate::counter::Counter;
 use crate::gesture::{self, Timings};
 use crate::light::{Dim, Light};
 use crate::message::Language;
+use crate::mode::Mode;
 use crate::profile::{Lockout, Profile, ProfileScreens, Profiles};
 use crate::progress::FinishedRule;
 use crate::request::{self, Request, RequestDocument};
 use crate::rules::{
-    Action as RuleAction, Condition, Days, Feedback, FeedbackBadge, ItemFilter, Limit, NodeFilter,
-    Overrun, PlaybackEvent, Restriction, Rule as RuleSetup, Rules, Scope, Trigger,
+    Action as RuleAction, Condition, Days, Feedback, FeedbackBadge, ItemFilter, Limit, ModeEnd,
+    NodeFilter, Overrun, PlaybackEvent, Restriction, Rule as RuleSetup, Rules, Scope, Trigger,
 };
 use crate::series::{Correction, Order, Pattern, SeriesSetup};
 use crate::speech::{self, Recording, SpeechDocument, Voice};
@@ -110,6 +111,25 @@ pub struct Document {
     /// The voices the node speaks in (F-ACT-11, D109).
     #[serde(default)]
     pub speech: Option<SpeechDocument>,
+    /// Modes (F-PRF-13, D157): overlays that rules and the API start on a station.
+    #[serde(default)]
+    pub modes: BTreeMap<ConfigKey, ModeDocument>,
+}
+
+/// A mode as written (D157): its name, the screens a station shows while it is active there, the first of them its
+/// home, its behaviour values, written as the household's are, and its own rules, which bind only where it is active.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct ModeDocument {
+    pub name: String,
+    /// None for the screens of the station's active profile.
+    #[serde(default)]
+    pub screens: Vec<ConfigKey>,
+    #[serde(default)]
+    pub behaviours: BehavioursDocument,
+    /// A mode's rule made from a template is here as [`templates::expand`] made it.
+    #[serde(default)]
+    pub rules: BTreeMap<ConfigKey, RuleDocument>,
 }
 
 /// A scene as written: its steps, in order (F-ACT-5).
@@ -312,6 +332,9 @@ pub struct ConditionDocument {
     /// For a counter of time: the profile that acts has heard at least this many minutes of it today (D132).
     #[serde(default)]
     pub at_least_minutes: Option<i64>,
+    /// The mode is active on the station of the command (D157).
+    #[serde(default)]
+    pub mode: Option<ConfigKey>,
 }
 
 /// An effect of a rule as written: a standing restriction (`restrict`) and the feedback shown when it bites, or for a
@@ -366,6 +389,15 @@ pub struct RuleWithDocument {
     /// From when `playback.stop` with `after` counts: `start`, the default, or `last-press` (D134).
     #[serde(default)]
     pub from: Option<String>,
+    /// The mode `mode.start` starts, or the only one `mode.stop` stops (D158).
+    #[serde(default)]
+    pub mode: Option<ConfigKey>,
+    /// The household's time of day, as `HH:MM`, at which a mode that `mode.start` starts ends by itself.
+    #[serde(default)]
+    pub until: Option<String>,
+    /// How long after it starts a mode that `mode.start` starts ends by itself, as `2h`.
+    #[serde(default, rename = "for")]
+    pub lasting: Option<String>,
 }
 
 /// A restriction as written: one key, `play`, `volume.max`, `explore` or `unlock`; for `play` the items it selects
@@ -704,6 +736,9 @@ impl GestureWithDocument {
             scene: self.scene.clone(),
             fade: self.fade.clone(),
             from: self.from.clone(),
+            mode: None,
+            until: None,
+            lasting: None,
         }
     }
 }
@@ -1495,6 +1530,8 @@ pub struct Config {
     pub voices: BTreeMap<ConfigKey, Voice>,
     /// The recordings said instead of texts, by the language and the text, without the spaces around it (F-ACT-11).
     pub recordings: BTreeMap<(Language, String), Recording>,
+    /// The modes, in the order of their keys (F-PRF-13, D157).
+    pub modes: Vec<Mode>,
 }
 
 /// A station of the node: a place with its surfaces, its output and the profiles that listen there (ADR 0013).
@@ -1808,8 +1845,9 @@ fn switching_scene(at: &str, index: usize, problem: &mut impl FnMut(String, Stri
     );
 }
 
-/// The steps of a press that do what a rule's action does (D126): a scene's steps in their order.
-fn press_steps(action: RuleAction) -> Vec<Step> {
+/// The steps of a press that do what a rule's action does (D126): a scene's steps in their order. A press does not
+/// start or stop a mode (D158): the name of such an action, if there is one.
+fn press_steps(action: RuleAction) -> Result<Vec<Step>, &'static str> {
     let target = match action {
         RuleAction::VolumeSet(percent) => Target::Action(Action::VolumeSet { percent }),
         RuleAction::VolumeStep(by) => Target::Action(Action::Volume { by }),
@@ -1817,10 +1855,15 @@ fn press_steps(action: RuleAction) -> Vec<Step> {
         RuleAction::SwitchProfile(profile) => Target::Profile(profile),
         RuleAction::Command(command) => Target::Command(command),
         RuleAction::Scene { steps, .. } => {
-            return steps.into_iter().flat_map(press_steps).collect();
+            let mut done = Vec::new();
+            for step in steps {
+                done.extend(press_steps(step)?);
+            }
+            return Ok(done);
         }
+        RuleAction::StartMode { .. } | RuleAction::StopMode(_) => return Err(action.name()),
     };
-    vec![Step::Do(target)]
+    Ok(vec![Step::Do(target)])
 }
 
 /// One action of a gesture or one step of a list, written at `at` with the action's name in `field`: one step, or
@@ -1864,7 +1907,18 @@ fn step(
             scenes,
             problem,
         )?;
-        let steps = press_steps(done);
+        let steps = match press_steps(done) {
+            Ok(steps) => steps,
+            Err(action) => {
+                problem(
+                    format!("{at}.with.scene"),
+                    format!(
+                        "a press does not do `{action}`, which the scene does: a rule or the API starts and stops a mode"
+                    ),
+                );
+                return None;
+            }
+        };
         // A scene's switch of profile is checked with the station, as one written in the list is.
         for step in &steps {
             if let Step::Do(Target::Profile(profile)) = step {
@@ -3233,6 +3287,11 @@ pub fn validate_with(
     for (item, written) in &document.items {
         behaviours.set_item(*item, reader.item(&format!("items.{item}"), written));
     }
+    // A mode's values are written as the household's are, and are above all others where it is active (rung 10).
+    for (key, mode) in &document.modes {
+        let at = format!("modes.{key}.behaviours");
+        behaviours.set_mode(key.clone(), reader.household(&at, &mode.behaviours));
+    }
     // A collection's values are those of the item it is.
     for (key, collection) in &document.collections {
         let at = format!("collections.{key}.behaviours");
@@ -3247,6 +3306,7 @@ pub fn validate_with(
     let requests = request::requests(&document.http_requests, &mut problem);
     let rules = rule_setups(document, &mut items, &scenes, &mut problem);
     let trees = tree_setups(document, &mut items, &mut problem);
+    let modes = mode_setups(document, &mut problem);
 
     match problems.is_empty() {
         true => Ok(Config {
@@ -3270,13 +3330,39 @@ pub fn validate_with(
             requests,
             voices,
             recordings,
+            modes,
         }),
         false => Err(problems),
     }
 }
 
-/// The rules of the document, each with its scope, condition and restrictions read (ADR 0009, D95 to D98). One with a
-/// problem is left out.
+/// The modes of the document (D157): each with its name and the screens a station shows while it is active there, which
+/// are the configuration's and are each named once.
+fn mode_setups(document: &Document, problem: &mut impl FnMut(String, String)) -> Vec<Mode> {
+    (document.modes.iter())
+        .map(|(key, written)| {
+            let mut seen = BTreeSet::new();
+            for (index, screen) in written.screens.iter().enumerate() {
+                let at = format!("modes.{key}.screens.{index}");
+                if !document.screens.contains_key(screen) {
+                    problem(at, format!("there is no screen '{screen}' in screens"));
+                } else if !seen.insert(screen) {
+                    problem(at, format!("the mode names the screen '{screen}' twice"));
+                }
+            }
+            Mode {
+                key: key.clone(),
+                name: written.name.clone(),
+                screens: written.screens.clone(),
+            }
+        })
+        .collect()
+}
+
+/// The rules of the document, the household's and the modes', each with its scope, condition and restrictions read
+/// (ADR 0009, D95 to D98), in the order of their keys. One with a problem is left out. A mode's rule binds only where
+/// the mode is active, has a key no other rule has, and keeps no counter: it reads the household's, which a mode does
+/// not reset (D157).
 fn rule_setups(
     document: &Document,
     items: &mut BTreeMap<ItemId, ItemAtSource>,
@@ -3299,17 +3385,50 @@ fn rule_setups(
             );
         }
     }
-    for (key, written) in &document.rules {
-        let at = format!("rules.{key}");
+    let household = (document.rules.iter()).map(|(key, written)| (None, key, written));
+    let of_modes = (document.modes.iter()).flat_map(|(mode, written)| {
+        (written.rules.iter()).map(move |(key, written)| (Some(mode), key, written))
+    });
+    let mut taken: BTreeSet<&ConfigKey> = document.rules.keys().collect();
+    for (mode, key, written) in household.chain(of_modes) {
+        let at = match mode {
+            None => format!("rules.{key}"),
+            Some(mode) => format!("modes.{mode}.rules.{key}"),
+        };
         let mut fine = true;
         let mut wrong = |path: String, message: String| {
             fine = false;
             problem(path, message);
         };
+        if mode.is_some() && !taken.insert(key) {
+            wrong(
+                at.clone(),
+                format!(
+                    "another rule has the key '{key}'; a rule's key is unique among the household's and the modes'"
+                ),
+            );
+        }
+        if mode.is_some() && written.counter.is_some() {
+            wrong(
+                format!("{at}.counter"),
+                "a mode's rule keeps no counter: it reads the household's, which a mode does not reset".into(),
+            );
+        }
         let scope = rule_scope(document, &format!("{at}.scope"), &written.scope, &mut wrong);
-        let condition = (written.condition.as_ref())
-            .map(|condition| rule_condition(&format!("{at}.if"), condition, 0, &names, &mut wrong));
-        let counter = rule_counter(document, &at, written, &mut wrong);
+        let condition = (written.condition.as_ref()).map(|condition| {
+            rule_condition(
+                &format!("{at}.if"),
+                condition,
+                0,
+                &names,
+                &document.modes,
+                &mut wrong,
+            )
+        });
+        let counter = match mode {
+            None => rule_counter(document, &at, written, &mut wrong),
+            Some(_) => None,
+        };
         let trigger = (written.when.as_ref())
             .and_then(|when| rule_trigger(document, &format!("{at}.when"), when, &mut wrong));
         let timed = matches!(trigger, Some(Trigger::Time { .. }));
@@ -3417,9 +3536,11 @@ fn rule_setups(
                 actions,
                 fire_when_uncertain,
                 catch_up_ms,
+                mode: mode.cloned(),
             });
         }
     }
+    rules.sort_by(|one, other| one.key.cmp(&other.key));
     Rules::new(rules)
 }
 
@@ -3622,6 +3743,7 @@ fn rule_condition(
     written: &ConditionDocument,
     depth: usize,
     counters: &BTreeMap<Slug, bool>,
+    modes: &BTreeMap<ConfigKey, ModeDocument>,
     problem: &mut dyn FnMut(String, String),
 ) -> Condition {
     let wrong = Condition::All(Vec::new());
@@ -3640,6 +3762,7 @@ fn rule_condition(
         counter,
         at_least,
         at_least_minutes,
+        mode,
     } = written;
     let given = [
         all.is_some(),
@@ -3647,13 +3770,24 @@ fn rule_condition(
         not.is_some(),
         time_between.is_some(),
         counter.is_some(),
+        mode.is_some(),
     ];
     if given.iter().filter(|given| **given).count() != 1 {
         problem(
             at.into(),
-            "a condition is exactly one of all, any, not, time-between and counter".into(),
+            "a condition is exactly one of all, any, not, time-between, counter and mode".into(),
         );
         return wrong;
+    }
+    if let Some(mode) = mode {
+        if !modes.contains_key(mode) {
+            problem(
+                format!("{at}.mode"),
+                format!("there is no mode '{mode}' in modes"),
+            );
+            return wrong;
+        }
+        return Condition::Mode(mode.clone());
     }
     if (at_least.is_some() || at_least_minutes.is_some()) && counter.is_none() {
         let field = match at_least.is_some() {
@@ -3724,7 +3858,7 @@ fn rule_condition(
             (conditions.iter().enumerate())
                 .map(|(index, condition)| {
                     let at = format!("{at}.{field}.{index}");
-                    rule_condition(&at, condition, depth + 1, counters, problem)
+                    rule_condition(&at, condition, depth + 1, counters, modes, problem)
                 })
                 .collect()
         };
@@ -3735,7 +3869,14 @@ fn rule_condition(
         return Condition::Any(list("any", any, problem));
     }
     if let Some(not) = not {
-        let inner = rule_condition(&format!("{at}.not"), not, depth + 1, counters, problem);
+        let inner = rule_condition(
+            &format!("{at}.not"),
+            not,
+            depth + 1,
+            counters,
+            modes,
+            problem,
+        );
         return Condition::Not(Box::new(inner));
     }
     let at = format!("{at}.time-between");
@@ -3978,7 +4119,7 @@ fn rule_trigger(
 }
 
 /// The actions a rule and a scene do (D101, D126), each with the fields its `with` needs and those it may have.
-const RULE_ACTIONS: [(&str, &[&str], &[&str]); 9] = [
+const RULE_ACTIONS: [(&str, &[&str], &[&str]); 11] = [
     ("volume.set", &["percent"], &[]),
     ("volume.step", &["by"], &[]),
     ("playback.stop", &[], &["after", "timer", "fade", "from"]),
@@ -3988,6 +4129,8 @@ const RULE_ACTIONS: [(&str, &[&str], &[&str]); 9] = [
     ("timer.cancel", &["timer"], &[]),
     ("http.request", &["request"], &[]),
     ("scene.run", &["scene"], &[]),
+    ("mode.start", &["mode"], &["until", "for"]),
+    ("mode.stop", &[], &["mode"]),
 ];
 
 /// The timer that `playback.stop` with `after` starts unless it names one (D127).
@@ -4131,8 +4274,14 @@ fn scene_named(
             scene: _,
             fade,
             from,
+            mode,
+            until,
+            lasting,
         } = with;
-        percent.is_none()
+        mode.is_none()
+            && until.is_none()
+            && lasting.is_none()
+            && percent.is_none()
             && by.is_none()
             && item.is_none()
             && profile.is_none()
@@ -4205,6 +4354,9 @@ fn rule_action(
         scene: None,
         fade: None,
         from: None,
+        mode: None,
+        until: None,
+        lasting: None,
     };
     let with = with.unwrap_or(&empty);
     let given = [
@@ -4218,6 +4370,9 @@ fn rule_action(
         ("scene", with.scene.is_some()),
         ("fade", with.fade.is_some()),
         ("from", with.from.is_some()),
+        ("mode", with.mode.is_some()),
+        ("until", with.until.is_some()),
+        ("for", with.lasting.is_some()),
     ];
     let takes: Vec<&str> = needs.iter().chain(may).copied().collect();
     let mut fine = true;
@@ -4401,7 +4556,59 @@ fn rule_action(
             }
             Some(RuleAction::Command(Command::Request(request)))
         }
+        "mode.start" | "mode.stop" => {
+            let mode = with.mode.clone();
+            if let Some(mode) = &mode
+                && !document.modes.contains_key(mode)
+            {
+                problem(
+                    format!("{at}.with.mode"),
+                    format!("there is no mode '{mode}' in modes"),
+                );
+                return None;
+            }
+            if name == "mode.stop" {
+                return Some(RuleAction::StopMode(mode));
+            }
+            let end = match mode_end(with.until.as_deref(), with.lasting.as_deref()) {
+                Ok(end) => end,
+                Err((field, message)) => {
+                    problem(format!("{at}.with{field}"), message);
+                    return None;
+                }
+            };
+            Some(RuleAction::StartMode { mode: mode?, end })
+        }
         _ => timer(problem).map(|timer| RuleAction::Command(Command::CancelTimer(timer))),
+    }
+}
+
+/// When a mode that `mode.start` or the API starts ends by itself (D158): `until` a time of day, as `HH:MM`, after
+/// the time `lasting` gives, as `2h`, or never for neither. Otherwise what is wrong: the field, as `.until` or `.for`, or
+/// nothing for both, and why.
+pub fn mode_end(
+    until: Option<&str>,
+    lasting: Option<&str>,
+) -> Result<ModeEnd, (&'static str, String)> {
+    match (until, lasting) {
+        (None, None) => Ok(ModeEnd::Never),
+        (Some(until), None) => minute(until).map(ModeEnd::At).ok_or_else(|| {
+            let message = format!("a time of day is written as `HH:MM`; found '{until}'");
+            (".until", message)
+        }),
+        (None, Some(lasting)) => (seconds(lasting).filter(|seconds| *seconds > 0))
+            .and_then(|seconds| seconds.checked_mul(1000))
+            .map(ModeEnd::After)
+            .ok_or_else(|| {
+                let message = format!(
+                    "a time is written as `90s`, `20m` or `2h`, and is not 0; found '{lasting}'"
+                );
+                (".for", message)
+            }),
+        (Some(_), Some(_)) => Err((
+            "",
+            "a mode ends `until` a time of day or after a time (`for`), not both".into(),
+        )),
     }
 }
 

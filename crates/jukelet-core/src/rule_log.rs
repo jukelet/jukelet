@@ -134,9 +134,9 @@ pub enum Reason {
     Silent,
     /// The output has not said its volume.
     VolumeUnknown,
-    /// A timer needs the time, and the node has not read a clock.
+    /// A timer, or a mode with an end, needs the time, and the node has not read a clock.
     NoClock,
-    /// The timer to cancel does not run.
+    /// The timer to cancel does not run, or the mode to stop is not the active one.
     NotRunning,
     /// The profile is not one of the station's selectable profiles.
     Unselectable,

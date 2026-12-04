@@ -38,6 +38,7 @@ fn core() -> Core {
         series: Default::default(),
         collections: Vec::new(),
         trees: Vec::new(),
+        modes: Vec::new(),
     })
 }
 

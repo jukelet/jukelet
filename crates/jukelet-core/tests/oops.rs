@@ -146,6 +146,7 @@ fn setup(config: &Config) -> Setup {
         series: Vec::new(),
         collections: Vec::new(),
         trees: Vec::new(),
+        modes: Vec::new(),
     }
 }
 

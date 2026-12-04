@@ -1,6 +1,30 @@
 {
   "components": {
     "schemas": {
+      "ActiveMode": {
+        "additionalProperties": false,
+        "description": "The mode active on a station.",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "until": {
+            "description": "When it ends by itself, in UTC as RFC 3339 writes it; none when it ends only when it is stopped.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "key",
+          "name"
+        ],
+        "type": "object"
+      },
       "Blocked": {
         "additionalProperties": false,
         "description": "`station.blocked`: the interactions a station blocked (S-09, F-RULE-5, D31 of the plan of 0.2): wrong PINs, the\nlocks they set and the presses refused while switching was locked, oldest first, as the node journals them with\nthe time service's time and its confidence (D104 of the plan of 0.3). A node keeps every one of the last 90 days\nand older ones only while it has no more than a thousand in all, and keeps them only with a state folder. `after`\ngives only those after a position an earlier answer gave; at most a hundred come in one answer.",
@@ -557,7 +581,7 @@
             ]
           },
           "station": {
-            "description": "The station whose active profile is the listener without `profile`; without it, the node's first station.",
+            "description": "The station whose active profile is the listener without `profile`, and whose active mode, if it has one, sets\nthe values of rung 10; without it, the node's first station.",
             "type": [
               "string",
               "null"
@@ -684,7 +708,7 @@
             ]
           },
           "rung": {
-            "description": "The rung of ADR 0010, from 1 for the behaviour's default to 9; the higher one wins.",
+            "description": "The rung of ADR 0010, from 1 for the behaviour's default to 10 for the station's active mode; the higher one\nwins.",
             "format": "uint8",
             "maximum": 255,
             "minimum": 0,
@@ -918,6 +942,51 @@
         "required": [
           "position",
           "event"
+        ],
+        "type": "object"
+      },
+      "Mode": {
+        "additionalProperties": false,
+        "description": "`station.mode`: the mode active on a station, if one is, and the modes of the configuration, which can be started\nthere (F-PRF-13, D157).",
+        "properties": {
+          "station": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "station"
+        ],
+        "type": "object"
+      },
+      "Modes": {
+        "additionalProperties": false,
+        "description": "The modes of a station.",
+        "properties": {
+          "active": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ActiveMode"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The mode active on the station now; none when no mode is."
+          },
+          "modes": {
+            "description": "Every mode of the configuration, in the order of their keys.",
+            "items": {
+              "$ref": "#/components/schemas/Named"
+            },
+            "type": "array"
+          },
+          "station": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "station",
+          "modes"
         ],
         "type": "object"
       },
@@ -2046,6 +2115,35 @@
         ],
         "type": "string"
       },
+      "StartMode": {
+        "additionalProperties": false,
+        "description": "`station.start-mode`: make a mode the active one of a station, in place of the one active there, as a rule's\n`mode.start` does (D158). It ends `until` the household's time of day, as `HH:MM`, or after the time `for` gives, as\n`2h`, or else only when it is stopped. Every surface of the station goes to the first page of the mode's first\nscreen, unless the mode was active already: then it only takes the new end. A mode the configuration does not have\nis refused with `no-such-mode`, `until` and `for` together with `malformed`, and a mode with an end before the node\nhas read a clock with `no-clock`.",
+        "properties": {
+          "for": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mode": {
+            "type": "string"
+          },
+          "station": {
+            "type": "string"
+          },
+          "until": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "station",
+          "mode"
+        ],
+        "type": "object"
+      },
       "State": {
         "description": "The state of what is playing.",
         "oneOf": [
@@ -2116,6 +2214,19 @@
         },
         "required": [
           "output"
+        ],
+        "type": "object"
+      },
+      "StopMode": {
+        "additionalProperties": false,
+        "description": "`station.stop-mode`: end the mode active on a station, as a rule's `mode.stop` does (D158). Every surface of the\nstation goes to the first page of the active profile's home screen. A station without an active mode changes\nnothing, and the command succeeds.",
+        "properties": {
+          "station": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "station"
         ],
         "type": "object"
       },
@@ -2570,6 +2681,82 @@
         "summary": "`series.step-back`: make the last entry of a series' list that a profile finished unfinished and from its start (D65)"
       }
     },
+    "/api/v1/commands/station.start-mode": {
+      "post": {
+        "operationId": "station.start-mode",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartMode"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "null"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "summary": "`station.start-mode`: make a mode the active one of a station, in place of the one active there, as a rule's `mode.start` does (D158)"
+      }
+    },
+    "/api/v1/commands/station.stop-mode": {
+      "post": {
+        "operationId": "station.stop-mode",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StopMode"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "null"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "summary": "`station.stop-mode`: end the mode active on a station, as a rule's `mode.stop` does (D158)"
+      }
+    },
     "/api/v1/commands/station.switch-profile": {
       "post": {
         "operationId": "station.switch-profile",
@@ -2724,7 +2911,7 @@
             "name": "station",
             "required": false,
             "schema": {
-              "description": "The station whose active profile is the listener without `profile`; without it, the node's first station.",
+              "description": "The station whose active profile is the listener without `profile`, and whose active mode, if it has one, sets\nthe values of rung 10; without it, the node's first station.",
               "type": [
                 "string",
                 "null"
@@ -3159,6 +3346,44 @@
           }
         },
         "summary": "`station.blocked`: the interactions a station blocked (S-09, F-RULE-5, D31 of the plan of 0.2): wrong PINs, the locks they set and the presses refused while switching was locked, oldest first, as the node journals them with the time service's time and its confidence (D104 of the plan of 0.3)"
+      }
+    },
+    "/api/v1/queries/station.mode": {
+      "get": {
+        "operationId": "station.mode",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "station",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Modes"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "summary": "`station.mode`: the mode active on a station, if one is, and the modes of the configuration, which can be started there (F-PRF-13, D157)"
       }
     },
     "/api/v1/queries/station.profile": {

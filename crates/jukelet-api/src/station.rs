@@ -64,6 +64,87 @@ impl Operation for SwitchProfile {
     type Output = ();
 }
 
+/// `station.mode`: the mode active on a station, if one is, and the modes of the configuration, which can be started
+/// there (F-PRF-13, D157).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct Mode {
+    #[schemars(with = "String")]
+    pub station: ConfigKey,
+}
+
+impl Operation for Mode {
+    const NAME: &'static str = "station.mode";
+    const KIND: Kind = Kind::Query;
+    type Output = Modes;
+}
+
+/// The modes of a station.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct Modes {
+    #[schemars(with = "String")]
+    pub station: ConfigKey,
+    /// The mode active on the station now; none when no mode is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active: Option<ActiveMode>,
+    /// Every mode of the configuration, in the order of their keys.
+    pub modes: Vec<Named>,
+}
+
+/// The mode active on a station.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct ActiveMode {
+    #[schemars(with = "String")]
+    pub key: ConfigKey,
+    pub name: String,
+    /// When it ends by itself, in UTC as RFC 3339 writes it; none when it ends only when it is stopped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<String>,
+}
+
+/// `station.start-mode`: make a mode the active one of a station, in place of the one active there, as a rule's
+/// `mode.start` does (D158). It ends `until` the household's time of day, as `HH:MM`, or after the time `for` gives, as
+/// `2h`, or else only when it is stopped. Every surface of the station goes to the first page of the mode's first
+/// screen, unless the mode was active already: then it only takes the new end. A mode the configuration does not have
+/// is refused with `no-such-mode`, `until` and `for` together with `malformed`, and a mode with an end before the node
+/// has read a clock with `no-clock`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct StartMode {
+    #[schemars(with = "String")]
+    pub station: ConfigKey,
+    #[schemars(with = "String")]
+    pub mode: ConfigKey,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<String>,
+    #[serde(default, rename = "for", skip_serializing_if = "Option::is_none")]
+    pub lasting: Option<String>,
+}
+
+impl Operation for StartMode {
+    const NAME: &'static str = "station.start-mode";
+    const KIND: Kind = Kind::Command;
+    type Output = ();
+}
+
+/// `station.stop-mode`: end the mode active on a station, as a rule's `mode.stop` does (D158). Every surface of the
+/// station goes to the first page of the active profile's home screen. A station without an active mode changes
+/// nothing, and the command succeeds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct StopMode {
+    #[schemars(with = "String")]
+    pub station: ConfigKey,
+}
+
+impl Operation for StopMode {
+    const NAME: &'static str = "station.stop-mode";
+    const KIND: Kind = Kind::Command;
+    type Output = ();
+}
+
 /// `station.blocked`: the interactions a station blocked (S-09, F-RULE-5, D31 of the plan of 0.2): wrong PINs, the
 /// locks they set and the presses refused while switching was locked, oldest first, as the node journals them with
 /// the time service's time and its confidence (D104 of the plan of 0.3). A node keeps every one of the last 90 days

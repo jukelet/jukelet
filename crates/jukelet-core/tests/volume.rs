@@ -62,6 +62,7 @@ fn setup(ceiling: u8) -> Setup {
         series: Vec::new(),
         collections: Vec::new(),
         trees: Vec::new(),
+        modes: Vec::new(),
     }
 }
 

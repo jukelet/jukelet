@@ -49,7 +49,7 @@ use jukelet_api::node::Overview;
 use jukelet_api::playback::{NowPlaying, Stop};
 use jukelet_api::screen::Users;
 use jukelet_api::series::{Entries, Finish, Refresh, Restart, StepBack};
-use jukelet_api::station::{Blocked, Profile, SwitchProfile};
+use jukelet_api::station::{Blocked, Mode, Profile, StartMode, StopMode, SwitchProfile};
 use jukelet_api::stream::{Event, Message, Subscribe, Topic};
 use jukelet_api::surface::{Press, Screen};
 use jukelet_api::{Operation, VERSION};
@@ -108,6 +108,9 @@ enum Ask {
     Entries(Entries, oneshot::Sender<Result<serde_json::Value, Error>>),
     SwitchProfile(SwitchProfile, oneshot::Sender<Result<(), Error>>),
     Profile(Profile, oneshot::Sender<Result<serde_json::Value, Error>>),
+    Mode(Mode, oneshot::Sender<Result<serde_json::Value, Error>>),
+    StartMode(StartMode, oneshot::Sender<Result<(), Error>>),
+    StopMode(StopMode, oneshot::Sender<Result<(), Error>>),
     Blocked(Blocked, oneshot::Sender<Result<serde_json::Value, Error>>),
     Users(Users, oneshot::Sender<Result<serde_json::Value, Error>>),
     Overview(oneshot::Sender<Result<serde_json::Value, Error>>),
@@ -439,6 +442,9 @@ fn run(
             Ok(Ask::Profile(query, answer)) => {
                 drop(answer.send(node.station_profile(&query).map(json)))
             }
+            Ok(Ask::Mode(query, answer)) => drop(answer.send(node.station_mode(&query).map(json))),
+            Ok(Ask::StartMode(start, answer)) => drop(answer.send(node.start_mode(&start))),
+            Ok(Ask::StopMode(stop, answer)) => drop(answer.send(node.stop_mode(&stop))),
             Ok(Ask::Blocked(query, answer)) => {
                 drop(answer.send(node.station_blocked(&query).map(json)))
             }
@@ -736,6 +742,20 @@ async fn command(State(api): State<Api>, Path(name): Path<String>, body: Bytes) 
                 .into_response_or_error(),
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
+        StartMode::NAME => match serde_json::from_slice::<StartMode>(&body) {
+            Ok(start) => answer(&api, |reply| Ask::StartMode(start, reply))
+                .await
+                .map(json)
+                .into_response_or_error(),
+            Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
+        },
+        StopMode::NAME => match serde_json::from_slice::<StopMode>(&body) {
+            Ok(stop) => answer(&api, |reply| Ask::StopMode(stop, reply))
+                .await
+                .map(json)
+                .into_response_or_error(),
+            Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
+        },
         _ => failure(
             ErrorKind::Validation,
             "no-such-operation",
@@ -765,6 +785,10 @@ async fn query(State(api): State<Api>, Path(name): Path<String>, uri: Uri) -> Re
         },
         Profile::NAME => match read::<Profile>(&uri) {
             Ok(query) => answer(&api, |reply| Ask::Profile(query, reply)).await,
+            Err(error) => Err(error),
+        },
+        Mode::NAME => match read::<Mode>(&uri) {
+            Ok(query) => answer(&api, |reply| Ask::Mode(query, reply)).await,
             Err(error) => Err(error),
         },
         Blocked::NAME => match read::<Blocked>(&uri) {

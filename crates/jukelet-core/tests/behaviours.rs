@@ -162,6 +162,7 @@ fn mia_on_stories<'a>(mia: &'a ConfigKey, stories: &'a ConfigKey, story: &'a Slu
         screen: Some(stories),
         placement: Some(story),
         item: Some(self::story()),
+        mode: None,
     }
 }
 
@@ -631,4 +632,66 @@ fn a_definition_has_a_place_for_its_values() {
             item: false,
         },
     });
+}
+
+/// A mode's values are above every other place, wherever the mode is active (rung 10, D157): by item type first, then
+/// for every item; they are written as the household's are.
+#[test]
+fn a_modes_values_are_above_every_other_rung_while_it_is_active() {
+    let mut written = everywhere();
+    merge(
+        &mut written,
+        json!({ "modes": { "evening": { "name": "Evening", "behaviours": {
+            "test.mood": "calm",
+            "album": { "test.mood": "loud" }
+        } } } }),
+    );
+    let config = config(written);
+    let (mia, stories, story, evening) =
+        (key("mia"), key("stories"), slug("story"), key("evening"));
+    let mood = behaviour("test.mood");
+    let under = Context {
+        mode: Some(&evening),
+        ..mia_on_stories(&mia, &stories, &story)
+    };
+    let found = config.behaviours.explain(&mood, &under).unwrap();
+    let places: Vec<(u8, Option<String>)> = (found.iter())
+        .take(2)
+        .map(|resolved| (resolved.place.rung(), resolved.place.path(&mood)))
+        .collect();
+    assert_eq!(
+        places,
+        [
+            (10, Some("modes.evening.behaviours.album.test.mood".into())),
+            (10, Some("modes.evening.behaviours.test.mood".into())),
+        ]
+    );
+    assert_eq!(found[0].value, &Value::Text("loud".into()));
+    assert_eq!(
+        found[0].place,
+        Place::Mode {
+            mode: evening.clone(),
+            item_type: Some(ItemType::Album)
+        }
+    );
+    // Without the mode, its values are nowhere.
+    let without = config
+        .behaviours
+        .explain(&mood, &mia_on_stories(&mia, &stories, &story))
+        .unwrap();
+    assert!(without.iter().all(|resolved| resolved.place.rung() < 10));
+
+    // A behaviour that the household cannot set, a mode cannot either.
+    let mut wrong = everywhere();
+    merge(
+        &mut wrong,
+        json!({ "modes": { "evening": { "name": "Evening", "behaviours": { "test.caption": "Quiet" } } } }),
+    );
+    let found = problems(wrong);
+    assert!(
+        found
+            .iter()
+            .any(|(path, _)| path == "modes.evening.behaviours.test.caption"),
+        "{found:?}"
+    );
 }

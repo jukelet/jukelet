@@ -87,6 +87,7 @@ fn setup_with(replay: Replay) -> Setup {
         series: Vec::new(),
         collections: Vec::new(),
         trees: Vec::new(),
+        modes: Vec::new(),
     }
 }
 

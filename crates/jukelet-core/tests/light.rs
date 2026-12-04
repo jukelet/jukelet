@@ -45,6 +45,7 @@ fn core(light: Option<Light>) -> Core {
         series: Vec::new(),
         collections: Vec::new(),
         trees: Vec::new(),
+        modes: Vec::new(),
     })
 }
 

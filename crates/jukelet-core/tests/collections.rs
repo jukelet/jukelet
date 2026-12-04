@@ -104,6 +104,7 @@ fn start(config: &Config) -> Core {
         series: Vec::new(),
         collections: config.collections.clone(),
         trees: config.trees.clone(),
+        modes: Vec::new(),
     });
     core.step(Input::SurfaceAttached {
         surface: DECK,

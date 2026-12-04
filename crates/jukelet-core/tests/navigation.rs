@@ -46,6 +46,7 @@ fn core(stories: usize) -> Core {
         series: Vec::new(),
         collections: Vec::new(),
         trees: Vec::new(),
+        modes: Vec::new(),
     })
 }
 

@@ -157,6 +157,7 @@ fn setup(config: &Config) -> Setup {
         collections: Vec::new(),
         trees: Vec::new(),
         rules: config.rules.clone(),
+        modes: Vec::new(),
     }
 }
 

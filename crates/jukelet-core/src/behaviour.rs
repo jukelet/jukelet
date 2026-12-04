@@ -488,13 +488,19 @@ pub enum Place {
         item: ItemId,
         profile: Option<ConfigKey>,
     },
+    /// A mode active on the station, for every item or for an item type (rung 10, D157).
+    Mode {
+        mode: ConfigKey,
+        item_type: Option<ItemType>,
+    },
 }
 
 impl Place {
-    /// The rung of ADR 0010, from 1 to 9: the higher one wins.
+    /// The rung of ADR 0010, from 1 to 10: the higher one wins.
     pub fn rung(&self) -> u8 {
         let (everyone, profile) = match self {
             Place::BuiltIn => return 1,
+            Place::Mode { .. } => return 10,
             Place::Household { profile } => (2, profile),
             Place::ItemType { profile, .. } => (3, profile),
             Place::Screen { profile, .. } => return if profile.is_some() { 7 } else { 6 },
@@ -538,6 +544,14 @@ impl Place {
                 profile,
             ),
             Place::Item { item, profile } => for_profile(format!("items.{item}"), profile),
+            Place::Mode {
+                mode,
+                item_type: None,
+            } => format!("modes.{mode}.behaviours"),
+            Place::Mode {
+                mode,
+                item_type: Some(item_type),
+            } => format!("modes.{mode}.behaviours.{item_type}"),
         };
         Some(format!("{map}.{key}"))
     }
@@ -560,6 +574,8 @@ pub struct Context<'a> {
     /// A placement of [`screen`](Self::screen).
     pub placement: Option<&'a Slug>,
     pub item: Option<ItemId>,
+    /// The mode active on the station the value is asked for, whose values are above all others (rung 10).
+    pub mode: Option<&'a ConfigKey>,
 }
 
 /// A value and where it comes from.
@@ -594,6 +610,8 @@ impl Audience {
 /// The places of the ladder from the highest down, without the built-in default.
 #[derive(Debug, Clone, Copy)]
 enum Rung {
+    ModeType,
+    Mode,
     PlacementForProfile,
     ItemForProfile,
     Placement,
@@ -616,6 +634,8 @@ pub struct Behaviours {
     screens: BTreeMap<ConfigKey, Audience>,
     placements: BTreeMap<ConfigKey, BTreeMap<Slug, Audience>>,
     items: BTreeMap<ItemId, Audience>,
+    /// The values of the modes, each written as the household's are (rung 10).
+    modes: BTreeMap<ConfigKey, Typed>,
 }
 
 impl Behaviours {
@@ -654,6 +674,7 @@ impl Behaviours {
             .chain(self.screens.values().flat_map(audience))
             .chain(placements.flat_map(audience))
             .chain(self.items.values().flat_map(audience))
+            .chain(self.modes.values().flat_map(typed))
             .flat_map(of)
     }
 
@@ -709,7 +730,7 @@ impl Behaviours {
     }
 
     /// The values of every rung that the context reaches, from the highest down.
-    fn ladder(&self, context: &Context) -> [(Rung, Option<&Values>); 10] {
+    fn ladder(&self, context: &Context) -> [(Rung, Option<&Values>); 12] {
         fn for_profile<'s>(
             audience: Option<&'s Audience>,
             context: &Context,
@@ -729,7 +750,10 @@ impl Behaviours {
         let own = context
             .profile
             .and_then(|profile| self.profiles.get(profile));
+        let mode = context.mode.and_then(|mode| self.modes.get(mode));
         [
+            (Rung::ModeType, by_type(mode, context)),
+            (Rung::Mode, mode.map(|mode| &mode.all)),
             (Rung::PlacementForProfile, for_profile(placement, context)),
             (Rung::ItemForProfile, for_profile(item, context)),
             (Rung::Placement, everyone(placement)),
@@ -745,6 +769,10 @@ impl Behaviours {
 
     pub(crate) fn set_household(&mut self, values: Typed) {
         self.household = values;
+    }
+
+    pub(crate) fn set_mode(&mut self, mode: ConfigKey, values: Typed) {
+        self.modes.insert(mode, values);
     }
 
     pub(crate) fn set_profile(&mut self, profile: ConfigKey, values: Typed) {
@@ -808,6 +836,10 @@ fn place(rung: Rung, context: &Context) -> Place {
             profile: matches!(rung, Rung::TypeForProfile).then(profile).flatten(),
         },
         Rung::Profile => Place::Household { profile: profile() },
+        Rung::ModeType | Rung::Mode => Place::Mode {
+            mode: context.mode.cloned().expect(REACHED),
+            item_type: matches!(rung, Rung::ModeType).then(item_type),
+        },
         Rung::Household => Place::Household { profile: None },
     }
 }

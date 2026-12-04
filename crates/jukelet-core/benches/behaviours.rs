@@ -158,6 +158,7 @@ impl Tiles {
                 screen: Some(&self.screen),
                 placement: Some(placement),
                 item: Some(*item),
+                mode: None,
             };
             for key in keys {
                 assert!(black_box(ask(behaviours, key, &context)));

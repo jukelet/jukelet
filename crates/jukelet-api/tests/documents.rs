@@ -67,7 +67,10 @@ fn every_operation_has_its_path_and_its_method() {
             "series.restart",
             "series.step-back",
             "station.blocked",
+            "station.mode",
             "station.profile",
+            "station.start-mode",
+            "station.stop-mode",
             "station.switch-profile",
             "surface.press",
             "surface.screen"

@@ -98,6 +98,7 @@ fn start(config: &Config) -> Core {
         collections: Vec::new(),
         trees: Vec::new(),
         rules: config.rules.clone(),
+        modes: Vec::new(),
     });
     core.step(Input::OutputAttached {
         output: key("speaker/one"),
@@ -304,6 +305,7 @@ fn a_rule_that_fires_on_two_stations_sends_its_request_once() {
         collections: Vec::new(),
         trees: Vec::new(),
         rules: config.rules.clone(),
+        modes: Vec::new(),
     });
     // 19:59 and then 20:00 in a household an hour ahead of UTC.
     const AT_1959: u64 = 1_796_324_340_000;

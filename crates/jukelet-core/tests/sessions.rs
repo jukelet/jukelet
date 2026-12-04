@@ -95,6 +95,7 @@ fn setup(selectable: Vec<Profile>) -> Setup {
         series: Vec::new(),
         collections: Vec::new(),
         trees: Vec::new(),
+        modes: Vec::new(),
     }
 }
 

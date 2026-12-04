@@ -532,12 +532,33 @@ fn a_profile_may_return_the_station_to_its_default_after_a_while_alone() {
 }
 
 #[test]
-fn what_the_program_does_not_support_yet_is_refused_not_ignored() {
-    // Modes are in the schema draft and not built yet (row B5): a document that writes one must not load without it.
-    let with_mode = format!("{HOUSEHOLD}\nmodes:\n  evening: {{ name: Evening }}\n");
-    let reported = problems(&with_mode);
+fn a_mode_is_read_with_its_screens_and_a_rule_made_from_a_template() {
+    // A mode's own rule is made from a template as the household's are, and binds only where the mode is active (D157).
+    let with_mode = format!(
+        "{HOUSEHOLD}\nmodes:\n  evening:\n    name: Evening\n    screens: [music]\n    rules:\n      evening-sleep: \
+         {{ template: sleep-timer, scope: household, with: {{ after: 20m }} }}\n"
+    );
+    let config = parse(&with_mode, "home.yaml").expect("the document is valid");
+    assert_eq!(config.modes.len(), 1);
+    assert_eq!(config.modes[0].key, key("evening"));
+    assert_eq!(config.modes[0].screens, [key("music")]);
+    let rule = (config.rules.iter())
+        .find(|rule| rule.key == key("evening-sleep"))
+        .expect("the mode's rule is read");
+    assert_eq!(rule.mode, Some(key("evening")));
+    assert_eq!(
+        rule.trigger,
+        Some(jukelet_core::rules::Trigger::Inactivity { ms: 20 * 60_000 })
+    );
+
+    // A screen the configuration does not have is said where the mode names it.
+    let wrong = with_mode.replace("screens: [music]", "screens: [nowhere]");
+    let reported = problems(&wrong);
     assert!(
-        reported[0].contains("unknown field `modes`"),
+        reported
+            .iter()
+            .any(|problem| problem.contains("modes.evening.screens.0")
+                && problem.contains("there is no screen 'nowhere'")),
         "{reported:?}"
     );
 }
