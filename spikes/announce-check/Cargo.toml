@@ -1,0 +1,18 @@
+# Throwaway hardware check of row D1 of plan-0.3.md: announcements on a real Sonos speaker through a real node.
+# Evidence only; it is not built on, and it stays out of the production workspace.
+[package]
+name = "announce-check"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "MIT OR Apache-2.0"
+
+[workspace]
+
+[dependencies]
+jukelet-core = { path = "../../crates/jukelet-core" }
+jukelet-domain = { path = "../../crates/jukelet-domain" }
+jukelet-host = { path = "../../crates/jukelet-host" }
+jukelet-plugin-api = { path = "../../crates/jukelet-plugin-api" }
+jukelet-plugin-simulators = { path = "../../sdk/simulators" }
+jukelet-plugin-sonos = { path = "../../plugins/sonos" }
