@@ -2026,6 +2026,20 @@ impl Node {
                             "the timer '{timer}' of the station '{station}' did not start: the node has not read a \
                              clock yet"
                         )),
+                        Event::TimerStarted {
+                            station,
+                            timer,
+                            deadline_ms,
+                        } => self.log.push(format!(
+                            "a rule started the timer '{timer}' of the station '{station}'; it runs out at \
+                             {deadline_ms} ms since 1970"
+                        )),
+                        Event::TimerRanOut { station, timer } => self.log.push(format!(
+                            "the timer '{timer}' of the station '{station}' ran out"
+                        )),
+                        Event::TimerCancelled { station, timer } => self.log.push(format!(
+                            "a rule cancelled the timer '{timer}' of the station '{station}'"
+                        )),
                         Event::Undone { .. } => self
                             .log
                             .push("oops: what played before the last press is back".into()),

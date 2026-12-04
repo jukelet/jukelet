@@ -4000,20 +4000,7 @@ impl Core {
             .into_iter()
             .partition(|output| matches!(output, Output::Event(_)));
         // Where sessions are in their items goes to their owners' progress, and is kept with the step.
-        for note in self.playback.take_notes() {
-            let written = self.progresses.record(
-                &note.owner,
-                note.item,
-                note.position_ms,
-                note.duration_ms,
-                note.left,
-                note.ended,
-                note.from_ms,
-            );
-            if let Some(write) = written {
-                self.keep(write);
-            }
-        }
+        self.keep_notes();
         // An item that came to its end is followed by the next of its queue, from where its owner left that one.
         let (mut events, mut effects) = (events, effects);
         if let Some(following) = self.playback.take_following() {
@@ -4061,6 +4048,8 @@ impl Core {
                 _ => effects.push(output),
             }
         }
+        // What the rules' actions stopped or replaced is kept with the step too.
+        self.keep_notes();
         // The ceilings follow the rules that bind the stations now: the time of day, the active profile and the
         // configuration may have changed with the step.
         self.settle_ceilings();
@@ -4134,11 +4123,17 @@ impl Core {
                 _ => None,
             })
             .collect();
-        for (s, station) in self.stations.iter_mut().enumerate() {
+        // A rule whose scope or condition does not hold yet is looked at again in later steps, as the time goes on.
+        for s in 0..self.stations.len() {
             for (rule, key, ms) in &inactive {
-                if station.quiet >= *ms && station.quiet_fired.insert(key.clone()) {
-                    self.occurred
-                        .push((Occurrence::Inactive { s, rule: *rule }, 0));
+                let station = &self.stations[s];
+                if station.quiet < *ms || station.quiet_fired.contains(key) {
+                    continue;
+                }
+                let inactive = Occurrence::Inactive { s, rule: *rule };
+                if !self.set_off(&inactive).is_empty() {
+                    self.stations[s].quiet_fired.insert(key.clone());
+                    self.occurred.push((inactive, 0));
                 }
             }
         }
@@ -4176,6 +4171,24 @@ impl Core {
             }
         }
         outputs
+    }
+
+    /// Records where the sessions noted are in their items in their owners' progress, and keeps it with the step.
+    fn keep_notes(&mut self) {
+        for note in self.playback.take_notes() {
+            let written = self.progresses.record(
+                &note.owner,
+                note.item,
+                note.position_ms,
+                note.duration_ms,
+                note.left,
+                note.ended,
+                note.from_ms,
+            );
+            if let Some(write) = written {
+                self.keep(write);
+            }
+        }
     }
 
     /// The inactivity of a station starts again when its output plays nothing any more, so that what played before
@@ -4282,7 +4295,10 @@ impl Core {
             rules::Action::Stop => self.playback.stop(output),
             rules::Action::Play(item) => {
                 let active = self.stations[s].active.clone();
-                let start_ms = self.progresses.start(&active, *item);
+                // An item the output already plays goes on from where it is, as after a press.
+                let output = self.stations[s].output.clone();
+                let start_ms = (self.playback.here(&output, *item, &active))
+                    .unwrap_or_else(|| self.progresses.start(&active, *item));
                 self.play(s, None, *item, None, &active, &active, start_ms, None)
             }
             rules::Action::SwitchProfile(profile) => {

@@ -2,6 +2,7 @@
 //! of D101 run through the command gate for the station's active profile, timers of D102 that survive a restart, and
 //! schedules under uncertain time with `when-uncertain` and `catch-up` (D103, S-27).
 
+use jukelet_core::announce::{Clip, Request, Strategies};
 use jukelet_core::config::{Config, Problem, validate};
 use jukelet_core::schedule::Skipped;
 use jukelet_core::storage::{Record, Write};
@@ -497,9 +498,23 @@ fn a_schedule_missed_while_the_node_was_off_is_caught_up_from_what_the_store_kep
     let mut core = unclocked(&written_later);
     core.step(Input::Restored {
         collection: "schedules".into(),
-        records,
+        records: records.clone(),
     });
     assert_eq!(fired(&clock(&mut core, at(20, 10), true)), ["evening"]);
+
+    // The same when the node reads the clock before the store's records arrive: the rule written meanwhile starts at
+    // that first reading, the others from the record.
+    let mut core = unclocked(&written_later);
+    clock(&mut core, at(20, 10), true);
+    let outputs = core.step(Input::Restored {
+        collection: "schedules".into(),
+        records,
+    });
+    assert_eq!(fired(&outputs), ["evening"]);
+    assert_eq!(
+        fired(&clock(&mut core, at(20, 11), true)),
+        Vec::<String>::new()
+    );
 }
 
 #[test]
@@ -943,4 +958,150 @@ fn what_played_before_a_stop_does_not_count_towards_what_plays_next() {
     transport(&mut core, play, Transport::Playing);
     assert_eq!(fired(&pass(&mut core, 6)), Vec::<String>::new());
     assert_eq!(fired(&pass(&mut core, 14)), ["sleep"]);
+}
+
+#[test]
+fn a_schedule_on_some_days_finds_the_last_of_its_days_that_was_missed() {
+    let config = config(json!({
+        "friday": {
+            "scope": "household",
+            "when": { "time": "20:00", "days": ["fri"] },
+            "catch-up": "30m",
+            "then": [ { "do": "volume.set", "with": { "percent": 20 } } ]
+        }
+    }));
+    let mut core = start(&config);
+    // From Thursday noon to Saturday at 21:00: Friday's moment was missed, Saturday's is not one of its days.
+    let saturday = at(21, 0) + 2 * 24 * 60 * MINUTE;
+    let outputs = clock(&mut core, saturday, true);
+    assert!(outputs.contains(&Output::Event(Event::ScheduleSkipped {
+        rule: key("friday"),
+        at_ms: at(20, 0) + 24 * 60 * MINUTE,
+        why: Skipped::Late,
+    })));
+}
+
+#[test]
+fn inactivity_whose_condition_does_not_hold_yet_fires_once_it_holds() {
+    let config = config(json!({
+        "sleep": {
+            "scope": "household",
+            "when": { "inactivity": "20m" },
+            "if": { "time-between": ["19:00", "07:00"] },
+            "then": [ { "do": "playback.stop" } ]
+        }
+    }));
+    let mut core = start(&config);
+    clock(&mut core, at(18, 30), true);
+    play(&mut core, SONG_KEY);
+    let outputs = core.step(Input::TimePassed {
+        millis: 25 * 60_000,
+    });
+    assert_eq!(fired(&outputs), Vec::<String>::new());
+    assert!(core.waits(), "it counts on");
+    let outputs = clock(&mut core, at(19, 1), true);
+    assert_eq!(fired(&outputs), ["sleep"]);
+    assert!(stopped(&outputs));
+}
+
+#[test]
+fn a_rules_play_of_what_already_plays_goes_on_from_where_it_is() {
+    let config = config(json!({
+        "song-again": {
+            "scope": "household",
+            "when": { "press": "home/up" },
+            "then": [ { "do": "play", "with": { "item": SONG } } ]
+        }
+    }));
+    let mut core = start(&config);
+    let (play, _) = play(&mut core, SONG_KEY);
+    // The progress keeps the first position; the second is where the session is, which is not kept yet.
+    for elapsed_ms in [90_000, 100_000] {
+        core.step(Input::PositionChanged {
+            output: output(),
+            play,
+            elapsed_ms,
+            duration_ms: Some(600_000),
+        });
+    }
+    let outputs = press(&mut core, UP_KEY);
+    let start = outputs.iter().find_map(|output| match output {
+        Output::Effect(Effect::Play { start_ms, .. }) => Some(*start_ms),
+        _ => None,
+    });
+    assert_eq!(start, Some(100_000));
+}
+
+#[test]
+fn a_session_an_announcement_interrupted_is_stopped_for_the_rules_when_it_ends() {
+    let config = config(json!({
+        "after-a-stop": {
+            "scope": "household",
+            "when": { "playback": "stopped" },
+            "then": [ { "do": "volume.set", "with": { "percent": 10 } } ]
+        }
+    }));
+    let mut core = start(&config);
+    core.step(Input::OutputAnnounces {
+        output: output(),
+        strategies: Strategies {
+            native_overlay: false,
+            duck: false,
+            pause_resume: true,
+            when_silent: true,
+        },
+    });
+    play(&mut core, SONG_KEY);
+    core.step(Input::Announce {
+        request: Request {
+            output: output(),
+            clip: Clip {
+                forms: vec![Form::HttpStream {
+                    scheme: Scheme::Http,
+                    url: "//node.example/chime.wav".into(),
+                    encoding: Encoding::default(),
+                    live: false,
+                }],
+                title: "chime".into(),
+            },
+            kind: "chime".into(),
+            priority: 1,
+            within_ms: 10_000,
+            surface: None,
+        },
+    });
+    let outputs = core.step(Input::StopRequested { output: output() });
+    assert_eq!(fired(&outputs), ["after-a-stop"]);
+}
+
+#[test]
+fn where_a_rules_action_left_a_session_is_kept_with_the_step() {
+    let config = config(json!({
+        "episode-instead": {
+            "scope": "household",
+            "when": { "press": "home/up" },
+            "then": [ { "do": "play", "with": { "item": EPISODE } } ]
+        }
+    }));
+    let mut core = start(&config);
+    let (play, _) = play(&mut core, EPISODE_KEY);
+    for elapsed_ms in [90_000, 100_000] {
+        core.step(Input::PositionChanged {
+            output: output(),
+            play,
+            elapsed_ms,
+            duration_ms: Some(600_000),
+        });
+    }
+    // The rule plays the episode again; the session it replaces left it at 100 s.
+    let outputs = press(&mut core, UP_KEY);
+    assert!(
+        writes(&outputs).iter().any(|write| matches!(
+            write,
+            Write::Put { collection, value, .. }
+                if collection == "progress" && String::from_utf8_lossy(value).contains("100000")
+        )),
+        "{:?}",
+        writes(&outputs)
+    );
 }

@@ -200,7 +200,14 @@ impl Rule {
         let Some(Trigger::Time { minute, days }) = &self.trigger else {
             return Due::No;
         };
-        let at = last_at(now, offset_s, *minute);
+        // The last moment since `before` on one of its days: a week back at most, since every day comes again in one.
+        let mut at = last_at(now, offset_s, *minute);
+        for _ in 0..7 {
+            if at <= before || days.has(date_of(at, offset_s)) {
+                break;
+            }
+            at = at.saturating_sub(86_400_000);
+        }
         if at <= before || !days.has(date_of(at, offset_s)) {
             return Due::No;
         }
