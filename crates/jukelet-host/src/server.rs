@@ -256,10 +256,16 @@ impl Server {
                 let bound = listener
                     .local_addr()
                     .map_err(|error| vec![error.to_string()])?;
-                Some((listener, bound))
+                // Named as the media listener is, so that what the program says is an address a sender can call.
+                let named = match bound.ip().is_unspecified() {
+                    false => bound,
+                    true => address_on_the_network()
+                        .map_or(bound, |address| SocketAddr::new(address, bound.port())),
+                };
+                Some((listener, named))
             }
         };
-        let hooks_address = hooks.as_ref().map(|(_, bound)| *bound);
+        let hooks_address = hooks.as_ref().map(|(_, named)| *named);
         let media_address = media.as_ref().map(|(_, named)| *named);
         let media_base = match &media {
             Some((_, named)) => format!("http://{named}/media"),
@@ -372,7 +378,8 @@ impl Server {
         self.media
     }
 
-    /// Where the listener of incoming webhooks listens, if the server has one.
+    /// Where the listener of incoming webhooks is called, if the server has one: the address it listens at, or for an
+    /// address of every interface this machine's address on its local network, as for media.
     pub fn hooks_address(&self) -> Option<SocketAddr> {
         self.hooks
     }
@@ -575,7 +582,7 @@ async fn local_only(
     failure(
         ErrorKind::Permission,
         "not-local",
-        "media are served to the local network only",
+        "this listener serves the local network only",
     )
 }
 

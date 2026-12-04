@@ -1306,7 +1306,6 @@ rules:
   station it binds; any other token is answered `404`, as a path the listener does not serve. Tokens are compared
   whole, in a time that does not depend on how much of a guess is right. The body of the request is not read, and it
   carries nothing to the rules. A call is said in the node's log, by the webhook's name, never by its token.
-- Incoming webhooks, a rule's `when: { webhook: … }`, are the second half of row C2.
 
 ### Layers as built
 

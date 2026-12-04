@@ -256,6 +256,12 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
                 }
             }
             let files = file.ok_or("run needs a configuration: a file or a folder")?;
+            // The tokens of webhooks are in the identity data of the state folder; without one, none could be called.
+            if hooks.is_some() && state.is_none() {
+                return Err(
+                    "--hooks needs --state: the tokens of webhooks are kept in the node's state folder".into(),
+                );
+            }
             // The managed layer is a file in the node's folder, unless it is named by itself.
             let managed = managed.or(state
                 .as_ref()
@@ -724,10 +730,13 @@ mod tests {
         );
         assert!(command("hook door-bell").is_err());
         assert!(command("hook a b --state s").is_err());
-        let Ok(Command::Run { hooks, .. }) = command("run home.yaml --hooks 0.0.0.0:7880") else {
+        let Ok(Command::Run { hooks, .. }) =
+            command("run home.yaml --hooks 0.0.0.0:7880 --state s")
+        else {
             panic!("run with --hooks is a command");
         };
         assert_eq!(hooks, Some("0.0.0.0:7880".parse().unwrap()));
-        assert!(command("run home.yaml --hooks 7880").is_err());
+        assert!(command("run home.yaml --hooks 7880 --state s").is_err());
+        assert!(command("run home.yaml --hooks 0.0.0.0:7880").is_err());
     }
 }
