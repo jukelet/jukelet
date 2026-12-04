@@ -500,9 +500,7 @@ impl Node {
     /// [`SCANNED_AT_ONCE`] entries were read, so that an answer takes the node's thread only so long. An entry the
     /// node cannot read is passed over and said in the log.
     pub fn rules_log(&mut self, query: &rules::Log) -> Result<Logged, Error> {
-        if let Some(station) = &query.station {
-            self.station(station)?;
-        }
+        // The station is a filter only: the log keeps the entries of a station the configuration no longer has.
         let mut from = query.after.map_or(1, |after| after.saturating_add(1));
         let mut entries: Vec<LogEntry> = Vec::new();
         let mut scanned = 0;
@@ -1004,10 +1002,19 @@ fn wanted(query: &rules::Log, what: &RuleDid) -> bool {
             RuleDid::ScheduleSkipped { rule, .. } => (Some(rule), None),
             RuleDid::TimerRanOut { station, .. } => (None, Some(station)),
         };
+        // The rule asked for is the rule that acted, or the one that held or refused an action.
+        let by = match what {
+            RuleDid::Acted {
+                outcome: rules::Outcome::Held { rule, .. } | rules::Outcome::Refused { rule, .. },
+                ..
+            } => rule.as_ref(),
+            _ => None,
+        };
         let fits = |asked: &Option<ConfigKey>, has: Option<&ConfigKey>| {
             asked.as_ref().is_none_or(|asked| has == Some(asked))
         };
-        fits(&query.rule, rule) && fits(&query.station, station)
+        let of_rule = fits(&query.rule, rule) || (by.is_some() && fits(&query.rule, by));
+        of_rule && fits(&query.station, station)
     }
 }
 

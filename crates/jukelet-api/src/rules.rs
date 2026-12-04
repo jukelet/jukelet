@@ -132,9 +132,10 @@ pub struct ItemVerdict {
 /// service's time and its confidence: the rules that fired, each action and what became of it, the schedules
 /// skipped, the chains of rules cut, the timers that ran out, and the presses a rule restricted. A node keeps every
 /// entry of the last 90 days and older ones only while it has no more than a thousand in all, and keeps them only with
-/// a state folder. `after` gives only those after a position an earlier answer gave; `station` and `rule` give only
-/// those of that station or rule; at most a hundred come in one answer, and one answer reads at most a thousand
-/// entries of the journal, so that a rare rule's entries may take several answers.
+/// a state folder. `after` gives only those after a position an earlier answer gave; `station` gives only
+/// those of that station, one the configuration no longer has too; `rule` gives those of that rule, as the rule that
+/// acted or the one that held or refused an action. At most a hundred come in one answer, and one answer reads at most
+/// a thousand entries of the journal, so that a rare rule's entries may take several answers.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 #[schemars(rename = "RulesLog")]
@@ -160,8 +161,9 @@ impl Operation for Log {
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct Logged {
     pub entries: Vec<LogEntry>,
-    /// The position to ask `after` to read on from, when the journal may have more than this answer read; missing
-    /// when the answer read to its end.
+    /// The position to ask `after` to read on from, when the journal may have more than this answer gave: the answer
+    /// is full, or read as many entries as one answer reads. A further answer may then be empty. Missing when the
+    /// answer read the journal to its end.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub more_after: Option<u64>,
 }
