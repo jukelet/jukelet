@@ -1349,9 +1349,10 @@ speech:
   not made again, also after a restart. A sound is on the disk before it has its name, and a kept one that is no WAV
   file is made again. At most 200 sounds are kept, and the one used longest ago goes first. Without a state folder
   the sounds are kept in a folder of the system's temporary folder that the node makes at its first sound, under a
-  random name, which only its user may enter.
+  random name, which only its user may enter, and which it removes when it ends.
 - An engine that cannot be started, ends with an error, does not finish in time or writes no WAV file is said in
-  the log with its last line of error output, and the announcement is not spoken.
+  the log with the last line of its error output, and the announcement is not spoken. When an engine ends, what it
+  started and left running is stopped as well.
 - The licences are those of what the household installs, not Jukelet's: sherpa-onnx is Apache-2.0; the weights of
   Supertonic 3 are under Open RAIL-M (the BigScience template of 2022-08-18, read at
   huggingface.co/Supertone/supertonic-3 on 2026-12-04), whose 13 use restrictions bind the household, whose A(e) asks

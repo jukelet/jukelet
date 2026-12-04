@@ -982,8 +982,9 @@ impl Node {
 
     /// Says `message` on the output of `station`, in the language and the voice of its active profile (F-ACT-11): the
     /// sound is made by the voice's engine, or taken from the sounds made before, and announced on the output as
-    /// `kind` with `priority`, if the output is free within `within`. What came of it is said in the events and, when
-    /// it was not spoken, in the log; `surface` is the one whose press asked for it.
+    /// `kind` with `priority`, if the output is free within `within`. The time the sound takes to be made or found
+    /// counts against `within`, so a `within` of zero is too short for anything to be said. What came of it is said in
+    /// the events and, when it was not spoken, in the log; `surface` is the one whose press asked for it.
     pub fn say(
         &mut self,
         station: ConfigKey,
@@ -1028,6 +1029,11 @@ impl Node {
         });
         match made {
             Ok((voice, text)) => {
+                // Only one that is being made can take the place of an older one of its kind.
+                self.asked += 1;
+                let mut said = said;
+                said.number = self.asked;
+                (self.speaking).insert((said.output.clone(), said.kind.clone()), said.number);
                 self.speech.ask(Job {
                     voice,
                     language,
@@ -1039,7 +1045,7 @@ impl Node {
             Err(reason) => Some(Input::NotSaid {
                 output: said.output,
                 surface: said.surface,
-                reason,
+                reason: Unspoken::NotMade(reason),
             }),
         }
     }
@@ -1054,20 +1060,18 @@ impl Node {
     fn spoken(&mut self, made: Made<(Said, String)>) {
         let (said, title) = made.then;
         let at = (said.output.clone(), said.kind.clone());
-        if self.speaking.get(&at) != Some(&said.number) {
-            // A newer one of its kind was asked for while this one was made: that one is said instead.
-            return;
-        }
-        self.speaking.remove(&at);
         // The time its sound took is time it waited.
         let waited = u64::try_from(said.asked.elapsed().as_millis()).unwrap_or(u64::MAX);
         let result = match made.result {
-            Ok(_) if waited >= said.within_ms => Err(format!(
-                "its sound took {} ms to make, longer than it may wait",
-                waited
-            )),
-            result => result,
+            // A newer one of its kind was asked for while this one was made: that one is said instead.
+            _ if self.speaking.get(&at) != Some(&said.number) => Err(Unspoken::Replaced),
+            Ok(_) if waited > said.within_ms => Err(Unspoken::TooLate),
+            Ok(path) => Ok(path),
+            Err(reason) => Err(Unspoken::NotMade(reason)),
         };
+        if self.speaking.get(&at) == Some(&said.number) {
+            self.speaking.remove(&at);
+        }
         let input = match result {
             Ok(path) => Input::Announce {
                 request: jukelet_core::announce::Request {
@@ -2652,9 +2656,6 @@ impl Node {
                     within_ms,
                     surface,
                 }) => {
-                    self.asked += 1;
-                    self.speaking
-                        .insert((output.clone(), kind.clone()), self.asked);
                     let said = Said {
                         output,
                         kind,
@@ -2662,7 +2663,7 @@ impl Node {
                         within_ms,
                         surface,
                         asked: std::time::Instant::now(),
-                        number: self.asked,
+                        number: 0,
                     };
                     if let Some(answer) = self.speak(said, &message, language, &voice) {
                         checked.push(answer);
