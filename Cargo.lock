@@ -1181,6 +1181,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "jukelet-plugin-spotify"
+version = "0.0.0"
+dependencies = [
+ "jukelet-core",
+ "jukelet-host",
+ "jukelet-plugin-api",
+ "jukelet-sdk",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "jukelet-plugin-streamdeck"
 version = "0.0.0"
 dependencies = [
