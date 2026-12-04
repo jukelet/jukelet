@@ -68,6 +68,12 @@ pending:
     reason: "the PoC plays the rest of the album after a track of Spotify, and nothing after anything else"
     waits-for: "the parity list of row F2 of docs/plan-0.4.md (D94): no value of `core.next` continues a key of a library screen with its album"
     poc: { continue: album }
+  - kind: continue-default
+    from: "genres.children.artists[4]"
+    at: screens.children.placements.hymn-przedszkolaka.behaviours
+    reason: "neither the entry nor what it is in has `continue`: the PoC then follows the track with the rest of its album, or with its artist's tracks when the album has that one track. A placement of a library screen plays its item alone"
+    waits-for: "the parity list of row F2 of docs/plan-0.4.md (D94): nothing continues a single track with its album, or with its artist's tracks, unasked"
+    poc: { continue: "album, or artist after a single" }
   - kind: item-overrides
     from: "genres.fairy_tales.artists[4]"
     at: items
@@ -98,7 +104,7 @@ pending:
   - kind: limit-items
     from: daily_limit
     at: rules.daily-limit.with.items
-    reason: "these items of the genres with the limit wait for the Spotify source; until they are written and added here, the limit neither counts nor closes them"
+    reason: "these items of the genres with the limit wait for the Spotify source; until they are written and added here, the limit neither counts nor closes them. Whether an artist or a show named among a rule's `items` covers its tracks and episodes is not known before row C1 of docs/plan-0.4.md: the PoC counts every tile of such a genre."
     waits-for: "the Spotify source: rows B2 to C2 of docs/plan-0.4.md"
     write:
       - { source: spotify, uri: "spotify:episode:0000000000000000000E01" }

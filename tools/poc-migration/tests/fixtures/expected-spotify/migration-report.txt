@@ -5,12 +5,13 @@ Carried over into the documents:
      3  local files
      3  radio stations
      9  items of Spotify (written, though no node applies them yet)
-     3  pictures
+     2  pictures the documents name
      1  rules
 
-Not carried over yet, 18 in all, kept in migration-pending.yaml.txt:
+Not carried over yet, 19 in all, kept in migration-pending.yaml.txt:
      2  artist-settings: waits for what an artist's key does and shows: rows C1 and E1 of docs/plan-0.4.md; top tracks are for the parity list of row F2 (D94)
      5  continue: waits for `core.next` with `artist` and `group`: row C2 of docs/plan-0.4.md (D32)
+     1  continue-default: waits for the parity list of row F2 of docs/plan-0.4.md (D94): nothing continues a single track with its album, or with its artist's tracks, unasked
      3  item-overrides: waits for the identifiers of Spotify's items: row C1 of docs/plan-0.4.md
      2  picture: waits for the household: nothing in the plans
      1  remote-picture: waits for pictures read from an address: not planned in a row yet (docs/config-schema.md, section 10)
@@ -39,6 +40,9 @@ Each element that was not carried over:
   [continue] genres.children.artists[2] -> screens.children.placements.piosenka-o-deszczu.behaviours
       the PoC plays the rest of the album after a track of Spotify, and nothing after anything else
       Waits for the parity list of row F2 of docs/plan-0.4.md (D94): no value of `core.next` continues a key of a library screen with its album.
+  [continue-default] genres.children.artists[4] -> screens.children.placements.hymn-przedszkolaka.behaviours
+      neither the entry nor what it is in has `continue`: the PoC then follows the track with the rest of its album, or with its artist's tracks when the album has that one track. A placement of a library screen plays its item alone
+      Waits for the parity list of row F2 of docs/plan-0.4.md (D94): nothing continues a single track with its album, or with its artist's tracks, unasked.
   [item-overrides] genres.fairy_tales.artists[4] -> items
       labels, icons and hiding of single tracks and episodes are overrides of items, `items.<identifier>`, and an item's identifier is derived from what its source calls it, which no Spotify source says yet
       Waits for the identifiers of Spotify's items: row C1 of docs/plan-0.4.md.
@@ -74,15 +78,21 @@ Each element that was not carried over:
       Waits for the Spotify source: rows B2 to C2 of docs/plan-0.4.md.
 
 Notes:
+  - genres.fairy_tales.artists[1]: the entry has an `icon` and an `image` (tiles/ignored-because-of-the-icon.png). The PoC shows the emoji and never the picture, so the picture is not carried over.
   - genres.children.artists[4]: the PoC does not read file, autoplay for an entry of this kind, and neither are they carried over
   - genres.radio.artists[0]: the PoC does not read continue for an entry of this kind, and neither are they carried over
+  - The rule of the daily limit names artists and shows. Whether an artist or a show named among a rule's `items` covers its tracks and episodes is not known before row C1 of docs/plan-0.4.md: the PoC counts every tile of such a genre.
+  - The recording of the limit's words is named as sounds/limit.mp3: copy it from the PoC's media folder into the folder of these documents, under that path.
   - The daily limit counts every listening, a repeat too (D106 of docs/plan-0.3.md); the PoC counts each different story once a day.
   - The daily limit closes the items it names; the PoC also closes the artists, shows and collections of a genre with the limit. Jukelet shows 🌙 on a screen or a collection once everything in it is closed.
+  - 2 artists have no `continue`, their own or handed down. In the PoC a track pressed on such an artist's screen is followed by the rest of its album, or by the artist's tracks when its album has that one track; what follows it in Jukelet is settled with the artist's screen (rows C1 and C2 of docs/plan-0.4.md, and D94).
+  - An episode, a local file and a radio station play alone in the PoC unless `continue: group` is over them, and a placement of a library screen plays alone in Jukelet: nothing changes for them.
   - 1 of the 9 screens have nothing to press until what waits is written, and are not attached to the profile, which hides them and the keys that open them: home-2. Add each to `profiles.family.screens` when it has a placement, or remove that list once all have.
   - The documents name the source plugin `spotify`, which the program does not have yet: `jukelet config check` accepts them, and a node does not apply them.
   - settings.playlist.autoplay is `behaviours.playlist.core.on-enter: play`; it has nothing to act on until a source has playlists.
-  - The recording of the limit's words is named as sounds/limit.mp3: copy it from the PoC's media folder into the folder of these documents, under that path.
+  - The name of the collection of favourites, 'Ulubione utwory', is the Polish one the PoC's program has for its key, whatever --language says; the names of genres and entries are the configuration's own.
   - main.layout (4 rows of 8 keys) is not carried over: a surface's grid is its device's, and the screens are laid out for it.
   - main.buttons (1 of them) is checked by the PoC's loader and used by nothing in its program; it is not carried over.
-  - 3 pictures are named by the paths the PoC has them at, below its folder. --pictures-from copies them into the folder of these documents, under the same paths; `jukelet config check` names each that is missing.
+  - 2 pictures are named in the documents by the paths the PoC has them at, below its folder. --pictures-from copies them into the folder of these documents, under the same paths; `jukelet config check` names each that is missing.
+  - 1 more pictures are named only by elements that wait. --pictures-from copies them too, so that they are there when those elements are written; until then no document names them, and `jukelet config check` says nothing of one that is missing.
   - The now-playing picture that the PoC draws on its play and pause key is not carried over: the key shows ⏸ and ▶️. A placement or a slot with `widget: now-playing` shows what plays.

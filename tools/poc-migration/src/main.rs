@@ -43,7 +43,14 @@ fn arguments() -> Result<Arguments, String> {
     let (mut input, mut out, mut pictures, mut force) = (None, None, None, false);
     let mut options = Options::new("");
     while let Some(argument) = arguments.next() {
-        let mut value = || arguments.next().ok_or(format!("{argument} needs a value"));
+        // A value is not an option: `--out --force` names no folder.
+        let mut value = || match arguments.next() {
+            Some(value) if value.starts_with("--") => Err(format!(
+                "{argument} needs a value, and '{value}' is an option"
+            )),
+            Some(value) => Ok(value),
+            None => Err(format!("{argument} needs a value")),
+        };
         let number = |text: String| {
             text.parse::<i64>()
                 .map_err(|_| format!("'{text}' is not a whole number"))
@@ -57,7 +64,7 @@ fn arguments() -> Result<Arguments, String> {
             "--max-volume" => options.max_volume = number(value()?)?,
             "--volume-step" => options.volume_step = number(value()?)?,
             "--story-limit" => options.story_limit = Some(number(value()?)?),
-            "--story-grace" => options.story_grace = number(value()?)?,
+            "--story-grace" => options.story_grace = Some(number(value()?)?),
             "--story-say" => options.story_say = Some(value()?),
             "--story-recording" => options.story_recording = Some(value()?),
             "--profile" => options.profile = value()?,

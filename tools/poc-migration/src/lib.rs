@@ -129,7 +129,7 @@ pub fn copy_pictures(
     replace: bool,
 ) -> Result<Vec<String>, String> {
     let mut kept = Vec::new();
-    for picture in &migration.pictures {
+    for picture in (migration.pictures.iter()).chain(&migration.pictures_pending) {
         let (from, to) = (poc.join(picture), folder.join(picture));
         if !from.is_file() {
             kept.push(format!(

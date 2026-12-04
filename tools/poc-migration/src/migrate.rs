@@ -25,6 +25,8 @@ const ARTISTS: &str = "what an artist's key does and shows: rows C1 and E1 of do
 const NEXT: &str = "`core.next` with `artist` and `group`: row C2 of docs/plan-0.4.md (D32)";
 const NEXT_ALBUM: &str = "the parity list of row F2 of docs/plan-0.4.md (D94): no value of `core.next` continues \
                           a key of a library screen with its album";
+const NEXT_DEFAULT: &str = "the parity list of row F2 of docs/plan-0.4.md (D94): nothing continues a single track \
+                            with its album, or with its artist's tracks, unasked";
 const REMOTE_PICTURES: &str = "pictures read from an address: not planned in a row yet (docs/config-schema.md, \
                                section 10)";
 
@@ -65,6 +67,20 @@ const WHY_EVERY_ARTIST: (&str, &str) = (
      has no behaviours of an artist yet",
     ARTISTS,
 );
+const WHY_DEFAULT_NEXT: (&str, &str) = (
+    "neither the entry nor what it is in has `continue`: the PoC then follows the track with the \
+     rest of its album, or with its artist's tracks when the album has that one track. A \
+     placement of a library screen plays its item alone",
+    NEXT_DEFAULT,
+);
+const WHY_LIMIT_RECORDING: (&str, &str) = (
+    "the recording of the limit's words belongs to the rule that says them, and the rule waits: \
+     it is to be written with the rule, and the file copied below the folder of the documents",
+    SPOTIFY,
+);
+/// What nobody knows of a rule's `items` before a Spotify source says what its items are.
+const COVERS: &str = " Whether an artist or a show named among a rule's `items` covers its tracks and episodes is \
+                      not known before row C1 of docs/plan-0.4.md: the PoC counts every tile of such a genre.";
 const WHY_LIMIT_NOT_SET: (&str, &str) = (
     "the number of the limit is not in config.yaml: the PoC keeps it, with the grace period, in \
      the state of its settings page, and limits nothing until it is set there. Run the migration \
@@ -116,7 +132,7 @@ pub struct Options {
     /// The daily limit of the PoC's settings page; without it the PoC limits nothing.
     pub story_limit: Option<i64>,
     /// The seconds a story plays before it counts, of the PoC's settings page.
-    pub story_grace: i64,
+    pub story_grace: Option<i64>,
     /// The key and the name of the one profile: the PoC has no profiles.
     pub profile: String,
     pub profile_name: String,
@@ -140,7 +156,7 @@ impl Options {
             max_volume: 70,
             volume_step: 10,
             story_limit: None,
-            story_grace: 60,
+            story_grace: None,
             profile: "family".to_owned(),
             profile_name: "Family".to_owned(),
             story_say: None,
@@ -223,7 +239,25 @@ impl Options {
         }
         within("the highest volume", self.max_volume, 1, 100)?;
         within("the volume step", self.volume_step, 1, 50)?;
-        within("the grace period, in seconds,", self.story_grace, 0, 600)?;
+        within(
+            "the grace period, in seconds,",
+            self.story_grace.unwrap_or(60),
+            0,
+            600,
+        )?;
+        // Nothing of a limit without its number: a half of a limit is not written, and nothing given is dropped.
+        let of_the_limit = [
+            ("--story-grace", self.story_grace.is_some()),
+            ("--story-say", self.story_say.is_some()),
+            ("--story-recording", self.story_recording.is_some()),
+        ];
+        if let Some((option, _)) =
+            (of_the_limit.iter()).find(|(_, given)| *given && self.story_limit.is_none())
+        {
+            return Err(format!(
+                "{option} is of the daily limit, which is written when its number is given: add --story-limit"
+            ));
+        }
         within("the daily limit", self.story_limit.unwrap_or(0), 0, 50)
     }
 }
@@ -258,6 +292,28 @@ pub struct Migration {
     /// The picture files the documents name, by their paths below the folder of the configuration, which are their
     /// paths below the PoC's folder.
     pub pictures: Vec<String>,
+    /// The picture files that only pending elements name: no document names them yet, so nothing checks them.
+    pub pictures_pending: Vec<String>,
+}
+
+/// The picture files that icons name in what is written here, in the order they are met.
+fn picture_files(written: &Yaml, found: &mut Vec<String>) {
+    match written {
+        Yaml::Map(fields) => {
+            for (key, value) in fields {
+                if let (true, Yaml::Map(icon)) = (key == "icon" || key == "core.icon", value) {
+                    for (field, file) in icon {
+                        if let (true, Yaml::Text(file)) = (field == "file", file) {
+                            found.push(file.clone());
+                        }
+                    }
+                }
+                picture_files(value, found);
+            }
+        }
+        Yaml::List(list) => list.iter().for_each(|value| picture_files(value, found)),
+        _ => {}
+    }
 }
 
 /// A text as a key: lower case, letters without their diacritics, anything else a hyphen.
@@ -343,7 +399,10 @@ struct Migrator<'a> {
     /// The items the daily limit counts and closes, and whether some of them wait.
     limited: Vec<Yaml>,
     limited_pending: Vec<Yaml>,
-    pictures: BTreeSet<String>,
+    /// The entries of genres with the limit that are written by name only: their items are not known.
+    limited_unnamed: Vec<String>,
+    /// The artists that have no `continue`, their own or handed down.
+    artists_without_next: usize,
     files: usize,
     spotify: usize,
     pending: Vec<Pending>,
@@ -408,7 +467,6 @@ impl Migrator<'_> {
                     Some(map([("image", image.into())])),
                 );
             } else if kind && inside {
-                self.pictures.insert(path.to_owned());
                 icon.push(("file".to_owned(), path.into()));
             } else {
                 self.wait(
@@ -572,6 +630,15 @@ impl Migrator<'_> {
             } else {
                 entry.image.as_deref()
             };
+            if let (Some(_), Some(unseen)) = (
+                emoji,
+                entry.image.as_deref().filter(|image| !image.is_empty()),
+            ) {
+                self.notes.push(format!(
+                    "{from}: the entry has an `icon` and an `image` ({unseen}). The PoC shows the emoji and never \
+                     the picture, so the picture is not carried over."
+                ));
+            }
             let place = Place {
                 screen,
                 order: (index as i64 + 1) * 10,
@@ -590,6 +657,18 @@ impl Migrator<'_> {
             // An entry's own `continue`; a collection hands it to its screen instead.
             let own = (entry.continuation)
                 .filter(|mode| *mode != Continue::None || next != Some(Continue::None));
+            // After an episode or a file the PoC plays more only with `group`: `artist` and `album` are of tracks.
+            let idle = matches!(kind, Kind::Episode(_) | Kind::File(_))
+                && matches!(own, Some(Continue::Artist | Continue::Album));
+            if let (true, Some(mode)) = (idle, own) {
+                self.notes.push(format!(
+                    "{from}: `continue: {}` does nothing in the PoC for an entry that is not a track of Spotify, \
+                     and is not carried over.",
+                    mode.word()
+                ));
+            }
+            let own = own.filter(|_| !idle);
+            let without_next = entry.continuation.or(next).is_none();
             let behaviours = |migrator: &mut Self| -> Vec<(String, Yaml)> {
                 (own.and_then(|mode| migrator.next(mode, &from, &at)))
                     .map(|next| ("behaviours".to_owned(), Yaml::Map(vec![next])))
@@ -655,6 +734,19 @@ impl Migrator<'_> {
                         "episode"
                     };
                     let fields = behaviours(self);
+                    if what == "track" && without_next {
+                        self.wait(
+                            "continue-default",
+                            &from,
+                            format!("{at}.behaviours"),
+                            WHY_DEFAULT_NEXT,
+                            None,
+                            Some(map([(
+                                "continue",
+                                "album, or artist after a single".into(),
+                            )])),
+                        );
+                    }
                     self.spotify(
                         &place,
                         &format!("spotify:{what}:{id}"),
@@ -671,6 +763,7 @@ impl Migrator<'_> {
                         })
                         .collect();
                     let said = map([("settings", Yaml::Map(effective))]);
+                    self.artists_without_next += usize::from(without_next);
                     let fields = behaviours(self);
                     self.spotify(
                         &place,
@@ -692,9 +785,9 @@ impl Migrator<'_> {
                 Kind::Search { show } => {
                     let what = if show { "show" } else { "artist" };
                     if limited {
-                        self.limited_pending
-                            .push(format!("the {what} found by the name at {from}").into());
+                        self.limited_unnamed.push(from.clone());
                     }
+                    self.artists_without_next += usize::from(!show && without_next);
                     let fields = if show { Vec::new() } else { behaviours(self) };
                     self.spotify += 1;
                     let write = self.placement(&place, fields);
@@ -753,6 +846,15 @@ impl Migrator<'_> {
                 } else {
                     said.image.as_deref()
                 };
+                if let (Some(_), Some(unseen)) = (
+                    emoji,
+                    said.image.as_deref().filter(|image| !image.is_empty()),
+                ) {
+                    self.notes.push(format!(
+                        "{from}: the episode {episode} has an `icon` and an `image` ({unseen}). The PoC shows the \
+                         emoji and never the picture, so the picture is not carried over."
+                    ));
+                }
                 if let Some(icon) = self.icon(
                     emoji,
                     image,
@@ -812,7 +914,8 @@ pub fn migrate(text: &str, options: &Options) -> Result<Migration, String> {
         stations: Vec::new(),
         limited: Vec::new(),
         limited_pending: Vec::new(),
-        pictures: BTreeSet::new(),
+        limited_unnamed: Vec::new(),
+        artists_without_next: 0,
         files: 0,
         spotify: 0,
         pending: Vec::new(),
@@ -953,19 +1056,39 @@ pub fn migrate(text: &str, options: &Options) -> Result<Migration, String> {
 
     // The daily limit: one count for every genre that has it, as in the PoC.
     let mut rules = Vec::new();
+    let mut recorded = None;
+    if let (Some(_), false) = (options.story_limit, limit_asked) {
+        return Err(
+            "--story-limit was given, and no genre of the configuration has `daily_limit: true`: the PoC would \
+             limit nothing, and no rule can be written"
+                .to_owned(),
+        );
+    }
     if limit_asked {
+        let language = options.language.as_deref().unwrap_or_default();
+        let recording = (options.story_say.as_ref())
+            .zip(options.story_recording.as_ref())
+            .map(|(words, file)| {
+                map([
+                    ("language", language.into()),
+                    ("text", words.trim().into()),
+                    ("file", file.into()),
+                ])
+            });
+        let written = options.story_limit.is_some() && !migrator.limited.is_empty();
+        // The rule as the documents hold it, or as they will once its items are written.
+        let mut items = migrator.limited.clone();
+        if !written {
+            items.extend(migrator.limited_pending.iter().cloned());
+        }
         let mut with = vec![(
             "limit".to_owned(),
             Yaml::Number(options.story_limit.unwrap_or(0)),
         )];
-        if options.story_grace != 60 {
-            with.push((
-                "grace".to_owned(),
-                format!("{}s", options.story_grace).into(),
-            ));
+        if let Some(grace) = options.story_grace.filter(|grace| *grace != 60) {
+            with.push(("grace".to_owned(), format!("{grace}s").into()));
         }
-        with.push(("items".to_owned(), Yaml::List(migrator.limited.clone())));
-        let language = options.language.as_deref().unwrap_or_default();
+        with.push(("items".to_owned(), Yaml::List(items)));
         if let Some(words) = &options.story_say {
             with.push(("say".to_owned(), map([(language, words.trim().into())])));
         }
@@ -974,6 +1097,35 @@ pub fn migrate(text: &str, options: &Options) -> Result<Migration, String> {
             ("template", "daily-count-limit".into()),
             ("with", Yaml::Map(with)),
         ]);
+        // What is not known of the items that wait.
+        let uri = |item: &Yaml, kind: &str| {
+            match item {
+            Yaml::Map(fields) => fields.iter().any(|(_, value)| {
+                matches!(value, Yaml::Text(uri) if uri.starts_with(&format!("spotify:{kind}:")))
+            }),
+            _ => false,
+        }
+        };
+        let covering = |items: &[Yaml]| {
+            items
+                .iter()
+                .any(|item| uri(item, "artist") || uri(item, "show"))
+        };
+        let mut unknown = String::new();
+        if !migrator.limited_unnamed.is_empty() {
+            unknown = format!(
+                " The entries written by name only belong among them once their items are found: {}.",
+                migrator.limited_unnamed.join(", ")
+            );
+        }
+        if covering(&migrator.limited_pending) || !migrator.limited_unnamed.is_empty() {
+            unknown.push_str(COVERS);
+        }
+        if written && covering(&migrator.limited) {
+            migrator.notes.push(format!(
+                "The rule of the daily limit names artists and shows.{COVERS}"
+            ));
+        }
         let waiting = Yaml::List(migrator.limited_pending.clone());
         match options.story_limit {
             None => migrator.wait(
@@ -984,26 +1136,58 @@ pub fn migrate(text: &str, options: &Options) -> Result<Migration, String> {
                 None,
                 None,
             ),
-            Some(_) if migrator.limited.is_empty() => migrator.wait(
-                "limit",
-                "daily_limit",
-                "rules.daily-limit".to_owned(),
-                WHY_LIMIT_OF_NOTHING,
-                Some(rule),
-                Some(map([("items", waiting)])),
-            ),
+            Some(_) if !written => {
+                migrator.wait(
+                    "limit",
+                    "daily_limit",
+                    "rules.daily-limit".to_owned(),
+                    (
+                        &format!("{}.{unknown}", WHY_LIMIT_OF_NOTHING.0),
+                        WHY_LIMIT_OF_NOTHING.1,
+                    ),
+                    Some(rule),
+                    None,
+                );
+                if let Some(recording) = recording {
+                    migrator.wait(
+                        "limit-recording",
+                        "the PoC's environment (STREAMBOX_STORY_LIMIT_MESSAGE)",
+                        "speech.recorded".to_owned(),
+                        WHY_LIMIT_RECORDING,
+                        Some(Yaml::List(vec![recording])),
+                        None,
+                    );
+                }
+            }
             Some(_) => {
                 rules.push(("daily-limit".to_owned(), rule));
-                if !migrator.limited_pending.is_empty() {
+                if !migrator.limited_pending.is_empty() || !migrator.limited_unnamed.is_empty() {
                     migrator.wait(
                         "limit-items",
                         "daily_limit",
                         "rules.daily-limit.with.items".to_owned(),
-                        WHY_LIMIT_ITEMS,
-                        Some(waiting),
+                        (
+                            &format!("{}.{unknown}", WHY_LIMIT_ITEMS.0),
+                            WHY_LIMIT_ITEMS.1,
+                        ),
+                        (!migrator.limited_pending.is_empty()).then_some(waiting),
                         None,
                     );
                 }
+                if let (Some(_), Some(file)) = (&recording, &options.story_recording) {
+                    migrator.notes.push(format!(
+                        "The recording of the limit's words is named as {file}: copy it from the PoC's media \
+                         folder into the folder of these documents, under that path."
+                    ));
+                } else if options.story_say.is_some() {
+                    migrator.notes.push(
+                        "The words of the limit are said by the profile's voice (`speech.voices`), which these \
+                         documents do not set up; a profile without a voice hears nothing. The PoC plays a \
+                         recording: --story-recording writes it."
+                            .to_owned(),
+                    );
+                }
+                recorded = recording;
             }
         }
         if options.story_say.is_none() {
@@ -1014,13 +1198,6 @@ pub fn migrate(text: &str, options: &Options) -> Result<Migration, String> {
                 WHY_LIMIT_MESSAGE,
                 None,
                 None,
-            );
-        } else if options.story_recording.is_none() {
-            migrator.notes.push(
-                "The words of the limit are said by the profile's voice (`speech.voices`), which these documents do \
-                 not set up; a profile without a voice hears nothing. The PoC plays a recording: --story-recording \
-                 writes it."
-                    .to_owned(),
             );
         }
         migrator.notes.push(
@@ -1035,11 +1212,24 @@ pub fn migrate(text: &str, options: &Options) -> Result<Migration, String> {
                 .to_owned(),
         );
     }
+    if migrator.artists_without_next > 0 {
+        migrator.notes.push(format!(
+            "{} artists have no `continue`, their own or handed down. In the PoC a track pressed on such an \
+             artist's screen is followed by the rest of its album, or by the artist's tracks when its album has \
+             that one track; what follows it in Jukelet is settled with the artist's screen (rows C1 and C2 of \
+             docs/plan-0.4.md, and D94).",
+            migrator.artists_without_next
+        ));
+    }
+    migrator.notes.push(
+        "An episode, a local file and a radio station play alone in the PoC unless `continue: group` is over \
+         them, and a placement of a library screen plays alone in Jukelet: nothing changes for them."
+            .to_owned(),
+    );
 
     let Migrator {
         screens,
         stations,
-        pictures,
         files,
         spotify,
         mut pending,
@@ -1188,23 +1378,15 @@ pub fn migrate(text: &str, options: &Options) -> Result<Migration, String> {
         ("smart", map([("favourites-of", "profile".into())])),
     ]);
     sections.push(("collections".to_owned(), map([("favourites", favourites)])));
-    let recorded = (options.story_say.as_ref())
-        .zip(options.story_recording.as_ref())
-        .filter(|_| limit_asked);
-    if let Some((words, file)) = recorded {
-        let language = options.language.as_deref().unwrap_or_default();
-        let recording = map([
-            ("language", language.into()),
-            ("text", words.trim().into()),
-            ("file", file.into()),
-        ]);
+    notes.push(
+        "The name of the collection of favourites, 'Ulubione utwory', is the Polish one the PoC's program has for \
+         its key, whatever --language says; the names of genres and entries are the configuration's own."
+            .to_owned(),
+    );
+    if let Some(recording) = recorded {
         sections.push((
             "speech".to_owned(),
             map([("recorded", Yaml::List(vec![recording]))]),
-        ));
-        notes.push(format!(
-            "The recording of the limit's words is named as {file}: copy it from the PoC's media folder into \
-             the folder of these documents, under that path."
         ));
     }
     if !rules.is_empty() {
@@ -1264,12 +1446,33 @@ pub fn migrate(text: &str, options: &Options) -> Result<Migration, String> {
             buttons.len()
         ));
     }
+    // The pictures the documents name, and those that only what waits names.
+    let mut pictures = Vec::new();
+    for (_, placement) in screens.iter().flat_map(|screen| &screen.placements) {
+        picture_files(placement, &mut pictures);
+    }
+    let pictures: BTreeSet<String> = pictures.into_iter().collect();
+    let mut pictures_pending = Vec::new();
+    for write in pending.iter().filter_map(|element| element.write.as_ref()) {
+        picture_files(write, &mut pictures_pending);
+    }
+    let pictures_pending: BTreeSet<String> = (pictures_pending.into_iter())
+        .filter(|picture| !pictures.contains(picture))
+        .collect();
     if !pictures.is_empty() {
         notes.push(format!(
-            "{} pictures are named by the paths the PoC has them at, below its folder. --pictures-from copies \
-             them into the folder of these documents, under the same paths; `jukelet config check` names each \
-             that is missing.",
+            "{} pictures are named in the documents by the paths the PoC has them at, below its folder. \
+             --pictures-from copies them into the folder of these documents, under the same paths; `jukelet \
+             config check` names each that is missing.",
             pictures.len()
+        ));
+    }
+    if !pictures_pending.is_empty() {
+        notes.push(format!(
+            "{} more pictures are named only by elements that wait. --pictures-from copies them too, so that \
+             they are there when those elements are written; until then no document names them, and `jukelet \
+             config check` says nothing of one that is missing.",
+            pictures_pending.len()
         ));
     }
     notes.push(
@@ -1313,7 +1516,7 @@ pub fn migrate(text: &str, options: &Options) -> Result<Migration, String> {
                 0
             },
         ),
-        ("pictures", pictures.len()),
+        ("pictures the documents name", pictures.len()),
         (
             "rules",
             usize::from(sections.iter().any(|(key, _)| key == "rules")),
@@ -1331,6 +1534,7 @@ pub fn migrate(text: &str, options: &Options) -> Result<Migration, String> {
         pending,
         notes,
         pictures: pictures.into_iter().collect(),
+        pictures_pending: pictures_pending.into_iter().collect(),
     };
     let report = crate::report::text(&migration);
     migration.files.push((REPORT, report));
