@@ -183,6 +183,9 @@ Signed-off-by: Your Name <your.address@example.org>
 
 `git commit -s` adds the line from your Git identity. Use your real name.
 
+The first 58 commits on `main`, from `c361459` to `4be4307`, were made on 2026-11-29 by the project's owner before
+this rule and carry no sign-off. They are the owner's own work and are licensed like the rest of the repository.
+
 ## Pull requests
 
 1. Branch from `main`; do not build on another unmerged branch.
