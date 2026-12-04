@@ -176,21 +176,36 @@ the device's snapshot; failed restores leave the session paused at the stored po
 for the local clip interface and falls back to pause-and-resume. A hardware test measures latency and restore
 success per strategy on the reference speaker before the feature is called done; the result decides the default.
 
+**Measured** (row D1 of `plan-0.3.md`, section 4, 2026-12-04) – On the reference speaker (software 98.0-82170, local API
+1.55.0) `pause-resume` through a node played the clip 0.1–0.4 s after the request; a recording came back at its position
+about 4 s later for a clip of 3.3 s, a radio station from its live point about 6.5 s later (2.3 s of it the speaker
+reopening the stream), at the volume it had, in every run. With nothing playing the clip played and the speaker stayed
+stopped. The speaker answers the local `audioClip` and lists `AUDIO_CLIP` among its capabilities; a clip played over a
+recording, which the speaker lowered under it and raised again, and the recording went on without a gap; when the clip
+became audible was not measured. Behaviour over Spotify Connect stays unmeasured. Whether the plugin uses `audioClip`,
+and with which key, is the owner's choice (D40).
+
 ## R-07 Polish text-to-speech
 
 **Sources**
-- Piper: github.com/OHF-Voice/piper1-gpl, GPL-3.0, version 1.8.0 (2026-09-04), "looking for maintainers"; the
+- Piper: github.com/OHF-Voice/piper1-gpl, GPL-3.0, version 1.9.0 (2026-12-03, checked 2026-12-04; the Python module
+  is now `piper_tts`, `piper` a deprecated alias), "looking for maintainers"; the
   earlier MIT repository is archived; it embeds espeak-ng (GPL-3.0). Polish voices at
   huggingface.co/rhasspy/piper-voices: `darkman-medium`, `gosia-medium`, `mc_speech-medium`, `mls_6892-low`,
   `bass-high`.
 - sherpa-onnx 2.0.3 (2026-11-22), Apache-2.0, lists those voices and further Polish ones –
-  k2-fsa.github.io/sherpa/onnx/tts/all/Polish/.
+  k2-fsa.github.io/sherpa/onnx/tts/all/Polish/. Since 2.0.0 (pull request 4055, "GPL-free") it bundles neither
+  espeak-ng nor piper-phonemize, so its Polish Piper voices need their phonemes from outside, which for Polish means
+  espeak-ng (GPL-3.0); checked 2026-12-04. Its copies of `darkman` and `gosia` are older models than those on Hugging
+  Face. Supertonic 3, which it also lists, reads text with its own frontend and needs no espeak-ng; its weights are
+  under the BigScience Open RAIL-M licence, which restricts uses, and its code is MIT.
 - Kokoro and MeloTTS: no Polish. RHVoice 1.18.5 lists Polish (engine LGPL-2.1+).
 - ESP32: Espressif's esp-tts "Only supports Chinese language" – github.com/espressif/esp-sr.
-- Real-time factors on Raspberry Pi and the handling of mixed-language text: no published figures found.
+- Real-time factors on Raspberry Pi and the handling of mixed-language text: no published figures found; D1 measured
+  them (below).
 
-**Impact** – Medium. Quality and speed on a Raspberry Pi are unmeasured; the common engine's licence conflicts
-with linking under Q-10; no on-chip Polish speech for ESP32.
+**Impact** – Medium. Speed on a Raspberry Pi 4 was measured in D1 (below), on a 5 and a Zero 2 W it was not; the
+common engine's licence conflicts with linking under Q-10; no on-chip Polish speech for ESP32.
 
 **Mitigation** – Speech is an extension point with a cache and pre-synthesis of fixed utterances (ADR 0021), so
 speed matters only for dynamic text. The local engine runs as an external program on Full. A measurement task in
@@ -198,6 +213,22 @@ milestone 0.3 records synthesis time for typical utterances on a Raspberry Pi 4,
 English titles read by Polish voices; the result picks the default voice and decides whether titles get a
 language hint. Lite and Embedded use cached, recorded or remotely synthesised speech (ADR 0008). The licence of
 any engine the image installs is settled with Q-10.
+
+**Measured** (row D1 of `plan-0.3.md`, section 4, 2026-12-04) – On a Raspberry Pi 4B the Piper medium voices speak about
+three times faster than real time (RTF 0.30–0.35): about 1 s for a short sentence and 3–4 s for 26 words, with a cold
+start of 3.2–3.7 s. sherpa-onnx with the same voices reaches RTF 0.4 at four threads but loads a voice in 5.6–6.6 s.
+Piper's `bass-high` (RTF 2.3) and Supertonic 3 (RTF 2.6, 35 s for 26 words) are slower than real time on that board, so
+there they can speak only what is made ahead. A Raspberry Pi 5 and Zero 2 W were not measured; the project had none
+free. With every Polish Piper voice, in either engine, the text goes through espeak-ng, which is GPL: under `AGENTS.md`
+it may run only as a separate program, as ADR 0021 already has the engine run. espeak-ng reads English titles by Polish
+rules ("Queen" as `ɡvˈin`). The owner listened to six voices: Supertonic 3 read English titles best, and `gosia` has the
+nicest voice.
+
+**Open for the owner** – Which voice and engine are the default (D3): `gosia` in Piper, a pleasant voice that reads
+English titles by Polish rules, runs fast enough on a Raspberry Pi 4, and needs espeak-ng (GPL) as a separate program;
+or Supertonic 3, which reads English titles best, needs no espeak-ng, but on a Raspberry Pi 4 can speak only what is
+made ahead and whose weights carry the use restrictions of Open RAIL-M. On 2026-12-04 the owner leaned to Supertonic 3's
+correctness; that is not yet a decision. Whether titles get a language hint follows from the same choice.
 
 ## R-08 Radio metadata
 

@@ -216,7 +216,7 @@ since D10) and the knob gestures (turn, press, turn while pressed) as actions.
 | G1 | The scenarios as tests in demo mode, each test named after its scenario: S-03, S-04, S-16, S-20, S-23, S-27, S-28 as D38 reads them; the criteria of S-01 and S-31 that waited for rules | no | |
 | G2 | The run by hand on the project's devices: a daily limit reached and spoken, quiet hours, the sleep timer's fade, "what's this song?" over a radio station with the station playing again at its volume, the radio tree browsed to a station, an evening with the network cable out and a restart; recorded in section 4 | yes | |
 | G3 | The review of the core crate for V-8 (exit criterion): no code of the core names a limit, a story or a category of the PoC; the PoC's story limit is a template and data. The findings and what became of them are recorded here | no | |
-| G4 | The documents: the roadmap (with D38) and `docs/README.md`, section 10 of `config-schema.md` with what is read, `plugin-api.md` with the contract as built, the statuses of the ADRs, `risks.md` with what D1 measured (R-06, R-07) | no | |
+| G4 | The documents: the roadmap (with D38) and `docs/README.md`, section 10 of `config-schema.md` with what is read, `plugin-api.md` with the contract as built, the statuses of the ADRs, `risks.md` with what D1 measured (R-06, R-07) | no | partly (2026-12-04): `risks.md` records what D1 measured in R-06 and R-07, with piper-tts 1.9.0, sherpa-onnx without espeak-ng, Supertonic 3's licence and speed, and the default voice as a question open for the owner; the rest of the row is to come |
 
 ## 4. Runs and measurements on the project's devices
 
