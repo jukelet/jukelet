@@ -186,7 +186,7 @@ What the tracks share, and how they keep out of each other's way:
 
 | No. | Pull request | Hardware | Done |
 |---|---|---|---|
-| D1 | The measurements (R-06, R-07), as checks in `spikes/` and a record in section 4: on the reference speaker, the latency of an announcement and whether the state comes back, per strategy (pause and resume over a file, over a radio stream; `audioClip` if the speaker answers, D40); the Polish voices of both engines on the boards of D42, with synthesis time for typical utterances and English titles listened to. The result picks the defaults | yes | |
+| D1 | The measurements (R-06, R-07), as checks in `spikes/` and a record in section 4: on the reference speaker, the latency of an announcement and whether the state comes back, per strategy (pause and resume over a file, over a radio stream; `audioClip` if the speaker answers, D40); the Polish voices of both engines on the boards of D42, with synthesis time for typical utterances and English titles listened to. The result picks the defaults | yes | yes (2026-12-04): section 4 records both. On the reference speaker `pause-resume` and `when-silent` played the clip 0.1–0.4 s after the request and the content again 4 s (a recording, at its position) or 6.5 s (a radio station) after it, at its volume; the speaker answers the native `audioClip` and plays a clip over what it plays, lowering it. Piper's medium voices speak three times faster than real time on a Raspberry Pi 4; sherpa-onnx 2 needs espeak-ng from outside for them; the owner heard Supertonic 3 read English titles best and found `gosia` the nicest voice, and leans to Supertonic's correctness, which is slower than real time on a Raspberry Pi 4. The checks are `spikes/announce-check`, `spikes/audioclip-check` and `spikes/tts-check`. The defaults of D3 and whether the plugin uses `audioClip` (D40) are chosen from this record |
 | D2 | The announcement service: an output declares its strategies (the contract's next minor version); the core tries them in ADR 0021's order, limited by the content-policy flags of what plays, which the contract gains here and the simulated source sets; requests queued per output with a priority and a greatest age, a newer one of a kind replacing a waiting one; the session is *interrupted* (no takeover, no limit count, F-PRG-9); the state restored from the core's own record, tried twice, and left paused at the stored position when it fails; "cannot speak now" as feedback. `pause-resume` and `when-silent` in the simulated output, the node's own output and Sonos; `duck` on the node's own output; `native-overlay` as D40 decides | later: the strategies on a Sonos speaker; the rest against the simulated speaker first | partly: contract 0.7 has `device.announce` (four booleans in ADR 0021's order), `announce(device, clip, overlay)` for the two overlays, and `item.policy` with `no-overlap`; the core's announcement service (`jukelet_core::announce`, `Input::Announce`) does the rest of the row, playing a clip as a request for `pause-resume` and `when-silent` and restoring at the recorded position, a live stream from its start; a press on play and pause during an interruption is refused, a paused session that a clip replaced plays again from its position when resumed. The simulated output, the node's own output, the demo's browser and Sonos declare `pause-resume` and `when-silent`; the simulated output also overlays when a test declares it. The node's own output also declares `duck` (second pull request): the clip plays on a second channel of the same mixer at the output's volume, never louder than what played, while what plays is lowered to a third of that volume and goes on, and is raised again when the clip is over; a stop ends both, and a second clip replaces the first. Tests of the output on a speaker of the test's; not heard on a machine. An announcement is heard no louder than the station's ceiling (a follow-up pull request): while one plays on an output whose volume is above the ceiling, which F-RULE-3 does not lower, the core asks for the ceiling before the clip and for the volume it had after it, before what plays again, unless the volume was changed meanwhile by a key, a `volume.set` or elsewhere, which then stays; a volume reported between the ceiling and the old volume is taken for the way down, since an output does not say who set it. A ceiling that falls while an announcement plays holds it too, a volume changed meanwhile included; what comes back after it is the volume it had when it was first lowered, which F-RULE-3 keeps, unless it was changed after that. An output that leaves and comes back meanwhile, or whose lowering call is lost, is not asked again: it stays at the volume it was lowered to, or at the one it reports, as after a lost call of a press. An announcement the core gives up on gives the volume back then: a clip played as a request is stopped first, and an overlay is the output's to end, so one still heard after `HEARD_AT_MOST` is heard at the volume. For every strategy, tested with `duck` and `pause-resume`. Nothing asks for an announcement yet apart from `Node::announce`: rules (B1/B3) and speech (D3) do |
 | D3 | The speech service (F-ACT-11): a template and its values become audio through a provider; the providers *recorded*, *cached* and *local engine* as an external program (D41); utterances cached by provider, voice and text; the fixed ones made ahead at low priority when the configuration changes, so that they exist offline; voice and language from the profile (D36). Both engines of D41 can be built as providers before D1; which is the default waits for D1's record | no | |
 | D4 | What is said: "what's this song?" from the stream's metadata, or that the station does not tell (F-ACT-8); "what's this?" on a long press, which speaks the tile's name and does not run its action (F-ACT-9); the spoken message of every refusal (F-RULE-5); and of F-ACT-10's examples those that need nothing new: "what time is it", "how many stories are left today", "who is listening", "random story", "good night" as a scene. "What's the weather" needs an HTTP source of data and "what played last" needs history (0.5); the row says which were built. S-03 passes | later: "what's this song?" heard on the speaker; the rest in tests first | |
@@ -220,5 +220,95 @@ since D10) and the knob gestures (turn, press, turn while pressed) as actions.
 
 ## 4. Runs and measurements on the project's devices
 
-Nothing recorded yet. A row marked "yes" under Hardware records here what was run, on which device, on which date,
-and what was heard, seen or measured.
+A row marked "yes" under Hardware records here what was run, on which device, on which date, and what was heard,
+seen or measured.
+
+### D1 and D2: announcements on the reference speaker (2026-12-04)
+
+The owner let the runs on the hardware go ahead of the rest of the work on 2026-12-04 ("pomiary na sprzęcie mogą iść
+teraz"), and sat by the speaker. The speaker was the project's Sonos speaker, a SYMFONISK Bookshelf, software
+98.0-82170, local API 1.55.0, on the same local network as the MacBook that ran the node; the node was the workspace at
+commit `2e3ade2`, which has D2's `pause-resume` and `when-silent`, and the recording and the radio were run again at
+`4adf18a`, which caps an announcement's volume at the ceiling (no rule set a ceiling in these runs).
+`spikes/announce-check` started that node with the Sonos plugin, a simulated source and a virtual deck, played a
+recording (a voice counting aloud, MP3, served by the check with byte ranges) or Radio 357 (an MP3 stream), and called
+`Node::announce` with a clip of 3.3 s (WAV, PCM, 44.1 kHz, mono). The speaker was at 15 %. A thread of the check read
+the speaker over UPnP about every 110 ms, apart from the plugin; UPnP gives the position in whole seconds. Times are
+from the call of `Node::announce`.
+
+| Case | Strategy | Clip playing | Clip over | Content playing again | What came back |
+|---|---|---|---|---|---|
+| Recording, run 1 | `pause-resume` | 0.26 s | 3.62 s | 3.98 s (`SessionRestored` 4.02 s) | the recording at its position, 15 % |
+| Recording, run 2 | `pause-resume` | 0.31 s | 3.63 s | 3.98 s (`SessionRestored` 3.98 s) | 19 s before and 19 s after; 15 % |
+| Recording, `4adf18a` | `pause-resume` | 0.37 s | 3.68 s | 3.96 s (`SessionRestored` 4.01 s) | 19 s before and 19 s after; 15 % |
+| Radio 357 | `pause-resume` | 0.11 s | 3.74 s | 6.39 s (`SessionRestored` 6.53 s) | the station from its live point; 15 % |
+| Radio 357, `4adf18a` | `pause-resume` | 0.37 s | 3.71 s | 6.47 s (`SessionRestored` 6.50 s) | the station from its live point; 15 % |
+| Nothing playing | `pause-resume` | 0.35 s | 3.68 s | – | the speaker stopped, the clip its current URI; 15 % |
+
+- **Over a recording** the content was silent for about 4 s for a clip of 3.3 s: 0.3 s before the clip and 0.3 s
+  after it. The speaker reported position 0 for 0.2 to 0.5 s when it played the recording again, then 19 s, where it
+  had been: the plugin starts the URI and seeks. The owner heard "29, the clip, 29": the count went on with the number
+  at which the clip had cut it, said again from its start, and nothing of the recording's beginning was heard.
+- **Over a radio station** the speaker was `TRANSITIONING` for 2.3 s after the clip while it opened the stream again,
+  so the station was away for 6.4 s for a clip of 3.3 s. A station plays again from its live point, as ADR 0021 says.
+  The owner heard the station, the clip in its place, and the station again.
+- **With nothing playing** the core chose `pause-resume`, the first of its order that the speaker declares; with no
+  session there is nothing to restore, so it plays the clip as `when-silent` would. The speaker stayed stopped after it.
+- Neither strategy changed the speaker's volume, and every announcement was heard and over (`Announced`). No error was
+  logged by the plugin or the node. The speaker was left stopped at its volume before the runs (2 %).
+- **The native `audioClip` (D40)**: `spikes/audioclip-check` reached the speaker's local WebSocket API on port 1443
+  (subprotocol `v1.api.smartspeaker.audio`) with the API key that the MIT-licensed library `sonos-websocket` sends
+  (read on 2026-12-04; the key is not in this repository). The speaker lists `AUDIO_CLIP` among its capabilities
+  (`PLAYBACK`, `CLOUD`, `AIRPLAY`, `AUDIO_CLIP`). While the recording played at 15 %, `loadAudioClip` with the same
+  clip at a clip volume of 20 was accepted in 0.02 s (`status: INACTIVE`, `clipType: CUSTOM`, `priority: LOW`). The
+  recording stayed `PLAYING` over UPnP and its position went on without a gap; the owner heard the clip over the
+  recording, which the speaker lowered under it and raised again. When the clip became audible was not measured: the
+  check did not subscribe to the clip's status events. Whether the plugin uses this interface, and with which key, is
+  the owner's choice (D40).
+
+### D1: Polish voices of the local speech engines (2026-12-04)
+
+`spikes/tts-check` measured both engines of D41 with every Polish voice they list, on the machines the owner named
+that day (D42): the MacBook (Apple M3 Pro, macOS 26.5), a desktop (Ryzen 9 7950X, Linux x86_64) and a Raspberry Pi
+4B (Cortex-A72 at 1.5 GHz, 4 GB, Debian 13, no throttling during the run). The Raspberry Pi 5 and Zero 2 W were not
+measured: the project has none free. Versions, checked that day: piper-tts 1.9.0 (2026-12-03, GPL-3.0-or-later; the
+Python module is now `piper_tts`), sherpa-onnx 2.0.3 (2026-11-22, Apache-2.0), onnxruntime 1.32.0, Python 3.12. Each
+voice spoke six utterances (the time, a limit, two titles in English, a station that says nothing, and a refusal of
+26 words), once to warm up and three times measured; the table gives the median of a whole synthesis, as these
+engines give audio only at the end. RTF is synthesis time over audio time. The MacBook was loaded by other work, so
+its numbers carry about 30 % of noise; the full results are in `spikes/tts-check/results/`.
+
+| Machine | Engine and voices | Voice load | Short sentence | 26 words | RTF |
+|---|---|---|---|---|---|
+| Pi 4B | Piper, the four medium and low voices | 1.9–2.0 s (cold 3.2–3.7 s) | 0.7–1.5 s | 2.9–4.0 s | 0.30–0.35 |
+| Pi 4B | Piper, `bass-high` | 3.2 s (cold 11.2 s) | 5.2–9.7 s | 25.6 s | 2.3 |
+| Pi 4B | sherpa-onnx, the Piper voices, 4 threads | 5.6–6.6 s (cold 7.0–8.8 s) | 0.7–1.5 s | 3.2–4.1 s | 0.39–0.43 |
+| Pi 4B | sherpa-onnx, Supertonic 3 (int8), 4 threads | 3.0 s (cold 13.2 s) | 8.3–12.8 s | 35.5 s | 2.6 |
+| Desktop | Piper, medium and low / `bass-high` | 0.23 / 0.33 s | 0.03–0.07 / 0.15–0.27 s | 0.13–0.16 / 0.74 s | 0.012–0.017 / 0.066 |
+| Desktop | sherpa-onnx, Piper voices / Supertonic 3, 4 threads | 0.6–0.75 / 0.29 s | 0.04–0.08 / 0.46–0.71 s | 0.18–0.23 / 1.71 s | 0.02 / 0.15 |
+| MacBook | Piper, medium and low / `bass-high` | 0.17–0.21 / 0.28 s | 0.05–0.11 / 0.32–0.62 s | 0.22–0.26 / 1.77 s | 0.017–0.027 / 0.15 |
+| MacBook | sherpa-onnx, Piper voices / Supertonic 3 | 0.5–0.7 / 0.29 s | 0.04–0.18 / 0.62–0.95 s | 0.24–0.31 / 2.65 s | 0.03–0.04 / 0.20 |
+
+A process kept 256–432 MiB at its peak; a voice is 60 MiB (medium and low), 109 MiB (`bass-high`) or 138 MiB
+(Supertonic 3).
+
+- **On a Raspberry Pi 4** the Piper medium voices speak about three times faster than real time: a short sentence is
+  ready in about a second, a refusal of 26 words in 3–4 s. `bass-high` and Supertonic 3 are slower than real time
+  there, so on such a board they can only speak what was made ahead (D3's fixed utterances).
+- **sherpa-onnx no longer holds espeak-ng.** Since 2.0.0 (pull request 4055, "GPL-free") it has neither espeak-ng
+  nor piper-phonemize, and a Piper voice in it needs its phonemes from outside; for Polish that is espeak-ng, which is
+  GPL. The check took them from the espeak-ng that piper-tts embeds and counted that time. So with the Polish Piper
+  voices both engines run GPL code; ADR 0021 runs either as a separate program, which keeps that apart (D41). Only
+  Supertonic 3 reads plain text without espeak-ng; its weights are under the BigScience Open RAIL-M licence, which
+  restricts uses, and its code is MIT.
+- **The same voices are not the same models.** On Hugging Face `darkman` and `gosia` are now fine-tunes of another
+  voice than sherpa-onnx's copies (packed 2026-04-24), with other noise settings, and their audio is 15–25 % longer
+  for the same text. `mls_6892-low` is only in Piper; sherpa-onnx lists four further voices (`wg_glos`) whose source
+  states no licence.
+- **English titles**: espeak-ng reads them by Polish rules in every Piper voice of both engines ("Queen" as `ɡvˈin`,
+  "Here Comes the Sun" as `xˈɛrɛ kˈɔmɛz dˈɛ sˈun`). The owner listened on the MacBook to six voices (Piper's `gosia`,
+  `darkman`, `mc_speech`, `mls_6892`, `bass-high`, and Supertonic 3) saying "Teraz gra: Bohemian Rhapsody, Queen" and
+  "Teraz gra: Here Comes the Sun, The Beatles": Supertonic 3 read the English titles best, and `gosia` has the nicest
+  voice. Weighing the two, the owner said that Supertonic 3's correctness is probably the better choice ("chyba lepsza
+  jest poprawność Supertonic"); its speed on a Raspberry Pi 4 and the use restrictions of its licence weigh against it,
+  and D3 chooses the default.
