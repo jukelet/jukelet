@@ -91,6 +91,7 @@ fn entry(
             has_children: false,
             artwork: false,
             policy: Default::default(),
+            ancestors: Vec::new(),
         },
         number,
         released,

@@ -71,6 +71,7 @@ fn item(item: &str, title: &str, item_type: ItemType, children: bool) -> Item {
         has_children: children,
         artwork: false,
         policy: Default::default(),
+        ancestors: Vec::new(),
     }
 }
 
@@ -628,6 +629,61 @@ fn a_folder_entered_again_from_its_own_key_keeps_the_folder_it_was_listed_throug
         refusal(&outputs),
         Some(&restricted("no-stories", FeedbackBadge::Lock))
     );
+}
+
+/// D99: what its source keeps inside a folder that a rule names is selected however the node reaches it, also when it
+/// never listed the folder: from a key of its own, as a favourite or after a restart.
+#[test]
+fn what_the_source_keeps_inside_a_denied_folder_is_denied_without_the_folder_being_listed() {
+    let config = config(json!({
+        "no-stories": { "scope": "household", "then": [ { "restrict": { "play": "deny", "items": [STORIES] } } ] }
+    }));
+    let mut setup = setup(&config);
+    // The song and the folder inside the stories are kept in the stories, as the source says.
+    for item in &mut setup.items {
+        if [id(SONG), id(INNER)].contains(&item.id) {
+            item.ancestors = vec![id(STORIES)];
+        }
+    }
+    let mut core = Core::new(setup);
+    clock(&mut core, NOON);
+    core.step(Input::OutputAttached {
+        output: output(),
+        accepts: Accepts {
+            schemes: vec![Scheme::Http],
+            ..Accepts::default()
+        },
+    });
+    core.step(Input::SurfaceAttached {
+        surface: DECK,
+        grid: Grid::new(1, 8).unwrap(),
+        name: "deck".into(),
+        station: key("hall"),
+    });
+    let outputs = press(&mut core, SONG_KEY);
+    assert_eq!(played(&outputs), None);
+    assert_eq!(
+        refusal(&outputs),
+        Some(&restricted("no-stories", FeedbackBadge::Lock))
+    );
+    // The folder inside, entered from its own key: its entry is inside it and inside the stories.
+    press(&mut core, INNER_KEY);
+    let mut owl = item(OWL, "Owl", ItemType::File, false);
+    owl.ancestors = vec![id(INNER), id(STORIES)];
+    let inner = core.step(Input::EntriesListed {
+        surface: DECK,
+        item: id(INNER),
+        entries: vec![owl],
+        released: Default::default(),
+    });
+    let inner = tiles(&inner).expect("the inner list is shown");
+    assert_eq!(
+        refusal(&press(&mut core, key_of(&inner, "Owl"))),
+        Some(&restricted("no-stories", FeedbackBadge::Lock))
+    );
+    // What is not inside the stories plays.
+    press(&mut core, 0);
+    assert!(played(&press(&mut core, EPISODE_KEY)).is_some());
 }
 
 #[test]

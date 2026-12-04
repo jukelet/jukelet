@@ -356,6 +356,10 @@ struct Described {
     /// it is described again when its source answers.
     #[serde(default)]
     no_overlap: bool,
+    /// The containers its source keeps it in, the nearest first (contract 0.8). A file written before has none: they
+    /// are known when its source answers again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    ancestors: Vec<String>,
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -415,6 +419,7 @@ impl Described {
             has_children: item.has_children,
             artwork: item.artwork,
             no_overlap: item.policy.no_overlap,
+            ancestors: (item.ancestors.iter()).map(ToString::to_string).collect(),
         }
     }
 
@@ -464,6 +469,9 @@ impl Described {
             None => None,
             Some(kind) => Some(kind.parse::<ItemType>().ok()?),
         };
+        let ancestors = (self.ancestors.iter())
+            .map(|ancestor| ancestor.parse().ok())
+            .collect::<Option<Vec<ItemId>>>()?;
         Some(Item {
             id,
             title: self.title.clone(),
@@ -474,6 +482,7 @@ impl Described {
             policy: Policy {
                 no_overlap: self.no_overlap,
             },
+            ancestors,
         })
     }
 }
@@ -517,6 +526,8 @@ mod tests {
             has_children: false,
             artwork: false,
             policy: Default::default(),
+            // Read back, so that a rule on the directory selects the station before its source answers (D99).
+            ancestors: vec![ItemId::derive(&"radio".parse().unwrap(), "directory")],
         }
     }
 

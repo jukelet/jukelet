@@ -54,6 +54,7 @@ fn item(item: &str, title: &str, live: bool) -> Item {
         has_children: false,
         artwork: false,
         policy: Default::default(),
+        ancestors: Vec::new(),
     }
 }
 

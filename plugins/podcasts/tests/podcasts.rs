@@ -214,6 +214,11 @@ fn episodes_come_newest_first_with_their_day_length_picture_and_file() {
             ("episode/stories/undated", "Undated", None, None),
         ]
     );
+    // Every episode is inside its feed (contract 0.8).
+    assert!(
+        (episodes.iter()).all(|episode| episode.ancestors == ["feed/stories"]),
+        "{episodes:?}"
+    );
     assert!(
         episodes
             .iter()

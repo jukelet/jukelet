@@ -49,6 +49,10 @@ struct KeptItem {
     item_type: Option<String>,
     #[serde(default, skip_serializing_if = "core::ops::Not::not")]
     has_children: bool,
+    /// The containers its source keeps it in, the nearest first, so that a rule that names one of them selects it
+    /// after a restart (D99). A record written before has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    ancestors: Vec<ItemId>,
 }
 
 impl KeptItem {
@@ -58,6 +62,7 @@ impl KeptItem {
             forms: item.forms.clone(),
             item_type: item.item_type.map(|kind| kind.as_str().into()),
             has_children: item.has_children,
+            ancestors: item.ancestors.clone(),
         }
     }
 
@@ -71,6 +76,7 @@ impl KeptItem {
             // Its picture is its source's, shown once the source describes it again, as for a series' entries.
             artwork: false,
             policy: Default::default(),
+            ancestors: self.ancestors,
         }
     }
 }
@@ -225,6 +231,8 @@ mod tests {
             has_children: false,
             artwork: false,
             policy: Default::default(),
+            // Kept with the item, so that a rule on the folder selects it after a restart (D99).
+            ancestors: vec![ItemId::derive(&"files".parse().unwrap(), "stories")],
         }
     }
 

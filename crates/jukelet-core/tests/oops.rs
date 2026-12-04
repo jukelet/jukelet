@@ -51,6 +51,7 @@ fn item(id: &str, title: &str, scheme: Scheme) -> Item {
         has_children: false,
         artwork: false,
         policy: Default::default(),
+        ancestors: Vec::new(),
     }
 }
 
@@ -134,6 +135,7 @@ fn setup(config: &Config) -> Setup {
                 has_children: true,
                 artwork: false,
                 policy: Default::default(),
+                ancestors: Vec::new(),
             },
         ],
         transformers: Vec::new(),

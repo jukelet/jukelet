@@ -28,6 +28,10 @@ pub struct Item {
     pub released: Option<i64>,
     /// What the source asks of how the item is played (contract 0.7).
     pub policy: ContentPolicy,
+    /// The containers the source keeps the item in, the nearest first, as the folders above a file are: the same
+    /// wherever the item is listed, and empty for an item that is in none, as a radio station that many categories
+    /// list is (contract 0.8).
+    pub ancestors: Vec<ExternalId>,
 }
 
 /// What a source asks of how its content is played, as its service's terms require (ADR 0021, Q-01).

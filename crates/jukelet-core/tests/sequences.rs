@@ -43,6 +43,7 @@ fn item(id: &str, title: &str, scheme: Scheme) -> Item {
         has_children: false,
         artwork: false,
         policy: Default::default(),
+        ancestors: Vec::new(),
     }
 }
 

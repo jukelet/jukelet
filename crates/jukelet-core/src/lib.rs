@@ -1138,14 +1138,16 @@ impl Core {
     }
 
     /// The rule that refuses to play `item` on the station `s` for `profile`, who acts there: the item as the node knows
-    /// it, with the containers it was listed through (D95).
+    /// it, with the containers its source keeps it in (D99) and those it was listed through (D95).
     fn denial(&self, s: usize, profile: &ConfigKey, item: ItemId) -> Option<rules::Denial> {
         if self.rules.is_empty() {
             return None;
         }
+        let known = self.playback.item(item);
         let played = rules::Played {
             item,
-            item_type: self.playback.item(item).and_then(|known| known.item_type),
+            item_type: known.and_then(|known| known.item_type),
+            ancestors: known.map_or(&[], |known| known.ancestors.as_slice()),
             through: self.playback.through(item),
         };
         self.rules.denial(&self.facts(s, profile), &played)

@@ -70,7 +70,8 @@ impl Node {
         }
     }
 
-    fn item(&self) -> Item {
+    /// The entry as an item, inside the entries `ancestors` names, the nearest first.
+    fn item(&self, ancestors: Vec<ExternalId>) -> Item {
         Item {
             external: self.id.clone(),
             title: self.title.clone(),
@@ -83,14 +84,29 @@ impl Node {
             number: None,
             released: None,
             policy: self.policy,
+            ancestors,
         }
     }
 
-    fn find(&self, id: &str) -> Option<&Node> {
+    /// The entry `id` inside this one, with the entries it is inside of, the nearest first, up to this one.
+    fn find(&self, id: &str) -> Option<(&Node, Vec<ExternalId>)> {
         if self.id == id {
-            return Some(self);
+            return Some((self, Vec::new()));
         }
-        self.children.iter().find_map(|child| child.find(id))
+        let (found, mut ancestors) = self.children.iter().find_map(|child| child.find(id))?;
+        ancestors.push(self.id.clone());
+        Some((found, ancestors))
+    }
+
+    /// The entries inside this one, which is inside `ancestors`, as items.
+    fn child_items<'a>(
+        &'a self,
+        ancestors: &[ExternalId],
+    ) -> impl Iterator<Item = (&'a Node, Item)> + 'a {
+        let within: Vec<ExternalId> = core::iter::once(self.id.clone())
+            .chain(ancestors.iter().cloned())
+            .collect();
+        (self.children.iter()).map(move |child| (child, child.item(within.clone())))
     }
 }
 
@@ -109,17 +125,22 @@ impl SimulatedSource {
     }
 
     fn find(&self, id: &str) -> Result<&Node, Error> {
+        self.locate(id).map(|(node, _)| node)
+    }
+
+    /// The entry `id` with the entries it is inside of, the nearest first.
+    fn locate(&self, id: &str) -> Result<(&Node, Vec<ExternalId>), Error> {
         self.roots
             .iter()
             .find_map(|root| root.find(id))
             .ok_or(Error::NotFound)
     }
 
-    /// The entry a node of the tree stands for.
-    fn branch(&self, key: &str) -> Result<&Node, Error> {
-        self.find(key)
+    /// The entry a node of the tree stands for, with the entries it is inside of.
+    fn branch(&self, key: &str) -> Result<(&Node, Vec<ExternalId>), Error> {
+        self.locate(key)
             .ok()
-            .filter(|node| node.is_branch())
+            .filter(|(node, _)| node.is_branch())
             .ok_or(Error::NotFound)
     }
 }
@@ -171,7 +192,7 @@ impl TreeProvider for SimulatedSource {
     }
 
     fn child_nodes(&mut self, key: String, page: Page) -> Result<NodePage, Error> {
-        let nodes: Vec<TreeNode> = (self.branch(&key)?.children.iter())
+        let nodes: Vec<TreeNode> = (self.branch(&key)?.0.children.iter())
             .filter(|child| child.is_branch())
             .map(Node::tree_node)
             .collect();
@@ -180,9 +201,10 @@ impl TreeProvider for SimulatedSource {
     }
 
     fn entries(&mut self, key: String, page: Page) -> Result<ItemPage, Error> {
-        let entries: Vec<Item> = (self.branch(&key)?.children.iter())
-            .filter(|child| !child.is_branch())
-            .map(Node::item)
+        let (branch, ancestors) = self.branch(&key)?;
+        let entries: Vec<Item> = (branch.child_items(&ancestors))
+            .filter(|(child, _)| !child.is_branch())
+            .map(|(_, item)| item)
             .collect();
         let (items, next) = paged(&entries, &page)?;
         Ok(ItemPage { items, next })
@@ -196,15 +218,16 @@ impl TreeProvider for SimulatedSource {
         page: Page,
     ) -> Result<ItemPage, Error> {
         let prefix = prefix.to_lowercase();
-        let entries: Vec<Item> = (self.branch(&key)?.children.iter())
-            .filter(|child| !child.is_branch())
-            .filter(|child| {
+        let (branch, ancestors) = self.branch(&key)?;
+        let entries: Vec<Item> = (branch.child_items(&ancestors))
+            .filter(|(child, _)| !child.is_branch())
+            .filter(|(child, _)| {
                 (child
                     .title
                     .split(|character: char| !character.is_alphanumeric()))
                 .any(|word| word.to_lowercase().starts_with(&prefix))
             })
-            .map(Node::item)
+            .map(|(_, item)| item)
             .collect();
         let (items, next) = paged(&entries, &page)?;
         Ok(ItemPage { items, next })
@@ -213,16 +236,25 @@ impl TreeProvider for SimulatedSource {
 
 impl Source for SimulatedSource {
     fn roots(&mut self) -> Result<Vec<Item>, Error> {
-        Ok(self.roots.iter().map(Node::item).collect())
+        Ok(self
+            .roots
+            .iter()
+            .map(|root| root.item(Vec::new()))
+            .collect())
     }
 
     fn get(&mut self, id: ExternalId) -> Result<Item, Error> {
-        self.find(&id).map(Node::item)
+        self.locate(&id)
+            .map(|(node, ancestors)| node.item(ancestors))
     }
 
     /// The cursor is the index of the first child of the page.
     fn children(&mut self, id: ExternalId, page: Page) -> Result<ItemPage, Error> {
-        let children = &self.find(&id)?.children;
+        let (parent, ancestors) = self.locate(&id)?;
+        let children: Vec<Item> = parent
+            .child_items(&ancestors)
+            .map(|(_, item)| item)
+            .collect();
         let start = match page.cursor {
             None => 0,
             Some(cursor) => cursor
@@ -237,7 +269,7 @@ impl Source for SimulatedSource {
             .len()
             .min(start.saturating_add(page.limit as usize));
         Ok(ItemPage {
-            items: children[start..end].iter().map(Node::item).collect(),
+            items: children[start..end].to_vec(),
             next: (end < children.len()).then(|| end.to_string()),
         })
     }

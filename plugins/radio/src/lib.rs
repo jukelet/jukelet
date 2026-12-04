@@ -730,6 +730,7 @@ fn configured(station: &Station) -> Item {
         number: None,
         released: None,
         policy: Default::default(),
+        ancestors: Vec::new(),
     }
 }
 
@@ -747,6 +748,7 @@ fn directory() -> Item {
         number: None,
         released: None,
         policy: Default::default(),
+        ancestors: Vec::new(),
     }
 }
 
@@ -764,6 +766,7 @@ fn country(country: &Country) -> Item {
         number: None,
         released: None,
         policy: Default::default(),
+        ancestors: vec!["directory".into()],
     }
 }
 
@@ -785,6 +788,8 @@ fn listed(listed: &Listed) -> Item {
         number: None,
         released: None,
         policy: Default::default(),
+        // Every station of the directory is in it, whichever of its categories lists it.
+        ancestors: vec!["directory".into()],
     }
 }
 

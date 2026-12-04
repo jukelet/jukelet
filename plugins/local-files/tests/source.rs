@@ -92,6 +92,7 @@ fn folders_open_and_audio_files_play() {
             number: None,
             released: None,
             policy: Default::default(),
+            ancestors: Vec::new(),
         }
     );
     assert_eq!(
@@ -108,6 +109,7 @@ fn folders_open_and_audio_files_play() {
             number: None,
             released: None,
             policy: Default::default(),
+            ancestors: Vec::new(),
         }
     );
     assert!(
@@ -124,6 +126,12 @@ fn folders_open_and_audio_files_play() {
     assert_eq!(
         episodes[0].external,
         "Stories/Strażak Sam/01 Wielki pożar.mp3"
+    );
+    // The folders above a file, the nearest first, wherever it is listed or asked for (contract 0.8).
+    assert_eq!(episodes[0].ancestors, ["Stories/Strażak Sam", "Stories"]);
+    assert_eq!(
+        source.get("Stories/Strażak Sam".into()).unwrap().ancestors,
+        ["Stories"]
     );
     assert_eq!(
         titles(&all(&mut source, "Stories")),

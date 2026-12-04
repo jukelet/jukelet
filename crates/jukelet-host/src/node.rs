@@ -3523,10 +3523,11 @@ fn describe(
         if only.is_some_and(|only| !only.contains(&item.id)) {
             continue;
         }
-        let source = &mut sources
+        let instance = sources
             .get_mut(&item.source)
-            .expect("validation checked that the source exists")
-            .plugin;
+            .expect("validation checked that the source exists");
+        let kind = instance.instance.plugin.clone();
+        let source = &mut instance.plugin;
         let described = source.get(item.external.clone()).and_then(|described| {
             let forms = source.forms(item.external.clone())?;
             Ok((described, forms))
@@ -3555,6 +3556,9 @@ fn describe(
                     has_children: described.has_children,
                     artwork: described.artwork.is_some(),
                     policy: policy(described.policy),
+                    ancestors: (described.ancestors.iter())
+                        .map(|ancestor| ItemId::derive(&kind, ancestor))
+                        .collect(),
                 };
                 urls.insert(
                     item.id,
@@ -3913,6 +3917,9 @@ fn entries(
                 has_children: entry.has_children,
                 artwork: entry.artwork.is_some(),
                 policy: policy(entry.policy),
+                ancestors: (entry.ancestors.iter())
+                    .map(|ancestor| ItemId::derive(kind, ancestor))
+                    .collect(),
             },
             artwork_url: match entry.artwork {
                 Some(PluginArtwork::Url(url)) => Some(url),
