@@ -197,6 +197,30 @@ fn cases() -> Vec<(&'static str, Tile, Option<Picture>)> {
             },
             None,
         ),
+        // An item whose account is not signed in (F-SRC-9): a key, under an icon and with the frame of a press refused
+        // at once.
+        (
+            "badge-authorisation-needed",
+            Tile {
+                badges: vec![Badge {
+                    kind: BadgeKind::AuthorisationNeeded,
+                    corner: Corner::TopRight,
+                }],
+                ..tile(Some("🎵"), "Kołysanki")
+            },
+            None,
+        ),
+        (
+            "badge-authorisation-needed-refused",
+            Tile {
+                badges: vec![Badge {
+                    kind: BadgeKind::AuthorisationNeeded,
+                    corner: Corner::TopRight,
+                }],
+                ..live(Live::Refused)
+            },
+            None,
+        ),
         // The busy indicator: an hourglass in the top left corner while an item starts, with a label alone (which it
         // must not cover), a short label, and a picture.
         (
