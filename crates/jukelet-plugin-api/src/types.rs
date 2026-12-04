@@ -6,6 +6,10 @@ use alloc::vec::Vec;
 /// Identifier at the provider, opaque to the core.
 pub type ExternalId = String;
 
+/// An account at a source's service, by the key the household's configuration gives it (F-SRC-10): a lower-case
+/// word, as `kids` (contract 0.9).
+pub type AccountId = String;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Item {
     pub external: ExternalId,
@@ -140,7 +144,8 @@ pub struct Encoding {
 pub enum Error {
     /// Shown as "offline"; retried when connectivity returns.
     Unreachable(String),
-    /// Shown as "authorisation needed" (F-SRC-9).
+    /// The call needs an account that is not signed in. Shown as "authorisation needed" (F-SRC-9); the host asks
+    /// [`Source::accounts`](crate::source::Source::accounts) at once for which.
     AuthorisationNeeded,
     /// Retry after this many seconds.
     RateLimited(u32),

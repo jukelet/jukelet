@@ -4,17 +4,22 @@
 /// implement the Rust traits of the crate `jukelet-plugin-api`, which a test keeps in step with this file
 /// (ADR 0027).
 ///
-/// Version 0.8 holds what milestone 0.3 uses so far: a source that lists and offers items with their type, artwork,
-/// content policy and the containers it keeps them in, and may offer a category tree of them (ADR 0032); an output
+/// Version 0.9 holds what milestones 0.3 and 0.4 use so far: a source that lists and offers items with their type,
+/// artwork, content policy and the containers it keeps them in, may offer a category tree of them (ADR 0032), and says
+/// which of its accounts are signed in (F-SRC-9); an output
 /// that plays one item, pauses and goes on, reports its position, what it plays and its volume, and declares how it
 /// makes an announcement heard (ADR 0021); a control surface with a key grid; and the events a plugin reports to the
 /// host. It is a subset of the draft in
 /// `docs/plugin-api.md` and grows towards it; section 14 there says what each version changed.
-package jukelet:plugin@0.8.0;
+package jukelet:plugin@0.9.0;
 
 interface types {
     /// Identifier at the provider, opaque to the core.
     type external-id = string;
+
+    /// An account at a source's service, by the key the household's configuration gives it (F-SRC-10): a lower-case
+    /// word, as `kids` (0.9).
+    type account-id = string;
 
     record item {
         external: external-id,
@@ -135,7 +140,8 @@ interface types {
     variant error {
         /// Shown as "offline"; retried when connectivity returns.
         unreachable(string),
-        /// Shown as "authorisation needed" (F-SRC-9).
+        /// The call needs an account that is not signed in. Shown as "authorisation needed" (F-SRC-9); the host asks
+        /// `source.accounts` at once for which.
         authorisation-needed,
         /// Retry after this many seconds.
         rate-limited(u32),
@@ -155,8 +161,21 @@ interface types {
 /// Answers are stable: the same question gets the same answer, and an item is described the same way wherever
 /// it appears. An identifier the source does not have is answered with `not-found`. An item is `playable`
 /// exactly if `forms` returns at least one form, and an item without children has an empty first page.
+///
+/// A source whose service asks for a sign-in has accounts (F-SRC-10). What its items are does not depend on the
+/// account so far: the calls name none, and one that no signed-in account can answer is answered with
+/// `authorisation-needed`.
 interface source {
-    use types.{item, item-page, page, external-id, playable-form, picture, error};
+    use types.{item, item-page, page, external-id, playable-form, picture, account-id, error};
+
+    /// An account as the source knows it (0.9).
+    record account-state {
+        account: account-id,
+        /// Whether the account is signed in. One that is not is shown as "authorisation needed" (F-SRC-9): the tiles
+        /// of the source's items get the badge for the profiles that listen with it, and a press on one plays
+        /// nothing, until the source says that it is signed in again.
+        authorised: bool,
+    }
 
     /// The top of what the source offers.
     roots: func() -> result<list<item>, error>;
@@ -166,6 +185,10 @@ interface source {
     forms: func(id: external-id) -> result<list<playable-form>, error>;
     /// The picture of an item whose artwork is `from-source`; `not-found` for any other.
     artwork: func(id: external-id) -> result<picture, error>;
+    /// The accounts the source knows, each once, and whether each is signed in (0.9): answered from what the plugin
+    /// knows, without asking its service, as the host asks often. A source without accounts answers an empty list.
+    /// An account of the configuration that the source does not name is taken for one that is not signed in.
+    accounts: func() -> result<list<account-state>, error>;
 }
 
 /// A category tree of a source's items (ADR 0016, ADR 0032), which exploration screens are made from.
