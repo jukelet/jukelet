@@ -1,6 +1,9 @@
 //! HTTP actions (F-ACT-4, row C2 of the plan for 0.3, D45): the configuration's `http-requests`, each with its method,
 //! URL, headers and body, any of them but the method a secret by name; a rule's `http.request` asks the host to send
 //! one, and the core says what came of it.
+//!
+//! And incoming webhooks: a rule with `when: { webhook: <name> }` fires on every station it binds when the host says
+//! the webhook of that name was called.
 
 use jukelet_core::config::{Config, Problem, validate};
 use jukelet_core::request::{Method, Request, Value};
@@ -283,4 +286,59 @@ fn a_rule_that_fires_on_two_stations_sends_its_request_once() {
         .filter(|output| matches!(output, Output::Effect(Effect::SendRequest { .. })))
         .count();
     assert_eq!((fired, sent), (2, 1));
+}
+
+fn on_bell() -> Json {
+    json!({
+        "lights-with-the-bell": {
+            "scope": "household",
+            "when": { "webhook": "door-bell" },
+            "then": [ { "do": "http.request", "with": { "request": "lights-off" } } ]
+        }
+    })
+}
+
+/// A webhook called sets off the rules it triggers, once each; another webhook sets off none of them.
+#[test]
+fn a_webhook_called_sets_off_its_rules() {
+    let config = config(lights(), on_bell());
+    let mut core = start(&config);
+    let outputs = core.step(Input::WebhookCalled {
+        hook: "other-hook".parse().unwrap(),
+    });
+    assert_eq!(
+        outputs,
+        [Output::Event(Event::WebhookCalled {
+            hook: "other-hook".parse().unwrap()
+        })]
+    );
+    let outputs = core.step(Input::WebhookCalled {
+        hook: "door-bell".parse().unwrap(),
+    });
+    assert!(outputs.contains(&Output::Event(Event::RuleFired {
+        rule: key("lights-with-the-bell"),
+        station: key("hall"),
+    })));
+    let asked = (outputs.iter())
+        .filter(|output| matches!(output, Output::Effect(Effect::SendRequest { .. })))
+        .count();
+    assert_eq!(asked, 1);
+}
+
+#[test]
+fn a_webhook_is_named_by_one_word_and_is_a_trigger_of_its_own() {
+    let rules = |when: Json| json!({ "bell": { "scope": "household", "when": when, "then": [ { "do": "playback.stop" } ] } });
+    assert_eq!(
+        problems(lights(), rules(json!({ "webhook": "Door Bell" }))),
+        [(
+            "rules.bell.when.webhook".into(),
+            "a webhook is named by one lower-case word; found 'Door Bell'".into()
+        )]
+    );
+    let found = problems(
+        lights(),
+        rules(json!({ "webhook": "bell", "timer": "nap" })),
+    );
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].0, "rules.bell.when");
 }

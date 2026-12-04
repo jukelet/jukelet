@@ -242,6 +242,9 @@ pub enum Input {
     },
     /// The store did not take the writes of an [`Effect::Store`]: none of them was kept ([`Event::StateNotKept`]).
     StoreFailed { reason: String },
+    /// The incoming webhook `hook` was called with its token (F-ACT-4, D45): the rules it triggers fire, on each
+    /// station they bind.
+    WebhookCalled { hook: Slug },
     /// What came of the [`Effect::SendRequest`] of a rule: the status the server answered, or why there was no answer
     /// (F-ACT-4).
     RequestDone {
@@ -731,6 +734,10 @@ pub enum Event {
         station: ConfigKey,
         timer: Slug,
     },
+    /// The incoming webhook `hook` was called (F-ACT-4); the rules it set off say so as they fire.
+    WebhookCalled {
+        hook: Slug,
+    },
     /// What came of an HTTP request that the rule `rule` sent when it fired on `station` (F-ACT-4).
     HttpRequestDone {
         rule: ConfigKey,
@@ -764,6 +771,8 @@ enum Occurrence {
     Lived(playback::Lived),
     /// The station's timer ran out.
     TimedOut { s: usize, timer: Slug },
+    /// The incoming webhook of this name was called.
+    Called(Slug),
 }
 
 /// What came of checking a PIN.
@@ -3709,6 +3718,10 @@ impl Core {
             }
             // A counter the household does not have changes nothing, not even a count kept under its name.
             Input::ResetCounter { counter, .. } if !self.counters.has(&counter) => Vec::new(),
+            Input::WebhookCalled { hook } => {
+                self.occurred.push((Occurrence::Called(hook.clone()), 0));
+                vec![Output::Event(Event::WebhookCalled { hook })]
+            }
             Input::ResetCounter { profile, counter } => {
                 match self.counters.reset(&profile, &counter) {
                     Some(write) => {
@@ -4347,7 +4360,7 @@ impl Core {
     fn set_off(&self, occurrence: &Occurrence) -> Vec<(usize, usize)> {
         use rules::Trigger;
         let stations: Vec<usize> = match occurrence {
-            Occurrence::Scheduled(_) => (0..self.stations.len()).collect(),
+            Occurrence::Scheduled(_) | Occurrence::Called(_) => (0..self.stations.len()).collect(),
             Occurrence::Inactive { s, .. }
             | Occurrence::Pressed { s, .. }
             | Occurrence::Switched { s, .. }
@@ -4377,6 +4390,7 @@ impl Core {
                     lived.event == *event && self.selected(filter, lived.item)
                 }
                 (Occurrence::TimedOut { timer, .. }, Some(Trigger::Timer(name))) => timer == name,
+                (Occurrence::Called(hook), Some(Trigger::Webhook(name))) => hook == name,
                 _ => false,
             };
             if !fires {

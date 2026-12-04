@@ -16,9 +16,11 @@ use std::process::ExitCode;
 const USAGE: &str = "\
 Usage: jukeletd demo [--port <port>] [--dir <folder>]
        jukeletd run <configuration> [--state <folder>] [--port <port>] [--media <address>:<port>]
+                    [--hooks <address>:<port>]
                     [--untrusted-clock]
        jukeletd pin <profile> --state <folder> [--clear]
        jukeletd secret <name> --state <folder> [--clear]
+       jukeletd hook <name> --state <folder> [--clear]
        jukeletd query <name> [<key>=<value> ...] [--node <address>:<port>]
        jukeletd --version
 
@@ -41,6 +43,10 @@ Usage: jukeletd demo [--port <port>] [--dir <folder>]
                  network too, and nothing else there; 0.0.0.0 is every interface, named to the speakers by
                  the first private IPv4 address of an interface that is up. Without it, only outputs on this
                  machine can fetch them.
+  --hooks <address>:<port>
+                 Take incoming webhooks at this address of the local network: POST /hooks/<token>
+                 from senders on the local network, and nothing else there. A token is made with
+                 `jukeletd hook`; a rule with `when: { webhook: <name> }` fires when it is called.
   --untrusted-clock
                  Never trust the clock of this machine, as if it were not synchronised: the time is the
                  last one the node kept, moved on by the time it runs, and the household's day changes
@@ -58,6 +64,10 @@ Usage: jukeletd demo [--port <port>] [--dir <folder>]
                  kept as it is in identity.json in the node's state folder, beside the PINs, and never
                  in a configuration file. The name is not checked against the configuration. With
                  --clear, take the secret away. A node reads the secrets when it starts.
+  hook           Make a new token for the incoming webhook of this name, which replaces any it had,
+                 keep it in identity.json in the node's state folder, and print the path to call:
+                 /hooks/<token>, at the address of --hooks. With --clear, take the webhook away.
+                 A node reads the tokens when it starts.
   query          Ask a running node's API one of its queries, with its parameters as key=value, and
                  print the answer as JSON: `jukeletd query station.blocked station=living-room`.
                  The queries are those of schemas/openapi.json.
@@ -79,6 +89,7 @@ enum Command {
         managed: Option<PathBuf>,
         port: u16,
         media: Option<std::net::SocketAddr>,
+        hooks: Option<std::net::SocketAddr>,
         /// Whether the machine's clock is never to be trusted (D44 of the plan of 0.3).
         untrusted_clock: bool,
     },
@@ -90,6 +101,11 @@ enum Command {
         clear: bool,
     },
     Secret {
+        name: String,
+        state: PathBuf,
+        clear: bool,
+    },
+    Hook {
         name: String,
         state: PathBuf,
         clear: bool,
@@ -123,7 +139,7 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
             }
             Ok(Command::Demo { port, folder })
         }
-        Some(command @ ("pin" | "secret")) => {
+        Some(command @ ("pin" | "secret" | "hook")) => {
             let (mut profile, mut state, mut clear) = (None, None, false);
             while let Some(option) = arguments.next() {
                 match option {
@@ -139,8 +155,19 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
                     extra if command == "pin" => {
                         return Err(format!("pin takes one profile; '{extra}' is one more"));
                     }
-                    extra => return Err(format!("secret takes one name; '{extra}' is one more")),
+                    extra => {
+                        return Err(format!("{command} takes one name; '{extra}' is one more"));
+                    }
                 }
+            }
+            if command == "hook" {
+                return Ok(Command::Hook {
+                    name: profile.ok_or("hook needs the name of a webhook")?,
+                    state: state.ok_or(
+                        "hook needs --state: the node's state folder, where webhooks are kept",
+                    )?,
+                    clear,
+                });
             }
             if command == "secret" {
                 return Ok(Command::Secret {
@@ -185,8 +212,8 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
             })
         }
         Some("run") => {
-            let (mut port, mut file, mut managed, mut state, mut media) =
-                (7878, None, None, None, None);
+            let (mut port, mut file, mut managed, mut state, mut media, mut hooks) =
+                (7878, None, None, None, None, None);
             let mut untrusted_clock = false;
             while let Some(argument) = arguments.next() {
                 match argument {
@@ -208,6 +235,12 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
                         let text = arguments.next().ok_or("--media needs a value")?;
                         media = Some(text.parse().map_err(|_| {
                             format!("'{text}' is not an address and a port, as 0.0.0.0:7879")
+                        })?);
+                    }
+                    "--hooks" => {
+                        let text = arguments.next().ok_or("--hooks needs a value")?;
+                        hooks = Some(text.parse().map_err(|_| {
+                            format!("'{text}' is not an address and a port, as 0.0.0.0:7880")
                         })?);
                     }
                     "--untrusted-clock" => untrusted_clock = true,
@@ -233,6 +266,7 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
                 managed,
                 port,
                 media,
+                hooks,
                 untrusted_clock,
             })
         }
@@ -326,6 +360,7 @@ fn main() -> ExitCode {
             managed,
             port,
             media,
+            hooks,
             untrusted_clock,
         }) => {
             if let Err(problems) = run::run(
@@ -333,7 +368,7 @@ fn main() -> ExitCode {
                 state.as_deref(),
                 managed.as_deref(),
                 port,
-                media,
+                (media, hooks),
                 untrusted_clock,
             ) {
                 for problem in problems {
@@ -348,6 +383,12 @@ fn main() -> ExitCode {
             clear,
         }) => {
             if let Err(problem) = pin(&profile, &state, clear) {
+                eprintln!("jukeletd: {problem}");
+                return ExitCode::FAILURE;
+            }
+        }
+        Ok(Command::Hook { name, state, clear }) => {
+            if let Err(problem) = hook(&name, &state, clear) {
                 eprintln!("jukeletd: {problem}");
                 return ExitCode::FAILURE;
             }
@@ -410,6 +451,31 @@ fn pin(profile: &str, state: &std::path::Path, clear: bool) -> Result<(), String
     println!(
         "The profile '{profile}' has a new PIN. Its key is not checked against the configuration: it is the key \
          of the profile whose configuration says `switch: {{ pin: required }}`."
+    );
+    Ok(())
+}
+
+/// Makes a new token for an incoming webhook, or takes the webhook away (F-ACT-4, D45).
+fn hook(name: &str, state: &std::path::Path, clear: bool) -> Result<(), String> {
+    use jukelet_host::identity::Identity;
+    let mut identity = Identity::open(state)?;
+    if clear {
+        let had = identity.clear_webhook(name)?;
+        println!(
+            "{}",
+            match had {
+                true => format!("There is no webhook '{name}' now."),
+                false => format!("There was no webhook '{name}'."),
+            }
+        );
+        return Ok(());
+    }
+    let token = identity.make_webhook(name)?;
+    println!(
+        "The webhook '{name}' is called with POST /hooks/{token} at the address of --hooks. Keep the token as a \
+         password: whoever has it sets off the webhook's rules. Its name is not checked against the configuration: \
+         it is the name a rule writes as `when: {{ webhook: {name} }}`. A node that runs reads it when it starts \
+         again."
     );
     Ok(())
 }
@@ -525,6 +591,7 @@ mod tests {
                 managed: None,
                 port: 7878,
                 media: None,
+                hooks: None,
                 untrusted_clock: false,
             })
         );
@@ -536,6 +603,7 @@ mod tests {
                 managed: Some("state/managed.yaml".into()),
                 port: 0,
                 media: None,
+                hooks: None,
                 untrusted_clock: false,
             })
         );
@@ -547,6 +615,7 @@ mod tests {
                 managed: None,
                 port: 7878,
                 media: None,
+                hooks: None,
                 untrusted_clock: true,
             })
         );
@@ -558,6 +627,7 @@ mod tests {
                 managed: None,
                 port: 7878,
                 media: Some("0.0.0.0:7879".parse().unwrap()),
+                hooks: None,
                 untrusted_clock: false,
             })
         );
@@ -577,6 +647,7 @@ mod tests {
                 managed: Some("/var/lib/jukelet/managed.yaml".into()),
                 port: 7878,
                 media: None,
+                hooks: None,
                 untrusted_clock: false,
             })
         );
@@ -588,6 +659,7 @@ mod tests {
                 managed: Some("elsewhere.yaml".into()),
                 port: 7878,
                 media: None,
+                hooks: None,
                 untrusted_clock: false,
             })
         );
@@ -630,5 +702,32 @@ mod tests {
         assert!(command("secret ha-token").is_err());
         assert!(command("secret a b --state s").is_err());
         assert!(command("secret --state s").is_err());
+    }
+
+    #[test]
+    fn a_webhook_is_made_in_the_state_folder_and_taken_at_its_address() {
+        assert_eq!(
+            command("hook door-bell --state s"),
+            Ok(Command::Hook {
+                name: "door-bell".into(),
+                state: "s".into(),
+                clear: false,
+            })
+        );
+        assert_eq!(
+            command("hook door-bell --clear --state s"),
+            Ok(Command::Hook {
+                name: "door-bell".into(),
+                state: "s".into(),
+                clear: true,
+            })
+        );
+        assert!(command("hook door-bell").is_err());
+        assert!(command("hook a b --state s").is_err());
+        let Ok(Command::Run { hooks, .. }) = command("run home.yaml --hooks 0.0.0.0:7880") else {
+            panic!("run with --hooks is a command");
+        };
+        assert_eq!(hooks, Some("0.0.0.0:7880".parse().unwrap()));
+        assert!(command("run home.yaml --hooks 7880").is_err());
     }
 }

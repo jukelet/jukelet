@@ -27,18 +27,19 @@ pub fn run(
     state: Option<&Path>,
     managed: Option<&Path>,
     port: u16,
-    media: Option<SocketAddr>,
+    (media, hooks): (Option<SocketAddr>, Option<SocketAddr>),
     untrusted_clock: bool,
 ) -> Result<(), Vec<String>> {
     let ending = crate::listen_for_the_end();
-    let server = start(files, state, managed, port, media, untrusted_clock)?;
+    let server = start(files, state, managed, port, (media, hooks), untrusted_clock)?;
     ending.serving();
     let media = server.media_address().map(|media| media.to_string());
+    let hooks = server.hooks_address().map(|hooks| hooks.to_string());
     let banner = banner(
         &server.address().to_string(),
         files,
         managed,
-        media.as_deref(),
+        (media.as_deref(), hooks.as_deref()),
     );
     // Whoever started the program may have stopped reading; the node is what matters.
     let _ = std::io::stdout().write_all(banner.as_bytes());
@@ -51,7 +52,12 @@ pub fn run(
 
 /// What the program says when it runs. It names the managed file and says when it is not there: a mistyped
 /// path must not pass for a household that changed nothing yet.
-fn banner(address: &str, files: &Path, managed: Option<&Path>, media: Option<&str>) -> String {
+fn banner(
+    address: &str,
+    files: &Path,
+    managed: Option<&Path>,
+    (media, hooks): (Option<&str>, Option<&str>),
+) -> String {
     let changes = match managed {
         Some(path) if path.exists() => {
             format!("  Changes made through it are in {}\n", path.display())
@@ -65,8 +71,11 @@ fn banner(address: &str, files: &Path, managed: Option<&Path>, media: Option<&st
     let speakers = media.map_or(String::new(), |media| {
         format!("  Speakers on the network fetch its files from http://{media}/media\n")
     });
+    let hooks = hooks.map_or(String::new(), |hooks| {
+        format!("  It takes webhooks at http://{hooks}/hooks/<token>\n")
+    });
     format!(
-        "Jukelet is running at http://{address}\n\n  Its configuration is {}\n{changes}{speakers}  Stop it with Ctrl-C.\n",
+        "Jukelet is running at http://{address}\n\n  Its configuration is {}\n{changes}{speakers}{hooks}  Stop it with Ctrl-C.\n",
         files.display()
     )
 }
@@ -81,7 +90,7 @@ pub fn start(
     state: Option<&Path>,
     managed: Option<&Path>,
     port: u16,
-    media: Option<SocketAddr>,
+    (media, hooks): (Option<SocketAddr>, Option<SocketAddr>),
     untrusted_clock: bool,
 ) -> Result<Server, Vec<String>> {
     let said = |problems: Vec<_>| problems.iter().map(ToString::to_string).collect::<Vec<_>>();
@@ -110,7 +119,7 @@ pub fn start(
         .transpose()
         .map_err(|reason| vec![reason])?;
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
-    Server::start_with_media(address, pages(), media, move |media| {
+    Server::start_listening(address, pages(), media, hooks, move |media| {
         let plugins = Rc::new(Linked::default());
         let store: Box<dyn Store> = match &database {
             Some(path) => Box::new(open_state(path)?),
@@ -182,7 +191,7 @@ mod tests {
     #[test]
     fn the_banner_says_whether_the_managed_file_is_there() {
         let here = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let said = banner("127.0.0.1:7878", Path::new("home.d"), None, None);
+        let said = banner("127.0.0.1:7878", Path::new("home.d"), None, (None, None));
         assert!(said.starts_with("Jukelet is running at http://127.0.0.1:7878\n"));
         assert!(
             said.contains("Its configuration is home.d\n")
@@ -193,22 +202,30 @@ mod tests {
             "a",
             Path::new("home.d"),
             Some(&here.join("Cargo.toml")),
-            None,
+            (None, None),
         );
         assert!(said.contains("Cargo.toml\n"), "{said}");
         let said = banner(
             "a",
             Path::new("home.d"),
             Some(&here.join("mangaed.yaml")),
-            None,
+            (None, None),
         );
         assert!(
             said.contains("mangaed.yaml, which is not there yet\n"),
             "{said}"
         );
-        let said = banner("a", Path::new("home.d"), None, Some("192.168.1.10:7879"));
+        let said = banner(
+            "a",
+            Path::new("home.d"),
+            None,
+            (Some("192.168.1.10:7879"), Some("192.168.1.10:7880")),
+        );
         assert!(
-            said.ends_with("from http://192.168.1.10:7879/media\n  Stop it with Ctrl-C.\n"),
+            said.ends_with(
+                "from http://192.168.1.10:7879/media\n  It takes webhooks at \
+                 http://192.168.1.10:7880/hooks/<token>\n  Stop it with Ctrl-C.\n"
+            ),
             "{said}"
         );
     }

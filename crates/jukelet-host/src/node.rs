@@ -923,6 +923,20 @@ impl Node {
         }
     }
 
+    /// An incoming webhook was called with `token` (F-ACT-4, D45): the rules of the webhook it names fire. Says whether
+    /// the token is one of a webhook; without identity data, as without a state folder, none is.
+    pub fn call_webhook(&mut self, token: &str) -> bool {
+        let hook = (self.identity.as_deref())
+            .and_then(|identity| identity.webhook_of(token))
+            .and_then(|name| name.parse::<Slug>().ok());
+        let Some(hook) = hook else {
+            return false;
+        };
+        self.step(Input::WebhookCalled { hook });
+        self.pump();
+        true
+    }
+
     /// Gives the core the answers of the HTTP requests that came.
     fn take_requests(&mut self) {
         while let Ok(answer) = self.requests.1.try_recv() {
@@ -2120,6 +2134,9 @@ impl Node {
                                  skipped"
                             ),
                         }),
+                        Event::WebhookCalled { hook } => {
+                            self.log.push(format!("the webhook '{hook}' was called"));
+                        }
                         Event::HttpRequestDone {
                             rule,
                             station,

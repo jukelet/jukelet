@@ -166,8 +166,8 @@ pub struct RuleDocument {
     pub catch_up: Option<String>,
 }
 
-/// A rule's trigger as written: exactly one of `time`, `inactivity`, `playback`, `press`, `profile` and `timer`, with
-/// the fields that go with it (D100).
+/// A rule's trigger as written: exactly one of `time`, `inactivity`, `playback`, `press`, `profile`, `timer` and
+/// `webhook`, with the fields that go with it (D100, D45).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct TriggerDocument {
@@ -201,6 +201,9 @@ pub struct TriggerDocument {
     /// The name of a timer that rules start.
     #[serde(default)]
     pub timer: Option<String>,
+    /// The name of an incoming webhook, whose token the node's identity data keep.
+    #[serde(default)]
+    pub webhook: Option<String>,
 }
 
 /// A counter as written: its name, unique in the household, its window, and what it counts.
@@ -3306,6 +3309,7 @@ fn rule_trigger(
         profile,
         to,
         timer,
+        webhook,
     } = written;
     let given = [
         time.is_some(),
@@ -3314,11 +3318,12 @@ fn rule_trigger(
         press.is_some(),
         profile.is_some(),
         timer.is_some(),
+        webhook.is_some(),
     ];
     if given.iter().filter(|given| **given).count() != 1 {
         problem(
             at.into(),
-            "a trigger is exactly one of time, inactivity, playback, press, profile and timer"
+            "a trigger is exactly one of time, inactivity, playback, press, profile, timer and webhook"
                 .into(),
         );
         return None;
@@ -3458,6 +3463,18 @@ fn rule_trigger(
             return None;
         }
         return Some(Trigger::ProfileSwitched { to: to.clone() });
+    }
+    if let Some(webhook) = webhook {
+        return match webhook.parse::<Slug>() {
+            Ok(webhook) => Some(Trigger::Webhook(webhook)),
+            Err(_) => {
+                problem(
+                    format!("{at}.webhook"),
+                    format!("a webhook is named by one lower-case word; found '{webhook}'"),
+                );
+                None
+            }
+        };
     }
     let timer = timer.as_deref().unwrap_or_default();
     match timer.parse::<Slug>() {
