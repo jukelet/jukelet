@@ -62,6 +62,9 @@ pub enum What {
     ChainCut { rule: ConfigKey, station: ConfigKey },
     /// A timer of the station ran out (D102).
     TimerRanOut { station: ConfigKey, timer: Slug },
+    /// The overrun of the rule's `play: deny` on the station was over: what it denies that played there faded out and
+    /// stopped (D132).
+    OverrunOver { rule: ConfigKey, station: ConfigKey },
     /// A queue that went on by itself on the station met a rule that denies its next item, and ended there.
     QueueRefused {
         rule: ConfigKey,

@@ -15,6 +15,11 @@
 //! what a press replaced, goes on with the time that one was heard, and one that counted does not count again.
 //!
 //! Before the node has read a clock there is no date, and nothing counts: an item heard then counts once there is one.
+//!
+//! A counter of time (D132) counts instead the time its items are heard, in the same sessions and with the same filter,
+//! paused and interrupted time not heard; its count is the whole minutes, which conditions read with
+//! `at-least-minutes`. The time is kept with the count as each minute is full, so that a restart loses less than one.
+//! It has no grace period: a second heard is a second heard.
 
 use crate::rules::{ItemFilter, Played};
 use crate::storage::{Record, Write};
@@ -39,6 +44,8 @@ pub struct Counter {
     pub automatic: bool,
     /// How long an item must be heard before it counts, in milliseconds.
     pub grace_ms: u64,
+    /// Whether it counts the minutes its items are heard rather than the items (D132).
+    pub time: bool,
 }
 
 /// The count of a counter for a profile, of one date.
@@ -46,8 +53,19 @@ pub struct Counter {
 struct Kept {
     /// The household date, in days since 1970-01-01.
     date: i32,
+    /// For a counter of time, the whole minutes of `heard_ms`.
     count: u32,
+    /// For a counter of time, the milliseconds heard (D132).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    heard_ms: u64,
 }
+
+fn is_zero(ms: &u64) -> bool {
+    *ms == 0
+}
+
+/// A minute, in milliseconds.
+const MINUTE_MS: u64 = 60_000;
 
 /// What an output's session is now, as the counters see it.
 #[derive(Debug, Clone)]
@@ -73,6 +91,10 @@ struct Listening {
     heard_ms: u64,
     /// The counters it may still count for.
     waiting: Vec<Slug>,
+    /// The counters of time it counts for (D132).
+    timing: Vec<Slug>,
+    /// The time heard that the counters of time have not counted yet.
+    untimed_ms: u64,
 }
 
 /// A count that changed, for the events of the step.
@@ -89,9 +111,12 @@ pub struct Count {
     pub counter: Slug,
     /// The rule that keeps it.
     pub rule: ConfigKey,
+    /// Items, or for a counter of time the whole minutes heard.
     pub count: u32,
-    /// The counts the rules' conditions compare it with (`at-least`), lowest first.
+    /// The counts the rules' conditions compare it with (`at-least`, `at-least-minutes`), lowest first.
     pub at_least: Vec<u32>,
+    /// Whether it counts minutes heard rather than items (D132).
+    pub minutes: bool,
 }
 
 /// The counts of one date, which conditions read (D106).
@@ -146,9 +171,9 @@ impl Counters {
     /// on counting for the counters it may still count for.
     pub(crate) fn set(&mut self, counters: Vec<Counter>) {
         for listening in self.listening.values_mut().chain(self.left.values_mut()) {
-            listening
-                .waiting
-                .retain(|name| counters.iter().any(|counter| counter.name == *name));
+            let known = |name: &Slug| counters.iter().any(|counter| counter.name == *name);
+            listening.waiting.retain(known);
+            listening.timing.retain(known);
         }
         self.counters = counters;
     }
@@ -172,16 +197,18 @@ impl Counters {
         self.again.push(output.clone());
     }
 
-    /// Whether a session that is heard waits for a grace period: then the core wants to be told that time passes.
+    /// Whether a session that is heard waits for a grace period or counts time: then the core wants to be told that
+    /// time passes.
     pub(crate) fn waits(&self) -> bool {
         (self.listening.values())
             .filter(|listening| listening.heard)
             .any(|listening| {
-                (listening.waiting.iter()).any(|name| {
-                    (self.counters.iter()).any(|counter| {
-                        counter.name == *name && counter.grace_ms > listening.heard_ms
+                !listening.timing.is_empty()
+                    || (listening.waiting.iter()).any(|name| {
+                        (self.counters.iter()).any(|counter| {
+                            counter.name == *name && counter.grace_ms > listening.heard_ms
+                        })
                     })
-                })
             })
     }
 
@@ -193,6 +220,9 @@ impl Counters {
             .filter(|listening| listening.heard)
         {
             listening.heard_ms = listening.heard_ms.saturating_add(u64::from(millis));
+            if !listening.timing.is_empty() {
+                listening.untimed_ms = listening.untimed_ms.saturating_add(u64::from(millis));
+            }
         }
     }
 
@@ -221,6 +251,42 @@ impl Counters {
                 });
             }
         }
+        // The time heard counts for the counters of time, also that of a session that ended in the step (D132).
+        let mut counted = Vec::new();
+        if let Some(date) = date {
+            for listening in self.listening.values_mut() {
+                let heard_ms = core::mem::take(&mut listening.untimed_ms);
+                if heard_ms == 0 {
+                    continue;
+                }
+                for name in &listening.timing {
+                    let key = (listening.owner.clone(), name.clone());
+                    let kept = self.kept.entry(key.clone()).or_insert(Kept {
+                        date: date.days(),
+                        count: 0,
+                        heard_ms: 0,
+                    });
+                    if kept.date != date.days() {
+                        *kept = Kept {
+                            date: date.days(),
+                            count: 0,
+                            heard_ms: 0,
+                        };
+                    }
+                    kept.heard_ms = kept.heard_ms.saturating_add(heard_ms);
+                    let minutes = u32::try_from(kept.heard_ms / MINUTE_MS).unwrap_or(u32::MAX);
+                    if minutes != kept.count {
+                        kept.count = minutes;
+                        writes.push(put(&key, *kept));
+                        counted.push(Counted {
+                            counter: key.1,
+                            profile: key.0,
+                            count: minutes,
+                        });
+                    }
+                }
+            }
+        }
         // Sessions that ended, or that another replaced, are left once the new ones are found: "oops" plays again the
         // one before the mistake, not the mistake.
         let gone: Vec<ConfigKey> = (self.listening.iter())
@@ -247,18 +313,27 @@ impl Counters {
                             heard: false,
                             ..left.clone()
                         },
-                        None => Listening {
-                            session: seen.session,
-                            item: seen.played.item,
-                            owner: seen.owner.clone(),
-                            heard: false,
-                            heard_ms: 0,
-                            waiting: (self.counters.iter())
+                        None => {
+                            let (timing, waiting) = (self.counters.iter())
                                 .filter(|counter| counter.automatic || !seen.by_itself)
                                 .filter(|counter| counter.filter.selects(&seen.played))
-                                .map(|counter| counter.name.clone())
-                                .collect(),
-                        },
+                                .partition::<Vec<_>, _>(|counter| counter.time);
+                            let names = |counters: Vec<&Counter>| {
+                                (counters.into_iter())
+                                    .map(|counter| counter.name.clone())
+                                    .collect()
+                            };
+                            Listening {
+                                session: seen.session,
+                                item: seen.played.item,
+                                owner: seen.owner.clone(),
+                                heard: false,
+                                heard_ms: 0,
+                                waiting: names(waiting),
+                                timing: names(timing),
+                                untimed_ms: 0,
+                            }
+                        }
                     };
                     self.listening
                         .entry(seen.output.clone())
@@ -269,7 +344,6 @@ impl Counters {
         }
         self.left.extend(gone);
         // Nothing counts before there is a date: it waits for one.
-        let mut counted = Vec::new();
         let Some(date) = date else {
             return (writes, counted);
         };
@@ -290,11 +364,13 @@ impl Counters {
                 let kept = self.kept.entry(key.clone()).or_insert(Kept {
                     date: date.days(),
                     count: 0,
+                    heard_ms: 0,
                 });
                 if kept.date != date.days() {
                     *kept = Kept {
                         date: date.days(),
                         count: 0,
+                        heard_ms: 0,
                     };
                 }
                 kept.count = kept.count.saturating_add(1);

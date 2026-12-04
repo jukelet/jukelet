@@ -800,6 +800,27 @@ pub enum Event {
         station: ConfigKey,
         timer: Slug,
     },
+    /// The output's volume begins to fade out over `fade_ms`; it then stops and gets its volume back (D133).
+    FadeStarted {
+        output: ConfigKey,
+        fade_ms: u32,
+    },
+    /// A press, or the end of what played, ended the output's fade before its time, and it gets its volume back.
+    FadeCancelled {
+        output: ConfigKey,
+    },
+    /// What plays on the station, which the rule's `play: deny` started to deny, goes on until `deadline_ms`, in the
+    /// time service's time, and then fades out and stops (D132).
+    OverrunStarted {
+        station: ConfigKey,
+        rule: ConfigKey,
+        deadline_ms: u64,
+    },
+    /// The rule's overrun on the station is over: what it denies that plays there fades out and stops.
+    OverrunOver {
+        station: ConfigKey,
+        rule: ConfigKey,
+    },
     /// The incoming webhook `hook` was called (F-ACT-4); the rules it set off say so as they fire.
     WebhookCalled {
         hook: Slug,
@@ -1544,6 +1565,7 @@ impl Core {
                 rule: rule.key.clone(),
                 count: today.count(profile, &counter.name),
                 at_least: self.rules.limits(&counter.name, profile),
+                minutes: counter.time,
             })
             .collect()
     }
@@ -4796,10 +4818,15 @@ impl Core {
                 }
             },
             Input::SurfaceDetached { surface } => self.detach(surface),
-            Input::KeyDown { surface, key } => self.key_down(surface, key),
+            Input::KeyDown { surface, key } => {
+                let mut outputs = self.pressing(surface);
+                outputs.extend(self.key_down(surface, key));
+                outputs
+            }
             Input::KeyUp { surface, key } => self.key_up(surface, key),
             Input::KeyPressed { surface, key } => {
-                let mut outputs = self.key_down(surface, key);
+                let mut outputs = self.pressing(surface);
+                outputs.extend(self.key_down(surface, key));
                 outputs.extend(self.key_up(surface, key));
                 outputs
             }
@@ -4853,9 +4880,10 @@ impl Core {
                         })
                     })
                     .collect(),
-                schedule::COLLECTION | timer::COLLECTION => {
+                schedule::COLLECTION | timer::COLLECTION | timer::OVERRUNS => {
                     let unread = match collection.as_str() {
                         schedule::COLLECTION => self.schedules.restore(records),
+                        timer::OVERRUNS => self.timers.restore_overruns(records),
                         _ => self.timers.restore(records),
                     };
                     (unread.into_iter())
@@ -5172,6 +5200,14 @@ impl Core {
                 let mut outputs: Vec<Output> = (self.series.pass(millis).into_iter())
                     .map(|series| Output::Effect(Effect::ListSeries { series }))
                     .collect();
+                // A fade lowers the volume in steps, and one that is done stops its output and gives it its volume
+                // back (D133).
+                let (faded, done) = self.volumes.pass_fades(millis);
+                outputs.extend(faded);
+                for (output, from) in done {
+                    outputs.extend(self.playback.stop(output.clone()));
+                    outputs.extend(self.volumes.faded(&output, from));
+                }
                 // A key that is down or waits for a second press is someone at the station: its surface does not dim
                 // under the finger and the station does not go back to its default profile, so that the gesture acts
                 // on what was seen when the key went down.
@@ -5481,6 +5517,13 @@ impl Core {
                 false => (self.rules).play_denials(&self.facts(s, &self.stations[s].active)),
             })
             .collect();
+        // What a limit denies that plays goes on for its overrun, then fades out and stops (D132).
+        for output in self.settle_overruns(&denials) {
+            match output {
+                Output::Event(_) => events.push(output),
+                _ => effects.push(output),
+            }
+        }
         let locked: Vec<navigation::Unlocked> = (0..self.stations.len())
             .map(|s| self.locked_entries(s))
             .collect();
@@ -5544,11 +5587,14 @@ impl Core {
             );
             let (due, writes) = self.timers.run_out(now.unix_ms);
             self.pending.extend(writes);
-            for (station, timer, stops) in due {
-                // A timer of `playback.stop` stops what plays on its station first, whatever it is (D127).
-                if let Some(s) = self.station(&station).filter(|_| stops) {
+            for (station, timer, stop) in due {
+                // A timer of `playback.stop` stops what plays on its station first, whatever it is (D127), fading it
+                // out if it says so (D133).
+                if let Some(stop) = stop
+                    && let Some(s) = self.station(&station)
+                {
                     let output = self.stations[s].output.clone();
-                    outputs.extend(self.playback.stop(output));
+                    outputs.extend(self.stop_fading(output, stop.fade_ms));
                 }
                 if let Some(s) = self.station(&station) {
                     let timed_out = Occurrence::TimedOut {
@@ -5868,30 +5914,45 @@ impl Core {
     fn command(&mut self, s: usize, rule: Option<&ConfigKey>, command: &Command) -> Vec<Output> {
         let output = self.stations[s].output.clone();
         let station = self.stations[s].key.clone();
-        let start =
-            |core: &mut Core, timer: &Slug, after_ms: u32, stops: bool| match core.clock.now() {
-                Some(now) => {
-                    let deadline_ms = now.unix_ms.saturating_add(u64::from(after_ms));
-                    let write = core.timers.start(&station, timer, deadline_ms, stops);
-                    core.keep(write);
-                    vec![Output::Event(Event::TimerStarted {
-                        station: station.clone(),
-                        timer: timer.clone(),
-                        deadline_ms,
-                    })]
-                }
-                None => vec![Output::Event(Event::TimerNotStarted {
+        let start = |core: &mut Core,
+                     timer: &Slug,
+                     after_ms: u32,
+                     stop: Option<timer::Stopping>| match core.clock.now() {
+            Some(now) => {
+                let deadline_ms = now.unix_ms.saturating_add(u64::from(after_ms));
+                let write = core.timers.start(&station, timer, deadline_ms, stop);
+                core.keep(write);
+                vec![Output::Event(Event::TimerStarted {
                     station: station.clone(),
                     timer: timer.clone(),
-                })],
-            };
+                    deadline_ms,
+                })]
+            }
+            None => vec![Output::Event(Event::TimerNotStarted {
+                station: station.clone(),
+                timer: timer.clone(),
+            })],
+        };
         match command {
-            Command::Stop { after: None } => self.playback.stop(output),
-            // Stopping later is a timer that stops what plays when it runs out (D127).
+            Command::Stop {
+                after: None,
+                fade_ms,
+                ..
+            } => self.stop_fading(output, *fade_ms),
+            // Stopping later is a timer that stops what plays when it runs out (D127), which a press may start again
+            // (D134).
             Command::Stop {
                 after: Some((timer, after_ms)),
-            } => start(self, timer, *after_ms, true),
-            Command::StartTimer { timer, after_ms } => start(self, timer, *after_ms, false),
+                fade_ms,
+                from_press,
+            } => {
+                let stop = timer::Stopping {
+                    fade_ms: *fade_ms,
+                    again_ms: if *from_press { *after_ms } else { 0 },
+                };
+                start(self, timer, *after_ms, Some(stop))
+            }
+            Command::StartTimer { timer, after_ms } => start(self, timer, *after_ms, None),
             // A rule that fires on several stations at once sends its requests once, as on the first of them.
             Command::Request(request) => {
                 let first = match rule {
@@ -5928,6 +5989,111 @@ impl Core {
     /// Asks the store to keep this write with the others of the step.
     fn keep(&mut self, write: storage::Write) {
         self.pending.push(write);
+    }
+
+    /// Stops what plays on `output`, fading it out over `fade_ms` first where that is above 0, something plays and its
+    /// volume is known (D133); at once otherwise.
+    fn stop_fading(&mut self, output: ConfigKey, fade_ms: u32) -> Vec<Output> {
+        if fade_ms > 0
+            && self.playback.sounding(&output)
+            && let Ok(outputs) = self.volumes.fade(&output, fade_ms)
+        {
+            return outputs;
+        }
+        self.playback.stop(output)
+    }
+
+    /// A key of `surface` went down: the fade of its station's output ends, and the timers that a press starts again
+    /// start again (D133, D134), whatever the press then does, a refused one too.
+    fn pressing(&mut self, surface: SurfaceId) -> Vec<Output> {
+        let Some(s) = self.station_of(surface) else {
+            return Vec::new();
+        };
+        let output = self.stations[s].output.clone();
+        let station = self.stations[s].key.clone();
+        if let Some(now) = self.clock.now() {
+            for (_, _, write) in self.timers.pressed(&station, now.unix_ms) {
+                self.keep(write);
+            }
+        }
+        self.volumes.cancel_fade(&output)
+    }
+
+    /// The overruns of the rules' `play: deny` on each station (D132): when one with an overrun starts to deny what
+    /// plays, that goes on for the overrun and then fades out and stops, and so does whatever it denies that plays
+    /// there later while it holds. An overrun is forgotten once its rule no longer holds on the station. Without a
+    /// clock nothing is timed.
+    fn settle_overruns(&mut self, denials: &[rules::PlayDenials]) -> Vec<Output> {
+        let Some(now) = self.clock.now() else {
+            return Vec::new();
+        };
+        let mut outputs = Vec::new();
+        for (s, denials) in denials.iter().enumerate() {
+            let station = self.stations[s].key.clone();
+            let output = self.stations[s].output.clone();
+            let playing = (self.playback.session(&output))
+                .filter(|_| self.playback.sounding(&output))
+                .map(|session| session.item());
+            let ancestors = playing.map(|item| self.playback.ancestors(item));
+            let played = playing
+                .zip(ancestors.as_deref())
+                .map(|(item, ancestors)| rules::Played {
+                    item,
+                    item_type: self.playback.item(item).and_then(|known| known.item_type),
+                    ancestors,
+                    through: self.playback.through(item),
+                });
+            let holding: Vec<(ConfigKey, rules::Overrun, bool)> = (denials
+                .overruns(played.as_ref()))
+            .map(|(rule, overrun, denies)| (rule.clone(), overrun, denies))
+            .collect();
+            for rule in self.timers.overrunning(&station) {
+                if !holding.iter().any(|(holds, ..)| *holds == rule)
+                    && let Some(write) = self.timers.end_overrun(&station, &rule)
+                {
+                    self.keep(write);
+                }
+            }
+            for (rule, overrun, denies) in holding {
+                if !denies {
+                    continue;
+                }
+                let deadline_ms = match self.timers.overrun(&station, &rule) {
+                    Some(deadline_ms) => deadline_ms,
+                    None => {
+                        let deadline_ms = now.unix_ms.saturating_add(u64::from(overrun.after_ms));
+                        let write = self.timers.start_overrun(&station, &rule, deadline_ms);
+                        self.keep(write);
+                        outputs.push(Output::Event(Event::OverrunStarted {
+                            station: station.clone(),
+                            rule: rule.clone(),
+                            deadline_ms,
+                        }));
+                        deadline_ms
+                    }
+                };
+                if now.unix_ms >= deadline_ms && !self.volumes.fades(&output) {
+                    // The rules' log of the step is written already: this goes after it.
+                    let what = rule_log::What::OverrunOver {
+                        rule: rule.clone(),
+                        station: station.clone(),
+                    };
+                    self.pending
+                        .extend(rule_log::append(Some(&now), vec![what]));
+                    outputs.push(Output::Event(Event::OverrunOver {
+                        station: station.clone(),
+                        rule: rule.clone(),
+                    }));
+                    outputs.extend(self.stop_fading(output.clone(), overrun.fade_ms));
+                    break;
+                }
+            }
+            // A fade whose output stopped playing meanwhile is over: the output gets its volume back.
+            if self.volumes.fades(&output) && !self.playback.sounding(&output) {
+                outputs.extend(self.volumes.cancel_fade(&output));
+            }
+        }
+        outputs
     }
 }
 
@@ -6159,6 +6325,7 @@ pub const RESTORED: &[&str] = &[
     PIN,
     schedule::COLLECTION,
     timer::COLLECTION,
+    timer::OVERRUNS,
     favourite::COLLECTION,
     progress::COLLECTION,
     series::COLLECTION,

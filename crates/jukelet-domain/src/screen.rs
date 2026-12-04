@@ -113,8 +113,13 @@ pub enum Target {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     /// `playback.stop`: what plays on the station's output stops; with `after`, the station's timer `timer` starts
-    /// and stops it when it runs out, whatever plays then (D127).
-    Stop { after: Option<(Slug, u32)> },
+    /// and stops it when it runs out, whatever plays then (D127). With `fade_ms` above 0 what plays fades out over that
+    /// long first (D133); with `from_press`, every press on the station starts the timer again (D134).
+    Stop {
+        after: Option<(Slug, u32)>,
+        fade_ms: u32,
+        from_press: bool,
+    },
     /// `timer.start`: the station's timer of this name runs out after this many milliseconds, starting again if it
     /// runs (D102).
     StartTimer { timer: Slug, after_ms: u32 },

@@ -291,6 +291,16 @@ pub enum Condition {
 pub struct Restriction {
     pub limit: Limit,
     pub feedback: Feedback,
+    /// For `play: deny`: how what plays when it starts to hold is stopped; it plays on without it (D132).
+    pub stop: Option<Overrun>,
+}
+
+/// How a `play: deny` stops what it denies that plays when it starts to hold (D132, C-08): that goes on for `after_ms`,
+/// then fades out over `fade_ms` and stops.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Overrun {
+    pub after_ms: u32,
+    pub fade_ms: u32,
 }
 
 /// A restriction key with its value (ADR 0009).
@@ -587,9 +597,12 @@ impl Rules {
     pub fn play_denials(&self, facts: &Facts<'_>) -> PlayDenials {
         let denies = (self.applying(facts))
             .filter_map(|(rule, restriction)| match &restriction.limit {
-                Limit::PlayDeny(filter) => {
-                    Some((rule.key.clone(), restriction.feedback, filter.clone()))
-                }
+                Limit::PlayDeny(filter) => Some(Deny {
+                    rule: rule.key.clone(),
+                    feedback: restriction.feedback,
+                    filter: filter.clone(),
+                    stop: restriction.stop,
+                }),
                 _ => None,
             })
             .collect();
@@ -657,7 +670,16 @@ impl Rules {
 /// keys show of a limit before they are pressed (D145).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PlayDenials {
-    denies: Vec<(ConfigKey, Feedback, ItemFilter)>,
+    denies: Vec<Deny>,
+}
+
+/// A `play: deny` that applies, with its rule.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Deny {
+    rule: ConfigKey,
+    feedback: Feedback,
+    filter: ItemFilter,
+    stop: Option<Overrun>,
 }
 
 impl PlayDenials {
@@ -668,11 +690,22 @@ impl PlayDenials {
 
     /// The rule that refuses to play `played`, as [`Rules::denial`] says it in the same context.
     pub fn denial(&self, played: &Played<'_>) -> Option<Denial> {
-        (self.denies.iter()).find_map(|(rule, feedback, filter)| {
-            filter.selects(played).then(|| Denial {
-                rule: rule.clone(),
-                feedback: *feedback,
+        (self.denies.iter()).find_map(|deny| {
+            deny.filter.selects(played).then(|| Denial {
+                rule: deny.rule.clone(),
+                feedback: deny.feedback,
             })
+        })
+    }
+
+    /// The rules with an overrun that apply, each with it and whether it denies `played` (D132).
+    pub fn overruns<'a>(
+        &'a self,
+        played: Option<&'a Played<'a>>,
+    ) -> impl Iterator<Item = (&'a ConfigKey, Overrun, bool)> + 'a {
+        (self.denies.iter()).filter_map(move |deny| {
+            let denies = played.is_some_and(|played| deny.filter.selects(played));
+            Some((&deny.rule, deny.stop?, denies))
         })
     }
 }
@@ -807,6 +840,7 @@ mod tests {
                 feedback: Feedback {
                     badge: FeedbackBadge::Max,
                 },
+                stop: None,
             }],
             counter: None,
             trigger: None,

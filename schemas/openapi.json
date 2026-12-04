@@ -138,7 +138,7 @@
         "description": "A counter's count for the profile today (F-RULE-1).",
         "properties": {
           "at-least": {
-            "description": "The counts the rules' conditions compare it with (`at-least`), lowest first: the first is a limit, when a rule\ndenies at it.",
+            "description": "The counts the rules' conditions compare it with (`at-least`, or `at-least-minutes` for a counter of time),\nlowest first: the first is a limit, when a rule denies at it.",
             "items": {
               "format": "uint32",
               "minimum": 0,
@@ -147,13 +147,18 @@
             "type": "array"
           },
           "count": {
-            "description": "How many items the profile has played today that counted: each once it was heard for the rule's grace period.",
+            "description": "How many items the profile has played today that counted: each once it was heard for the rule's grace period;\nfor a counter of time, the whole minutes heard (D132).",
             "format": "uint32",
             "minimum": 0,
             "type": "integer"
           },
           "counter": {
             "type": "string"
+          },
+          "minutes": {
+            "default": false,
+            "description": "Whether it counts minutes heard rather than items (D132).",
+            "type": "boolean"
           },
           "rule": {
             "description": "The rule that keeps it.",
@@ -1617,6 +1622,28 @@
               "kind",
               "station",
               "timer"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "The overrun of the rule's `play: deny` on the station was over: what it denies that played there faded out and\nstopped (D132).",
+            "properties": {
+              "kind": {
+                "const": "overrun-over",
+                "type": "string"
+              },
+              "rule": {
+                "type": "string"
+              },
+              "station": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "rule",
+              "station"
             ],
             "type": "object"
           },
