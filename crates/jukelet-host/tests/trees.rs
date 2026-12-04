@@ -509,30 +509,128 @@ fn a_node_longer_than_what_is_listed_asks_its_tree_what_it_finds_for_the_first_l
     home.plugins.changed.set(Some(beyond_what_is_listed));
     home.press(0, 1);
     home.press(0, 1);
-    // The first 500 stories are listed, not all: every letter is there, in groups on six keys (D121).
+    // The first 500 stories are listed, not all: every letter is there, in groups on five keys (D121).
     let letters = shown(&home);
     assert_eq!(
         labels(&letters),
-        ["ABCDEF", "GHIJKL", "MNOPQR", "STUVWX", "YZ"]
+        ["ABCDEF", "GHIJK", "LMNOP", "QRSTU", "VWXYZ"]
     );
     log_is(
         &mut home,
         &["source 'catalogue', node 'sam': only its first 500 entries are listed"],
     );
-    home.press(0, 2);
+    home.press(1, 0);
     assert_eq!(
         shown(&home).screen.to_string(),
-        "@letters/:GHIJKL/catalogue/sam"
+        "@letters/:LMNOP/catalogue/sam"
     );
-    assert_eq!(labels(&shown(&home)), ["G", "H", "I"]);
-    home.press(1, 2);
-    assert_eq!(labels(&shown(&home)), ["J", "K", "L"]);
+    assert_eq!(labels(&shown(&home)), ["L", "M", "N", "O", "P"]);
     // "L" asks the tree for the words that start with it: what it finds is beyond what was listed.
-    home.press(0, 2);
+    let paged = home.plugins.paged.get();
+    home.press(0, 1);
+    assert_eq!(
+        home.plugins.paged.get(),
+        paged + 1,
+        "one page of what 'L' finds"
+    );
     let found = shown(&home);
     assert_eq!(found.screen.to_string(), "@found/L/catalogue/sam");
     assert_eq!(labels(&found), ["Lis i kot"]);
     assert_eq!(home.node.take_log(), Vec::<String>::new());
+}
+
+/// The folder "Strażak Sam" with 700 stories named by numbers but for 150 called "Lis", from the 511th.
+fn many_found_beyond_what_is_listed() -> jukelet_plugin_simulators::SimulatedSource {
+    use jukelet_plugin_simulators::{Node as Entry, SimulatedSource};
+    let stories = (1..=700)
+        .map(|n| {
+            let name = match n {
+                511..=660 => format!("Lis {n}"),
+                _ => format!("{n}"),
+            };
+            Entry::track(&format!("sam/{n}"), &name, stream("http://files/sam.mp3"))
+        })
+        .collect();
+    SimulatedSource::new(vec![Entry::folder("sam", "Strażak Sam", stories)])
+}
+
+#[test]
+fn a_tree_that_waits_with_a_further_page_of_what_a_letter_finds_is_asked_for_that_page() {
+    let mut home = household(DOCUMENT);
+    home.plugins
+        .changed
+        .set(Some(many_found_beyond_what_is_listed));
+    home.press(0, 1);
+    home.press(0, 1);
+    home.press(1, 0);
+    log_is(
+        &mut home,
+        &["source 'catalogue', node 'sam': only its first 500 entries are listed"],
+    );
+    // The tree answers the first page of what "L" finds, and `timeout` to the second, twice.
+    home.plugins.searching.set(2);
+    let paged = home.plugins.paged.get();
+    home.press(0, 1);
+    assert_eq!(
+        shown(&home).screen.to_string(),
+        "@letters/:LMNOP/catalogue/sam"
+    );
+    // Within the source's budget of 10 requests a second, which listing the node spent.
+    for _ in 0..10 {
+        home.node.advance(Duration::from_millis(200));
+        home.node.pump();
+    }
+    // Four pages: the first, the second twice in vain, and the second; the first was not asked again.
+    assert_eq!(home.plugins.paged.get(), paged + 4);
+    assert_eq!(shown(&home).screen.to_string(), "@found/L/catalogue/sam");
+    assert_eq!(home.node.take_log(), Vec::<String>::new());
+}
+
+#[test]
+fn what_a_letter_finds_before_its_tree_stops_answering_is_shown_and_said() {
+    let mut home = household(DOCUMENT);
+    home.plugins
+        .changed
+        .set(Some(many_found_beyond_what_is_listed));
+    home.press(0, 1);
+    home.press(0, 1);
+    home.press(1, 0);
+    home.node.take_log();
+    home.plugins.searching.set(u32::MAX);
+    home.press(0, 1);
+    for _ in 0..11 {
+        home.node.advance(Duration::from_secs(1));
+        home.node.pump();
+    }
+    log_is(
+        &mut home,
+        &[
+            "the tree of source 'catalogue' did not search the node 'sam' for 'L' within 10 s; what it found so far is \
+           shown, and what was listed",
+        ],
+    );
+    let found = shown(&home);
+    assert_eq!(found.screen.to_string(), "@found/L/catalogue/sam");
+    assert_eq!(labels(&found)[..2], ["Lis 511", "Lis 512"]);
+}
+
+#[test]
+fn a_node_cut_short_within_the_last_page_it_lists_is_not_taken_as_whole() {
+    let mut home = household(DOCUMENT);
+    home.plugins.changed.set(Some(beyond_what_is_listed));
+    // Pages of 99: the sixth brings the node to 520, of which 5 are past the 500 it lists.
+    home.plugins.short.set(true);
+    home.press(0, 1);
+    home.press(0, 1);
+    log_is(
+        &mut home,
+        &["source 'catalogue', node 'sam': only its first 500 entries are listed"],
+    );
+    // Every letter, as for a node that is not whole, although the tree said no more after that page.
+    assert_eq!(
+        labels(&shown(&home)),
+        ["ABCDEF", "GHIJK", "LMNOP", "QRSTU", "VWXYZ"]
+    );
 }
 
 /// Says that the node logged exactly these lines since it was last asked.
