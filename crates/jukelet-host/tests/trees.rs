@@ -122,3 +122,58 @@ fn a_tree_given_up_by_another_press_is_not_asked_for_again() {
     );
     assert_eq!(home.node.take_log(), Vec::<String>::new());
 }
+
+#[test]
+fn exploration_asks_a_source_no_more_often_than_its_requests_a_second() {
+    let document = DOCUMENT.replace(
+        "catalogue: { plugin: simulated-source }",
+        "catalogue: { plugin: simulated-source, requests-per-second: 2 }",
+    );
+    let mut home = household(&document);
+    // The node's child nodes and its entries take the two requests of the second.
+    home.press(0, 1);
+    assert_eq!(shown(&home).screen.to_string(), "@tree/catalogue/sam");
+    // Playing is not exploration: it does not wait for the source's budget.
+    let events = home.press(0, 1);
+    assert!(
+        matches!(&events[..], [Event::PlayRequested { .. }]),
+        "{events:?}"
+    );
+    home.press(0, 0);
+    home.press(0, 1);
+    assert_eq!(
+        shown(&home).screen,
+        ScreenId::Library("stories".parse().unwrap()),
+        "the node waits for the source's budget"
+    );
+    home.node.advance(Duration::from_millis(500));
+    home.node.pump();
+    assert_eq!(shown(&home).screen.to_string(), "@tree/catalogue/sam");
+    assert_eq!(home.node.take_log(), Vec::<String>::new());
+}
+
+#[test]
+fn a_change_of_the_requests_a_second_alone_keeps_the_source_it_had() {
+    let mut home = household(DOCUMENT);
+    let created = home.plugins.sources.get();
+    let document = DOCUMENT.replace(
+        "catalogue: { plugin: simulated-source }",
+        "catalogue: { plugin: simulated-source, requests-per-second: 1 }",
+    );
+    let config =
+        jukelet_host::config::parse(&document, "home.yaml").expect("the document is valid");
+    assert_eq!(home.node.apply(&config, &home.plugins), Ok(true));
+    assert_eq!(
+        home.plugins.sources.get(),
+        created,
+        "the plugin was not made again"
+    );
+    home.press(0, 1);
+    home.press(0, 0);
+    home.press(0, 1);
+    assert_eq!(
+        shown(&home).screen,
+        ScreenId::Library("stories".parse().unwrap()),
+        "the new rate counts at once"
+    );
+}
