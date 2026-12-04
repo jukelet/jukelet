@@ -22,6 +22,7 @@ const VISIT_LIMIT: usize = 200;
 ///   `not-found` for any other item; name artwork at a URL by an absolute `http` or `https` address.
 /// - Answer `not-found` for an identifier it does not have.
 /// - Name as an item's ancestors items it has that can be opened, each once, never the item itself (contract 0.8).
+/// - Name each of its accounts once, by a lower-case word, and say the same of them twice (contract 0.9).
 pub fn check(source: &mut dyn Source, unknown: &str) {
     let roots = source.roots().expect("roots succeeds");
     assert_eq!(
@@ -116,6 +117,29 @@ pub fn check(source: &mut dyn Source, unknown: &str) {
         Err(Error::NotFound),
         "`children` of an unknown identifier"
     );
+    check_accounts(source);
+}
+
+/// The accounts are named once each, by words, and the same when asked again.
+fn check_accounts(source: &mut dyn Source) {
+    let accounts = source.accounts().expect("accounts succeeds");
+    assert_eq!(
+        source.accounts().expect("accounts succeeds twice"),
+        accounts,
+        "accounts is stable"
+    );
+    let mut named = BTreeSet::new();
+    for state in &accounts {
+        let account = &state.account;
+        assert!(
+            crate::is_word(account),
+            "an account is named by a lower-case word, not '{account}'"
+        );
+        assert!(
+            named.insert(account),
+            "the account '{account}' is named once"
+        );
+    }
 }
 
 /// The containers the item is inside are items of the source that can be opened.

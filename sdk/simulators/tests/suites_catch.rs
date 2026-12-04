@@ -5,7 +5,7 @@ use jukelet_plugin_api::host_events::HostEvents;
 use jukelet_plugin_api::output::{
     AcceptedForms, Device as OutputDevice, NowPlaying, Output, PlayRequest, Position, Transport,
 };
-use jukelet_plugin_api::source::Source;
+use jukelet_plugin_api::source::{AccountState, Source};
 use jukelet_plugin_api::surface::{Device as SurfaceDevice, Image, KeyGrid, Surface};
 use jukelet_plugin_api::tree_provider::Node as TreeNode;
 use jukelet_plugin_api::tree_provider::{NodePage, TreeProvider};
@@ -34,6 +34,7 @@ enum SourceFault {
     LosesTheArtwork,
     ShoutsItsCodec,
     PutsItemsInAnUnknownFolder,
+    NamesAnAccountTwice,
 }
 
 /// An item inside something besides what it is inside, which the source does not have.
@@ -136,6 +137,17 @@ impl Source for BrokenSource {
             _ => self.inner.artwork(id),
         }
     }
+
+    fn accounts(&mut self) -> Result<Vec<AccountState>, Error> {
+        let kids = |authorised| AccountState {
+            account: "kids".into(),
+            authorised,
+        };
+        match self.fault {
+            SourceFault::NamesAnAccountTwice => Ok(vec![kids(true), kids(false)]),
+            _ => self.inner.accounts(),
+        }
+    }
 }
 
 #[test]
@@ -184,6 +196,15 @@ fn a_source_that_puts_an_item_in_a_folder_it_does_not_have() {
 #[should_panic(expected = "the artwork of 'album' is from the source: NotFound")]
 fn a_source_that_cannot_hand_over_the_artwork_it_names() {
     source::check(&mut broken_source(SourceFault::LosesTheArtwork), "nothing");
+}
+
+#[test]
+#[should_panic(expected = "the account 'kids' is named once")]
+fn a_source_that_names_an_account_twice() {
+    source::check(
+        &mut broken_source(SourceFault::NamesAnAccountTwice),
+        "nothing",
+    );
 }
 
 // --- Trees ------------------------------------------------------------------------------------------------

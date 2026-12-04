@@ -713,11 +713,11 @@ external-programs: []
 - **Linked plugins** implement Rust traits that a test keeps in step with the same WIT (ADR 0027) and run the
   same suites.
 
-## 14. Contract 0.8 as built
+## 14. Contract 0.9 as built
 
 The WIT in this document is a draft of the whole contract. The part that exists is
-`crates/jukelet-plugin-api/wit/plugin.wit`, version 0.8.0: the interfaces `types`, `source`, `tree-provider`, `output`,
-`surface` and `host-events`, each cut down to what milestones 0.1 to 0.3 use so far. When the draft first met
+`crates/jukelet-plugin-api/wit/plugin.wit`, version 0.9.0: the interfaces `types`, `source`, `tree-provider`, `output`,
+`surface` and `host-events`, each cut down to what milestones 0.1 to 0.4 use so far. When the draft first met
 `wasm-tools` 1.252.0 on 2026-11-29 it did not parse as one package: the worlds import host interfaces (`host-log`,
 `host-store` and others) that section 10 shows only as a selection. The contract therefore imports `host-events` alone.
 
@@ -725,8 +725,9 @@ What the contract changed with respect to the draft above, in 0.1 (the walking s
 [`plan-0.1.md`](plan-0.1.md), 2026-12-01), in 0.3 (row C9, the same day) and in 0.4 (milestone 0.2: row C3 of
 [`plan-0.2.md`](plan-0.2.md), the item's kind; and row D2, the start position of D25) and in 0.5 (row D4, the
 numbers and dates that series order by, D61), in 0.6 (milestone 0.3: row E1a of [`plan-0.3.md`](plan-0.3.md), the
-tree provider port of ADR 0032), in 0.7 (row D2 of the same plan: announcements and the content policy) and in 0.8
-(D99 of the same plan: the containers an item is in):
+tree provider port of ADR 0032), in 0.7 (row D2 of the same plan: announcements and the content policy), in 0.8
+(D99 of the same plan: the containers an item is in) and in 0.9 (milestone 0.4: row B1 of
+[`plan-0.4.md`](plan-0.4.md), the accounts of a source, D-new-accounts-contract):
 
 | Draft | Contract as built | Why |
 |---|---|---|
@@ -748,7 +749,8 @@ tree provider port of ADR 0032), in 0.7 (row D2 of the same plan: announcements 
 | `surface.set-brightness(device, percent)` | The same, added on 2026-11-30 within 0.1 | The first contract change after M0 |
 | `types.content-policy` flags `no-overlap`, `no-alarm`, `metadata-required`, `no-transform`, and `item.policy` | `item.policy: content-policy`, a record with `no-overlap` only (0.7) | `no-overlap` is the one the core acts on: over such content an announcement plays alone, by `pause-resume` (ADR 0021, S-29). The others come with the rule or the transformer that honours them. The simulated source sets it on an entry that asks; no source of the project offers a service's content yet |
 | `item` without its place in the source | `ancestors: list<external-id>`, the identifiers of the containers the source keeps the item in, the nearest first (0.8) | A rule on a folder selects what is inside it (D95), and the core knows items only by identifiers derived from the source's, so it cannot tell from them what is inside what; listing gave it the containers only along the way it listed, not for a key, a favourite or an item kept from before a restart (D99). They are the same wherever the item is listed, and the source suite checks that each is an item of the source that can be opened, named once and not the item itself. The local files source names the folders above a file (`Stories/Strażak Sam`, then `Stories`); the podcasts source an episode's feed; the radio source the directory (`directory`) for its stations and countries, whichever category lists them, and nothing for a configured station; the simulated source the entries above. An item in many containers that none of them owns, as a station in its country, its languages and its tags, names none of them |
-| Accounts, paging totals | Left out | Added with the first plugin that needs each |
+| `source.account-state { account, label, authorised, expires-at, can-play }`, `accounts`, `begin-auth` and `continue-auth`; an `account` in `get`, `children`, `search`, `forms` and in `service-uri`; `host-events.account-state-changed` | `types.account-id`, `source.account-state { account, authorised }` and `source.accounts()` (0.9) | What the state "authorisation needed" needs (F-SRC-9, row B1 of `plan-0.4.md`, D-new-accounts-contract). An account is named by its key in the household's configuration (`sources.<key>.accounts`), a lower-case word; its label is the configuration's. The host asks `accounts` when the node starts, when the configuration changes, every 15 s, and at once when a call of the source answers `authorisation-needed`; a source answers from what it knows, without asking its service. An account of the configuration that the source does not name counts as not signed in, so that an account written before its first sign-in shows what is missing. A source reports to the host through no events (its world imports none), which is why the state is asked and not told; `account-state-changed` comes if asking proves too slow. The calls name no account yet: what the source's items are does not depend on it so far, and a call that no signed-in account can answer is answered `authorisation-needed`; the host keeps what it knew of the item and asks again, as for a source out of reach. The account a play uses, the sign-in (`begin-auth`, `continue-auth`), the day a sign-in runs out and `can-play` come with the Spotify plugin (rows B2, C1 and D1). The Rust trait answers no accounts by default, as a source without a sign-in does. The simulated source has the accounts a test gives it, signed in or not, and a hand on them that signs one in and out while the node runs; with accounts of which none is signed in it answers every other call `authorisation-needed` |
+| Paging totals | Left out | Added with the first plugin that needs them |
 
 ### Containers and codecs
 
