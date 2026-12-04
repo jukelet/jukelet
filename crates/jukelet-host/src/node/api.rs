@@ -17,7 +17,8 @@ use jukelet_api::series::{
     StepBack,
 };
 use jukelet_api::station::{
-    Blocked, Interaction, Interactions, Named, Profile, Profiles, SwitchProfile,
+    ActiveMode, Blocked, Interaction, Interactions, Mode, Modes, Named, Profile, Profiles,
+    StartMode, StopMode, SwitchProfile,
 };
 use jukelet_api::stream;
 use jukelet_api::surface::{Gesture, Key, Live, Press, Screen, Shown};
@@ -404,6 +405,8 @@ impl Node {
             item: query
                 .item
                 .or_else(|| placement.and_then(|placement| placement.item())),
+            // The station's active mode is above every other place (rung 10, D157).
+            mode: self.core.mode(station).map(|(mode, _)| &mode.key),
         };
         let found = behaviours.explain(&key, &context).unwrap_or_default();
         let found: Vec<Found> = (found.into_iter())
@@ -450,6 +453,67 @@ impl Node {
     pub fn station_profile(&self, query: &Profile) -> Result<Profiles, Error> {
         self.station(&query.station)?;
         Ok(self.profiles(&query.station))
+    }
+
+    /// `station.mode`: the mode active on the station, and the modes it can start (D157).
+    pub fn station_mode(&self, query: &Mode) -> Result<Modes, Error> {
+        self.station(&query.station)?;
+        let active = (self.core.mode(&query.station)).map(|(mode, until_ms)| ActiveMode {
+            key: mode.key.clone(),
+            name: mode.name.clone(),
+            until: until_ms.map(utc),
+        });
+        let modes = (self.core.modes())
+            .map(|mode| Named {
+                key: mode.key.clone(),
+                name: mode.name.clone(),
+            })
+            .collect();
+        Ok(Modes {
+            station: query.station.clone(),
+            active,
+            modes,
+        })
+    }
+
+    /// `station.start-mode`: makes a mode the station's active one (D158). What it leads to shows on the surfaces and in
+    /// [`take_changes`](Self::take_changes).
+    pub fn start_mode(&mut self, start: &StartMode) -> Result<(), Error> {
+        self.station(&start.station)?;
+        let invalid = |reason: &str, message: String| Error {
+            kind: ErrorKind::Validation,
+            message,
+            reason: Some(reason.into()),
+        };
+        if !self.core.modes().any(|mode| mode.key == start.mode) {
+            let message = format!("there is no mode '{}'", start.mode);
+            return Err(invalid("no-such-mode", message));
+        }
+        let end = jukelet_core::config::mode_end(start.until.as_deref(), start.lasting.as_deref())
+            .map_err(|(_, message)| invalid("malformed", message))?;
+        // A mode with an end runs in the time service's time, which the node has once it read a clock.
+        if end != jukelet_core::rules::ModeEnd::Never && self.core.now().is_none() {
+            let message =
+                "a mode with an end needs the time, and the node has not read a clock yet";
+            return Err(invalid("no-clock", message.into()));
+        }
+        self.step(Input::StartMode {
+            station: start.station.clone(),
+            mode: start.mode.clone(),
+            end,
+        });
+        self.pump();
+        Ok(())
+    }
+
+    /// `station.stop-mode`: ends the station's active mode, if it has one (D158).
+    pub fn stop_mode(&mut self, stop: &StopMode) -> Result<(), Error> {
+        self.station(&stop.station)?;
+        self.step(Input::StopMode {
+            station: stop.station.clone(),
+        });
+        self.pump();
+        Ok(())
     }
 
     /// `station.blocked`: the interactions the station blocked, as the node journaled them, oldest first, at most

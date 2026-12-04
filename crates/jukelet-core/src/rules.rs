@@ -10,8 +10,9 @@
 //! nodes (row E5, D123), which is checked when a node of a tree is opened or shown. A rule may keep a counter
 //! ([`crate::counter`], row B3), which conditions read. A rule with a **trigger** (`when`) does one-off **actions**
 //! instead of restrictions (row B2, D100 to D103): when its trigger fires and its condition holds, its actions run
-//! through the command gate as a press does, for the active profile of each station it acts on. Templates come with
-//! B4 and modes with B5.
+//! through the command gate as a press does, for the active profile of each station it acts on. Templates came with
+//! B4. A mode's own rules (row B5, D157) bind only on a station where the mode is active, as if each had the
+//! condition `mode`, and a rule starts and stops a mode with `mode.start` and `mode.stop`.
 //!
 //! Who is bound (ADR 0009): a rule of a profile binds the commands of a station while the profile is the one acting
 //! there; a rule of a station binds the commands of its surfaces; a rule of an output binds every command that
@@ -64,6 +65,9 @@ pub struct Rule {
     /// For a trigger of the time of day: how late it may still fire, in milliseconds, after a jump of the clock to a
     /// trusted time (`catch-up`, D103); 0 for not at all.
     pub catch_up_ms: u32,
+    /// The mode whose own rule this is: it binds only on a station where that mode is active (D157); nothing for a
+    /// rule of the household.
+    pub mode: Option<ConfigKey>,
 }
 
 /// What sets a rule's actions off (D100).
@@ -166,6 +170,21 @@ pub enum Action {
         scene: ConfigKey,
         steps: Vec<Action>,
     },
+    /// `mode.start`: the mode becomes the station's active one, in place of one that is active, until `end` (D158).
+    StartMode { mode: ConfigKey, end: ModeEnd },
+    /// `mode.stop`: the station's active mode ends; with a mode, only if that one is active (D158).
+    StopMode(Option<ConfigKey>),
+}
+
+/// When a mode that `mode.start` starts ends by itself (D158).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModeEnd {
+    /// Not by itself: when a rule or someone stops it, or another mode starts.
+    Never,
+    /// `until`: the next time the household's time of day is this many minutes after midnight.
+    At(u16),
+    /// `for`: this many milliseconds after it starts.
+    After(u32),
 }
 
 impl Action {
@@ -178,6 +197,8 @@ impl Action {
             Action::SwitchProfile(_) => "profile.switch",
             Action::Command(command) => command.name(),
             Action::Scene { .. } => "scene.run",
+            Action::StartMode { .. } => "mode.start",
+            Action::StopMode(_) => "mode.stop",
         }
     }
 }
@@ -251,6 +272,12 @@ impl Rule {
     pub fn may_bind(&self, profile: &ConfigKey) -> bool {
         !matches!(&self.scope, Scope::Profile(bound) if bound != profile)
     }
+
+    /// Whether the rule binds a command in this context: its scope does, and a mode's own rule only where the mode
+    /// is active (D157). Its condition is asked apart.
+    pub fn binds(&self, facts: &Facts<'_>) -> bool {
+        self.scope.binds(facts) && (self.mode.as_ref()).is_none_or(|mode| facts.mode == Some(mode))
+    }
 }
 
 /// Whom a rule binds (ADR 0009, F-SES-3).
@@ -286,6 +313,8 @@ pub enum Condition {
         counter: Slug,
         at_least: u32,
     },
+    /// `mode`: this mode is active on the station of the command (D157).
+    Mode(ConfigKey),
 }
 
 /// A restriction a rule sets, and the feedback shown when it bites (F-RULE-5).
@@ -457,6 +486,8 @@ pub struct Facts<'a> {
     pub minute: Option<u16>,
     /// The counts of the household date.
     pub counts: Today<'a>,
+    /// The mode active on the station, if one is (D157).
+    pub mode: Option<&'a ConfigKey>,
 }
 
 /// An item a command would play.
@@ -513,6 +544,7 @@ impl Condition {
             Condition::CounterAtLeast { counter, at_least } => {
                 facts.counts.count(facts.profile, counter) >= *at_least
             }
+            Condition::Mode(mode) => facts.mode == Some(mode),
         }
     }
 }
@@ -548,7 +580,7 @@ impl Rules {
         facts: &'a Facts<'a>,
     ) -> impl Iterator<Item = (&'a Rule, &'a Restriction)> + 'a {
         (self.rules.iter())
-            .filter(move |rule| rule.scope.binds(facts))
+            .filter(move |rule| rule.binds(facts))
             .filter(move |rule| {
                 (rule.condition.as_ref()).is_none_or(|condition| condition.holds(facts))
             })
@@ -574,7 +606,9 @@ impl Rules {
                 } if named == counter => {
                     found.insert(*at_least);
                 }
-                Condition::CounterAtLeast { .. } | Condition::TimeBetween { .. } => {}
+                Condition::CounterAtLeast { .. }
+                | Condition::TimeBetween { .. }
+                | Condition::Mode(_) => {}
             }
         }
         let mut found = BTreeSet::new();
@@ -836,6 +870,7 @@ mod tests {
             output,
             minute,
             counts: crate::counter::Today::NONE,
+            mode: None,
         }
     }
 
@@ -857,6 +892,7 @@ mod tests {
             actions: Vec::new(),
             fire_when_uncertain: false,
             catch_up_ms: 0,
+            mode: None,
         }
     }
 

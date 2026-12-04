@@ -690,6 +690,7 @@ impl Node {
             series: config.series.clone(),
             collections: config.collections.clone(),
             trees: config.trees.clone(),
+            modes: config.modes.clone(),
         });
         let mut node = Self {
             core,
@@ -1632,6 +1633,7 @@ impl Node {
                 series: config.series.clone(),
                 collections: config.collections.clone(),
                 trees: config.trees.clone(),
+                modes: config.modes.clone(),
             }),
         });
         self.restoring = false;
@@ -2108,6 +2110,7 @@ impl Node {
             series: self.config.series.clone(),
             collections: self.config.collections.clone(),
             trees: self.config.trees.clone(),
+            modes: self.config.modes.clone(),
         };
         self.step(Input::SetupChanged {
             setup: Box::new(setup),
@@ -2547,6 +2550,34 @@ impl Node {
                             "the rule '{rule}' was set off on the station '{station}' by rules that set one another \
                              off; it did not fire"
                         )),
+                        Event::ModeStarted {
+                            station,
+                            mode,
+                            from,
+                            until_ms,
+                        } => {
+                            let from = from.as_ref().map_or(String::new(), |from| format!(", in place of '{from}'"));
+                            let until = until_ms.map_or(String::new(), |until| {
+                                format!("; it ends at {until} ms since 1970")
+                            });
+                            self.log.push(format!(
+                                "the mode '{mode}' is active on the station '{station}'{from}{until}"
+                            ))
+                        }
+                        Event::ModeNotStarted { station, mode } => self.log.push(format!(
+                            "the mode '{mode}' did not start on the station '{station}': it has an end, and the node \
+                             has not read a clock yet"
+                        )),
+                        Event::ModeEnded { station, mode, why } => {
+                            let why = match why {
+                                jukelet_core::ModeEnding::Stopped => "it was stopped",
+                                jukelet_core::ModeEnding::RanOut => "its end came",
+                                jukelet_core::ModeEnding::Removed => "the configuration no longer has it",
+                            };
+                            self.log.push(format!(
+                                "the mode '{mode}' ended on the station '{station}': {why}"
+                            ))
+                        }
                         Event::TimerNotStarted { station, timer } => self.log.push(format!(
                             "the timer '{timer}' of the station '{station}' did not start: the node has not read a \
                              clock yet"

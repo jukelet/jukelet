@@ -151,6 +151,7 @@ fn start_shown(config: &Config) -> (Core, Vec<Output>) {
         collections: Vec::new(),
         trees: config.trees.clone(),
         rules: config.rules.clone(),
+        modes: Vec::new(),
     });
     clock(&mut core, NOON);
     core.step(Input::OutputAttached {

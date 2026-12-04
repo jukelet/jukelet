@@ -808,6 +808,7 @@ impl Navigation {
         playback: OnOutput<'_>,
         profiles: &Profiles,
         profile: &Profile,
+        mode: Option<&ConfigKey>,
         behaviours: &Behaviours,
         progresses: &Progresses,
         favourites: &Favourites,
@@ -841,6 +842,7 @@ impl Navigation {
                         home: !at_home(trail, &self.home),
                         profiles,
                         profile,
+                        mode,
                         behaviours,
                         progresses,
                         favourites,
@@ -929,6 +931,8 @@ struct Lead<'a> {
     profiles: &'a Profiles,
     /// The station's active profile, which its widget shows.
     profile: &'a Profile,
+    /// The mode active on the station, whose behaviours are above all others (D157).
+    mode: Option<&'a ConfigKey>,
     /// The behaviours, which give an item the name and icon the active profile sees it with.
     behaviours: &'a Behaviours,
     /// How far each profile got in each item, which an item's tile shows for the active profile (F-PRG-7).
@@ -982,6 +986,7 @@ impl Lead<'_> {
                     screen,
                     placement: Some(&placement.key),
                     item: Some(item),
+                    mode: self.mode,
                 };
                 self.overridden(own, &context)
             }
@@ -1129,6 +1134,7 @@ fn shows(
                         .and_then(|origin| origin.screen.library()),
                     placement: placement.map(|placement| &placement.key),
                     item: Some(now.asked.item),
+                    mode: lead.mode,
                 };
                 let (label, icon) = lead.overridden(own, &context);
                 let label = match label.is_empty() {

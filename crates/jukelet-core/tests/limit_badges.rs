@@ -173,6 +173,7 @@ fn start(config: &Config) -> (Core, Vec<Output>) {
         collections: config.collections.clone(),
         trees: Vec::new(),
         rules: config.rules.clone(),
+        modes: Vec::new(),
     });
     for collection in jukelet_core::RESTORED {
         core.step(Input::Restored {

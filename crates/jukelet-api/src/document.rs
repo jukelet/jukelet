@@ -17,7 +17,7 @@ use crate::playback::{NowPlaying, Stop};
 use crate::rules;
 use crate::screen::Users;
 use crate::series::{Entries, Finish, Refresh, Restart, StepBack};
-use crate::station::{Blocked, Profile, SwitchProfile};
+use crate::station::{Blocked, Mode, Profile, StartMode, StopMode, SwitchProfile};
 use crate::stream::{Message, Subscribe};
 use crate::surface::{Press, Screen};
 use crate::{Kind, Operation, VERSION};
@@ -61,6 +61,9 @@ pub fn operations(schemas: &mut SchemaGenerator) -> Vec<Described> {
         describe::<Profile>(schemas),
         describe::<Blocked>(schemas),
         describe::<SwitchProfile>(schemas),
+        describe::<Mode>(schemas),
+        describe::<StartMode>(schemas),
+        describe::<StopMode>(schemas),
         describe::<Press>(schemas),
         describe::<Screen>(schemas),
         describe::<Users>(schemas),

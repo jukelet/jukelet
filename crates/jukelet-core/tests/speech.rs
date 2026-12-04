@@ -85,6 +85,7 @@ fn start(config: &Config) -> Core {
         collections: Vec::new(),
         trees: Vec::new(),
         rules: config.rules.clone(),
+        modes: Vec::new(),
     });
     core.step(Input::OutputAttached {
         output: key("speaker/one"),

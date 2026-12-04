@@ -227,25 +227,55 @@ pub fn expand(document: &mut Map<String, Value>) -> Expanded {
             BTreeMap::new()
         }
     };
-    let rules = match document.get_mut("rules") {
-        Some(Value::Object(rules)) => Some(rules),
-        _ => None,
-    };
+    if let Some(Value::Object(rules)) = document.get_mut("rules") {
+        made_from_templates(
+            "rules",
+            rules,
+            &templates,
+            &mut from_templates,
+            &mut problem,
+        );
+    }
+    // A mode's rules are made from templates as the household's are (D157).
+    if let Some(Value::Object(modes)) = document.get_mut("modes") {
+        for (mode, written) in modes.iter_mut() {
+            if let Some(Value::Object(rules)) = written.get_mut("rules") {
+                let at = format!("modes.{mode}.rules");
+                made_from_templates(&at, rules, &templates, &mut from_templates, &mut problem);
+            }
+        }
+    }
+    problems.sort_by(|one, other| one.path.cmp(&other.path));
+    Expanded {
+        made: from_templates,
+        problems,
+    }
+}
+
+/// Puts the rule a template makes in the place of every rule of `rules`, written at `at`, that names one, and leaves
+/// out one whose template or values are wrong; notes each rule made, by its key, with the template's name.
+fn made_from_templates(
+    at: &str,
+    rules: &mut Map<String, Value>,
+    templates: &BTreeMap<String, Template>,
+    from_templates: &mut BTreeMap<String, String>,
+    problem: &mut impl FnMut(String, String),
+) {
     let mut gone = Vec::new();
-    for (key, rule) in rules.into_iter().flat_map(|rules| rules.iter_mut()) {
+    for (key, rule) in rules.iter_mut() {
         let Some(written) = rule.as_object() else {
             continue;
         };
         let Some(named) = written.get("template") else {
             if written.contains_key("with") {
                 let message = "`with` gives the values of a template; this rule names none".into();
-                problem(format!("rules.{key}.with"), message);
+                problem(format!("{at}.{key}.with"), message);
                 gone.push(key.clone());
             }
             continue;
         };
-        let at = format!("rules.{key}");
-        match make(&at, key, written, named, &templates, &mut problem) {
+        let rule_at = format!("{at}.{key}");
+        match make(&rule_at, key, written, named, templates, problem) {
             Some(made) => {
                 let name = named.as_str().unwrap_or_default().to_string();
                 from_templates.insert(key.clone(), name);
@@ -254,15 +284,8 @@ pub fn expand(document: &mut Map<String, Value>) -> Expanded {
             None => gone.push(key.clone()),
         }
     }
-    if let Some(Value::Object(rules)) = document.get_mut("rules") {
-        for key in gone {
-            rules.remove(&key);
-        }
-    }
-    problems.sort_by(|one, other| one.path.cmp(&other.path));
-    Expanded {
-        made: from_templates,
-        problems,
+    for key in gone {
+        rules.remove(&key);
     }
 }
 

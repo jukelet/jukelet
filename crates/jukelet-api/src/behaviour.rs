@@ -20,7 +20,8 @@ pub struct Explain {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Option<String>")]
     pub profile: Option<ConfigKey>,
-    /// The station whose active profile is the listener without `profile`; without it, the node's first station.
+    /// The station whose active profile is the listener without `profile`, and whose active mode, if it has one, sets
+    /// the values of rung 10; without it, the node's first station.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Option<String>")]
     pub station: Option<ConfigKey>,
@@ -68,7 +69,8 @@ pub struct Explained {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct Found {
-    /// The rung of ADR 0010, from 1 for the behaviour's default to 9; the higher one wins.
+    /// The rung of ADR 0010, from 1 for the behaviour's default to 10 for the station's active mode; the higher one
+    /// wins.
     pub rung: u8,
     pub value: Value,
     /// Where the configuration sets it, as the keys that lead to the value joined with dots

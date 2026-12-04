@@ -68,6 +68,7 @@ fn setup(config: &Config) -> Setup {
         series: config.series.clone(),
         collections: Vec::new(),
         trees: Vec::new(),
+        modes: Vec::new(),
     }
 }
 

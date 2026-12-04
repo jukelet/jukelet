@@ -174,6 +174,7 @@ fn core(config: &Config) -> Core {
         collections: Vec::new(),
         trees: Vec::new(),
         rules: config.rules.clone(),
+        modes: Vec::new(),
     });
     core.step(Input::ClockRead {
         reading: Reading {

@@ -109,6 +109,7 @@ fn setup(stations: Vec<StationSetup>) -> Setup {
         series: Vec::new(),
         collections: Vec::new(),
         trees: Vec::new(),
+        modes: Vec::new(),
     }
 }
 

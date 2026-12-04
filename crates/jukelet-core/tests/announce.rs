@@ -110,6 +110,7 @@ fn node_at(strategies: Strategies, ceiling: u8) -> Core {
         collections: Vec::new(),
         trees: Vec::new(),
         rules: Default::default(),
+        modes: Vec::new(),
     });
     core.step(Input::SurfaceAttached {
         surface: DECK,

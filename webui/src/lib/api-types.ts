@@ -140,6 +140,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/commands/station.start-mode": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** `station.start-mode`: make a mode the active one of a station, in place of the one active there, as a rule's `mode.start` does (D158) */
+        post: operations["station.start-mode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/commands/station.stop-mode": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** `station.stop-mode`: end the mode active on a station, as a rule's `mode.stop` does (D158) */
+        post: operations["station.stop-mode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/commands/station.switch-profile": {
         parameters: {
             query?: never;
@@ -344,6 +378,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/queries/station.mode": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** `station.mode`: the mode active on a station, if one is, and the modes of the configuration, which can be started there (F-PRF-13, D157) */
+        get: operations["station.mode"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/queries/station.profile": {
         parameters: {
             query?: never;
@@ -402,6 +453,13 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description The mode active on a station. */
+        ActiveMode: {
+            key: string;
+            name: string;
+            /** @description When it ends by itself, in UTC as RFC 3339 writes it; none when it ends only when it is stopped. */
+            until?: string | null;
+        };
         /**
          * @description `station.blocked`: the interactions a station blocked (S-09, F-RULE-5, D31 of the plan of 0.2): wrong PINs, the
          *     locks they set and the presses refused while switching was locked, oldest first, as the node journals them with
@@ -588,7 +646,10 @@ export interface components {
             profile?: string | null;
             /** @description The screen the item is shown on. */
             screen?: string | null;
-            /** @description The station whose active profile is the listener without `profile`; without it, the node's first station. */
+            /**
+             * @description The station whose active profile is the listener without `profile`, and whose active mode, if it has one, sets
+             *     the values of rung 10; without it, the node's first station.
+             */
             station?: string | null;
         };
         /** @description The value of a behaviour and where it comes from. */
@@ -640,7 +701,8 @@ export interface components {
             path?: string | null;
             /**
              * Format: uint8
-             * @description The rung of ADR 0010, from 1 for the behaviour's default to 9; the higher one wins.
+             * @description The rung of ADR 0010, from 1 for the behaviour's default to 10 for the station's active mode; the higher one
+             *     wins.
              */
             rung: number;
             value: unknown;
@@ -734,6 +796,21 @@ export interface components {
              * @description Grows by at least one with every message of the node; never repeats while the node runs.
              */
             position: number;
+        };
+        /**
+         * @description `station.mode`: the mode active on a station, if one is, and the modes of the configuration, which can be started
+         *     there (F-PRF-13, D157).
+         */
+        Mode: {
+            station: string;
+        };
+        /** @description The modes of a station. */
+        Modes: {
+            /** @description The mode active on the station now; none when no mode is. */
+            active?: components["schemas"]["ActiveMode"] | null;
+            /** @description Every mode of the configuration, in the order of their keys. */
+            modes: components["schemas"]["Named"][];
+            station: string;
         };
         /** @description A profile, by its key and its name as people read it. */
         Named: {
@@ -1100,6 +1177,20 @@ export interface components {
          * @enum {string}
          */
         Skipped: "uncertain" | "late";
+        /**
+         * @description `station.start-mode`: make a mode the active one of a station, in place of the one active there, as a rule's
+         *     `mode.start` does (D158). It ends `until` the household's time of day, as `HH:MM`, or after the time `for` gives, as
+         *     `2h`, or else only when it is stopped. Every surface of the station goes to the first page of the mode's first
+         *     screen, unless the mode was active already: then it only takes the new end. A mode the configuration does not have
+         *     is refused with `no-such-mode`, `until` and `for` together with `malformed`, and a mode with an end before the node
+         *     has read a clock with `no-clock`.
+         */
+        StartMode: {
+            for?: string | null;
+            mode: string;
+            station: string;
+            until?: string | null;
+        };
         /** @description The state of what is playing. */
         State: ("playing" | "paused") | "starting";
         /** @description A station of the node, as `node.overview` describes it. */
@@ -1122,6 +1213,14 @@ export interface components {
         /** @description `playback.stop`: stop what Jukelet plays on an output. Succeeds also when the output is silent. */
         Stop: {
             output: string;
+        };
+        /**
+         * @description `station.stop-mode`: end the mode active on a station, as a rule's `mode.stop` does (D158). Every surface of the
+         *     station goes to the first page of the active profile's home screen. A station without an active mode changes
+         *     nothing, and the command succeeds.
+         */
+        StopMode: {
+            station: string;
         };
         /** @description From the client: follow these topics. A new subscription replaces the client's earlier one. */
         Subscribe: {
@@ -1418,6 +1517,72 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["StepBack"];
+            };
+        };
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": null;
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "station.start-mode": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartMode"];
+            };
+        };
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": null;
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "station.stop-mode": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StopMode"];
             };
         };
         responses: {
@@ -1812,6 +1977,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Interactions"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "station.mode": {
+        parameters: {
+            query: {
+                station: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Modes"];
                 };
             };
             /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
