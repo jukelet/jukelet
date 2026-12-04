@@ -987,7 +987,9 @@ series:
   which the core makes: a key after "back" for each entry that the station's output plays and the active profile sees,
   in the series' order, named after the series; under a rule's `unlock`, those up to the first not finished (D155). It
   is made again when what it lists changes, as when an entry is finished. An entry pressed there plays, and after it the
-  series' next entries, as `core.next` says for the profile: `none` stops, `shuffle` draws them.
+  series' next entries that the profile sees and the output plays, as `core.next` says for the profile: `none` stops,
+  `shuffle` draws them. While the series has no entries, as before it is first listed, a press is refused with
+  `SeriesRefused`, as one of "continue series" is.
 - The key is named after the series unless the placement has a label, shows that it plays while an entry of the series
   plays, and has the badge "12/70" in its top right corner: how many of the entries a press chooses from the active
   profile finished, of how many there are (F-PRG-7); an entry the output cannot play or the profile does not see is not
@@ -1162,8 +1164,8 @@ rules:
     continues the other's after `/`, as a folder is in the one above it; `<source>` holds the whole tree. A node of a
     tree of the configuration is inside its parents there, whose keys do not say so. `nodes: []` is an error;
   - since row B6 (2026-12-04), `unlock`, the keys of series (D155): of each, the entries after the first one the
-    profile has not finished are kept from it, as "Series as built" says. It takes no filter; `unlock: []` and a series
-    the configuration does not have are errors.
+    profile has not finished are kept from it, as "Series as built" says. It takes no filter (`items`, `types`, `nodes`
+    or `except`); `unlock: []` and a series the configuration does not have are errors.
 - `feedback: { badge }` is `limit`, `lock` or `max`; without it `lock` for `play`, `explore` and `unlock` and `max` for
   `volume.max` (D97). `explore` and `unlock` do not take `max`.
 - Since row B4 (D145), a `play: deny` whose feedback is `limit` shows before a press: the key of an item it denies to
@@ -1232,8 +1234,9 @@ rules:
   ```
 
   - Of the series' entries that its source still lists, those after the first one the profile has not finished are
-    locked; when it finished them all, none is. An entry the station's output cannot play or the profile does not see
-    is passed over and holds back nothing, as "continue series" passes it over.
+    locked; when it finished them all, none is. An entry the station's output cannot play, the profile does not see or
+    a `play: deny` keeps from it is passed over and holds back nothing, and "continue series" passes it over too.
+  - An entry that both a `play: deny` and an `unlock` refuse is refused with the first of the two rules by key.
   - A locked entry is refused wherever a press, a list of steps, `playback.next`, a play again or a queue going on by
     itself would start it, as `play: deny` refuses (`Refusal::Restricted` with the rule); its key anywhere, in a list,
     on a tree's screen or a search, or a placement of its own, has the badge of the rule's feedback. `rules.explain`

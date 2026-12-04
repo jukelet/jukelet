@@ -63,10 +63,9 @@ fn document(rules: Json) -> Json {
     document_with(rules, json!({}))
 }
 
-/// The household of [`document`] with the household's behaviours `behaviours`.
-fn document_with(rules: Json, behaviours: Json) -> Json {
-    json!({
-        "behaviours": behaviours,
+/// The household of [`document`] with `extra` merged into it.
+fn document_with(rules: Json, extra: Json) -> Json {
+    let mut document = json!({
         "schema": 1,
         "sources": { "files": { "plugin": "local-files" } },
         "outputs": { "speaker": { "plugin": "simulated-output" } },
@@ -89,7 +88,20 @@ fn document_with(rules: Json, behaviours: Json) -> Json {
             "sam": { "name": "Fireman Sam", "recipe": { "from": { "source": "files", "path": "Sam" } } }
         },
         "rules": rules
-    })
+    });
+    merge(&mut document, extra);
+    document
+}
+
+fn merge(into: &mut Json, from: Json) {
+    match (into, from) {
+        (Json::Object(into), Json::Object(from)) => {
+            for (key, value) in from {
+                merge(into.entry(key).or_insert(Json::Null), value);
+            }
+        }
+        (into, from) => *into = from,
+    }
 }
 
 /// Mia plays the episodes of "Fireman Sam" in their order.
@@ -153,14 +165,14 @@ fn start_shown(
     start_with(rules, json!({}), finished, begun)
 }
 
-/// The node of [`start_shown`], with the household's behaviours `behaviours`.
+/// The node of [`start_shown`] in the household with `extra` merged into it.
 fn start_with(
     rules: Json,
-    behaviours: Json,
+    extra: Json,
     finished: impl IntoIterator<Item = u32>,
     begun: &[u32],
 ) -> (Core, Vec<Tile>) {
-    let document = document_with(rules, behaviours);
+    let document = document_with(rules, extra);
     let config =
         validate(&serde_json::from_value(document).unwrap()).expect("the document is valid");
     let mut core = Core::new(setup(&config));
@@ -380,7 +392,7 @@ fn continue_series_plays_the_first_unfinished_even_in_mode_resume() {
     // The eighth was begun before the rule: under `unlock`, "continue series" plays the fifth, as `next` does.
     let mut core = start_with(
         in_order(),
-        json!({ "core.series.mode": "resume" }),
+        json!({ "behaviours": { "core.series.mode": "resume" } }),
         1..=4,
         &[8],
     )
@@ -416,6 +428,15 @@ fn an_unlock_written_wrong_is_refused_with_where() {
         ]
     );
     assert_eq!(
+        problems(rule(
+            json!({ "unlock": ["sam"], "except": ["files"] }),
+            None
+        )),
+        [
+            "rules.r.then.0.restrict: unlock takes the keys of series, and neither items, types, nodes nor except"
+        ]
+    );
+    assert_eq!(
         problems(rule(json!({ "unlock": ["sam"], "play": "deny" }), None)),
         [
             "rules.r.then.0.restrict: a restriction sets exactly one key: play, volume.max, explore or unlock"
@@ -428,4 +449,78 @@ fn an_unlock_written_wrong_is_refused_with_where() {
         )),
         ["rules.r.then.0.feedback.badge: the badge of unlock is limit or lock"]
     );
+}
+
+#[test]
+fn an_entry_the_profile_does_not_see_is_passed_over_on_the_screen_by_the_lock_and_by_the_queue() {
+    // Episode 6 is hidden from Mia: it is not shown, holds nothing back, and the queue from episode 5 goes on to 7.
+    let hidden = json!({ "items": { episode(6).to_string(): { "profiles": { "mia": { "core.hidden": true } } } } });
+    let mut core = start_with(in_order(), hidden, 1..=4, &[]).0;
+    let shown = tiles(&press(&mut core, ENTRIES)).expect("the screen of the series is shown");
+    assert_eq!(labels(&shown), episodes(1..=5));
+    let (play, item) = asked(&press(&mut core, 5)).expect("the fifth episode plays");
+    assert_eq!(item, episode(5));
+    let ended = ends(&mut core, play);
+    assert_eq!(asked(&ended).map(|(_, item)| item), Some(episode(7)));
+    let shown = tiles(&ended).expect("the screen is shown again");
+    assert_eq!(labels(&shown), episodes([1, 2, 3, 4, 5, 7]));
+}
+
+#[test]
+fn an_entry_another_rule_denies_does_not_hold_the_series_back() {
+    // Mia may not play episode 5: under `unlock` it is passed over, and "continue series" plays the sixth.
+    let mut rules = in_order();
+    rules["no-five"] = json!({
+        "scope": { "profile": "mia" },
+        "then": [{ "restrict": { "play": "deny", "items": [episode(5).to_string()] } }]
+    });
+    let mut core = start(rules, 1..=4, &[]);
+    let (_, item) = asked(&press(&mut core, CONTINUE)).expect("an episode plays");
+    assert_eq!(item, episode(6));
+    let explained = |item| {
+        (core.explain_rules(&key("hall"), &key("mia"), Some(item)))
+            .expect("known")
+            .denial
+            .map(|denial| denial.rule)
+    };
+    assert_eq!(explained(episode(5)), Some(key("no-five")));
+    assert_eq!(explained(episode(6)), None);
+    assert_eq!(explained(episode(7)), Some(key("sam-in-order")));
+}
+
+#[test]
+fn of_two_rules_that_refuse_an_entry_the_first_by_key_is_named() {
+    let deny_nine = json!({
+        "scope": { "profile": "mia" },
+        "then": [{ "restrict": { "play": "deny", "items": [episode(9).to_string()] } }]
+    });
+    for (deny, named) in [("a-no-nine", "a-no-nine"), ("z-no-nine", "sam-in-order")] {
+        let mut rules = in_order();
+        rules[deny] = deny_nine.clone();
+        let core = start(rules, 1..=4, &[]);
+        let denial = (core.explain_rules(&key("hall"), &key("mia"), Some(episode(9))))
+            .expect("known")
+            .denial
+            .map(|denial| denial.rule);
+        assert_eq!(denial, Some(key(named)));
+    }
+}
+
+#[test]
+fn the_key_of_the_entries_is_refused_while_the_series_is_not_listed() {
+    let document = document(in_order());
+    let config =
+        validate(&serde_json::from_value(document).unwrap()).expect("the document is valid");
+    let mut core = Core::new(setup(&config));
+    core.step(Input::SurfaceAttached {
+        surface: DECK,
+        grid: Grid::new(3, 4).unwrap(),
+        name: "deck".into(),
+        station: key("hall"),
+    });
+    let pressed = press(&mut core, ENTRIES);
+    assert!(pressed.iter().any(|output| matches!(
+        output,
+        Output::Event(Event::SeriesRefused { series, .. }) if *series == key("sam")
+    )));
 }
