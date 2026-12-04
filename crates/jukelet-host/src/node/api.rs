@@ -1003,18 +1003,24 @@ fn wanted(query: &rules::Log, what: &RuleDid) -> bool {
             RuleDid::ScheduleSkipped { rule, .. } => (Some(rule), None),
             RuleDid::TimerRanOut { station, .. } => (None, Some(station)),
         };
-        // The rule asked for is the rule that acted, or the one that held or refused an action.
-        let by = match what {
-            RuleDid::Acted {
-                outcome: rules::Outcome::Held { rule, .. } | rules::Outcome::Refused { rule, .. },
-                ..
-            } => rule.as_ref(),
-            _ => None,
+        // The rule asked for is the rule that acted, or one that held or refused an action or a step of its scene.
+        let held_by = |outcome: &rules::Outcome| match outcome {
+            rules::Outcome::Held { rule, .. } | rules::Outcome::Refused { rule, .. } => {
+                rule.clone()
+            }
+            rules::Outcome::Done => None,
+        };
+        let by: Vec<ConfigKey> = match what {
+            RuleDid::Acted { outcome, steps, .. } => (core::iter::once(outcome))
+                .chain(steps.iter().map(|step| &step.outcome))
+                .filter_map(held_by)
+                .collect(),
+            _ => Vec::new(),
         };
         let fits = |asked: &Option<ConfigKey>, has: Option<&ConfigKey>| {
             asked.as_ref().is_none_or(|asked| has == Some(asked))
         };
-        let of_rule = fits(&query.rule, rule) || (by.is_some() && fits(&query.rule, by));
+        let of_rule = fits(&query.rule, rule) || by.iter().any(|by| fits(&query.rule, Some(by)));
         of_rule && fits(&query.station, station)
     }
 }

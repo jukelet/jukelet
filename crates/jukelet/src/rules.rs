@@ -63,6 +63,19 @@ fn line(entry: &LogEntry) -> String {
     format!("{at}{sure}  {}", what(&entry.what))
 }
 
+/// What became of an action, as a line of the log says it.
+fn became(outcome: &Outcome) -> String {
+    match outcome {
+        Outcome::Done => "done".to_string(),
+        Outcome::Held { to, rule: Some(by) } => format!("held at {to} % by the rule {by}"),
+        Outcome::Held { to, rule: None } => format!("held at {to} % by the profile's ceiling"),
+        Outcome::Refused { reason, rule } => {
+            let by = (rule.as_ref()).map_or(String::new(), |by| format!(" by the rule {by}"));
+            format!("refused{by}: {}", because(*reason))
+        }
+    }
+}
+
 fn what(what: &RuleDid) -> String {
     match what {
         RuleDid::Fired { rule, station } => format!("{station}: the rule {rule} fired"),
@@ -70,23 +83,23 @@ fn what(what: &RuleDid) -> String {
             rule,
             station,
             action,
-            outcome,
+            // A scene is done; its steps say what became of each.
+            outcome: _,
+            scene: Some(scene),
+            steps,
         } => {
-            let outcome = match outcome {
-                Outcome::Done => "done".to_string(),
-                Outcome::Held { to, rule: Some(by) } => format!("held at {to} % by the rule {by}"),
-                Outcome::Held { to, rule: None } => {
-                    format!("held at {to} % by the profile's ceiling")
-                }
-                Outcome::Refused { reason, rule } => {
-                    let by = rule
-                        .as_ref()
-                        .map_or(String::new(), |by| format!(" by the rule {by}"));
-                    format!("refused{by}: {}", because(*reason))
-                }
-            };
-            format!("{station}: {rule} {action}, {outcome}")
+            let steps: Vec<String> = (steps.iter())
+                .map(|step| format!("{} {}", step.action, became(&step.outcome)))
+                .collect();
+            format!("{station}: {rule} {action} {scene}: {}", steps.join("; "))
         }
+        RuleDid::Acted {
+            rule,
+            station,
+            action,
+            outcome,
+            ..
+        } => format!("{station}: {rule} {action}, {}", became(outcome)),
         RuleDid::ScheduleSkipped { rule, moment, why } => {
             let why = match why {
                 Skipped::Uncertain => "the time was uncertain",
@@ -153,6 +166,7 @@ fn because(reason: RefusedBecause) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jukelet_api::rules::SceneStep;
 
     #[test]
     fn an_entry_says_when_and_what() {
@@ -168,6 +182,8 @@ mod tests {
                     to: 30,
                     rule: Some("quiet".parse().unwrap()),
                 },
+                scene: None,
+                steps: Vec::new(),
             },
         };
         assert_eq!(
@@ -186,11 +202,44 @@ mod tests {
                     reason: RefusedBecause::NoClock,
                     rule: None,
                 },
+                scene: None,
+                steps: Vec::new(),
             },
         };
         assert_eq!(
             line(&entry),
             "before the clock was read  hall: sleep timer.start, refused: the node has not read a clock"
+        );
+        // A scene a rule ran is one line, with its steps (D130).
+        let entry = LogEntry {
+            position: 3,
+            at: Some("2026-12-04T19:00:00Z".into()),
+            confidence: Some(Confidence::Trusted),
+            what: RuleDid::Acted {
+                rule: "evening".parse().unwrap(),
+                station: "hall".parse().unwrap(),
+                action: "scene.run".into(),
+                outcome: Outcome::Done,
+                scene: Some("good-night".parse().unwrap()),
+                steps: vec![
+                    SceneStep {
+                        action: "volume.set".into(),
+                        outcome: Outcome::Done,
+                    },
+                    SceneStep {
+                        action: "play".into(),
+                        outcome: Outcome::Refused {
+                            reason: RefusedBecause::Restricted,
+                            rule: Some("mia-limit".parse().unwrap()),
+                        },
+                    },
+                ],
+            },
+        };
+        assert_eq!(
+            line(&entry),
+            "2026-12-04T19:00:00Z  hall: evening scene.run good-night: volume.set done; play refused by the rule \
+             mia-limit: a rule denies it"
         );
         let entry = LogEntry {
             position: 5,

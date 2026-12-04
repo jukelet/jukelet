@@ -40,12 +40,17 @@ pub struct Entry {
 pub enum What {
     /// A rule's trigger fired on the station.
     Fired { rule: ConfigKey, station: ConfigKey },
-    /// One action of a rule that fired, by its name in the configuration (`volume.set`), and what became of it.
+    /// One action of a rule that fired, by its name in the configuration (`volume.set`), and what became of it. A
+    /// scene the rule ran (`scene.run`) is one entry, with the scene and what became of each of its steps (D130).
     Acted {
         rule: ConfigKey,
         station: ConfigKey,
         action: String,
         outcome: Outcome,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scene: Option<ConfigKey>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        steps: Vec<Step>,
     },
     /// A rule's schedule did not fire at the moment, in milliseconds since 1970 in UTC.
     ScheduleSkipped {
@@ -76,6 +81,14 @@ pub enum What {
         request: ConfigKey,
         outcome: crate::RequestOutcome,
     },
+}
+
+/// A step of a scene that a rule ran, by its name in the configuration, and what became of it (D130).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct Step {
+    pub action: String,
+    pub outcome: Outcome,
 }
 
 /// What became of an action.

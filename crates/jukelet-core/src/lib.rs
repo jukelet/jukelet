@@ -60,7 +60,7 @@ use jukelet_domain::item::{Item, ItemType};
 use jukelet_domain::layout::{Cell, Grid};
 use jukelet_domain::playback::{Accepts, NotPlayable, Plan, Transformer};
 use jukelet_domain::screen::{
-    Action, Placement, Screen, ScreenId, Search, Slot, SlotContent, Target,
+    Action, Command, Placement, Screen, ScreenId, Search, Slot, SlotContent, Target,
 };
 use jukelet_domain::tile::{Icon, Tile};
 use jukelet_domain::tree::{Node, NodeAt};
@@ -249,10 +249,10 @@ pub enum Input {
     /// The incoming webhook `hook` was called with its token (F-ACT-4, D45): the rules it triggers fire, on each
     /// station they bind.
     WebhookCalled { hook: Slug },
-    /// What came of the [`Effect::SendRequest`] of a rule: the status the server answered, or why there was no answer
-    /// (F-ACT-4).
+    /// What came of an [`Effect::SendRequest`], of a rule or of a press (`rule` none): the status the server answered,
+    /// or why there was no answer (F-ACT-4).
     RequestDone {
-        rule: ConfigKey,
+        rule: Option<ConfigKey>,
         station: ConfigKey,
         request: ConfigKey,
         outcome: RequestOutcome,
@@ -767,9 +767,10 @@ pub enum Event {
     WebhookCalled {
         hook: Slug,
     },
-    /// What came of an HTTP request that the rule `rule` sent when it fired on `station` (F-ACT-4).
+    /// What came of an HTTP request that the rule `rule` sent when it fired on `station`, or a press there (`rule`
+    /// none) (F-ACT-4, D126).
     HttpRequestDone {
-        rule: ConfigKey,
+        rule: Option<ConfigKey>,
         station: ConfigKey,
         request: ConfigKey,
         outcome: RequestOutcome,
@@ -952,11 +953,11 @@ pub enum Effect {
         pin: String,
         check: u32,
     },
-    /// Send the configuration's HTTP request `request` for the rule `rule` that fired on `station` (F-ACT-4), with
-    /// the secrets it names, and answer with [`Input::RequestDone`]. The core waits for nothing: the rule's other
-    /// actions have run.
+    /// Send the configuration's HTTP request `request` for the rule `rule` that fired on `station`, or for a press there
+    /// (`rule` none; D126), with the secrets it names, and answer with [`Input::RequestDone`] (F-ACT-4). The core waits
+    /// for nothing: the other actions and steps have run (ADR 0035).
     SendRequest {
-        rule: ConfigKey,
+        rule: Option<ConfigKey>,
         station: ConfigKey,
         request: ConfigKey,
     },
@@ -2241,6 +2242,14 @@ impl Core {
             }
             Pressed::Next => self.skip(s, surface, key, 1),
             Pressed::Previous => self.skip(s, surface, key, -1),
+            // What a rule does too, for no rule: a timer that cannot start before the node read a clock marks the key.
+            Pressed::Command(command) => {
+                let outputs = self.command(s, None, &command);
+                if outputs.iter().any(refuses) {
+                    self.stations[s].navigation.refuse(surface, key);
+                }
+                outputs
+            }
             Pressed::Favourite => {
                 // What the station's output plays or holds paused, also while it starts: the item of its session,
                 // which for a queue is the entry, not its container (D66).
@@ -4368,12 +4377,15 @@ impl Core {
                 request,
                 outcome,
             } => {
-                self.logged.push(rule_log::What::RequestDone {
-                    rule: rule.clone(),
-                    station: station.clone(),
-                    request: request.clone(),
-                    outcome: outcome.clone(),
-                });
+                // A request of a press is no rule's, and not in the rule log.
+                if let Some(rule) = &rule {
+                    self.logged.push(rule_log::What::RequestDone {
+                        rule: rule.clone(),
+                        station: station.clone(),
+                        request: request.clone(),
+                        outcome: outcome.clone(),
+                    });
+                }
                 vec![Output::Event(Event::HttpRequestDone {
                     rule,
                     station,
@@ -4880,7 +4892,12 @@ impl Core {
             );
             let (due, writes) = self.timers.run_out(now.unix_ms);
             self.pending.extend(writes);
-            for (station, timer) in due {
+            for (station, timer, stops) in due {
+                // A timer of `playback.stop` stops what plays on its station first, whatever it is (D127).
+                if let Some(s) = self.station(&station).filter(|_| stops) {
+                    let output = self.stations[s].output.clone();
+                    outputs.extend(self.playback.stop(output));
+                }
                 if let Some(s) = self.station(&station) {
                     let timed_out = Occurrence::TimedOut {
                         s,
@@ -5069,22 +5086,38 @@ impl Core {
             station: station.clone(),
         });
         for action in &actions {
-            let acted = self.rule_act(s, &rule, action);
-            let outcome = match action {
-                // A cancel of a timer that does not run does nothing, and says nothing.
-                rules::Action::CancelTimer(_) if acted.is_empty() => rule_log::Outcome::Refused {
-                    reason: rule_log::Reason::NotRunning,
-                    rule: None,
-                },
-                _ => outcome(&acted),
+            let (scene, steps, done) = match action {
+                // A scene's steps run one by one, as the rule's actions do, and are one entry of the log (D128, D130).
+                rules::Action::Scene { scene, steps } => {
+                    let mut done = Vec::new();
+                    let steps = (steps.iter())
+                        .map(|step| {
+                            let acted = self.rule_act(s, &rule, step);
+                            let outcome = action_outcome(step, &acted);
+                            done.extend(acted);
+                            rule_log::Step {
+                                action: step.name().into(),
+                                outcome,
+                            }
+                        })
+                        .collect();
+                    (Some(scene.clone()), steps, done)
+                }
+                _ => (None, Vec::new(), self.rule_act(s, &rule, action)),
+            };
+            let outcome = match scene {
+                Some(_) => rule_log::Outcome::Done,
+                None => action_outcome(action, &done),
             };
             self.logged.push(rule_log::What::Acted {
                 rule: rule.clone(),
                 station: station.clone(),
                 action: action.name().into(),
                 outcome,
+                scene,
+                steps,
             });
-            outputs.extend(acted);
+            outputs.extend(done);
         }
         outputs
     }
@@ -5131,11 +5164,9 @@ impl Core {
     /// ceiling holds the volume, and what a rule denies does not play.
     fn rule_act(&mut self, s: usize, rule: &ConfigKey, action: &rules::Action) -> Vec<Output> {
         let output = self.stations[s].output.clone();
-        let station = self.stations[s].key.clone();
         match action {
             rules::Action::VolumeSet(percent) => self.volumes.set(None, &output, *percent),
             rules::Action::VolumeStep(by) => self.volumes.step(None, &output, *by),
-            rules::Action::Stop => self.playback.stop(output),
             rules::Action::Play(item) => {
                 let active = self.stations[s].active.clone();
                 // An item the output already plays goes on from where it is, as after a press.
@@ -5147,34 +5178,58 @@ impl Core {
             rules::Action::SwitchProfile(profile) => {
                 self.switch_profile(s, profile.clone(), Switch::Rule)
             }
-            rules::Action::StartTimer { timer, after_ms } => match self.clock.now() {
+            rules::Action::Command(command) => self.command(s, Some(rule), command),
+            // A scene is run step by step by the rule that fires (`fire`); one that is a step of none does nothing.
+            rules::Action::Scene { steps, .. } => (steps.clone().iter())
+                .flat_map(|step| self.rule_act(s, rule, step))
+                .collect(),
+        }
+    }
+
+    /// A one-off action on the station `s` that a press or the rule `rule` asked for (D101, D126).
+    fn command(&mut self, s: usize, rule: Option<&ConfigKey>, command: &Command) -> Vec<Output> {
+        let output = self.stations[s].output.clone();
+        let station = self.stations[s].key.clone();
+        let start =
+            |core: &mut Core, timer: &Slug, after_ms: u32, stops: bool| match core.clock.now() {
                 Some(now) => {
-                    let deadline_ms = now.unix_ms.saturating_add(u64::from(*after_ms));
-                    let write = self.timers.start(&station, timer, deadline_ms);
-                    self.keep(write);
+                    let deadline_ms = now.unix_ms.saturating_add(u64::from(after_ms));
+                    let write = core.timers.start(&station, timer, deadline_ms, stops);
+                    core.keep(write);
                     vec![Output::Event(Event::TimerStarted {
-                        station,
+                        station: station.clone(),
                         timer: timer.clone(),
                         deadline_ms,
                     })]
                 }
                 None => vec![Output::Event(Event::TimerNotStarted {
-                    station,
+                    station: station.clone(),
                     timer: timer.clone(),
                 })],
-            },
+            };
+        match command {
+            Command::Stop { after: None } => self.playback.stop(output),
+            // Stopping later is a timer that stops what plays when it runs out (D127).
+            Command::Stop {
+                after: Some((timer, after_ms)),
+            } => start(self, timer, *after_ms, true),
+            Command::StartTimer { timer, after_ms } => start(self, timer, *after_ms, false),
             // A rule that fires on several stations at once sends its request once, as on the first of them.
-            rules::Action::Request(request) => {
-                match self.requested.insert((rule.clone(), request.clone())) {
+            Command::Request(request) => {
+                let first = match rule {
+                    Some(rule) => self.requested.insert((rule.clone(), request.clone())),
+                    None => true,
+                };
+                match first {
                     true => vec![Output::Effect(Effect::SendRequest {
-                        rule: rule.clone(),
+                        rule: rule.cloned(),
                         station,
                         request: request.clone(),
                     })],
                     false => Vec::new(),
                 }
             }
-            rules::Action::CancelTimer(timer) => match self.timers.cancel(&station, timer) {
+            Command::CancelTimer(timer) => match self.timers.cancel(&station, timer) {
                 Some(write) => {
                     self.keep(write);
                     vec![Output::Event(Event::TimerCancelled {
@@ -5193,7 +5248,21 @@ impl Core {
     }
 }
 
-/// What became of a rule's action, by what it led to (D104).
+/// What became of a rule's action, by what it led to (D104): a cancel of a timer that does not run does nothing and says
+/// nothing, and is refused.
+fn action_outcome(action: &rules::Action, outputs: &[Output]) -> rule_log::Outcome {
+    match action {
+        rules::Action::Command(Command::CancelTimer(_)) if outputs.is_empty() => {
+            rule_log::Outcome::Refused {
+                reason: rule_log::Reason::NotRunning,
+                rule: None,
+            }
+        }
+        _ => outcome(outputs),
+    }
+}
+
+/// What became of an action, by what it led to (D104).
 fn outcome(outputs: &[Output]) -> rule_log::Outcome {
     use rule_log::{Outcome, Reason};
     for output in outputs {
@@ -5461,6 +5530,7 @@ fn refuses(output: &Output) -> bool {
             | Event::SkipRefused { .. }
             | Event::ProfileSwitchRefused { .. }
             | Event::OopsRefused { .. }
+            | Event::TimerNotStarted { .. }
             | Event::CollectionEmpty { .. },
         ) => true,
         _ => false,

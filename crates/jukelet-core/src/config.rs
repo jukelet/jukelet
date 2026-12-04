@@ -45,8 +45,8 @@ use jukelet_domain::id::{ConfigKey, ItemId, Slug};
 use jukelet_domain::item::ItemType;
 use jukelet_domain::layout::{self, Anchor, Direction, Grid, Position, Slots};
 use jukelet_domain::screen::{
-    Action, Gestures, Layout, MOST_STEPS, Placement, Replay, Screen, Slot, SlotContent, Step,
-    Target, Variant,
+    Action, Command, Gestures, Layout, MOST_STEPS, Placement, Replay, Screen, Slot, SlotContent,
+    Step, Target, Variant,
 };
 use jukelet_domain::tile::{Icon, ImageRef, Widget};
 use jukelet_domain::tree::NodeAt;
@@ -97,6 +97,29 @@ pub struct Document {
     /// The HTTP requests that rules send (F-ACT-4).
     #[serde(default)]
     pub http_requests: BTreeMap<ConfigKey, RequestDocument>,
+    /// Named lists of steps that a press and a rule run (F-ACT-5, D126 to D128).
+    #[serde(default)]
+    pub scenes: BTreeMap<ConfigKey, SceneDocument>,
+}
+
+/// A scene as written: its steps, in order (F-ACT-5).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct SceneDocument {
+    pub steps: Vec<SceneStepDocument>,
+}
+
+/// A step of a scene as written: an action of a rule, or `scene.run` (D126).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct SceneStepDocument {
+    #[serde(rename = "do")]
+    pub action: String,
+    #[serde(default)]
+    pub with: Option<RuleWithDocument>,
+    /// Read only to be refused: a step does not wait for what fails later (ADR 0035).
+    #[serde(default)]
+    pub on_error: Option<serde_json::Value>,
 }
 
 /// A tree as written: its roots, each a node with its child nodes below it.
@@ -318,6 +341,9 @@ pub struct RuleWithDocument {
     /// The HTTP request `http.request` sends.
     #[serde(default)]
     pub request: Option<ConfigKey>,
+    /// The scene `scene.run` runs.
+    #[serde(default)]
+    pub scene: Option<ConfigKey>,
 }
 
 /// A restriction as written: one key, `play` or `volume.max`, and for `play` the items it selects (D95).
@@ -508,7 +534,7 @@ pub struct GesturesDocument {
 /// `[{ do: volume.set, with: { percent: 20 } }, { do: tile.default }]` (F-ACT-15, ADR 0009).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BindingDocument {
-    One(OneActionDocument),
+    One(Box<OneActionDocument>),
     Steps(Vec<StepDocument>),
 }
 
@@ -527,7 +553,8 @@ impl<'de> Deserialize<'de> for BindingDocument {
                 map: A,
             ) -> Result<Self::Value, A::Error> {
                 let deserializer = serde::de::value::MapAccessDeserializer::new(map);
-                OneActionDocument::deserialize(deserializer).map(BindingDocument::One)
+                OneActionDocument::deserialize(deserializer)
+                    .map(|one| BindingDocument::One(Box::new(one)))
             }
             fn visit_seq<A: serde::de::SeqAccess<'de>>(
                 self,
@@ -547,7 +574,7 @@ impl<'de> Deserialize<'de> for BindingDocument {
 pub struct OneActionDocument {
     pub action: ActionDocument,
     #[serde(default)]
-    pub with: Option<WithDocument>,
+    pub with: Option<GestureWithDocument>,
 }
 
 /// A step of a list, as rules and scenes write their steps: `{ do: volume.set, with: { percent: 20 } }`.
@@ -557,7 +584,72 @@ pub struct StepDocument {
     #[serde(rename = "do")]
     pub action: ActionDocument,
     #[serde(default)]
-    pub with: Option<WithDocument>,
+    pub with: Option<GestureWithDocument>,
+}
+
+/// The arguments of a gesture's action or step, as written: those of a placement's own action, and those of the
+/// actions a rule does too (D126).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct GestureWithDocument {
+    #[serde(default)]
+    pub by: Option<i64>,
+    #[serde(default)]
+    pub replay: Option<ReplayDocument>,
+    #[serde(default)]
+    pub profile: Option<ConfigKey>,
+    #[serde(default)]
+    pub percent: Option<i64>,
+    #[serde(default)]
+    pub item: Option<ItemReference>,
+    #[serde(default)]
+    pub timer: Option<String>,
+    #[serde(default)]
+    pub after: Option<String>,
+    #[serde(default)]
+    pub request: Option<ConfigKey>,
+    #[serde(default)]
+    pub scene: Option<ConfigKey>,
+}
+
+impl GestureWithDocument {
+    /// As a placement's own action takes it, and the first field of a rule's action given, which that one does not
+    /// take.
+    fn own(&self) -> (WithDocument, Option<&'static str>) {
+        let rule = [
+            ("item", self.item.is_some()),
+            ("timer", self.timer.is_some()),
+            ("after", self.after.is_some()),
+            ("request", self.request.is_some()),
+            ("scene", self.scene.is_some()),
+        ];
+        let own = WithDocument {
+            by: self.by,
+            replay: self.replay,
+            profile: self.profile.clone(),
+            percent: self.percent,
+        };
+        (
+            own,
+            rule.into_iter()
+                .find(|(_, given)| *given)
+                .map(|(field, _)| field),
+        )
+    }
+
+    /// As a rule's action takes it; `replay`, which none takes, is said by the caller.
+    fn rule(&self) -> RuleWithDocument {
+        RuleWithDocument {
+            percent: self.percent,
+            by: self.by,
+            item: self.item.clone(),
+            profile: self.profile.clone(),
+            timer: self.timer.clone(),
+            after: self.after.clone(),
+            request: self.request.clone(),
+            scene: self.scene.clone(),
+        }
+    }
 }
 
 /// The household's rule for a finished item, as written.
@@ -1241,6 +1333,34 @@ pub enum ActionDocument {
     /// Undoes what the last press that started something on the station changed (F-ACT-3, D73).
     #[serde(rename = "playback.oops")]
     Oops,
+    /// The actions that a rule does too (D126), read as a rule's are.
+    #[serde(rename = "playback.stop")]
+    Stop,
+    #[serde(rename = "play")]
+    Play,
+    #[serde(rename = "timer.start")]
+    TimerStart,
+    #[serde(rename = "timer.cancel")]
+    TimerCancel,
+    #[serde(rename = "http.request")]
+    Request,
+    #[serde(rename = "scene.run")]
+    SceneRun,
+}
+
+impl ActionDocument {
+    /// The name of an action that a rule does too, as written (D126); none for the others.
+    fn of_rules(self) -> Option<&'static str> {
+        match self {
+            ActionDocument::Stop => Some("playback.stop"),
+            ActionDocument::Play => Some("play"),
+            ActionDocument::TimerStart => Some("timer.start"),
+            ActionDocument::TimerCancel => Some("timer.cancel"),
+            ActionDocument::Request => Some("http.request"),
+            ActionDocument::SceneRun => Some("scene.run"),
+            _ => None,
+        }
+    }
 }
 
 /// An item, by its Jukelet identifier or by where a source has it.
@@ -1467,8 +1587,8 @@ enum Own {
 fn gestures(
     written: Option<&GesturesDocument>,
     at: &str,
-    slot: bool,
     own: Own,
+    mut named: Option<&mut Named>,
     switches: &mut Vec<(String, ConfigKey)>,
     problem: &mut impl FnMut(String, String),
 ) -> Gestures<Target> {
@@ -1477,8 +1597,9 @@ fn gestures(
     };
     let mut bind = |name: &str, binding: &Option<BindingDocument>| {
         let at = format!("{at}.gestures.{name}");
+        let named = named.as_deref_mut();
         (binding.as_ref())
-            .and_then(|binding| self::binding(binding, &at, slot, own, switches, &mut *problem))
+            .and_then(|binding| self::binding(binding, &at, own, named, switches, &mut *problem))
     };
     Gestures {
         press: bind("press", &written.press),
@@ -1487,31 +1608,46 @@ fn gestures(
     }
 }
 
+/// What a gesture of a placement may name besides its own screen: the configuration, the items found so far, and the
+/// scenes (D126). A slot of a template has none of them, and does not do the actions that need them.
+struct Named<'a> {
+    document: &'a Document,
+    items: &'a mut BTreeMap<ItemId, ItemAtSource>,
+    scenes: &'a Scenes,
+}
+
 /// The target of a gesture written at `at`: its one action, or its list of steps (F-ACT-15, ADR 0009). A list has one
-/// to [`MOST_STEPS`] steps; after a switch of profile it has none, since every step of a press acts for one profile.
-/// Nothing if it is wrong, which is a problem.
+/// to [`MOST_STEPS`] steps, with those of the scenes it runs in their places; after a switch of profile it has none,
+/// since every step of a press acts for one profile (D128). Nothing if it is wrong, which is a problem.
 fn binding(
     binding: &BindingDocument,
     at: &str,
-    slot: bool,
     own: Own,
+    mut named: Option<&mut Named>,
     switches: &mut Vec<(String, ConfigKey)>,
     problem: &mut impl FnMut(String, String),
 ) -> Option<Target> {
     let steps = match binding {
         BindingDocument::One(one) => {
-            return match step(
+            let at_scene = format!("{at}.with.scene");
+            let one = step(
                 one.action,
                 one.with.as_ref(),
                 at,
                 "action",
-                slot,
                 own != Own::Nothing,
+                named,
                 switches,
                 problem,
-            )? {
-                Step::Do(target) => Some(target),
-                Step::Default => Some(Target::Steps(vec![Step::Default])),
+            )?;
+            if let Some(index) = switched_before_last(&one) {
+                switching_scene(&at_scene, index, problem);
+                return None;
+            }
+            return match <[Step; 1]>::try_from(one) {
+                Ok([Step::Do(target)]) => Some(target),
+                Ok([Step::Default]) => Some(Target::Steps(vec![Step::Default])),
+                Err(steps) => Some(Target::Steps(steps)),
             };
         }
         BindingDocument::Steps(steps) => steps,
@@ -1528,8 +1664,11 @@ fn binding(
     }
     let mut done = Vec::new();
     let mut wrong = false;
+    // Where each written step's own start among the steps done, for a scene that switches before the last.
+    let mut starts = Vec::new();
     for (index, written) in steps.iter().enumerate() {
         let at = format!("{at}[{index}]");
+        starts.push(done.len());
         let switching = match written.action {
             ActionDocument::ProfileSwitch
             | ActionDocument::ProfileSwitcher
@@ -1551,22 +1690,140 @@ fn binding(
             written.with.as_ref(),
             &at,
             "do",
-            slot,
             own != Own::Nothing,
+            named.as_deref_mut(),
             switches,
             problem,
         ) {
-            Some(step) => done.push(step),
+            Some(steps) => done.extend(steps),
             None => wrong = true,
         }
     }
-    (!wrong).then_some(Target::Steps(done))
+    if wrong {
+        return None;
+    }
+    if done.len() > MOST_STEPS {
+        problem(
+            at.into(),
+            format!(
+                "a list has from 1 to {MOST_STEPS} steps, with those of the scenes it runs; found {}",
+                done.len()
+            ),
+        );
+        return None;
+    }
+    // Only a scene can put a switch of profile before the last step, since a written one before it was refused.
+    if let Some(index) = switched_before_last(&done) {
+        let written = starts
+            .iter()
+            .rposition(|start| *start <= index)
+            .unwrap_or(0);
+        switching_scene(&format!("{at}[{written}].with.scene"), index, problem);
+        return None;
+    }
+    Some(Target::Steps(done))
 }
 
-/// One action of a gesture or one step of a list, written at `at` with the action's name in `field`, or none if it is
-/// wrong, which is a problem.
+/// The step of `steps` that switches the profile before the last step, if one does.
+fn switched_before_last(steps: &[Step]) -> Option<usize> {
+    let last = steps.len().checked_sub(1)?;
+    (steps.iter().take(last)).position(|step| matches!(step, Step::Do(Target::Profile(_))))
+}
+
+/// Says that a scene run at `at` switches the profile at the step `index` of its press, before the last.
+fn switching_scene(at: &str, index: usize, problem: &mut impl FnMut(String, String)) {
+    problem(
+        at.into(),
+        format!(
+            "the scene switches the profile at step {} of the press, before its last: every step of a press acts for one profile",
+            index + 1
+        ),
+    );
+}
+
+/// The steps of a press that do what a rule's action does (D126): a scene's steps in their order.
+fn press_steps(action: RuleAction) -> Vec<Step> {
+    let target = match action {
+        RuleAction::VolumeSet(percent) => Target::Action(Action::VolumeSet { percent }),
+        RuleAction::VolumeStep(by) => Target::Action(Action::Volume { by }),
+        RuleAction::Play(item) => Target::Item(item),
+        RuleAction::SwitchProfile(profile) => Target::Profile(profile),
+        RuleAction::Command(command) => Target::Command(command),
+        RuleAction::Scene { steps, .. } => {
+            return steps.into_iter().flat_map(press_steps).collect();
+        }
+    };
+    vec![Step::Do(target)]
+}
+
+/// One action of a gesture or one step of a list, written at `at` with the action's name in `field`: one step, or
+/// the steps of a scene it runs. None if it is wrong, which is a problem. A slot of a template, which has no `named`,
+/// does not do what a rule does.
 #[allow(clippy::too_many_arguments)]
 fn step(
+    action: ActionDocument,
+    with: Option<&GestureWithDocument>,
+    at: &str,
+    field: &str,
+    own: bool,
+    named: Option<&mut Named>,
+    switches: &mut Vec<(String, ConfigKey)>,
+    problem: &mut impl FnMut(String, String),
+) -> Option<Vec<Step>> {
+    let slot = named.is_none();
+    if let Some(name) = action.of_rules() {
+        let Some(named) = named else {
+            problem(
+                format!("{at}.{field}"),
+                format!("a slot of a template does not do `{name}`; a placement does"),
+            );
+            return None;
+        };
+        if with.is_some_and(|with| with.replay.is_some()) {
+            problem(
+                format!("{at}.with.replay"),
+                format!("`{name}` takes no `replay`"),
+            );
+            return None;
+        }
+        let with = with.map(GestureWithDocument::rule);
+        let (document, scenes) = (named.document, named.scenes);
+        let done = rule_action(
+            document,
+            named.items,
+            at,
+            name,
+            with.as_ref(),
+            scenes,
+            problem,
+        )?;
+        let steps = press_steps(done);
+        // A scene's switch of profile is checked with the station, as one written in the list is.
+        for step in &steps {
+            if let Step::Do(Target::Profile(profile)) = step {
+                switches.push((format!("{at}.with.scene"), profile.clone()));
+            }
+        }
+        return Some(steps);
+    }
+    let with = match with.map(GestureWithDocument::own) {
+        Some((_, Some(other))) => {
+            problem(
+                format!("{at}.with.{other}"),
+                format!("this action takes no `{other}`"),
+            );
+            return None;
+        }
+        Some((with, None)) => Some(with),
+        None => None,
+    };
+    let with = with.as_ref();
+    self::own_step(action, with, at, field, slot, own, switches, problem).map(|step| vec![step])
+}
+
+/// One action of a gesture or one step of a list that a placement does of its own, or none and a problem.
+#[allow(clippy::too_many_arguments)]
+fn own_step(
     action: ActionDocument,
     with: Option<&WithDocument>,
     at: &str,
@@ -1628,6 +1885,13 @@ fn step(
             switches.push((format!("{at}.with.profile"), profile.clone()));
             return Some(Step::Do(Target::Profile(profile)));
         }
+        // What a rule does too is read by `step`.
+        ActionDocument::Stop
+        | ActionDocument::Play
+        | ActionDocument::TimerStart
+        | ActionDocument::TimerCancel
+        | ActionDocument::Request
+        | ActionDocument::SceneRun => return None,
     };
     // The other actions take no `with`, which `volume_step` says of every action but its own.
     match with {
@@ -2123,8 +2387,8 @@ fn template(at: &str, written: &TemplateDocument) -> Result<Vec<Slot>, Vec<Probl
             gestures: gestures(
                 slot.gestures.as_ref(),
                 &at,
-                true,
                 own,
+                None,
                 &mut Vec::new(),
                 &mut problem,
             ),
@@ -2258,6 +2522,8 @@ pub fn validate_with(
     let mut items: BTreeMap<ItemId, ItemAtSource> = BTreeMap::new();
     // Where a placement switches to a profile, and to which, checked with the station.
     let mut switches: Vec<(String, ConfigKey)> = Vec::new();
+    // The scenes, which gestures and rules run (D126 to D128).
+    let scenes = scenes(document, &mut items, &mut problem);
     for (key, screen) in &document.screens {
         let mut placements = Vec::new();
         for (placement_key, placement) in &screen.placements {
@@ -2412,6 +2678,17 @@ pub fn validate_with(
                     stepped.map(Target::Action)
                 }
                 (None, Some(ActionDocument::TileDefault), _) => None,
+                // What a rule does too is bound to a gesture, so that the key keeps its own look (D126).
+                (None, Some(action), _) => {
+                    let name = action.of_rules().unwrap_or_default();
+                    problem(
+                        format!("{at}.action"),
+                        format!(
+                            "a placement does `{name}` on a gesture, as `gestures: {{ press: {{ action: {name}, with: … }} }}`"
+                        ),
+                    );
+                    None
+                }
                 (None, None, Some(widget)) => Some(Target::Widget(widget.widget())),
                 (None, None, None) => item.map(Target::Item),
             };
@@ -2479,8 +2756,12 @@ pub fn validate_with(
                 gestures: gestures(
                     placement.gestures.as_ref(),
                     &at,
-                    false,
                     own,
+                    Some(&mut Named {
+                        document,
+                        items: &mut items,
+                        scenes: &scenes,
+                    }),
                     &mut switches,
                     &mut problem,
                 ),
@@ -2842,7 +3123,7 @@ pub fn validate_with(
     let series = series_setups(document, &mut problem);
     let collections = collection_setups(document, &mut items, &mut problem);
     let requests = request::requests(&document.http_requests, &mut problem);
-    let rules = rule_setups(document, &mut items, &mut problem);
+    let rules = rule_setups(document, &mut items, &scenes, &mut problem);
     let trees = tree_setups(document, &mut items, &mut problem);
 
     match problems.is_empty() {
@@ -2875,6 +3156,7 @@ pub fn validate_with(
 fn rule_setups(
     document: &Document,
     items: &mut BTreeMap<ItemId, ItemAtSource>,
+    scenes: &Scenes,
     problem: &mut impl FnMut(String, String),
 ) -> Rules {
     let mut rules = Vec::new();
@@ -2935,7 +3217,7 @@ fn rule_setups(
                         );
                     }
                     let with = effect.with.as_ref();
-                    if let Some(action) = rule_action(document, items, &at, name, with, &mut wrong) {
+                    if let Some(action) = rule_action(document, items, &at, name, with, scenes, &mut wrong) {
                         actions.push(action);
                     }
                 }
@@ -3528,17 +3810,156 @@ fn rule_trigger(
     }
 }
 
-/// The actions a rule does (D101), each with the fields of its `with`.
-const RULE_ACTIONS: [(&str, &[&str]); 8] = [
-    ("volume.set", &["percent"]),
-    ("volume.step", &["by"]),
-    ("playback.stop", &[]),
-    ("play", &["item"]),
-    ("profile.switch", &["profile"]),
-    ("timer.start", &["timer", "after"]),
-    ("timer.cancel", &["timer"]),
-    ("http.request", &["request"]),
+/// The actions a rule and a scene do (D101, D126), each with the fields its `with` needs and those it may have.
+const RULE_ACTIONS: [(&str, &[&str], &[&str]); 9] = [
+    ("volume.set", &["percent"], &[]),
+    ("volume.step", &["by"], &[]),
+    ("playback.stop", &[], &["after", "timer"]),
+    ("play", &["item"], &[]),
+    ("profile.switch", &["profile"], &[]),
+    ("timer.start", &["timer", "after"], &[]),
+    ("timer.cancel", &["timer"], &[]),
+    ("http.request", &["request"], &[]),
+    ("scene.run", &["scene"], &[]),
 ];
+
+/// The timer that `playback.stop` with `after` starts unless it names one (D127).
+const SLEEP: &str = "sleep";
+
+/// The scenes, by their keys, each with its steps and the steps of the scenes it runs in their places; none for one
+/// that is wrong, which a problem says where the scene is written (D126, D128).
+type Scenes = BTreeMap<ConfigKey, Option<Vec<RuleAction>>>;
+
+/// The scenes as written, each checked once: its steps are the actions of a rule or `scene.run` of another scene,
+/// which takes its place; a scene that runs itself through others is wrong, and so is one of more than [`MOST_STEPS`]
+/// steps once the scenes it runs are in their places. `on-error` is refused (ADR 0035).
+fn scenes(
+    document: &Document,
+    items: &mut BTreeMap<ItemId, ItemAtSource>,
+    problem: &mut impl FnMut(String, String),
+) -> Scenes {
+    let mut done = Scenes::new();
+    for key in document.scenes.keys() {
+        scene(document, items, key, &mut Vec::new(), &mut done, problem);
+    }
+    done
+}
+
+/// The steps of the scene `key`, with the scenes it runs in their places, or none if it is wrong; `path` holds the
+/// scenes that run it, so that a cycle is found and said with its path.
+fn scene(
+    document: &Document,
+    items: &mut BTreeMap<ItemId, ItemAtSource>,
+    key: &ConfigKey,
+    path: &mut Vec<ConfigKey>,
+    done: &mut Scenes,
+    problem: &mut impl FnMut(String, String),
+) -> Option<Vec<RuleAction>> {
+    if let Some(steps) = done.get(key) {
+        return steps.clone();
+    }
+    let written = document.scenes.get(key)?;
+    path.push(key.clone());
+    let mut steps = Vec::new();
+    let mut wrong = false;
+    let empty = Scenes::new();
+    for (index, step) in written.steps.iter().enumerate() {
+        let at = format!("scenes.{key}.steps[{index}]");
+        if step.on_error.is_some() {
+            problem(
+                format!("{at}.on-error"),
+                "`on-error` is not read: a step does not wait for what fails later, and one that fails stops nothing (ADR 0035)".into(),
+            );
+            wrong = true;
+            continue;
+        }
+        if step.action != "scene.run" {
+            let with = step.with.as_ref();
+            match rule_action(document, items, &at, &step.action, with, &empty, problem) {
+                Some(action) => steps.push(action),
+                None => wrong = true,
+            }
+            continue;
+        }
+        let Some(run) = scene_named(document, &at, step.with.as_ref(), problem) else {
+            wrong = true;
+            continue;
+        };
+        if let Some(from) = path.iter().position(|scene| *scene == run) {
+            let cycle: Vec<String> = (path[from..].iter())
+                .chain([&run])
+                .map(ToString::to_string)
+                .collect();
+            problem(
+                format!("{at}.with.scene"),
+                format!("a scene may not run itself: {}", cycle.join(" → ")),
+            );
+            wrong = true;
+            continue;
+        }
+        match self::scene(document, items, &run, path, done, problem) {
+            Some(run) => steps.extend(run),
+            None => wrong = true,
+        }
+    }
+    path.pop();
+    if !wrong && (steps.is_empty() || steps.len() > MOST_STEPS) {
+        problem(
+            format!("scenes.{key}.steps"),
+            format!(
+                "a scene has from 1 to {MOST_STEPS} steps, with those of the scenes it runs; found {}",
+                steps.len()
+            ),
+        );
+        wrong = true;
+    }
+    let steps = (!wrong).then_some(steps);
+    done.insert(key.clone(), steps.clone());
+    steps
+}
+
+/// The scene that `scene.run` written at `at` runs, if its `with` names one the configuration has.
+fn scene_named(
+    document: &Document,
+    at: &str,
+    with: Option<&RuleWithDocument>,
+    problem: &mut impl FnMut(String, String),
+) -> Option<ConfigKey> {
+    let with = with.filter(|with| {
+        let RuleWithDocument {
+            percent,
+            by,
+            item,
+            profile,
+            timer,
+            after,
+            request,
+            scene: _,
+        } = with;
+        percent.is_none()
+            && by.is_none()
+            && item.is_none()
+            && profile.is_none()
+            && timer.is_none()
+            && after.is_none()
+            && request.is_none()
+    });
+    let Some(scene) = with.and_then(|with| with.scene.clone()) else {
+        problem(
+            format!("{at}.with"),
+            "`scene.run` takes the scene in `with`, as `with: { scene: good-night }`, and nothing else".into(),
+        );
+        return None;
+    };
+    if !document.scenes.contains_key(&scene) {
+        problem(
+            format!("{at}.with.scene"),
+            format!("there is no scene '{scene}'"),
+        );
+        return None;
+    }
+    Some(scene)
+}
 
 /// A rule's action written at `at` with the name `name`, or none and a problem (D101). The item `play` plays is added
 /// to `items`, so that the node describes it.
@@ -3548,20 +3969,28 @@ fn rule_action(
     at: &str,
     name: &str,
     with: Option<&RuleWithDocument>,
+    scenes: &Scenes,
     problem: &mut impl FnMut(String, String),
 ) -> Option<RuleAction> {
-    let Some((name, takes)) = RULE_ACTIONS.into_iter().find(|(known, _)| *known == name) else {
+    if name == "scene.run" {
+        let scene = scene_named(document, at, with, problem)?;
+        // A scene that is wrong was said where it is written.
+        let steps = scenes.get(&scene).cloned().flatten()?;
+        return Some(RuleAction::Scene { scene, steps });
+    }
+    let Some((name, needs, may)) = RULE_ACTIONS.into_iter().find(|(known, ..)| *known == name)
+    else {
         let message = match ActionDocument::deserialize(serde::de::value::StrDeserializer::<
             serde::de::value::Error,
         >::new(name))
         {
             Ok(_) => format!(
-                "a rule does not do '{name}': it needs someone at a station's keys; a rule does {}",
-                RULE_ACTIONS.map(|(name, _)| name).join(", ")
+                "a rule or a scene does not do '{name}': it needs someone at a station's keys; they do {}",
+                RULE_ACTIONS.map(|(name, ..)| name).join(", ")
             ),
             Err(_) => format!(
-                "there is no action '{name}'; a rule does {}",
-                RULE_ACTIONS.map(|(name, _)| name).join(", ")
+                "there is no action '{name}'; a rule or a scene does {}",
+                RULE_ACTIONS.map(|(name, ..)| name).join(", ")
             ),
         };
         problem(format!("{at}.do"), message);
@@ -3575,6 +4004,7 @@ fn rule_action(
         timer: None,
         after: None,
         request: None,
+        scene: None,
     };
     let with = with.unwrap_or(&empty);
     let given = [
@@ -3585,13 +4015,15 @@ fn rule_action(
         ("timer", with.timer.is_some()),
         ("after", with.after.is_some()),
         ("request", with.request.is_some()),
+        ("scene", with.scene.is_some()),
     ];
+    let takes: Vec<&str> = needs.iter().chain(may).copied().collect();
     let mut fine = true;
     for (field, given) in given {
         if given && !takes.contains(&field) {
             problem(
                 format!("{at}.with.{field}"),
-                match takes {
+                match &takes[..] {
                     [] => format!("`{name}` takes no `with`"),
                     _ => format!(
                         "`{name}` takes {} in `with`, not `{field}`",
@@ -3602,7 +4034,7 @@ fn rule_action(
             fine = false;
         }
     }
-    for field in takes {
+    for field in needs {
         if !given
             .iter()
             .any(|(given, written)| given == field && *written)
@@ -3617,6 +4049,21 @@ fn rule_action(
     if !fine {
         return None;
     }
+    let after = |problem: &mut dyn FnMut(String, String)| {
+        let written = with.after.as_deref().unwrap_or_default();
+        let after_ms = seconds(written)
+            .filter(|seconds| *seconds > 0)
+            .and_then(|seconds| seconds.checked_mul(1000));
+        if after_ms.is_none() {
+            problem(
+                format!("{at}.with.after"),
+                format!(
+                    "a time is written as `90s`, `20m` or `2h`, and is not 0; found '{written}'"
+                ),
+            );
+        }
+        after_ms
+    };
     let timer = |problem: &mut dyn FnMut(String, String)| {
         let written = with.timer.as_deref().unwrap_or_default();
         let parsed = written.parse::<Slug>().ok();
@@ -3660,7 +4107,28 @@ fn rule_action(
                 }
             }
         }
-        "playback.stop" => Some(RuleAction::Stop),
+        // With `after`, a timer of the station that stops what plays when it runs out: `sleep` unless named (D127).
+        "playback.stop" => match (&with.after, &with.timer) {
+            (None, None) => Some(RuleAction::Command(Command::Stop { after: None })),
+            (None, Some(_)) => {
+                problem(
+                    format!("{at}.with.timer"),
+                    "`playback.stop` takes a timer with `after`, the time after which it stops"
+                        .into(),
+                );
+                None
+            }
+            (Some(_), named) => {
+                let timer = match named {
+                    Some(_) => timer(problem),
+                    None => Some(SLEEP.parse().expect("`sleep` is a timer's name")),
+                };
+                let after_ms = after(problem);
+                let (timer, after_ms) = (timer?, after_ms?);
+                let after = Some((timer, after_ms));
+                Some(RuleAction::Command(Command::Stop { after }))
+            }
+        },
         "play" => {
             let at = format!("{at}.with.item");
             match with.item.as_ref()? {
@@ -3685,23 +4153,10 @@ fn rule_action(
             Some(RuleAction::SwitchProfile(profile))
         }
         "timer.start" => {
-            let timer = timer(problem)?;
-            let written = with.after.as_deref().unwrap_or_default();
-            match seconds(written)
-                .filter(|seconds| *seconds > 0)
-                .and_then(|seconds| seconds.checked_mul(1000))
-            {
-                Some(after_ms) => Some(RuleAction::StartTimer { timer, after_ms }),
-                None => {
-                    problem(
-                        format!("{at}.with.after"),
-                        format!(
-                            "a time is written as `90s`, `20m` or `2h`, and is not 0; found '{written}'"
-                        ),
-                    );
-                    None
-                }
-            }
+            let timer = timer(problem);
+            let after_ms = after(problem);
+            let (timer, after_ms) = (timer?, after_ms?);
+            Some(RuleAction::Command(Command::StartTimer { timer, after_ms }))
         }
         "http.request" => {
             let request = with.request.clone()?;
@@ -3712,9 +4167,9 @@ fn rule_action(
                 );
                 return None;
             }
-            Some(RuleAction::Request(request))
+            Some(RuleAction::Command(Command::Request(request)))
         }
-        _ => timer(problem).map(RuleAction::CancelTimer),
+        _ => timer(problem).map(|timer| RuleAction::Command(Command::CancelTimer(timer))),
     }
 }
 

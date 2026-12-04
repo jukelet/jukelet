@@ -1448,7 +1448,6 @@
         ]
       },
       "RuleDid": {
-        "description": "What a rule did, or what was done to it.",
         "oneOf": [
           {
             "additionalProperties": false,
@@ -1474,7 +1473,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "One action of a rule that fired, by its name in the configuration (`volume.set`), and what became of it.",
+            "description": "One action of a rule that fired, by its name in the configuration (`volume.set`), and what became of it. A\nscene the rule ran (`scene.run`) is one entry, with the scene and what became of each of its steps (D130).",
             "properties": {
               "action": {
                 "type": "string"
@@ -1489,8 +1488,20 @@
               "rule": {
                 "type": "string"
               },
+              "scene": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "station": {
                 "type": "string"
+              },
+              "steps": {
+                "items": {
+                  "$ref": "#/components/schemas/SceneStep"
+                },
+                "type": "array"
               }
             },
             "required": [
@@ -1803,6 +1814,23 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "SceneStep": {
+        "additionalProperties": false,
+        "description": "What a rule did, or what was done to it.\nA step of a scene that a rule ran, by its name in the configuration, and what became of it (D130).",
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/Outcome"
+          }
+        },
+        "required": [
+          "action",
+          "outcome"
+        ],
         "type": "object"
       },
       "Screen": {

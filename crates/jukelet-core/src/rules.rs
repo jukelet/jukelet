@@ -26,6 +26,7 @@ use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 use jukelet_domain::id::{ConfigKey, ItemId, Slug};
 use jukelet_domain::item::ItemType;
+pub use jukelet_domain::screen::Command;
 
 use crate::time::Date;
 
@@ -149,19 +150,18 @@ pub enum Action {
     VolumeSet(u8),
     /// `volume.step`: the volume up or down by this many points, within the station's ceiling.
     VolumeStep(i8),
-    /// `playback.stop`: what plays on the station's output stops.
-    Stop,
     /// `play`: the item plays on the station's output, for the station's active profile, where the profile left it.
     Play(ItemId),
     /// `profile.switch`: the profile becomes the station's active profile, if the station can have it.
     SwitchProfile(ConfigKey),
-    /// `timer.start`: the station's timer of this name runs out after this many milliseconds, starting again if it
-    /// runs (D102).
-    StartTimer { timer: Slug, after_ms: u32 },
-    /// `timer.cancel`: the station's timer of this name stops without running out.
-    CancelTimer(Slug),
-    /// `http.request`: the configuration's HTTP request of this name is sent (F-ACT-4).
-    Request(ConfigKey),
+    /// `playback.stop`, `timer.start`, `timer.cancel` and `http.request`, which a press does too (D126).
+    Command(Command),
+    /// `scene.run`: the steps of the scene, with the scenes it runs put in their places, each run as an action of
+    /// the rule is (D128); none of them is a scene.
+    Scene {
+        scene: ConfigKey,
+        steps: Vec<Action>,
+    },
 }
 
 impl Action {
@@ -170,12 +170,10 @@ impl Action {
         match self {
             Action::VolumeSet(_) => "volume.set",
             Action::VolumeStep(_) => "volume.step",
-            Action::Stop => "playback.stop",
             Action::Play(_) => "play",
             Action::SwitchProfile(_) => "profile.switch",
-            Action::StartTimer { .. } => "timer.start",
-            Action::CancelTimer(_) => "timer.cancel",
-            Action::Request(_) => "http.request",
+            Action::Command(command) => command.name(),
+            Action::Scene { .. } => "scene.run",
         }
     }
 }

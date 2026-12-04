@@ -157,14 +157,14 @@ fn a_rule_asks_the_host_to_send_its_request_and_hears_what_came_of_it() {
     assert_eq!(
         asked,
         [&Effect::SendRequest {
-            rule: key("lights-with-the-song"),
+            rule: Some(key("lights-with-the-song")),
             station: key("hall"),
             request: key("lights-off"),
         }]
     );
     let outcome = RequestOutcome::Answered { status: 200 };
     let outputs = core.step(Input::RequestDone {
-        rule: key("lights-with-the-song"),
+        rule: Some(key("lights-with-the-song")),
         station: key("hall"),
         request: key("lights-off"),
         outcome: outcome.clone(),
@@ -172,7 +172,7 @@ fn a_rule_asks_the_host_to_send_its_request_and_hears_what_came_of_it() {
     assert_eq!(
         outputs[0],
         Output::Event(Event::HttpRequestDone {
-            rule: key("lights-with-the-song"),
+            rule: Some(key("lights-with-the-song")),
             station: key("hall"),
             request: key("lights-off"),
             outcome: outcome.clone(),
