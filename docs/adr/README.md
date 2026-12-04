@@ -13,7 +13,7 @@ project owner accepts them.
 | [0006](0006-data-store.md) | Data store | A narrow storage port; SQLite on Full and Lite, a flash store on Embedded – **accepted** 2026-11-29 |
 | [0007](0007-application-api-and-webui-protocol.md) | Application API and WebUI protocol | HTTP commands and queries, WebSocket subscriptions, generated schemas – **accepted** 2026-11-29 |
 | [0008](0008-platform-variants.md) | Platform variants | Host capabilities; Full, Lite and Embedded are presets |
-| [0009](0009-rule-engine.md) | Rule engine | Declarative triggers, conditions, one-off actions and standing restrictions – **accepted** 2026-12-03 |
+| [0009](0009-rule-engine.md) | Rule engine | Declarative triggers, conditions, one-off actions and standing restrictions – **accepted** 2026-12-03, its point "Failure" changed by ADR 0035 |
 | [0010](0010-behaviour-cascade.md) | Behaviour cascade | A fixed ladder over content and audience – **accepted** 2026-12-01 |
 | [0011](0011-screen-and-layout-model.md) | Screen and layout model | Ordered content plus a layout resolved against surface geometry – **accepted** 2026-11-29 |
 | [0012](0012-series-and-progress-model.md) | Series and progress model | Progress per profile and item; series position is derived – **accepted** 2026-12-01 |
@@ -39,6 +39,7 @@ project owner accepts them.
 | [0032](0032-tree-provider-port.md) | The tree provider port in the plugin contract | Child nodes and entries apart, names as text until ADR 0024, a world of its own beside `source-plugin`; changes ADR 0016's port – **accepted** 2026-12-03 |
 | [0033](0033-trusted-time-replaces-uncertain-time-ahead.md) | Trusted time replaces an uncertain time that is ahead of it | Once, with the household date; a time that was ever trusted never goes back; changes ADR 0018 – **accepted** 2026-12-03 |
 | [0034](0034-messages-formatted-on-hosts.md) | Messages are formatted on hosts | The core says a message key and its values; hosts format with Fluent; the Embedded variant formats only the core's own messages, without speech; changes ADR 0024 – **accepted** 2026-12-04 |
+| [0035](0035-steps-do-not-wait-for-a-failure.md) | Steps of a sequence do not wait for what fails later | A step that fails after it was handed to its device does not stop the steps after it; `on-error` stays unread; changes ADR 0009 – **accepted** 2026-12-04 |
 
 ADRs 0002 to 0019 cover the list required by `bootstrap-prompt.md` section 4.6; 0020 to 0026 were added because
 other decisions depend on them. ADR 0027 was added during milestone M0, when the plugin contract first met its tools.

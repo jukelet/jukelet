@@ -1,6 +1,6 @@
 # 0009. Rule engine
 
-- Status: accepted (2026-12-03, by the project owner)
+- Status: accepted (2026-12-03, by the project owner); its point "Failure" changed by ADR 0035 (2026-12-04)
 - Date: 2026-11-29
 - Requirements: V-8, F-RULE-0 to F-RULE-7, F-ACT-5, F-ACT-15, F-SES-2, F-SES-3, F-PRF-13, F-PRG-3 (unlock pace),
   C-01, C-08
