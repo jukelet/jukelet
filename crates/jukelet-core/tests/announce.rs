@@ -59,6 +59,11 @@ fn radio() -> Item {
 }
 
 fn node(strategies: Strategies) -> Core {
+    node_at(strategies, 100)
+}
+
+/// A node whose profile's volume ceiling is `ceiling`.
+fn node_at(strategies: Strategies, ceiling: u8) -> Core {
     let placements = [
         Target::Item(story().id),
         Target::Item(song().id),
@@ -84,11 +89,10 @@ fn node(strategies: Strategies) -> Core {
     let mut core = Core::new(Setup {
         stations: vec![StationSetup {
             key: "home".parse().unwrap(),
-            profiles: Profiles::one(Profile::new(
-                "family".parse().unwrap(),
-                "Family",
-                "home".parse().unwrap(),
-            )),
+            profiles: Profiles::one(
+                Profile::new("family".parse().unwrap(), "Family", "home".parse().unwrap())
+                    .with_volume_ceiling(ceiling),
+            ),
             output: speaker(),
             light: None,
         }],
@@ -708,5 +712,94 @@ fn a_restore_begun_in_a_long_step_is_not_charged_for_it() {
         !events(&outputs)
             .iter()
             .any(|event| matches!(event, Event::RestoreFailed { .. }))
+    );
+}
+
+/// The volumes the outputs ask the speaker for, in order.
+fn volumes(outputs: &[Output]) -> Vec<u8> {
+    effects(outputs)
+        .into_iter()
+        .filter_map(|effect| match effect {
+            Effect::SetVolume { percent, .. } => Some(*percent),
+            _ => None,
+        })
+        .collect()
+}
+
+fn volume(core: &mut Core, percent: u8) -> Vec<Output> {
+    core.step(Input::VolumeChanged {
+        output: speaker(),
+        percent,
+    })
+}
+
+/// A speaker at 60 under a ceiling of 30 that fell after the volume was set (F-RULE-3 does not lower it): an
+/// announcement is heard at the ceiling, asked for before the clip, and the volume goes back to 60 after it.
+#[test]
+fn a_ducked_announcement_is_no_louder_than_the_ceiling() {
+    let mut core = node_at(all(), 30);
+    volume(&mut core, 60);
+    playing(&mut core, STORY, 30_000);
+    let outputs = announce(&mut core, "now-playing", 1);
+    let order: Vec<&str> = effects(&outputs)
+        .into_iter()
+        .filter_map(|effect| match effect {
+            Effect::SetVolume { .. } => Some("volume"),
+            Effect::Overlay { .. } => Some("clip"),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(order, ["volume", "clip"]);
+    assert_eq!(volumes(&outputs), [30]);
+    let (play, ..) = clip(&outputs).unwrap();
+    volume(&mut core, 30);
+    reported(&mut core, play, Transport::Playing);
+    let outputs = reported(&mut core, play, Transport::Stopped);
+    assert_eq!(volumes(&outputs), [60]);
+}
+
+/// The same with `pause-resume`: the volume goes back to 60 with the session played again.
+#[test]
+fn a_clip_played_as_a_request_is_no_louder_than_the_ceiling() {
+    let strategies = Strategies {
+        pause_resume: true,
+        ..Strategies::default()
+    };
+    let mut core = node_at(strategies, 30);
+    volume(&mut core, 60);
+    playing(&mut core, STORY, 30_000);
+    let outputs = announce(&mut core, "now-playing", 1);
+    assert_eq!(volumes(&outputs), [30]);
+    let (play, strategy, _) = clip(&outputs).unwrap();
+    assert_eq!(strategy, None);
+    volume(&mut core, 30);
+    reported(&mut core, play, Transport::Playing);
+    let outputs = reported(&mut core, play, Transport::Stopped);
+    assert_eq!(volumes(&outputs), [60]);
+    assert!(played(&outputs).is_some(), "the story plays again");
+}
+
+/// A volume changed while the announcement plays stays; one at or below the ceiling is not touched.
+#[test]
+fn a_volume_changed_meanwhile_stays_and_one_below_the_ceiling_is_not_touched() {
+    let mut core = node_at(all(), 30);
+    volume(&mut core, 60);
+    playing(&mut core, STORY, 30_000);
+    let (play, ..) = clip(&announce(&mut core, "now-playing", 1)).unwrap();
+    volume(&mut core, 30);
+    volume(&mut core, 20);
+    reported(&mut core, play, Transport::Playing);
+    assert_eq!(
+        volumes(&reported(&mut core, play, Transport::Stopped)),
+        Vec::<u8>::new()
+    );
+
+    let outputs = announce(&mut core, "again", 1);
+    assert_eq!(volumes(&outputs), Vec::<u8>::new());
+    let (play, ..) = clip(&outputs).unwrap();
+    reported(&mut core, play, Transport::Playing);
+    assert_eq!(
+        volumes(&reported(&mut core, play, Transport::Stopped)),
+        Vec::<u8>::new()
     );
 }

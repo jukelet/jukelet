@@ -1219,6 +1219,46 @@ impl Core {
         self.volumes.set_ceilings(ceilings);
     }
 
+    /// An announcement that began in the step is heard no louder than the station's ceiling: the volume is asked for
+    /// before the clip, so that no part of it is louder. One that ended gives the volume back.
+    fn settle_announcement_volumes(&mut self, events: &mut Vec<Output>, effects: &mut Vec<Output>) {
+        let speaking: Vec<ConfigKey> = self.playback.speaking().cloned().collect();
+        for output in &speaking {
+            if self.volumes.held(output) {
+                continue;
+            }
+            let lowered = self.volumes.hold_down(output);
+            let clip = (effects.iter()).position(|effect| match effect {
+                Output::Effect(
+                    Effect::PlayClip { output: on, .. } | Effect::Overlay { output: on, .. },
+                ) => on == output,
+                _ => false,
+            });
+            let mut at = clip.unwrap_or(effects.len());
+            for lowered in lowered {
+                match lowered {
+                    Output::Event(_) => events.push(lowered),
+                    _ => {
+                        effects.insert(at, lowered);
+                        at += 1;
+                    }
+                }
+            }
+        }
+        let held: Vec<ConfigKey> = (self.volumes.held_outputs())
+            .filter(|output| !speaking.contains(output))
+            .cloned()
+            .collect();
+        for output in held {
+            for raised in self.volumes.release(&output) {
+                match raised {
+                    Output::Event(_) => events.push(raised),
+                    _ => effects.push(raised),
+                }
+            }
+        }
+    }
+
     /// The context of a command on the station `s` by `profile`, which rules are checked against.
     fn facts<'a>(&'a self, s: usize, profile: &'a ConfigKey) -> rules::Facts<'a> {
         let station = &self.stations[s];
@@ -4053,6 +4093,7 @@ impl Core {
         // The ceilings follow the rules that bind the stations now: the time of day, the active profile and the
         // configuration may have changed with the step.
         self.settle_ceilings();
+        self.settle_announcement_volumes(&mut events, &mut effects);
         let mut tiles = Vec::new();
         for station in &mut self.stations {
             let profiles = &station.profiles;
