@@ -7,6 +7,8 @@
 
 use jukelet_core::config::{Config, Problem, validate};
 use jukelet_core::request::{Method, Request, Value};
+use jukelet_core::rule_log::{self, Entry, What};
+use jukelet_core::storage::Write;
 use jukelet_core::time::Reading;
 use jukelet_core::{
     Core, Effect, Event, Input, Output, RequestOutcome, Setup, StationSetup, SurfaceId,
@@ -168,13 +170,36 @@ fn a_rule_asks_the_host_to_send_its_request_and_hears_what_came_of_it() {
         outcome: outcome.clone(),
     });
     assert_eq!(
-        outputs,
-        [Output::Event(Event::HttpRequestDone {
+        outputs[0],
+        Output::Event(Event::HttpRequestDone {
+            rule: key("lights-with-the-song"),
+            station: key("hall"),
+            request: key("lights-off"),
+            outcome: outcome.clone(),
+        })
+    );
+    // The rule log keeps it too (F-RULE-6).
+    let logged: Vec<Entry> = (outputs.iter())
+        .filter_map(|output| match output {
+            Output::Effect(Effect::Store { batch }) => Some(batch),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|write| match write {
+            Write::Append { journal, entry } if journal == rule_log::JOURNAL => {
+                Some(serde_json::from_slice(entry).expect("an entry of the rule log"))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        logged.iter().map(|entry| &entry.what).collect::<Vec<_>>(),
+        [&What::RequestDone {
             rule: key("lights-with-the-song"),
             station: key("hall"),
             request: key("lights-off"),
             outcome,
-        })]
+        }]
     );
 }
 

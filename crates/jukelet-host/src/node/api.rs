@@ -998,7 +998,8 @@ fn wanted(query: &rules::Log, what: &RuleDid) -> bool {
             | RuleDid::Acted { rule, station, .. }
             | RuleDid::ChainCut { rule, station }
             | RuleDid::QueueRefused { rule, station, .. }
-            | RuleDid::Restricted { rule, station, .. } => (Some(rule), Some(station)),
+            | RuleDid::Restricted { rule, station, .. }
+            | RuleDid::RequestDone { rule, station, .. } => (Some(rule), Some(station)),
             RuleDid::ScheduleSkipped { rule, .. } => (Some(rule), None),
             RuleDid::TimerRanOut { station, .. } => (None, Some(station)),
         };

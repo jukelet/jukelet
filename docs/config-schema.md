@@ -1229,7 +1229,9 @@ rules:
   - the timers that ran out;
   - each press that asked for an item a rule denies, or met a rule's volume ceiling, before the rules the press set
     off;
-  - each queue that went on by itself into an item a rule denies, and ended there.
+  - each queue that went on by itself into an item a rule denies, and ended there;
+  - what came of each HTTP request a rule sent (row C2): the status of the answer, or why there was none, without the
+    secrets the request names. The action itself is logged as done when the request goes out.
 
   It keeps what the journal of blocked interactions keeps: every entry of the last 90 days, and older ones only while
   it has no more than a thousand. The API's query `rules.log` reads it, oldest first, a hundred at a time, of a
