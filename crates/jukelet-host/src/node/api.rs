@@ -496,15 +496,22 @@ impl Node {
     }
 
     /// `rules.log`: what the rules did, as the core journaled it (D104), oldest first, at most [`LOGGED_AT_ONCE`]
-    /// entries of the station and the rule asked for; the journal is read until there are that many or it ends. An
-    /// entry the node cannot read is passed over and said in the log.
+    /// entries of the station and the rule asked for; the journal is read until there are that many, it ends, or
+    /// [`SCANNED_AT_ONCE`] entries were read, so that an answer takes the node's thread only so long. An entry the
+    /// node cannot read is passed over and said in the log.
     pub fn rules_log(&mut self, query: &rules::Log) -> Result<Logged, Error> {
         if let Some(station) = &query.station {
             self.station(station)?;
         }
         let mut from = query.after.map_or(1, |after| after.saturating_add(1));
-        let mut entries = Vec::new();
+        let mut entries: Vec<LogEntry> = Vec::new();
+        let mut scanned = 0;
+        let mut more_after = None;
         'read: while entries.len() < LOGGED_AT_ONCE {
+            if scanned >= SCANNED_AT_ONCE {
+                more_after = Some(from - 1);
+                break;
+            }
             let read = (self
                 .store
                 .read(jukelet_core::rule_log::JOURNAL, from, LOGGED_AT_ONCE))
@@ -516,10 +523,14 @@ impl Node {
             let Some(last) = read.last().map(|entry| entry.position) else {
                 break;
             };
+            scanned += read.len();
             for entry in read {
                 match logged(entry.position, &entry.entry) {
                     Ok(logged) if !wanted(query, &logged.what) => {}
-                    Ok(_) if entries.len() == LOGGED_AT_ONCE => break 'read,
+                    Ok(_) if entries.len() == LOGGED_AT_ONCE => {
+                        more_after = entries.last().map(|last| last.position);
+                        break 'read;
+                    }
                     Ok(logged) => entries.push(logged),
                     Err(error) => self.log.push(format!(
                         "the entry {} of the rule log cannot be read: {error}",
@@ -529,7 +540,14 @@ impl Node {
             }
             from = last.saturating_add(1);
         }
-        Ok(Logged { entries })
+        // An answer that is full may have more after it.
+        if entries.len() == LOGGED_AT_ONCE && more_after.is_none() {
+            more_after = entries.last().map(|last| last.position);
+        }
+        Ok(Logged {
+            entries,
+            more_after,
+        })
     }
 
     /// `screen.users`: the profiles that use a screen of the library: those selectable on a station of the node that
@@ -946,6 +964,8 @@ pub(super) fn media_secret() -> [u8; 16] {
 
 /// How many entries one answer of `rules.log` gives at most.
 const LOGGED_AT_ONCE: usize = 100;
+/// How many entries of the rule log one answer of `rules.log` reads at most.
+const SCANNED_AT_ONCE: usize = 1000;
 
 /// An entry of the rule log as the API gives it: the core's entry, whose `what` has the API's shape but for the moment
 /// of a schedule, with its times in UTC as RFC 3339 writes them.
@@ -979,6 +999,7 @@ fn wanted(query: &rules::Log, what: &RuleDid) -> bool {
             RuleDid::Fired { rule, station }
             | RuleDid::Acted { rule, station, .. }
             | RuleDid::ChainCut { rule, station }
+            | RuleDid::QueueRefused { rule, station, .. }
             | RuleDid::Restricted { rule, station, .. } => (Some(rule), Some(station)),
             RuleDid::ScheduleSkipped { rule, .. } => (Some(rule), None),
             RuleDid::TimerRanOut { station, .. } => (None, Some(station)),

@@ -941,6 +941,21 @@ fn the_rule_log_is_kept_and_read_as_the_journal_of_blocked_interactions() {
         .entries;
     assert_eq!(after.len(), 1);
     assert_eq!(after[0].position, 1002);
+    // One answer reads a thousand entries at most, and says where to read on.
+    let rare = |after: Option<u64>| Log {
+        after,
+        rule: Some("rare".parse().unwrap()),
+        ..Log::default()
+    };
+    let first = node.rules_log(&rare(None)).unwrap();
+    assert_eq!((first.entries.len(), first.more_after), (0, Some(1002)));
+    let next = node.rules_log(&rare(first.more_after)).unwrap();
+    assert_eq!((next.entries.len(), next.more_after), (0, None));
+    // A full answer says where the next begins.
+    assert_eq!(
+        node.rules_log(&Log::default()).unwrap().more_after,
+        Some(102)
+    );
     // A station the node does not have is refused.
     assert!(
         node.rules_log(&Log {

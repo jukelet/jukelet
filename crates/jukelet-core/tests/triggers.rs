@@ -77,7 +77,8 @@ fn document(rules: Json) -> Json {
         } },
         "profiles": {
             "mia": { "name": "Mia", "home": "home" },
-            "dad": { "name": "Dad", "home": "home" }
+            "dad": { "name": "Dad", "home": "home" },
+            "guest": { "name": "Guest", "home": "home" }
         },
         "screens": {
             "home": {
@@ -1266,4 +1267,65 @@ fn the_rule_log_says_a_timer_that_could_not_start_before_any_clock() {
             },
         })
     );
+}
+
+#[test]
+fn the_rule_log_says_what_an_action_could_not_do() {
+    use jukelet_core::rule_log::{Outcome, Reason, What};
+    let config = config(json!({
+        "cancel-and-switch": {
+            "scope": "household",
+            "when": { "press": "home/up" },
+            "then": [
+                { "do": "timer.cancel", "with": { "timer": "sleep" } },
+                { "do": "profile.switch", "with": { "profile": "guest" } }
+            ]
+        }
+    }));
+    let mut core = start(&config);
+    let outcomes: Vec<Outcome> = (logged(&press(&mut core, UP_KEY)).into_iter())
+        .filter_map(|entry| match entry.what {
+            What::Acted { outcome, .. } => Some(outcome),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        outcomes,
+        [
+            Outcome::Refused {
+                reason: Reason::NotRunning,
+                rule: None
+            },
+            Outcome::Refused {
+                reason: Reason::Unselectable,
+                rule: None
+            },
+        ]
+    );
+}
+
+#[test]
+fn a_restricted_press_comes_before_the_rules_it_sets_off_in_the_log() {
+    use jukelet_core::rule_log::What;
+    let config = config(json!({
+        "no-episodes": {
+            "scope": "household",
+            "then": [ { "restrict": { "play": "deny", "types": ["episode"] } } ]
+        },
+        "quiet-after-an-episode": {
+            "scope": "household",
+            "when": { "press": "home/episode" },
+            "then": [ { "do": "volume.set", "with": { "percent": 20 } } ]
+        }
+    }));
+    let mut core = start(&config);
+    let kinds: Vec<&str> = (logged(&press(&mut core, EPISODE_KEY)).iter())
+        .map(|entry| match entry.what {
+            What::Restricted { .. } => "restricted",
+            What::Fired { .. } => "fired",
+            What::Acted { .. } => "acted",
+            _ => "other",
+        })
+        .collect();
+    assert_eq!(kinds, ["restricted", "fired", "acted"]);
 }

@@ -712,6 +712,12 @@ export interface components {
         /** @description Entries of the rule log. */
         Logged: {
             entries: components["schemas"]["LogEntry"][];
+            /**
+             * Format: uint64
+             * @description The position to ask `after` to read on from, when the journal may have more than this answer read; missing
+             *     when the answer read to its end.
+             */
+            "more-after"?: number | null;
         };
         /** @description From the server: something the client follows has changed. */
         Message: {
@@ -847,7 +853,7 @@ export interface components {
             series: string;
         };
         /** @description Why an action was not done. */
-        RefusedBecause: "restricted" | "unknown-item" | "output-unavailable" | "not-playable" | "offline" | "at-ceiling" | "silent" | "volume-unknown" | "no-clock";
+        RefusedBecause: "restricted" | "unknown-item" | "output-unavailable" | "not-playable" | "offline" | "at-ceiling" | "silent" | "volume-unknown" | "no-clock" | "not-running" | "unselectable" | "locked";
         /**
          * @description `series.restart`: start a series again for a profile (D65): every entry it began starts from its beginning,
          *     unfinished.
@@ -896,6 +902,12 @@ export interface components {
             kind: "timer-ran-out";
             station: string;
             timer: string;
+        } | {
+            item: string;
+            /** @constant */
+            kind: "queue-refused";
+            rule: string;
+            station: string;
         } | {
             command: components["schemas"]["Restricted"];
             /** @constant */
@@ -959,7 +971,8 @@ export interface components {
          *     skipped, the chains of rules cut, the timers that ran out, and the presses a rule restricted. A node keeps every
          *     entry of the last 90 days and older ones only while it has no more than a thousand in all, and keeps them only with
          *     a state folder. `after` gives only those after a position an earlier answer gave; `station` and `rule` give only
-         *     those of that station or rule; at most a hundred come in one answer.
+         *     those of that station or rule; at most a hundred come in one answer, and one answer reads at most a thousand
+         *     entries of the journal, so that a rare rule's entries may take several answers.
          */
         RulesLog: {
             /** Format: uint64 */

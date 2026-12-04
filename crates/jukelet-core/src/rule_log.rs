@@ -3,7 +3,8 @@
 //!
 //! It keeps the rules that fired and on which station, each of their actions with what became of it (done, held to a
 //! ceiling, or refused and why), the schedules skipped and why, the chains of rules cut, the timers that ran out, and
-//! the commands of a press that a rule refused or held: a `play` a rule denies and a volume key at a rule's ceiling.
+//! the commands of a press that a rule refused or held: a `play` a rule denies and a volume key at a rule's ceiling,
+//! and the queues that went on by themselves into an item a rule denies.
 //! The entries are JSON; the host keeps the journal as it keeps that of blocked interactions (D83 of the plan of 0.2)
 //! and serves it.
 
@@ -55,6 +56,12 @@ pub enum What {
     ChainCut { rule: ConfigKey, station: ConfigKey },
     /// A timer of the station ran out (D102).
     TimerRanOut { station: ConfigKey, timer: Slug },
+    /// A queue that went on by itself on the station met a rule that denies its next item, and ended there.
+    QueueRefused {
+        rule: ConfigKey,
+        station: ConfigKey,
+        item: ItemId,
+    },
     /// A press on the station asked for something a rule restricts.
     Restricted {
         rule: ConfigKey,
@@ -105,6 +112,12 @@ pub enum Reason {
     VolumeUnknown,
     /// A timer needs the time, and the node has not read a clock.
     NoClock,
+    /// The timer to cancel does not run.
+    NotRunning,
+    /// The profile is not one of the station's selectable profiles.
+    Unselectable,
+    /// The profile asks for a PIN, and wrong PINs locked switching to it for a while.
+    Locked,
 }
 
 /// What a press asked for that a rule restricted.

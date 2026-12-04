@@ -612,6 +612,7 @@ fn the_rule_log() {
                     },
                 },
             ],
+            more_after: Some(12),
         },
         json!({ "entries": [
             { "position": 8, "at": "2026-12-04T19:00:00Z", "confidence": "trusted",
@@ -627,6 +628,6 @@ fn the_rule_log() {
             { "position": 12, "at": "2026-12-04T20:11:00Z", "confidence": "trusted",
               "what": { "kind": "restricted", "rule": "quiet", "station": "hall",
                         "command": { "command": "volume" } } }
-        ] }),
+        ], "more-after": 12 }),
     );
 }
