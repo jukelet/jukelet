@@ -311,9 +311,11 @@ impl Player {
     /// request plays. Returns why the device broke, if it did; what played on it is over.
     pub fn turn(&mut self, now: Instant) -> Option<String> {
         if let Some(reason) = self.speaker.broken() {
-            if let Some(current) = self.current.take() {
+            if self.current.is_some() || self.clip.is_some() {
                 self.reports
                     .push(Report::Log(format!("the sound device failed: {reason}")));
+            }
+            if let Some(current) = self.current.take() {
                 self.reports.push(Report::Transport {
                     play: current.play,
                     state: Transport::Stopped,
