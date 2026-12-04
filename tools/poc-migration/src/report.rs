@@ -4,25 +4,24 @@ use crate::migrate::{Migration, PENDING};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-/// The report as text. Its first two parts are counts only; the third names each pending element.
+/// The report as text. Its first two parts are counts only, the second by kind and by what the elements wait for; the third names
+/// each pending element.
 pub fn text(migration: &Migration) -> String {
     let mut text = String::from("Carried over into the documents:\n");
     for (what, count) in &migration.carried {
         let _ = writeln!(text, "  {count:>4}  {what}");
     }
-    let mut kinds: BTreeMap<&str, (usize, &str)> = BTreeMap::new();
+    // Elements of one kind may wait for different things: each of them is counted with what it waits for.
+    let mut kinds: BTreeMap<(&str, &str), usize> = BTreeMap::new();
     for element in &migration.pending {
-        kinds
-            .entry(element.kind)
-            .or_insert((0, element.waits_for))
-            .0 += 1;
+        *kinds.entry((element.kind, element.waits_for)).or_default() += 1;
     }
     let _ = writeln!(
         text,
         "\nNot carried over yet, {} in all, kept in {PENDING}:",
         migration.pending.len()
     );
-    for (kind, (count, waits_for)) in &kinds {
+    for ((kind, waits_for), count) in &kinds {
         let _ = writeln!(text, "  {count:>4}  {kind}: waits for {waits_for}");
     }
     if !migration.pending.is_empty() {

@@ -10,14 +10,16 @@ Carried over into the documents:
 
 Not carried over yet, 29 in all, kept in migration-pending.yaml.txt:
      2  artist-settings: waits for what an artist's key does and shows: rows C1 and E1 of docs/plan-0.4.md; top tracks are for the parity list of row F2 (D94)
-     5  continue: waits for `core.next` with `artist` and `group`: row C2 of docs/plan-0.4.md (D32)
+     4  continue: waits for `core.next` with `artist` and `group`: row C2 of docs/plan-0.4.md (D32)
+     1  continue: waits for the parity list of row F2 of docs/plan-0.4.md (D94): no value of `core.next` continues a key of a library screen with its album
      1  continue-default: waits for the parity list of row F2 of docs/plan-0.4.md (D94): nothing continues a single track with its album, or with its artist's tracks, unasked
      3  item-overrides: waits for the identifiers of Spotify's items: row C1 of docs/plan-0.4.md
      1  limit-items: waits for the Spotify source: rows B2 to C2 of docs/plan-0.4.md
      2  picture: waits for the household: nothing in the plans
      1  remote-picture: waits for pictures read from an address: not planned in a row yet (docs/config-schema.md, section 10)
      9  spotify-item: waits for the Spotify source: rows B2 to C2 of docs/plan-0.4.md
-     3  spotify-library: waits for the account's library as a tree: rows C2 and E1 of docs/plan-0.4.md
+     1  spotify-library: waits for favourites written back to the account: row C2 of docs/plan-0.4.md
+     2  spotify-library: waits for the account's library as a tree: rows C2 and E1 of docs/plan-0.4.md
      2  spotify-search: waits for the Spotify source: rows B2 to C2 of docs/plan-0.4.md
 
 Each element that was not carried over:
