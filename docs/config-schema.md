@@ -250,7 +250,7 @@ series:
       from: { source: spotify, uri: "spotify:artist:…" , kind: albums }
       order: [album-date, track-number]
       title-pattern: null
-    mode: next                         # resume | next | unlock; also settable through behaviours
+    mode: next                         # resume | next; also settable through behaviours; in order: restrict: { unlock }
     corrections:                       # applied after every refresh
       - { hide: itm_… }                # intro
       - { rename: itm_…, name: "1. W górach" }
@@ -988,9 +988,10 @@ series:
   in the series' order, named after the series; under a rule's `unlock`, those up to the first not finished (D155). It
   is made again when what it lists changes, as when an entry is finished. An entry pressed there plays, and after it the
   series' next entries that the profile sees and the output plays, as `core.next` says for the profile and the type
-  `series`: `none` stops, `shuffle` draws them; under `unlock` they go in the series' order, passing over what a `play:
-  deny` keeps from the profile, as a draw would mostly meet locked entries. While the series has no entries, as before
-  it is first listed, a press is refused with `SeriesRefused`, as one of "continue series" is.
+  `series`: `none` stops, `shuffle` draws them, `container` and `series` go in the series' order; under `unlock` they go
+  in the series' order, passing over what a `play: deny` keeps from the profile, as a draw would mostly meet locked
+  entries. While the screen would show no entry, as before the series is first listed, a press is refused with
+  `SeriesRefused`, as one of "continue series" is.
 - The key is named after the series unless the placement has a label, shows that it plays while an entry of the series
   plays, and has the badge "12/70" in its top right corner: how many of the entries a press chooses from the active
   profile finished, of how many there are (F-PRG-7); an entry the output cannot play or the profile does not see is not
@@ -1170,14 +1171,14 @@ rules:
 - `feedback: { badge }` is `limit`, `lock` or `max`; without it `lock` for `play`, `explore` and `unlock` and `max` for
   `volume.max` (D97). `explore` and `unlock` do not take `max`.
 - Since row B4 (D145), a `play: deny` whose feedback is `limit` shows before a press: the key of an item it denies to
-  the active profile shows 🌙 (the badge `limit`) while it does, and so does the key of a folder or another container
-  it denies, of a collection whose items it all denies (or the container whose entries it lists; never one of
-  favourites), and of a screen of the library whose keys that play or open something are all items so denied, with
-  at least one. A press does not enter such a container, collection or screen: it is refused with the rule and its
-  feedback (`Event::PlayRefused`, `Event::ScreenRefused`), and the rule log keeps it (`command: open` with the screen
-  for a screen). The 🌙 follows the rule: it comes when a count reaches the limit or a window opens, and goes with
-  another profile or the next day. `lock` and `max` of a `play: deny` show only when a press meets them. Where several rules deny an
-  item, the first by key order gives its badge, as it gives the refusal.
+  the active profile shows 🌙 (the badge `limit`) while it does, and so does the key of a folder or another container it
+  denies, of a collection whose items it all denies (or the container whose entries it lists; never one of favourites),
+  and of a screen of the library whose keys that play or open something are all items so denied, with at least one. A
+  press does not enter such a container, collection or screen: it is refused with the rule and its feedback
+  (`Event::PlayRefused`, `Event::ScreenRefused`), and the rule log keeps it (`command: open` with the screen for a
+  screen). The 🌙 follows the rule: it comes when a count reaches the limit or a window opens, and goes with another
+  profile or the next day. `lock` and `max` of a `play: deny` show only when a press meets them. Where several rules
+  deny an item, the first by key order gives its badge, as it gives the refusal.
 - Several restrictions on one key: any `play: deny` that selects an item refuses it, and the lowest `volume.max`
   holds; the rule named is the first by key order. A press on a denied item is refused (`Refusal::Restricted` with
   the rule and its feedback), the key is marked as refused and the log names the rule; a list of steps that would
@@ -1238,7 +1239,7 @@ rules:
     locked; when it finished them all, none is. An entry the station's output cannot play, the profile does not see or
     a `play: deny` keeps from it is passed over and holds back nothing, and "continue series" passes it over too; the
     count of the series' key does not count it, as it does not count one the profile does not see.
-  - An entry that both a `play: deny` and an `unlock` refuse is refused with the first of the two rules by key.
+  - An entry that a `play: deny` keeps from the profile is refused with that rule, wherever it is in the series.
   - A locked entry is refused wherever a press, a list of steps, `playback.next`, a play again or a queue going on by
     itself would start it, as `play: deny` refuses (`Refusal::Restricted` with the rule); its key anywhere, in a list,
     on a tree's screen or a search, or a placement of its own, has the badge of the rule's feedback. `rules.explain`

@@ -469,7 +469,7 @@ pub enum Event {
     /// A press of "continue series" played nothing: the active profile finished every entry of the series that plays
     /// on the station for it, or there is none yet (D65): the series has no entries yet, or none that the station's
     /// output plays and the profile sees. The key is marked refused, and its count, which counts those entries, is
-    /// full. A key of the series' entries (D156) is refused so while the series has no entries.
+    /// full. A key of the series' entries (D156) is refused so while its screen would show none.
     SeriesRefused {
         surface: SurfaceId,
         series: ConfigKey,
@@ -1619,24 +1619,22 @@ impl Core {
     }
 
     /// The rule that refuses to play `item` on the station `s` for `profile`, who acts there: the item as the node
-    /// knows it, with the containers its source keeps it in (D99) and those it was listed through (D95). Of a `play:
-    /// deny` and an `unlock` that both refuse it, the rule named is the first by key, as of several rules that set one
-    /// key.
+    /// knows it, with the containers its source keeps it in (D99) and those it was listed through (D95); or else the
+    /// `unlock` that keeps it, which passes over what a `play: deny` refuses (D155).
     fn denial(&self, s: usize, profile: &ConfigKey, item: ItemId) -> Option<rules::Denial> {
         if self.rules.is_empty() {
             return None;
         }
-        match (
-            self.play_denial(s, profile, item),
-            self.locked(s, profile, item),
-        ) {
-            (Some(denied), Some(locked)) if locked.rule < denied.rule => Some(locked),
-            (denied, locked) => denied.or(locked),
-        }
+        (self.play_denial(s, profile, item)).or_else(|| self.locked(s, profile, item))
     }
 
     /// The rule `play: deny` that refuses to play `item` on the station `s` for `profile`.
     fn play_denial(&self, s: usize, profile: &ConfigKey, item: ItemId) -> Option<rules::Denial> {
+        self.play_denial_in(&self.facts(s, profile), item)
+    }
+
+    /// The rule `play: deny` that refuses to play `item` where `facts` hold.
+    fn play_denial_in(&self, facts: &rules::Facts<'_>, item: ItemId) -> Option<rules::Denial> {
         let ancestors = self.playback.ancestors(item);
         let played = rules::Played {
             item,
@@ -1644,7 +1642,7 @@ impl Core {
             ancestors: &ancestors,
             through: self.playback.through(item),
         };
-        self.rules.denial(&self.facts(s, profile), &played)
+        self.rules.denial(facts, &played)
     }
 
     /// The rule `unlock` that keeps `item` from `profile` on the station `s` (F-PRG-3, D155): an entry of a series the
@@ -1655,9 +1653,9 @@ impl Core {
         }
         let facts = self.facts(s, profile);
         (self.rules.unlocking(&facts).into_iter()).find_map(|(series, denial)| {
-            let (entries, open) = self.unlocked(s, profile, &series)?;
-            let at = entries.iter().position(|entry| *entry == item)?;
-            (at > open).then_some(denial)
+            let unlocked = self.unlocked(s, profile, &series)?;
+            let at = (unlocked.entries.iter()).position(|entry| *entry == item)?;
+            (at > unlocked.open && !unlocked.denied.contains(&item)).then_some(denial)
         })
     }
 
@@ -1670,17 +1668,13 @@ impl Core {
         }
         let active = &self.stations[s].active;
         for (series, denial) in self.rules.unlocking(&self.facts(s, active)) {
-            if let Some((entries, open)) = self.unlocked(s, active, &series) {
-                for (at, entry) in entries.into_iter().enumerate() {
-                    if self.play_denial(s, active, entry).is_some() {
-                        unlocked.passed.insert(entry);
-                    } else if at > open {
-                        unlocked
-                            .locked
-                            .entry(entry)
-                            .or_insert(denial.feedback.badge);
+            if let Some(of) = self.unlocked(s, active, &series) {
+                for entry in of.entries.iter().skip(of.open + 1) {
+                    if !of.denied.contains(entry) {
+                        (unlocked.locked.entry(*entry)).or_insert(denial.feedback.badge);
                     }
                 }
+                unlocked.passed.insert(series, of.denied);
             }
         }
         unlocked
@@ -1690,25 +1684,28 @@ impl Core {
     /// last that `unlock` lets it play: the first it has not finished, or the last entry when it finished them all
     /// (D155). An entry the station's output cannot play, the profile does not see or a `play: deny` keeps from it is
     /// passed over, as "continue series" under `unlock` passes it over, so that it does not hold back those after it.
-    fn unlocked(
-        &self,
-        s: usize,
-        profile: &ConfigKey,
-        series: &ConfigKey,
-    ) -> Option<(Vec<ItemId>, usize)> {
+    fn unlocked(&self, s: usize, profile: &ConfigKey, series: &ConfigKey) -> Option<Unlock> {
         let on = self.playback.on(&self.stations[s].output);
         let entries = self.series.playable(series)?;
-        let usable = |entry: ItemId| {
-            on.usable(entry, &self.behaviours, profile)
-                && self.play_denial(s, profile, entry).is_none()
-        };
+        // The rules are asked once for each entry.
+        let facts = self.facts(s, profile);
+        let denied: BTreeSet<ItemId> = (entries.iter())
+            .filter(|entry| self.play_denial_in(&facts, **entry).is_some())
+            .copied()
+            .collect();
+        let usable =
+            |entry: ItemId| on.usable(entry, &self.behaviours, profile) && !denied.contains(&entry);
         let finished = |entry: ItemId| {
             (self.progresses.get(profile, entry)).is_some_and(|progress| progress.finished)
         };
         let open = (entries.iter())
             .position(|entry| usable(*entry) && !finished(*entry))
             .unwrap_or(entries.len().saturating_sub(1));
-        Some((entries, open))
+        Some(Unlock {
+            entries,
+            open,
+            denied,
+        })
     }
 
     /// The rule that closes `item` with the badge `limit` to the active profile of the station `s`, as its key shows it
@@ -2400,19 +2397,21 @@ impl Core {
                 self.start(s, surface, key, item, origin, queue)
             }
             // A series with no entries yet, as before it is first listed, is refused as "continue series" is.
-            Pressed::SeriesEntries { series } => match (self.series.playable(&series))
-                .filter(|entries| !entries.is_empty())
-                .and_then(|_| self.series_screen(s, &series))
-            {
-                Some(screen) => {
-                    let id = ScreenId::Series(series);
-                    (self.stations[s].navigation).open(surface, id, screen)
+            Pressed::SeriesEntries { series } => {
+                match (self.series_screen(s, &series)).filter(|screen| {
+                    (screen.placements().iter())
+                        .any(|placement| matches!(placement.target, Some(Target::Item(_))))
+                }) {
+                    Some(screen) => {
+                        let id = ScreenId::Series(series);
+                        (self.stations[s].navigation).open(surface, id, screen)
+                    }
+                    None => {
+                        self.stations[s].navigation.refuse(surface, key);
+                        vec![Output::Event(Event::SeriesRefused { surface, series })]
+                    }
                 }
-                None => {
-                    self.stations[s].navigation.refuse(surface, key);
-                    vec![Output::Event(Event::SeriesRefused { surface, series })]
-                }
-            },
+            }
             Pressed::Explore { node, origin } => {
                 let at = self.stations[s].navigation.at(surface);
                 let route = self.route(s, surface, origin.as_ref());
@@ -2780,8 +2779,10 @@ impl Core {
                     item_type: Some(ItemType::Series),
                     ..Context::default()
                 };
+                // The list is the series itself: `series` follows it as `container` does.
                 let next = match next_word(self.behaviours.value(NEXT, &context)) {
                     SHUFFLE if unlocks => CONTAINER,
+                    SERIES => CONTAINER,
                     next => next,
                 };
                 self.queue_among(s, item, next, listed)
@@ -2949,16 +2950,22 @@ impl Core {
     fn series_screen(&self, s: usize, series: &ConfigKey) -> Option<Screen> {
         let station = &self.stations[s];
         let setup = self.series.setup(series)?;
-        let (entries, open) = self.unlocked(s, &station.active, series)?;
+        let unlocked = self.unlocked(s, &station.active, series)?;
         let unlocks = (self.rules.unlocking(&self.facts(s, &station.active)).iter())
             .any(|(locked, _)| locked == series);
-        let last = if unlocks { open } else { usize::MAX };
+        // Under `unlock`, what a `play: deny` keeps from the profile is left out as it is passed over.
+        let (last, denied) = match unlocks {
+            true => (unlocked.open, unlocked.denied),
+            false => (usize::MAX, BTreeSet::new()),
+        };
         let on = self.playback.on(&station.output);
         let slots = self.slots_of(s);
         let back = (slots.iter()).any(|slot| slot.content == SlotContent::Action(Action::Back));
-        let shown = (entries.into_iter().enumerate())
+        let shown = (unlocked.entries.into_iter().enumerate())
             .take_while(|(at, _)| *at <= last)
-            .filter(|(_, entry)| on.usable(*entry, &self.behaviours, &station.active));
+            .filter(|(_, entry)| {
+                on.usable(*entry, &self.behaviours, &station.active) && !denied.contains(entry)
+            });
         let placements = (!back)
             .then(back_placement)
             .into_iter()
@@ -6054,6 +6061,14 @@ fn lockout_key(station: &ConfigKey) -> String {
 /// "Back" first, for the switcher and the digits of a PIN, whatever the household's template has: its slot of "back"
 /// may not be on a small grid, and these screens must not hold a surface that cannot leave them without a PIN (found
 /// by the review of A3).
+/// What `unlock` makes of a series for a profile on a station (D155): its entries that can be played, in its order;
+/// the place of the last one it lets play; and those a `play: deny` keeps from the profile, which it passes over.
+struct Unlock {
+    entries: Vec<ItemId>,
+    open: usize,
+    denied: BTreeSet<ItemId>,
+}
+
 fn back_placement() -> Placement {
     Placement {
         key: "back".parse().expect("a valid key"),
