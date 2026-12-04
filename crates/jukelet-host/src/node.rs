@@ -19,6 +19,10 @@ struct Said {
     priority: u8,
     within_ms: u64,
     surface: Option<SurfaceId>,
+    /// When it was asked for.
+    asked: std::time::Instant,
+    /// Its number among the sounds asked for.
+    number: u64,
 }
 
 #[cfg(test)]
@@ -346,6 +350,11 @@ pub struct Node {
     messages: Result<Messages, String>,
     /// The engines that make the sound of what the node says, and the sounds they made (F-ACT-11).
     speech: Speech<(Said, String)>,
+    /// The number of the last sound asked for, by the output and the kind of its announcement: a newer one of a kind
+    /// takes the place of one still being made, as it does of one that waits for the output.
+    speaking: BTreeMap<(ConfigKey, String), u64>,
+    /// How many sounds were asked for.
+    asked: u64,
     checking: bool,
     waiting: VecDeque<PinJob>,
     /// Whether the node gives the core what it kept before, when a lock that comes back is not a new one.
@@ -672,11 +681,11 @@ impl Node {
             sending: Arc::default(),
             unanswered: 0,
             messages: Messages::new(),
-            // Until the program that runs the node gives it a place in its state folder, the sounds are kept for as
-            // long as the system keeps its temporary files.
-            speech: Speech::new(
-                std::env::temp_dir().join(format!("jukelet-speech-{}", std::process::id())),
-            ),
+            // Until the program that runs the node gives it a place in its state folder, the sounds are kept in a
+            // private temporary folder.
+            speech: Speech::new(),
+            speaking: BTreeMap::new(),
+            asked: 0,
             checking: false,
             waiting: VecDeque::new(),
             restoring: false,
@@ -1044,7 +1053,22 @@ impl Node {
 
     fn spoken(&mut self, made: Made<(Said, String)>) {
         let (said, title) = made.then;
-        let input = match made.result {
+        let at = (said.output.clone(), said.kind.clone());
+        if self.speaking.get(&at) != Some(&said.number) {
+            // A newer one of its kind was asked for while this one was made: that one is said instead.
+            return;
+        }
+        self.speaking.remove(&at);
+        // The time its sound took is time it waited.
+        let waited = u64::try_from(said.asked.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let result = match made.result {
+            Ok(_) if waited >= said.within_ms => Err(format!(
+                "its sound took {} ms to make, longer than it may wait",
+                waited
+            )),
+            result => result,
+        };
+        let input = match result {
             Ok(path) => Input::Announce {
                 request: jukelet_core::announce::Request {
                     output: said.output,
@@ -1060,7 +1084,7 @@ impl Node {
                     },
                     kind: said.kind,
                     priority: said.priority,
-                    within_ms: said.within_ms,
+                    within_ms: said.within_ms - waited,
                     surface: said.surface,
                 },
             },
@@ -2628,12 +2652,17 @@ impl Node {
                     within_ms,
                     surface,
                 }) => {
+                    self.asked += 1;
+                    self.speaking
+                        .insert((output.clone(), kind.clone()), self.asked);
                     let said = Said {
                         output,
                         kind,
                         priority,
                         within_ms,
                         surface,
+                        asked: std::time::Instant::now(),
+                        number: self.asked,
                     };
                     if let Some(answer) = self.speak(said, &message, language, &voice) {
                         checked.push(answer);

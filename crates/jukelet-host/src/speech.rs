@@ -3,11 +3,12 @@
 //! voice and language is not made again.
 //!
 //! The engines run one at a time, on a thread of their own, so that the node goes on while one works and a slow board
-//! is not given several at once. An engine that has not finished within [`TIMEOUT`] is stopped.
+//! is not given several at once. An engine that has not finished within [`TIMEOUT`] is stopped, with every process it
+//! started.
 //!
 //! A sound is kept under a name derived from what makes it (the voice's command, the language and the text), as a WAV
 //! file with a text file beside it that holds all three, which is compared before a kept sound is used: two texts
-//! that share a name do not share a sound.
+//! that share a name do not share a sound. At most [`KEPT`] sounds are kept; the one used longest ago goes first.
 
 use jukelet_core::message::Language;
 use jukelet_core::speech::{LANGUAGE, OUTPUT, TEXT, Voice};
@@ -16,17 +17,24 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 /// How long an engine may take for one text before it is stopped. A board slower than real time, as a Raspberry Pi 4
 /// is with some engines, takes several seconds for a sentence.
 pub const TIMEOUT: Duration = Duration::from_secs(60);
+
+/// How many sounds are kept at most. A sound of a sentence is some hundred kilobytes.
+pub const KEPT: usize = 200;
 
 /// How often a running engine is looked at.
 const LOOK: Duration = Duration::from_millis(20);
 
 /// How much of what an engine writes on its standard error is kept, for the reason it failed.
 const STDERR: usize = 4096;
+
+/// How long the reason an engine gives is waited for once it has ended: a process it left behind may hold its
+/// standard error open.
+const STDERR_WAIT: Duration = Duration::from_secs(1);
 
 /// What to make: the text, in a language and a voice, and what it is for, which comes back with the sound.
 pub struct Job<T> {
@@ -44,56 +52,66 @@ pub struct Made<T> {
 
 /// The engines' thread and the sounds it made that the node has not taken yet.
 pub struct Speech<T> {
-    folder: PathBuf,
+    /// Where the sounds are kept; none until the first sound, when a private temporary folder is made if the node was
+    /// given no folder.
+    folder: Option<PathBuf>,
     jobs: Option<mpsc::Sender<Job<T>>>,
     made: (mpsc::Sender<Made<T>>, mpsc::Receiver<Made<T>>),
     /// How many jobs were asked for whose sound the node has not taken yet.
     waiting: usize,
 }
 
+impl<T: Send + 'static> Default for Speech<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl<T: Send + 'static> Speech<T> {
-    /// A speech service that keeps its sounds in `folder`, which it makes when it first needs it.
-    pub fn new(folder: PathBuf) -> Self {
+    /// A speech service that keeps its sounds in a temporary folder of its own until it is given one.
+    pub fn new() -> Self {
         Self {
-            folder,
+            folder: None,
             jobs: None,
             made: mpsc::channel(),
             waiting: 0,
         }
     }
 
-    /// The folder the sounds are kept in.
-    pub fn folder(&self) -> &Path {
-        &self.folder
-    }
-
-    /// Keeps the sounds made from now on in `folder`.
+    /// Keeps the sounds made from now on in `folder`, which is made when it is first needed.
     pub fn keep_in(&mut self, folder: PathBuf) {
         self.jobs = None;
-        self.folder = folder;
+        self.folder = Some(folder);
     }
 
     /// Asks for the sound of a job; what came of it is among what [`Speech::take`] gives, now or later.
     pub fn ask(&mut self, job: Job<T>) {
+        self.waiting += 1;
         let job = match &self.jobs {
             Some(jobs) => match jobs.send(job) {
-                Ok(()) => {
-                    self.waiting += 1;
-                    return;
-                }
+                Ok(()) => return,
                 Err(mpsc::SendError(job)) => job,
             },
             None => job,
         };
+        let folder = match &self.folder {
+            Some(folder) => folder.clone(),
+            None => match private_folder() {
+                Ok(folder) => self.folder.insert(folder).clone(),
+                Err(reason) => return self.failed(job, reason),
+            },
+        };
         // The thread is started at the first job, and again if it ended.
         let (jobs, taken) = mpsc::channel::<Job<T>>();
-        let folder = self.folder.clone();
         let made = self.made.0.clone();
         let started = std::thread::Builder::new()
             .name("jukelet-speech".into())
             .spawn(move || {
                 for job in taken {
-                    let result = make(&folder, &job.voice, job.language, &job.text, TIMEOUT);
+                    let making = || make(&folder, &job.voice, job.language, &job.text, TIMEOUT);
+                    // A job that fails in an unforeseen way is still answered, so that the node is not left waiting.
+                    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(making))
+                        .unwrap_or_else(|_| Err("making the sound failed unexpectedly".into()));
                     let then = job.then;
                     if made.send(Made { result, then }).is_err() {
                         return;
@@ -104,19 +122,19 @@ impl<T: Send + 'static> Speech<T> {
             Ok(_) => {
                 let _ = jobs.send(job);
                 self.jobs = Some(jobs);
-                self.waiting += 1;
             }
-            Err(error) => {
-                let result = Err(format!(
-                    "the thread of the speech engines did not start: {error}"
-                ));
-                let _ = self.made.0.send(Made {
-                    result,
-                    then: job.then,
-                });
-                self.waiting += 1;
-            }
+            Err(error) => self.failed(
+                job,
+                format!("the thread of the speech engines did not start: {error}"),
+            ),
         }
+    }
+
+    fn failed(&mut self, job: Job<T>, reason: String) {
+        let _ = self.made.0.send(Made {
+            result: Err(reason),
+            then: job.then,
+        });
     }
 
     /// What came of the jobs since the last call.
@@ -131,11 +149,8 @@ impl<T: Send + 'static> Speech<T> {
         let until = Instant::now() + timeout;
         let mut made = Vec::new();
         while self.waiting > 0 {
-            match self
-                .made
-                .1
-                .recv_timeout(until.saturating_duration_since(Instant::now()))
-            {
+            let left = until.saturating_duration_since(Instant::now());
+            match self.made.1.recv_timeout(left) {
                 Ok(one) => {
                     self.waiting -= 1;
                     made.push(one);
@@ -144,6 +159,37 @@ impl<T: Send + 'static> Speech<T> {
             }
         }
         made
+    }
+}
+
+/// A new folder of the system's temporary folder, under a name no one can guess, that only this user may enter.
+fn private_folder() -> Result<PathBuf, String> {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes)
+        .map_err(|error| format!("no random name for the folder of the sounds: {error}"))?;
+    let name: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    let folder = std::env::temp_dir().join(format!("jukelet-speech-{name}"));
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    // Not `recursive`: a folder that is there already, someone else's, is not used.
+    builder.create(&folder).map_err(|error| {
+        format!(
+            "the folder of the sounds, {}, cannot be made: {error}",
+            folder.display()
+        )
+    })?;
+    Ok(folder)
+}
+
+/// A file the engine writes, removed when it is dropped unless it was kept.
+struct Partial(Option<PathBuf>);
+
+impl Drop for Partial {
+    fn drop(&mut self) {
+        if let Some(path) = self.0.take() {
+            let _ = std::fs::remove_file(path);
+        }
     }
 }
 
@@ -160,7 +206,12 @@ pub fn make(
     let name = name(&made_of);
     let sound = folder.join(format!("{name}.wav"));
     let said = folder.join(format!("{name}.txt"));
-    if sound.is_file() && std::fs::read_to_string(&said).is_ok_and(|kept| kept == made_of) {
+    if is_wav(&sound) && std::fs::read_to_string(&said).is_ok_and(|kept| kept == made_of) {
+        // Used now: the sounds used longest ago go first.
+        let _ = std::fs::File::options()
+            .append(true)
+            .open(&sound)
+            .and_then(|file| file.set_modified(SystemTime::now()));
         return Ok(sound);
     }
     std::fs::create_dir_all(folder).map_err(|error| {
@@ -169,25 +220,59 @@ pub fn make(
             folder.display()
         )
     })?;
-    let partial = folder.join(format!("{name}.partial.wav"));
-    let _ = std::fs::remove_file(&partial);
-    run(voice, language, text, &partial, timeout)?;
-    let header = std::fs::File::open(&partial)
-        .and_then(|mut file| {
-            let mut header = [0; 12];
-            file.read_exact(&mut header).map(|()| header)
-        })
-        .ok();
-    if !header.is_some_and(|header| &header[..4] == b"RIFF" && &header[8..] == b"WAVE") {
-        let _ = std::fs::remove_file(&partial);
+    let partial = Partial(Some(folder.join(format!("{name}.partial.wav"))));
+    let path = partial.0.as_deref().unwrap_or(folder);
+    let _ = std::fs::remove_file(path);
+    run(voice, language, text, path, timeout)?;
+    if !is_wav(path) {
         return Err("the voice's engine wrote no WAV file where it was asked to".into());
     }
-    let kept = std::fs::write(&said, &made_of).and_then(|()| std::fs::rename(&partial, &sound));
-    kept.map_err(|error| {
-        let _ = std::fs::remove_file(&partial);
-        format!("the sound cannot be kept in {}: {error}", folder.display())
-    })?;
+    // On the disk before it has its name, so that a sound cut short by a loss of power is never taken for one.
+    let kept = std::fs::File::open(path)
+        .and_then(|file| file.sync_all())
+        .and_then(|()| std::fs::write(&said, &made_of))
+        .and_then(|()| std::fs::rename(path, &sound));
+    kept.map_err(|error| format!("the sound cannot be kept in {}: {error}", folder.display()))?;
+    std::mem::forget(partial);
+    prune(folder, KEPT);
     Ok(sound)
+}
+
+/// Whether the file at `path` begins as a WAV file does.
+fn is_wav(path: &Path) -> bool {
+    let mut header = [0; 12];
+    std::fs::File::open(path)
+        .and_then(|mut file| file.read_exact(&mut header))
+        .is_ok_and(|()| &header[..4] == b"RIFF" && &header[8..] == b"WAVE")
+}
+
+/// Removes the sounds used longest ago, with their texts, until at most `kept` are left.
+fn prune(folder: &Path, kept: usize) {
+    let Ok(listed) = std::fs::read_dir(folder) else {
+        return;
+    };
+    let mut sounds: Vec<(SystemTime, PathBuf)> = listed
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.extension().is_some_and(|extension| extension == "wav")
+                && !path.to_string_lossy().ends_with(".partial.wav")
+        })
+        .filter_map(|path| {
+            let modified = std::fs::metadata(&path)
+                .and_then(|meta| meta.modified())
+                .ok()?;
+            Some((modified, path))
+        })
+        .collect();
+    if sounds.len() <= kept {
+        return;
+    }
+    sounds.sort();
+    for (_, path) in &sounds[..sounds.len() - kept] {
+        let _ = std::fs::remove_file(path.with_extension("txt"));
+        let _ = std::fs::remove_file(path);
+    }
 }
 
 /// The name a sound is kept under: the first 128 bits of the SHA-256 of what it is made of, in hex.
@@ -199,6 +284,23 @@ fn name(made_of: &str) -> String {
         .collect()
 }
 
+/// The arguments of the voice's command with what stands for the output, the language and the text filled in. A text
+/// that would begin an argument with `-` is given a space before it, so that the engine does not take it for an option.
+fn filled(voice: &Voice, language: Language, text: &str, output: &str) -> Vec<String> {
+    (voice.command.iter())
+        .map(|argument| {
+            let filled = argument
+                .replace(OUTPUT, output)
+                .replace(LANGUAGE, language.tag())
+                .replace(TEXT, text);
+            match argument.starts_with(TEXT) && filled.starts_with('-') {
+                true => format!(" {filled}"),
+                false => filled,
+            }
+        })
+        .collect()
+}
+
 /// Runs the voice's engine to write the sound of `text` to `output`.
 fn run(
     voice: &Voice,
@@ -207,36 +309,45 @@ fn run(
     output: &Path,
     timeout: Duration,
 ) -> Result<(), String> {
-    let output = output.to_string_lossy();
-    let filled: Vec<String> = (voice.command.iter())
-        .map(|argument| {
-            argument
-                .replace(OUTPUT, &output)
-                .replace(LANGUAGE, language.tag())
-                .replace(TEXT, text)
-        })
-        .collect();
-    let program = &filled[0];
+    let filled = filled(voice, language, text, &output.to_string_lossy());
+    let Some((program, arguments)) = filled.split_first() else {
+        return Err("the voice has no command".into());
+    };
     let on_stdin = !voice.takes_text_as_argument();
-    let mut child = Command::new(program)
-        .args(&filled[1..])
+    let mut command = Command::new(program);
+    command
+        .args(arguments)
         .stdin(match on_stdin {
             true => Stdio::piped(),
             false => Stdio::null(),
         })
         .stdout(Stdio::null())
-        .stderr(Stdio::piped())
+        .stderr(Stdio::piped());
+    // A group of its own, so that what the engine starts is stopped with it.
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let mut child = command
         .spawn()
         .map_err(|error| format!("the voice's engine '{program}' cannot be started: {error}"))?;
+    let stop = |child: &mut std::process::Child| {
+        #[cfg(unix)]
+        if let Ok(id) = i32::try_from(child.id()) {
+            use nix::sys::signal::{Signal, killpg};
+            let _ = killpg(nix::unistd::Pid::from_raw(id), Signal::SIGKILL);
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+    };
     // Read from the start, so that an engine that says much before it reads its input is not stopped by a full pipe.
-    let stderr = child.stderr.take().map(|mut stderr| {
+    let (told, reason) = mpsc::channel();
+    if let Some(mut stderr) = child.stderr.take() {
         std::thread::spawn(move || {
             let mut said = Vec::new();
             let _ = (&mut stderr).take(STDERR as u64).read_to_end(&mut said);
+            let _ = told.send(String::from_utf8_lossy(&said).into_owned());
             let _ = std::io::copy(&mut stderr, &mut std::io::sink());
-            String::from_utf8_lossy(&said).into_owned()
-        })
-    });
+        });
+    }
     if let Some(mut stdin) = child.stdin.take() {
         // A short text fits in the pipe; an engine that ends without reading it fails below by its status.
         let _ = stdin.write_all(text.as_bytes());
@@ -247,27 +358,27 @@ fn run(
             Ok(Some(status)) => break status,
             Ok(None) if Instant::now() < until => std::thread::sleep(LOOK),
             Ok(None) => {
-                let _ = child.kill();
-                let _ = child.wait();
+                stop(&mut child);
                 return Err(format!(
                     "the voice's engine '{program}' did not finish within {} s and was stopped",
                     timeout.as_secs()
                 ));
             }
-            Err(error) => return Err(format!("the voice's engine '{program}' was lost: {error}")),
+            Err(error) => {
+                stop(&mut child);
+                return Err(format!("the voice's engine '{program}' was lost: {error}"));
+            }
         }
     };
     if status.success() {
         return Ok(());
     }
-    let said = stderr
-        .and_then(|reading| reading.join().ok())
-        .and_then(|said| {
-            (said.lines().rev())
-                .map(str::trim)
-                .find(|line| !line.is_empty())
-                .map(|line| line.chars().take(200).collect::<String>())
-        });
+    let said = reason.recv_timeout(STDERR_WAIT).ok().and_then(|said| {
+        (said.lines().rev())
+            .map(str::trim)
+            .find(|line| !line.is_empty())
+            .map(|line| line.chars().take(200).collect::<String>())
+    });
     Err(match said {
         Some(said) => format!("the voice's engine '{program}' ended with {status}: {said}"),
         None => format!("the voice's engine '{program}' ended with {status}"),
@@ -429,13 +540,114 @@ mod tests {
             said.starts_with("the voice's engine 'jukelet-no-such-engine' cannot be started"),
             "{said}"
         );
+
+        // Nothing an engine wrote is left behind when it fails.
+        let half = voice(&here, r#"printf 'RIFF' > "$1"; exit 1"#);
+        make(&sounds, &half, Language::Pl, "Tekst.", TIMEOUT).unwrap_err();
+        let left: Vec<_> = std::fs::read_dir(&sounds)
+            .unwrap()
+            .filter_map(Result::ok)
+            .collect();
+        assert!(left.is_empty(), "{left:?}");
+
+        // An engine that exits and leaves a process behind that holds its standard error is not waited for.
+        let leaving = voice(&here, "sleep 30 & echo 'out of memory' >&2; exit 1");
+        let started = Instant::now();
+        let said = make(&sounds, &leaving, Language::Pl, "Tekst.", TIMEOUT).unwrap_err();
+        assert!(started.elapsed() < Duration::from_secs(10), "{said}");
+        let _ = std::fs::remove_dir_all(&here);
+    }
+
+    #[test]
+    fn a_kept_sound_that_is_no_wav_file_is_made_again() {
+        let here = scratch("damaged");
+        let voice = voice(&here, WRITES);
+        let sounds = here.join("sounds");
+        let made = make(&sounds, &voice, Language::Pl, "Tekst.", TIMEOUT).unwrap();
+        std::fs::write(&made, b"").unwrap();
+        assert_eq!(
+            make(&sounds, &voice, Language::Pl, "Tekst.", TIMEOUT).unwrap(),
+            made
+        );
+        assert_eq!(runs(&here), 2);
+        assert!(is_wav(&made));
+        let _ = std::fs::remove_dir_all(&here);
+    }
+
+    #[test]
+    fn the_sounds_used_longest_ago_go_first() {
+        let here = scratch("pruned");
+        for (n, age) in [(1, 30), (2, 10), (3, 20)] {
+            let sound = here.join(format!("{n}.wav"));
+            std::fs::write(&sound, b"RIFF\0\0\0\0WAVE").unwrap();
+            std::fs::write(here.join(format!("{n}.txt")), b"said").unwrap();
+            let file = std::fs::File::options().append(true).open(&sound).unwrap();
+            file.set_modified(SystemTime::now() - Duration::from_secs(age))
+                .unwrap();
+        }
+        prune(&here, 2);
+        let mut left: Vec<_> = (std::fs::read_dir(&here).unwrap())
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["2.txt", "2.wav", "3.txt", "3.wav"]);
+        let _ = std::fs::remove_dir_all(&here);
+    }
+
+    #[test]
+    fn a_text_given_as_an_argument_is_not_taken_for_an_option() {
+        let voice = Voice {
+            command: vec!["engine".into(), format!("--out={OUTPUT}"), TEXT.into()],
+        };
+        assert_eq!(
+            filled(
+                &voice,
+                Language::En,
+                "--output-filename=/etc/passwd",
+                "a.wav"
+            ),
+            ["engine", "--out=a.wav", " --output-filename=/etc/passwd"]
+        );
+        assert_eq!(
+            filled(&voice, Language::En, "Now playing.", "a.wav"),
+            ["engine", "--out=a.wav", "Now playing."]
+        );
+        let empty = Voice { command: vec![] };
+        assert!(!empty.takes_text_as_argument());
+        let said = make(&scratch("empty"), &empty, Language::En, "Text.", TIMEOUT).unwrap_err();
+        assert_eq!(said, "the voice has no command");
+    }
+
+    #[test]
+    fn without_a_folder_the_sounds_are_kept_in_a_private_one() {
+        let here = scratch("private");
+        let mut speech = Speech::new();
+        speech.ask(Job {
+            voice: voice(&here, WRITES),
+            language: Language::Pl,
+            text: "Tekst.".into(),
+            then: (),
+        });
+        let made = speech
+            .wait(Duration::from_secs(10))
+            .pop()
+            .unwrap()
+            .result
+            .unwrap();
+        let folder = made.parent().unwrap().to_path_buf();
+        assert!(folder.starts_with(std::env::temp_dir()), "{folder:?}");
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&folder).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
+        let _ = std::fs::remove_dir_all(&folder);
         let _ = std::fs::remove_dir_all(&here);
     }
 
     #[test]
     fn the_engines_run_on_a_thread_and_their_sounds_come_back_with_what_they_were_for() {
         let here = scratch("thread");
-        let mut speech = Speech::new(here.join("sounds"));
+        let mut speech = Speech::new();
+        speech.keep_in(here.join("sounds"));
         let voice = voice(&here, WRITES);
         for (n, text) in ["Jeden.", "Dwa."].into_iter().enumerate() {
             speech.ask(Job {

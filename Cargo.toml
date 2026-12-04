@@ -41,9 +41,9 @@ hidapi = { version = "2.6.7", default-features = false, features = ["linux-nativ
 ctrlc = { version = "3.5.3", features = ["termination"] }
 harfrust = { version = "0.16.2", default-features = false, features = ["libm"] }
 jpeg-encoder = { version = "0.7.1", default-features = false }
-# Opens picture files on Unix folder by folder without following links (`openat`), safely. Already in the build
-# through `ctrlc`; the feature `fs` is added.
-nix = { version = "0.30.1", default-features = false, features = ["fs", "net"] }
+# Opens picture files on Unix folder by folder without following links (`openat`), safely, and stops a speech engine
+# with what it started. Already in the build through `ctrlc`; the features `fs` and `signal` are added.
+nix = { version = "0.30.1", default-features = false, features = ["fs", "net", "signal"] }
 # The household's time zone (ADR 0018): the system's time zone database by name, and the offset of a zone at a time;
 # Unlicense OR MIT.
 jiff = "1.1.0"
