@@ -66,6 +66,16 @@ impl Identity {
                         )));
                     }
                 }
+                // A secret edited in by hand is held to what `set_secret` takes, so that what is sent is one line and
+                // what is said of a request can leave it out.
+                for (name, secret) in &document.secrets {
+                    if valid_secret_name(name).is_err() || !valid_secret(secret) {
+                        return Err(cannot(format!(
+                            "the secret '{name}' is not one this program takes: a name of one lower-case word, \
+                             and a value of one line, not empty"
+                        )));
+                    }
+                }
                 (document.pins, document.secrets)
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Default::default(),
@@ -86,7 +96,7 @@ impl Identity {
     /// Sets the secret of this name, and writes the file. A secret is one line, not empty.
     pub fn set_secret(&mut self, name: &str, value: &str) -> Result<(), String> {
         valid_secret_name(name)?;
-        if value.is_empty() || value.contains(['\r', '\n']) {
+        if !valid_secret(value) {
             return Err("a secret is one line, and not empty".into());
         }
         let before = self.secrets.insert(name.to_owned(), value.to_owned());
@@ -202,6 +212,11 @@ pub fn valid_secret_name(name: &str) -> Result<(), String> {
         .map_err(|_| format!("'{name}' cannot name a secret: one lower-case word, as `ha-token`"))
 }
 
+/// Whether a secret's value is one a request may send: one line, not empty.
+fn valid_secret(value: &str) -> bool {
+    !value.is_empty() && !value.contains(['\r', '\n'])
+}
+
 /// Checks that a PIN is [`PIN_DIGITS`] digits.
 pub fn valid_pin(pin: &str) -> Result<(), String> {
     if pin.len() == PIN_DIGITS && pin.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -311,6 +326,19 @@ mod tests {
         assert!(read.clear_secret("ha-token").unwrap());
         assert!(!read.clear_secret("ha-token").unwrap());
         assert_eq!(Identity::open(&folder).unwrap().secret("ha-token"), None);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_secret_edited_in_by_hand_is_held_to_the_same_rules() {
+        let folder = folder("by-hand");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(
+            folder.join(IDENTITY),
+            r#"{ "schema": 1, "secrets": { "hook": "" } }"#,
+        )
+        .unwrap();
+        assert!(Identity::open(&folder).is_err());
         let _ = std::fs::remove_dir_all(&folder);
     }
 }

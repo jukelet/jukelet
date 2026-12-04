@@ -1246,17 +1246,20 @@ rules:
 
 - `method` is one of `GET`, `POST`, `PUT`, `PATCH` and `DELETE`; `url` starts with `http://` or `https://` and names a
   host; `headers` and `body` are optional, and a `GET` has no body. A header's name is a token of HTTP, its value one
-  line; `Host`, `Content-Length`, `Transfer-Encoding`, `Connection` and `Upgrade` are set by the node and refused.
+  line, and a name is written once in any case; `Host`, `Content-Length`, `Transfer-Encoding`, `Connection` and
+  `Upgrade` are set by the node and refused.
 - `url`, a header's value and `body` may each be `{ secret: <name> }`: the whole value is then the secret of that
   name, which is kept in the identity data of the node's state folder (`identity.json`, beside the PINs), never in a
   configuration file, and set with `jukeletd secret <name> --state <folder>`, which reads it from standard input. A
   node reads the secrets when it starts. A URL that is a secret is checked when the request is sent.
 - The node sends a request on a thread of its own, at most eight at a time, and waits at most 10 s for the status of
   the answer; the body of the answer is not read. The request reaches the local network, as local integrations need,
-  but no address of the node's own machine, so that it cannot reach the node's API (threat model 4.11). Beyond 4.11,
+  but no loopback address, where the node's API listens (threat model 4.11). Beyond 4.11,
   a redirect is not followed: its status is the answer, so that a server cannot send the request, and the secrets in
   it, somewhere else.
-- The rule's other actions do not wait for the answer. What came of the request, the status of the answer or why
+- A rule sends its request once each time it fires, also when it fires on several stations at once, as a
+  `household` rule does; the station the log names is the first of them. The rule's other actions do not wait for the
+  answer. What came of the request, the status of the answer or why
   there was none, is said in the node's log and as the event `HttpRequestDone`; a request whose secret is not set is
   not sent. Nothing that is said of a request holds its secrets.
 - Incoming webhooks, a rule's `when: { webhook: … }`, are the second half of row C2.

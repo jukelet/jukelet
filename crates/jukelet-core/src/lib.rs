@@ -979,6 +979,9 @@ pub struct Core {
     occurred: Vec<(Occurrence, u8)>,
     /// While the actions of a rule run, how many rules in a row led to them, for what they set off; 0 otherwise.
     depth: u8,
+    /// The requests of rules asked for while the rules one occurrence set off fire, each by its rule: a request is
+    /// sent once each time its rule fires, not once on each station it fires on.
+    requested: BTreeSet<(ConfigKey, ConfigKey)>,
 }
 
 /// A station as the core runs it: what is the station's own rather than the household's (ADR 0013).
@@ -1223,6 +1226,7 @@ impl Core {
             timers: timer::Timers::default(),
             occurred: Vec::new(),
             depth: 0,
+            requested: BTreeSet::new(),
         };
         core.settle_ceilings();
         core
@@ -4246,6 +4250,7 @@ impl Core {
                 break;
             }
             for (occurrence, depth) in occurred {
+                self.requested.clear();
                 for (rule, s) in self.set_off(&occurrence) {
                     if depth > RULE_ROUNDS {
                         let rule = (self.rules.get(rule)).map(|rule| rule.key.clone());
@@ -4414,11 +4419,17 @@ impl Core {
                     timer: timer.clone(),
                 })],
             },
-            rules::Action::Request(request) => vec![Output::Effect(Effect::SendRequest {
-                rule: rule.clone(),
-                station,
-                request: request.clone(),
-            })],
+            // A rule that fires on several stations at once sends its request once, as on the first of them.
+            rules::Action::Request(request) => {
+                match self.requested.insert((rule.clone(), request.clone())) {
+                    true => vec![Output::Effect(Effect::SendRequest {
+                        rule: rule.clone(),
+                        station,
+                        request: request.clone(),
+                    })],
+                    false => Vec::new(),
+                }
+            }
             rules::Action::CancelTimer(timer) => match self.timers.cancel(&station, timer) {
                 Some(write) => {
                     self.keep(write);
