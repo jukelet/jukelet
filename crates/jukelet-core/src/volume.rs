@@ -13,7 +13,8 @@
 //!
 //! An announcement is heard no louder than a press on the station could make what plays: while one plays on an output
 //! whose volume is above the ceiling when it begins, the output is asked for the ceiling, and afterwards for the volume
-//! it had, unless the volume was changed meanwhile, by a key, a `volume.set` or elsewhere, which then stays.
+//! it had, unless the volume was changed meanwhile, by a key, a `volume.set` or elsewhere to one outside the way down,
+//! which then stays.
 
 use crate::{Effect, Event, Output, SurfaceId};
 use alloc::collections::{BTreeMap, BTreeSet};
@@ -76,6 +77,8 @@ struct Level {
 struct Held {
     /// The volume to go back to.
     was: u8,
+    /// The ceiling the volume was lowered to.
+    to: u8,
     /// Whether the volume was changed while the announcement played: then it stays.
     changed: bool,
 }
@@ -164,20 +167,23 @@ impl Volumes {
     /// An announcement plays on `output`. When it begins, a volume above the station's ceiling is lowered to it for as
     /// long as it plays; nothing for an output that no station plays on, or whose volume is not known.
     pub(crate) fn announced(&mut self, output: &ConfigKey) -> Vec<Output> {
-        if !self.announcing.insert(output.clone()) {
+        if self.announcing.contains(output) {
             return Vec::new();
         }
         let Some(ceiling) = self.ceilings.get(output).map(|ceiling| ceiling.percent) else {
             return Vec::new();
         };
-        let Some(heading) = self.heading(output).filter(|heading| *heading > ceiling) else {
+        // A volume not known yet is looked at again in the steps that follow, until the output reports it.
+        let Some(heading) = self.heading(output) else {
             return Vec::new();
         };
-        let Some(level) = self.outputs.get_mut(output) else {
+        self.announcing.insert(output.clone());
+        let Some(level) = self.outputs.get_mut(output).filter(|_| heading > ceiling) else {
             return Vec::new();
         };
         level.held = Some(Held {
             was: heading,
+            to: ceiling,
             changed: false,
         });
         level.pending = 0;
@@ -322,11 +328,11 @@ impl Volumes {
             return Vec::new();
         };
         let percent = percent.min(LOUDEST);
-        // While an announcement holds the volume down, a volume that is neither the answer to a call nor the one known
-        // was set elsewhere, and stays after it.
+        // While an announcement holds the volume down, a volume outside the way down, from the ceiling to the volume it
+        // was lowered from, was set elsewhere and stays after it. One on that way is taken for the output going down,
+        // or reporting late, whether or not the call waits: an output does not say who set its volume.
         if let Some(held) = &mut level.held
-            && level.asked.is_none()
-            && level.known != Some(percent)
+            && !(held.to..=held.was).contains(&percent)
         {
             held.changed = true;
         }
