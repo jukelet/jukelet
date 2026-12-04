@@ -888,6 +888,10 @@ export interface components {
             /** @constant */
             command: "explore";
             node: string;
+        } | {
+            /** @constant */
+            command: "open";
+            screen: string;
         };
         /** @description What a rule did, or what was done to it. */
         RuleDid: {

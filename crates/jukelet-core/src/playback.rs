@@ -1306,6 +1306,25 @@ impl<'a> OnOutput<'a> {
         self.playback.item(item).is_some_and(|item| item.artwork)
     }
 
+    /// The rule of `denials` that refuses to play `item`, as the node knows the item: with the containers its source
+    /// keeps it in (D99) and those it was listed through (D95), as the command gate checks it.
+    pub(crate) fn denial(
+        &self,
+        item: ItemId,
+        denials: &crate::rules::PlayDenials,
+    ) -> Option<crate::rules::Denial> {
+        if denials.is_empty() {
+            return None;
+        }
+        let ancestors = self.playback.ancestors(item);
+        denials.denial(&crate::rules::Played {
+            item,
+            item_type: self.playback.item(item).and_then(|known| known.item_type),
+            ancestors: &ancestors,
+            through: self.playback.through(item),
+        })
+    }
+
     /// Whether the item needs a connection that is away (ADR 0018).
     pub(crate) fn offline(&self, item: ItemId) -> bool {
         self.playback.offline(self.output, item)

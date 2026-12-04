@@ -578,6 +578,20 @@ impl Rules {
             })
     }
 
+    /// What `play: deny` says in the context: the restrictions that apply, with their rules, which the keys of a
+    /// station show before a press (D145).
+    pub fn play_denials(&self, facts: &Facts<'_>) -> PlayDenials {
+        let denies = (self.applying(facts))
+            .filter_map(|(rule, restriction)| match &restriction.limit {
+                Limit::PlayDeny(filter) => {
+                    Some((rule.key.clone(), restriction.feedback, filter.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        PlayDenials { denies }
+    }
+
     /// What `explore: deny` says in the context: the restrictions that apply, with their rules.
     pub fn exploration(&self, facts: &Facts<'_>) -> Exploration {
         let denies = (self.applying(facts))
@@ -611,6 +625,30 @@ impl Rules {
             }
         }
         lowest
+    }
+}
+
+/// The `play: deny` restrictions that apply in a context, with their rules in the order of their keys: what a station's
+/// keys show of a limit before they are pressed (D145).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PlayDenials {
+    denies: Vec<(ConfigKey, Feedback, ItemFilter)>,
+}
+
+impl PlayDenials {
+    /// Whether nothing is denied.
+    pub fn is_empty(&self) -> bool {
+        self.denies.is_empty()
+    }
+
+    /// The rule that refuses to play `played`, as [`Rules::denial`] says it in the same context.
+    pub fn denial(&self, played: &Played<'_>) -> Option<Denial> {
+        (self.denies.iter()).find_map(|(rule, feedback, filter)| {
+            filter.selects(played).then(|| Denial {
+                rule: rule.clone(),
+                feedback: *feedback,
+            })
+        })
     }
 }
 

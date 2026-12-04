@@ -2341,6 +2341,18 @@ impl Node {
                                  ({badge})"
                             ))
                         }
+                        // A screen a limit closes names the rule too (D145).
+                        Event::ScreenRefused {
+                            screen,
+                            rule,
+                            feedback,
+                            ..
+                        } => {
+                            let badge = feedback.badge.as_str();
+                            self.log.push(format!(
+                                "the rule '{rule}' closes the screen '{screen}' now; the key was refused ({badge})"
+                            ))
+                        }
                         Event::RuleFired { rule, station } => self.log.push(format!(
                             "the rule '{rule}' fired on the station '{station}'"
                         )),

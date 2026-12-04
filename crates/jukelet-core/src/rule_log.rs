@@ -154,6 +154,8 @@ pub enum Command {
     },
     /// To explore the node of a tree, `<source>` or `<source>/<node key>`, which the rule denies (D123).
     Explore { node: String },
+    /// To open the screen of the library, whose items the rule's limit all denies (D145).
+    Open { screen: String },
 }
 
 /// The writes that add the entries to the log, stamped with `now`.
