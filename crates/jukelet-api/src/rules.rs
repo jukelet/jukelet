@@ -191,7 +191,6 @@ pub enum Confidence {
     Uncertain,
 }
 
-/// What a rule did, or what was done to it.
 /// A step of a scene that a rule ran, by its name in the configuration, and what became of it (D130).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
@@ -200,6 +199,7 @@ pub struct SceneStep {
     pub outcome: Outcome,
 }
 
+/// What a rule did, or what was done to it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum RuleDid {
