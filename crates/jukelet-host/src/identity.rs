@@ -1,6 +1,8 @@
-//! The identity data of a node (F-PRF-4, D26): the PINs of its profiles, which are not configuration (ADR 0005,
-//! ADR 0006). They are kept as Argon2id hashes in the file [`IDENTITY`] of the node's state folder (ADR 0028), which
-//! is written whole and readable by the service's user only, and they are set with `jukeletd pin`.
+//! The identity data of a node (F-PRF-4, D26): the PINs of its profiles and the secrets its HTTP requests name
+//! (F-ACT-4, D45), which are not configuration (ADR 0005, ADR 0006, F-CFG-6). They are kept in the file [`IDENTITY`]
+//! of the node's state folder (ADR 0028), which is written whole and readable by the service's user only: the PINs as
+//! Argon2id hashes, set with `jukeletd pin`, and the secrets as they are, since a request sends them, set with
+//! `jukeletd secret`.
 
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
 use serde::{Deserialize, Serialize};
@@ -22,6 +24,9 @@ struct Document {
     /// The hash of each profile's PIN, by the key of the profile, in the form of the PHC string format.
     #[serde(default)]
     pins: BTreeMap<String, String>,
+    /// Each secret, by its name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    secrets: BTreeMap<String, String>,
 }
 
 /// The identity data of a node, as its file has them.
@@ -29,6 +34,7 @@ struct Document {
 pub struct Identity {
     path: PathBuf,
     pins: BTreeMap<String, String>,
+    secrets: BTreeMap<String, String>,
 }
 
 impl Identity {
@@ -41,7 +47,7 @@ impl Identity {
                 path.display()
             )
         };
-        let pins = match std::fs::read(&path) {
+        let (pins, secrets) = match std::fs::read(&path) {
             Ok(bytes) => {
                 let document: Document =
                     serde_json::from_slice(&bytes).map_err(|error| cannot(error.to_string()))?;
@@ -60,12 +66,44 @@ impl Identity {
                         )));
                     }
                 }
-                document.pins
+                (document.pins, document.secrets)
             }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Default::default(),
             Err(error) => return Err(cannot(error.to_string())),
         };
-        Ok(Self { path, pins })
+        Ok(Self {
+            path,
+            pins,
+            secrets,
+        })
+    }
+
+    /// The secret of this name, if one is set.
+    pub fn secret(&self, name: &str) -> Option<&str> {
+        self.secrets.get(name).map(String::as_str)
+    }
+
+    /// Sets the secret of this name, and writes the file. A secret is one line, not empty.
+    pub fn set_secret(&mut self, name: &str, value: &str) -> Result<(), String> {
+        valid_secret_name(name)?;
+        if value.is_empty() || value.contains(['\r', '\n']) {
+            return Err("a secret is one line, and not empty".into());
+        }
+        let before = self.secrets.insert(name.to_owned(), value.to_owned());
+        self.write().inspect_err(|_| match before {
+            Some(before) => drop(self.secrets.insert(name.to_owned(), before)),
+            None => drop(self.secrets.remove(name)),
+        })
+    }
+
+    /// Takes the secret of this name away and writes the file; says whether there was one.
+    pub fn clear_secret(&mut self, name: &str) -> Result<bool, String> {
+        let Some(before) = self.secrets.remove(name) else {
+            return Ok(false);
+        };
+        self.write()
+            .inspect_err(|_| drop(self.secrets.insert(name.to_owned(), before)))?;
+        Ok(true)
     }
 
     /// Whether the profile has a PIN.
@@ -118,6 +156,7 @@ impl Identity {
         let document = Document {
             schema: 1,
             pins: self.pins.clone(),
+            secrets: self.secrets.clone(),
         };
         let text = serde_json::to_vec_pretty(&document).map_err(|error| error.to_string())?;
         if let Some(folder) = self.path.parent() {
@@ -154,6 +193,13 @@ pub fn valid_profile(profile: &str) -> Result<(), String> {
     (profile.parse::<jukelet_domain::id::ConfigKey>())
         .map(drop)
         .map_err(|error| format!("'{profile}' is not the key of a profile: {error}"))
+}
+
+/// Checks that `name` can name a secret, as a request writes it: one lower-case word.
+pub fn valid_secret_name(name: &str) -> Result<(), String> {
+    (name.parse::<jukelet_domain::id::Slug>())
+        .map(drop)
+        .map_err(|_| format!("'{name}' cannot name a secret: one lower-case word, as `ha-token`"))
 }
 
 /// Checks that a PIN is [`PIN_DIGITS`] digits.
@@ -243,6 +289,28 @@ mod tests {
         .unwrap();
         let refused = Identity::open(&folder).unwrap_err();
         assert!(refused.contains("'mia' is not a hash"), "{refused}");
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_secret_is_kept_beside_the_pins_and_cleared() {
+        let folder = folder("secrets");
+        let mut identity = Identity::open(&folder).unwrap();
+        assert_eq!(identity.secret("ha-token"), None);
+        identity.set_pin("leo", "1234").unwrap();
+        identity
+            .set_secret("ha-token", "Bearer made-up-token")
+            .unwrap();
+        assert!(identity.set_secret("Not A Name", "x").is_err());
+        assert!(identity.set_secret("two-lines", "a\nb").is_err());
+        assert!(identity.set_secret("empty", "").is_err());
+        let read = Identity::open(&folder).unwrap();
+        assert_eq!(read.secret("ha-token"), Some("Bearer made-up-token"));
+        assert!(read.check_pin("leo", "1234"));
+        let mut read = read;
+        assert!(read.clear_secret("ha-token").unwrap());
+        assert!(!read.clear_secret("ha-token").unwrap());
+        assert_eq!(Identity::open(&folder).unwrap().secret("ha-token"), None);
         let _ = std::fs::remove_dir_all(&folder);
     }
 }

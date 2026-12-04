@@ -18,6 +18,7 @@ mod tests;
 use crate::cache::{Cache, Entry as Listed};
 use crate::clock::{Clock, Zone};
 use crate::connectivity::{Host, Probe};
+use crate::http;
 use crate::identity::Identity;
 use crate::pictures::{self as named, Origin as Had, Pictures};
 use jukelet_api::playback::Now;
@@ -30,8 +31,8 @@ use jukelet_core::series::{ListedEntry, ListedSeason};
 use jukelet_core::storage::{MemoryStore, Record, Store, StoreError};
 use jukelet_core::time::Confidence;
 use jukelet_core::{
-    Core, Effect, Event, Input, Output as CoreOutput, PinOutcome, PlayId, Setup, StationSetup,
-    SurfaceId, Transport,
+    Core, Effect, Event, Input, Output as CoreOutput, PinOutcome, PlayId, RequestOutcome, Setup,
+    StationSetup, SurfaceId, Transport,
 };
 use jukelet_domain::id::{ConfigKey, ItemId, Slug};
 use jukelet_domain::item::{Item, ItemType};
@@ -323,6 +324,9 @@ pub struct Node {
     /// The answers of the PIN checks, which run one at a time on a thread of their own; whether one runs, and those
     /// that wait for it, in the order they were asked for: one for each station at most that the core still waits for.
     pins: (mpsc::Sender<Input>, mpsc::Receiver<Input>),
+    /// The answers of the HTTP requests of rules, each sent on a thread of its own, and how many are on their way.
+    requests: (mpsc::Sender<Input>, mpsc::Receiver<Input>),
+    sending: Arc<std::sync::atomic::AtomicUsize>,
     checking: bool,
     waiting: VecDeque<PinJob>,
     /// Whether the node gives the core what it kept before, when a lock that comes back is not a new one.
@@ -641,6 +645,8 @@ impl Node {
             store,
             identity: None,
             pins: mpsc::channel(),
+            requests: mpsc::channel(),
+            sending: Arc::default(),
             checking: false,
             waiting: VecDeque::new(),
             restoring: false,
@@ -843,6 +849,98 @@ impl Node {
                     "the profile '{key}' asks for a PIN and has none: a device cannot switch to it until one is set \
                      with `jukeletd pin {key} --state <folder>` and the node is started again"
                 ));
+            }
+        }
+    }
+
+    /// Sends the configuration's HTTP request `request` that the rule `rule` asked for on `station` (F-ACT-4), on a
+    /// thread of its own, with the secrets it names, at most [`SENDING_AT_ONCE`] at a time; the answer is given to the
+    /// core as it comes. A request that cannot be sent is answered at once: a secret that is not set, a URL that is a
+    /// secret and not one a request may have, or too many on their way. The reason never holds a secret.
+    fn send_request(
+        &mut self,
+        rule: ConfigKey,
+        station: ConfigKey,
+        request: ConfigKey,
+    ) -> Option<Input> {
+        let failed = |reason: String| {
+            Some(Input::RequestDone {
+                rule: rule.clone(),
+                station: station.clone(),
+                request: request.clone(),
+                outcome: RequestOutcome::Failed { reason },
+            })
+        };
+        let Some(written) = self.config.requests.get(&request) else {
+            return failed("the configuration has no such request any more".into());
+        };
+        let (outgoing, secrets) = match fill_in(written, self.identity.as_deref()) {
+            Ok(filled) => filled,
+            Err(reason) => return failed(reason),
+        };
+        let sending = self.sending.clone();
+        if sending.fetch_add(1, std::sync::atomic::Ordering::AcqRel) >= SENDING_AT_ONCE {
+            sending.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+            return failed(format!(
+                "{SENDING_AT_ONCE} requests were on their way and had not been answered"
+            ));
+        }
+        let sender = self.requests.0.clone();
+        let done = {
+            let (rule, station, request) = (rule.clone(), station.clone(), request.clone());
+            move |outcome| Input::RequestDone {
+                rule,
+                station,
+                request,
+                outcome,
+            }
+        };
+        let started = std::thread::Builder::new()
+            .name("jukelet-request".into())
+            .spawn(move || {
+                let outcome = match http::send(&outgoing) {
+                    Ok(status) => RequestOutcome::Answered { status },
+                    Err(reason) => RequestOutcome::Failed {
+                        reason: redacted(reason, &secrets),
+                    },
+                };
+                // The answer is in the channel before the request stops counting, so that one that waits for none to
+                // be on its way finds every answer there.
+                let _ = sender.send(done(outcome));
+                sending.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+            });
+        match started {
+            Ok(_) => None,
+            Err(error) => {
+                self.sending
+                    .fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+                failed(format!("no thread could be started to send it: {error}"))
+            }
+        }
+    }
+
+    /// Gives the core the answers of the HTTP requests that came.
+    fn take_requests(&mut self) {
+        while let Ok(answer) = self.requests.1.try_recv() {
+            self.step(answer);
+        }
+    }
+
+    /// Waits until the HTTP requests on their way have been answered, at most `timeout`, and gives the core their
+    /// answers. For tests only, with the feature `test-support`: it blocks the node's thread.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn wait_for_requests(&mut self, timeout: Duration) {
+        let until = std::time::Instant::now() + timeout;
+        loop {
+            let on_their_way = self.sending.load(std::sync::atomic::Ordering::Acquire);
+            self.take_requests();
+            if on_their_way == 0 {
+                return;
+            }
+            let left = until.saturating_duration_since(std::time::Instant::now());
+            match self.requests.1.recv_timeout(left) {
+                Ok(answer) => self.step(answer),
+                Err(_) => return,
             }
         }
     }
@@ -1650,6 +1748,7 @@ impl Node {
         self.fetch_artwork(ARTWORK_AT_ONCE);
         self.take_pictures();
         self.take_pin_checks();
+        self.take_requests();
         let mut handled = 0;
         loop {
             // Taken out in its own statement, so that the queue is free while the report is handled.
@@ -2018,6 +2117,21 @@ impl Node {
                                  skipped"
                             ),
                         }),
+                        Event::HttpRequestDone {
+                            rule,
+                            station,
+                            request,
+                            outcome,
+                        } => self.log.push(match outcome {
+                            RequestOutcome::Answered { status } => format!(
+                                "the request '{request}' of the rule '{rule}' on the station '{station}' was \
+                                 answered with HTTP {status}"
+                            ),
+                            RequestOutcome::Failed { reason } => format!(
+                                "the request '{request}' of the rule '{rule}' on the station '{station}' had no \
+                                 answer: {reason}"
+                            ),
+                        }),
                         Event::RuleChainCut { rule, station } => self.log.push(format!(
                             "the rule '{rule}' was set off on the station '{station}' by rules that set one another \
                              off; it did not fire"
@@ -2291,6 +2405,15 @@ impl Node {
                 }
                 CoreOutput::Effect(Effect::ListSeries { series }) => {
                     self.list_series(series, Duration::ZERO);
+                }
+                CoreOutput::Effect(Effect::SendRequest {
+                    rule,
+                    station,
+                    request,
+                }) => {
+                    if let Some(answer) = self.send_request(rule, station, request) {
+                        checked.push(answer);
+                    }
                 }
             }
         }
@@ -3655,6 +3778,112 @@ impl Node {
 /// not part of it; it moves only what a device is sent (see [`for_device`]).
 fn profile_of(station: &Station, size: u16) -> Profile {
     Profile::hiding(size, station.hidden_edge)
+}
+
+/// How many HTTP requests of rules may be on their way at once; one more is not sent, and the log says so.
+const SENDING_AT_ONCE: usize = 8;
+
+/// A request of the configuration with its secrets filled in from the identity data, and the secrets it holds, so
+/// that what is said of it can leave them out; or why it cannot be sent.
+fn fill_in(
+    written: &jukelet_core::request::Request,
+    identity: Option<&Identity>,
+) -> Result<(http::Outgoing, Vec<String>), String> {
+    use jukelet_core::request::Value;
+    let mut secrets = Vec::new();
+    let mut value = |value: &Value| -> Result<String, String> {
+        match value {
+            Value::Text(text) => Ok(text.clone()),
+            Value::Secret(name) => {
+                let found = identity.and_then(|identity| identity.secret(name.as_str()));
+                match (found, identity) {
+                    (Some(secret), _) => {
+                        secrets.push(secret.to_owned());
+                        Ok(secret.to_owned())
+                    }
+                    (None, Some(_)) => Err(format!(
+                        "the secret '{name}' is not set: set it with `jukeletd secret {name} --state <folder>` and \
+                         start the node again, which reads secrets when it starts"
+                    )),
+                    (None, None) => Err(format!(
+                        "the secret '{name}' cannot be read: the node runs without a state folder"
+                    )),
+                }
+            }
+        }
+    };
+    let url = value(&written.url)?;
+    let mut headers = Vec::new();
+    for (name, written) in &written.headers {
+        headers.push((name.clone(), value(written)?));
+    }
+    let body = written.body.as_ref().map(&mut value).transpose()?;
+    if matches!(written.url, Value::Secret(_)) {
+        jukelet_core::request::check_url(&url)
+            .map_err(|_| "the URL its secret holds is not one a request may have: http:// or https:// and a host".to_owned())?;
+    }
+    if (headers.iter()).any(|(_, value)| value.contains(['\r', '\n'])) {
+        return Err("a header's value is one line".into());
+    }
+    let outgoing = http::Outgoing {
+        method: written.method,
+        url,
+        headers,
+        body,
+    };
+    Ok((outgoing, secrets))
+}
+
+/// `reason` with every secret in it left out.
+fn redacted(mut reason: String, secrets: &[String]) -> String {
+    for secret in secrets {
+        reason = reason.replace(secret.as_str(), "[secret]");
+    }
+    reason
+}
+
+#[cfg(test)]
+mod request_tests {
+    use super::*;
+    use jukelet_core::request::{Method, Request, Value};
+
+    #[test]
+    fn what_is_said_of_a_request_leaves_its_secrets_out() {
+        let secrets = vec!["s3cr3t-made-up".to_owned()];
+        assert_eq!(
+            redacted(
+                "http://hooks.example/s3cr3t-made-up refused".into(),
+                &secrets
+            ),
+            "http://hooks.example/[secret] refused"
+        );
+    }
+
+    #[test]
+    fn a_url_that_is_a_secret_is_checked_when_it_is_filled_in() {
+        let folder = std::env::temp_dir().join(format!("jukelet-fill-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let mut identity = Identity::open(&folder).unwrap();
+        identity
+            .set_secret("hook", "ftp://hooks.example/x")
+            .unwrap();
+        let request = Request {
+            method: Method::Get,
+            url: Value::Secret("hook".parse().unwrap()),
+            headers: Vec::new(),
+            body: None,
+        };
+        let refused = fill_in(&request, Some(&identity)).unwrap_err();
+        assert!(!refused.contains("hooks.example"), "{refused}");
+        identity
+            .set_secret("hook", "https://hooks.example/x")
+            .unwrap();
+        let (outgoing, secrets) = fill_in(&request, Some(&identity)).unwrap();
+        assert_eq!(outgoing.url, "https://hooks.example/x");
+        assert_eq!(secrets, ["https://hooks.example/x"]);
+        assert!(fill_in(&request, None).is_err());
+        let _ = std::fs::remove_dir_all(&folder);
+    }
 }
 
 /// A PIN to check against the identity data.

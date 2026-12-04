@@ -18,6 +18,7 @@ Usage: jukeletd demo [--port <port>] [--dir <folder>]
        jukeletd run <configuration> [--state <folder>] [--port <port>] [--media <address>:<port>]
                     [--untrusted-clock]
        jukeletd pin <profile> --state <folder> [--clear]
+       jukeletd secret <name> --state <folder> [--clear]
        jukeletd query <name> [<key>=<value> ...] [--node <address>:<port>]
        jukeletd --version
 
@@ -52,6 +53,11 @@ Usage: jukeletd demo [--port <port>] [--dir <folder>]
                  the node's state folder, readable only by the user who runs it, which should be the
                  user the node runs as. The key is not checked against the configuration. With --clear,
                  take the profile's PIN away. A node reads the PINs when it starts.
+  secret         Set a secret that an HTTP request of the configuration names as `{ secret: <name> }`: one
+                 line, read from the first line of standard input, not shown when that is a terminal,
+                 kept as it is in identity.json in the node's state folder, beside the PINs, and never
+                 in a configuration file. The name is not checked against the configuration. With
+                 --clear, take the secret away. A node reads the secrets when it starts.
   query          Ask a running node's API one of its queries, with its parameters as key=value, and
                  print the answer as JSON: `jukeletd query station.blocked station=living-room`.
                  The queries are those of schemas/openapi.json.
@@ -80,6 +86,11 @@ enum Command {
     Help,
     Pin {
         profile: String,
+        state: PathBuf,
+        clear: bool,
+    },
+    Secret {
+        name: String,
         state: PathBuf,
         clear: bool,
     },
@@ -112,7 +123,7 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
             }
             Ok(Command::Demo { port, folder })
         }
-        Some("pin") => {
+        Some(command @ ("pin" | "secret")) => {
             let (mut profile, mut state, mut clear) = (None, None, false);
             while let Some(option) = arguments.next() {
                 match option {
@@ -122,11 +133,23 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
                     }
                     "--clear" => clear = true,
                     option if option.starts_with('-') => {
-                        return Err(format!("pin has no option '{option}'"));
+                        return Err(format!("{command} has no option '{option}'"));
                     }
                     key if profile.is_none() => profile = Some(key.to_owned()),
-                    extra => return Err(format!("pin takes one profile; '{extra}' is one more")),
+                    extra if command == "pin" => {
+                        return Err(format!("pin takes one profile; '{extra}' is one more"));
+                    }
+                    extra => return Err(format!("secret takes one name; '{extra}' is one more")),
                 }
+            }
+            if command == "secret" {
+                return Ok(Command::Secret {
+                    name: profile.ok_or("secret needs the name of a secret")?,
+                    state: state.ok_or(
+                        "secret needs --state: the node's state folder, where secrets are kept",
+                    )?,
+                    clear,
+                });
             }
             Ok(Command::Pin {
                 profile: profile.ok_or("pin needs the key of a profile")?,
@@ -329,6 +352,12 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         }
+        Ok(Command::Secret { name, state, clear }) => {
+            if let Err(problem) = secret(&name, &state, clear) {
+                eprintln!("jukeletd: {problem}");
+                return ExitCode::FAILURE;
+            }
+        }
         Ok(Command::Query {
             name,
             parameters,
@@ -381,6 +410,39 @@ fn pin(profile: &str, state: &std::path::Path, clear: bool) -> Result<(), String
     println!(
         "The profile '{profile}' has a new PIN. Its key is not checked against the configuration: it is the key \
          of the profile whose configuration says `switch: {{ pin: required }}`."
+    );
+    Ok(())
+}
+
+/// Sets or clears a secret of the identity data in the state folder `state` (F-ACT-4, D45).
+fn secret(name: &str, state: &std::path::Path, clear: bool) -> Result<(), String> {
+    use jukelet_host::identity::{Identity, valid_secret_name};
+    valid_secret_name(name)?;
+    let mut identity = Identity::open(state)?;
+    if clear {
+        let had = identity.clear_secret(name)?;
+        println!(
+            "{}",
+            match had {
+                true => format!("There is no secret '{name}' now."),
+                false => format!("There was no secret '{name}'."),
+            }
+        );
+        return Ok(());
+    }
+    // From a terminal the secret is not shown as it is typed; from a pipe it is read as it is.
+    let line = if std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+        eprint!("Secret '{name}' (one line, not shown): ");
+        rpassword::read_password()
+    } else {
+        let mut line = String::new();
+        std::io::stdin().read_line(&mut line).map(|_| line)
+    }
+    .map_err(|error| format!("the secret cannot be read from standard input: {error}"))?;
+    identity.set_secret(name, line.trim_end_matches(['\r', '\n']))?;
+    println!(
+        "The secret '{name}' is set. Its name is not checked against the configuration: it is the name a request \
+         writes as `{{ secret: {name} }}`. A node that runs reads it when it starts again."
     );
     Ok(())
 }
@@ -545,5 +607,28 @@ mod tests {
             command("run a.yaml --dir x"),
             Err("run has no option '--dir'".into())
         );
+    }
+
+    #[test]
+    fn a_secret_is_named_and_kept_in_the_state_folder() {
+        assert_eq!(
+            command("secret ha-token --state /var/lib/jukelet"),
+            Ok(Command::Secret {
+                name: "ha-token".into(),
+                state: "/var/lib/jukelet".into(),
+                clear: false,
+            })
+        );
+        assert_eq!(
+            command("secret ha-token --clear --state s"),
+            Ok(Command::Secret {
+                name: "ha-token".into(),
+                state: "s".into(),
+                clear: true,
+            })
+        );
+        assert!(command("secret ha-token").is_err());
+        assert!(command("secret a b --state s").is_err());
+        assert!(command("secret --state s").is_err());
     }
 }
