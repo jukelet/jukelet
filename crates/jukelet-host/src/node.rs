@@ -1029,16 +1029,17 @@ impl Node {
         });
         // A newer one of its kind takes the place of an older one, also when it fails at once: the older is not made if
         // its turn has not come, and not announced if it has.
-        self.asked += 1;
-        let mut said = said;
-        said.number = self.asked;
-        let wanted = Arc::new(std::sync::atomic::AtomicBool::new(made.is_ok()));
         let at = (said.output.clone(), said.kind.clone());
-        if let Some((_, older)) = self.speaking.insert(at, (said.number, wanted.clone())) {
+        if let Some((_, older)) = self.speaking.remove(&at) {
             older.store(false, std::sync::atomic::Ordering::Release);
         }
         match made {
             Ok((voice, text)) => {
+                self.asked += 1;
+                let mut said = said;
+                said.number = self.asked;
+                let wanted = Arc::new(std::sync::atomic::AtomicBool::new(true));
+                self.speaking.insert(at, (said.number, wanted.clone()));
                 self.speech.ask(Job {
                     voice,
                     language,

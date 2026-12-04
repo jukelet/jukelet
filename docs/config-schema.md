@@ -1350,7 +1350,9 @@ speech:
   not made again, also after a restart. A sound is on the disk before it has its name, and a kept one that is no WAV
   file is made again. At most 200 sounds are kept, and the one used longest ago goes first. Without a state folder
   the sounds are kept in a folder of the system's temporary folder that the node makes at its first sound, under a
-  random name, which only its user may enter, and which it removes when it ends.
+  random name, which only its user may enter, and which it removes when it ends. A sound is known by the command,
+  not by the model it names: after a voice's model is replaced at the same path, empty `speech/` so that the new
+  model is heard.
 - An engine that cannot be started, ends with an error, does not finish in time or writes no WAV file is said in
   the log with the last line of its error output, and the announcement is not spoken. An engine stopped for its
   timeout is stopped with every process it started; one that ends by itself is trusted to end what it started.
