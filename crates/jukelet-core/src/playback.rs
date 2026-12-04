@@ -71,6 +71,10 @@ pub(crate) struct Playback {
     /// What started, ended and stopped being heard on the outputs since the core last took it, for the rules'
     /// triggers (D100).
     lived: Vec<Lived>,
+    /// While the core runs the actions of a rule, how many rules in a row led to them; 0 otherwise. A session such an
+    /// action starts or stops carries it, so that rules that set one another off through what plays are cut however
+    /// many steps the output's reports take (D100).
+    pub(crate) cause: u8,
     /// The next item of a session's queue, when its item came to its end, for the core to play. One is enough: each
     /// input reports about one output, so at most one session ends in a step; an input that ends several at once
     /// would need a list.
@@ -181,6 +185,8 @@ pub(crate) struct Lived {
     pub(crate) output: ConfigKey,
     pub(crate) item: ItemId,
     pub(crate) event: PlaybackEvent,
+    /// How many rules in a row led to it: 0 for what a press, the API or the output itself did.
+    pub(crate) depth: u8,
 }
 
 /// How a request ended, which decides whether a press on play and pause plays it again ([`Replay`]).
@@ -274,6 +280,8 @@ pub(crate) struct Session {
     /// Whether the output no longer holds its request, which an announcement's clip replaced: reports about it are
     /// passed over, and a paused one that is going on plays again from where it is.
     detached: bool,
+    /// How many rules in a row led to it, or to its stop: what its start and its end set off carry it (D100).
+    depth: u8,
     /// The number of the request that started it, which names the session: it stays when the session is played again
     /// after an announcement.
     pub(crate) started: u64,
@@ -395,6 +403,7 @@ impl Playback {
             last: BTreeMap::new(),
             notes: Vec::new(),
             lived: Vec::new(),
+            cause: 0,
             following: None,
             network_away: false,
             internet_away: false,
@@ -529,6 +538,7 @@ impl Playback {
                     output: output.clone(),
                     item: session.asked.item,
                     event: PlaybackEvent::Stopped,
+                    depth: 0,
                 });
             }
             Self::ended(&mut self.last, output, Ending::Ended);
@@ -626,6 +636,7 @@ impl Playback {
                     output: output.clone(),
                     item: replaced.asked.item,
                     event: PlaybackEvent::Stopped,
+                    depth: self.cause,
                 });
             }
         }
@@ -657,6 +668,7 @@ impl Playback {
             tracked: true,
             interrupted: false,
             detached: false,
+            depth: self.cause,
         });
         let mut outputs: Vec<Output> = clip.into_iter().collect();
         outputs.extend([
@@ -713,6 +725,8 @@ impl Playback {
             }
             Some(mut current) => {
                 current.stopping = true;
+                // Its end is what the stop did, and carries what led to the stop.
+                current.depth = self.cause;
                 attached.playing = Some(current);
                 vec![Output::Effect(Effect::Stop { output })]
             }
@@ -804,6 +818,7 @@ impl Playback {
                     output: output.clone(),
                     item,
                     event: PlaybackEvent::Started,
+                    depth: current.depth,
                 });
             }
             current.audible = Some(state);
@@ -843,6 +858,7 @@ impl Playback {
                     output: output.clone(),
                     item,
                     event,
+                    depth: current.depth,
                 });
             }
             // An item that came to its end is followed by the next of its queue, for the session's owner.

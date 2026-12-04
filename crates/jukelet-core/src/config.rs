@@ -2929,7 +2929,8 @@ fn rule_setups(
             ("when-uncertain", written.when_uncertain.is_some()),
             ("catch-up", written.catch_up.is_some()),
         ] {
-            if given && !timed && written.when.is_some() {
+            // A trigger that is wrong says so itself.
+            if given && trigger.is_some() && !timed {
                 wrong(
                     format!("{at}.{field}"),
                     format!(
