@@ -22,13 +22,19 @@ use serde_json::{Value as Json, json};
 const DECK: SurfaceId = SurfaceId(1);
 const SONG: &str = "itm_0000000000000000000000000a";
 const RADIO: &str = "itm_0000000000000000000000000b";
+const ALBUM: &str = "itm_0000000000000000000000000c";
 
 const SONG_KEY: usize = 0;
 const RADIO_KEY: usize = 1;
 const WHAT_KEY: usize = 2;
-const BACK_KEY: usize = 3;
 const NAMED_KEY: usize = 4;
 const STEPS_KEY: usize = 5;
+const ALBUM_KEY: usize = 6;
+/// The slot of the template, last in the first row.
+const SLOT_KEY: usize = 7;
+const SAID_KEY: usize = 8;
+/// A key no placement takes.
+const EMPTY_KEY: usize = 12;
 
 fn id(text: &str) -> ItemId {
     text.parse().unwrap()
@@ -42,7 +48,7 @@ fn output() -> ConfigKey {
     key("speaker/one")
 }
 
-fn item(item: &str, title: &str, live: bool) -> Item {
+fn item(item: &str, title: &str, live: bool, item_type: ItemType) -> Item {
     Item {
         id: id(item),
         title: title.into(),
@@ -52,7 +58,7 @@ fn item(item: &str, title: &str, live: bool) -> Item {
             encoding: Encoding::default(),
             live,
         }],
-        item_type: Some(ItemType::Track),
+        item_type: Some(item_type),
         has_children: false,
         artwork: false,
         policy: Default::default(),
@@ -89,10 +95,16 @@ fn document() -> Json {
                             { "do": "say.now-playing" },
                             { "do": "volume.set", "with": { "percent": 20 } }
                         ] }
-                    }
+                    },
+                    "album": { "order": 7, "item": ALBUM },
+                    "said": { "order": 8, "action": "say.tile-name", "label": "Bajki" }
                 }
             }
         },
+        "templates": { "keys": { "slots": {
+            "what": { "anchor": "row 1, last", "action": "say.now-playing" }
+        } } },
+        "household": { "layout-template": "keys" },
         "speech": { "voices": { "fake": { "command": ["fake", "{output}"] } } }
     })
 }
@@ -110,9 +122,12 @@ fn start(config: &Config) -> Core {
             light: None,
         }],
         screens: config.screens.clone(),
+        // The song is a file, as the local files give every sound; the radio a live stream; the album a service's,
+        // played as one request.
         items: vec![
-            item(SONG, "Kołysanka", false),
-            item(RADIO, "Radio Zet", true),
+            item(SONG, "Kołysanka", false, ItemType::File),
+            item(RADIO, "Radio Zet", true, ItemType::Track),
+            item(ALBUM, "Kind of Blue", false, ItemType::Album),
         ],
         transformers: Vec::new(),
         behaviours: config.behaviours.clone(),
@@ -134,7 +149,7 @@ fn start(config: &Config) -> Core {
     });
     core.step(Input::SurfaceAttached {
         surface: DECK,
-        grid: Grid::new(1, 8).unwrap(),
+        grid: Grid::new(2, 8).unwrap(),
         name: "deck".into(),
         station: key("hall"),
     });
@@ -285,7 +300,7 @@ fn a_live_stream_that_names_nothing_does_not_tell_and_a_track_says_its_title_in_
         said(&press(&mut core, WHAT_KEY)),
         song(Message::new(NOW_PLAYING).with("title", text("Kołysanka")))
     );
-    // A track keeps the title the household knows it by, whatever its tags say, and takes the artist they name.
+    // A file keeps the title the household knows it by, whatever its tags say, and takes the artist they name.
     told(&mut core, song_play, Some("Track 01"), Some("Brahms"));
     assert_eq!(
         said(&press(&mut core, WHAT_KEY)),
@@ -293,6 +308,25 @@ fn a_live_stream_that_names_nothing_does_not_tell_and_a_track_says_its_title_in_
             Message::new(NOW_PLAYING_BY)
                 .with("title", text("Kołysanka"))
                 .with("artist", text("Brahms"))
+        )
+    );
+}
+
+#[test]
+fn an_album_played_as_one_request_is_named_by_the_output_and_a_slot_asks_too() {
+    let mut core = start(&config(document()));
+    let play = play(&mut core, ALBUM_KEY);
+    assert_eq!(
+        said(&press(&mut core, SLOT_KEY)),
+        song(Message::new(NOW_PLAYING).with("title", text("Kind of Blue")))
+    );
+    told(&mut core, play, Some("So What"), Some("Miles Davis"));
+    assert_eq!(
+        said(&press(&mut core, SLOT_KEY)),
+        song(
+            Message::new(NOW_PLAYING_BY)
+                .with("title", text("So What"))
+                .with("artist", text("Miles Davis"))
         )
     );
 }
@@ -356,10 +390,15 @@ fn a_long_press_under_speak_name_says_the_keys_name_and_does_not_do_what_it_does
     assert_eq!(said(&outputs), name("Radio"));
     assert!(!plays(&outputs));
 
-    // A key drawn without words has no name to say: it is marked as refused.
-    let outputs = long_press(&mut core, BACK_KEY);
+    // A key drawn with an icon alone has no name to say: it is marked as refused.
+    let outputs = long_press(&mut core, WHAT_KEY);
     assert_eq!(said(&outputs), []);
     assert!(refused(&outputs), "{outputs:?}");
+
+    // A key that shows nothing does nothing, as a press on it does.
+    let outputs = long_press(&mut core, EMPTY_KEY);
+    assert_eq!(said(&outputs), []);
+    assert!(!refused(&outputs), "{outputs:?}");
 
     // A press still does what the key does.
     assert!(plays(&press(&mut core, SONG_KEY)));
@@ -386,4 +425,7 @@ fn a_gesture_bound_to_say_tile_name_says_the_keys_name() {
     }));
     assert_eq!(said(&outputs), name("Kołysanki"), "{outputs:?}");
     assert!(!plays(&outputs));
+
+    // And a placement's own action.
+    assert_eq!(said(&press(&mut core, SAID_KEY)), name("Bajki"));
 }
