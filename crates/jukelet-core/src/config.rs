@@ -1639,8 +1639,6 @@ fn step(
     }
 }
 
-/// A time span as configuration writes it, in seconds: a whole number and `s`, `m` or `h`. Whether spans and
-/// times of day stay text is an open point of the schema; this reads the form its draft uses.
 /// Whether a language is written as a language tag: a primary subtag of two or three letters, then subtags of letters
 /// and digits after hyphens (`pl`, `en-GB`, `sr-Latn`); a problem at `path` says so where it is not. A language the
 /// alphabets do not know is no problem: it searches with the default alphabet, and the host says so (D120).
@@ -1666,6 +1664,8 @@ fn language(path: &str, written: &str, problem: &mut impl FnMut(String, String))
     valid
 }
 
+/// A time span as configuration writes it, in seconds: a whole number and `s`, `m` or `h`. Whether spans and
+/// times of day stay text is an open point of the schema; this reads the form its draft uses.
 fn seconds(written: &str) -> Option<u32> {
     let unit = written.chars().last()?;
     let digits = written.strip_suffix(unit)?;

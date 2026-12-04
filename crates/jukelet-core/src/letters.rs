@@ -157,11 +157,20 @@ impl Alphabet {
     }
 }
 
-/// The base letters `bases` in at most `most` groups of letters that follow one another, as even as they can be, each
-/// labelled with its letters (D121): a screen that has room for no more keys than that shows the groups.
+/// The base letters `bases` in as many groups of letters that follow one another as `most` keys allow, one letter
+/// each at least, whose sizes differ by one at most, the larger first; each labelled with its letters (D121): a screen
+/// that has room for no more keys than that shows the groups.
 pub fn groups(bases: &[String], most: usize) -> Vec<String> {
-    let size = bases.len().div_ceil(most.max(1)).max(1);
-    bases.chunks(size).map(|group| group.concat()).collect()
+    let count = most.max(1).min(bases.len());
+    let mut groups = Vec::with_capacity(count);
+    let mut rest = bases;
+    for group in 0..count {
+        let size = bases.len() / count + usize::from(group < bases.len() % count);
+        let (taken, left) = rest.split_at(size);
+        groups.push(taken.concat());
+        rest = left;
+    }
+    groups
 }
 
 /// The words of a name, each as its characters in capitals.
@@ -276,8 +285,13 @@ mod tests {
             groups(&bases, 9),
             ["ABC", "DEF", "GHI", "JKL", "MNO", "PQR", "STU", "VWX", "YZ"]
         );
-        assert_eq!(groups(&bases, 5).len(), 5);
+        assert_eq!(
+            groups(&bases, 5),
+            ["ABCDEF", "GHIJK", "LMNOP", "QRSTU", "VWXYZ"]
+        );
+        assert_eq!(groups(&bases[..7], 6), ["AB", "C", "D", "E", "F", "G"]);
         assert_eq!(groups(&bases[..2], 5), ["A", "B"]);
+        assert!(groups(&[], 5).is_empty());
         assert_eq!(groups(&bases, 0), vec![bases.concat()]);
     }
 }
