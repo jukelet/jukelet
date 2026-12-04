@@ -1,10 +1,12 @@
 //! The node's own audio output on a speaker of the test's: what it is handed, how much of it is heard, and what
 //! the host is told.
 
-use jukelet_plugin_api::output::{Device, NowPlaying, Output, PlayRequest, Position, Transport};
+use jukelet_plugin_api::output::{
+    Clip, Device, NowPlaying, Output, Overlay, PlayRequest, Position, Transport,
+};
 use jukelet_plugin_api::types::{Encoding, Error, HttpStream, LocalFile, PlayableForm};
 use jukelet_plugin_local_output::decode::Chunk;
-use jukelet_plugin_local_output::player::Speaker;
+use jukelet_plugin_local_output::player::{DUCKED, Speaker, amplitude};
 use jukelet_plugin_local_output::{DEVICE, LocalOutput};
 use jukelet_sdk::{Recorder, Reported, output};
 use std::io::{Read, Write};
@@ -24,6 +26,11 @@ struct Heard {
     broken: Option<String>,
     /// Whether the speaker holds what it was handed.
     held: bool,
+    /// The same of the second channel, for a clip.
+    clip_appended: Duration,
+    clip_heard: Duration,
+    clip_amplitude: f32,
+    clips: usize,
 }
 
 #[derive(Clone, Default)]
@@ -34,6 +41,18 @@ impl Ear {
     fn listen(&self, time: Duration) {
         let mut heard = self.0.lock().unwrap();
         heard.heard = (heard.heard + time).min(heard.appended);
+    }
+
+    /// Lets the whole of the clip appended be heard.
+    fn listen_to_clip(&self) {
+        let mut heard = self.0.lock().unwrap();
+        heard.clip_heard = heard.clip_appended;
+    }
+
+    /// The amplitudes of what plays and of the clip.
+    fn amplitudes(&self) -> (f32, f32) {
+        let heard = self.0.lock().unwrap();
+        (heard.amplitude, heard.clip_amplitude)
     }
 }
 
@@ -63,6 +82,26 @@ impl Speaker for Ear {
     }
     fn broken(&mut self) -> Option<String> {
         self.0.lock().unwrap().broken.take()
+    }
+    fn begin_clip(&mut self) {
+        let mut heard = self.0.lock().unwrap();
+        heard.clip_appended = Duration::ZERO;
+        heard.clip_heard = Duration::ZERO;
+        heard.clips += 1;
+    }
+    fn append_clip(&mut self, chunk: Chunk) {
+        self.0.lock().unwrap().clip_appended += chunk.duration();
+    }
+    fn clip_heard(&self) -> Duration {
+        self.0.lock().unwrap().clip_heard
+    }
+    fn set_clip_amplitude(&mut self, amplitude: f32) {
+        self.0.lock().unwrap().clip_amplitude = amplitude;
+    }
+    fn silence_clip(&mut self) {
+        let mut heard = self.0.lock().unwrap();
+        heard.clip_appended = Duration::ZERO;
+        heard.clip_heard = Duration::ZERO;
     }
 }
 
@@ -741,5 +780,112 @@ fn a_station_busy_when_opened_again_is_asked_once_more() {
         started.elapsed() < Duration::from_secs(2),
         "{:?}",
         started.elapsed()
+    );
+}
+
+fn clip(play: u64, form: PlayableForm) -> Clip {
+    Clip {
+        play,
+        form,
+        title: "Dinner is ready".into(),
+    }
+}
+
+/// `duck` (ADR 0021): a clip sounds on the second channel at the volume, what plays is lowered to a third of it and goes
+/// on under its own number, and it is raised again when the clip was heard.
+#[test]
+fn a_clip_is_heard_over_what_plays_which_is_lowered_and_raised_again() {
+    let mut machine = machine();
+    let devices = machine.output.devices().unwrap();
+    assert!(devices[0].announce.duck && !devices[0].announce.native_overlay);
+    machine
+        .output
+        .play(DEVICE.into(), request(4, file(&wav("under.wav", 30.0))))
+        .unwrap();
+    machine.settle();
+    let full = amplitude(40);
+    assert_eq!(machine.ear.amplitudes().0, full);
+
+    let said = file(&wav("clip.wav", 1.0));
+    machine
+        .output
+        .announce(DEVICE.into(), clip(9, said), Overlay::Duck)
+        .unwrap();
+    let reported = machine.settle();
+    assert_eq!(
+        transport(&reported),
+        [(9, Transport::Transitioning), (9, Transport::Playing)]
+    );
+    let (main, over) = machine.ear.amplitudes();
+    assert_eq!(main, full * DUCKED * DUCKED);
+    assert_eq!(over, full, "the clip is no louder than what played");
+    // A volume set while the clip sounds keeps what plays lowered.
+    machine.output.set_volume(DEVICE.into(), 50).unwrap();
+    machine.settle();
+    let (main, over) = machine.ear.amplitudes();
+    assert_eq!(main, amplitude(50) * DUCKED * DUCKED);
+    assert_eq!(over, amplitude(50));
+
+    machine.ear.listen_to_clip();
+    let reported = machine.settle();
+    assert_eq!(transport(&reported), [(9, Transport::Stopped)]);
+    assert_eq!(
+        machine.ear.amplitudes().0,
+        0.25,
+        "what plays is raised again"
+    );
+    // What played goes on: it can be paused.
+    machine.ear.listen(Duration::from_millis(500));
+    machine.output.pause(DEVICE.into()).unwrap();
+    assert_eq!(transport(&machine.settle()), [(4, Transport::Paused)]);
+}
+
+/// A stop ends the clip with what plays; a second clip replaces the first; a strategy the device does not declare is
+/// refused.
+#[test]
+fn a_stop_ends_the_clip_and_a_second_replaces_the_first() {
+    let mut machine = machine();
+    machine
+        .output
+        .play(
+            DEVICE.into(),
+            request(4, file(&wav("under-stop.wav", 30.0))),
+        )
+        .unwrap();
+    machine.settle();
+    let said = file(&wav("clip-stop.wav", 1.0));
+    assert_eq!(
+        machine
+            .output
+            .announce(DEVICE.into(), clip(8, said.clone()), Overlay::NativeOverlay),
+        Err(Error::NotSupported)
+    );
+    machine
+        .output
+        .announce(DEVICE.into(), clip(9, said.clone()), Overlay::Duck)
+        .unwrap();
+    machine.settle();
+    machine
+        .output
+        .announce(DEVICE.into(), clip(10, said), Overlay::Duck)
+        .unwrap();
+    assert_eq!(
+        transport(&machine.settle()),
+        [
+            (9, Transport::Stopped),
+            (10, Transport::Transitioning),
+            (10, Transport::Playing)
+        ]
+    );
+    assert_eq!(machine.ear.0.lock().unwrap().clips, 2);
+    machine.output.stop(DEVICE.into()).unwrap();
+    assert_eq!(
+        transport(&machine.settle()),
+        [(4, Transport::Stopped), (10, Transport::Stopped)]
+    );
+    assert_eq!(
+        machine.ear.amplitudes().0,
+        amplitude(40),
+        "nothing stays lowered"
     );
 }

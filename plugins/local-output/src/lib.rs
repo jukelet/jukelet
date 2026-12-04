@@ -8,6 +8,11 @@
 //!
 //! Sound is decoded by Symphonia through rodio, which also mixes and resamples it for the device (cpal). A radio
 //! station's ICY metadata is taken out of its stream and reported as what plays.
+//!
+//! The device declares `duck` (ADR 0021): a clip of an announcement plays on a second channel of the same mixer, at the
+//! device's volume, while what plays is lowered and goes on; it is raised again when the clip is over. The clip is no
+//! louder than the device was, so it stays within the station's ceiling as far as the volume does. It declares
+//! `pause-resume` and `when-silent` too, for content that must not be overlaid.
 
 pub mod decode;
 pub mod http;
@@ -16,7 +21,7 @@ pub mod player;
 use decode::{Chunk, Origin};
 use jukelet_plugin_api::host_events::HostEvents;
 use jukelet_plugin_api::output::{
-    AcceptedForms, AnnounceStrategies, Device, Output, PlayRequest, Transport,
+    AcceptedForms, AnnounceStrategies, Clip, Device, Output, Overlay, PlayRequest, Transport,
 };
 use jukelet_plugin_api::types::{Encoding, Error, PlayableForm};
 use player::{Command, Player, Report, Speaker};
@@ -107,6 +112,15 @@ impl Thread {
                                     Ok(Command::Play { play, .. }) => vec![
                                         Report::Log("there is no sound device to play on".into()),
                                         Report::Transport {
+                                            play,
+                                            state: jukelet_plugin_api::output::Transport::Stopped,
+                                        },
+                                    ],
+                                    Ok(Command::Announce { play, .. }) => vec![
+                                        Report::Log(
+                                            "there is no sound device to announce on".into(),
+                                        ),
+                                        Report::Clip {
                                             play,
                                             state: jukelet_plugin_api::output::Transport::Stopped,
                                         },
@@ -204,11 +218,19 @@ impl Runner for Inline {
     }
 }
 
+/// A channel of the mixer: a player and the queue that feeds it.
+type Channel = (rodio::Player, Arc<rodio::queue::SourcesQueueInput>);
+
 /// The machine's default sound device, through rodio.
 struct Rodio {
     sink: rodio::MixerDeviceSink,
-    playing: Option<(rodio::Player, Arc<rodio::queue::SourcesQueueInput>)>,
+    playing: Option<Channel>,
     amplitude: f32,
+    /// The second channel, for a clip over what plays.
+    clip: Option<Channel>,
+    clip_amplitude: f32,
+    /// How much of the clip the device has taken, in picoseconds.
+    clip_taken: Arc<AtomicU64>,
     /// How much sound of the item the device has taken, in picoseconds: only what was appended, not the silence the
     /// queue plays while it waits for the decoder. Picoseconds, so that what a sample lasts rounds off too little to
     /// matter over hours.
@@ -243,6 +265,9 @@ impl Rodio {
             sink,
             playing: None,
             amplitude: 1.0,
+            clip: None,
+            clip_amplitude: 1.0,
+            clip_taken: Arc::new(AtomicU64::new(0)),
             taken: Arc::new(AtomicU64::new(0)),
             failed,
         })
@@ -287,33 +312,48 @@ impl rodio::Source for Counted {
     }
 }
 
+impl Rodio {
+    /// A new channel on the mixer at `amplitude`, which plays silence while its decoder is behind, rather than ending.
+    fn channel(&self, amplitude: f32) -> Channel {
+        let player = rodio::Player::connect_new(self.sink.mixer());
+        player.set_volume(amplitude);
+        let (input, output) = rodio::queue::queue(true);
+        player.append(output);
+        (player, input)
+    }
+}
+
+/// Appends a chunk to a channel, counting into `taken` what of it the device takes.
+fn feed(channel: &Option<Channel>, chunk: Chunk, taken: &Arc<AtomicU64>) {
+    if let Some((_, input)) = channel {
+        let per_second = u64::from(chunk.rate.get()) * u64::from(chunk.channels.get());
+        input.append(Counted {
+            samples: chunk.samples.into_iter(),
+            channels: chunk.channels,
+            rate: chunk.rate,
+            each: 1_000_000_000_000 / per_second.max(1),
+            taken: taken.clone(),
+        });
+    }
+}
+
+fn heard(taken: &AtomicU64) -> Duration {
+    Duration::from_nanos(taken.load(Ordering::Relaxed) / 1000)
+}
+
 impl Speaker for Rodio {
     fn begin(&mut self) {
         self.silence();
         self.taken.store(0, Ordering::Relaxed);
-        let player = rodio::Player::connect_new(self.sink.mixer());
-        player.set_volume(self.amplitude);
-        // Silence while the decoder is behind, rather than an end.
-        let (input, output) = rodio::queue::queue(true);
-        player.append(output);
-        self.playing = Some((player, input));
+        self.playing = Some(self.channel(self.amplitude));
     }
 
     fn append(&mut self, chunk: Chunk) {
-        if let Some((_, input)) = &self.playing {
-            let per_second = u64::from(chunk.rate.get()) * u64::from(chunk.channels.get());
-            input.append(Counted {
-                samples: chunk.samples.into_iter(),
-                channels: chunk.channels,
-                rate: chunk.rate,
-                each: 1_000_000_000_000 / per_second.max(1),
-                taken: self.taken.clone(),
-            });
-        }
+        feed(&self.playing, chunk, &self.taken);
     }
 
     fn heard(&self) -> Duration {
-        Duration::from_nanos(self.taken.load(Ordering::Relaxed) / 1000)
+        heard(&self.taken)
     }
 
     fn set_amplitude(&mut self, amplitude: f32) {
@@ -340,6 +380,33 @@ impl Speaker for Rodio {
 
     fn broken(&mut self) -> Option<String> {
         self.failed.lock().ok()?.take()
+    }
+
+    fn begin_clip(&mut self) {
+        self.silence_clip();
+        self.clip_taken.store(0, Ordering::Relaxed);
+        self.clip = Some(self.channel(self.clip_amplitude));
+    }
+
+    fn append_clip(&mut self, chunk: Chunk) {
+        feed(&self.clip, chunk, &self.clip_taken);
+    }
+
+    fn clip_heard(&self) -> Duration {
+        heard(&self.clip_taken)
+    }
+
+    fn set_clip_amplitude(&mut self, amplitude: f32) {
+        self.clip_amplitude = amplitude;
+        if let Some((player, _)) = &self.clip {
+            player.set_volume(amplitude);
+        }
+    }
+
+    fn silence_clip(&mut self) {
+        if let Some((player, _)) = self.clip.take() {
+            player.stop();
+        }
     }
 }
 
@@ -422,6 +489,9 @@ impl LocalOutput {
                     };
                     self.host.transport_changed(DEVICE.into(), play, state);
                 }
+                Event::Report(Report::Clip { play, state }) => {
+                    self.host.transport_changed(DEVICE.into(), play, state);
+                }
                 Event::Report(Report::Position { play, position }) => {
                     self.host.position_changed(DEVICE.into(), play, position);
                 }
@@ -457,11 +527,11 @@ impl Output for LocalOutput {
             name: "Audio output".into(),
             accepts: accepted(),
             volume: true,
-            // The core plays a clip as a request: one sound at a time.
             announce: AnnounceStrategies {
+                native_overlay: false,
+                duck: true,
                 pause_resume: true,
                 when_silent: true,
-                ..AnnounceStrategies::default()
             },
         };
         Ok(if self.ready { vec![device] } else { vec![] })
@@ -469,19 +539,26 @@ impl Output for LocalOutput {
 
     fn play(&mut self, device: String, request: PlayRequest) -> Result<(), Error> {
         self.known(&device)?;
-        let origin = match request.form {
-            PlayableForm::LocalFile(file) if plays(&file.encoding) => Origin::File(file.path),
-            PlayableForm::HttpStream(stream)
-                if stream.url.starts_with("http://") && plays(&stream.encoding) =>
-            {
-                Origin::Stream(stream.url)
-            }
-            _ => return Err(Error::NotSupported),
-        };
+        let origin = origin(request.form)?;
         self.runner.send(Command::Play {
             play: request.play,
             origin,
             start: Duration::from_millis(request.start_ms),
+        });
+        Ok(())
+    }
+
+    /// Plays the clip on the second channel while what plays is lowered (`duck`); the clip is reported under its own
+    /// number, and a new one replaces one that sounds.
+    fn announce(&mut self, device: String, clip: Clip, strategy: Overlay) -> Result<(), Error> {
+        self.known(&device)?;
+        if strategy != Overlay::Duck {
+            return Err(Error::NotSupported);
+        }
+        let origin = origin(clip.form)?;
+        self.runner.send(Command::Announce {
+            play: clip.play,
+            origin,
         });
         Ok(())
     }
@@ -527,6 +604,19 @@ impl Output for LocalOutput {
         self.volume = percent.min(100);
         self.runner.send(Command::SetVolume(self.volume));
         Ok(())
+    }
+}
+
+/// Where the sound of a form comes from, for a form the output plays.
+fn origin(form: PlayableForm) -> Result<Origin, Error> {
+    match form {
+        PlayableForm::LocalFile(file) if plays(&file.encoding) => Ok(Origin::File(file.path)),
+        PlayableForm::HttpStream(stream)
+            if stream.url.starts_with("http://") && plays(&stream.encoding) =>
+        {
+            Ok(Origin::Stream(stream.url))
+        }
+        _ => Err(Error::NotSupported),
     }
 }
 

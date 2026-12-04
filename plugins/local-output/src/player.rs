@@ -1,4 +1,5 @@
-//! The player: one request at a time, from its decoder to the sound device, and what the host is told of it.
+//! The player: one request at a time, from its decoder to the sound device, and what the host is told of it; and over
+//! it, one clip of an announcement at a time on a second channel, while the request is lowered (`duck`, ADR 0021).
 
 use crate::decode::{self, Chunk, Decoded, Decoding, Origin};
 use jukelet_plugin_api::output::{NowPlaying, Position, Transport};
@@ -19,6 +20,10 @@ pub const TAIL: Duration = Duration::from_millis(300);
 /// whole nanoseconds a sample, which comes out a little short of the length of the chunks.
 pub const ROUNDING: Duration = Duration::from_millis(50);
 
+/// How loud what plays is while a clip sounds over it, as a share of the volume: about a third, so that the clip is
+/// understood and what plays is still there. The clip sounds at the volume itself, never louder than what played.
+pub const DUCKED: f32 = 0.3;
+
 /// Where the sound goes: the machine's audio device, or in tests a device of the test's.
 pub trait Speaker {
     /// Begins a new item: what was queued before is dropped.
@@ -37,6 +42,15 @@ pub trait Speaker {
     fn broken(&mut self) -> Option<String> {
         None
     }
+    /// Begins a clip on the second channel, mixed with what plays: a clip queued before is dropped.
+    fn begin_clip(&mut self);
+    fn append_clip(&mut self, chunk: Chunk);
+    /// How much of what was appended since the clip began has been taken to be heard.
+    fn clip_heard(&self) -> Duration;
+    /// The amplitude of the clip, from 0 to 1.
+    fn set_clip_amplitude(&mut self, amplitude: f32);
+    /// Silence on the second channel: the clip queued is dropped.
+    fn silence_clip(&mut self);
 }
 
 /// What the player is asked to do.
@@ -52,14 +66,33 @@ pub enum Command {
     Pause,
     Resume,
     SetVolume(u8),
+    /// Plays a clip over what plays, which is lowered while it sounds; a clip that sounded is replaced.
+    Announce {
+        play: u64,
+        origin: Origin,
+    },
 }
 
 /// What the player tells the host.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Report {
-    Transport { play: u64, state: Transport },
-    Position { play: u64, position: Position },
-    Metadata { play: u64, metadata: NowPlaying },
+    Transport {
+        play: u64,
+        state: Transport,
+    },
+    /// How a clip plays, under its own number: not what the request does.
+    Clip {
+        play: u64,
+        state: Transport,
+    },
+    Position {
+        play: u64,
+        position: Position,
+    },
+    Metadata {
+        play: u64,
+        metadata: NowPlaying,
+    },
     Volume(u8),
     Log(String),
 }
@@ -92,10 +125,25 @@ struct Current {
     before: Duration,
 }
 
+/// The clip that sounds over the request.
+struct Clip {
+    play: u64,
+    decoding: Decoding,
+    /// How much sound was handed to the second channel.
+    appended: Duration,
+    /// Whether the decoder has handed over everything.
+    decoded: bool,
+    /// Whether any sound was handed over, which is when the clip plays.
+    playing: bool,
+    /// When everything handed over was heard: the clip ends a moment later.
+    drained: Option<Instant>,
+}
+
 pub struct Player {
     speaker: Box<dyn Speaker>,
     volume: u8,
     current: Option<Current>,
+    clip: Option<Clip>,
     reports: Vec<Report>,
 }
 
@@ -122,14 +170,28 @@ fn what_plays(title: String) -> NowPlaying {
 }
 
 impl Player {
-    pub fn new(mut speaker: Box<dyn Speaker>, volume: u8) -> Self {
-        speaker.set_amplitude(amplitude(volume));
-        Self {
+    pub fn new(speaker: Box<dyn Speaker>, volume: u8) -> Self {
+        let mut player = Self {
             speaker,
             volume: volume.min(100),
             current: None,
+            clip: None,
             reports: Vec::new(),
-        }
+        };
+        player.level();
+        player
+    }
+
+    /// Sets the amplitudes of the two channels: the clip at the volume, and what plays at the volume, or lowered to
+    /// [`DUCKED`] of it while a clip sounds.
+    fn level(&mut self) {
+        let full = amplitude(self.volume);
+        let main = match self.clip {
+            Some(_) => full * DUCKED * DUCKED,
+            None => full,
+        };
+        self.speaker.set_amplitude(main);
+        self.speaker.set_clip_amplitude(full);
     }
 
     pub fn volume(&self) -> u8 {
@@ -164,7 +226,28 @@ impl Player {
                     state: Transport::Transitioning,
                 });
             }
-            Command::Stop => self.end(Transport::Stopped),
+            // A stop ends the clip too (contract 0.7).
+            Command::Stop => {
+                self.end(Transport::Stopped);
+                self.end_clip();
+            }
+            Command::Announce { play, origin } => {
+                self.end_clip();
+                self.speaker.begin_clip();
+                self.clip = Some(Clip {
+                    play,
+                    decoding: decode::start(origin, Duration::ZERO),
+                    appended: Duration::ZERO,
+                    decoded: false,
+                    playing: false,
+                    drained: None,
+                });
+                self.level();
+                self.reports.push(Report::Clip {
+                    play,
+                    state: Transport::Transitioning,
+                });
+            }
             Command::Pause | Command::Resume => {
                 let pause = command == Command::Pause;
                 match self.current.as_mut() {
@@ -218,7 +301,7 @@ impl Player {
             }
             Command::SetVolume(percent) => {
                 self.volume = percent.min(100);
-                self.speaker.set_amplitude(amplitude(self.volume));
+                self.level();
                 self.reports.push(Report::Volume(self.volume));
             }
         }
@@ -236,9 +319,63 @@ impl Player {
                     state: Transport::Stopped,
                 });
             }
+            if let Some(clip) = self.clip.take() {
+                self.reports.push(Report::Clip {
+                    play: clip.play,
+                    state: Transport::Stopped,
+                });
+            }
             return Some(reason);
         }
-        let current = self.current.as_mut()?;
+        self.turn_clip(now);
+        self.turn_request(now);
+        None
+    }
+
+    /// Hands the second channel what the clip's decoder made, and ends the clip once it was heard, which raises what
+    /// plays again.
+    fn turn_clip(&mut self, now: Instant) {
+        let Some(clip) = self.clip.as_mut() else {
+            return;
+        };
+        while !clip.decoded && clip.appended.saturating_sub(self.speaker.clip_heard()) < LEAD {
+            match clip.decoding.chunks.try_recv() {
+                Ok(Decoded::Chunk(chunk)) => {
+                    clip.appended += chunk.duration();
+                    self.speaker.append_clip(chunk);
+                    if !clip.playing {
+                        clip.playing = true;
+                        self.reports.push(Report::Clip {
+                            play: clip.play,
+                            state: Transport::Playing,
+                        });
+                    }
+                }
+                Ok(Decoded::Length(_) | Decoded::Began(..) | Decoded::Title(_)) => {}
+                Ok(Decoded::Done) => clip.decoded = true,
+                Ok(Decoded::Failed(reason)) => {
+                    clip.decoded = true;
+                    self.reports.push(Report::Log(format!(
+                        "the audio output could not play an announcement: {reason}"
+                    )));
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => clip.decoded = true,
+            }
+        }
+        if clip.decoded && self.speaker.clip_heard() + ROUNDING >= clip.appended {
+            let drained = *clip.drained.get_or_insert(now);
+            if now.saturating_duration_since(drained) >= TAIL {
+                self.end_clip();
+            }
+        }
+    }
+
+    /// The request's part of [`turn`](Self::turn).
+    fn turn_request(&mut self, now: Instant) {
+        let Some(current) = self.current.as_mut() else {
+            return;
+        };
         let play = current.play;
         while !current.decoded && current.appended.saturating_sub(self.speaker.heard()) < LEAD {
             let Some(decoding) = &current.decoding else {
@@ -309,7 +446,7 @@ impl Player {
             if now.saturating_duration_since(drained) >= TAIL {
                 self.end(Transport::Stopped);
             }
-            return None;
+            return;
         }
         if current.playing
             && !current.paused
@@ -328,16 +465,27 @@ impl Player {
                 },
             });
         }
-        None
     }
 
-    /// Whether a request plays, so that the player must turn often.
+    /// Whether a request or a clip plays, so that the player must turn often.
     pub fn busy(&self) -> bool {
-        self.current.is_some()
+        self.current.is_some() || self.clip.is_some()
     }
 
     pub fn take_reports(&mut self) -> Vec<Report> {
         std::mem::take(&mut self.reports)
+    }
+
+    /// Ends the clip, if one sounds, and raises what plays again.
+    fn end_clip(&mut self) {
+        if let Some(clip) = self.clip.take() {
+            self.speaker.silence_clip();
+            self.level();
+            self.reports.push(Report::Clip {
+                play: clip.play,
+                state: Transport::Stopped,
+            });
+        }
     }
 
     fn end(&mut self, state: Transport) {
