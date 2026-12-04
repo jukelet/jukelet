@@ -235,6 +235,7 @@ struct Remote {
     entries_away: Rc<std::cell::Cell<bool>>,
     searching: Rc<std::cell::Cell<u32>>,
     short: Rc<std::cell::Cell<bool>>,
+    unsearched: Rc<std::cell::Cell<bool>>,
 }
 
 impl Remote {
@@ -330,6 +331,9 @@ impl TreeProvider for Remote {
         page: jukelet_plugin_api::types::Page,
     ) -> Result<jukelet_plugin_api::types::ItemPage, Error> {
         self.paged.set(self.paged.get() + 1);
+        if self.unsearched.get() {
+            return Err(Error::NotSupported);
+        }
         if page.cursor.is_some() && self.searching.get() > 0 {
             self.searching.set(self.searching.get() - 1);
             return Err(Error::Timeout);
@@ -364,6 +368,8 @@ pub struct Simulators {
     /// While set, the trees answer a page of entries one short of what is asked, as a provider whose pages are of a
     /// size of its own.
     pub short: Rc<std::cell::Cell<bool>>,
+    /// While set, the trees answer that they do not search, as the local files do.
+    pub unsearched: Rc<std::cell::Cell<bool>>,
     pub fickle: RefCell<Option<Rc<RefCell<FickleState>>>>,
     pub output: RefCell<Option<Rc<RefCell<SimulatedOutput>>>>,
     pub surface: RefCell<Option<Rc<RefCell<VirtualSurface>>>>,
@@ -387,6 +393,7 @@ impl Plugins for Simulators {
                     entries_away: self.entries_away.clone(),
                     searching: self.searching.clone(),
                     short: self.short.clone(),
+                    unsearched: self.unsearched.clone(),
                 }))
             }
             _ => Err("this program has no such source plugin".into()),

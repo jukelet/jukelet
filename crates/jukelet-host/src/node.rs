@@ -2846,8 +2846,14 @@ impl Node {
                 };
                 match searched {
                     Ok(true) | Err(Listing::Wait) => {}
-                    // A tree that does not search is listed, and the core narrows what it lists.
-                    Ok(false) => pending.found[index] = None,
+                    // A tree that does not search finds nothing that was not listed: the core narrows what it has,
+                    // and the node is not listed again for each letter.
+                    Ok(false) => {
+                        for prefix in found.iter_mut() {
+                            prefix.done = true;
+                            prefix.cut = true;
+                        }
+                    }
                     Err(Listing::Failed(reason)) => {
                         pending.found[index] = None;
                         pending.listings[index].failed = Some(reason);
@@ -2969,7 +2975,11 @@ impl Node {
                 released,
                 whole,
             }),
-            false => self.step(Input::NodeNotSearched { surface, node }),
+            false => self.step(Input::NodeNotSearched {
+                surface,
+                node,
+                prefixes: pending.prefixes,
+            }),
         }
     }
 
@@ -4825,7 +4835,7 @@ struct Prefixed {
     entries: Vec<Listed>,
     cursor: Option<String>,
     done: bool,
-    /// Whether it stopped at [`ENTRIES`] while the tree found more.
+    /// Whether the tree may have more than it found: it stopped at [`ENTRIES`], or the tree does not search.
     cut: bool,
 }
 

@@ -340,8 +340,9 @@ fn a_listing_that_is_not_whole_shows_every_letter_and_asks_the_tree_for_the_firs
         released: Default::default(),
         whole: true,
     });
-    // What the tree found comes first, then what was listed and the tree did not find, as "Łona" here.
-    assert_eq!(shown(&found).1, ["↩", "🔤", "Lis", "Łona"]);
+    // What was listed and the letter finds is there in the tree's order, also "Łona", which the tree did not answer;
+    // what the tree found beyond what was listed would follow.
+    assert_eq!(shown(&found).1, ["↩", "🔤", "Łona", "Lis"]);
     // Further letters narrow them both, and what they find is whole.
     assert_eq!(shown(&core.step(press(1))).1, ["↩", "I", "O"]);
 }
@@ -358,9 +359,17 @@ fn a_search_whose_trees_do_not_answer_and_a_letter_that_finds_nothing_are_refuse
         released: Default::default(),
     });
     core.step(press(1));
+    // An answer to another search of the node is not this one's.
+    let other = core.step(Input::NodeNotSearched {
+        surface: DECK,
+        node: jazz(),
+        prefixes: vec!["L".into()],
+    });
+    assert_eq!(events(&other), Vec::<&Event>::new());
     let refused = core.step(Input::NodeNotSearched {
         surface: DECK,
         node: jazz(),
+        prefixes: Vec::new(),
     });
     assert_eq!(
         events(&refused),
