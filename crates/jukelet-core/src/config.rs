@@ -19,6 +19,7 @@ pub mod layers;
 
 use crate::behaviour::{Behaviours, Definitions, Reader};
 use crate::collection::{self, CollectionSetup, Rule, Whose};
+use crate::counter::Counter;
 use crate::gesture::{self, Timings};
 use crate::light::{Dim, Light};
 use crate::profile::{Lockout, Profile, ProfileScreens, Profiles};
@@ -128,8 +129,9 @@ impl TreeDocument {
     }
 }
 
-/// A rule as written (ADR 0009): whom it binds, when it holds and what it sets. Triggers (`when`), one-off actions
-/// (`do`), counters and templates are not read yet: they come with rows B2 to B4 of 0.3, and are refused until then.
+/// A rule as written (ADR 0009): whom it binds, when it holds, what it sets, and the counter it keeps (row B3). Triggers
+/// (`when`), one-off actions (`do`) and templates are not read yet: they come with rows B2 and B4 of 0.3, and are
+/// refused until then.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct RuleDocument {
@@ -140,6 +142,37 @@ pub struct RuleDocument {
     pub condition: Option<ConditionDocument>,
     /// What the rule sets while it holds, at least one effect.
     pub then: Vec<EffectDocument>,
+    /// The counter the rule keeps (F-RULE-1, D106).
+    #[serde(default)]
+    pub counter: Option<CounterDocument>,
+    /// How long an item must be heard before it counts, as `180s` (D107); without it, as soon as it is heard.
+    #[serde(default)]
+    pub grace: Option<String>,
+}
+
+/// A counter as written: its name, unique in the household, its window, and what it counts.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct CounterDocument {
+    pub name: String,
+    /// `day`, the household date.
+    pub window: String,
+    /// Without it, every item.
+    #[serde(default)]
+    pub counts: Option<CountsDocument>,
+}
+
+/// What a counter counts: the item filter of D95, and whether items that start by themselves count.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct CountsDocument {
+    #[serde(default)]
+    pub items: Option<Vec<ItemReference>>,
+    #[serde(default)]
+    pub types: Option<Vec<String>>,
+    /// Whether an item a queue starts by itself counts; it does unless this says `false`.
+    #[serde(default)]
+    pub automatic_starts: Option<bool>,
 }
 
 /// A rule's scope as written.
@@ -178,6 +211,12 @@ pub struct ConditionDocument {
     /// earlier.
     #[serde(default)]
     pub time_between: Option<Vec<String>>,
+    /// A counter's name: the profile that acts has played at least `at-least` items of it today.
+    #[serde(default)]
+    pub counter: Option<String>,
+    /// Read wide, so that any whole number out of range is refused with the range.
+    #[serde(default)]
+    pub at_least: Option<i64>,
 }
 
 /// An effect of a rule as written: a standing restriction, and the feedback shown when it bites.
@@ -2679,6 +2718,20 @@ pub fn validate_with(
 /// problem is left out.
 fn rule_setups(document: &Document, problem: &mut impl FnMut(String, String)) -> Rules {
     let mut rules = Vec::new();
+    // The names of the counters, which a condition of any rule may read; a name used twice is wrong where it is used
+    // again, in the order of the rules' keys.
+    let mut names = BTreeSet::new();
+    for (key, written) in &document.rules {
+        if let Some(name) =
+            (written.counter.as_ref()).and_then(|counter| counter.name.parse::<Slug>().ok())
+            && !names.insert(name.clone())
+        {
+            problem(
+                format!("rules.{key}.counter.name"),
+                format!("another rule keeps a counter named '{name}'; a counter's name is unique"),
+            );
+        }
+    }
     for (key, written) in &document.rules {
         let at = format!("rules.{key}");
         let mut fine = true;
@@ -2688,7 +2741,8 @@ fn rule_setups(document: &Document, problem: &mut impl FnMut(String, String)) ->
         };
         let scope = rule_scope(document, &format!("{at}.scope"), &written.scope, &mut wrong);
         let condition = (written.condition.as_ref())
-            .map(|condition| rule_condition(&format!("{at}.if"), condition, 0, &mut wrong));
+            .map(|condition| rule_condition(&format!("{at}.if"), condition, 0, &names, &mut wrong));
+        let counter = rule_counter(document, &at, written, &mut wrong);
         if written.then.is_empty() {
             wrong(
                 format!("{at}.then"),
@@ -2708,6 +2762,7 @@ fn rule_setups(document: &Document, problem: &mut impl FnMut(String, String)) ->
                 scope,
                 condition,
                 restrictions,
+                counter,
             });
         }
     }
@@ -2716,6 +2771,115 @@ fn rule_setups(document: &Document, problem: &mut impl FnMut(String, String)) ->
 
 /// The deepest a condition nests: `all`, `any` and `not` within one another.
 const CONDITION_DEPTH: usize = 8;
+
+/// The longest grace period, in seconds: an hour.
+const LONGEST_GRACE_S: u32 = 3600;
+
+/// The counter a rule keeps, and its grace period; nothing when it keeps none, or when it is wrong, which is said.
+fn rule_counter(
+    document: &Document,
+    at: &str,
+    written: &RuleDocument,
+    problem: &mut impl FnMut(String, String),
+) -> Option<Counter> {
+    let grace_ms = match &written.grace {
+        None => Some(0),
+        Some(grace) => match millis(grace).filter(|ms| *ms <= LONGEST_GRACE_S * 1000) {
+            Some(ms) => Some(u64::from(ms)),
+            None => {
+                problem(
+                    format!("{at}.grace"),
+                    format!(
+                        "a grace period is a whole number of seconds or milliseconds, as 180s, up to                          {LONGEST_GRACE_S}s; found '{grace}'"
+                    ),
+                );
+                None
+            }
+        },
+    };
+    let Some(counter) = &written.counter else {
+        if written.grace.is_some() {
+            problem(
+                format!("{at}.grace"),
+                "a grace period is how long an item is heard before it counts; this rule keeps no counter".into(),
+            );
+        }
+        return None;
+    };
+    let at = format!("{at}.counter");
+    let name = match counter.name.parse::<Slug>() {
+        Ok(name) => Some(name),
+        Err(_) => {
+            problem(
+                format!("{at}.name"),
+                format!(
+                    "a counter's name is lowercase letters, digits and dashes; found '{}'",
+                    counter.name
+                ),
+            );
+            None
+        }
+    };
+    if counter.window != "day" {
+        problem(
+            format!("{at}.window"),
+            format!(
+                "a counter counts by the household date: its window is 'day'; found '{}'",
+                counter.window
+            ),
+        );
+        return None;
+    }
+    let counts = counter.counts.as_ref();
+    let filter = item_filter(
+        document,
+        &format!("{at}.counts"),
+        counts.and_then(|counts| counts.items.as_deref()),
+        counts.and_then(|counts| counts.types.as_deref()),
+        problem,
+    );
+    Some(Counter {
+        name: name?,
+        filter,
+        automatic: counts
+            .and_then(|counts| counts.automatic_starts)
+            .unwrap_or(true),
+        grace_ms: grace_ms?,
+    })
+}
+
+/// The item filter of D95 at `at`: the items named, with what the node lists through them, and the types named.
+fn item_filter(
+    document: &Document,
+    at: &str,
+    items: Option<&[ItemReference]>,
+    types: Option<&[String]>,
+    problem: &mut impl FnMut(String, String),
+) -> ItemFilter {
+    let mut filter = ItemFilter::default();
+    for (index, reference) in items.into_iter().flatten().enumerate() {
+        let at = format!("{at}.items.{index}");
+        filter
+            .items
+            .extend(reference_id(document, &at, reference, problem));
+    }
+    for (index, written) in types.into_iter().flatten().enumerate() {
+        match written.parse::<ItemType>() {
+            Ok(kind) => {
+                filter.types.insert(kind);
+            }
+            Err(()) => {
+                let names: Vec<&str> = ItemType::ALL.iter().map(|kind| kind.as_str()).collect();
+                let names = names.join(", ");
+                problem(
+                    format!("{at}.types.{index}"),
+                    format!("there is no item type '{written}'; the types are {names}"),
+                );
+            }
+        }
+    }
+    filter
+}
 
 fn rule_scope(
     document: &Document,
@@ -2788,6 +2952,7 @@ fn rule_condition(
     at: &str,
     written: &ConditionDocument,
     depth: usize,
+    counters: &BTreeSet<Slug>,
     problem: &mut dyn FnMut(String, String),
 ) -> Condition {
     let wrong = Condition::All(Vec::new());
@@ -2803,26 +2968,66 @@ fn rule_condition(
         any,
         not,
         time_between,
+        counter,
+        at_least,
     } = written;
     let given = [
         all.is_some(),
         any.is_some(),
         not.is_some(),
         time_between.is_some(),
+        counter.is_some(),
     ];
     if given.iter().filter(|given| **given).count() != 1 {
         problem(
             at.into(),
-            "a condition is exactly one of all, any, not and time-between".into(),
+            "a condition is exactly one of all, any, not, time-between and counter".into(),
         );
         return wrong;
+    }
+    if at_least.is_some() && counter.is_none() {
+        problem(
+            format!("{at}.at-least"),
+            "at-least says how many items of a counter; this condition names no counter".into(),
+        );
+        return wrong;
+    }
+    if let Some(counter) = counter {
+        let name = (counter.parse::<Slug>().ok()).filter(|name| counters.contains(name));
+        let Some(counter) = name else {
+            problem(
+                format!("{at}.counter"),
+                format!("no rule keeps a counter named '{counter}'"),
+            );
+            return wrong;
+        };
+        return match at_least.map(u32::try_from) {
+            Some(Ok(at_least)) if at_least >= 1 => Condition::CounterAtLeast { counter, at_least },
+            Some(_) => {
+                problem(
+                    format!("{at}.at-least"),
+                    format!(
+                        "at-least is a whole number from 1; found {}",
+                        at_least.unwrap_or_default()
+                    ),
+                );
+                wrong
+            }
+            None => {
+                problem(
+                    at.into(),
+                    "a condition on a counter says how many items it needs: at-least".into(),
+                );
+                wrong
+            }
+        };
     }
     let list =
         |field: &str, conditions: &[ConditionDocument], problem: &mut dyn FnMut(String, String)| {
             (conditions.iter().enumerate())
                 .map(|(index, condition)| {
                     let at = format!("{at}.{field}.{index}");
-                    rule_condition(&at, condition, depth + 1, problem)
+                    rule_condition(&at, condition, depth + 1, counters, problem)
                 })
                 .collect()
         };
@@ -2833,7 +3038,7 @@ fn rule_condition(
         return Condition::Any(list("any", any, problem));
     }
     if let Some(not) = not {
-        let inner = rule_condition(&format!("{at}.not"), not, depth + 1, problem);
+        let inner = rule_condition(&format!("{at}.not"), not, depth + 1, counters, problem);
         return Condition::Not(Box::new(inner));
     }
     let at = format!("{at}.time-between");
@@ -2886,31 +3091,13 @@ fn restriction(
     let restrict = &written.restrict;
     let at_restrict = format!("{at}.restrict");
     let limit = match (restrict.play, restrict.volume_max) {
-        (Some(PlayDocument::Deny), None) => {
-            let mut items = BTreeSet::new();
-            for (index, reference) in restrict.items.iter().flatten().enumerate() {
-                let at = format!("{at_restrict}.items.{index}");
-                items.extend(reference_id(document, &at, reference, problem));
-            }
-            let mut types = BTreeSet::new();
-            for (index, written) in restrict.types.iter().flatten().enumerate() {
-                match written.parse::<ItemType>() {
-                    Ok(kind) => {
-                        types.insert(kind);
-                    }
-                    Err(()) => {
-                        let names: Vec<&str> =
-                            ItemType::ALL.iter().map(|kind| kind.as_str()).collect();
-                        let names = names.join(", ");
-                        problem(
-                            format!("{at_restrict}.types.{index}"),
-                            format!("there is no item type '{written}'; the types are {names}"),
-                        );
-                    }
-                }
-            }
-            Limit::PlayDeny(ItemFilter { items, types })
-        }
+        (Some(PlayDocument::Deny), None) => Limit::PlayDeny(item_filter(
+            document,
+            &at_restrict,
+            restrict.items.as_deref(),
+            restrict.types.as_deref(),
+            problem,
+        )),
         (None, Some(percent)) => {
             if restrict.items.is_some() || restrict.types.is_some() {
                 problem(

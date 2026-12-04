@@ -262,6 +262,11 @@ pub(crate) struct Session {
     /// Whether the output no longer holds its request, which an announcement's clip replaced: reports about it are
     /// passed over, and a paused one that is going on plays again from where it is.
     detached: bool,
+    /// The number of the request that started it, which names the session: it stays when the session is played again
+    /// after an announcement.
+    pub(crate) started: u64,
+    /// Whether it started by itself, as a queue that goes on, rather than at a press.
+    pub(crate) by_itself: bool,
 }
 
 /// What a session was when a press came, for "oops" to play again (D70, D72).
@@ -603,6 +608,8 @@ impl Playback {
         let clip = attached.replace_clip(&output);
         attached.playing = Some(Session {
             play,
+            started: play.0,
+            by_itself: false,
             asked: Asked {
                 item,
                 title: known.title.clone(),
@@ -1037,6 +1044,21 @@ impl Playback {
     }
 
     /// The session of an output, if it has one.
+    /// The outputs' sessions.
+    pub(crate) fn sessions(&self) -> impl Iterator<Item = (&ConfigKey, &Session)> {
+        (self.outputs.iter())
+            .filter_map(|(output, attached)| Some((output, attached.playing.as_ref()?)))
+    }
+
+    /// The session just started on `output` started by itself, as a queue that goes on.
+    pub(crate) fn started_by_itself(&mut self, output: &ConfigKey) {
+        if let Some(session) =
+            (self.outputs.get_mut(output)).and_then(|attached| attached.playing.as_mut())
+        {
+            session.by_itself = true;
+        }
+    }
+
     pub(crate) fn session(&self, output: &ConfigKey) -> Option<&Session> {
         self.outputs.get(output)?.playing.as_ref()
     }

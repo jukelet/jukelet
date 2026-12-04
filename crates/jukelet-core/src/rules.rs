@@ -6,8 +6,9 @@
 //! the command against them. When several apply, the strictest value wins per key, and the answer names the rule,
 //! which is what the feedback, the log and the API's `rules.explain` use.
 //!
-//! The keys built here are `play: deny` with an item filter (D95) and `volume.max`. Triggers and one-off actions
-//! come with row B2, counters with B3, templates with B4 and modes with B5.
+//! The keys built here are `play: deny` with an item filter (D95) and `volume.max`. A rule may keep a counter
+//! ([`crate::counter`], row B3), which conditions read. Triggers and one-off actions come with row B2, templates with
+//! B4 and modes with B5.
 //!
 //! Who is bound (ADR 0009): a rule of a profile binds the commands of a station while the profile is the one acting
 //! there; a rule of a station binds the commands of its surfaces; a rule of an output binds every command that
@@ -17,10 +18,11 @@
 //! last known one moved on by running time, so a restriction that held at the last known time holds until running
 //! time leaves its window. Before the node has read any clock, a condition on the time of day does not hold (D98).
 
+use crate::counter::{Counter, Today};
 use alloc::boxed::Box;
 use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
-use jukelet_domain::id::{ConfigKey, ItemId};
+use jukelet_domain::id::{ConfigKey, ItemId, Slug};
 use jukelet_domain::item::ItemType;
 
 /// The minutes of a day.
@@ -41,6 +43,8 @@ pub struct Rule {
     pub condition: Option<Condition>,
     /// At least one.
     pub restrictions: Vec<Restriction>,
+    /// The counter the rule keeps, which any rule's conditions may read.
+    pub counter: Option<Counter>,
 }
 
 /// Whom a rule binds (ADR 0009, F-SES-3).
@@ -70,6 +74,11 @@ pub enum Condition {
     TimeBetween {
         from: u16,
         to: u16,
+    },
+    /// The profile that acts has played at least this many items today of the counter (D106).
+    CounterAtLeast {
+        counter: Slug,
+        at_least: u32,
     },
 }
 
@@ -180,6 +189,8 @@ pub struct Facts<'a> {
     /// The household's time of day in minutes after midnight, as the time service reports it; nothing before the node
     /// has read a clock.
     pub minute: Option<u16>,
+    /// The counts of the household date.
+    pub counts: Today<'a>,
 }
 
 /// An item a command would play.
@@ -232,6 +243,9 @@ impl Condition {
                     false => minute >= *from || minute < *to,
                 })
             }
+            Condition::CounterAtLeast { counter, at_least } => {
+                facts.counts.count(facts.profile, counter) >= *at_least
+            }
         }
     }
 }
@@ -266,6 +280,30 @@ impl Rules {
                     .iter()
                     .map(move |restriction| (rule, restriction))
             })
+    }
+
+    /// The counts that the conditions of the rules compare `counter` with (`at-least`), lowest first, each once.
+    pub fn limits(&self, counter: &Slug) -> Vec<u32> {
+        fn walk(condition: &Condition, counter: &Slug, found: &mut BTreeSet<u32>) {
+            match condition {
+                Condition::All(all) | Condition::Any(all) => all
+                    .iter()
+                    .for_each(|condition| walk(condition, counter, found)),
+                Condition::Not(condition) => walk(condition, counter, found),
+                Condition::CounterAtLeast {
+                    counter: named,
+                    at_least,
+                } if named == counter => {
+                    found.insert(*at_least);
+                }
+                Condition::CounterAtLeast { .. } | Condition::TimeBetween { .. } => {}
+            }
+        }
+        let mut found = BTreeSet::new();
+        for condition in self.rules.iter().filter_map(|rule| rule.condition.as_ref()) {
+            walk(condition, counter, &mut found);
+        }
+        found.into_iter().collect()
     }
 
     /// The rule that refuses to play `played` in the context: the first that denies it, if any does.
@@ -343,6 +381,7 @@ mod tests {
             station,
             output,
             minute,
+            counts: crate::counter::Today::NONE,
         }
     }
 
@@ -357,6 +396,7 @@ mod tests {
                     badge: FeedbackBadge::Max,
                 },
             }],
+            counter: None,
         }
     }
 
