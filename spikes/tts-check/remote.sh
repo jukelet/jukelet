@@ -18,7 +18,10 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 ssh "$HOST" 'mkdir -p tts-check/scripts'
 scp -q "$HERE/setup.sh" "$HERE/measure.py" "${HOST}:tts-check/scripts/"
 ssh "$HOST" 'bash tts-check/scripts/setup.sh "$HOME/tts-check"'
+# Every argument is quoted for the remote shell, which splits the command again.
+EXTRA=$(printf '%q ' "$@")
+QNAME=$(printf '%q' "$NAME")
 ssh "$HOST" "cd tts-check && venv/bin/python -I scripts/measure.py run --work \"\$HOME/tts-check\" \
-  --out results-$NAME.jsonl --host $NAME $*" </dev/null
+  --out results-$QNAME.jsonl --host $QNAME $EXTRA" </dev/null
 scp -q "${HOST}:tts-check/results-$NAME.jsonl" .
 echo "results in ./results-$NAME.jsonl"

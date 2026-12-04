@@ -218,7 +218,7 @@ def run(args) -> None:
                                       capture_output=True, text=True, check=True, timeout=args.timeout)
                 w = json.loads(warm.stdout.splitlines()[-1])
                 rec.update(load_s=w["load_s"], peak_rss_mib=w["peak_rss_mib"], utterances=w["utterances"])
-            except (subprocess.SubprocessError, ValueError, KeyError) as e:
+            except (subprocess.SubprocessError, ValueError, KeyError, IndexError) as e:
                 stderr = getattr(e, "stderr", "") or ""
                 rec["error"] = f"{type(e).__name__}: {e}; {stderr[-800:]}"
             print(summary(rec), flush=True)
