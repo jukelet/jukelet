@@ -168,7 +168,7 @@ needs everything the owner marked in D94. G is last.
 | No. | Pull request | Hardware | Done |
 |---|---|---|---|
 | F1 | The migration script (D92), as section 9 of `config-schema.md` describes it; `jukelet config check` accepts what it writes | no | |
-| F2 | The parity list: what the PoC does, read from its code and from the household's use, against what Jukelet does, as a table in section 5 for D94 | no | |
+| F2 | The parity list: what the PoC does, read from its code and from the household's use, against what Jukelet does, as a table in section 5 for D94 | no | yes (2026-12-04): section 5 has 61 rows, read from the PoC's code and configuration without running it, each with what Jukelet does today and the row that plans the rest, and an empty column for the owner's mark. 12 rows have something that nothing plans; the paragraph under the table names them. Not done: the household's use was read from the configuration, not asked of the household, so a habit that leaves no trace in it is not in the list; "done" was not tried against the household's configuration |
 | F3 | The node in the household (D93): the right to open the deck on Linux (D3 of `plan-0.1.md`), a build for the machine, start at boot, the state folder, the written way back to the PoC | yes | |
 | F4 | Two weeks with the PoC switched off (exit criterion): the dates, the defects found and what became of each, in section 4. It ends when two weeks have passed without an open blocker | yes | |
 
@@ -187,4 +187,100 @@ Nothing recorded yet. A row marked "yes" under Hardware records here what was ru
 
 ## 5. What the PoC does and Jukelet does not
 
-Filled by F2.
+Row F2, written on 2026-12-04 from the PoC's code and configuration as they were that day (its `main` at `c7c5177`)
+and from `main` of this repository at `ecce4d5`; the PoC was read and not run. It lists what the PoC does for the
+household, also where Jukelet already does it, so that the owner sees the whole. "Jukelet today" names the row of
+a plan that built it; "done" was read in the plans and not tried against the household's configuration, which F1 and
+F3 do. "A1" is what row A1 found a new development-mode app does not get. The household is described by kinds and
+numbers only. Its configuration has nine screens of the kind the PoC calls genres: stories (single episodes,
+local files, tracks and collections of them, with the daily limit), children's songs, several of music by artist,
+radio stations, and podcasts.
+
+The last column is the owner's (D94): "before the switch", "later" or "never". Only rows marked "before the
+switch" hold up F4. It is empty until the owner fills it; rows that are done need no mark.
+
+| No. | What the PoC does | Jukelet today | Planned in | The owner's mark (D94) |
+|---|---|---|---|---|
+| | **Keys and actions** | | | |
+| P1 | A press acts when the key goes down; there is no long or double press | Short, long and double press, bound per placement (F-ACT-7, F-ACT-15; row E1 of 0.2) | done | |
+| P2 | Fixed keys on the main screen: previous, play and pause, next, volume down and up, the heart, and three keys that open lists of the account (liked tracks, followed artists, playlists) | `playback.previous`, `playback.play-pause`, `playback.next`, `volume.step` and `favourite.toggle` in template slots or on placements, wherever the household puts them (rows C2 and C9 of 0.1, D3 and G1 of 0.2). The three lists need Spotify | the keys done; the lists C1, C2 | |
+| P3 | Next and previous skip on the speaker within what was queued there; both do nothing while a radio station plays | They move through the core's queue (row D3 of 0.2), which is the same for every source and output | done; for Spotify items D2, D3 | |
+| P4 | A tile that plays one Spotify track or one episode, written by its identifier | No Spotify source | C1 | |
+| P5 | A tile that plays a radio station (plain HTTP only) or a local file | Radio stations and a directory of them, HTTPS through the stream proxy; local files with tags and embedded pictures (rows C3 to C5 of 0.1) | done | |
+| P6 | A tile that opens a collection of entries written in the configuration, which may hold collections (29 entries at most, the rest dropped) | A placement opens a screen; static and smart collections; lists are paged (rows B1 of 0.1, C3 and G2 of 0.2) | done | |
+| P7 | An artist tile: by its settings it plays the artist's top tracks in place, or opens the artist's screen and plays them, or only opens the screen | `core.on-enter` (`list` or `play`) for containers (row C3 of 0.2). No source has artists | C2; the top tracks themselves: nothing plans them, a new app does not get them (A1) | |
+| P8 | An entry written by name only is found by a search of Spotify when its screen is built, the first hit taken | Items are written by their identifiers | F1 may look the identifiers up once (to be said in its row); at run time nothing plans it | |
+| P9 | Presses are worked off one at a time; a second press of the same key while its action waits is dropped; a play tile is ignored while another start waits for the speaker | A second press on a starting tile is dropped (D15 of 0.1) | done | |
+| | **Screens and navigation** | | | |
+| P10 | Main screen → genre → artist → album; genre → show → episodes; genre → collection; the account's lists from the main screen | Screens, nested screens and lists of containers; trees of sources explored (0.1 B1, 0.2 C3, 0.3 E1 to E4) | the Spotify levels C1, C2, E1 | |
+| P11 | Back on the first key of every screen but the main one, through a history of ten screens; no home key | `nav.back` and `nav.home` with a history (row B1 of 0.1) | done | |
+| P12 | Paging with two arrow keys, 29 entries a page on the 8 × 4 deck | `nav.previous-page`, `nav.next-page`; layouts for any grid (rows B2, B3 of 0.1) | done | |
+| P13 | While a screen is being built the deck shows a "loading" tile; if building fails, the main screen | A node of a tree opens with its labels at once and its pictures after, from the cache while the source is slow (row E3 of 0.3). No loading tile | done differently; a loading tile: nothing plans it | |
+| P14 | The now-playing key on the main screen: the cover, a play or pause sign, and "artist - track" scrolling across; read again every 2 s | The now-playing widget as a slot or a placement (row B5 of 0.1), fed by the output's events; it shows no artwork yet (row A3 of 0.3, "not done"). Scrolling of a long text was not found in what the plans record as built (F-TILE-2 is [1.0]) | artwork and scrolling: nothing of 0.4 plans them | |
+| P15 | An hourglass over the pressed tile until the speaker plays, 20 s at most | The busy indicator, 15 s, then feedback that the start did not play (row B5 and D15, D18 of 0.1) | done | |
+| P16 | A tile that cannot play is hidden: radio and files without a network speaker, a file that is missing, a genre with nothing playable | Such a tile stays and gets the badge "unavailable" or "offline" (rows B4 of 0.1 and A2 of 0.3) | built otherwise; hiding: nothing plans it | |
+| P17 | An episode that Spotify marks as not playable keeps its tile with a warning badge and does nothing | The badge "unavailable" exists; no Spotify source | C1 (R-04) | |
+| P18 | The artist's screen: up to 10 albums and up to 10 top tracks under two header tiles, a "play the artist" tile, an emoji in place of a track's cover where the configuration says so | Overrides of label and icon per item (`items`, row C1 of 0.2); lists of a container's entries | albums C2; top tracks: nothing plans them (A1); header tiles: nothing plans them | |
+| P19 | The album's screen: its tracks, one tile each, not paged | Lists of a container's entries, paged (row C3 of 0.2) | C1 | |
+| P20 | A show's screen: its first 30 episodes, each with a label, an emoji or a picture of the household's own, or hidden | Overrides of label and icon per item and `core.hidden` (row C1 of 0.2); podcasts from RSS feeds with every episode (row G3 of 0.2) | Spotify shows C1; the same show from its RSS feed is there today, where it has one | |
+| P21 | Liked tracks as a paged list of text tiles, sorted by artist within a page; a newly liked track shows after a restart | A profile's favourites of any source, as a collection (`favourites-of`, row G2 of 0.2), shown at once | done for Jukelet's favourites; the account's liked tracks C1 | |
+| P22 | Followed artists, sorted by name, paged; the account's playlists, paged, a playlist opening its tracks or starting at once | No Spotify source | C1, C2; a playlist the account follows and does not own has no list of tracks for a new app (A1) | |
+| | **Limits** | | | |
+| P23 | A daily number of stories for the genres marked so (0 to 50; 0 closes the genre all day; none is no limit) | The template `daily-count-limit` (D146 of 0.3, row B4a), for any items and types the household names | done | |
+| P24 | Each different story counts once a day; a story played again does not count again | Every listening counts, a repeat too (D106 of 0.3, decided by the owner) | decided otherwise | |
+| P25 | A story counts only after a grace period (60 s unless set, up to 600 s); one replaced before that is a slip and does not count | `grace` of the counter, 60 s in the template, measured in audible time (D107 of 0.3, row B3) | done | |
+| P26 | At the limit the whole genre closes until midnight: its tile and every tile in it show a moon, a press dims the tile for 2 s and plays nothing | Denied items and screens whose items are all denied show 🌙, and a press is refused with feedback (D145 of 0.3, row B4a) | done | |
+| P27 | The count is kept in a file and survives a restart when the saved date is the system's date | Counters in the node's state, on the household date of the time service, also without a network (rows A1, A4, B3 of 0.3; S-16, S-27) | done | |
+| P28 | A page for parents on the local network, without a password: the limit and the grace period set, today's stories listed, one taken out of the count, the count reset, the story still in its grace period shown | `rules.explain` and `counters.reset` through the API and the CLI on the node's own machine (D108 of 0.3); the limit is changed in the configuration, applied without a restart. No page, and no taking one story out of the count | the panel is 0.5; taking one story out and showing the pending one: nothing plans them | |
+| P29 | No limit by time of day or by time listened | `daily-time-limit`, `quiet-hours`, `volume-ceiling-by-time`, `sleep-timer` (row B4 of 0.3) | done; the PoC has none | |
+| | **Sleep, quiet hours, brightness** | | | |
+| P30 | None: no sleep timer, schedule, dimming or screen saver | Rules and templates of 0.3; a station's brightness and dimming after inactivity (row D-5 of 0.1) | nothing to match | |
+| | **Voice** | | | |
+| P31 | One recorded message, "enough stories for today", made ahead with a speech program, played on a refused press when the speaker is silent and not more often than every 10 s; otherwise only the moon | Recorded utterances and voices (row D3 of 0.3); announcements over what plays (row D2 of 0.3). The spoken message of a refusal is row D4 of 0.3 (pull request #185, merged on 2026-12-04). A guard against repeating a message was not checked | D4 of 0.3 | |
+| P32 | Nothing else is spoken; labels for episodes are written by hand after listening to them | "What's this?" and "what's this song?" are row D4 of 0.3 | D4 of 0.3 | |
+| | **Spotify** | | | |
+| P33 | One account for the whole household, signed in once in a terminal: the address printed, the redirected address pasted back; the token kept in a file beside the program | No sign-in | B1, B2 (the paste fallback), B3 | |
+| P34 | Six scopes: playback state read and changed, library read and changed, followed artists, playback position | – | B2 chooses the scopes | |
+| P35 | The app was registered before 2026-02-11 and uses endpoints a new development-mode app does not get: an artist's top tracks, the old calls that save a liked track, take it out and check it, and, going by the name of its library's call, a playlist's `/tracks`. Its searches ask for 10 results, which is the new maximum | – | C1, C2 use what a new app gets (A1): `/me/library`, a playlist's `/items`; top tracks: nothing | |
+| P36 | Catalogue calls, one item a request, none in batches: an artist, an artist's albums, an album and its tracks, a track, a show and its episodes, an episode | – | C1 | |
+| P37 | A market set in the program's settings is sent with catalogue calls | – | C1; with a user's token the account's country counts (A1) | |
+| P38 | On a network speaker every Spotify item is started through the speaker's own Spotify service, by a share link put into the speaker's queue; the Web API's player is not used | Sonos declares no service | D2 (decision D88, row A2) | |
+| P39 | Without a network speaker the program plays through Spotify Connect on the active device or on one named in its settings | No Connect output | D3 | |
+| P40 | The heart saves the track that plays to the account's liked tracks, or takes it out; it does nothing for episodes, files and radio | `favourite.toggle` marks what plays, of any source, for the active profile (row G1 of 0.2, D66); nothing is written to an account | C2 ("written back where the profile wants it") | |
+| | **What plays next** | | | |
+| P41 | `none`: the item plays alone. `album`: the rest of the album from the track. Not set: the rest of the album, or the artist's top tracks for a single | `core.next`: `none`, `container`, `series`, `shuffle` (D32 of 0.2) | done but for the top tracks, which nothing plans (A1) | |
+| P42 | `artist`: the artist's top tracks after the pressed track | – | C2 (`artist`), with what a new app gets: the albums | |
+| P43 | `group`: the next tracks, episodes and files of the same genre or collection, going round, 10 more at most | – | C2 (`group`, D32) | |
+| | **Network speaker** | | | |
+| P44 | One speaker, found by its room's name or at a fixed address; commands go to its group's coordinator; groups are never changed | The Sonos plugin finds speakers and reads groups (rows C7, C8 of 0.1). Whether a command goes to the coordinator of a group was not checked | done; the group to be tried in F3 | |
+| P45 | The speaker's state is asked for every 2 s on the main screen and every 0.5 s while a start waits; the position is never read | UPnP events of transport, volume and groups; the position read and progress kept (rows C8 of 0.1, B of 0.2) | done | |
+| P46 | Whatever plays on the speaker, started by anyone, is shown on the now-playing key and obeys play, pause, next and volume; a play tile replaces it | A request that someone else replaced is taken for a takeover; what the other plays is not shown or controlled | D4 (F-SES-8) | |
+| P47 | A failed call is logged and the speaker looked for again at the next call; nothing is tried twice | The connectivity service, sources and outputs asked again, tiles back without a restart (row A2 of 0.3) | done | |
+| | **Volume** | | | |
+| P48 | Steps of 10, never above a ceiling (70 unless set); presses are summed into one call | `volume.step` with `by`, a profile's `volume: { max }`, presses summed (row C2 of 0.1); ceilings by rule (row B1 of 0.3) | done | |
+| P49 | A volume set higher elsewhere is brought down to the ceiling by the next press on volume up | A press on volume up at or above the ceiling changes nothing (row C2 of 0.1) | nothing plans it | |
+| | **Tiles** | | | |
+| P50 | A tile is an emoji, an emoji over a label, text alone, or a picture (cover, artist's photo, a show's art, or a file of the household's) with the label on a bar at its bottom | Emoji, picture files, labels, the source's artwork (rows B4 of 0.1, A3 of 0.3) | done; Spotify's covers C1, with the tip on artwork to weigh (A1, R-03) | |
+| P51 | A small emoji in a corner of a picture tile says what kind of thing it is (album, track, artist) | Badges exist; a badge of the kind was not found | nothing plans it | |
+| P52 | Hand-drawn tiles in black and white, kept as pictures beside the configuration | Icons from PNG and JPEG files in the configuration's folder (row B4 of 0.1) | done; F1 copies them | |
+| P53 | Pictures fetched once and kept for ever in a folder of the user's | The cache, bounded and with a lifetime (rows A3, E3 of 0.3) | done; Spotify's lifetime D90 | |
+| | **Local media and radio** | | | |
+| P54 | Local files served to the speaker over HTTP from a media folder; only the title is sent | The media listener (row C3 of 0.1); tags and embedded pictures | done | |
+| P55 | A radio station's now-playing text is "station: artist - song" from the stream, over the station's picture from the configuration | What a station says it plays, as metadata of the output (rows C4, C8 of 0.1) | done | |
+| | **Browser** | | | |
+| P56 | The deck is mirrored in a browser for anyone on the local network, and its keys can be pressed there; without a deck the browser is the only surface | The WebUI shows a copy of a surface and the demo runs in a browser; the API listens on the node's own machine only until sign-in exists (0.5) | 0.5 (remote and virtual surfaces, Q-06) | |
+| | **Configuration** | | | |
+| P57 | One YAML file read at the start; a change needs a restart; mistakes stop the start with a message | Layered YAML, checked with file and line, applied without a restart (rows A1 to A6 of 0.1) | done; the household's file F1 | |
+| P58 | No profiles: one library, one account and one limit for everybody | Profiles, stations, the PIN (0.2) | done; what the household's profiles are is the owner's to write with F1 | |
+| | **Start and upkeep** | | | |
+| P59 | Installed by a script that copies the program, the configuration and the media to the household's machine and restarts it; started in a terminal window when the desktop session opens; one log file that only grows | `jukeletd run`; no unit to start it at boot and no way to install it is in the repository | F3 (D93) | |
+| P60 | The deck is opened once at the start; unplugged, it stays lost until a restart | The node survives the deck being unplugged and takes it back (row F1 of 0.1) | done; on Linux F3 (D3 of `plan-0.1.md`) | |
+| P61 | Ways of working the household keeps beside the program: adding a recording with its label and icon, keeping emoji apart, labelling a show's episodes | Outside the program | nothing plans them; F1's documents may say how each is done with Jukelet | |
+
+What nothing plans, in short: an artist's top tracks (Spotify no longer gives them to a new app; the PoC's own app
+still has them, with no date for their end); the entries of playlists the account follows and does not own (the
+same); taking one story out of today's count and showing the story still in its grace period; hiding a tile that
+cannot play instead of marking it; a loading tile; cover art and scrolling text on the now-playing key; header
+tiles; the kind of an item as a mark on its picture; lowering a volume above the ceiling at the next press;
+finding an item by its name when a screen is built; the household's ways of working beside the program (P61).
+Decided otherwise by the owner already: a story heard twice counts twice (D106 of `plan-0.3.md`).
