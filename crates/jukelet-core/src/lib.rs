@@ -1794,8 +1794,9 @@ impl Core {
     }
 
     /// What the presses that rules refused hear: the words of the rule's feedback in the language of the active profile
-    /// of the station pressed, in its voice, once a surface. Nothing for a refusal of a rule's action, which no one
-    /// pressed, nor where the feedback has no words in the profile's language (D110).
+    /// of the station pressed, in its voice, once a surface. `events` are those of the input alone. Nothing for a
+    /// refusal of a rule's action, which no one pressed, nor where the feedback has no words in the profile's language
+    /// (D110).
     fn say_refusals(&self, events: &[Output]) -> Vec<Output> {
         let mut said: Vec<Output> = Vec::new();
         let mut surfaces: Vec<SurfaceId> = Vec::new();
@@ -5491,6 +5492,11 @@ impl Core {
         self.log_restricted(&events);
         // Where sessions are in their items goes to their owners' progress, and is kept with the step.
         self.keep_notes();
+        // A press that a rule refused hears the words of the rule's feedback (F-RULE-5), said to the profile that
+        // pressed: what the input itself was refused, before a queue goes on by itself and before the step's rules may
+        // switch the profile.
+        let mut effects = effects;
+        effects.extend(self.say_refusals(&events));
         // An item that came to its end is followed by the next of its queue, from where its owner left that one.
         let (mut events, mut effects) = (events, effects);
         if let Some(following) = self.playback.take_following() {
@@ -5554,8 +5560,6 @@ impl Core {
                 _ => effects.push(output),
             }
         }
-        // A press that a rule refused hears the words of the rule's feedback (F-RULE-5).
-        effects.extend(self.say_refusals(&events));
         // What the rules' actions stopped or replaced is kept with the step too.
         self.keep_notes();
         // What the rules did goes to their log (D104).

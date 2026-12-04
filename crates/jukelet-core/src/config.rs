@@ -1970,9 +1970,6 @@ fn own_step(
     }
 }
 
-/// Whether a language is written as a language tag: a primary subtag of two or three letters, then subtags of letters
-/// and digits after hyphens (`pl`, `en-GB`, `sr-Latn`); a problem at `path` says so where it is not. A language the
-/// alphabets do not know is no problem: it searches with the default alphabet, and the host says so (D120).
 /// What a feedback's `say` says, by the language of the node's messages its tags name; a problem for a tag of another
 /// language, for words that are empty, and for two tags of one language.
 fn words(
@@ -1998,6 +1995,9 @@ fn words(
     words
 }
 
+/// Whether a language is written as a language tag: a primary subtag of two or three letters, then subtags of letters
+/// and digits after hyphens (`pl`, `en-GB`, `sr-Latn`); a problem at `path` says so where it is not. A language the
+/// alphabets do not know is no problem: it searches with the default alphabet, and the host says so (D120).
 pub(crate) fn language(
     path: &str,
     written: &str,
@@ -4654,6 +4654,15 @@ fn restriction(
         problem(
             format!("{at}.feedback.badge"),
             format!("the badge of {key} is limit or lock"),
+        );
+        return None;
+    }
+    // A press at a ceiling is no refusal: the volume is as high as it may go, and the volume keys show "max".
+    if matches!(limit, Limit::VolumeMax(_)) && !feedback.say.is_empty() {
+        problem(
+            format!("{at}.feedback.say"),
+            "volume.max says nothing: a press at the ceiling is no refusal, and its keys show max"
+                .into(),
         );
         return None;
     }
