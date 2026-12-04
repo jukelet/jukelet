@@ -468,7 +468,7 @@ and folders are its items (open point 6) |
 | `collections` | Static and smart collections (milestone 0.2, row G2): `name`, exactly one of `static` and `smart`, and `behaviours`, as "Collections as built" says; a placement takes one with `collection: <key>` |
 | `trees` | Trees the household writes (milestone 0.3, row E2; F-EXP-3): `roots`, each node with `key`, `name` and at least one of `children`, `items` and `from`, and `order`, as "Trees as built" says; a placement opens one with `explore: <tree>[/<node key>]` (D115) |
 | `items` | Behaviour values for single items, by their identifier, wherever they appear (ADR 0010, rungs 8 and 9; milestone 0.2, row C1): so far the overrides `core.label`, `core.icon` and `core.hidden` (F-SRC-6; row C2), as "Behaviours as built" says |
-| `rules` | Standing restrictions (milestone 0.3, row B1; ADR 0009): `scope`, `if` and `then` with `restrict` and `feedback`, as "Rules as built" says. Not read: `when`, `do`, `template`, `counter`, `grace`, `when-uncertain`, `catch-up` and `say` |
+| `rules` | Standing restrictions (milestone 0.3, row B1; ADR 0009): `scope`, `if` and `then` with `restrict` and `feedback`, and since row B3 `counter` and `grace`, as "Rules as built" says. Not read: `when`, `do`, `template`, `when-uncertain`, `catch-up` and `say` |
 
 Everything else in this document, and every unknown key, is refused with an error. A document never means less
 than it says: one that sets a limit must not load without the limit.
@@ -1115,8 +1115,47 @@ rules:
   without a press. A ceiling that falls below the volume does not lower it (F-RULE-3). A volume key that goes no
   higher, and a `volume.set` above the ceiling, show the badge `max`.
 - The API's query `rules.explain` says what holds now for a station, a profile and optionally an item (D96).
-- Not yet: triggers (`when`) and one-off actions (`do`, row B2), counters (row B3), templates and spoken feedback
-  (`template`, `say`; rows B4 and D4), modes (row B5) and `when-uncertain`; each is refused with an error.
+- Since row B3 (2026-12-04) a rule may keep a counter, which a condition of any rule reads (F-RULE-1, D105 to D108).
+  The PoC's "one story a day, counted after 180 s":
+
+  ```yaml
+  rules:
+    mia-story-limit:
+      scope: { profile: mia }
+      counter:
+        name: stories-today
+        window: day
+        counts: { items: [ { source: files, path: Bajki } ], automatic-starts: true }
+      grace: 180s
+      if: { counter: stories-today, at-least: 1 }
+      then:
+        - restrict: { play: deny, items: [ { source: files, path: Bajki } ] }
+          feedback: { badge: limit }
+  ```
+
+  - `counter` has a `name`, unique in the household (lower-case letters, digits and hyphens), `window: day`, the only
+    window, and an optional `counts`: `items` and `types` select what it counts as `play: deny` selects (D95; without
+    them every item), and `automatic-starts: false` leaves out items that started by themselves, a queue going on
+    (they count by default).
+  - It counts the items a profile played: each session belongs to the profile that started it. Every listening counts,
+    a repeat too (D106).
+  - `grace`, a whole number with `s` or `ms` up to `3600s`, is how long an item must be heard before it counts; time
+    paused or interrupted by an announcement is not heard, and an item that ends before that, replaced, stopped or at
+    its end, does not count (D107). Without it, an item counts as soon as it is heard. `grace` without `counter` is an
+    error.
+  - The condition `{ counter: <name>, at-least: <n> }`, `n` from 1, holds while the acting profile has played at
+    least `n` items of that counter today; a counter that no rule keeps is an error. So a limit is a counter and a
+    `play: deny` of the same items at its count.
+  - A count is of the household date (D108). Under an uncertain time the date does not move, so the count does not
+    reset (S-27); when a trusted time brings another date, every count of the day before is dropped. Before the node
+    has read any clock, nothing counts: an item heard then counts once there is a date. Counts are kept in the state
+    database, so a restart keeps them.
+  - "Oops", which plays again what a press replaced, goes on with the time that item was heard; one that counted does
+    not count again.
+  - `rules.explain` lists the counters with the profile's count today and the `at-least` values that read them; the
+    command `counters.reset` and `jukelet counters reset <counter> --profile <profile>` set a count to 0 for today.
+- Not yet: triggers (`when`) and one-off actions (`do`, row B2), templates and spoken feedback (`template`, `say`;
+  rows B4 and D4), modes (row B5), other windows of a counter and `when-uncertain`; each is refused with an error.
 
 ### Layers as built
 
