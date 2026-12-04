@@ -26,6 +26,8 @@ rusqlite = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
 getrandom = { workspace = true }
+fluent-bundle = { workspace = true }
+fluent-syntax = { workspace = true }
 jiff = { workspace = true }
 ureq = { workspace = true }
 rustls = { workspace = true }
