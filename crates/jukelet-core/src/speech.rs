@@ -49,9 +49,7 @@ pub struct Voice {
 impl Voice {
     /// Whether the engine is given the text in an argument; otherwise on its standard input.
     pub fn takes_text_as_argument(&self) -> bool {
-        self.command[1..]
-            .iter()
-            .any(|argument| argument.contains(TEXT))
+        (self.command.iter().skip(1)).any(|argument| argument.contains(TEXT))
     }
 }
 

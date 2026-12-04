@@ -123,3 +123,38 @@ fn a_sound_that_cannot_be_made_or_a_profile_without_a_voice_is_said_in_the_log()
     );
     let _ = std::fs::remove_dir_all(&folder);
 }
+
+fn ask(home: &mut Household, title: &str, within: Duration) {
+    home.node.say(
+        "demo".parse().unwrap(),
+        Message::new("now-playing").with("title", Value::Text(title.into())),
+        "now-playing".into(),
+        1,
+        within,
+        None,
+    );
+}
+
+#[test]
+fn the_time_a_sound_takes_to_make_is_time_it_waited_and_a_newer_one_of_its_kind_is_said_instead() {
+    let folder = scratch("late");
+    let mut home = household(&document(&format!("sleep 0.2; {WRITES}"), true));
+    home.node.use_speech_folder(folder.clone());
+    home.node.take_log();
+    ask(&mut home, "Kołysanka", Duration::from_millis(100));
+    home.node.wait_for_speech(Duration::from_secs(10));
+    let said = home.node.take_log();
+    assert!(
+        said.iter()
+            .any(|line| line.contains("longer than it may wait")),
+        "{said:?}"
+    );
+    assert!(sound(&home).is_none());
+
+    ask(&mut home, "Pierwsza", Duration::from_secs(10));
+    ask(&mut home, "Druga", Duration::from_secs(10));
+    home.node.wait_for_speech(Duration::from_secs(10));
+    let (title, _) = sound(&home).expect("the output was handed a sound");
+    assert_eq!(title, "Teraz gra: Druga.");
+    let _ = std::fs::remove_dir_all(&folder);
+}

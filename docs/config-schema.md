@@ -1331,18 +1331,25 @@ speech:
 - A voice is its `command`: the program, then its arguments, run without a shell. In an argument, `{output}` stands
   for the WAV file the engine writes and must be in one of them; `{text}` for the text, and a command without it is
   given the text on its standard input; `{language}` for the language of the text, the tag of the core's catalogue
-  it was formatted from (`pl`, `en`). Each may stand inside a longer argument, as `--output-filename={output}`.
+  it was formatted from (`pl`, `en`). Each may stand inside a longer argument, as `--output-filename={output}`. A
+  text that would begin an argument with `-` is given a space before it, so that the engine does not read it as an
+  option; an engine that accepts `--` before its text may have it in its command as well.
 - A profile speaks in its own `voice`, else in the household's; a voice that `speech.voices` does not have is a
   problem where it is named. A profile with neither is not spoken to: what the node would say to it is "cannot speak
   now", and the log says that the profile has no voice.
 - The text is the core's message formatted in the profile's language ("Messages as built"). The node makes its sound
   with the voice's engine, one engine at a time on a thread of its own, and stops one that has not finished within
-  60 s; on a board slower than real time a sentence takes several seconds. The sound is announced on the station's
-  output as any announcement is (ADR 0021): the output must play WAV files of the node, itself or through the node's
-  file server.
+  60 s, with every process it started; on a board slower than real time a sentence takes several seconds. The time
+  the sound takes is time the announcement waited: one whose sound took longer than it may wait is not spoken, and a
+  newer one of the same kind on the same output, asked for while the sound was made, is said instead. The sound is
+  announced on the station's output as any announcement is (ADR 0021): the output must play WAV files of the node,
+  itself or through the node's file server.
 - A sound is kept in the state folder (`speech/`), named by what makes it (the voice's command, the language and the
   text), with a text file beside it that holds all three, so that a text said again in the same voice and language is
-  not made again, also after a restart. Without a state folder the sounds are kept in the system's temporary folder.
+  not made again, also after a restart. A sound is on the disk before it has its name, and a kept one that is no WAV
+  file is made again. At most 200 sounds are kept, and the one used longest ago goes first. Without a state folder
+  the sounds are kept in a folder of the system's temporary folder that the node makes at its first sound, under a
+  random name, which only its user may enter.
 - An engine that cannot be started, ends with an error, does not finish in time or writes no WAV file is said in
   the log with its last line of error output, and the announcement is not spoken.
 - The licences are those of what the household installs, not Jukelet's: sherpa-onnx is Apache-2.0; the weights of
