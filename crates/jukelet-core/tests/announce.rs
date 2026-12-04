@@ -21,6 +21,8 @@ const STORY: usize = 0;
 const SONG: usize = 1;
 const RADIO: usize = 2;
 const PLAY_PAUSE: usize = 3;
+/// A key of `volume.set` to 50.
+const SET_50: usize = 4;
 
 fn speaker() -> ConfigKey {
     "living-room".parse().unwrap()
@@ -71,6 +73,7 @@ fn node_at(strategies: Strategies, ceiling: u8) -> Core {
         Target::Action(Action::PlayPause {
             replay: Replay::Always,
         }),
+        Target::Action(Action::VolumeSet { percent: 50 }),
     ]
     .into_iter()
     .enumerate()
@@ -110,7 +113,7 @@ fn node_at(strategies: Strategies, ceiling: u8) -> Core {
     });
     core.step(Input::SurfaceAttached {
         surface: DECK,
-        grid: Grid::new(1, 4).unwrap(),
+        grid: Grid::new(1, 5).unwrap(),
         name: "deck".into(),
         station: "home".parse().unwrap(),
     });
@@ -587,7 +590,7 @@ fn a_refused_resume_is_said_on_the_surface_that_pressed() {
     let other = SurfaceId(2);
     core.step(Input::SurfaceAttached {
         surface: other,
-        grid: Grid::new(1, 4).unwrap(),
+        grid: Grid::new(1, 5).unwrap(),
         name: "second deck".into(),
         station: "home".parse().unwrap(),
     });
@@ -777,6 +780,16 @@ fn a_clip_played_as_a_request_is_no_louder_than_the_ceiling() {
     let outputs = reported(&mut core, play, Transport::Stopped);
     assert_eq!(volumes(&outputs), [60]);
     assert!(played(&outputs).is_some(), "the story plays again");
+    // The volume comes back before the story, so that it does not start at the ceiling and jump.
+    let order: Vec<&str> = effects(&outputs)
+        .into_iter()
+        .filter_map(|effect| match effect {
+            Effect::SetVolume { .. } => Some("volume"),
+            Effect::Play { .. } => Some("story"),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(order, ["volume", "story"]);
 }
 
 /// A volume changed while the announcement plays stays; one at or below the ceiling is not touched.
@@ -801,5 +814,70 @@ fn a_volume_changed_meanwhile_stays_and_one_below_the_ceiling_is_not_touched() {
     assert_eq!(
         volumes(&reported(&mut core, play, Transport::Stopped)),
         Vec::<u8>::new()
+    );
+}
+
+/// A `volume.set` while the announcement plays stays, also when the ceiling caps it to the volume the announcement
+/// plays at.
+#[test]
+fn a_volume_set_during_an_announcement_stays_even_at_the_ceiling() {
+    let mut core = node_at(all(), 30);
+    volume(&mut core, 60);
+    playing(&mut core, STORY, 30_000);
+    let (play, ..) = clip(&announce(&mut core, "now-playing", 1)).unwrap();
+    volume(&mut core, 30);
+    core.step(Input::KeyPressed {
+        surface: DECK,
+        key: SET_50,
+    });
+    reported(&mut core, play, Transport::Playing);
+    assert_eq!(
+        volumes(&reported(&mut core, play, Transport::Stopped)),
+        Vec::<u8>::new()
+    );
+}
+
+/// A speaker that answers the call with a volume on the way, as one with a limit of its own does, still gets its
+/// volume back.
+#[test]
+fn a_speaker_that_stops_short_of_the_ceiling_gets_its_volume_back() {
+    let mut core = node_at(all(), 30);
+    volume(&mut core, 60);
+    playing(&mut core, STORY, 30_000);
+    let (play, ..) = clip(&announce(&mut core, "now-playing", 1)).unwrap();
+    volume(&mut core, 35);
+    reported(&mut core, play, Transport::Playing);
+    assert_eq!(
+        volumes(&reported(&mut core, play, Transport::Stopped)),
+        [60]
+    );
+}
+
+/// A clip played as a request that the core gave up on keeps the volume down until the output says that it stopped: it
+/// may still start.
+#[test]
+fn a_clip_given_up_keeps_the_volume_down_until_it_stopped() {
+    let strategies = Strategies {
+        pause_resume: true,
+        ..Strategies::default()
+    };
+    let mut core = node_at(strategies, 30);
+    volume(&mut core, 60);
+    playing(&mut core, STORY, 30_000);
+    let (play, ..) = clip(&announce(&mut core, "now-playing", 1)).unwrap();
+    volume(&mut core, 30);
+    let outputs = core.step(Input::TimePassed {
+        millis: STARTING_TIMEOUT.as_millis() as u32,
+    });
+    assert!(
+        effects(&outputs)
+            .iter()
+            .any(|effect| matches!(effect, Effect::Stop { .. })),
+        "the clip is given up"
+    );
+    assert_eq!(volumes(&outputs), Vec::<u8>::new());
+    assert_eq!(
+        volumes(&reported(&mut core, play, Transport::Stopped)),
+        [60]
     );
 }

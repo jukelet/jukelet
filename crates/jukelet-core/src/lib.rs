@@ -1220,42 +1220,50 @@ impl Core {
     }
 
     /// An announcement that began in the step is heard no louder than the station's ceiling: the volume is asked for
-    /// before the clip, so that no part of it is louder. One that ended gives the volume back.
+    /// before the clip, so that no part of it is louder. One that is over gives the volume back, before what plays
+    /// again after it.
     fn settle_announcement_volumes(&mut self, events: &mut Vec<Output>, effects: &mut Vec<Output>) {
-        let speaking: Vec<ConfigKey> = self.playback.speaking().cloned().collect();
-        for output in &speaking {
-            if self.volumes.held(output) {
-                continue;
-            }
-            let lowered = self.volumes.hold_down(output);
-            let clip = (effects.iter()).position(|effect| match effect {
-                Output::Effect(
-                    Effect::PlayClip { output: on, .. } | Effect::Overlay { output: on, .. },
-                ) => on == output,
-                _ => false,
-            });
-            let mut at = clip.unwrap_or(effects.len());
-            for lowered in lowered {
-                match lowered {
-                    Output::Event(_) => events.push(lowered),
+        /// Puts `outputs` where they belong: events with the events, effects before the first effect that `before`
+        /// picks, or last.
+        fn place(
+            outputs: Vec<Output>,
+            before: impl Fn(&Effect) -> bool,
+            events: &mut Vec<Output>,
+            effects: &mut Vec<Output>,
+        ) {
+            let found = (effects.iter())
+                .position(|effect| matches!(effect, Output::Effect(effect) if before(effect)));
+            let mut at = found.unwrap_or(effects.len());
+            for output in outputs {
+                match output {
+                    Output::Event(_) => events.push(output),
                     _ => {
-                        effects.insert(at, lowered);
+                        effects.insert(at, output);
                         at += 1;
                     }
                 }
             }
         }
-        let held: Vec<ConfigKey> = (self.volumes.held_outputs())
+        let speaking: Vec<ConfigKey> = self.playback.speaking().cloned().collect();
+        for output in &speaking {
+            let lowered = self.volumes.announced(output);
+            let clip = |effect: &Effect| match effect {
+                Effect::PlayClip { output: on, .. } | Effect::Overlay { output: on, .. } => {
+                    on == output
+                }
+                _ => false,
+            };
+            place(lowered, clip, events, effects);
+        }
+        let over: Vec<ConfigKey> = (self.volumes.announcing())
             .filter(|output| !speaking.contains(output))
             .cloned()
             .collect();
-        for output in held {
-            for raised in self.volumes.release(&output) {
-                match raised {
-                    Output::Event(_) => events.push(raised),
-                    _ => effects.push(raised),
-                }
-            }
+        for output in &over {
+            let raised = self.volumes.spoken(output);
+            let again =
+                |effect: &Effect| matches!(effect, Effect::Play { output: on, .. } if on == output);
+            place(raised, again, events, effects);
         }
     }
 
