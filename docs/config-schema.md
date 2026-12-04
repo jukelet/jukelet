@@ -1231,8 +1231,8 @@ rules:
     off;
   - each queue that went on by itself into an item a rule denies, and ended there;
   - what came of each HTTP request a rule sent (row C2): the status of the answer, or why there was none, without the
-    secrets the request names; with a URL that is a secret, its host and path are left out as well. The action itself
-    is logged as done when the request goes out, so such a rule leaves two entries each time it fires.
+    secrets the request names. The action itself is logged as done when the request goes out, so such a rule leaves
+    two entries each time it fires.
 
   It keeps what the journal of blocked interactions keeps: every entry of the last 90 days, and older ones only while
   it has no more than a thousand. The API's query `rules.log` reads it, oldest first, a hundred at a time, of a
@@ -1282,7 +1282,9 @@ rules:
   `household` rule does; the station the log names is the first of them. The rule's other actions do not wait for the
   answer. What came of the request, the status of the answer or why
   there was none, is said in the node's log and as the event `HttpRequestDone`; a request whose secret is not set is
-  not sent. Nothing that is said of a request holds its secrets.
+  not sent. Nothing that is said of a request holds its secrets: for a URL that is a secret, which the client may name
+  in a form of its own or by its host or path alone, why there was no answer is said as the kind of failure only, as
+  `io: connection refused`.
 
 ### Incoming webhooks as built
 
