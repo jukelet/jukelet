@@ -2,7 +2,7 @@
 //! virtual Stream Deck, a simulated speaker, the simulated source and, for S-20, the radio source over a made-up
 //! directory and the local files. Each test is named after its scenario and covers its criteria as D38 reads them.
 //! S-28 is in `scenarios.rs`, in Mia's room of the scenarios of 0.2, beside the criteria of S-01 and S-31 that waited
-//! for rules; S-03 waits for row D4, S-04 and S-23 for B5.
+//! for rules; S-03 waits for row D4. S-04 and S-23 came with row B5.
 
 mod common;
 
@@ -676,4 +676,213 @@ fn s_20_browse_a_full_category_tree() {
         open(&mut node, &plugins, &["Radio", "Tags", "jazz"]).1,
         strings(&["↩", "🔍", "Jazz 1", "Jazz 2", "➡"])
     );
+}
+
+/// The household of S-04 and S-23: the limit of `evening`, a speaker whose volume can be set, and the screen of the
+/// lullabies, with Strażak Sam beside them and a louder key. At 20:00 in Warsaw a rule sets the volume to 20 and starts
+/// the mode "evening" on the station until 07:00; the mode shows the lullabies alone, and stops what plays, fading it
+/// out, 20 minutes after the last press, by the template `sleep-timer` (D157, D158).
+fn evening_mode() -> String {
+    let household = evening()
+        .replacen(
+            "browser: { plugin: simulated-output }",
+            "browser: { plugin: simulated-output, settings: { volume: true } }",
+            1,
+        )
+        .replacen(
+            "screens:\n",
+            r#"screens:
+  lullabies:
+    name: Lullabies
+    placements:
+      lullaby: { order: 10, item: { source: catalogue, path: trojka }, label: "Kołysanki" }
+      sam: { order: 20, item: { source: catalogue, path: sam/1 }, icon: { emoji: "🚒" } }
+      louder: { order: 30, action: volume.step, with: { by: 5 }, label: "Louder" }
+"#,
+            1,
+        );
+    format!(
+        "{household}{}",
+        r#"  evening-starts:
+    scope: { station: demo }
+    when: { time: "20:00" }
+    then:
+      - do: volume.set
+        with: { percent: 20 }
+      - do: mode.start
+        with: { mode: evening, until: "07:00" }
+modes:
+  evening:
+    name: Wieczór
+    screens: [lullabies]
+    rules:
+      evening-sleep: { scope: household, template: sleep-timer, with: { after: 20m } }
+"#
+    )
+}
+
+/// 20:00 in Warsaw on the day of [`NOON`], an hour ahead of UTC in December.
+const EIGHT_PM: u64 = NOON + 7 * HOUR;
+
+/// A node of [`evening_mode`] over the state database of `folder`, with the clock given, the internet there and the
+/// speaker at 45.
+fn evening_mode_node(folder: &Path, plugins: &Simulators, clock: &SetClock) -> Node {
+    let config = parse(&evening_mode(), "home.yaml").expect("the document is valid");
+    let store = Box::new(SqliteStore::open(folder.join("state.db")).unwrap());
+    let mut node =
+        Node::start_keeping(folder, store, &config, plugins, None).expect("the node starts");
+    node.use_clock(Box::new(clock.clone()));
+    let internet = Internet::default();
+    internet.set(true);
+    node.use_probe(Box::new(internet));
+    let speaker = plugins.output.borrow().clone().unwrap();
+    speaker.borrow_mut().set_volume("tab".into(), 45).unwrap();
+    node.advance(READ_CLOCK_EVERY);
+    node.take_events();
+    node
+}
+
+fn volume(plugins: &Simulators) -> u8 {
+    let speaker = plugins.output.borrow().clone().unwrap();
+    speaker.borrow_mut().volume("tab".into()).unwrap()
+}
+
+fn sounds(plugins: &Simulators) -> bool {
+    let speaker = plugins.output.borrow().clone().unwrap();
+    (speaker.borrow().current("tab")).is_some_and(|(_, playing)| playing)
+}
+
+fn active_mode(node: &Node) -> Option<String> {
+    let modes = node
+        .station_mode(&jukelet_api::station::Mode {
+            station: "demo".parse().unwrap(),
+        })
+        .unwrap();
+    modes.active.map(|active| active.key.to_string())
+}
+
+/// The clock moves to `unix_ms` and the node reads it.
+fn at_time(node: &mut Node, clock: &SetClock, unix_ms: u64) -> Vec<Event> {
+    clock.set(unix_ms, true);
+    node.advance(READ_CLOCK_EVERY);
+    node.take_events()
+}
+
+/// S-04, "Evening": at 20:00 the volume drops to 20 and the mode "evening" shows the lullabies alone, while the family
+/// still listens with its limit as it was; 20 minutes after the last press what plays fades out and stops; the louder
+/// key raises the volume past 20, since the 20 was a one-off action and no standing restriction holds it.
+#[test]
+fn s_04_evening() {
+    let folder = folder("s-04");
+    let plugins = Simulators::default();
+    let clock = SetClock::new(NOON, true);
+    let mut node = evening_mode_node(&folder, &plugins, &clock);
+    assert!(played(&press(&mut node, &plugins, SAM)));
+    let stories = stories_today(&node);
+    assert!(
+        said(&node, 0).starts_with("Wielki pożar"),
+        "{}",
+        said(&node, 0)
+    );
+
+    let events = at_time(&mut node, &clock, EIGHT_PM + 10_000);
+    assert!(
+        (events.iter()).any(|event| matches!(event, Event::ModeStarted { mode, .. } if mode.to_string() == "evening")),
+        "{events:?}"
+    );
+    assert_eq!(volume(&plugins), 20);
+    assert_eq!(active_mode(&node).as_deref(), Some("evening"));
+    // Only the lullabies' screen is shown; the family still listens, and its limit is as it was.
+    assert!(
+        said(&node, 0).starts_with("Kołysanki"),
+        "{}",
+        said(&node, 0)
+    );
+    let profiles = node
+        .station_profile(&jukelet_api::station::Profile {
+            station: "demo".parse().unwrap(),
+        })
+        .unwrap();
+    assert_eq!(profiles.active.key.to_string(), "family");
+    assert_eq!(stories_today(&node), stories);
+
+    // The lullabies play; 20 minutes after the last press they fade out and stop.
+    assert!(played(&press(&mut node, &plugins, 0)));
+    assert!(sounds(&plugins));
+    let speaker = plugins.output.borrow().clone().unwrap();
+    for _ in 0..19 {
+        node.advance(Duration::from_secs(60));
+        speaker.borrow_mut().tick();
+        node.pump();
+    }
+    assert!(sounds(&plugins), "nothing stops before 20 minutes");
+    let mut fired_sleep = false;
+    for _ in 0..40 {
+        node.advance(Duration::from_secs(5));
+        speaker.borrow_mut().tick();
+        node.pump();
+        fired_sleep |= (node.take_events().iter()).any(
+            |event| matches!(event, Event::RuleFired { rule, .. } if rule.to_string() == "evening-sleep"),
+        );
+    }
+    assert!(fired_sleep, "the sleep timer of the mode fires");
+    assert!(!sounds(&plugins), "what played faded out and stopped");
+    // The fade gives the speaker its volume back.
+    assert_eq!(volume(&plugins), 20);
+
+    // The louder key raises the volume past 20: no restriction holds it there.
+    press(&mut node, &plugins, 2);
+    assert_eq!(volume(&plugins), 25);
+
+    // At 07:00 the mode ends and the station shows the family's home again.
+    at_time(&mut node, &clock, NOON + 18 * HOUR + 10_000);
+    assert_eq!(active_mode(&node), None);
+    assert!(
+        said(&node, 0).starts_with("Wielki pożar"),
+        "{}",
+        said(&node, 0)
+    );
+}
+
+/// S-23, "A mode does not reset a limit": the family heard its three stories; under the evening Strażak Sam stays closed
+/// with 🌙 on the mode's screen and is refused, the lullabies play, and the count is the same before, during and after
+/// the mode.
+#[test]
+fn s_23_a_mode_does_not_reset_a_limit() {
+    let folder = folder("s-23");
+    let plugins = Simulators::default();
+    let clock = SetClock::new(NOON, true);
+    let mut node = evening_mode_node(&folder, &plugins, &clock);
+    // Three stories, each started again after the radio.
+    for _ in 0..3 {
+        assert!(played(&press(&mut node, &plugins, SAM)));
+        assert!(played(&press(&mut node, &plugins, RADIO)));
+    }
+    assert_eq!(stories_today(&node), 3);
+
+    at_time(&mut node, &clock, EIGHT_PM + 10_000);
+    assert_eq!(active_mode(&node).as_deref(), Some("evening"));
+    let sam = said(&node, 1);
+    assert!(sam.contains("limit"), "{sam}");
+    let events = press(&mut node, &plugins, 1);
+    assert!(!played(&events), "{events:?}");
+    assert!((events.iter()).any(|event| matches!(
+        event,
+        Event::PlayRefused { reason: Refusal::Restricted { rule, .. }, .. } if rule.to_string() == "stories-a-day"
+    )));
+    assert!(
+        played(&press(&mut node, &plugins, 0)),
+        "the lullabies are outside the limit"
+    );
+    assert_eq!(stories_today(&node), 3);
+
+    // The mode ends before midnight, by the API: the count is still the same.
+    (node)
+        .stop_mode(&jukelet_api::station::StopMode {
+            station: "demo".parse().unwrap(),
+        })
+        .unwrap();
+    assert_eq!(active_mode(&node), None);
+    assert_eq!(stories_today(&node), 3);
+    assert!(said(&node, 0).contains("limit"), "{}", said(&node, 0));
 }
