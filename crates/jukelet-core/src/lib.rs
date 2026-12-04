@@ -3081,24 +3081,26 @@ impl Core {
         let search = searching.search;
         let id = match search.typed.first() {
             None => {
-                // A node searched again, as from another surface of the station, keeps what its letters found and
-                // the grid its keys are laid out for, so that a screen of the search already shown stays as it is.
-                match station.searched.get_mut(&node) {
-                    Some(searched) => searched.listing = found,
-                    None => {
-                        let searched = Searched {
-                            grid,
-                            listing: found,
-                            first: BTreeMap::new(),
-                        };
-                        station.searched.insert(node, searched);
-                    }
-                }
+                // A search begins afresh, as from another surface of the station: its keys are laid out for the
+                // surface that began it, and what its letters found before may be no longer what the node has.
+                let searched = Searched {
+                    grid,
+                    listing: found,
+                    first: BTreeMap::new(),
+                };
+                station.searched.insert(node, searched);
                 ScreenId::Letters(search, None)
             }
             Some(first) => {
                 let Some(searched) = station.searched.get_mut(&node) else {
-                    return Vec::new();
+                    return self.refuse_search(
+                        surface,
+                        node,
+                        Searching {
+                            search,
+                            ..searching
+                        },
+                    );
                 };
                 // What finds nothing and is not whole is not kept, so that the letter asks the tree again.
                 if found.whole || !found.entries.is_empty() {

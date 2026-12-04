@@ -345,6 +345,27 @@ fn a_listing_that_is_not_whole_shows_every_letter_and_asks_the_tree_for_the_firs
     assert_eq!(shown(&found).1, ["↩", "🔤", "Łona", "Lis"]);
     // Further letters narrow them both, and what they find is whole.
     assert_eq!(shown(&core.step(press(1))).1, ["↩", "I", "O"]);
+    // A search begun again forgets what its letters found: "L" asks the tree again.
+    core.step(press(0));
+    core.step(press(0));
+    core.step(press(0));
+    assert!(matches!(
+        effects(&core.step(press(1)))[..],
+        [Effect::SearchNode { .. }]
+    ));
+    core.step(Input::NodeSearched {
+        surface: DECK,
+        node: jazz(),
+        prefixes: Vec::new(),
+        nodes: Vec::new(),
+        entries: entries(),
+        released: Default::default(),
+        whole: false,
+    });
+    assert!(matches!(
+        effects(&core.step(press(12)))[..],
+        [Effect::SearchNode { .. }]
+    ));
 }
 
 #[test]
