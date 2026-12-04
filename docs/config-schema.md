@@ -1408,8 +1408,9 @@ rules:
   would start before the node has read a clock refuses the press. A placement does these actions on a gesture only,
   not as its own `action`, and a slot of a template does none of them.
 - A rule runs a scene step by step, as it does its own actions (D101): a step that is refused or held does not keep
-  the others from running. The rule log has one `acted` entry with `action: scene.run`, the scene, and its `steps`,
-  each with its action and what became of it (D130); `jukelet rules log` prints it on one line. A scene a press ran is
+  the others from running, and a request is sent as often as the steps ask for it. The rule log has one `acted` entry
+  with `action: scene.run`, the scene, and its `steps`, each with its action and what became of it (D130); its
+  `outcome` is that of the first step if every step was refused, of the first held step if one was held, done otherwise; `jukelet rules log` prints it on one line. A scene a press ran is
   not in the rule log.
 - Steps do not wait for the answer of an HTTP request, and one that fails stops nothing (ADR 0035); `on-error` is
   refused. A request of a press is sent with no rule, said in the node's log as "of a press", and not in the rule log.

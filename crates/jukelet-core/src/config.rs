@@ -1284,7 +1284,7 @@ pub struct PlacementDocument {
     pub action: Option<ActionDocument>,
     /// What the action is done with: `by` for `volume.step`.
     #[serde(default)]
-    pub with: Option<WithDocument>,
+    pub with: Option<GestureWithDocument>,
     #[serde(default)]
     pub widget: Option<WidgetDocument>,
     #[serde(default)]
@@ -2630,7 +2630,21 @@ pub fn validate_with(
                 );
             }
             let volume = placement.action == Some(ActionDocument::VolumeStep);
-            let with = placement.with.as_ref();
+            // A field of a rule's action is said here, unless the action is one, which is said below.
+            let written = placement.with.as_ref().map(GestureWithDocument::own);
+            let of_rules = placement
+                .action
+                .and_then(ActionDocument::of_rules)
+                .is_some();
+            if let Some((_, Some(other))) = &written
+                && !of_rules
+            {
+                problem(
+                    format!("{at}.with.{other}"),
+                    format!("this action takes no `{other}`"),
+                );
+            }
+            let with = written.as_ref().map(|(with, _)| with);
             let (stepped, switched) = match placement.action {
                 Some(ActionDocument::PlayPause) => (play_pause(with, &at, &mut problem), None),
                 Some(ActionDocument::VolumeSet) => (volume_set(with, &at, &mut problem), None),
