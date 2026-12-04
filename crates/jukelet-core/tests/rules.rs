@@ -686,6 +686,64 @@ fn what_the_source_keeps_inside_a_denied_folder_is_denied_without_the_folder_bei
     assert!(played(&press(&mut core, EPISODE_KEY)).is_some());
 }
 
+/// Found by the review of D99: a folder that the source keeps an item in counts with what the node listed the folder
+/// through, as a collection that lists a folder; and every description of an item counts, also one listed beside a
+/// configured copy that names no containers, as one read from a cache written before.
+#[test]
+fn the_containers_of_an_items_folder_and_of_any_copy_of_it_count() {
+    let config = config(json!({
+        "no-stories": { "scope": "household", "then": [ { "restrict": { "play": "deny", "items": [STORIES] } } ] }
+    }));
+    let mut setup = setup(&config);
+    for item in &mut setup.items {
+        if item.id == id(SONG) {
+            item.ancestors = vec![id(INNER)];
+        }
+    }
+    let mut core = Core::new(setup.clone());
+    clock(&mut core, NOON);
+    core.step(Input::OutputAttached {
+        output: output(),
+        accepts: Accepts {
+            schemes: vec![Scheme::Http],
+            ..Accepts::default()
+        },
+    });
+    core.step(Input::SurfaceAttached {
+        surface: DECK,
+        grid: Grid::new(1, 8).unwrap(),
+        name: "deck".into(),
+        station: key("hall"),
+    });
+    // Before the stories are listed, nothing says that the folder of the song is inside them.
+    assert!(played(&press(&mut core, SONG_KEY)).is_some());
+    core.step(Input::StopRequested { output: output() });
+    // Listed through the stories, the folder takes the song in with it.
+    enter_stories(&mut core);
+    press(&mut core, 0);
+    assert_eq!(
+        refusal(&press(&mut core, SONG_KEY)),
+        Some(&restricted("no-stories", FeedbackBadge::Lock))
+    );
+
+    // A node whose configured episode names no containers, while a list describes it inside the stories.
+    let mut core = start(&config);
+    press(&mut core, INNER_KEY);
+    let mut episode = item(EPISODE, "Episode", ItemType::Episode, false);
+    episode.ancestors = vec![id(STORIES)];
+    let inner = core.step(Input::EntriesListed {
+        surface: DECK,
+        item: id(INNER),
+        entries: vec![episode],
+        released: Default::default(),
+    });
+    let inner = tiles(&inner).expect("the inner list is shown");
+    assert_eq!(
+        refusal(&press(&mut core, key_of(&inner, "Episode"))),
+        Some(&restricted("no-stories", FeedbackBadge::Lock))
+    );
+}
+
 #[test]
 fn a_lower_volume_max_of_a_rule_takes_over_the_profiles_ceiling_and_names_its_rule() {
     let config = config(json!({

@@ -900,6 +900,28 @@ impl Playback {
         self.items.get(&item).or_else(|| self.listed.get(&item))
     }
 
+    /// The containers `item` is inside by its source (D99), the nearest first: those that any description of it the
+    /// node has names, the configuration's and a listing's, since one read from a cache written before may name none;
+    /// and after each of them what the node listed that container through, so that a rule on a collection that lists
+    /// a folder selects a file of the folder reached from a key of its own. Each is named once.
+    pub(crate) fn ancestors(&self, item: ItemId) -> Vec<ItemId> {
+        let described = [self.items.get(&item), self.listed.get(&item)];
+        let mut seen = BTreeSet::new();
+        let mut ancestors = Vec::new();
+        for container in described
+            .into_iter()
+            .flatten()
+            .flat_map(|item| &item.ancestors)
+        {
+            for container in core::iter::once(container).chain(self.through(*container)) {
+                if *container != item && seen.insert(*container) {
+                    ancestors.push(*container);
+                }
+            }
+        }
+        ancestors
+    }
+
     /// The entries a source listed for a container, as it describes them now, in place of what it said of them before.
     pub(crate) fn learn(&mut self, entries: &[Item]) {
         for entry in entries {
