@@ -16,6 +16,7 @@
 //! document that is read into this model. Change sets are milestone 0.1.
 
 pub mod layers;
+pub mod templates;
 
 use core::num::NonZeroU16;
 
@@ -89,9 +90,13 @@ pub struct Document {
     /// Lists of items the household makes, static or by a rule (F-COL-1).
     #[serde(default)]
     pub collections: BTreeMap<ConfigKey, CollectionDocument>,
-    /// The household's rules (ADR 0009): so far standing restrictions, `play: deny` and `volume.max` (row B1 of 0.3).
+    /// The household's rules (ADR 0009): standing restrictions, counters and rules with a trigger. A rule made from a
+    /// template is here as [`templates::expand`] made it.
     #[serde(default)]
     pub rules: BTreeMap<ConfigKey, RuleDocument>,
+    /// Rule templates (D37, D131), which [`templates::expand`] reads and checks before the model reads the rules.
+    #[serde(default)]
+    pub rule_templates: BTreeMap<String, serde_json::Value>,
     /// Trees the household arranges itself, which placements explore (F-EXP-3, D115).
     #[serde(default)]
     pub trees: BTreeMap<ConfigKey, TreeDocument>,
@@ -163,8 +168,8 @@ impl TreeDocument {
 }
 
 /// A rule as written (ADR 0009): whom it binds, when it holds, what it sets, and the counter it keeps (row B3), or with
-/// a trigger what it does when the trigger fires (row B2, D100 to D103). Templates are not read yet: they come with
-/// row B4 of 0.3, and are refused until then.
+/// a trigger what it does when the trigger fires (row B2, D100 to D103). A rule written with `template` is made into
+/// one of these before it is read (D131, [`templates`]).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct RuleDocument {
@@ -3561,12 +3566,12 @@ fn rule_condition(
             return wrong;
         };
         return match at_least.map(u32::try_from) {
-            Some(Ok(at_least)) if at_least >= 1 => Condition::CounterAtLeast { counter, at_least },
+            Some(Ok(at_least)) => Condition::CounterAtLeast { counter, at_least },
             Some(_) => {
                 problem(
                     format!("{at}.at-least"),
                     format!(
-                        "at-least is a whole number from 1; found {}",
+                        "at-least is a whole number from 0, which always holds; found {}",
                         at_least.unwrap_or_default()
                     ),
                 );
