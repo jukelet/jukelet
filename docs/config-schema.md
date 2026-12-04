@@ -1271,6 +1271,24 @@ rules:
 - Not yet: templates and spoken feedback (`template`, `say`; rows B4 and D4), modes (row B5) and other windows of a
   counter; each is refused with an error.
 
+### Messages as built
+
+Since row D3 of milestone 0.3 (D36, ADR 0024, ADR 0034), what the node says is a message of the core's own catalogues,
+which are Fluent files kept with the core, `crates/jukelet-core/messages/en.ftl` and `pl.ftl`:
+
+- The core names a message by its key and gives its values, numbers and texts; it formats nothing. A host formats it
+  in the language the profile it speaks to is spoken to in, with the `fluent` crates, without the marks of
+  bidirectional isolation that Fluent puts around a value, since the text is spoken. A number chooses the plural form
+  of the language (`2 bajki`, `5 bajek`). A message that the language has no text of is said in English.
+- That language comes from the profile's `language` as D119 resolves it, the profile's own, else the household's, else
+  English: the catalogue of the tag's primary subtag, in any case (`pl`, `pl-PL` and `PL` are Polish), and English for
+  a tag of any other language. Such a tag is no error: its letters still serve a search by letters (row E4).
+- Every catalogue has every message, with the same values; a test of the host says so, and that each is said in
+  every language. So far the catalogues hold what rows D3 and D4 speak first: what plays now, a station that does not
+  say, the last story of the day and how many are left.
+- Messages of the household, of packs and of plugins, and the WebUI's translations, are not read yet. On the Embedded
+  variant, when it is built, only the core's messages are said (ADR 0034).
+
 ### HTTP requests as built
 
 Since row C2 of milestone 0.3 (F-ACT-4, D45), the section `http-requests` names the HTTP requests that rules send with
