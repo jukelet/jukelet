@@ -50,7 +50,7 @@ pub struct Explained {
     pub time_of_day: Option<String>,
     /// Every restriction that applies now, in the order of the rules' keys. When several set one key, the strictest
     /// wins: any `play: deny` that selects an item, the lowest `volume.max`, any `explore: deny` that selects a node of a
-    /// tree.
+    /// tree, any `unlock` that names a series.
     pub restrictions: Vec<Restriction>,
     /// How high the volume keys of the station go for the profile, in per cent.
     pub volume_ceiling: u8,
@@ -105,9 +105,10 @@ pub struct Restriction {
     /// The rule that sets it.
     #[schemars(with = "String")]
     pub rule: ConfigKey,
-    /// The restriction key: `play`, `volume.max` or `explore`.
+    /// The restriction key: `play`, `volume.max`, `explore` or `unlock`.
     pub key: String,
-    /// Its value: `deny`, or the ceiling in per cent.
+    /// Its value: `deny`, the ceiling in per cent, or for `unlock` the keys of the series whose entries after the first
+    /// one the profile has not finished are kept from it.
     pub value: Value,
     /// The badge of its feedback: `limit`, `lock` or `max`.
     pub badge: String,

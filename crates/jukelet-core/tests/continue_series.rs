@@ -524,11 +524,12 @@ fn a_placement_of_a_series_names_one_the_configuration_has_and_nothing_else() {
         problems(json!({ "series": "sam", "screen": "home" })),
         [(
             "screens.home.placements.sam".to_owned(),
-            "a placement has an item, a collection, a screen, a series, a node to explore, an action or a widget, not several"
+            "a placement has an item, a collection, a screen, a series, the entries of a series, a node to explore, an \
+             action or a widget, not several"
                 .to_owned()
         )]
     );
-    // A mode the program does not have, such as `unlock` before milestone 0.3, is refused.
+    // A mode the program does not have is refused: `unlock` is the rule `restrict: { unlock }`, not a mode (D155).
     let mut written = json!({});
     written["behaviours"] = json!({ "core.series.mode": "unlock" });
     let document = serde_json::from_value::<jukelet_core::config::Document>({

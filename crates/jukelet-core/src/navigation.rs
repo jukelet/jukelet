@@ -238,6 +238,10 @@ pub(crate) enum Pressed {
         screen: ConfigKey,
         denial: Denial,
     },
+    /// The key opens the screen of this series' entries (D156), which the core makes.
+    SeriesEntries {
+        series: ConfigKey,
+    },
 }
 
 /// The page of a visit on a grid, if its screen is there.
@@ -264,7 +268,8 @@ impl Screens {
             | ScreenId::Pin(_)
             | ScreenId::Tree(_)
             | ScreenId::Letters(..)
-            | ScreenId::Found(_) => self.made.get(id),
+            | ScreenId::Found(_)
+            | ScreenId::Series(_) => self.made.get(id),
         }
     }
 }
@@ -436,6 +441,11 @@ impl Navigation {
     /// The screens the core made that a surface shows or may come back to.
     pub(crate) fn made(&self) -> impl Iterator<Item = &ScreenId> {
         self.screens.made.keys()
+    }
+
+    /// The screen the core made that has this identifier, if surfaces show it or may come back to it.
+    pub(crate) fn made_screen(&self, id: &ScreenId) -> Option<&Screen> {
+        self.screens.made.get(id)
     }
 
     /// A screen the core made is made again, as a change of the configuration may change it, or is no longer there
@@ -639,6 +649,7 @@ impl Navigation {
         let to = match target {
             Some(Target::Item(item)) => return Pressed::Item { item, origin },
             Some(Target::Series(series)) => return Pressed::Series { series, origin },
+            Some(Target::SeriesEntries(series)) => return Pressed::SeriesEntries { series },
             Some(Target::Explore(node)) => return Pressed::Explore { node, origin },
             Some(Target::Profile(profile)) => return Pressed::Profile { profile },
             Some(Target::Command(command)) => return Pressed::Command(command),
@@ -796,6 +807,7 @@ impl Navigation {
         exploration: &Exploration,
         denials: &PlayDenials,
         collections: &BTreeMap<ItemId, CollectionSetup>,
+        locked: &BTreeMap<ItemId, FeedbackBadge>,
     ) -> Vec<Output> {
         let mut effects = Vec::new();
         // The screens of the library that the rules close now, before any tile shows a key into one.
@@ -829,6 +841,7 @@ impl Navigation {
                         denials,
                         collections,
                         closed: &self.closed,
+                        locked,
                     };
                     let tiles = (page.cells.iter().enumerate())
                         .map(|(key, cell)| {
@@ -927,6 +940,9 @@ struct Lead<'a> {
     collections: &'a BTreeMap<ItemId, CollectionSetup>,
     /// The screens of the library a limit closes.
     closed: &'a BTreeMap<ConfigKey, Denial>,
+    /// The entries of series that `unlock` keeps from the active profile now, with the badge of the rule's feedback
+    /// (D155).
+    locked: &'a BTreeMap<ItemId, FeedbackBadge>,
 }
 
 impl Lead<'_> {
@@ -1228,7 +1244,7 @@ fn tile(
         // A placement without a label of its own is named after its item or its screen.
         Some(Target::Item(item)) => (playback.title(*item), None),
         Some(Target::Screen(to)) => (lead.screens.library.get(to).map(Screen::name), None),
-        Some(Target::Series(series)) => (
+        Some(Target::Series(series) | Target::SeriesEntries(series)) => (
             lead.series.setup(series).map(|setup| setup.name.as_str()),
             None,
         ),
@@ -1316,8 +1332,14 @@ fn tile(
                 true => Some(BadgeKind::Offline),
                 false => (playback.title(*item).is_none()).then_some(BadgeKind::Unavailable),
             };
+            // An entry of a series that `unlock` keeps from the profile says so wherever it is (D155, S-28).
+            let locked = (lead.locked.get(item)).map(|badge| match badge {
+                FeedbackBadge::Limit => BadgeKind::Limit,
+                FeedbackBadge::Lock | FeedbackBadge::Max => BadgeKind::Lock,
+            });
             // A limit that closes the item says so before a press (D145), after what is away and before a favourite.
             let top_right = unavailable
+                .or(locked)
                 .or_else(|| {
                     closed_item(*item, lead.denials, lead.collections, playback)
                         .map(|_| BadgeKind::Limit)

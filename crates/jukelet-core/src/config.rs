@@ -371,6 +371,9 @@ pub struct RestrictDocument {
     /// The nodes `explore` lets be explored, with everything inside them.
     #[serde(default)]
     pub except: Option<Vec<String>>,
+    /// The series whose entries after the first one the profile has not finished are not played (D155).
+    #[serde(default)]
+    pub unlock: Option<Vec<ConfigKey>>,
     /// The ceiling in per cent. Read wide, so that any whole number out of range is refused with the range.
     #[serde(default, rename = "volume.max")]
     pub volume_max: Option<i64>,
@@ -1282,7 +1285,8 @@ pub enum LayoutMode {
     Fixed,
 }
 
-/// A placement stands for at most one thing: an `item`, a `collection`, a `series`, a `screen` that a press opens, a
+/// A placement stands for at most one thing: an `item`, a `collection`, a `series`, the `series-entries` that a press
+/// shows, a `screen` that a press opens, a
 /// node of a source's tree to `explore`, a bare `action`, or a `widget`, which shows its `label` and `icon` while it
 /// has nothing to show.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -1298,6 +1302,9 @@ pub struct PlacementDocument {
     /// The key of the series whose next entry a press plays ("continue series", row D4).
     #[serde(default)]
     pub series: Option<ConfigKey>,
+    /// The key of a series whose entries a press shows on a screen of their own (D156).
+    #[serde(default)]
+    pub series_entries: Option<ConfigKey>,
     /// The key of a collection, which the placement shows as an item (F-COL-1).
     #[serde(default)]
     pub collection: Option<ConfigKey>,
@@ -2601,6 +2608,14 @@ pub fn validate_with(
                     format!("there is no series '{series}'"),
                 );
             }
+            if let Some(series) = &placement.series_entries
+                && !document.series.contains_key(series)
+            {
+                problem(
+                    format!("{at}.series-entries"),
+                    format!("there is no series '{series}'"),
+                );
+            }
             if let Some(collection) = &placement.collection
                 && !document.collections.contains_key(collection)
             {
@@ -2617,6 +2632,7 @@ pub fn validate_with(
                 placement.collection.is_some(),
                 placement.screen.is_some(),
                 placement.series.is_some(),
+                placement.series_entries.is_some(),
                 placement.explore.is_some(),
                 placement.action.is_some(),
                 placement.widget.is_some(),
@@ -2624,7 +2640,7 @@ pub fn validate_with(
             if targets.into_iter().filter(|&target| target).count() > 1 {
                 problem(
                     at.clone(),
-                    "a placement has an item, a collection, a screen, a series, a node to explore, an action or a widget, not several"
+                    "a placement has an item, a collection, a screen, a series, the entries of a series, a node to explore, an action or a widget, not several"
                         .into(),
                 );
             }
@@ -2669,6 +2685,9 @@ pub fn validate_with(
             };
             let target = match (&placement.screen, placement.action, placement.widget) {
                 _ if placement.series.is_some() => placement.series.clone().map(Target::Series),
+                _ if placement.series_entries.is_some() => {
+                    placement.series_entries.clone().map(Target::SeriesEntries)
+                }
                 _ if placement.explore.is_some() => explored.clone().map(Target::Explore),
                 _ if placement.collection.is_some() => {
                     (placement.collection.as_ref()).map(|key| Target::Item(collection::id(key)))
@@ -2754,6 +2773,7 @@ pub fn validate_with(
                     || placement.collection.is_some()
                     || placement.screen.is_some()
                     || placement.series.is_some()
+                    || placement.series_entries.is_some()
                     || placement.explore.is_some() =>
                 {
                     Own::Acts
@@ -4289,57 +4309,96 @@ fn restriction(
 ) -> Option<Restriction> {
     let at_restrict = format!("{at}.restrict");
     let explore = restrict.explore.is_some();
-    if !explore && (restrict.nodes.is_some() || restrict.except.is_some()) {
+    if !explore
+        && restrict.unlock.is_none()
+        && (restrict.nodes.is_some() || restrict.except.is_some())
+    {
         problem(
             at_restrict.clone(),
             "nodes and except select what explore denies; play and volume.max take neither".into(),
         );
     }
-    let limit = match (restrict.play, restrict.volume_max) {
-        (None, None) if explore => {
-            if restrict.items.is_some() || restrict.types.is_some() {
-                problem(
-                    at_restrict.clone(),
-                    "items and types select what play denies; explore takes nodes and except"
-                        .into(),
-                );
-            }
-            Limit::ExploreDeny(node_filter(document, &at_restrict, restrict, problem))
-        }
-        (Some(PlayDocument::Deny), None) if !explore => Limit::PlayDeny(item_filter(
-            document,
-            &at_restrict,
-            restrict.items.as_deref(),
-            restrict.types.as_deref(),
-            problem,
-        )),
-        (None, Some(percent)) if !explore => {
-            if restrict.items.is_some() || restrict.types.is_some() {
-                problem(
-                    at_restrict.clone(),
-                    "items and types select what play denies; volume.max takes neither".into(),
-                );
-            }
-            match u8::try_from(percent)
-                .ok()
-                .filter(|percent| *percent <= LOUDEST)
-            {
-                Some(percent) => Limit::VolumeMax(percent),
-                None => {
-                    problem(
-                        format!("{at_restrict}.volume.max"),
-                        format!("a volume is from 0 to {LOUDEST} per cent; found {percent}"),
-                    );
-                    return None;
-                }
-            }
-        }
-        _ => {
+    let limit = if let Some(written) = &restrict.unlock {
+        if restrict.play.is_some() || restrict.volume_max.is_some() || explore {
             problem(
                 at_restrict,
-                "a restriction sets exactly one key: play, volume.max or explore".into(),
+                "a restriction sets exactly one key: play, volume.max, explore or unlock".into(),
             );
             return None;
+        }
+        if restrict.items.is_some() || restrict.types.is_some() || restrict.nodes.is_some() {
+            problem(
+                at_restrict.clone(),
+                "unlock takes the keys of series, and neither items, types, nodes nor except"
+                    .into(),
+            );
+        }
+        if written.is_empty() {
+            problem(
+                format!("{at_restrict}.unlock"),
+                "unlock names at least one series".into(),
+            );
+        }
+        let mut series: Vec<ConfigKey> = Vec::new();
+        for (index, key) in written.iter().enumerate() {
+            if !document.series.contains_key(key) {
+                problem(
+                    format!("{at_restrict}.unlock.{index}"),
+                    format!("there is no series '{key}'"),
+                );
+            } else if !series.contains(key) {
+                series.push(key.clone());
+            }
+        }
+        Limit::Unlock(series)
+    } else {
+        match (restrict.play, restrict.volume_max) {
+            (None, None) if explore => {
+                if restrict.items.is_some() || restrict.types.is_some() {
+                    problem(
+                        at_restrict.clone(),
+                        "items and types select what play denies; explore takes nodes and except"
+                            .into(),
+                    );
+                }
+                Limit::ExploreDeny(node_filter(document, &at_restrict, restrict, problem))
+            }
+            (Some(PlayDocument::Deny), None) if !explore => Limit::PlayDeny(item_filter(
+                document,
+                &at_restrict,
+                restrict.items.as_deref(),
+                restrict.types.as_deref(),
+                problem,
+            )),
+            (None, Some(percent)) if !explore => {
+                if restrict.items.is_some() || restrict.types.is_some() {
+                    problem(
+                        at_restrict.clone(),
+                        "items and types select what play denies; volume.max takes neither".into(),
+                    );
+                }
+                match u8::try_from(percent)
+                    .ok()
+                    .filter(|percent| *percent <= LOUDEST)
+                {
+                    Some(percent) => Limit::VolumeMax(percent),
+                    None => {
+                        problem(
+                            format!("{at_restrict}.volume.max"),
+                            format!("a volume is from 0 to {LOUDEST} per cent; found {percent}"),
+                        );
+                        return None;
+                    }
+                }
+            }
+            _ => {
+                problem(
+                    at_restrict,
+                    "a restriction sets exactly one key: play, volume.max, explore or unlock"
+                        .into(),
+                );
+                return None;
+            }
         }
     };
     let feedback = match feedback {
@@ -4361,10 +4420,13 @@ fn restriction(
         }
     };
     // The word "max" says a volume goes no higher, which a node does not.
-    if matches!(limit, Limit::ExploreDeny(_)) && feedback.badge == FeedbackBadge::Max {
+    if matches!(limit, Limit::ExploreDeny(_) | Limit::Unlock(_))
+        && feedback.badge == FeedbackBadge::Max
+    {
+        let key = limit.key();
         problem(
             format!("{at}.feedback.badge"),
-            "the badge of explore is limit or lock".into(),
+            format!("the badge of {key} is limit or lock"),
         );
         return None;
     }

@@ -1631,7 +1631,62 @@ impl Core {
             ancestors: &ancestors,
             through: self.playback.through(item),
         };
-        self.rules.denial(&self.facts(s, profile), &played)
+        (self.rules.denial(&self.facts(s, profile), &played))
+            .or_else(|| self.locked(s, profile, item))
+    }
+
+    /// The rule `unlock` that keeps `item` from `profile` on the station `s` (F-PRG-3, D155): an entry of a series the
+    /// rule holds for, after the first entry the profile has not finished.
+    fn locked(&self, s: usize, profile: &ConfigKey, item: ItemId) -> Option<rules::Denial> {
+        if !self.series.has(item) {
+            return None;
+        }
+        let facts = self.facts(s, profile);
+        (self.rules.unlocking(&facts).into_iter()).find_map(|(series, denial)| {
+            let (entries, open) = self.unlocked(s, profile, &series)?;
+            let at = entries.iter().position(|entry| *entry == item)?;
+            (at > open).then_some(denial)
+        })
+    }
+
+    /// The entries of series that `unlock` keeps from the active profile of the station `s` now, with the badge of the
+    /// rule's feedback: what their keys show (D155).
+    fn locked_entries(&self, s: usize) -> BTreeMap<ItemId, rules::FeedbackBadge> {
+        let mut locked = BTreeMap::new();
+        if self.rules.is_empty() {
+            return locked;
+        }
+        let active = &self.stations[s].active;
+        for (series, denial) in self.rules.unlocking(&self.facts(s, active)) {
+            if let Some((entries, open)) = self.unlocked(s, active, &series) {
+                for entry in entries.into_iter().skip(open + 1) {
+                    locked.entry(entry).or_insert(denial.feedback.badge);
+                }
+            }
+        }
+        locked
+    }
+
+    /// The entries of `series` that `profile` can play on the station `s`, in the series' order, and the place of the
+    /// last that `unlock` lets it play: the first it has not finished, or the last entry when it finished them all
+    /// (D155). An entry the station's output cannot play or the profile does not see is passed over, as "continue
+    /// series" passes it over, so that it does not hold back those after it.
+    fn unlocked(
+        &self,
+        s: usize,
+        profile: &ConfigKey,
+        series: &ConfigKey,
+    ) -> Option<(Vec<ItemId>, usize)> {
+        let on = self.playback.on(&self.stations[s].output);
+        let entries = self.series.playable(series)?;
+        let usable = |entry: ItemId| on.usable(entry, &self.behaviours, profile);
+        let finished = |entry: ItemId| {
+            (self.progresses.get(profile, entry)).is_some_and(|progress| progress.finished)
+        };
+        let open = (entries.iter())
+            .position(|entry| usable(*entry) && !finished(*entry))
+            .unwrap_or(entries.len().saturating_sub(1));
+        Some((entries, open))
     }
 
     /// The rule that closes `item` with the badge `limit` to the active profile of the station `s`, as its key shows it
@@ -2322,6 +2377,16 @@ impl Core {
                 let queue = self.queue(s, item, origin.as_ref());
                 self.start(s, surface, key, item, origin, queue)
             }
+            Pressed::SeriesEntries { series } => match self.series_screen(s, &series) {
+                Some(screen) => {
+                    let id = ScreenId::Series(series);
+                    (self.stations[s].navigation).open(surface, id, screen)
+                }
+                None => {
+                    self.stations[s].navigation.refuse(surface, key);
+                    Vec::new()
+                }
+            },
             Pressed::Explore { node, origin } => {
                 let at = self.stations[s].navigation.at(surface);
                 let route = self.route(s, surface, origin.as_ref());
@@ -2402,7 +2467,11 @@ impl Core {
                     Some(Value::Text(word)) => word.clone(),
                     _ => String::new(),
                 };
-                let resume = word(SERIES_MODE) == RESUME;
+                // Under `unlock` the series goes on from the first entry not finished, as `next` does: an entry left
+                // part-way after it is locked (D155).
+                let unlocks = (self.rules.unlocking(&self.facts(s, &active)).iter())
+                    .any(|(locked, _)| *locked == series);
+                let resume = word(SERIES_MODE) == RESUME && !unlocks;
                 let goes_on = word(NEXT) != NONE;
                 // An entry the output cannot play, or that the profile does not see, is passed over: by the choice of
                 // what plays as by the queue.
@@ -2660,6 +2729,18 @@ impl Core {
                 let next = next_word(self.behaviours.value(NEXT, &context));
                 self.queue_among(s, item, next, listed)
             }
+            // The screen of a series' entries goes on through the series, from its entries that the station's output
+            // plays, whatever it shows: each passes the gate when it starts, which under `unlock` lets the next one play
+            // once the one before is finished (D156).
+            ScreenId::Series(series) => {
+                let listed = self.series.playable(series)?;
+                let context = Context {
+                    profile: Some(&self.stations[s].active),
+                    ..Context::default()
+                };
+                let next = next_word(self.behaviours.value(NEXT, &context));
+                self.queue_among(s, item, next, listed)
+            }
             _ => None,
         }
     }
@@ -2815,6 +2896,70 @@ impl Core {
         let key = "entries".parse().expect("a valid key");
         let screen = Screen::new(key, title, placements).ok()?;
         Some(screen.with_slots(slots))
+    }
+
+    /// The screen of the entries of `series` on the station `s` (D156): a key that plays each entry its active profile
+    /// can play there, in the series' order, and under `unlock` only those up to the first it has not finished
+    /// (F-PRG-3, D155). It is named after the series. Nothing for a series the configuration does not have.
+    fn series_screen(&self, s: usize, series: &ConfigKey) -> Option<Screen> {
+        let station = &self.stations[s];
+        let setup = self.series.setup(series)?;
+        let (entries, open) = self.unlocked(s, &station.active, series)?;
+        let unlocks = (self.rules.unlocking(&self.facts(s, &station.active)).iter())
+            .any(|(locked, _)| locked == series);
+        let last = if unlocks { open } else { usize::MAX };
+        let on = self.playback.on(&station.output);
+        let slots = self.slots_of(s);
+        let back = (slots.iter()).any(|slot| slot.content == SlotContent::Action(Action::Back));
+        let shown = (entries.into_iter().enumerate())
+            .take_while(|(at, _)| *at <= last)
+            .filter(|(_, entry)| on.usable(*entry, &self.behaviours, &station.active));
+        let placements = (!back)
+            .then(back_placement)
+            .into_iter()
+            .chain(shown.enumerate().map(|(order, (at, entry))| {
+                Placement {
+                    key: format!("entry-{at}")
+                        .parse()
+                        .expect("an entry's key is a slug"),
+                    order: order as i32 + 1,
+                    label: String::new(),
+                    icon: None,
+                    target: Some(Target::Item(entry)),
+                    gestures: Default::default(),
+                }
+            }));
+        let key = "series".parse().expect("a valid key");
+        let screen = Screen::new(key, setup.name.clone(), placements).ok()?;
+        Some(screen.with_slots(slots))
+    }
+
+    /// Makes again the screens of series' entries that surfaces show or may come back to, when what they list changed:
+    /// an entry finished opens the next under `unlock`, a rule began or ended, the series was listed again (D156). A
+    /// screen whose series left the configuration is left as a screen the core made is.
+    fn settle_series_screens(&mut self) -> Vec<Output> {
+        let mut events = Vec::new();
+        for s in 0..self.stations.len() {
+            let made: Vec<ConfigKey> = (self.stations[s].navigation.made())
+                .filter_map(|id| match id {
+                    ScreenId::Series(series) => Some(series.clone()),
+                    _ => None,
+                })
+                .collect();
+            let mut gone = false;
+            for series in made {
+                let id = ScreenId::Series(series.clone());
+                let screen = self.series_screen(s, &series);
+                if screen.as_ref() != self.stations[s].navigation.made_screen(&id) {
+                    gone |= screen.is_none();
+                    self.stations[s].navigation.remake(&id, screen);
+                }
+            }
+            if gone {
+                events.extend(self.stations[s].navigation.settle());
+            }
+        }
+        events
     }
 
     /// The entries of a node of a tree on the station `s` that its active profile sees, in the provider's order.
@@ -3753,6 +3898,7 @@ impl Core {
                     self.letters_screen(s, search, group.as_deref())
                 }
                 ScreenId::Found(search) => self.found_screen(s, search),
+                ScreenId::Series(series) => self.series_screen(s, series),
                 ScreenId::Library(_) | ScreenId::Profiles | ScreenId::Pin(_) => continue,
             };
             self.stations[s].navigation.remake(&id, screen);
@@ -4114,7 +4260,8 @@ impl Core {
                 | ScreenId::Children(_)
                 | ScreenId::Tree(_)
                 | ScreenId::Letters(..)
-                | ScreenId::Found(_) => {}
+                | ScreenId::Found(_)
+                | ScreenId::Series(_) => {}
             }
         }
     }
@@ -5268,6 +5415,7 @@ impl Core {
         self.settle_ceilings();
         self.settle_announcement_volumes(&mut events, &mut effects);
         events.extend(self.settle_exploration());
+        events.extend(self.settle_series_screens());
         // What the rules deny each station's active profile to play, which its keys show of a limit (D145).
         let denials: Vec<rules::PlayDenials> = (0..self.stations.len())
             .map(|s| match self.rules.is_empty() {
@@ -5275,8 +5423,11 @@ impl Core {
                 false => (self.rules).play_denials(&self.facts(s, &self.stations[s].active)),
             })
             .collect();
+        let locked: Vec<BTreeMap<ItemId, rules::FeedbackBadge>> = (0..self.stations.len())
+            .map(|s| self.locked_entries(s))
+            .collect();
         let mut tiles = Vec::new();
-        for (station, denials) in self.stations.iter_mut().zip(&denials) {
+        for (s, (station, denials)) in self.stations.iter_mut().zip(&denials).enumerate() {
             let profiles = &station.profiles;
             let profile = (profiles.get(&station.active)).unwrap_or(profiles.default_profile());
             tiles.extend(station.navigation.refresh(
@@ -5291,6 +5442,7 @@ impl Core {
                 &station.exploration,
                 denials,
                 &self.collections,
+                &locked[s],
             ));
         }
         // What the step asked to keep goes last, as one batch, after what anyone sees or hears.

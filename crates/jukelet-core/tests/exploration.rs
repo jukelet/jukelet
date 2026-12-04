@@ -548,7 +548,7 @@ fn explore_takes_nodes_of_known_sources_and_trees_and_no_items() {
     assert_eq!(
         problems(rule(json!({ "play": "deny", "explore": "deny" }))),
         [
-            "rules.r.then.0.restrict: a restriction sets exactly one key: play, volume.max or explore"
+            "rules.r.then.0.restrict: a restriction sets exactly one key: play, volume.max, explore or unlock"
         ]
     );
 }

@@ -303,6 +303,9 @@ pub enum Limit {
     /// `explore: deny`: the nodes of trees the filter selects are not explored (F-EXP-7, D123). Any deny that selects a
     /// node holds.
     ExploreDeny(NodeFilter),
+    /// `unlock`: of each of these series, only the entries up to the first one the profile has not finished are shown
+    /// and played (F-PRG-3, D155). Any that holds denies.
+    Unlock(Vec<ConfigKey>),
 }
 
 impl Limit {
@@ -312,6 +315,7 @@ impl Limit {
             Limit::PlayDeny(_) => "play",
             Limit::VolumeMax(_) => "volume.max",
             Limit::ExploreDeny(_) => "explore",
+            Limit::Unlock(_) => "unlock",
         }
     }
 }
@@ -415,7 +419,7 @@ impl Feedback {
     /// The feedback of a restriction that names none: a lock for `play: deny`, "max" for `volume.max`.
     pub fn default_for(limit: &Limit) -> Self {
         let badge = match limit {
-            Limit::PlayDeny(_) | Limit::ExploreDeny(_) => FeedbackBadge::Lock,
+            Limit::PlayDeny(_) | Limit::ExploreDeny(_) | Limit::Unlock(_) => FeedbackBadge::Lock,
             Limit::VolumeMax(_) => FeedbackBadge::Max,
         };
         Feedback { badge }
@@ -606,6 +610,27 @@ impl Rules {
             denies,
             parents: BTreeMap::new(),
         }
+    }
+
+    /// The series that `unlock` holds for in the context (D155), each with the first rule that names it and its
+    /// feedback, in the order of the rules' keys.
+    pub fn unlocking(&self, facts: &Facts<'_>) -> Vec<(ConfigKey, Denial)> {
+        let mut unlocking: Vec<(ConfigKey, Denial)> = Vec::new();
+        for (rule, restriction) in self.applying(facts) {
+            let Limit::Unlock(series) = &restriction.limit else {
+                continue;
+            };
+            for series in series {
+                if !unlocking.iter().any(|(known, _)| known == series) {
+                    let denial = Denial {
+                        rule: rule.key.clone(),
+                        feedback: restriction.feedback,
+                    };
+                    unlocking.push((series.clone(), denial));
+                }
+            }
+        }
+        unlocking
     }
 
     /// The lowest `volume.max` that applies in the context, and the first rule that sets it.
