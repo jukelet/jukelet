@@ -549,10 +549,12 @@ impl Output for LocalOutput {
     }
 
     /// Plays the clip on the second channel while what plays is lowered (`duck`); the clip is reported under its own
-    /// number, and a new one replaces one that sounds.
+    /// number, and a new one replaces one that sounds. A live stream is refused as a clip: it would not end, and what
+    /// plays would stay lowered.
     fn announce(&mut self, device: String, clip: Clip, strategy: Overlay) -> Result<(), Error> {
         self.known(&device)?;
-        if strategy != Overlay::Duck {
+        let live = matches!(&clip.form, PlayableForm::HttpStream(stream) if stream.live);
+        if strategy != Overlay::Duck || live {
             return Err(Error::NotSupported);
         }
         let origin = origin(clip.form)?;

@@ -831,7 +831,7 @@ fn a_clip_is_heard_over_what_plays_which_is_lowered_and_raised_again() {
     assert_eq!(transport(&reported), [(9, Transport::Stopped)]);
     assert_eq!(
         machine.ear.amplitudes().0,
-        0.25,
+        amplitude(50),
         "what plays is raised again"
     );
     // What played goes on: it can be paused.
@@ -887,5 +887,53 @@ fn a_stop_ends_the_clip_and_a_second_replaces_the_first() {
         machine.ear.amplitudes().0,
         amplitude(40),
         "nothing stays lowered"
+    );
+}
+
+/// A clip that cannot be decoded is reported stopped and leaves what plays as loud as before; a clip over silence plays
+/// and ends; a live stream is refused as a clip, since it would not end.
+#[test]
+fn a_clip_that_fails_or_sounds_over_silence_ends_and_a_live_one_is_refused() {
+    let mut machine = machine();
+    let path = std::env::temp_dir().join(format!("jukelet-local-output-{}", std::process::id()));
+    std::fs::create_dir_all(&path).unwrap();
+    let noise = path.join("noise.wav");
+    std::fs::write(&noise, b"this is not sound").unwrap();
+    machine
+        .output
+        .announce(DEVICE.into(), clip(9, file(&noise)), Overlay::Duck)
+        .unwrap();
+    let reported = machine.settle();
+    assert_eq!(
+        transport(&reported),
+        [(9, Transport::Transitioning), (9, Transport::Stopped)]
+    );
+    assert_eq!(machine.ear.amplitudes().0, amplitude(40));
+    assert!(
+        (machine.output.take_log().iter())
+            .any(|line| line.contains("could not play an announcement")),
+    );
+
+    let said = file(&wav("clip-alone.wav", 1.0));
+    machine
+        .output
+        .announce(DEVICE.into(), clip(10, said), Overlay::Duck)
+        .unwrap();
+    machine.settle();
+    machine.ear.listen_to_clip();
+    let reported = machine.settle();
+    assert_eq!(transport(&reported), [(10, Transport::Stopped)]);
+    assert_eq!(machine.ear.amplitudes().0, amplitude(40));
+
+    let live = PlayableForm::HttpStream(HttpStream {
+        url: "http://radio.example/live.mp3".into(),
+        encoding: Encoding::default(),
+        live: true,
+    });
+    assert_eq!(
+        machine
+            .output
+            .announce(DEVICE.into(), clip(11, live), Overlay::Duck),
+        Err(Error::NotSupported)
     );
 }
