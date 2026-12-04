@@ -681,9 +681,10 @@ What the first meeting with a YAML reader (`serde-saphyr` 2.2.0, 2026-11-29) set
   at the ceiling changes nothing; the steps after them run; a mark of the ceiling is left only on the key pressed, not
   on a screen a step moved the surface to. `volume.set` is asked for at once, also while the output has not answered an
   earlier volume. The steps' effects are carried out in the order written, each when the one before it was handed to its
-  device, so a volume set before a play is the output's before the first sound. Not read yet: `on-error` (a step that
-  fails at run time), the other actions of the draft (`play.item`, `http.call`, `scene.run`), scenes, lists on cards and
-  dials, and `volume.set` as a slot's own action.
+  device, so a volume set before a play is the output's before the first sound. Since row C1 of 0.3 a gesture of a
+  placement also does what a rule does (D126; "Scenes as built" below): `playback.stop`, `play`, `timer.start`,
+  `timer.cancel`, `http.request` and `scene.run`, whose scene's steps take its place. Not read yet: `on-error`, which is
+  refused (ADR 0035), lists on cards and dials, and `volume.set` as a slot's own action.
 - The device in `<output>/<device>` is the identifier the output plugin reports, and it must have the form of a
   configuration key. The draft's `outputs.<key>.devices` with `match`, which gives a device a key of the
   household's choosing, and `match` on surfaces are not read yet.
@@ -1359,6 +1360,60 @@ rules:
   station it binds; any other token is answered `404`, as a path the listener does not serve. Tokens are compared
   whole, in a time that does not depend on how much of a guess is right. The body of the request is not read, and it
   carries nothing to the rules. A call is said in the node's log, by the webhook's name, never by its token.
+
+### Scenes as built
+
+Since row C1 of milestone 0.3 (F-ACT-5, D126 to D130, ADR 0009 and ADR 0035), a scene is a named list of steps that a
+press and a rule both run:
+
+```yaml
+scenes:
+  good-night:
+    steps:
+      - { do: http.request, with: { request: dim-lights } }
+      - { do: volume.set, with: { percent: 20 } }
+      - { do: play, with: { item: itm_… } }
+      - { do: playback.stop, with: { after: 20m } }
+
+screens:
+  home:
+    placements:
+      night:
+        order: 4
+        label: Good night
+        gestures:
+          press: { action: scene.run, with: { scene: good-night } }
+
+rules:
+  evening:
+    scope: household
+    when: { time: "20:00" }
+    then:
+      - { do: scene.run, with: { scene: good-night } }
+```
+
+- A step is an action a rule does (D101), written as in a rule's `then`, or `scene.run` with a `scene`, whose steps
+  take its place. Navigation, the profile switcher, `tile.default`, "oops" and favourites need a screen or someone at
+  it and are refused. A scene has 1 to 16 steps once the scenes it runs are in their places; one that runs itself,
+  through others or not, is wrong, and the problem names its path (`a → b → a`). The draft's `play.collection`,
+  `play.item` and `http.call` are written `play` with an `item` and `http.request`.
+- `playback.stop` with `after` (and `timer`, `sleep` if none is written) starts the station's timer of that name; when
+  it runs out, what plays on the station stops, whatever it is, and the rules with `when: { timer: … }` fire. It is a
+  timer as any other (D102): kept through a restart, moved when started again, taken away by `timer.cancel`. The latest
+  start says whether it stops: `timer.start` of the same name makes it a timer that does not. A rule can write it too.
+- A press runs a scene as its steps (`scene.run` as a gesture's action or a step of its list): they are checked on a
+  copy of the core and the press is refused as a whole if one would be, with `StepsRefused`, as any list of steps is
+  (D128). There `play` does what a key of the item does. A press's list has at most 16 steps with those of its scenes,
+  and a scene that switches the profile before the last step of the press is refused where it is run. A timer a press
+  would start before the node has read a clock refuses the press. A placement does these actions on a gesture only,
+  not as its own `action`, and a slot of a template does none of them.
+- A rule runs a scene step by step, as it does its own actions (D101): a step that is refused or held does not keep
+  the others from running. The rule log has one `acted` entry with `action: scene.run`, the scene, and its `steps`,
+  each with its action and what became of it (D130); `jukelet rules log` prints it on one line. A scene a press ran is
+  not in the rule log.
+- Steps do not wait for the answer of an HTTP request, and one that fails stops nothing (ADR 0035); `on-error` is
+  refused. A request of a press is sent with no rule, said in the node's log as "of a press", and not in the rule log.
+- The API's command to run a scene waits for MCP (row G of 0.3).
 
 ### Layers as built
 
