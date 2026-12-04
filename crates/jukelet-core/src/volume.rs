@@ -17,7 +17,7 @@
 //! which then stays.
 
 use crate::{Effect, Event, Output, SurfaceId};
-use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::collections::BTreeMap;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::time::Duration;
@@ -95,8 +95,10 @@ pub(crate) struct Volumes {
     /// The ceiling of each station's output.
     ceilings: BTreeMap<ConfigKey, Ceiling>,
     outputs: BTreeMap<ConfigKey, Level>,
-    /// The outputs on which an announcement plays, whose volume was checked against the ceiling when it began.
-    announcing: BTreeSet<ConfigKey>,
+    /// The outputs on which an announcement plays, each with the ceiling its volume was last checked against.
+    announcing: BTreeMap<ConfigKey, u8>,
+    /// What an announcement held of the outputs that detached while it did, until they attach again.
+    away: BTreeMap<ConfigKey, Held>,
 }
 
 impl Volumes {
@@ -104,7 +106,8 @@ impl Volumes {
         Self {
             ceilings: BTreeMap::new(),
             outputs: BTreeMap::new(),
-            announcing: BTreeSet::new(),
+            announcing: BTreeMap::new(),
+            away: BTreeMap::new(),
         }
     }
 
@@ -150,42 +153,57 @@ impl Volumes {
     }
 
     /// An output that attaches starts with its volume unknown, until it reports it.
+    /// What an announcement held of it before it detached is kept, so that its volume comes back once it reports one.
     pub(crate) fn attach(&mut self, output: ConfigKey) {
-        self.outputs.insert(output, Level::default());
+        let held = self.away.remove(&output);
+        self.outputs.insert(
+            output,
+            Level {
+                held,
+                ..Level::default()
+            },
+        );
     }
 
     pub(crate) fn detach(&mut self, output: &ConfigKey) {
-        self.outputs.remove(output);
+        if let Some(held) = self.outputs.remove(output).and_then(|level| level.held) {
+            self.away.insert(output.clone(), held);
+        }
         self.announcing.remove(output);
     }
 
     /// The outputs on which an announcement played when the volumes last heard of it.
     pub(crate) fn announcing(&self) -> impl Iterator<Item = &ConfigKey> {
-        self.announcing.iter()
+        self.announcing.keys()
     }
 
-    /// An announcement plays on `output`. When it begins, a volume above the station's ceiling is lowered to it for as
-    /// long as it plays; nothing for an output that no station plays on, or whose volume is not known.
+    /// An announcement plays on `output`. When it begins, and when the station's ceiling falls while it plays, a volume
+    /// above the ceiling is lowered to it for as long as it plays, unless it was changed meanwhile; nothing for an output
+    /// that no station plays on, or whose volume is not known.
     pub(crate) fn announced(&mut self, output: &ConfigKey) -> Vec<Output> {
-        if self.announcing.contains(output) {
-            return Vec::new();
-        }
         let Some(ceiling) = self.ceilings.get(output).map(|ceiling| ceiling.percent) else {
             return Vec::new();
         };
+        if (self.announcing.get(output)).is_some_and(|checked| ceiling >= *checked) {
+            return Vec::new();
+        }
         // A volume not known yet is looked at again in the steps that follow, until the output reports it.
         let Some(heading) = self.heading(output) else {
             return Vec::new();
         };
-        self.announcing.insert(output.clone());
+        self.announcing.insert(output.clone(), ceiling);
         let Some(level) = self.outputs.get_mut(output).filter(|_| heading > ceiling) else {
             return Vec::new();
         };
-        level.held = Some(Held {
+        if level.held.is_some_and(|held| held.changed) {
+            return Vec::new();
+        }
+        let held = level.held.get_or_insert(Held {
             was: heading,
             to: ceiling,
             changed: false,
         });
+        held.to = ceiling;
         level.pending = 0;
         ask(output, level, heading, ceiling)
     }
@@ -337,6 +355,17 @@ impl Volumes {
             held.changed = true;
         }
         level.known = Some(percent);
+        // An output that detached while an announcement held its volume down gets it back with its first report.
+        if !self.announcing.contains_key(output)
+            && let Some(held) = level.held.take()
+        {
+            level.asked = None;
+            level.pending = 0;
+            return match !held.changed && percent != held.was {
+                true => ask(output, level, percent, held.was),
+                false => Vec::new(),
+            };
+        }
         match level.asked {
             Some(asked) if !asked.answered_by(percent) => Vec::new(),
             _ => {

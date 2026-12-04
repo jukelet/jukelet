@@ -950,3 +950,74 @@ fn the_rules_explain_what_holds_and_what_an_item_would_meet() {
             .is_none()
     );
 }
+
+/// An announcement that began under Mia's ceiling of 50 at 30 is held to quiet hours' 25 when they begin while it plays,
+/// and the volume comes back to 30 after it.
+#[test]
+fn quiet_hours_that_begin_during_an_announcement_hold_it() {
+    use jukelet_core::announce::{Clip, Request, Strategies};
+    let config = config(json!({
+        "quiet-hours": {
+            "scope": { "output": "speaker/one" },
+            "if": { "time-between": ["20:00", "07:00"] },
+            "then": [ { "restrict": { "volume.max": 25 } } ]
+        }
+    }));
+    let mut core = start(&config);
+    core.step(Input::OutputAnnounces {
+        output: output(),
+        strategies: Strategies {
+            duck: true,
+            ..Strategies::default()
+        },
+    });
+    core.step(Input::VolumeChanged {
+        output: output(),
+        percent: 30,
+    });
+    let (song, _) = played(&press(&mut core, SONG_KEY)).expect("the song plays");
+    core.step(Input::TransportChanged {
+        output: output(),
+        play: song,
+        state: Transport::Playing,
+    });
+    let outputs = core.step(Input::Announce {
+        request: Request {
+            output: output(),
+            clip: Clip {
+                forms: stream("chime"),
+                title: "chime".into(),
+            },
+            kind: "chime".into(),
+            priority: 1,
+            within_ms: 10_000,
+            surface: None,
+        },
+    });
+    assert!(
+        volumes(&outputs).is_empty(),
+        "30 is under the ceiling of 50"
+    );
+    let clip = (outputs.iter())
+        .find_map(|output| match output {
+            Output::Effect(Effect::Overlay { play, .. }) => Some(*play),
+            _ => None,
+        })
+        .expect("the clip is overlaid");
+    assert_eq!(volumes(&clock(&mut core, EVENING)), [25]);
+    core.step(Input::VolumeChanged {
+        output: output(),
+        percent: 25,
+    });
+    core.step(Input::TransportChanged {
+        output: output(),
+        play: clip,
+        state: Transport::Playing,
+    });
+    let outputs = core.step(Input::TransportChanged {
+        output: output(),
+        play: clip,
+        state: Transport::Stopped,
+    });
+    assert_eq!(volumes(&outputs), [30]);
+}
