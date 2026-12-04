@@ -169,3 +169,26 @@ fn explain_refuses_what_the_node_does_not_know() {
         (ErrorKind::Validation, Some("no-such-item".into()))
     );
 }
+
+#[test]
+fn explain_names_a_restriction_of_exploration() {
+    let document = HOUSEHOLD.to_owned()
+        + r#"
+rules:
+  no-sam-tree:
+    scope: household
+    then:
+      - restrict: { explore: deny, nodes: [catalogue/sam] }
+"#;
+    let home = household(&document);
+    let explained = home.node.explain_rules(&explain()).unwrap();
+    assert_eq!(
+        explained.restrictions,
+        [Restriction {
+            rule: key("no-sam-tree"),
+            key: "explore".into(),
+            value: json!("deny"),
+            badge: "lock".into(),
+        }]
+    );
+}

@@ -2328,6 +2328,19 @@ impl Node {
                                 "a rule's action did not play '{title}': {reason:?}"
                             ))
                         }
+                        // A node a rule does not let be explored names the rule too (D124).
+                        Event::ExploreRefused {
+                            node,
+                            rule,
+                            feedback,
+                            ..
+                        } => {
+                            let badge = feedback.badge.as_str();
+                            self.log.push(format!(
+                                "the rule '{rule}' does not let '{node}' be explored now; the key was refused \
+                                 ({badge})"
+                            ))
+                        }
                         Event::RuleFired { rule, station } => self.log.push(format!(
                             "the rule '{rule}' fired on the station '{station}'"
                         )),

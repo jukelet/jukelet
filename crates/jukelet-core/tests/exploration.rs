@@ -1,0 +1,563 @@
+//! Rules of exploration (F-EXP-7, D123, D124): `restrict: { explore: deny }` keeps nodes of trees from a profile. A
+//! key of the library into a denied node keeps its place with a lock and is refused with the rule's name; denied nodes
+//! are not shown on the screens of trees, nor found by a search, nor asked for by a tree of the configuration; under
+//! `except`, the top of a source's tree shows the branches allowed; and a surface on a node that becomes denied leaves
+//! it.
+
+use jukelet_core::config::{Config, validate};
+use jukelet_core::rules::{Feedback, FeedbackBadge};
+use jukelet_core::time::Reading;
+use jukelet_core::{Core, Effect, Event, Input, Output, Setup, StationSetup, SurfaceId};
+use jukelet_domain::id::{ConfigKey, ItemId};
+use jukelet_domain::item::{Item, ItemType};
+use jukelet_domain::layout::Grid;
+use jukelet_domain::playback::{Accepts, Encoding, Form, Scheme};
+use jukelet_domain::screen::ScreenId;
+use jukelet_domain::tile::{Badge, BadgeKind, Corner, Icon, Tile};
+use jukelet_domain::tree::{Node, NodeAt};
+use serde_json::{Value as Json, json};
+
+const DECK: SurfaceId = SurfaceId(1);
+const SONG: &str = "itm_00000000000000000000000001";
+/// 2027-12-04 12:00 in the household's time zone, an hour east of UTC; and 20:30 of that day.
+const NOON: u64 = 1_796_295_600_000;
+const EVENING: u64 = NOON + 8 * 3_600_000 + 30 * 60_000;
+
+fn key(text: &str) -> ConfigKey {
+    text.parse().unwrap()
+}
+
+fn node(text: &str) -> NodeAt {
+    text.parse().unwrap()
+}
+
+fn child(key: &str, name: &str) -> Node {
+    Node {
+        key: key.into(),
+        name: name.into(),
+    }
+}
+
+fn song() -> Item {
+    Item {
+        id: SONG.parse::<ItemId>().unwrap(),
+        title: "A song".into(),
+        has_children: false,
+        forms: vec![Form::HttpStream {
+            scheme: Scheme::Http,
+            url: "http://radio.example/song.mp3".into(),
+            encoding: Encoding::default(),
+            live: false,
+        }],
+        item_type: Some(ItemType::Track),
+        artwork: false,
+        policy: Default::default(),
+        ancestors: Vec::new(),
+    }
+}
+
+/// A home screen with keys into the top of the radio's tree, its branches of children and of rock, the branch of tags,
+/// and a tree of the configuration; `rules` are the household's rules, and `extra` is merged into the document.
+fn document(rules: Json, extra: Json) -> Json {
+    let mut document = json!({
+        "schema": 1,
+        "sources": { "radio": { "plugin": "radio-browser" } },
+        "outputs": { "speaker": { "plugin": "simulated-output" } },
+        "stations": { "hall": {
+            "output": "speaker/one",
+            "default-profile": "mia",
+            "selectable-profiles": ["mia", "dad"]
+        } },
+        "profiles": {
+            "mia": { "name": "Mia", "home": "home" },
+            "dad": { "name": "Dad", "home": "home" }
+        },
+        "screens": {
+            "home": {
+                "name": "Home",
+                "placements": {
+                    "radio": { "order": 1, "explore": "radio", "label": "Radio" },
+                    "children": { "order": 2, "explore": "radio/tag/children", "label": "Dla dzieci" },
+                    "rock": { "order": 3, "explore": "radio/tag/rock", "label": "Rock" },
+                    "tags": { "order": 4, "explore": "radio/tags", "label": "Tags" },
+                    "music": { "order": 5, "explore": "kids/music", "label": "Music" }
+                }
+            }
+        },
+        "trees": {
+            "kids": {
+                "roots": [{ "key": "music", "name": "Music", "from": ["radio/tag/rock", "radio/tag/children"] }]
+            }
+        },
+        "rules": rules
+    });
+    merge(&mut document, extra);
+    document
+}
+
+fn config(rules: Json) -> Config {
+    validate(&serde_json::from_value(document(rules, json!({}))).unwrap())
+        .expect("the document is valid")
+}
+
+fn merge(into: &mut Json, from: Json) {
+    match (into, from) {
+        (Json::Object(into), Json::Object(from)) => {
+            for (key, value) in from {
+                merge(into.entry(key).or_insert(Json::Null), value);
+            }
+        }
+        (into, from) => *into = from,
+    }
+}
+
+/// What validation says of the rules, path and message.
+fn problems(rules: Json) -> Vec<String> {
+    let document = serde_json::from_value(document(rules, json!({}))).unwrap();
+    let mut said: Vec<String> = (validate(&document).err().unwrap_or_default().into_iter())
+        .map(|problem| format!("{}: {}", problem.path, problem.message))
+        .collect();
+    said.sort();
+    said
+}
+
+/// The node at noon, with Mia on the hall's deck of two rows of four keys, on its home screen.
+fn start(config: &Config) -> Core {
+    start_shown(config).0
+}
+
+/// As [`start`], with what attaching the deck showed.
+fn start_shown(config: &Config) -> (Core, Vec<Output>) {
+    let mut core = Core::new(Setup {
+        stations: vec![StationSetup {
+            key: config.stations[0].key.clone(),
+            profiles: config.stations[0].profiles.clone(),
+            output: key("speaker/one"),
+            light: None,
+        }],
+        screens: config.screens.clone(),
+        items: Vec::new(),
+        transformers: Vec::new(),
+        behaviours: config.behaviours.clone(),
+        household_slots: config.household_slots.clone(),
+        finished_rule: config.finished_rule,
+        gestures: config.gestures,
+        series: Vec::new(),
+        collections: Vec::new(),
+        trees: config.trees.clone(),
+        rules: config.rules.clone(),
+    });
+    clock(&mut core, NOON);
+    core.step(Input::OutputAttached {
+        output: key("speaker/one"),
+        accepts: Accepts {
+            schemes: vec![Scheme::Http],
+            ..Accepts::default()
+        },
+    });
+    let attached = core.step(Input::SurfaceAttached {
+        surface: DECK,
+        grid: Grid::new(2, 4).unwrap(),
+        name: "deck".into(),
+        station: key("hall"),
+    });
+    (core, attached)
+}
+
+fn clock(core: &mut Core, unix_ms: u64) -> Vec<Output> {
+    core.step(Input::ClockRead {
+        reading: Reading {
+            running_ms: unix_ms - NOON + 1_000,
+            unix_ms,
+            synchronised: true,
+            offset_s: 3600,
+        },
+    })
+}
+
+fn press(core: &mut Core, key: usize) -> Vec<Output> {
+    core.step(Input::KeyPressed { surface: DECK, key })
+}
+
+/// Answers the listing of `at` with these child nodes and a song.
+fn listed(core: &mut Core, at: &str, nodes: Vec<Node>) -> Vec<Output> {
+    core.step(Input::NodeListed {
+        surface: DECK,
+        node: node(at),
+        nodes,
+        entries: vec![song()],
+        released: Default::default(),
+    })
+}
+
+fn effects(outputs: &[Output]) -> Vec<&Effect> {
+    (outputs.iter())
+        .filter_map(|output| match output {
+            Output::Effect(Effect::ShowTiles { .. } | Effect::Store { .. }) => None,
+            Output::Effect(effect) => Some(effect),
+            Output::Event(_) => None,
+        })
+        .collect()
+}
+
+fn events(outputs: &[Output]) -> Vec<&Event> {
+    (outputs.iter())
+        .filter_map(|output| match output {
+            Output::Event(event) => Some(event),
+            Output::Effect(_) => None,
+        })
+        .collect()
+}
+
+/// The screen and the tiles last shown on the deck, without the empty keys.
+fn tiles(outputs: &[Output]) -> (ScreenId, Vec<Tile>) {
+    (outputs.iter().rev())
+        .find_map(|output| match output {
+            Output::Effect(Effect::ShowTiles { screen, tiles, .. }) => Some((
+                screen.clone(),
+                (tiles.iter())
+                    .filter(|tile| **tile != Tile::default())
+                    .cloned()
+                    .collect(),
+            )),
+            _ => None,
+        })
+        .expect("the deck is shown its tiles")
+}
+
+/// The screen and the labels last shown on the deck, an emoji for a key named by one.
+fn shown(outputs: &[Output]) -> (ScreenId, Vec<String>) {
+    let (screen, tiles) = tiles(outputs);
+    let labels = (tiles.iter())
+        .map(|tile| match (&tile.icon, tile.label.as_str()) {
+            (Some(Icon::Emoji(icon)), "") => icon.clone(),
+            (_, label) => label.into(),
+        })
+        .filter(|label| label != "⬅" && label != "➡")
+        .collect();
+    (screen, labels)
+}
+
+fn locked(tile: &Tile) -> bool {
+    tile.badges.contains(&Badge {
+        kind: BadgeKind::Lock,
+        corner: Corner::TopRight,
+    })
+}
+
+/// Mia may explore only the branch of children.
+fn only_children() -> Json {
+    json!({ "children-only": {
+        "scope": { "profile": "mia" },
+        "then": [{ "restrict": { "explore": "deny", "except": ["radio/tag/children"] } }]
+    } })
+}
+
+#[test]
+fn s20_a_profile_limited_to_the_branch_of_children_is_not_shown_the_other_branches() {
+    let (mut core, attached) = start_shown(&config(only_children()));
+    // The home screen keeps every key; those into denied branches have a lock before they are pressed.
+    let (_, home) = tiles(&attached);
+    let locks: Vec<(&str, bool)> = (home.iter())
+        .map(|tile| (tile.label.as_str(), locked(tile)))
+        .collect();
+    assert_eq!(
+        locks,
+        [
+            ("Radio", false),
+            ("Dla dzieci", false),
+            ("Rock", true),
+            ("Tags", true),
+            ("Music", true),
+        ]
+    );
+    // The top of the radio's tree is the branch she may explore, at once, without asking the radio.
+    let top = press(&mut core, 0);
+    assert_eq!(effects(&top), Vec::<&Effect>::new());
+    assert_eq!(
+        shown(&top),
+        (
+            ScreenId::Tree(node("radio")),
+            ["↩", "children"].map(String::from).to_vec()
+        )
+    );
+    // Its key opens the branch, which lists what is below it, all of which she may explore.
+    let asked = press(&mut core, 1);
+    assert_eq!(
+        effects(&asked),
+        [&Effect::ListNode {
+            surface: DECK,
+            node: node("radio/tag/children"),
+            from: vec![node("radio/tag/children")],
+        }]
+    );
+    let opened = listed(
+        &mut core,
+        "radio/tag/children",
+        vec![child("station/7", "Bajki na dobranoc")],
+    );
+    assert_eq!(
+        shown(&opened),
+        (
+            ScreenId::Tree(node("radio/tag/children")),
+            ["↩", "Bajki na dobranoc", "A song"]
+                .map(String::from)
+                .to_vec()
+        )
+    );
+    // Opaque keys below an allowed branch are inside it: the press asks the radio.
+    let deeper = press(&mut core, 1);
+    assert!(matches!(
+        effects(&deeper)[..],
+        [Effect::ListNode { node, .. }] if *node == node_at("radio/station/7")
+    ));
+}
+
+fn node_at(text: &str) -> NodeAt {
+    node(text)
+}
+
+#[test]
+fn a_press_on_a_denied_node_is_refused_with_the_rule_and_asks_nothing() {
+    let mut core = start(&config(only_children()));
+    let refused = press(&mut core, 2);
+    assert_eq!(effects(&refused), Vec::<&Effect>::new());
+    assert_eq!(
+        events(&refused),
+        [&Event::ExploreRefused {
+            surface: DECK,
+            node: node("radio/tag/rock"),
+            rule: key("children-only"),
+            feedback: Feedback {
+                badge: FeedbackBadge::Lock
+            },
+        }]
+    );
+    assert_eq!(shown(&refused).0, ScreenId::Library(key("home")));
+    // Dad is not bound by the rule: the same key opens the branch, and no key has a lock.
+    core.step(Input::SwitchProfile {
+        station: key("hall"),
+        profile: key("dad"),
+    });
+    let opened = press(&mut core, 2);
+    assert!(matches!(effects(&opened)[..], [Effect::ListNode { .. }]));
+}
+
+#[test]
+fn denied_child_nodes_are_not_shown_on_the_screen_of_a_tree() {
+    let rules = json!({ "no-rock": {
+        "scope": "household",
+        "then": [{ "restrict": { "explore": "deny", "nodes": ["radio/tag/rock"] } }]
+    } });
+    let mut core = start(&config(rules));
+    let asked = press(&mut core, 0);
+    assert_eq!(
+        effects(&asked),
+        [&Effect::ListNode {
+            surface: DECK,
+            node: node("radio"),
+            from: vec![node("radio")],
+        }]
+    );
+    let top = listed(
+        &mut core,
+        "radio",
+        vec![
+            child("tag/children", "Dla dzieci"),
+            child("tag/rock", "Rock"),
+            child("tag/rock/classic", "Classic rock"),
+            child("tag/jazz", "Jazz"),
+        ],
+    );
+    // What is below the denied node, by its key, is denied too.
+    assert_eq!(
+        shown(&top).1,
+        ["↩", "Dla dzieci", "Jazz", "A song"].map(String::from)
+    );
+}
+
+#[test]
+fn a_node_reached_through_an_allowed_branch_is_allowed_whatever_its_key() {
+    let rules = json!({ "tags-only": {
+        "scope": "household",
+        "then": [{ "restrict": { "explore": "deny", "except": ["radio/tags"] } }]
+    } });
+    let mut core = start(&config(rules));
+    press(&mut core, 3);
+    let tags = listed(
+        &mut core,
+        "radio/tags",
+        vec![child("tag/children", "Dla dzieci")],
+    );
+    assert_eq!(
+        shown(&tags).1,
+        ["↩", "Dla dzieci", "A song"].map(String::from)
+    );
+    let asked = press(&mut core, 1);
+    assert!(matches!(
+        effects(&asked)[..],
+        [Effect::ListNode { node, .. }] if *node == node_at("radio/tag/children")
+    ));
+    // From the library, where it is not reached through the branch of tags, the same node is denied.
+    let (screen, home) = tiles(&press(&mut core, 0));
+    assert_eq!(screen, ScreenId::Library(key("home")));
+    assert!(locked(&home[1]), "{home:?}");
+}
+
+#[test]
+fn a_tree_of_the_configuration_does_not_ask_for_denied_nodes() {
+    let rules = json!({ "no-rock": {
+        "scope": "household",
+        "then": [{ "restrict": { "explore": "deny", "nodes": ["radio/tag/rock"] } }]
+    } });
+    let mut core = start(&config(rules));
+    let asked = press(&mut core, 4);
+    assert_eq!(
+        effects(&asked),
+        [&Effect::ListNode {
+            surface: DECK,
+            node: node("kids/music"),
+            from: vec![node("radio/tag/children")],
+        }]
+    );
+}
+
+#[test]
+fn a_surface_on_a_node_that_becomes_denied_returns_to_the_library() {
+    let rules = json!({ "no-rock-at-night": {
+        "scope": { "profile": "mia" },
+        "if": { "time-between": ["19:00", "07:00"] },
+        "then": [{ "restrict": { "explore": "deny", "nodes": ["radio/tag/rock"] } }]
+    } });
+    let mut core = start(&config(rules));
+    press(&mut core, 2);
+    let rock = listed(
+        &mut core,
+        "radio/tag/rock",
+        vec![child("tag/rock/classic", "Classic")],
+    );
+    assert_eq!(shown(&rock).0, ScreenId::Tree(node("radio/tag/rock")));
+    // The child node opens too, and its screen is left with the branch's.
+    press(&mut core, 1);
+    let classic = listed(&mut core, "radio/tag/rock/classic", Vec::new());
+    assert_eq!(
+        shown(&classic).0,
+        ScreenId::Tree(node("radio/tag/rock/classic"))
+    );
+    let evening = clock(&mut core, EVENING);
+    assert!(events(&evening).contains(&&Event::ScreenShown {
+        surface: DECK,
+        screen: ScreenId::Library(key("home")),
+        page: 0,
+    }));
+    let (screen, home) = tiles(&evening);
+    assert_eq!(screen, ScreenId::Library(key("home")));
+    assert!(locked(&home[2]), "{home:?}");
+    // Back is home: the history keeps no screen of a denied node.
+    let back = press(&mut core, 0);
+    assert!(
+        matches!(effects(&back)[..], [Effect::ListNode { .. }]),
+        "the key of the radio opens it"
+    );
+}
+
+#[test]
+fn a_search_does_not_find_denied_nodes() {
+    let rules = json!({ "no-rock": {
+        "scope": "household",
+        "then": [{ "restrict": { "explore": "deny", "nodes": ["radio/tag/rock"] } }]
+    } });
+    let mut core = start(&config(rules));
+    press(&mut core, 0);
+    // More child nodes than a page holds, so that the screen has a key that searches it.
+    let names = [
+        "Ambient", "Blues", "Country", "Disco", "Electro", "Folk", "Gospel", "House", "Rock",
+    ];
+    let nodes: Vec<Node> = (names.iter())
+        .map(|name| child(&format!("tag/{}", name.to_lowercase()), name))
+        .collect();
+    let top = listed(&mut core, "radio", nodes.clone());
+    let (_, labels) = shown(&top);
+    assert_eq!(labels[..2], ["↩", "🔍"]);
+    assert!(!labels.contains(&"Rock".to_owned()));
+    let asked = press(&mut core, 1);
+    assert!(matches!(effects(&asked)[..], [Effect::SearchNode { .. }]));
+    let letters = core.step(Input::NodeSearched {
+        surface: DECK,
+        node: node("radio"),
+        prefixes: Vec::new(),
+        nodes,
+        entries: Vec::new(),
+        released: Default::default(),
+        whole: true,
+    });
+    // The letters are those that find something: no "R", as Rock is not found.
+    assert_eq!(
+        shown(&letters).1,
+        ["↩", "AB", "C", "D", "E", "F", "G", "H"].map(String::from)
+    );
+}
+
+#[test]
+fn explore_takes_nodes_of_known_sources_and_trees_and_no_items() {
+    let rule = |restrict: Json| json!({ "r": { "scope": "household", "then": [{ "restrict": restrict }] } });
+    assert_eq!(
+        problems(rule(
+            json!({ "explore": "deny", "nodes": ["radio/tag/rock", "kids"], "except": ["kids/music"] })
+        )),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        problems(rule(
+            json!({ "explore": "deny", "nodes": ["podcasts/x", "kids/nothing"] })
+        )),
+        [
+            "rules.r.then.0.restrict.nodes.0: there is no source or tree 'podcasts'",
+            "rules.r.then.0.restrict.nodes.1: the tree 'kids' has no node 'nothing'",
+        ]
+    );
+    assert_eq!(
+        problems(rule(json!({ "explore": "deny", "items": [SONG] }))),
+        [
+            "rules.r.then.0.restrict: items and types select what play denies; explore takes nodes and except"
+        ]
+    );
+    assert_eq!(
+        problems(rule(json!({ "play": "deny", "except": ["radio"] }))),
+        [
+            "rules.r.then.0.restrict: nodes and except select what explore denies; play and volume.max take neither"
+        ]
+    );
+    assert_eq!(
+        problems(rule(json!({ "play": "deny", "explore": "deny" }))),
+        [
+            "rules.r.then.0.restrict: a restriction sets exactly one key: play, volume.max or explore"
+        ]
+    );
+}
+
+#[test]
+fn a_search_of_the_top_that_shows_the_allowed_branches_searches_those_branches_without_asking() {
+    let names = [
+        "ambient", "blues", "country", "disco", "electro", "folk", "gospel", "house",
+    ];
+    let except: Vec<String> = (names.iter())
+        .map(|name| format!("radio/tag/{name}"))
+        .collect();
+    let rules = json!({ "some": {
+        "scope": "household",
+        "then": [{ "restrict": { "explore": "deny", "except": except } }]
+    } });
+    let mut core = start(&config(rules));
+    let top = press(&mut core, 0);
+    assert_eq!(effects(&top), Vec::<&Effect>::new());
+    let (screen, labels) = shown(&top);
+    assert_eq!(screen, ScreenId::Tree(node("radio")));
+    assert_eq!(labels[..3], ["↩", "🔍", "ambient"]);
+    let letters = press(&mut core, 1);
+    assert_eq!(effects(&letters), Vec::<&Effect>::new());
+    assert_eq!(
+        shown(&letters).1,
+        ["↩", "AB", "C", "D", "E", "F", "G", "H"].map(String::from)
+    );
+}

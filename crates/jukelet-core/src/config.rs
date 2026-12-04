@@ -28,7 +28,7 @@ use crate::profile::{Lockout, Profile, ProfileScreens, Profiles};
 use crate::progress::FinishedRule;
 use crate::request::{self, Request, RequestDocument};
 use crate::rules::{
-    Action as RuleAction, Condition, Days, Feedback, FeedbackBadge, ItemFilter, Limit,
+    Action as RuleAction, Condition, Days, Feedback, FeedbackBadge, ItemFilter, Limit, NodeFilter,
     PlaybackEvent, Restriction, Rule as RuleSetup, Rules, Scope, Trigger,
 };
 use crate::series::{Correction, Order, Pattern, SeriesSetup};
@@ -350,12 +350,22 @@ pub struct RuleWithDocument {
     pub scene: Option<ConfigKey>,
 }
 
-/// A restriction as written: one key, `play` or `volume.max`, and for `play` the items it selects (D95).
+/// A restriction as written: one key, `play`, `volume.max` or `explore`; for `play` the items it selects (D95), and for
+/// `explore` the nodes (D123).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct RestrictDocument {
     #[serde(default)]
     pub play: Option<PlayDocument>,
+    /// `deny`: the nodes of trees that `nodes` and `except` select are not explored.
+    #[serde(default)]
+    pub explore: Option<PlayDocument>,
+    /// The nodes `explore` denies, as a placement's `explore` writes them; every node without them.
+    #[serde(default)]
+    pub nodes: Option<Vec<String>>,
+    /// The nodes `explore` lets be explored, with everything inside them.
+    #[serde(default)]
+    pub except: Option<Vec<String>>,
     /// The ceiling in per cent. Read wide, so that any whole number out of range is refused with the range.
     #[serde(default, rename = "volume.max")]
     pub volume_max: Option<i64>,
@@ -2594,37 +2604,9 @@ pub fn validate_with(
                     format!("there is no collection '{collection}'"),
                 );
             }
-            let explored =
-                (placement.explore.as_ref()).and_then(|written| match written.parse::<NodeAt>() {
-                    Ok(node) if document.sources.contains_key(&node.source) => Some(node),
-                    // A tree of the configuration is checked here, as a source's tree cannot be (D115).
-                    Ok(node) => match (document.trees.get(&node.source), &node.node) {
-                        (Some(tree), Some(key)) if !tree.has(key) => {
-                            problem(
-                                format!("{at}.explore"),
-                                format!("the tree '{}' has no node '{key}'", node.source),
-                            );
-                            None
-                        }
-                        (Some(_), _) => Some(node),
-                        (None, _) => {
-                            problem(
-                                format!("{at}.explore"),
-                                format!("there is no source or tree '{}'", node.source),
-                            );
-                            None
-                        }
-                    },
-                    Err(error) => {
-                        problem(
-                            format!("{at}.explore"),
-                            format!(
-                                "'{written}' is not `<source>` or `<source>/<node key>`: {error}"
-                            ),
-                        );
-                        None
-                    }
-                });
+            let explored = (placement.explore.as_ref()).and_then(|written| {
+                node_reference(document, &format!("{at}.explore"), written, &mut problem)
+            });
             let targets = [
                 placement.item.is_some(),
                 placement.collection.is_some(),
@@ -4220,6 +4202,69 @@ fn rule_action(
     }
 }
 
+/// The node of a tree that `written` names at `at`, as a placement's `explore` writes it: `<source>` or
+/// `<source>/<node key>` of a source's tree, or of a tree of the configuration, whose node is checked here, as a
+/// source's tree cannot be (D115).
+fn node_reference(
+    document: &Document,
+    at: &str,
+    written: &str,
+    problem: &mut impl FnMut(String, String),
+) -> Option<NodeAt> {
+    match written.parse::<NodeAt>() {
+        Ok(node) if document.sources.contains_key(&node.source) => Some(node),
+        Ok(node) => match (document.trees.get(&node.source), &node.node) {
+            (Some(tree), Some(key)) if !tree.has(key) => {
+                problem(
+                    at.into(),
+                    format!("the tree '{}' has no node '{key}'", node.source),
+                );
+                None
+            }
+            (Some(_), _) => Some(node),
+            (None, _) => {
+                problem(
+                    at.into(),
+                    format!("there is no source or tree '{}'", node.source),
+                );
+                None
+            }
+        },
+        Err(error) => {
+            problem(
+                at.into(),
+                format!("'{written}' is not `<source>` or `<source>/<node key>`: {error}"),
+            );
+            None
+        }
+    }
+}
+
+/// The nodes `explore: deny` selects (D123), as `nodes` and `except` at `at` write them.
+fn node_filter(
+    document: &Document,
+    at: &str,
+    restrict: &RestrictDocument,
+    problem: &mut impl FnMut(String, String),
+) -> NodeFilter {
+    let mut nodes = |field: &str, written: Option<&[String]>| {
+        let mut found: Vec<NodeAt> = Vec::new();
+        for (index, written) in written.unwrap_or_default().iter().enumerate() {
+            let at = format!("{at}.{field}.{index}");
+            if let Some(node) = node_reference(document, &at, written, &mut *problem)
+                && !found.contains(&node)
+            {
+                found.push(node);
+            }
+        }
+        found
+    };
+    NodeFilter {
+        nodes: nodes("nodes", restrict.nodes.as_deref()),
+        except: nodes("except", restrict.except.as_deref()),
+    }
+}
+
 fn restriction(
     document: &Document,
     at: &str,
@@ -4228,15 +4273,32 @@ fn restriction(
     problem: &mut impl FnMut(String, String),
 ) -> Option<Restriction> {
     let at_restrict = format!("{at}.restrict");
+    let explore = restrict.explore.is_some();
+    if !explore && (restrict.nodes.is_some() || restrict.except.is_some()) {
+        problem(
+            at_restrict.clone(),
+            "nodes and except select what explore denies; play and volume.max take neither".into(),
+        );
+    }
     let limit = match (restrict.play, restrict.volume_max) {
-        (Some(PlayDocument::Deny), None) => Limit::PlayDeny(item_filter(
+        (None, None) if explore => {
+            if restrict.items.is_some() || restrict.types.is_some() {
+                problem(
+                    at_restrict.clone(),
+                    "items and types select what play denies; explore takes nodes and except"
+                        .into(),
+                );
+            }
+            Limit::ExploreDeny(node_filter(document, &at_restrict, restrict, problem))
+        }
+        (Some(PlayDocument::Deny), None) if !explore => Limit::PlayDeny(item_filter(
             document,
             &at_restrict,
             restrict.items.as_deref(),
             restrict.types.as_deref(),
             problem,
         )),
-        (None, Some(percent)) => {
+        (None, Some(percent)) if !explore => {
             if restrict.items.is_some() || restrict.types.is_some() {
                 problem(
                     at_restrict.clone(),
@@ -4260,7 +4322,7 @@ fn restriction(
         _ => {
             problem(
                 at_restrict,
-                "a restriction sets exactly one key: play or volume.max".into(),
+                "a restriction sets exactly one key: play, volume.max or explore".into(),
             );
             return None;
         }

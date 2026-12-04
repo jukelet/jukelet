@@ -6,7 +6,8 @@
 //! the command against them. When several apply, the strictest value wins per key, and the answer names the rule,
 //! which is what the feedback, the log and the API's `rules.explain` use.
 //!
-//! The keys built here are `play: deny` with an item filter (D95) and `volume.max`. A rule may keep a counter
+//! The keys built here are `play: deny` with an item filter (D95), `volume.max`, and `explore: deny` with a filter of
+//! nodes (row E5, D123), which is checked when a node of a tree is opened or shown. A rule may keep a counter
 //! ([`crate::counter`], row B3), which conditions read. A rule with a **trigger** (`when`) does one-off **actions**
 //! instead of restrictions (row B2, D100 to D103): when its trigger fires and its condition holds, its actions run
 //! through the command gate as a press does, for the active profile of each station it acts on. Templates come with
@@ -27,6 +28,7 @@ use alloc::vec::Vec;
 use jukelet_domain::id::{ConfigKey, ItemId, Slug};
 use jukelet_domain::item::ItemType;
 pub use jukelet_domain::screen::Command;
+use jukelet_domain::tree::NodeAt;
 
 use crate::time::Date;
 
@@ -298,6 +300,9 @@ pub enum Limit {
     PlayDeny(ItemFilter),
     /// `volume.max`: the ceiling of the volume keys and of `volume.set`, in per cent. Stricter is lower.
     VolumeMax(u8),
+    /// `explore: deny`: the nodes of trees the filter selects are not explored (F-EXP-7, D123). Any deny that selects a
+    /// node holds.
+    ExploreDeny(NodeFilter),
 }
 
 impl Limit {
@@ -306,7 +311,45 @@ impl Limit {
         match self {
             Limit::PlayDeny(_) => "play",
             Limit::VolumeMax(_) => "volume.max",
+            Limit::ExploreDeny(_) => "explore",
         }
+    }
+}
+
+/// Which nodes of trees an `explore: deny` selects (D123): those inside one of `nodes`, or every node without them,
+/// except those inside one of `except`. A node is inside another that is itself, that it was reached through, or of
+/// the same source or tree whose key continues the other's after a `/`, as a folder's below it; a node that names no
+/// key, `<source>`, holds the whole tree.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NodeFilter {
+    pub nodes: Vec<NodeAt>,
+    pub except: Vec<NodeAt>,
+}
+
+/// Whether `node`, reached through `route`, is inside `named`, as [`NodeFilter`] says.
+fn inside(named: &NodeAt, node: &NodeAt, route: &[NodeAt]) -> bool {
+    let holds = |node: &NodeAt| {
+        node.source == named.source
+            && match (&named.node, &node.node) {
+                (None, _) => true,
+                (Some(_), None) => false,
+                (Some(named), Some(key)) => {
+                    key == named
+                        || key
+                            .strip_prefix(named.as_str())
+                            .is_some_and(|rest| rest.starts_with('/'))
+                }
+            }
+    };
+    core::iter::once(node).chain(route).any(holds)
+}
+
+impl NodeFilter {
+    /// Whether the filter selects `node`, which was reached through `route`, the nearest first.
+    pub fn selects(&self, node: &NodeAt, route: &[NodeAt]) -> bool {
+        let named =
+            self.nodes.is_empty() || (self.nodes.iter()).any(|named| inside(named, node, route));
+        named && !(self.except.iter()).any(|allowed| inside(allowed, node, route))
     }
 }
 
@@ -372,7 +415,7 @@ impl Feedback {
     /// The feedback of a restriction that names none: a lock for `play: deny`, "max" for `volume.max`.
     pub fn default_for(limit: &Limit) -> Self {
         let badge = match limit {
-            Limit::PlayDeny(_) => FeedbackBadge::Lock,
+            Limit::PlayDeny(_) | Limit::ExploreDeny(_) => FeedbackBadge::Lock,
             Limit::VolumeMax(_) => FeedbackBadge::Max,
         };
         Feedback { badge }
@@ -535,6 +578,19 @@ impl Rules {
             })
     }
 
+    /// What `explore: deny` says in the context: the restrictions that apply, with their rules.
+    pub fn exploration(&self, facts: &Facts<'_>) -> Exploration {
+        let denies = (self.applying(facts))
+            .filter_map(|(rule, restriction)| match &restriction.limit {
+                Limit::ExploreDeny(filter) => {
+                    Some((rule.key.clone(), restriction.feedback, filter.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        Exploration { denies }
+    }
+
     /// The lowest `volume.max` that applies in the context, and the first rule that sets it.
     pub fn ceiling(&self, facts: &Facts<'_>) -> Option<Ceiling> {
         let mut lowest: Option<Ceiling> = None;
@@ -552,6 +608,63 @@ impl Rules {
             }
         }
         lowest
+    }
+}
+
+/// The `explore: deny` restrictions that apply in a context, with their rules in the order of their keys: what a
+/// station's active profile may explore now (F-EXP-7, D123, D124).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Exploration {
+    denies: Vec<(ConfigKey, Feedback, NodeFilter)>,
+}
+
+impl Exploration {
+    /// Whether nothing is denied.
+    pub fn is_open(&self) -> bool {
+        self.denies.is_empty()
+    }
+
+    /// The rule that denies exploring `node`, reached through `route` (the nearest first), if one does: the first that
+    /// selects it.
+    pub fn denial(&self, node: &NodeAt, route: &[NodeAt]) -> Option<Denial> {
+        (self.denies.iter())
+            .find(|(_, _, filter)| filter.selects(node, route))
+            .map(|(rule, feedback, _)| Denial {
+                rule: rule.clone(),
+                feedback: *feedback,
+            })
+    }
+
+    /// The rule that refuses opening `node`, reached through `route`: as [`denial`](Self::denial) says, except that the
+    /// top of a tree that shows the branches the rules let be explored opens (D124).
+    pub fn refusal(&self, node: &NodeAt, route: &[NodeAt]) -> Option<Denial> {
+        let branches = node.node.is_none()
+            && (self.roots(&node.source)).is_some_and(|roots| !roots.is_empty());
+        match branches {
+            true => None,
+            false => self.denial(node, route),
+        }
+    }
+
+    /// For the top of the tree of `source`, which a rule denies: the nodes of that tree that the rules let be explored
+    /// and name as `except`, in the order the rules name them, each once (D124). They stand for the top, so that a
+    /// profile limited to some branches finds them where the tree begins. Nothing where the top is not denied.
+    pub fn roots(&self, source: &ConfigKey) -> Option<Vec<NodeAt>> {
+        let top = NodeAt {
+            source: source.clone(),
+            node: None,
+        };
+        self.denial(&top, &[])?;
+        let mut roots: Vec<NodeAt> = Vec::new();
+        let named = (self.denies.iter())
+            .flat_map(|(_, _, filter)| filter.except.iter())
+            .filter(|allowed| allowed.source == *source);
+        for allowed in named {
+            if !roots.contains(allowed) && self.denial(allowed, &[]).is_none() {
+                roots.push(allowed.clone());
+            }
+        }
+        Some(roots)
     }
 }
 
@@ -706,5 +819,83 @@ mod tests {
         assert_eq!(minute_of_day(unix_ms, 0), 23 * 60 + 30);
         assert_eq!(minute_of_day(unix_ms, 3600), 30);
         assert_eq!(minute_of_day(unix_ms, -3600 * 5), 18 * 60 + 30);
+    }
+
+    fn at(text: &str) -> NodeAt {
+        text.parse().unwrap()
+    }
+
+    #[test]
+    fn a_node_filter_selects_nodes_inside_those_it_names_but_not_inside_except() {
+        let filter = NodeFilter {
+            nodes: vec![at("radio/tag/rock")],
+            except: vec![at("radio/tag/rock/soft")],
+        };
+        assert!(filter.selects(&at("radio/tag/rock"), &[]));
+        assert!(filter.selects(&at("radio/tag/rock/classic"), &[]));
+        // A key that only begins as the other does is not inside it.
+        assert!(!filter.selects(&at("radio/tag/rockabilly"), &[]));
+        assert!(!filter.selects(&at("radio/tag/rock/soft"), &[]));
+        assert!(!filter.selects(&at("radio/tag/rock/soft/ballads"), &[]));
+        // An opaque key is inside the node it was reached through.
+        assert!(filter.selects(&at("radio/station/1"), &[at("radio/tag/rock")]));
+        assert!(!filter.selects(&at("radio/station/1"), &[at("radio/tag/jazz")]));
+        // Another source is not.
+        assert!(!filter.selects(&at("files/tag/rock"), &[]));
+    }
+
+    #[test]
+    fn a_node_filter_without_nodes_selects_everything_but_except() {
+        let filter = NodeFilter {
+            nodes: Vec::new(),
+            except: vec![at("radio/tag/children"), at("files")],
+        };
+        assert!(filter.selects(&at("radio"), &[]));
+        assert!(filter.selects(&at("radio/tag/rock"), &[]));
+        assert!(!filter.selects(&at("radio/tag/children"), &[]));
+        // A source named whole holds its whole tree, the top included.
+        assert!(!filter.selects(&at("files"), &[]));
+        assert!(!filter.selects(&at("files/Stories"), &[]));
+    }
+
+    #[test]
+    fn the_top_of_a_tree_under_except_shows_the_allowed_branches_of_every_rule_that_are_not_denied_by_another()
+     {
+        let deny = |filter: NodeFilter| {
+            (
+                key("r"),
+                Feedback {
+                    badge: FeedbackBadge::Lock,
+                },
+                filter,
+            )
+        };
+        let exploration = Exploration {
+            denies: vec![
+                deny(NodeFilter {
+                    nodes: Vec::new(),
+                    except: vec![
+                        at("radio/tag/children"),
+                        at("radio/tag/rock"),
+                        at("files/x"),
+                    ],
+                }),
+                deny(NodeFilter {
+                    nodes: Vec::new(),
+                    except: vec![at("radio/tag/children")],
+                }),
+            ],
+        };
+        // Allowlists intersect: rock is denied by the second rule.
+        assert_eq!(
+            exploration.roots(&key("radio")),
+            Some(vec![at("radio/tag/children")])
+        );
+        assert_eq!(exploration.refusal(&at("radio"), &[]), None);
+        assert!(exploration.refusal(&at("radio/tag/rock"), &[]).is_some());
+        // Under no allowlist of its own, a top that is denied shows nothing and is refused.
+        assert_eq!(exploration.roots(&key("podcasts")), Some(Vec::new()));
+        assert!(exploration.refusal(&at("podcasts"), &[]).is_some());
+        assert_eq!(Exploration::default().roots(&key("radio")), None);
     }
 }

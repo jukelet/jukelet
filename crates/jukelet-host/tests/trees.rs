@@ -682,3 +682,40 @@ fn a_profile_whose_language_has_no_alphabet_searches_with_the_latin_letters_and_
     home.press(1, 0);
     assert_eq!(labels(&shown(&home)), ["Lis i kot"]);
 }
+
+#[test]
+fn a_node_a_rule_denies_keeps_its_key_with_a_lock_and_a_press_is_refused_with_the_rule() {
+    let document = DOCUMENT.to_owned()
+        + r#"
+rules:
+  no-sam:
+    scope: household
+    then:
+      - restrict: { explore: deny, nodes: [catalogue/sam] }
+"#;
+    let mut home = household(&document);
+    let start = shown(&home);
+    assert_eq!(labels(&start), ["Everything", "sam"]);
+    assert!(start.keys[1].text.contains("locked"), "{:?}", start.keys[1]);
+    assert!(!start.keys[0].text.contains("locked"));
+    home.node.take_log();
+    let events = home.press(0, 1);
+    assert!(
+        (events.iter()).any(
+            |event| matches!(event, Event::ExploreRefused { rule, .. } if rule.to_string() == "no-sam")
+        ),
+        "{events:?}"
+    );
+    let refused = shown(&home);
+    assert_eq!(refused.screen.to_string(), "stories");
+    assert_eq!(refused.keys[1].live, Live::Refused);
+    assert_eq!(
+        home.node.take_log(),
+        [
+            "the rule 'no-sam' does not let 'catalogue/sam' be explored now; the key was refused (lock)"
+        ]
+    );
+    // The top of the tree opens, without the denied node.
+    home.press(0, 0);
+    assert_eq!(labels(&shown(&home)), Vec::<&str>::new());
+}
