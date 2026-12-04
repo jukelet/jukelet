@@ -1,2 +1,80 @@
-# The layer `defaults` (ADR 0005): what a release brings before a household writes anything. Nothing yet.
+# The layer `defaults` (ADR 0005): what a release brings before a household writes anything.
 schema: 1
+
+# The built-in rule templates (D37, D131, D146). A rule names one with `template`, gives its values with `with` and
+# writes its own `scope`; `jukelet config show` shows the rule each makes. `$rule` is the key of that rule, which
+# names the counter of a limit. What a limit says aloud comes with `say` (row D4).
+rule-templates:
+  # A number of items a day (the PoC's story limit, C-08): once the profile has played `limit` of the items, the rest
+  # of them are refused until the next day, and their keys show 🌙. An item counts once it was heard for `grace`, so
+  # that a mistake made at the limit can still be put right; 0 closes them at once.
+  daily-count-limit:
+    parameters:
+      limit: { type: number, min: 0, max: 50 }
+      items: { type: items, optional: true }
+      types: { type: types, optional: true }
+      grace: { type: duration, default: 60s, min: 0s, max: 600s }
+      automatic-starts: { type: boolean, default: true }
+    rule:
+      counter:
+        name: $rule
+        window: day
+        counts: { items: $items, types: $types, automatic-starts: $automatic-starts }
+      grace: $grace
+      if: { counter: $rule, at-least: $limit }
+      then:
+        - restrict: { play: deny, items: $items, types: $types }
+          feedback: { badge: limit }
+
+  # Nothing of the items plays between `from` and `until` (all of them without `items` and `types`); their keys show
+  # 🌙 meanwhile. A window whose start is later than its end runs over midnight.
+  quiet-hours:
+    parameters:
+      from: { type: time }
+      until: { type: time }
+      items: { type: items, optional: true }
+      types: { type: types, optional: true }
+    rule:
+      if: { time-between: [$from, $until] }
+      then:
+        - restrict: { play: deny, items: $items, types: $types }
+          feedback: { badge: limit }
+
+  # The volume goes no higher than `percent` between `from` and `until`.
+  volume-ceiling-by-time:
+    parameters:
+      from: { type: time }
+      until: { type: time }
+      percent: { type: number, min: 0, max: 100 }
+    rule:
+      if: { time-between: [$from, $until] }
+      then:
+        - restrict: { volume.max: $percent }
+          feedback: { badge: max }
+
+  # The item plays at `at`, on the `days` given or every day; one missed while the time was uncertain plays when it
+  # is trusted again if it is no older than `catch-up`.
+  schedule:
+    parameters:
+      at: { type: time }
+      days: { type: days, optional: true }
+      item: { type: item }
+      catch-up: { type: duration, optional: true }
+    rule:
+      when: { time: $at, days: $days }
+      catch-up: $catch-up
+      then:
+        - do: play
+          with: { item: $item }
+
+  # At `at` the station goes back to `profile`, as at the end of the evening.
+  return-to-default-profile:
+    parameters:
+      at: { type: time }
+      days: { type: days, optional: true }
+      profile: { type: profile }
+    rule:
+      when: { time: $at, days: $days }
+      then:
+        - do: profile.switch
+          with: { profile: $profile }

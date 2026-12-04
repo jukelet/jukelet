@@ -12,6 +12,7 @@ pub use jukelet_core::config::Config;
 pub use jukelet_core::config::layers::{Effect, Layer, Override};
 
 use jukelet_core::config::layers::{Merged, Sheet, merge, overrides};
+use jukelet_core::config::templates::{self, Expanded};
 use jukelet_core::config::{Document, validate};
 use serde_json::{Map, Value};
 use serde_path_to_error::Segment;
@@ -285,13 +286,30 @@ impl Layers {
     /// schema (an unknown key, a wrong type) is reported alone of its kind, and hides the contradictions in
     /// what the configuration says.
     pub fn config(&self) -> Result<Config, Vec<Diagnostic>> {
-        let merged = self.merged()?;
+        let (merged, expanded) = self.expanded()?;
         let mut found = Finder::new(&self.documents, &merged);
         let mut diagnostics = Vec::new();
         for problem in &merged.problems {
             let (path, message) = (problem.path.clone(), problem.message.clone());
             diagnostics.push(found.diagnostic(Some(problem.document), path, message));
         }
+        for problem in &expanded.problems {
+            let (path, message) = (problem.path.clone(), problem.message.clone());
+            diagnostics.push(found.diagnostic(None, path, message));
+        }
+        // What is wrong with a rule made from a template is said with the template, whose rule it is in (D131).
+        let made = |path: String, message: String| {
+            let rule = path
+                .strip_prefix("rules.")
+                .map(|rest| rest.split('.').next().unwrap_or(rest));
+            match rule.and_then(|rule| expanded.made.get(rule)) {
+                Some(template) => (
+                    path,
+                    format!("{message} (in the rule the template '{template}' makes)"),
+                ),
+                None => (path, message),
+            }
+        };
         let effective = Value::Object(merged.document.clone());
         match serde_path_to_error::deserialize::<_, Document>(effective) {
             Ok(document) => match validate(&document) {
@@ -305,11 +323,10 @@ impl Layers {
                         message,
                     )),
                 },
-                Err(problems) => diagnostics.extend(
-                    problems
-                        .into_iter()
-                        .map(|problem| found.diagnostic(None, problem.path, problem.message)),
-                ),
+                Err(problems) => diagnostics.extend(problems.into_iter().map(|problem| {
+                    let (path, message) = made(problem.path, problem.message);
+                    found.diagnostic(None, path, message)
+                })),
             },
             Err(error) => {
                 let path: Vec<String> = (error.path().iter())
@@ -320,7 +337,8 @@ impl Layers {
                         Segment::Unknown => None,
                     })
                     .collect();
-                diagnostics.push(found.diagnostic(None, path.join("."), error.inner().to_string()));
+                let (path, message) = made(path.join("."), error.inner().to_string());
+                diagnostics.push(found.diagnostic(None, path, message));
             }
         }
         Err(diagnostics)
@@ -343,7 +361,15 @@ impl Layers {
         }
     }
 
-    /// The merge of the documents, with what is wrong with single documents in it.
+    /// The merge of the documents with the rules that templates make in place (D131), and what the templates and the
+    /// values the rules give them have wrong.
+    fn expanded(&self) -> Result<(Merged, Expanded), Vec<Diagnostic>> {
+        let mut merged = self.merged()?;
+        let expanded = templates::expand(&mut merged.document);
+        Ok((merged, expanded))
+    }
+
+    /// The merge of the documents as they are written, with what is wrong with single documents in it.
     fn merged(&self) -> Result<Merged, Vec<Diagnostic>> {
         let contents = self.contents()?;
         let sheets: Vec<Sheet<'_>> = (self.documents.iter().zip(&contents))
@@ -356,9 +382,20 @@ impl Layers {
         Ok(merge(&sheets))
     }
 
-    /// The effective configuration as data: the merge of the layers, before the model reads it. It need not
-    /// be valid; [`Layers::config`] says whether it is. Documents that cannot be read as YAML are an error.
+    /// The effective configuration as data: the merge of the layers, with the rules that templates make in place
+    /// of those that name them (D37), before the model reads it. It need not be valid; [`Layers::config`] says
+    /// whether it is. Documents that cannot be read as YAML are an error.
     pub fn effective(&self) -> Result<Effective<'_>, Vec<Diagnostic>> {
+        let (merged, _) = self.expanded()?;
+        Ok(Effective {
+            documents: &self.documents,
+            places: Default::default(),
+            merged,
+        })
+    }
+
+    /// The merge of the layers as they are written, which the overrides of the layer `managed` are said against.
+    fn written(&self) -> Result<Effective<'_>, Vec<Diagnostic>> {
         let merged = self.merged()?;
         Ok(Effective {
             documents: &self.documents,
@@ -379,7 +416,7 @@ impl Layers {
                 .collect(),
             passed_over: Vec::new(),
         };
-        let below = below.effective()?;
+        let below = below.written()?;
         let mut found = Vec::new();
         for (document, content) in self.documents.iter().zip(&contents) {
             if document.layer != Layer::Managed {

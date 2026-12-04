@@ -506,7 +506,7 @@ fn counters_written_wrong_are_refused_where_they_are() {
             "counter": { "name": "stories", "window": "day", "counts": { "types": ["tale"] } },
             "if": { "all": [
                 { "counter": "elsewhere", "at-least": 1 },
-                { "counter": "stories", "at-least": 0 },
+                { "counter": "stories", "at-least": -1 },
                 { "counter": "stories" }
             ] },
             "then": [ { "restrict": { "volume.max": 50 } } ]
@@ -541,7 +541,7 @@ fn counters_written_wrong_are_refused_where_they_are() {
         ),
         (
             "rules.second.if.all.1.at-least",
-            "at-least is a whole number from 1; found 0",
+            "at-least is a whole number from 0, which always holds; found -1",
         ),
         (
             "rules.second.if.all.2",
