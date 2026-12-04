@@ -57,6 +57,9 @@ pub enum BadgeKind {
     /// What the tile stands for needs a connection that is away: the internet, or the service of its source (ADR 0018,
     /// NF-OFF-2). A press on it is refused at once; the badge goes when the connection is back.
     Offline,
+    /// What the tile stands for is its source's, and the account the active profile listens with there is not signed
+    /// in (F-SRC-9). A press on it is refused at once; the badge goes when the account is signed in again.
+    AuthorisationNeeded,
     /// The profile that owns the session the tile shows (F-SES-6), by its name for words and by a mark to draw.
     Owner { name: String, mark: OwnerMark },
     /// The active profile finished the item (F-PRG-7).

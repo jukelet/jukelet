@@ -259,6 +259,12 @@ fn draw(
                     colour: theme.warning,
                     text: false,
                 },
+                // A key: the account the tile needs is not signed in.
+                BadgeKind::AuthorisationNeeded => Mark {
+                    sign: "🔑",
+                    colour: theme.warning,
+                    text: false,
+                },
                 BadgeKind::Finished => Mark {
                     sign: "✔",
                     colour: theme.foreground,
