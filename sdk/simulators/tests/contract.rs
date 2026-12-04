@@ -8,7 +8,7 @@ use jukelet_plugin_api::types::{
     Encoding, Error, HttpStream, ItemKind, LocalFile, Picture, PlayableForm, ServiceUri,
 };
 use jukelet_plugin_simulators::{
-    Node, START_VOLUME, SimulatedOutput, SimulatedSource, VirtualSurface,
+    Accounts, Node, START_VOLUME, SimulatedOutput, SimulatedSource, VirtualSurface,
 };
 use jukelet_sdk::{Recorder, Reported, output, source, surface, tree};
 use std::collections::BTreeSet;
@@ -102,6 +102,72 @@ fn the_simulated_source_passes_the_source_suite() {
 #[test]
 fn an_empty_source_passes_too() {
     source::check(&mut SimulatedSource::new(Vec::new()), "anything");
+}
+
+/// A source with accounts passes the suite while one of them is signed in, and says which are. With none signed
+/// in it answers every question about its catalogue with `authorisation-needed`, and still says its accounts; signed
+/// in again, it answers as before.
+#[test]
+fn a_simulated_source_with_accounts_needs_one_of_them_signed_in() {
+    use jukelet_plugin_api::source::{AccountState, Source};
+    use jukelet_plugin_api::tree_provider::TreeProvider;
+    use jukelet_plugin_api::types::{Error, Page};
+
+    let state = |account: &str, authorised| AccountState {
+        account: account.into(),
+        authorised,
+    };
+    let accounts = Accounts::signed_in(&["family", "kids"]);
+    let mut source = SimulatedSource::new(catalogue()).with_accounts(accounts.clone());
+    source::check(&mut source, "no-such-item");
+    assert_eq!(
+        source.accounts(),
+        Ok(vec![state("family", true), state("kids", true)])
+    );
+
+    accounts.run_out("kids");
+    source::check(&mut source, "no-such-item");
+    assert_eq!(
+        source.accounts(),
+        Ok(vec![state("family", true), state("kids", false)])
+    );
+
+    accounts.run_out("family");
+    let page = || Page {
+        cursor: None,
+        limit: 10,
+    };
+    let root = catalogue()[0].id.clone();
+    assert_eq!(Source::roots(&mut source), Err(Error::AuthorisationNeeded));
+    assert_eq!(source.get(root.clone()), Err(Error::AuthorisationNeeded));
+    assert_eq!(
+        source.children(root.clone(), page()),
+        Err(Error::AuthorisationNeeded)
+    );
+    assert_eq!(source.forms(root.clone()), Err(Error::AuthorisationNeeded));
+    assert_eq!(
+        source.artwork(root.clone()),
+        Err(Error::AuthorisationNeeded)
+    );
+    assert_eq!(
+        TreeProvider::roots(&mut source),
+        Err(Error::AuthorisationNeeded)
+    );
+    assert_eq!(
+        source.entries(root.clone(), page()),
+        Err(Error::AuthorisationNeeded)
+    );
+    assert_eq!(
+        source.accounts(),
+        Ok(vec![state("family", false), state("kids", false)])
+    );
+
+    accounts.sign_in("kids");
+    assert!(source.get(root).is_ok());
+    source::check(&mut source, "no-such-item");
+    // An account that signs in for the first time is one the source has from then on.
+    accounts.sign_in("guests");
+    assert_eq!(source.accounts().unwrap().len(), 3);
 }
 
 #[test]
