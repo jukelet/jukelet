@@ -12,11 +12,11 @@
 //! at 0, nor one on an output whose volume is not known: the key is marked as refused (F-RULE-5).
 //!
 //! An announcement is heard no louder than a press on the station could make what plays: while one plays on an output
-//! whose volume is above the ceiling, the output is asked for the ceiling, and afterwards for the volume it had, unless
-//! the volume was changed meanwhile, which then stays.
+//! whose volume is above the ceiling when it begins, the output is asked for the ceiling, and afterwards for the volume
+//! it had, unless the volume was changed meanwhile, by a key, a `volume.set` or elsewhere, which then stays.
 
 use crate::{Effect, Event, Output, SurfaceId};
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec;
 use alloc::vec::Vec;
 use core::time::Duration;
@@ -76,8 +76,8 @@ struct Level {
 struct Held {
     /// The volume to go back to.
     was: u8,
-    /// The volume the announcement plays at.
-    at: u8,
+    /// Whether the volume was changed while the announcement played: then it stays.
+    changed: bool,
 }
 
 /// The ceiling of a station's output, and the rule that sets it; none for the active profile's.
@@ -92,6 +92,8 @@ pub(crate) struct Volumes {
     /// The ceiling of each station's output.
     ceilings: BTreeMap<ConfigKey, Ceiling>,
     outputs: BTreeMap<ConfigKey, Level>,
+    /// The outputs on which an announcement plays, whose volume was checked against the ceiling when it began.
+    announcing: BTreeSet<ConfigKey>,
 }
 
 impl Volumes {
@@ -99,6 +101,7 @@ impl Volumes {
         Self {
             ceilings: BTreeMap::new(),
             outputs: BTreeMap::new(),
+            announcing: BTreeSet::new(),
         }
     }
 
@@ -150,6 +153,51 @@ impl Volumes {
 
     pub(crate) fn detach(&mut self, output: &ConfigKey) {
         self.outputs.remove(output);
+        self.announcing.remove(output);
+    }
+
+    /// The outputs on which an announcement played when the volumes last heard of it.
+    pub(crate) fn announcing(&self) -> impl Iterator<Item = &ConfigKey> {
+        self.announcing.iter()
+    }
+
+    /// An announcement plays on `output`. When it begins, a volume above the station's ceiling is lowered to it for as
+    /// long as it plays; nothing for an output that no station plays on, or whose volume is not known.
+    pub(crate) fn announced(&mut self, output: &ConfigKey) -> Vec<Output> {
+        if !self.announcing.insert(output.clone()) {
+            return Vec::new();
+        }
+        let Some(ceiling) = self.ceilings.get(output).map(|ceiling| ceiling.percent) else {
+            return Vec::new();
+        };
+        let Some(heading) = self.heading(output).filter(|heading| *heading > ceiling) else {
+            return Vec::new();
+        };
+        let Some(level) = self.outputs.get_mut(output) else {
+            return Vec::new();
+        };
+        level.held = Some(Held {
+            was: heading,
+            changed: false,
+        });
+        level.pending = 0;
+        ask(output, level, heading, ceiling)
+    }
+
+    /// The announcement on `output` is over: the volume it was lowered from is asked for again, unless the volume was
+    /// changed while it played.
+    pub(crate) fn spoken(&mut self, output: &ConfigKey) -> Vec<Output> {
+        self.announcing.remove(output);
+        let heading = self.heading(output);
+        let Some(level) = self.outputs.get_mut(output) else {
+            return Vec::new();
+        };
+        match level.held.take() {
+            Some(held) if !held.changed && heading != Some(held.was) => {
+                ask(output, level, heading.unwrap_or(held.was), held.was)
+            }
+            _ => Vec::new(),
+        }
     }
 
     /// The volume of `output` stepped by `by`, as pressed on `surface`. Either the output is asked for a volume, or
@@ -189,64 +237,27 @@ impl Volumes {
             return match target(after, i32::from(by), ceiling) {
                 Ok(to) => {
                     level.pending += i32::from(to) - i32::from(after);
+                    if let Some(held) = &mut level.held {
+                        held.changed = true;
+                    }
                     Vec::new()
                 }
                 Err(reason) => refuse(reason),
             };
         }
         match target(known, i32::from(by), ceiling) {
-            Ok(target) => ask(output, level, known, target),
+            Ok(target) => {
+                if let Some(held) = &mut level.held {
+                    held.changed = true;
+                }
+                ask(output, level, known, target)
+            }
             Err(reason) => refuse(reason),
         }
     }
 
     /// The volume `output` goes to: the one a call that waits for its answer asked for, with what was pressed meanwhile,
     /// or the one it last reported.
-    /// The outputs whose volume is held down for an announcement.
-    pub(crate) fn held_outputs(&self) -> impl Iterator<Item = &ConfigKey> {
-        (self.outputs.iter())
-            .filter(|(_, level)| level.held.is_some())
-            .map(|(output, _)| output)
-    }
-
-    /// Whether the volume of `output` is held down for an announcement.
-    pub(crate) fn held(&self, output: &ConfigKey) -> bool {
-        (self.outputs.get(output)).is_some_and(|level| level.held.is_some())
-    }
-
-    /// An announcement plays on `output`: a volume above the station's ceiling is lowered to it for as long as it
-    /// plays. Nothing for an output that no station plays on, or whose volume is not known.
-    pub(crate) fn hold_down(&mut self, output: &ConfigKey) -> Vec<Output> {
-        let Some(ceiling) = self.ceilings.get(output).map(|ceiling| ceiling.percent) else {
-            return Vec::new();
-        };
-        let Some(heading) = self.heading(output).filter(|heading| *heading > ceiling) else {
-            return Vec::new();
-        };
-        let Some(level) = self.outputs.get_mut(output) else {
-            return Vec::new();
-        };
-        level.held = Some(Held {
-            was: heading,
-            at: ceiling,
-        });
-        level.pending = 0;
-        ask(output, level, heading, ceiling)
-    }
-
-    /// The announcement on `output` is over: the volume it was lowered from is asked for again, unless the volume was
-    /// changed while it played, by a key, a `volume.set` or elsewhere.
-    pub(crate) fn release(&mut self, output: &ConfigKey) -> Vec<Output> {
-        let heading = self.heading(output);
-        let Some(level) = self.outputs.get_mut(output) else {
-            return Vec::new();
-        };
-        match level.held.take() {
-            Some(held) if heading == Some(held.at) => ask(output, level, held.at, held.was),
-            _ => Vec::new(),
-        }
-    }
-
     pub(crate) fn heading(&self, output: &ConfigKey) -> Option<u8> {
         let level = self.outputs.get(output)?;
         match level.asked {
@@ -278,6 +289,10 @@ impl Volumes {
             })];
         };
         let to = percent.min(ceiling).min(LOUDEST);
+        // A volume asked for while an announcement holds the volume down stays after it.
+        if let Some(held) = &mut level.held {
+            held.changed = true;
+        }
         let mut outputs = Vec::new();
         if to < percent {
             outputs.push(Output::Event(Event::VolumeCapped {
@@ -307,6 +322,14 @@ impl Volumes {
             return Vec::new();
         };
         let percent = percent.min(LOUDEST);
+        // While an announcement holds the volume down, a volume that is neither the answer to a call nor the one known
+        // was set elsewhere, and stays after it.
+        if let Some(held) = &mut level.held
+            && level.asked.is_none()
+            && level.known != Some(percent)
+        {
+            held.changed = true;
+        }
         level.known = Some(percent);
         match level.asked {
             Some(asked) if !asked.answered_by(percent) => Vec::new(),
