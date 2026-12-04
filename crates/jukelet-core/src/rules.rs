@@ -22,8 +22,10 @@
 //! time leaves its window. Before the node has read any clock, a condition on the time of day does not hold (D98).
 
 use crate::counter::{Counter, Today};
+use crate::message::Language;
 use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::string::String;
 use alloc::vec::Vec;
 use jukelet_domain::id::{ConfigKey, ItemId, Slug};
 use jukelet_domain::item::ItemType;
@@ -390,11 +392,13 @@ impl ItemFilter {
     }
 }
 
-/// What a restriction shows when it bites (F-RULE-5, D97). A refused key is marked whatever the feedback; the badge
-/// names what the panel and the device show beside it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+/// What a restriction shows and says when it bites (F-RULE-5, D97). A refused key is marked whatever the feedback; the
+/// badge names what the panel and the device show beside it, and `say` what is said to the profile that pressed, in
+/// its language, in the household's own words (D110): nothing in a language it has no words for.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Feedback {
     pub badge: FeedbackBadge,
+    pub say: BTreeMap<Language, String>,
 }
 
 /// The badge of a restriction's feedback.
@@ -432,7 +436,10 @@ impl Feedback {
             Limit::PlayDeny(_) | Limit::ExploreDeny(_) | Limit::Unlock(_) => FeedbackBadge::Lock,
             Limit::VolumeMax(_) => FeedbackBadge::Max,
         };
-        Feedback { badge }
+        Feedback {
+            badge,
+            say: BTreeMap::new(),
+        }
     }
 }
 
@@ -586,7 +593,7 @@ impl Rules {
             .find_map(|(rule, restriction)| match &restriction.limit {
                 Limit::PlayDeny(filter) if filter.selects(played) => Some(Denial {
                     rule: rule.key.clone(),
-                    feedback: restriction.feedback,
+                    feedback: restriction.feedback.clone(),
                 }),
                 _ => None,
             })
@@ -599,7 +606,7 @@ impl Rules {
             .filter_map(|(rule, restriction)| match &restriction.limit {
                 Limit::PlayDeny(filter) => Some(Deny {
                     rule: rule.key.clone(),
-                    feedback: restriction.feedback,
+                    feedback: restriction.feedback.clone(),
                     filter: filter.clone(),
                     stop: restriction.stop,
                 }),
@@ -613,9 +620,11 @@ impl Rules {
     pub fn exploration(&self, facts: &Facts<'_>) -> Exploration {
         let denies = (self.applying(facts))
             .filter_map(|(rule, restriction)| match &restriction.limit {
-                Limit::ExploreDeny(filter) => {
-                    Some((rule.key.clone(), restriction.feedback, filter.clone()))
-                }
+                Limit::ExploreDeny(filter) => Some((
+                    rule.key.clone(),
+                    restriction.feedback.clone(),
+                    filter.clone(),
+                )),
                 _ => None,
             })
             .collect();
@@ -637,7 +646,7 @@ impl Rules {
                 if !unlocking.iter().any(|(known, _)| known == series) {
                     let denial = Denial {
                         rule: rule.key.clone(),
-                        feedback: restriction.feedback,
+                        feedback: restriction.feedback.clone(),
                     };
                     unlocking.push((series.clone(), denial));
                 }
@@ -658,7 +667,7 @@ impl Rules {
                 lowest = Some(Ceiling {
                     percent,
                     rule: rule.key.clone(),
-                    feedback: restriction.feedback,
+                    feedback: restriction.feedback.clone(),
                 });
             }
         }
@@ -693,7 +702,7 @@ impl PlayDenials {
         (self.denies.iter()).find_map(|deny| {
             deny.filter.selects(played).then(|| Denial {
                 rule: deny.rule.clone(),
-                feedback: deny.feedback,
+                feedback: deny.feedback.clone(),
             })
         })
     }
@@ -746,7 +755,7 @@ impl Exploration {
             .find(|(_, _, filter)| filter.selects(node, &through))
             .map(|(rule, feedback, _)| Denial {
                 rule: rule.clone(),
-                feedback: *feedback,
+                feedback: feedback.clone(),
             })
     }
 
@@ -839,6 +848,7 @@ mod tests {
                 limit: Limit::VolumeMax(percent),
                 feedback: Feedback {
                     badge: FeedbackBadge::Max,
+                    say: BTreeMap::new(),
                 },
                 stop: None,
             }],
@@ -982,6 +992,7 @@ mod tests {
                 key("r"),
                 Feedback {
                     badge: FeedbackBadge::Lock,
+                    say: BTreeMap::new(),
                 },
                 filter,
             )

@@ -5,6 +5,7 @@
 //! it.
 
 use jukelet_core::config::{Config, validate};
+use jukelet_core::message::Value;
 use jukelet_core::rules::{Feedback, FeedbackBadge};
 use jukelet_core::time::Reading;
 use jukelet_core::{Core, Effect, Event, Input, Output, Setup, StationSetup, SurfaceId};
@@ -333,11 +334,22 @@ fn a_press_on_a_denied_node_is_refused_with_the_rule_and_asks_nothing() {
             node: node("radio/tag/rock"),
             rule: key("children-only"),
             feedback: Feedback {
-                badge: FeedbackBadge::Lock
+                badge: FeedbackBadge::Lock,
+                say: Default::default(),
             },
         }]
     );
     assert_eq!(shown(&refused).0, ScreenId::Library(key("home")));
+    // With words in the profile's language, the refused press hears them.
+    let mut rules = only_children();
+    rules["children-only"]["then"][0]["feedback"] =
+        json!({ "badge": "lock", "say": { "en": "Only the children's branch." } });
+    let refused = press(&mut start(&config(rules)), 2);
+    assert!(matches!(
+        effects(&refused)[..],
+        [Effect::Speak { message, surface: Some(DECK), .. }]
+            if message.values == [("words".to_owned(), Value::Text("Only the children's branch.".into()))]
+    ));
     // Dad is not bound by the rule: the same key opens the branch, and no key has a lock.
     core.step(Input::SwitchProfile {
         station: key("hall"),

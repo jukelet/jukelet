@@ -412,12 +412,15 @@ pub enum PlayDocument {
     Deny,
 }
 
-/// What a restriction shows when it bites (F-RULE-5, D97). Spoken messages (`say`) come with row D4 of 0.3.
+/// What a restriction shows and says when it bites (F-RULE-5, D97; `say` since row D4 of 0.3).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct FeedbackDocument {
     /// `limit`, `lock` or `max`.
     pub badge: String,
+    /// What is said, by language tag: the household's own words (D110).
+    #[serde(default)]
+    pub say: Option<BTreeMap<String, String>>,
 }
 
 /// A collection as written: its name, and either the items it lists (`static`) or the rule that makes them (`smart`).
@@ -1970,6 +1973,31 @@ fn own_step(
 /// Whether a language is written as a language tag: a primary subtag of two or three letters, then subtags of letters
 /// and digits after hyphens (`pl`, `en-GB`, `sr-Latn`); a problem at `path` says so where it is not. A language the
 /// alphabets do not know is no problem: it searches with the default alphabet, and the host says so (D120).
+/// What a feedback's `say` says, by the language of the node's messages its tags name; a problem for a tag of another
+/// language, for words that are empty, and for two tags of one language.
+fn words(
+    at: &str,
+    written: Option<&BTreeMap<String, String>>,
+    problem: &mut impl FnMut(String, String),
+) -> BTreeMap<Language, String> {
+    let mut words = BTreeMap::new();
+    for (tag, text) in written.into_iter().flatten() {
+        let at = format!("{at}.{tag}");
+        let Some(language) = speech::spoken_language(&at, tag, "words are said", problem) else {
+            continue;
+        };
+        let text = text.trim();
+        if text.is_empty() {
+            problem(at, "the words said are not empty".into());
+            continue;
+        }
+        if words.insert(language, String::from(text)).is_some() {
+            problem(at, format!("the words in '{language}' are given twice"));
+        }
+    }
+    words
+}
+
 pub(crate) fn language(
     path: &str,
     written: &str,
@@ -4558,7 +4586,14 @@ fn restriction(
             let badge =
                 (FeedbackBadge::ALL.into_iter()).find(|badge| badge.as_str() == feedback.badge);
             match badge {
-                Some(badge) => Feedback { badge },
+                Some(badge) => Feedback {
+                    badge,
+                    say: words(
+                        &format!("{at}.feedback.say"),
+                        feedback.say.as_ref(),
+                        problem,
+                    ),
+                },
                 None => {
                     let found = &feedback.badge;
                     problem(

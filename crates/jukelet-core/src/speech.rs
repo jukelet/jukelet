@@ -94,6 +94,36 @@ const SOUND_FILES: [(&str, &str, Option<&str>); 6] = [
     ("wav", "wav", None),
 ];
 
+/// The language of the node's messages a tag of the configuration names, by its primary subtag; a problem at `at` if
+/// it is no tag or names another language, which `what` is not said in: a profile of another language is spoken to in
+/// English (D119).
+pub(crate) fn spoken_language(
+    at: &str,
+    tag: &str,
+    what: &str,
+    problem: &mut impl FnMut(String, String),
+) -> Option<Language> {
+    if !crate::config::language(at, tag, problem) {
+        return None;
+    }
+    let language = Language::of(Some(tag));
+    let primary = tag.split('-').next().unwrap_or_default();
+    if !language.tag().eq_ignore_ascii_case(primary) {
+        let tags: Vec<&str> = (Language::ALL.iter())
+            .map(|language| language.tag())
+            .collect();
+        problem(
+            at.into(),
+            format!(
+                "{what} in a language of the node's messages, {}; found '{tag}'",
+                tags.join(", ")
+            ),
+        );
+        return None;
+    }
+    Some(language)
+}
+
 /// The recordings of the section, by the language and the text they are said instead of, the text without the
 /// spaces around it; one with a problem is left out. `file` checks a path as the configuration's files are checked.
 pub fn recordings(
@@ -107,27 +137,14 @@ pub fn recordings(
     };
     for (at, recording) in written.recorded.iter().enumerate() {
         let at = format!("speech.recorded[{at}]");
-        let tag = recording.language.as_str();
-        if !crate::config::language(&format!("{at}.language"), tag, problem) {
+        let Some(language) = spoken_language(
+            &format!("{at}.language"),
+            &recording.language,
+            "a recording is said instead of a text",
+            problem,
+        ) else {
             continue;
-        }
-        // A tag of another language would be said in English, as a profile of it is spoken to (D119).
-        let language = Language::of(Some(tag));
-        let primary = tag.split('-').next().unwrap_or_default();
-        if !language.tag().eq_ignore_ascii_case(primary) {
-            let tags: Vec<&str> = Language::ALL
-                .iter()
-                .map(|language| language.tag())
-                .collect();
-            problem(
-                format!("{at}.language"),
-                format!(
-                    "a recording is said instead of a text in a language of the node's messages, {}; found '{tag}'",
-                    tags.join(", ")
-                ),
-            );
-            continue;
-        }
+        };
         let text = recording.text.trim();
         if text.is_empty() {
             problem(

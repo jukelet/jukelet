@@ -1,13 +1,16 @@
 //! The standing badge of a limit (F-RULE-5, D145, row B4 of 0.3): the key of an item that a `play: deny` with the badge
 //! `limit` denies to the active profile shows 🌙 before it is pressed, and so do the keys of a folder, a collection and a
 //! screen of the library whose items are all denied so, which a press does not enter (the PoC's closed category, S-23).
+//! A press that such a rule refuses hears the words of its feedback (F-RULE-5, row D4).
 
 use jukelet_core::config::{Config, validate};
+use jukelet_core::message::{HOUSEHOLD_WORDS, Language, Value as MessageValue};
 use jukelet_core::rules::FeedbackBadge;
 use jukelet_core::storage::Write;
 use jukelet_core::time::Reading;
 use jukelet_core::{
-    Core, Effect, Event, Input, Output, PlayId, Refusal, Setup, StationSetup, SurfaceId, Transport,
+    Core, Effect, Event, Input, Output, PlayId, REFUSAL_KIND, Refusal, Setup, StationSetup,
+    SurfaceId, Transport,
 };
 use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::item::{Item, ItemType};
@@ -85,7 +88,11 @@ fn closed(badge: &str, after: Option<u32>) -> Json {
 }
 
 fn config(rules: Json) -> Config {
-    let document = json!({
+    validate(&serde_json::from_value(document(rules)).unwrap()).expect("the document is valid")
+}
+
+fn document(rules: Json) -> Json {
+    json!({
         "schema": 1,
         "outputs": { "speaker": { "plugin": "simulated-output" } },
         "stations": { "hall": {
@@ -129,8 +136,7 @@ fn config(rules: Json) -> Config {
         },
         "collections": { "tales": { "name": "Tales", "static": [WOLF, BEAR] } },
         "rules": rules
-    });
-    validate(&serde_json::from_value(document).unwrap()).expect("the document is valid")
+    })
 }
 
 fn output() -> ConfigKey {
@@ -359,4 +365,106 @@ fn rule_log(outputs: &[Output]) -> Vec<jukelet_core::rule_log::What> {
         })
         .map(|entry| entry.what)
         .collect()
+}
+
+/// The words a step says, with their language and the surface whose press they answer.
+fn said(outputs: &[Output]) -> Vec<(String, Language, Option<SurfaceId>)> {
+    (outputs.iter())
+        .filter_map(|step| match step {
+            Output::Effect(Effect::Speak {
+                output: spoken_on,
+                message,
+                language,
+                kind,
+                surface,
+                ..
+            }) if *spoken_on == output() && kind == REFUSAL_KIND => {
+                assert_eq!(message.key, HOUSEHOLD_WORDS);
+                let words = message.values.iter().find_map(|(name, value)| match value {
+                    MessageValue::Text(text) if name == "words" => Some(text.clone()),
+                    _ => None,
+                });
+                Some((words.expect("the words are its value"), *language, *surface))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_press_that_a_limit_refuses_hears_the_households_words_in_its_language() {
+    let mut rules = closed("limit", None);
+    rules["stories-closed"]["then"][0]["feedback"]["say"] =
+        json!({ "pl-PL": " Na dziś bajki się skończyły. ", "en": "No more stories today." });
+    let mut written = document(rules);
+    written["profiles"]["mia"]["language"] = json!("pl");
+    let config =
+        validate(&serde_json::from_value(written).unwrap()).expect("the document is valid");
+    let (mut core, shown) = start(&config);
+    assert_eq!(said(&shown), []);
+
+    // The screen of the library, the item, the folder and the collection: each refused press says it once.
+    let words = (
+        "Na dziś bajki się skończyły.".to_owned(),
+        Language::Pl,
+        Some(DECK),
+    );
+    for refused in [STORIES_KEY, WOLF_KEY, FOLDER_KEY, TALES_KEY] {
+        let outputs = press(&mut core, refused);
+        assert!(
+            limited(&outputs)
+                || (outputs.iter())
+                    .any(|output| matches!(output, Output::Event(Event::ScreenRefused { .. }))),
+            "{refused}: {outputs:?}"
+        );
+        assert_eq!(said(&outputs), std::slice::from_ref(&words), "{refused}");
+    }
+    // What plays says nothing.
+    assert_eq!(said(&press(&mut core, SONG_KEY)), []);
+}
+
+#[test]
+fn a_refusal_without_words_in_the_profiles_language_says_nothing() {
+    let mut rules = closed("limit", None);
+    rules["stories-closed"]["then"][0]["feedback"]["say"] =
+        json!({ "pl": "Na dziś to już wszystko." });
+    // Mia is spoken to in English, the language of a household that names none.
+    let (mut core, _) = start(&config(rules));
+    let refused = press(&mut core, WOLF_KEY);
+    assert!(limited(&refused));
+    assert_eq!(said(&refused), []);
+}
+
+#[test]
+fn the_words_of_a_feedback_are_in_a_language_of_the_nodes_messages() {
+    let mut rules = closed("limit", None);
+    rules["stories-closed"]["then"][0]["feedback"]["say"] =
+        json!({ "de": "Genug.", "en": " ", "pl": "Dość.", "pl-PL": "Dość!", "p!": "?" });
+    let problems = validate(&serde_json::from_value(document(rules)).unwrap()).unwrap_err();
+    let at = "rules.stories-closed.then.0.feedback.say";
+    let problems: Vec<(String, String)> = (problems.into_iter())
+        .map(|problem| (problem.path, problem.message))
+        .collect();
+    assert_eq!(
+        problems,
+        [
+            (
+                format!("{at}.de"),
+                "words are said in a language of the node's messages, en, pl; found 'de'"
+                    .to_owned()
+            ),
+            (
+                format!("{at}.en"),
+                "the words said are not empty".to_owned()
+            ),
+            (
+                format!("{at}.p!"),
+                "a language is a language tag, as 'pl' or 'en-GB'; found 'p!'".to_owned()
+            ),
+            (
+                format!("{at}.pl-PL"),
+                "the words in 'pl' are given twice".to_owned()
+            ),
+        ]
+    );
 }

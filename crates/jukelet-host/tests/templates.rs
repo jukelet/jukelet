@@ -174,9 +174,30 @@ fn what_is_wrong_is_said_where_it_is_written_and_with_its_template() {
   unknown:
     scope: household
     template: bedtime
+  said-badly:
+    scope: { profile: family }
+    template: quiet-hours
+    with: { from: "20:00", until: "07:00", say: "Dobranoc." }
+  said-in-german:
+    scope: { profile: family }
+    template: quiet-hours
+    with: { from: "20:00", until: "07:00", say: { de: "Gute Nacht." } }
 "#,
     );
     let said = problems(&document);
+    assert!(
+        said.iter().any(|problem| problem.ends_with(
+            "rules.said-badly.with.say: `say` is words by language, as { pl: \"Na dziś to już wszystko.\" }"
+        )),
+        "{said:?}"
+    );
+    assert!(
+        said.iter()
+            .any(|problem| problem.contains("rules.said-in-german")
+                && problem.contains("found 'de'")
+                && problem.ends_with("(in the rule the template 'quiet-hours' makes)")),
+        "{said:?}"
+    );
     assert!(
         said.iter().any(|problem| problem.starts_with("home.yaml:")
             && problem.ends_with("rules.too-many.with.limit: `limit` is from 0 to 50")),
@@ -207,6 +228,7 @@ fn a_template_of_the_household_may_take_the_place_of_a_built_in_one() {
     parameters:
       items: { $remove: true }
       types: { $remove: true }
+      say: { $remove: true }
     rule:
       then:
         - restrict: { play: deny }
@@ -296,7 +318,8 @@ fn a_daily_count_limit_of_zero_closes_the_items_at_once() {
 /// The PoC's story limit, as V-8 asks it of 0.3's exit criterion (row G3): the built-in template, not a rule written
 /// for the test, with its default grace period. A story heard for less than the grace period, as a mistaken press is,
 /// does not count; one heard for longer does, and then the category is closed: its key and its stories show 🌙 and a
-/// press on either is refused, while what is outside the category still plays. The voice message waits for row D4.
+/// press on either is refused and hears the household's words, while what is outside the category still plays. As in
+/// the PoC, whose message was a sound file made beforehand, the words are a recording of the configuration (row D4).
 #[test]
 fn the_pocs_story_limit_is_the_daily_count_limit_template() {
     let document = household(
@@ -304,20 +327,39 @@ fn the_pocs_story_limit_is_the_daily_count_limit_template() {
   stories-a-day:
     scope: { profile: family }
     template: daily-count-limit
-    with: { limit: 1, items: [ { source: catalogue, path: sam } ] }
+    with:
+      limit: 1
+      items: [ { source: catalogue, path: sam } ]
+      say: { pl: "To już wszystkie bajki na dziś." }
+speech:
+  recorded:
+    - { language: pl, text: "To już wszystkie bajki na dziś.", file: limit.wav }
 "#,
     )
     .replacen(
         "album: { order: 30, item: { source: catalogue, path: album } }",
         "category: { order: 30, item: { source: catalogue, path: sam } }",
         1,
+    )
+    .replacen(
+        "household: { timezone: Europe/Warsaw }",
+        "household: { timezone: Europe/Warsaw, language: pl }",
+        1,
+    )
+    .replacen(
+        "browser: { plugin: simulated-output }",
+        "browser: { plugin: simulated-output, settings: { local-files: true, plays: [wav, mp3, aac] } }",
+        1,
     );
     assert!(
-        document.contains("category:"),
-        "the fixture no longer has the album placement to replace"
+        document.contains("category:")
+            && document.contains("language: pl")
+            && document.contains("local-files"),
+        "the fixture no longer has what the test replaces"
     );
     let config = parse(&document, "home.yaml").unwrap();
     let folder = folder("story-limit");
+    std::fs::write(folder.join("limit.wav"), b"RIFF\0\0\0\0WAVE").unwrap();
     let store = Box::new(SqliteStore::open(folder.join("state.db")).unwrap());
     let plugins = Simulators::default();
     let mut node =
@@ -375,9 +417,35 @@ fn the_pocs_story_limit_is_the_daily_count_limit_template() {
     assert!(!refused(&story) && counted(&story), "{story:?}");
     assert_eq!(moons(&node), ["Wielki pożar", "Strażak Sam"]);
 
-    // Neither the story nor its category is let in; the radio, outside the category, still plays.
-    assert!(refused(&press(&mut node, SAM, Duration::ZERO)));
-    assert!(refused(&press(&mut node, CATEGORY, Duration::ZERO)));
+    // Neither the story nor its category is let in, and each refused press hears the household's words; the radio,
+    // outside the category, still plays.
+    for key in [SAM, CATEGORY] {
+        let mut events = press(&mut node, key, Duration::ZERO);
+        assert!(refused(&events), "{events:?}");
+        for _ in 0..5 {
+            if (events.iter()).any(|event| matches!(event, Event::Announcing { .. })) {
+                break;
+            }
+            output.borrow_mut().tick();
+            node.pump();
+            events.extend(node.take_events());
+        }
+        assert!(
+            (events.iter()).any(|event| matches!(event, Event::Announcing { .. })),
+            "{events:?}"
+        );
+        let said = output.borrow().taken("tab").cloned();
+        let said = said.expect("the output was handed the words");
+        assert_eq!(said.title, "To już wszystkie bajki na dziś.");
+        // Heard to their end, and the story is back before the next press.
+        for _ in 0..2 {
+            output.borrow_mut().tick();
+            node.pump();
+        }
+        output.borrow_mut().finish("tab").unwrap();
+        node.pump();
+        node.take_events();
+    }
     assert!(!refused(&press(&mut node, RADIO, Duration::ZERO)));
     assert_eq!(moons(&node), ["Wielki pożar", "Strażak Sam"]);
 }

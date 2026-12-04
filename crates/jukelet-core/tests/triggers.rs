@@ -566,7 +566,8 @@ fn an_action_goes_through_the_gate_for_the_stations_active_profile() {
         reason: Refusal::Restricted {
             rule: key("c-no-episodes-for-mia"),
             feedback: jukelet_core::rules::Feedback {
-                badge: jukelet_core::rules::FeedbackBadge::Lock
+                badge: jukelet_core::rules::FeedbackBadge::Lock,
+                say: Default::default(),
             },
         },
     })));

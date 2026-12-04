@@ -1041,9 +1041,9 @@ impl Node {
     }
 
     /// Asks for the sounds of the texts the node says without values ahead of time (ADR 0021, NF-OFF-1): of each of
-    /// the core's messages without values, in the language and the voice of each profile of a station, unless the
-    /// text has a recording. Those asked for before and not made yet are no longer wanted. A recording that cannot be
-    /// played is said in the log.
+    /// the core's messages without values and of the words the rules' feedback says, in the language and the voice of
+    /// each profile of a station, unless the text has a recording that can be played. Those asked for before and not
+    /// made yet are no longer wanted. A recording that cannot be played is said in the log when it is new.
     fn make_ahead(&mut self) {
         self.ahead_due = false;
         self.ahead_wanted
@@ -1081,9 +1081,19 @@ impl Node {
         let mut jobs: Vec<Job<Sound>> = Vec::new();
         for (voice, language) in profiles {
             let fixed = crate::messages::keys(language).unwrap_or_default();
-            let texts = (fixed.into_iter())
+            let fixed = (fixed.into_iter())
                 .filter(|(_, values)| values.is_empty())
-                .filter_map(|(key, _)| messages.format(language, &Message::new(key)).ok())
+                .map(|(key, _)| Message::new(key));
+            // So are the household's words that its rules say when they refuse a press (F-RULE-5).
+            let words = (self.config.rules.iter())
+                .flat_map(|rule| rule.restrictions.iter())
+                .filter_map(|restriction| restriction.feedback.say.get(&language))
+                .map(|words| {
+                    Message::new(jukelet_core::message::HOUSEHOLD_WORDS)
+                        .with("words", jukelet_core::message::Value::Text(words.clone()))
+                });
+            let texts = (fixed.chain(words))
+                .filter_map(|message| messages.format(language, &message).ok())
                 // A text whose recording cannot be played is said by the voice, so its sound is made as well.
                 .filter(|text| {
                     let recorded = (language, text.trim().to_owned());
