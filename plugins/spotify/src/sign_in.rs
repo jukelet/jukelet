@@ -9,7 +9,7 @@
 //! cannot open the page and keeps the address, which the listener copies and gives to the node: the paste fallback.
 //! The code is worth nothing without the verifier, which never leaves the node.
 
-use crate::http::{fields, form};
+use crate::http::{fields, form, sentence, word};
 use crate::pkce;
 
 /// The redirect address a household registers for its app unless its configuration names another: plain HTTP to
@@ -71,33 +71,80 @@ impl App {
     }
 }
 
-/// Whether the service takes an address as a redirect address: HTTPS, or plain HTTP to `127.0.0.1` or `[::1]`.
+/// Whether an address can be the redirect address of the app: one the service takes, which is HTTPS, or plain HTTP
+/// to `127.0.0.1` or `[::1]`, and one the node can know again in what a listener pastes, which is an address
+/// without a query, a fragment or a user's name.
 pub fn redirect_allowed(address: &str) -> Result<(), String> {
-    let host_of = |rest: &str| -> String {
-        let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-        match authority.strip_prefix('[') {
-            Some(v6) => format!("[{}]", v6.split(']').next().unwrap_or_default()),
-            None => authority.split(':').next().unwrap_or_default().to_owned(),
-        }
+    let refused = |why: &str| {
+        Err(format!(
+            "the redirect address '{}' {why}",
+            sentence(address)
+        ))
     };
+    if address.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return refused("has a space or a character that is not seen");
+    }
     if address.contains('#') {
-        return Err(format!("the redirect address '{address}' has a fragment"));
+        return refused("has a fragment");
     }
-    if let Some(rest) = address.strip_prefix("https://") {
-        return match host_of(rest).is_empty() {
-            true => Err(format!("the redirect address '{address}' names no host")),
-            false => Ok(()),
-        };
+    if address.contains('?') {
+        return refused(
+            "has a query, by which the node could not tell it from what the service adds",
+        );
     }
-    match address.strip_prefix("http://").map(host_of).as_deref() {
-        Some("127.0.0.1" | "[::1]") => Ok(()),
-        Some("localhost") => Err(format!(
-            "the service refuses 'localhost' in the redirect address '{address}': write 127.0.0.1"
-        )),
-        _ => Err(format!(
-            "the service takes the redirect address '{address}' only over https, or over http to 127.0.0.1 or [::1]"
-        )),
+    let Some((scheme, rest)) = address.split_once("://") else {
+        return refused("is not an address over https or http");
+    };
+    let authority = rest.split('/').next().unwrap_or_default();
+    if authority.contains('@') {
+        return refused("names a user");
     }
+    // The host and the port: `[::1]:8721` has its colons inside the brackets.
+    let (host, port) = match authority.strip_prefix('[') {
+        Some(v6) => match v6.split_once(']') {
+            Some((inside, after)) => (format!("[{inside}]"), after),
+            None => return refused("has a bracket that is not closed"),
+        },
+        None => match authority.find(':') {
+            Some(at) => (authority[..at].to_owned(), &authority[at..]),
+            None => (authority.to_owned(), ""),
+        },
+    };
+    let port = match port.strip_prefix(':') {
+        Some(digits) => digits.chars().all(|c| c.is_ascii_digit()) && digits.parse::<u16>().is_ok(),
+        None => port.is_empty(),
+    };
+    if !port {
+        return refused("has a port that is not a number");
+    }
+    let named = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '[' | ']' | ':');
+    match (scheme, host.as_str()) {
+        ("https", "") => refused("names no host"),
+        ("https", host) if host.chars().all(named) => Ok(()),
+        ("https", _) => refused("names a host in letters the node does not take"),
+        ("http", "127.0.0.1" | "[::1]") => Ok(()),
+        ("http", "localhost") => {
+            refused("names 'localhost', which the service refuses: write 127.0.0.1")
+        }
+        _ => refused("is taken by the service only over https, or over http to 127.0.0.1 or [::1]"),
+    }
+}
+
+/// An address as it is compared: a browser writes the scheme and the host in small letters and gives an address
+/// without a path the path `/`, and may show or copy an address without its scheme, which is then taken to be
+/// `scheme`.
+fn normal(address: &str, scheme: &str) -> String {
+    let (scheme, rest) = address.split_once("://").unwrap_or((scheme, address));
+    let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    let path = match path {
+        "" => "/",
+        path => path,
+    };
+    format!(
+        "{}://{}{path}",
+        scheme.to_ascii_lowercase(),
+        authority.to_ascii_lowercase()
+    )
 }
 
 /// A sign-in that was started and waits for the listener. It lives in the node's memory only; a node that restarts
@@ -155,7 +202,7 @@ pub enum NotACode {
     /// The address is of another sign-in: its state is not the one this sign-in was started with.
     AnotherSignIn,
     /// The service sent the browser back without a code and with this word, as `access_denied` when the listener
-    /// did not agree.
+    /// did not agree. It comes out of pasted text, so it is cut to what a word is.
     Refused(String),
     /// The address has neither a code nor a refusal.
     NoCode,
@@ -179,7 +226,8 @@ impl Pending {
                 false => Err(NotACode::NotTheRedirect),
             };
         };
-        if address != self.redirect {
+        let scheme = self.redirect.split("://").next().unwrap_or_default();
+        if normal(address, scheme) != normal(&self.redirect, scheme) {
             return Err(NotACode::NotTheRedirect);
         }
         let query = query.split('#').next().unwrap_or_default();
@@ -193,7 +241,7 @@ impl Pending {
             return Err(NotACode::AnotherSignIn);
         }
         if let Some(error) = field("error") {
-            return Err(NotACode::Refused(error.to_owned()));
+            return Err(NotACode::Refused(word(error)));
         }
         match field("code") {
             Some(code) if !code.is_empty() => Ok(code.to_owned()),
@@ -297,6 +345,69 @@ mod tests {
         );
         assert_eq!(pending.code("not a code"), Err(NotACode::NotTheRedirect));
         assert_eq!(pending.code("  "), Err(NotACode::Empty));
+        // A refusal is a word, whatever was pasted in its place.
+        let pasted = format!(
+            "{REDIRECT}?error=made%0Aup%E2%80%AE{}&state={state}",
+            "x".repeat(100)
+        );
+        let Err(NotACode::Refused(word)) = pending.code(&pasted) else {
+            panic!("a refusal");
+        };
+        assert_eq!(word, format!("madeup{}", "x".repeat(34)));
+    }
+
+    #[test]
+    fn the_pasted_address_is_known_as_a_browser_writes_it() {
+        let with = |redirect: &str| {
+            let app = App {
+                redirect: redirect.into(),
+                ..app()
+            };
+            assert_eq!(app.check(), Ok(()), "{redirect}");
+            begin(
+                &app,
+                &Hosts::default(),
+                &[7; pkce::VERIFIER_BYTES],
+                &[9; pkce::STATE_BYTES],
+            )
+        };
+        // A browser gives an address without a path the path `/`.
+        let pending = with("https://example.org");
+        let state = pending.state().to_owned();
+        for pasted in [
+            format!("https://example.org/?code=made-up&state={state}"),
+            format!("https://example.org?code=made-up&state={state}"),
+            format!("HTTPS://Example.ORG/?code=made-up&state={state}"),
+            format!("example.org/?code=made-up&state={state}#_"),
+        ] {
+            assert_eq!(pending.code(&pasted), Ok("made-up".to_owned()), "{pasted}");
+        }
+        for pasted in [
+            format!("https://example.org/other?code=made-up&state={state}"),
+            format!("http://example.org/?code=made-up&state={state}"),
+            format!("https://example.org.example.net/?code=made-up&state={state}"),
+        ] {
+            assert_eq!(
+                pending.code(&pasted),
+                Err(NotACode::NotTheRedirect),
+                "{pasted}"
+            );
+        }
+        // The address the project names, copied without its scheme; the path is compared as it is written.
+        let pending = with(REDIRECT);
+        let state = pending.state().to_owned();
+        assert_eq!(
+            pending.code(&format!(
+                "127.0.0.1:8721/jukelet?code=made-up&state={state}"
+            )),
+            Ok("made-up".to_owned())
+        );
+        assert_eq!(
+            pending.code(&format!(
+                "127.0.0.1:8721/Jukelet?code=made-up&state={state}"
+            )),
+            Err(NotACode::NotTheRedirect)
+        );
     }
 
     #[test]
@@ -306,6 +417,9 @@ mod tests {
             "http://127.0.0.1/jukelet",
             "http://[::1]:8721/jukelet",
             "https://example.org/jukelet/sign-in",
+            "https://example.org",
+            "https://example.org:8443/",
+            "https://[2001:db8::7]/sign-in",
         ] {
             assert_eq!(redirect_allowed(address), Ok(()), "{address}");
         }
@@ -317,6 +431,19 @@ mod tests {
             "https:///nowhere",
             "https://example.org/sign-in#part",
             "jukelet://sign-in",
+            "example.org/sign-in",
+            // What only looks like the loopback address.
+            "http://127.0.0.1:80@example.org/x",
+            "https://someone@example.org/x",
+            "http://[::1]evil.example/",
+            "http://[::1",
+            "http://127.0.0.1:abc/",
+            "http://127.0.0.1:99999/",
+            "http://127.0.0.1:/",
+            // What the node could not know again in a pasted address.
+            "https://example.org/sign-in?from=jukelet",
+            "https://example.org/sign in",
+            "https://exa_mple.org/",
         ] {
             assert!(redirect_allowed(address).is_err(), "{address}");
         }

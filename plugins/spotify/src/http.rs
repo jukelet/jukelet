@@ -29,12 +29,19 @@ impl core::fmt::Debug for Request {
 }
 
 /// The answer of the service, whichever status it has.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Response {
     pub status: u16,
     /// The headers, their names in lower case.
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
+}
+
+/// The answer of the token endpoint holds tokens, so an answer is shown by its status and its size only.
+impl core::fmt::Debug for Response {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{} with {} bytes", self.status, self.body.len())
+    }
 }
 
 impl Response {
@@ -79,9 +86,9 @@ pub fn decoded(text: &str) -> Option<String> {
     while let Some(byte) = rest.next() {
         match byte {
             b'%' => {
-                let digits = [rest.next()?, rest.next()?];
-                let digits = core::str::from_utf8(&digits).ok()?;
-                bytes.push(u8::from_str_radix(digits, 16).ok()?);
+                let digit = |byte: u8| char::from(byte).to_digit(16);
+                let (high, low) = (digit(rest.next()?)?, digit(rest.next()?)?);
+                bytes.push(u8::try_from(high * 16 + low).ok()?);
             }
             b'+' => bytes.push(b' '),
             byte => bytes.push(byte),
@@ -98,6 +105,38 @@ pub fn fields(query: &str) -> Vec<(String, String)> {
             let (name, value) = field.split_once('=').unwrap_or((field, ""));
             Some((decoded(name)?, decoded(value)?))
         })
+        .collect()
+}
+
+/// A word of the service, as `invalid_client`, or of what a listener pasted, kept short and plain so that it cannot
+/// write into a log or onto a screen what it likes.
+pub(crate) fn word(text: &str) -> String {
+    (text.chars())
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+        .take(40)
+        .collect()
+}
+
+/// A sentence of the service, no longer than a line, without control characters and without the characters that
+/// are not seen and change how text is laid out or read: marks of direction, joiners, tags.
+pub(crate) fn sentence(text: &str) -> String {
+    let unseen = |c: char| {
+        matches!(
+            c,
+            '\u{00AD}'
+                | '\u{061C}'
+                | '\u{180E}'
+                | '\u{200B}'..='\u{200F}'
+                | '\u{2028}'..='\u{202E}'
+                | '\u{2060}'..='\u{206F}'
+                | '\u{FEFF}'
+                | '\u{FFF9}'..='\u{FFFB}'
+                | '\u{E0000}'..='\u{E007F}'
+        )
+    };
+    (text.chars())
+        .filter(|c| !c.is_control() && !unseen(*c))
+        .take(120)
         .collect()
 }
 
@@ -128,6 +167,35 @@ mod tests {
         assert_eq!(decoded("z%C3%B3%C5%82w+1"), Some("zółw 1".to_owned()));
         assert_eq!(decoded("%4"), None);
         assert_eq!(decoded("%FF"), None);
+        // Two digits of sixteen and nothing a number may otherwise begin with.
+        assert_eq!(decoded("%+4"), None);
+        assert_eq!(decoded("%-1"), None);
+        assert_eq!(decoded("%4a%4A"), Some("JJ".to_owned()));
+    }
+
+    #[test]
+    fn the_words_of_others_are_kept_plain() {
+        assert_eq!(
+            word("invalid_client\n injected line"),
+            "invalid_clientinjectedline"
+        );
+        assert_eq!(word(&"a".repeat(100)).len(), 40);
+        assert_eq!(
+            sentence("made\u{202E} up\u{200B}\r\n\u{2066}text\u{E0041}\u{FEFF}"),
+            "made uptext"
+        );
+        assert_eq!(sentence(&"ż".repeat(500)).chars().count(), 120);
+    }
+
+    #[test]
+    fn an_answer_is_shown_without_its_body() {
+        let response = Response {
+            status: 200,
+            headers: vec![("set-cookie".into(), "made-up-cookie".into())],
+            body: b"{\"refresh_token\":\"made-up-token\"}".to_vec(),
+        };
+        let shown = format!("{response:?}");
+        assert!(!shown.contains("made-up"), "{shown}");
     }
 
     #[test]
