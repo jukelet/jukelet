@@ -18,6 +18,7 @@ pub mod announce;
 pub mod behaviour;
 pub mod collection;
 pub mod config;
+pub mod counter;
 pub mod favourite;
 pub mod gesture;
 pub mod light;
@@ -48,7 +49,7 @@ use behaviour::{
     ON_ENTER, PLAY, RESUME, SERIES, SERIES_MODE, SHUFFLE, SORT, Value,
 };
 use gesture::{Formed, Keys};
-use jukelet_domain::id::{ConfigKey, ItemId};
+use jukelet_domain::id::{ConfigKey, ItemId, Slug};
 use jukelet_domain::item::{Item, ItemType};
 use jukelet_domain::layout::Grid;
 use jukelet_domain::playback::{Accepts, NotPlayable, Plan, Transformer};
@@ -202,6 +203,9 @@ pub enum Input {
     },
     /// The node is about to stop: where every session is in its item is kept, as a pause would keep it (ADR 0012).
     ShuttingDown,
+    /// Sets a profile's count of a counter to 0 for today, as a parent who gives one more does (D108). The host checks
+    /// that the counter exists; one that does not changes nothing.
+    ResetCounter { profile: ConfigKey, counter: Slug },
     /// The configuration changed, and this is what the node is set up with from now on (ADR 0005). It takes
     /// the place of the old setup as a whole, in this one step. Surfaces and outputs stay attached, and what
     /// plays goes on playing, also an item that no screen shows any more. A screen that is gone leaves the
@@ -656,6 +660,17 @@ pub enum Event {
     HouseholdDateChanged {
         date: time::Date,
     },
+    /// An item played in a session of `profile` counted for `counter`, which is now at `count` today (F-RULE-1, D107).
+    Counted {
+        counter: Slug,
+        profile: ConfigKey,
+        count: u32,
+    },
+    /// A profile's count of a counter was set to 0 ([`Input::ResetCounter`]).
+    CounterReset {
+        counter: Slug,
+        profile: ConfigKey,
+    },
 }
 
 /// What came of checking a PIN.
@@ -842,6 +857,8 @@ pub struct Core {
     presses: u64,
     /// The household's rules (ADR 0009).
     rules: rules::Rules,
+    /// The counters of the rules, with their counts (F-RULE-1).
+    counters: counter::Counters,
 }
 
 /// A station as the core runs it: what is the station's own rather than the household's (ADR 0013).
@@ -1068,6 +1085,7 @@ impl Core {
             clock: time::Clock::default(),
             draws: 0x9E37_79B9_7F4A_7C15,
             presses: 0,
+            counters: counter::Counters::new(counters_of(&setup.rules)),
             rules: setup.rules,
         };
         core.settle_ceilings();
@@ -1106,7 +1124,61 @@ impl Core {
             station: &station.key,
             output: &station.output,
             minute: (self.clock.now()).map(|now| rules::minute_of_day(now.unix_ms, now.offset_s)),
+            counts: self.counters.today(self.clock.now().map(|now| now.date)),
         }
+    }
+
+    /// The counters of the household with what `profile` has played today of each, and the counts the rules compare
+    /// them with (D108): the PoC's "today 0 of 1".
+    pub fn counts(&self, profile: &ConfigKey) -> Vec<counter::Count> {
+        let today = self.counters.today(self.clock.now().map(|now| now.date));
+        (self.rules.iter())
+            .filter_map(|rule| Some((rule, rule.counter.as_ref()?)))
+            .map(|(rule, counter)| counter::Count {
+                counter: counter.name.clone(),
+                rule: rule.key.clone(),
+                count: today.count(profile, &counter.name),
+                at_least: self.rules.limits(&counter.name),
+            })
+            .collect()
+    }
+
+    /// Whether the household has a counter of this name.
+    pub fn has_counter(&self, counter: &Slug) -> bool {
+        self.counters.has(counter)
+    }
+
+    /// Follows the sessions for the counters after a step, and counts what was heard for long enough (D107).
+    fn settle_counters(&mut self) -> Vec<Output> {
+        let date = self.clock.now().map(|now| now.date);
+        let seen: Vec<counter::Seen<'_>> = (self.playback.sessions())
+            .map(|(output, session)| {
+                let item = session.item();
+                counter::Seen {
+                    output,
+                    session: session.started,
+                    owner: &session.owner,
+                    played: rules::Played {
+                        item,
+                        item_type: self.playback.item(item).and_then(|known| known.item_type),
+                        through: self.playback.through(item),
+                    },
+                    heard: session.state() == SessionState::Playing,
+                    by_itself: session.by_itself,
+                }
+            })
+            .collect();
+        let (writes, counted) = self.counters.settle(date, &seen);
+        self.pending.extend(writes);
+        (counted.into_iter())
+            .map(|counted| {
+                Output::Event(Event::Counted {
+                    counter: counted.counter,
+                    profile: counted.profile,
+                    count: counted.count,
+                })
+            })
+            .collect()
     }
 
     /// What the rules say now on `station` for `profile` (ADR 0009, D96): the restrictions that apply, the ceiling of the
@@ -1529,6 +1601,10 @@ impl Core {
             None if still => self.playback.stop(output.clone()),
             None => Vec::new(),
         };
+        // What plays again goes on counting where it was (D107).
+        if (outputs.iter()).any(|output| matches!(output, Output::Effect(Effect::Play { .. }))) {
+            self.counters.again(&output);
+        }
         // The volume goes before what plays again, so that it is not heard at the volume of the mistake. It is asked
         // for only once nothing else was refused, and is refused itself only when the output is gone.
         if !outputs.iter().any(refuses)
@@ -3224,6 +3300,14 @@ impl Core {
                 records,
             } => match collection.as_str() {
                 PIN => self.restore_lockouts(&records),
+                counter::COLLECTION => (self.counters.restore(records).into_iter())
+                    .map(|key| {
+                        Output::Event(Event::StateNotRead {
+                            collection: collection.clone(),
+                            key,
+                        })
+                    })
+                    .collect(),
                 favourite::COLLECTION => (self.favourites.restore(records).into_iter())
                     .map(|key| {
                         Output::Event(Event::StateNotRead {
@@ -3281,6 +3365,16 @@ impl Core {
             } => {
                 (self.playback).position_changed(&output, play, elapsed_ms, duration_ms);
                 Vec::new()
+            }
+            Input::ResetCounter { profile, counter } => {
+                match self.counters.reset(&profile, &counter) {
+                    _ if !self.counters.has(&counter) => Vec::new(),
+                    Some(write) => {
+                        self.keep(write);
+                        vec![Output::Event(Event::CounterReset { counter, profile })]
+                    }
+                    None => vec![Output::Event(Event::CounterReset { counter, profile })],
+                }
             }
             Input::ShuttingDown => {
                 self.playback.shut_down();
@@ -3426,6 +3520,7 @@ impl Core {
                 Vec::new()
             }
             Input::TimePassed { millis } => {
+                self.counters.pass(millis);
                 let mut outputs: Vec<Output> = (self.series.pass(millis).into_iter())
                     .map(|series| Output::Effect(Effect::ListSeries { series }))
                     .collect();
@@ -3534,6 +3629,7 @@ impl Core {
                     rules,
                     trees,
                 } = *setup;
+                self.counters.set(counters_of(&rules));
                 self.rules = rules;
                 self.trees = by_key(trees);
                 let writes = self.series.set(series);
@@ -3688,6 +3784,9 @@ impl Core {
                     Some(following.queue),
                 ),
             };
+            if (played.iter()).any(|output| matches!(output, Output::Effect(Effect::Play { .. }))) {
+                self.playback.started_by_itself(&following.output);
+            }
             for output in played {
                 match output {
                     Output::Event(_) => events.push(output),
@@ -3695,6 +3794,8 @@ impl Core {
                 }
             }
         }
+        // What was heard for long enough counts, before the rules that read the counts are settled.
+        events.extend(self.settle_counters());
         // The ceilings follow the rules that bind the stations now: the time of day, the active profile and the
         // configuration may have changed with the step.
         self.settle_ceilings();
@@ -3862,6 +3963,13 @@ fn pin_screen(profile: &Profile, shown: PinShown, slots: &[Slot]) -> Screen {
     .with_slots(slots.iter().cloned())
 }
 
+/// The counters the rules keep.
+fn counters_of(rules: &rules::Rules) -> Vec<counter::Counter> {
+    (rules.iter())
+        .filter_map(|rule| rule.counter.clone())
+        .collect()
+}
+
 /// The collections the core keeps across a restart: the host reads each one whole when the core is created and gives
 /// it with [`Input::Restored`]. Journals are not read at the start; history is read where it is shown.
 pub const RESTORED: &[&str] = &[
@@ -3870,6 +3978,7 @@ pub const RESTORED: &[&str] = &[
     progress::COLLECTION,
     series::COLLECTION,
     time::COLLECTION,
+    counter::COLLECTION,
 ];
 
 /// The collection of what wrong PINs did: a record `lockout/<station>` for each station, the count of wrong PINs in a
