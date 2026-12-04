@@ -270,6 +270,10 @@ pub enum Input {
     /// For a node of a tree of the configuration, the entries are those of the nodes it lists `from`, one after the
     /// other, and its own child nodes and items are taken in place of `nodes` (F-EXP-3, D116); `released` dates the
     /// entries their sources date, in seconds since 1970 in UTC, for a node that lists the newest first.
+    ///
+    /// An answer for a node that no press waits for, but whose screen the surface's station shows or may come back to,
+    /// makes that screen again with it: the host shows a node as its cache kept it and then as its source answers
+    /// (F-EXP-9, D117).
     NodeListed {
         surface: SurfaceId,
         node: NodeAt,
@@ -2367,9 +2371,11 @@ impl Core {
         entries: Vec<Item>,
         released: &BTreeMap<ItemId, i64>,
     ) -> Vec<Output> {
-        let Some(exploring) =
-            (self.exploring.remove(&surface)).filter(|pressed| pressed.node == node)
-        else {
+        let awaited = (self.exploring.get(&surface)).is_some_and(|pressed| pressed.node == node);
+        if !awaited {
+            return self.renew(surface, node, nodes, entries, released);
+        }
+        let Some(exploring) = self.exploring.remove(&surface) else {
             return Vec::new();
         };
         let Some(s) = self.station_of(surface) else {
@@ -2424,6 +2430,61 @@ impl Core {
         };
         self.forget_lists();
         outputs
+    }
+
+    /// A tree listed again what is below a node that no press waits for: if the station of `surface` keeps the node's
+    /// screen, as one a surface shows or may come back to, the screen is made again with what was listed (D117). A
+    /// node that would show nothing now keeps what it showed.
+    fn renew(
+        &mut self,
+        surface: SurfaceId,
+        node: NodeAt,
+        nodes: Vec<Node>,
+        entries: Vec<Item>,
+        released: &BTreeMap<ItemId, i64>,
+    ) -> Vec<Output> {
+        let Some(s) = self.station_of(surface) else {
+            return Vec::new();
+        };
+        let Some(name) = (self.stations[s].trees.get(&node)).map(|branch| branch.name.clone())
+        else {
+            return Vec::new();
+        };
+        self.playback.learn(&entries);
+        let (nodes, entries) = match self.trees.get(&node.source) {
+            None => (nodes, entries),
+            Some(tree) => {
+                let known = |item| self.playback.item(item).cloned();
+                match tree.branch(node.node.as_deref(), entries, released, known) {
+                    Some(branch) => branch,
+                    None => return Vec::new(),
+                }
+            }
+        };
+        let branch = Branch {
+            name,
+            nodes,
+            entries,
+        };
+        let before = self.stations[s].trees.insert(node.clone(), branch);
+        match self.tree_screen(s, &node) {
+            Some(screen)
+                if (self.tree_order(s, &node)).is_some_and(|shown| !shown.is_empty())
+                    || (self.stations[s].trees.get(&node))
+                        .is_some_and(|branch| !branch.nodes.is_empty()) =>
+            {
+                self.stations[s]
+                    .navigation
+                    .remake(&ScreenId::Tree(node), Some(screen));
+            }
+            _ => {
+                if let Some(before) = before {
+                    self.stations[s].trees.insert(node, before);
+                }
+            }
+        }
+        self.forget_lists();
+        Vec::new()
     }
 
     /// A tree did not list what is below a node that a press on `surface` opened: the key is marked as refused, unless

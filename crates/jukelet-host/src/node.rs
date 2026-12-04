@@ -15,7 +15,7 @@ pub use api::Media;
 #[cfg(test)]
 mod tests;
 
-use crate::cache::Cache;
+use crate::cache::{Cache, Entry as Listed};
 use crate::clock::{Clock, Zone};
 use crate::connectivity::{Host, Probe};
 use crate::identity::Identity;
@@ -1273,7 +1273,8 @@ impl Node {
             }
         }
         for (surface, (pending, waited)) in std::mem::take(&mut self.listing_nodes) {
-            if self.core.awaits_node(surface, &pending.node) {
+            // A node shown as the cache kept it is still asked of its sources, to be shown as they answer.
+            if pending.shown || self.core.awaits_node(surface, &pending.node) {
                 self.list_node(surface, pending, waited + elapsed);
             }
         }
@@ -2166,16 +2167,8 @@ impl Node {
                     node,
                     from,
                 }) => {
-                    let answers = from.iter().map(|_| None).collect();
-                    self.list_node(
-                        surface,
-                        PendingNode {
-                            node,
-                            from,
-                            answers,
-                        },
-                        Duration::ZERO,
-                    );
+                    let pending = PendingNode::new(node, from);
+                    self.list_node(surface, pending, Duration::ZERO);
                 }
                 CoreOutput::Effect(Effect::ListSeries { series }) => {
                     self.list_series(series, Duration::ZERO);
@@ -2296,33 +2289,65 @@ impl Node {
     fn list_node(&mut self, surface: SurfaceId, mut pending: PendingNode, waited: Duration) {
         self.listing_nodes.remove(&surface);
         self.forget_entries();
+        let now = SystemTime::now();
         // Only the sources that have not answered yet are asked, so that one that answered is neither asked nor said
         // in the log again while another is waited for.
-        for (asked, answer) in pending.from.iter().zip(pending.answers.iter_mut()) {
-            if answer.is_some() {
+        for index in 0..pending.from.len() {
+            if pending.answers[index].is_some() {
                 continue;
             }
-            let source = asked.source.clone();
+            let asked = pending.from[index].clone();
+            let source = &asked.source;
             let mut said = Vec::new();
-            let listed = match self.sources.get_mut(&source) {
+            let listed = match self.sources.get_mut(source) {
                 Some(instance) => below(instance, asked.node.as_deref(), &mut said),
                 None => Err(Listing::Failed(format!(
                     "there is no source '{source}' any more"
                 ))),
             };
-            if matches!(listed, Err(Listing::Wait)) {
-                continue;
-            }
+            let listed = match listed {
+                Err(Listing::Wait) => {
+                    if pending.kept[index].is_none() {
+                        pending.kept[index] = self.kept_node(&asked, now);
+                    }
+                    continue;
+                }
+                Err(Listing::Failed(reason)) => Err(reason),
+                Ok(listed) => {
+                    self.keep_node(&asked, &listed, now);
+                    Ok(listed)
+                }
+            };
             (self.log).extend(
                 said.into_iter()
                     .map(|line| format!("source '{source}', {line}")),
             );
-            *answer = Some(listed.map_err(|failed| match failed {
-                Listing::Failed(reason) => reason,
-                Listing::Wait => unreachable!("a source that answered timeout is asked again"),
-            }));
+            pending.answers[index] = Some(listed);
         }
-        if pending.answers.iter().any(Option::is_none) && waited < LISTING_WAIT {
+        let waiting = pending.answers.iter().any(Option::is_none);
+        if waiting && waited < LISTING_WAIT {
+            // A node whose sources that have not answered all have a listing in the cache is shown at once as the
+            // cache kept it, and again when they answer (F-EXP-9, D117).
+            let whole = (pending.answers.iter().zip(&pending.kept))
+                .all(|(answer, kept)| answer.is_some() || kept.is_some());
+            if whole && !pending.shown {
+                pending.shown = true;
+                let parts = (pending.answers.iter().zip(&pending.kept))
+                    .map(|(answer, kept)| match answer {
+                        Some(Ok(listed)) => Some(listed.clone()),
+                        Some(Err(_)) => None,
+                        None => kept.clone(),
+                    })
+                    .collect();
+                let (nodes, entries, released) = self.joined(&pending.from, parts);
+                self.step(Input::NodeListed {
+                    surface,
+                    node: pending.node.clone(),
+                    nodes,
+                    entries,
+                    released,
+                });
+            }
             self.listing_nodes.insert(surface, (pending, waited));
             return;
         }
@@ -2330,20 +2355,16 @@ impl Node {
             node,
             from,
             answers,
+            kept,
+            shown,
         } = pending;
-        let (mut nodes, mut entries, mut released) = (Vec::new(), Vec::new(), BTreeMap::new());
-        let mut listed_any = false;
-        let mut taken = BTreeSet::new();
-        for (asked, answer) in from.iter().zip(answers) {
+        let mut parts = Vec::with_capacity(from.len());
+        let mut fresh = false;
+        for ((asked, answer), kept) in from.iter().zip(answers).zip(kept) {
             let reason = match answer {
-                Some(Ok((below, mut listed))) => {
-                    // An entry another of the nodes listed is the first one's, as the core shows it once.
-                    listed.retain(|entry| taken.insert(entry.item.id));
-                    let (listed, dated) = self.take_entries(&asked.source, listed);
-                    nodes.extend(below);
-                    entries.extend(listed);
-                    released.extend(dated);
-                    listed_any = true;
+                Some(Ok(listed)) => {
+                    fresh = true;
+                    parts.push(Some(listed));
                     continue;
                 }
                 Some(Err(reason)) => reason,
@@ -2353,11 +2374,24 @@ impl Node {
                 Some(key) => format!("the node '{key}'"),
                 None => "the roots".to_owned(),
             };
+            // A source out of reach, or one that did not answer in time, is shown as the cache kept it (NF-OFF-3).
+            let kept = kept.or_else(|| self.kept_node(asked, now));
+            let shown_as = match kept {
+                Some(_) => "; it is shown as the cache kept it",
+                None => "",
+            };
             self.log.push(format!(
-                "the tree of source '{}' did not list {what}: {reason}",
+                "the tree of source '{}' did not list {what}: {reason}{shown_as}",
                 asked.source
             ));
+            parts.push(kept);
         }
+        let listed_any = parts.iter().any(Option::is_some);
+        // A node shown as the cache kept it is shown again only with what its sources answered since.
+        if shown && !fresh {
+            return;
+        }
+        let (nodes, entries, released) = self.joined(&from, parts);
         match listed_any {
             true => self.step(Input::NodeListed {
                 surface,
@@ -2367,6 +2401,44 @@ impl Node {
                 released,
             }),
             false => self.step(Input::NodeNotListed { surface, node }),
+        }
+    }
+
+    /// What the nodes `from` listed, joined: each entry once, at the first node that listed it, as the core shows it.
+    fn joined(
+        &mut self,
+        from: &[NodeAt],
+        parts: Vec<Option<Below>>,
+    ) -> (Vec<TreeNode>, Vec<Item>, BTreeMap<ItemId, i64>) {
+        let (mut nodes, mut entries, mut released) = (Vec::new(), Vec::new(), BTreeMap::new());
+        let mut taken = BTreeSet::new();
+        for (asked, part) in from.iter().zip(parts) {
+            let Some((below, mut listed)) = part else {
+                continue;
+            };
+            listed.retain(|entry| taken.insert(entry.item.id));
+            let (listed, dated) = self.take_entries(&asked.source, listed);
+            nodes.extend(below);
+            entries.extend(listed);
+            released.extend(dated);
+        }
+        (nodes, entries, released)
+    }
+
+    /// What the cache kept of what a node of a source's tree listed, if the node has a cache and it holds it.
+    fn kept_node(&self, node: &NodeAt, now: SystemTime) -> Option<Below> {
+        (self.cache.as_ref())?.node(&node.source, node.node.as_deref(), now)
+    }
+
+    /// Keeps what a node of a source's tree listed in the node's cache, if it has one; a failure to write is said
+    /// once, as for an item.
+    fn keep_node(&mut self, node: &NodeAt, (nodes, entries): &Below, now: SystemTime) {
+        if let Some(cache) = &self.cache
+            && let Err(error) =
+                cache.keep_node(&node.source, node.node.as_deref(), nodes, entries, now)
+            && cache.first_failure()
+        {
+            self.log.push(error);
         }
     }
 
@@ -3895,6 +3967,22 @@ struct PendingNode {
     node: NodeAt,
     from: Vec<NodeAt>,
     answers: Vec<Option<Result<Below, String>>>,
+    /// What the cache kept of each node `from` that answered `timeout` (D117).
+    kept: Vec<Option<Below>>,
+    /// Whether the node was shown as the cache kept it before every source answered: it is shown again when they do.
+    shown: bool,
+}
+
+impl PendingNode {
+    fn new(node: NodeAt, from: Vec<NodeAt>) -> Self {
+        Self {
+            answers: from.iter().map(|_| None).collect(),
+            kept: from.iter().map(|_| None).collect(),
+            node,
+            from,
+            shown: false,
+        }
+    }
 }
 
 /// What a tree listed below a node: its child nodes and its entries.
@@ -4090,17 +4178,6 @@ fn below(
         },
     )?;
     Ok((nodes, listed))
-}
-
-/// An entry of a container as its source lists it: as the core's item, with its identifier at the source and what a
-/// series orders by (contract 0.5).
-struct Listed {
-    item: Item,
-    external: String,
-    /// Where its artwork is on the network, if its source gives an address.
-    artwork_url: Option<String>,
-    number: Option<(Option<u32>, u32)>,
-    released: Option<i64>,
 }
 
 /// An entry and where it is at its source.

@@ -486,6 +486,20 @@ pub fn household(document: &str) -> Household {
 pub fn household_of(config: &Config) -> Household {
     let plugins = Simulators::default();
     let node = Node::start(config, &plugins, None).expect("the node starts");
+    household_with_node(node, plugins)
+}
+
+/// A household whose node keeps its state and its cache in `folder`, with the simulators given.
+pub fn household_in(document: &str, folder: &std::path::Path, plugins: Simulators) -> Household {
+    let config = parse(document, "home.yaml").expect("the document is valid");
+    let cache = jukelet_host::cache::Cache::open(&folder.join("cache")).expect("the cache opens");
+    let store = Box::new(jukelet_core::storage::MemoryStore::default());
+    let node =
+        Node::start_cached(folder, store, cache, &config, &plugins, None).expect("the node starts");
+    household_with_node(node, plugins)
+}
+
+fn household_with_node(node: Node, plugins: Simulators) -> Household {
     let output = plugins
         .output
         .borrow()
