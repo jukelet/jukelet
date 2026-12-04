@@ -4,6 +4,7 @@
 
 use jukelet_core::announce::{Clip, Request, Strategies};
 use jukelet_core::config::{Config, Problem, validate};
+use jukelet_core::rule_log;
 use jukelet_core::schedule::Skipped;
 use jukelet_core::storage::{Record, Write};
 use jukelet_core::time::Reading;
@@ -677,6 +678,11 @@ fn a_rule_switches_the_profile_and_rules_that_set_one_another_off_are_cut() {
         rule: key("b-to-dad"),
         station: key("hall"),
     })));
+    assert!(logged(&outputs).iter().any(|entry| entry.what
+        == rule_log::What::ChainCut {
+            rule: key("b-to-dad"),
+            station: key("hall"),
+        }));
 }
 
 #[test]
@@ -847,6 +853,13 @@ fn a_timer_runs_out_in_the_time_services_time_and_survives_a_restart() {
         timer: slug("sleep"),
     })));
     assert_eq!(fired(&outputs), ["b-stop"]);
+    assert_eq!(
+        logged(&outputs)[0].what,
+        rule_log::What::TimerRanOut {
+            station: key("hall"),
+            timer: slug("sleep"),
+        }
+    );
 
     // A restart: the timer kept runs out when its time has passed, also if the clock moved on further meanwhile.
     let mut core = unclocked(&config);
@@ -1103,5 +1116,154 @@ fn where_a_rules_action_left_a_session_is_kept_with_the_step() {
         )),
         "{:?}",
         writes(&outputs)
+    );
+}
+
+/// The entries the step appends to the rule log (D104).
+fn logged(outputs: &[Output]) -> Vec<rule_log::Entry> {
+    (writes(outputs).into_iter())
+        .filter_map(|write| match write {
+            Write::Append { journal, entry } if journal == rule_log::JOURNAL => {
+                Some(serde_json::from_slice(&entry).expect("an entry of the rule log"))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn the_rule_log_keeps_what_the_rules_did_with_the_time_and_its_confidence() {
+    use jukelet_core::rule_log::{Command, Entry, Outcome, Reason, What};
+    use jukelet_core::time::Confidence;
+    let config = config(json!({
+        "a-quiet-evening": {
+            "scope": "household",
+            "if": { "time-between": ["20:00", "07:00"] },
+            "then": [ { "restrict": { "volume.max": 25 } } ]
+        },
+        "b-evening": {
+            "scope": "household",
+            "when": { "time": "20:00" },
+            "then": [
+                { "do": "volume.set", "with": { "percent": 60 } },
+                { "do": "play", "with": { "item": EPISODE } }
+            ]
+        },
+        "c-no-episodes-for-mia": {
+            "scope": { "profile": "mia" },
+            "then": [ { "restrict": { "play": "deny", "types": ["episode"] } } ]
+        },
+        "d-at-nine": {
+            "scope": "household",
+            "when": { "time": "21:00" },
+            "then": [ { "do": "volume.set", "with": { "percent": 10 } } ]
+        }
+    }));
+    let (hall, evening) = (key("hall"), key("b-evening"));
+    let mut core = start(&config);
+    assert_eq!(logged(&clock(&mut core, at(19, 59), true)), []);
+    let entry = |at_ms: u64, confidence: Confidence, what: What| Entry {
+        at: Some(at_ms),
+        confidence: Some(confidence),
+        what,
+    };
+    // A rule fires: its actions are held to a ceiling and refused by another rule.
+    let now = at(20, 0) + 1_000;
+    assert_eq!(
+        logged(&clock(&mut core, now, true)),
+        [
+            entry(
+                now,
+                Confidence::Trusted,
+                What::Fired {
+                    rule: evening.clone(),
+                    station: hall.clone()
+                }
+            ),
+            entry(
+                now,
+                Confidence::Trusted,
+                What::Acted {
+                    rule: evening.clone(),
+                    station: hall.clone(),
+                    action: "volume.set".into(),
+                    outcome: Outcome::Held {
+                        to: 25,
+                        rule: Some(key("a-quiet-evening"))
+                    },
+                }
+            ),
+            entry(
+                now,
+                Confidence::Trusted,
+                What::Acted {
+                    rule: evening.clone(),
+                    station: hall.clone(),
+                    action: "play".into(),
+                    outcome: Outcome::Refused {
+                        reason: Reason::Restricted,
+                        rule: Some(key("c-no-episodes-for-mia"))
+                    },
+                }
+            ),
+        ]
+    );
+    // A press a rule restricts.
+    assert_eq!(
+        logged(&press(&mut core, EPISODE_KEY)),
+        [entry(
+            now,
+            Confidence::Trusted,
+            What::Restricted {
+                rule: key("c-no-episodes-for-mia"),
+                station: hall.clone(),
+                command: Command::Play { item: id(EPISODE) },
+            }
+        )]
+    );
+    // A schedule skipped under an uncertain time says so with the uncertain time.
+    let later = at(21, 0) + 1_000;
+    let outputs = clock(&mut core, later, false);
+    assert_eq!(
+        logged(&outputs),
+        [entry(
+            later,
+            Confidence::Uncertain,
+            What::ScheduleSkipped {
+                rule: key("d-at-nine"),
+                moment: at(21, 0),
+                why: Skipped::Uncertain,
+            }
+        )]
+    );
+}
+
+#[test]
+fn the_rule_log_says_a_timer_that_could_not_start_before_any_clock() {
+    use jukelet_core::rule_log::{Entry, Outcome, Reason, What};
+    let config = config(json!({
+        "sleep-after-a-song": {
+            "scope": "household",
+            "when": { "press": "home/song" },
+            "then": [ { "do": "timer.start", "with": { "timer": "sleep", "after": "20m" } } ]
+        }
+    }));
+    let mut core = unclocked(&config);
+    let entries = logged(&press(&mut core, SONG_KEY));
+    assert_eq!(
+        entries.last(),
+        Some(&Entry {
+            at: None,
+            confidence: None,
+            what: What::Acted {
+                rule: key("sleep-after-a-song"),
+                station: key("hall"),
+                action: "timer.start".into(),
+                outcome: Outcome::Refused {
+                    reason: Reason::NoClock,
+                    rule: None
+                },
+            },
+        })
     );
 }
