@@ -883,3 +883,37 @@ fn nothing_given_for_the_limit_is_dropped_and_no_half_of_it_is_written() {
         limit[0]
     );
 }
+
+#[test]
+fn the_summary_counts_each_kind_by_what_its_elements_wait_for() {
+    let migration = migrate(POC, &options()).unwrap();
+    let report = file(&migration, REPORT);
+    let summary = report.split("Each element").next().unwrap();
+    let mut counted = 0;
+    for element in &migration.pending {
+        let same = (migration.pending.iter())
+            .filter(|other| other.kind == element.kind && other.waits_for == element.waits_for)
+            .count();
+        let line = format!(
+            "  {same:>4}  {}: waits for {}\n",
+            element.kind, element.waits_for
+        );
+        assert!(summary.contains(&line), "{line} is not in {summary}");
+        counted += 1;
+    }
+    assert!(summary.contains(&format!("{counted} in all")));
+    // `continue: album` waits for another row than `group` and `artist`, and so do the account's favourites.
+    let waits = |kind: &str| {
+        let mut waits: Vec<&str> = (migration.pending.iter())
+            .filter(|element| element.kind == kind)
+            .map(|element| element.waits_for)
+            .collect();
+        waits.sort_unstable();
+        waits.dedup();
+        waits.len()
+    };
+    assert_eq!(waits("continue"), 2);
+    assert_eq!(waits("spotify-library"), 2);
+    assert_eq!(summary.matches("  continue: waits for").count(), 2);
+    assert_eq!(summary.matches("  spotify-library: waits for").count(), 2);
+}
