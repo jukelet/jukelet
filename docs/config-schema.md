@@ -791,7 +791,7 @@ read at these places:
   does what a press does, on the release, and `none` does nothing, so that a child who holds a key does not start it. It
   is set in every place and for every item type, and read for the key where it was held: the active profile, the screen,
   the placement and its item. Since row D4 of 0.3 (F-ACT-9), `speak-name` says the key's name, as "Speech as built"
-  says, on the long press while the key is held, and does not do what the key does.
+  says, on the release of a long press, and does not do what the key does.
 - `core.letters.groups` (milestone 0.3, row E4, D121) says what a key of a group of letters does where a screen of a
   search has no room for every letter: `open` (the default) opens the group's letters, and `narrow` narrows the search
   at once to the words whose next letter is any of the group's. It is set for the household and for a profile only:
@@ -1662,20 +1662,23 @@ speech:
   "what's this song?" and "what's this?" (F-ACT-8, F-ACT-9), each in the language and the voice of the station's active
   profile, as an announcement that waits at most 10 s for the output, so that what plays goes on as it was after it:
   - A key of `say.now-playing` says what the station's output plays or holds paused of Jukelet's, of the kind
-    `now-playing`. A track that is not live is said by its title in the library, as the household knows it, whatever
-    the file's tags say, with the artist the output names (`now-playing-by`, else `now-playing`). Anything else, as a
-    radio station or an album played as one request, is said by the title and the artist the output says it plays
-    within the request (`now-playing-by`), as a speaker does of the song a radio station names in its stream, else by
-    the title alone (`now-playing`) or the artist alone (`now-playing-artist`), else by the item's title; a live stream
-    whose output names neither, or names neither any more, is a station that does not say (`station-does-not-say`). A
-    title or an artist of spaces is none. What the output said of a request is forgotten when another request takes its
-    place, also when an announcement had the radio played again. With nothing there the press says nothing and its key
-    is marked as refused, and a list of steps it is in is refused as a whole. It plays nothing: progress, limits and the
-    session's owner are as they were.
+    `now-playing`. One sound of the library that is not live, as a track, a file or an episode, is said by its title in
+    the library, as the household knows it, whatever the file's tags say, with the artist the output names
+    (`now-playing-by`, else `now-playing`). Anything else, as a radio station or an album played as one request, is said
+    by the title and the artist the output says it plays within the request (`now-playing-by`), as a speaker does of the
+    song a radio station names in its stream, else by the title alone (`now-playing`) or the artist alone
+    (`now-playing-artist`), else by the item's title; a live stream whose output names neither, or names neither any
+    more, is a station that does not say (`station-does-not-say`). A title or an artist of spaces is none. What the
+    output said of a request is forgotten when another request takes its place, also when an announcement had the radio
+    played again. With nothing there the press says nothing and its key is marked as refused, and a list of steps it is
+    in is refused as a whole. It plays nothing: progress, limits and the session's owner are as they were. It names what
+    plays when it is pressed: in a list of steps, a step after it that plays something else starts first, and the answer
+    is heard over that.
   - `say.tile-name`, bound to a placement's gesture or as a placement's action, and a long press under
     `core.gesture.long-press: speak-name`, say the key's name as it is drawn (`tile-name`, of the kind `tile-name`): its
-    label, which for an item is its title where the placement gives none. A key drawn without words, as `nav.back`'s
-    arrow, says nothing and is marked as refused. Tile names are made when they are said, not ahead of time.
+    label, which for an item is its title where the placement gives none. A key drawn with an icon alone says nothing
+    and is marked as refused, and a long press on a key that shows nothing does nothing, as a press on it does. Tile
+    names are made when they are said, not ahead of time.
   - `Node::say` says any message, for the API to come.
 
 ### HTTP requests as built

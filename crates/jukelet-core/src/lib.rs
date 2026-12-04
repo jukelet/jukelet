@@ -1954,12 +1954,13 @@ impl Core {
         })
     }
 
-    /// "What's this song?" on the station `s` (F-ACT-8): what its output plays or holds paused of Jukelet's. A track,
-    /// not live, is said by its title in the library, as the household knows it, with the artist the output names if it
-    /// names one; anything else, as a radio station or an album played as one request, by the title and the artist the
-    /// output says it plays, else by the item's title, and a live stream whose output names no title is a station that
-    /// does not tell. It is said as an announcement, so that what plays goes on as it was after it, and it is no press
-    /// that plays: progress, limits and history do not hear of it. With nothing there the key is marked as refused.
+    /// "What's this song?" on the station `s` (F-ACT-8): what its output plays or holds paused of Jukelet's. One sound
+    /// of the library that is not live, as a track, a file or an episode, is said by its title in the library, as the
+    /// household knows it, with the artist the output names if it names one; anything else, as a radio station or an
+    /// album played as one request, by the title and the artist the output says it plays, else by the item's title, and
+    /// a live stream whose output names no title is a station that does not tell. It is said as an announcement, so
+    /// that what plays goes on as it was after it, and it is no press that plays: progress, limits and history do not
+    /// hear of it. With nothing there the key is marked as refused.
     fn say_now_playing(&mut self, s: usize, surface: SurfaceId, key: usize) -> Vec<Output> {
         let output = self.stations[s].output.clone();
         let Some(session) = self.playback.session(&output) else {
@@ -1969,8 +1970,12 @@ impl Core {
         let text = |text: &str| message::Value::Text(text.into());
         let item = self.playback.item(session.item());
         let known = item.map_or(session.title(), |item| item.title.as_str());
-        let track =
-            !session.live() && item.is_some_and(|item| item.item_type == Some(ItemType::Track));
+        // One sound of the library, as a track, a file or an episode, keeps the name the household knows it by; what
+        // holds entries and plays as one request, as an album of a service, is named by the output, entry by entry.
+        let track = !session.live()
+            && !item.is_some_and(|item| {
+                (item.item_type).is_some_and(|kind| behaviour::CONTAINERS.contains(&kind))
+            });
         let told = &session.told;
         let title = match (&told.title, track) {
             (Some(title), false) => Some(title.as_str()),
@@ -2002,10 +2007,12 @@ impl Core {
     /// "What's this?" on the key `key` of a surface of the station `s` (F-ACT-9): its name, as it is drawn, and not what
     /// it does. A key drawn without words is marked as refused.
     fn say_tile_name(&mut self, s: usize, surface: SurfaceId, key: usize) -> Vec<Output> {
-        let name = self.stations[s]
-            .navigation
-            .tile_name(surface, key)
-            .map(String::from);
+        let navigation = &self.stations[s].navigation;
+        // A key that shows nothing is no key: a long press on it does nothing, as a press does.
+        if navigation.blank(surface, key) {
+            return Vec::new();
+        }
+        let name = navigation.tile_name(surface, key).map(String::from);
         let Some(name) = name else {
             self.stations[s].navigation.refuse(surface, key);
             let output = self.stations[s].output.clone();

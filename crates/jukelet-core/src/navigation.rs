@@ -784,6 +784,16 @@ impl Navigation {
         (!label.is_empty()).then_some(label)
     }
 
+    /// Whether the key the surface shows at `key` was last drawn blank: no words, no icon, no widget.
+    pub(crate) fn blank(&self, surface: SurfaceId, key: usize) -> bool {
+        let tile = (self.surfaces.get(&surface))
+            .and_then(|shown| shown.sent.as_ref())
+            .and_then(|(_, _, _, tiles)| tiles.get(key));
+        tile.is_none_or(|tile| {
+            tile.label.trim().is_empty() && tile.icon.is_none() && tile.widget.is_none()
+        })
+    }
+
     /// Marks the key as pressed while it waits to see whether a second press follows (D58).
     pub(crate) fn wait(&mut self, surface: SurfaceId, key: usize) {
         if let Some(shown) = self.surfaces.get_mut(&surface) {
