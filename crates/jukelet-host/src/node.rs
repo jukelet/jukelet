@@ -3932,16 +3932,29 @@ fn fill_in(
     Ok((outgoing, secrets))
 }
 
-/// `reason` with every secret in it left out, the longest first, so that a part of a secret does not break the whole.
-fn redacted(mut reason: String, secrets: &[String]) -> String {
-    let mut secrets: Vec<&String> = (secrets.iter())
+/// `reason` with every secret in it left out: one pass over it, which at each place leaves out the longest secret that
+/// starts there, so that neither a part of a secret nor the mark that stands for one is left out again.
+fn redacted(reason: String, secrets: &[String]) -> String {
+    let mut secrets: Vec<&str> = (secrets.iter())
+        .map(String::as_str)
         .filter(|secret| !secret.is_empty())
         .collect();
     secrets.sort_by_key(|secret| std::cmp::Reverse(secret.len()));
-    for secret in secrets {
-        reason = reason.replace(secret.as_str(), "[secret]");
+    let mut said = String::with_capacity(reason.len());
+    let mut rest = reason.as_str();
+    while let Some(next) = rest.chars().next() {
+        match secrets.iter().find(|secret| rest.starts_with(**secret)) {
+            Some(secret) => {
+                said.push_str("[secret]");
+                rest = &rest[secret.len()..];
+            }
+            None => {
+                said.push(next);
+                rest = &rest[next.len_utf8()..];
+            }
+        }
     }
-    reason
+    said
 }
 
 #[cfg(test)]
@@ -3958,6 +3971,11 @@ mod request_tests {
                 &secrets
             ),
             "http://hooks.example/[secret] refused"
+        );
+        let secrets = vec!["Bearer x".to_owned(), "e".to_owned()];
+        assert_eq!(
+            redacted("sent Bearer x".into(), &secrets),
+            "s[secret]nt [secret]"
         );
     }
 

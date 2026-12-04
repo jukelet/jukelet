@@ -538,7 +538,8 @@ fn the_blocked_interactions_of_a_station() {
 #[test]
 fn the_rule_log() {
     use jukelet_api::rules::{
-        Confidence, Log, LogEntry, Logged, Outcome, RefusedBecause, Restricted, RuleDid, Skipped,
+        Confidence, Log, LogEntry, Logged, Outcome, RefusedBecause, RequestOutcome, Restricted,
+        RuleDid, Skipped,
     };
     assert_eq!(Log::NAME, "rules.log");
     assert_eq!(Log::KIND, Kind::Query);
@@ -611,8 +612,32 @@ fn the_rule_log() {
                         command: Restricted::Volume { to: None },
                     },
                 },
+                LogEntry {
+                    position: 13,
+                    at: None,
+                    confidence: None,
+                    what: RuleDid::RequestDone {
+                        rule: key("bell"),
+                        station: key("hall"),
+                        request: key("lights-off"),
+                        outcome: RequestOutcome::Answered { status: 204 },
+                    },
+                },
+                LogEntry {
+                    position: 14,
+                    at: None,
+                    confidence: None,
+                    what: RuleDid::RequestDone {
+                        rule: key("bell"),
+                        station: key("hall"),
+                        request: key("lights-off"),
+                        outcome: RequestOutcome::Failed {
+                            reason: "io: connection refused".into(),
+                        },
+                    },
+                },
             ],
-            more_after: Some(12),
+            more_after: Some(14),
         },
         json!({ "entries": [
             { "position": 8, "at": "2026-12-04T19:00:00Z", "confidence": "trusted",
@@ -627,7 +652,13 @@ fn the_rule_log() {
               "what": { "kind": "schedule-skipped", "rule": "evening", "moment": "2026-12-04T19:00:00Z", "why": "late" } },
             { "position": 12, "at": "2026-12-04T20:11:00Z", "confidence": "trusted",
               "what": { "kind": "restricted", "rule": "quiet", "station": "hall",
-                        "command": { "command": "volume" } } }
-        ], "more-after": 12 }),
+                        "command": { "command": "volume" } } },
+            { "position": 13,
+              "what": { "kind": "request-done", "rule": "bell", "station": "hall", "request": "lights-off",
+                        "outcome": { "result": "answered", "status": 204 } } },
+            { "position": 14,
+              "what": { "kind": "request-done", "rule": "bell", "station": "hall", "request": "lights-off",
+                        "outcome": { "result": "failed", "reason": "io: connection refused" } } }
+        ], "more-after": 14 }),
     );
 }
