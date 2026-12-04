@@ -1057,8 +1057,10 @@ export interface components {
              * @description The screen the surface shows: a library screen's configuration key, the identifier of the container whose
              *     entries it lists (`itm_…`), the switcher of the station's profiles (`@profiles`), the digits that ask for
              *     the PIN of a profile (`@pin/<profile>`), or a node of a source's tree (`@tree/<source>/<node key>`, or
-             *     `@tree/<source>` for the tree's roots). Other screens that the node makes itself are added to this text with
-             *     the rows that make them, in a form that can be no configuration key.
+             *     `@tree/<source>` for the tree's roots), the letters that search a node of a tree
+             *     (`@letters/<keys typed>[:<group>]/<node>`, the keys typed joined by `+`, `<node>` as after `@tree/`) or what
+             *     the keys typed found there (`@found/<keys typed>/<node>`). Other screens that the node makes itself are added
+             *     to this text with the rows that make them, in a form that can be no configuration key.
              */
             screen: string;
         };
