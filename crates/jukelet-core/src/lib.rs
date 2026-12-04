@@ -2518,6 +2518,12 @@ impl Core {
         (self.exploring.get(&surface)).is_some_and(|pressed| pressed.node == *node)
     }
 
+    /// Whether the station of `surface` keeps the node's screen, as one a surface shows or may come back to: an answer
+    /// for it, [`Input::NodeListed`], makes the screen again (D117).
+    pub fn keeps_node(&self, surface: SurfaceId, node: &NodeAt) -> bool {
+        (self.station_of(surface)).is_some_and(|s| self.stations[s].trees.contains_key(node))
+    }
+
     /// Makes the lists that surfaces of the station `s` show or may come back to again, as the behaviours or the
     /// profile now say, and forgets the entries of the others.
     fn remake_lists(&mut self, s: usize) {

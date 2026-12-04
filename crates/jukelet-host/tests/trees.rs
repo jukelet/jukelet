@@ -146,9 +146,14 @@ fn exploration_asks_a_source_no_more_often_than_its_requests_a_second() {
         ScreenId::Library("stories".parse().unwrap()),
         "the node waits for the source's budget"
     );
+    // Half a second gives a request: the child nodes are asked, and the entries wait for the next.
+    home.node.advance(Duration::from_millis(500));
+    home.node.pump();
+    assert_eq!(shown(&home).screen.to_string(), "stories");
     home.node.advance(Duration::from_millis(500));
     home.node.pump();
     assert_eq!(shown(&home).screen.to_string(), "@tree/catalogue/sam");
+    assert_eq!(labels(&shown(&home)), ["Wielki pożar"]);
     assert_eq!(home.node.take_log(), Vec::<String>::new());
 }
 
@@ -272,4 +277,51 @@ fn a_node_never_listed_is_refused_while_its_source_is_out_of_reach_even_with_a_c
     let shown = shown(&home);
     assert_eq!(shown.screen, ScreenId::Library("stories".parse().unwrap()));
     assert_eq!(shown.keys[1].live, Live::Refused);
+}
+
+/// The folder "Strażak Sam" with 250 stories.
+fn long() -> jukelet_plugin_simulators::SimulatedSource {
+    use jukelet_plugin_simulators::{Node as Entry, SimulatedSource};
+    let stories = (1..=250)
+        .map(|n| {
+            Entry::track(
+                &format!("sam/{n}"),
+                &format!("Story {n}"),
+                stream("http://files/sam.mp3"),
+            )
+        })
+        .collect();
+    SimulatedSource::new(vec![Entry::folder("sam", "Strażak Sam", stories)])
+}
+
+#[test]
+fn a_long_node_opens_with_its_first_page_and_the_next_comes_before_the_surface_reaches_it() {
+    let mut home = household(DOCUMENT);
+    home.plugins.changed.set(Some(long));
+    home.press(0, 1);
+    let sam = shown(&home);
+    assert_eq!(labels(&sam), ["Story 1", "Story 2", "Story 3"]);
+    let first = sam.pages;
+    // A page of the source, 100 entries, at three or four a page of the deck.
+    assert_eq!(first, 26);
+    // The key "➡" pages on; one page short of the end, the source's next page is asked.
+    while shown(&home).page + 3 < first {
+        home.press(1, 2);
+        assert_eq!(shown(&home).pages, first, "nothing more is asked before");
+    }
+    home.press(1, 2);
+    let near = shown(&home);
+    assert_eq!(near.page, first - 2);
+    assert!(
+        near.pages > first + 20,
+        "the second page of the source is there before the deck reaches it"
+    );
+    while shown(&home).page + 1 < shown(&home).pages {
+        home.press(1, 2);
+    }
+    let last = shown(&home);
+    assert_eq!(labels(&last).last(), Some(&"Story 250"));
+    // Each page of the source was asked once: the child nodes, and three pages of entries.
+    assert_eq!(home.plugins.paged.get(), 4);
+    assert_eq!(home.node.take_log(), Vec::<String>::new());
 }
