@@ -1021,3 +1021,54 @@ fn quiet_hours_that_begin_during_an_announcement_hold_it() {
     });
     assert_eq!(volumes(&outputs), [30]);
 }
+
+/// A volume set during an announcement stays after it, and is lowered too when quiet hours begin while it plays.
+#[test]
+fn quiet_hours_lower_a_volume_set_during_an_announcement() {
+    use jukelet_core::announce::{Clip, Request, Strategies};
+    let config = config(json!({
+        "quiet-hours": {
+            "scope": { "output": "speaker/one" },
+            "if": { "time-between": ["20:00", "07:00"] },
+            "then": [ { "restrict": { "volume.max": 25 } } ]
+        }
+    }));
+    let mut core = start(&config);
+    core.step(Input::OutputAnnounces {
+        output: output(),
+        strategies: Strategies {
+            duck: true,
+            ..Strategies::default()
+        },
+    });
+    core.step(Input::VolumeChanged {
+        output: output(),
+        percent: 30,
+    });
+    let (song, _) = played(&press(&mut core, SONG_KEY)).expect("the song plays");
+    core.step(Input::TransportChanged {
+        output: output(),
+        play: song,
+        state: Transport::Playing,
+    });
+    core.step(Input::Announce {
+        request: Request {
+            output: output(),
+            clip: Clip {
+                forms: stream("chime"),
+                title: "chime".into(),
+            },
+            kind: "chime".into(),
+            priority: 1,
+            within_ms: 10_000,
+            surface: None,
+        },
+    });
+    // Set to 60, capped to Mia's ceiling of 50, while the chime plays; then quiet hours hold it to 25.
+    assert_eq!(volumes(&press(&mut core, SET_KEY)), [50]);
+    core.step(Input::VolumeChanged {
+        output: output(),
+        percent: 50,
+    });
+    assert_eq!(volumes(&clock(&mut core, EVENING)), [25]);
+}
