@@ -1034,9 +1034,12 @@ pub struct Core {
     occurred: Vec<(Occurrence, u8)>,
     /// While the actions of a rule run, how many rules in a row led to them, for what they set off; 0 otherwise.
     depth: u8,
-    /// The requests of rules asked for while the rules one occurrence set off fire, each by its rule: a request is
-    /// sent once each time its rule fires, not once on each station it fires on.
-    requested: BTreeSet<(ConfigKey, ConfigKey)>,
+    /// The requests of rules asked for while the rules one occurrence set off fire, each by its rule and how many
+    /// times the firing asked for it before: a request is sent as often as its rule asks for it each time the rule
+    /// fires, its scenes' steps included, not as often on each station it fires on.
+    requested: BTreeSet<(ConfigKey, ConfigKey, u8)>,
+    /// How many times the rule firing now on one station asked for each request.
+    asked: BTreeMap<ConfigKey, u8>,
     /// What the rules did in the step, for the rule log (D104), stamped and kept at the step's end.
     logged: Vec<rule_log::What>,
 }
@@ -1322,6 +1325,7 @@ impl Core {
             occurred: Vec::new(),
             depth: 0,
             requested: BTreeSet::new(),
+            asked: BTreeMap::new(),
             logged: Vec::new(),
         };
         core.settle_ceilings();
@@ -5085,6 +5089,7 @@ impl Core {
             rule: rule.clone(),
             station: station.clone(),
         });
+        self.asked.clear();
         for action in &actions {
             let (scene, steps, done) = match action {
                 // A scene's steps run one by one, as the rule's actions do, and are one entry of the log (D128, D130).
@@ -5105,8 +5110,9 @@ impl Core {
                 }
                 _ => (None, Vec::new(), self.rule_act(s, &rule, action)),
             };
+            // A scene is refused if every step was, held if a step was, and done otherwise; its steps say which.
             let outcome = match scene {
-                Some(_) => rule_log::Outcome::Done,
+                Some(_) => scene_outcome(&steps),
                 None => action_outcome(action, &done),
             };
             self.logged.push(rule_log::What::Acted {
@@ -5214,10 +5220,15 @@ impl Core {
                 after: Some((timer, after_ms)),
             } => start(self, timer, *after_ms, true),
             Command::StartTimer { timer, after_ms } => start(self, timer, *after_ms, false),
-            // A rule that fires on several stations at once sends its request once, as on the first of them.
+            // A rule that fires on several stations at once sends its requests once, as on the first of them.
             Command::Request(request) => {
                 let first = match rule {
-                    Some(rule) => self.requested.insert((rule.clone(), request.clone())),
+                    Some(rule) => {
+                        let asked = self.asked.entry(request.clone()).or_default();
+                        *asked = asked.saturating_add(1);
+                        let key = (rule.clone(), request.clone(), *asked);
+                        self.requested.insert(key)
+                    }
                     None => true,
                 };
                 match first {
@@ -5245,6 +5256,18 @@ impl Core {
     /// Asks the store to keep this write with the others of the step.
     fn keep(&mut self, write: storage::Write) {
         self.pending.push(write);
+    }
+}
+
+/// What became of a scene a rule ran, from its steps: refused as the first step if every step was, held as the first
+/// held step if one was, done otherwise.
+fn scene_outcome(steps: &[rule_log::Step]) -> rule_log::Outcome {
+    let refused =
+        |step: &&rule_log::Step| matches!(step.outcome, rule_log::Outcome::Refused { .. });
+    let held = |step: &&rule_log::Step| matches!(step.outcome, rule_log::Outcome::Held { .. });
+    match steps.first() {
+        Some(first) if steps.iter().all(|step| refused(&step)) => first.outcome.clone(),
+        _ => (steps.iter().find(held)).map_or(rule_log::Outcome::Done, |step| step.outcome.clone()),
     }
 }
 

@@ -304,6 +304,8 @@ fn what_is_wrong_with_a_scene_is_said_where_it_is() {
     let problems = {
         let mut document = document(good_night(), volume, json!({}));
         document["screens"]["home"]["placements"]["night"]["action"] = json!("scene.run");
+        document["screens"]["home"]["placements"]["night"]["with"] =
+            json!({ "scene": "good-night" });
         match validate(&serde_json::from_value(document).unwrap()) {
             Err(problems) => problems,
             Ok(_) => Vec::new(),
@@ -521,4 +523,57 @@ fn a_press_that_starts_a_timer_waits_for_a_clock() {
         station: key("hall"),
         timer: slug("sleep"),
     })));
+}
+
+/// A rule sends a request as often as its scene's steps ask for it, and a scene whose every step was refused is
+/// refused in the log.
+#[test]
+fn a_rule_sends_each_request_its_scene_asks_for() {
+    use rule_log::{Outcome, Reason, What};
+    let scenes = json!({
+        "blink": { "steps": [
+            { "do": "http.request", "with": { "request": "dim-lights" } },
+            { "do": "volume.set", "with": { "percent": 20 } },
+            { "do": "http.request", "with": { "request": "dim-lights" } }
+        ] },
+        "song": { "steps": [ { "do": "play", "with": { "item": SONG } } ] }
+    });
+    let rules = json!({
+        "evening": {
+            "scope": "household",
+            "when": { "time": "12:05" },
+            "then": [
+                { "do": "scene.run", "with": { "scene": "blink" } },
+                { "do": "scene.run", "with": { "scene": "song" } }
+            ]
+        },
+        "no-songs-for-mia": {
+            "scope": { "profile": "mia" },
+            "then": [ { "restrict": { "play": "deny", "items": [SONG] } } ]
+        }
+    });
+    let volume = json!({ "action": "volume.step", "with": { "by": 5 } });
+    let config = config(scenes, volume, rules);
+    let mut core = start(&config);
+    let outputs = clock(&mut core, NOON + 5 * MINUTE + 1_000);
+    assert_eq!(
+        done(&outputs),
+        ["request dim-lights", "volume 20", "request dim-lights"]
+    );
+    let outcomes: Vec<Outcome> = (logged(&outputs).into_iter())
+        .filter_map(|what| match what {
+            What::Acted { outcome, .. } => Some(outcome),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        outcomes,
+        [
+            Outcome::Done,
+            Outcome::Refused {
+                reason: Reason::Restricted,
+                rule: Some(key("no-songs-for-mia")),
+            },
+        ]
+    );
 }
