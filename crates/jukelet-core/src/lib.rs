@@ -1128,17 +1128,19 @@ impl Core {
         }
     }
 
-    /// The counters of the household with what `profile` has played today of each, and the counts the rules compare
-    /// them with (D108): the PoC's "today 0 of 1".
+    /// The counters of `profile` with what it has played today of each, and the counts its rules compare them with
+    /// (D108): the PoC's "today 0 of 1". A counter of a rule that binds another profile only is not the profile's, and
+    /// neither is a condition of such a rule.
     pub fn counts(&self, profile: &ConfigKey) -> Vec<counter::Count> {
         let today = self.counters.today(self.clock.now().map(|now| now.date));
         (self.rules.iter())
+            .filter(|rule| rule.may_bind(profile))
             .filter_map(|rule| Some((rule, rule.counter.as_ref()?)))
             .map(|(rule, counter)| counter::Count {
                 counter: counter.name.clone(),
                 rule: rule.key.clone(),
                 count: today.count(profile, &counter.name),
-                at_least: self.rules.limits(&counter.name),
+                at_least: self.rules.limits(&counter.name, profile),
             })
             .collect()
     }
@@ -1445,13 +1447,14 @@ impl Core {
 
     /// Whether anything the core does depends on time going by: a profile that returns to the default, a surface that
     /// may dim, a start that may time out, a mark of a start that did not play that goes after a while, or an answer an
-    /// output owes, or a series to list again. A host need not tell a core that waits for nothing how much time went by.
+    /// output owes, a series to list again, or an item heard that counts once its grace period is over. A host need not tell a core that waits for nothing how much time went by.
     pub fn waits(&self) -> bool {
         self.playback.waits()
             || self.volumes.waits()
             || self.stations.iter().any(Station::waits)
             || self.keys.values().any(Keys::waits)
             || self.series.waits()
+            || self.counters.waits()
     }
 
     /// Whether a key that is down or waits for a second press counts the time (F-ACT-7): the times of its gestures
@@ -3366,9 +3369,10 @@ impl Core {
                 (self.playback).position_changed(&output, play, elapsed_ms, duration_ms);
                 Vec::new()
             }
+            // A counter the household does not have changes nothing, not even a count kept under its name.
+            Input::ResetCounter { counter, .. } if !self.counters.has(&counter) => Vec::new(),
             Input::ResetCounter { profile, counter } => {
                 match self.counters.reset(&profile, &counter) {
-                    _ if !self.counters.has(&counter) => Vec::new(),
                     Some(write) => {
                         self.keep(write);
                         vec![Output::Event(Event::CounterReset { counter, profile })]

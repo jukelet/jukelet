@@ -47,6 +47,13 @@ pub struct Rule {
     pub counter: Option<Counter>,
 }
 
+impl Rule {
+    /// Whether the rule may bind `profile`: it binds the household, a station or an output, or that profile.
+    pub fn may_bind(&self, profile: &ConfigKey) -> bool {
+        !matches!(&self.scope, Scope::Profile(bound) if bound != profile)
+    }
+}
+
 /// Whom a rule binds (ADR 0009, F-SES-3).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Scope {
@@ -282,8 +289,9 @@ impl Rules {
             })
     }
 
-    /// The counts that the conditions of the rules compare `counter` with (`at-least`), lowest first, each once.
-    pub fn limits(&self, counter: &Slug) -> Vec<u32> {
+    /// The counts that the conditions of the rules that may bind `profile` compare `counter` with (`at-least`), lowest
+    /// first, each once.
+    pub fn limits(&self, counter: &Slug, profile: &ConfigKey) -> Vec<u32> {
         fn walk(condition: &Condition, counter: &Slug, found: &mut BTreeSet<u32>) {
             match condition {
                 Condition::All(all) | Condition::Any(all) => all
@@ -300,7 +308,10 @@ impl Rules {
             }
         }
         let mut found = BTreeSet::new();
-        for condition in self.rules.iter().filter_map(|rule| rule.condition.as_ref()) {
+        let conditions = (self.rules.iter())
+            .filter(|rule| rule.may_bind(profile))
+            .filter_map(|rule| rule.condition.as_ref());
+        for condition in conditions {
             walk(condition, counter, &mut found);
         }
         found.into_iter().collect()

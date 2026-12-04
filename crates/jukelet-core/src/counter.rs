@@ -172,6 +172,19 @@ impl Counters {
         self.again.push(output.clone());
     }
 
+    /// Whether a session that is heard waits for a grace period: then the core wants to be told that time passes.
+    pub(crate) fn waits(&self) -> bool {
+        (self.listening.values())
+            .filter(|listening| listening.heard)
+            .any(|listening| {
+                (listening.waiting.iter()).any(|name| {
+                    (self.counters.iter()).any(|counter| {
+                        counter.name == *name && counter.grace_ms > listening.heard_ms
+                    })
+                })
+            })
+    }
+
     /// Time went by: the sessions that were heard were heard that much longer.
     pub(crate) fn pass(&mut self, millis: u32) {
         for listening in self

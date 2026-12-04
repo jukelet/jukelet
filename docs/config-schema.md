@@ -1152,8 +1152,9 @@ rules:
     database, so a restart keeps them.
   - "Oops", which plays again what a press replaced, goes on with the time that item was heard; one that counted does
     not count again.
-  - `rules.explain` lists the counters with the profile's count today and the `at-least` values that read them; the
-    command `counters.reset` and `jukelet counters reset <counter> --profile <profile>` set a count to 0 for today.
+  - `rules.explain` lists the profile's counters, those of the rules that do not bind another profile only, with its
+    count today and the `at-least` values that read them there; the command `counters.reset` and
+    `jukelet counters reset <counter> --profile <profile>` set a count to 0 for today.
 - Not yet: triggers (`when`) and one-off actions (`do`, row B2), templates and spoken feedback (`template`, `say`;
   rows B4 and D4), modes (row B5), other windows of a counter and `when-uncertain`; each is refused with an error.
 

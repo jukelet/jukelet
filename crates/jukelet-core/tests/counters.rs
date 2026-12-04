@@ -314,9 +314,9 @@ fn a_story_counts_after_its_grace_period_and_then_the_stories_are_closed() {
         }]
     );
     assert!(refused(&press(&mut core, BEAR_KEY)), "the limit is reached");
-    // A song is not a story, and Dad has his own count.
+    // A song is not a story, and a counter of a rule that binds Mia only is not Dad's.
     assert!(played(&press(&mut core, SONG_KEY)).is_some());
-    assert_eq!(core.counts(&key("dad"))[0].count, 0);
+    assert_eq!(core.counts(&key("dad")), []);
 }
 
 /// A story replaced within the grace period, a mistake, costs nothing, also when the limit is one: the next story may
