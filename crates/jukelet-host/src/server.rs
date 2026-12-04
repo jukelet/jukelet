@@ -129,6 +129,8 @@ enum Ask {
     ),
     Tile(String, oneshot::Sender<Option<Vec<u8>>>),
     Media(String, oneshot::Sender<Option<Media>>),
+    /// An incoming webhook was called with this token; the answer says whether it is a webhook's.
+    Webhook(String, oneshot::Sender<bool>),
     /// A line for the node's log, from the server's side.
     Note(String),
     /// The current state of topics, and the position it is the state at.
@@ -146,6 +148,8 @@ pub struct Server {
     address: SocketAddr,
     /// Where the media listener on the local network is named to outputs, if there is one.
     media: Option<SocketAddr>,
+    /// Where the listener of incoming webhooks listens, if there is one.
+    hooks: Option<SocketAddr>,
     stop: Option<oneshot::Sender<()>>,
     threads: Vec<JoinHandle<()>>,
 }
@@ -183,6 +187,19 @@ impl Server {
         address: SocketAddr,
         pages: Pages,
         media: Option<SocketAddr>,
+        start: impl FnOnce(&str) -> Result<(Node, Tick), Vec<String>> + Send + 'static,
+    ) -> Result<Self, Vec<String>> {
+        Self::start_listening(address, pages, media, None, start)
+    }
+
+    /// As [`start_with_media`](Self::start_with_media), and takes incoming webhooks at `hooks` too, an address on the
+    /// local network: `POST /hooks/{token}` only, from senders on the local network, as D45 says (F-ACT-4). A token
+    /// of the node's identity data sets off the rules of its webhook and is answered 204; any other is answered 404.
+    pub fn start_listening(
+        address: SocketAddr,
+        pages: Pages,
+        media: Option<SocketAddr>,
+        hooks: Option<SocketAddr>,
         start: impl FnOnce(&str) -> Result<(Node, Tick), Vec<String>> + Send + 'static,
     ) -> Result<Self, Vec<String>> {
         if !address.ip().is_loopback() {
@@ -228,6 +245,21 @@ impl Server {
                 Some((listener, named))
             }
         };
+        let hooks = match hooks {
+            None => None,
+            Some(wanted) => {
+                let listener = std::net::TcpListener::bind(wanted)
+                    .and_then(|listener| listener.set_nonblocking(true).map(|()| listener))
+                    .map_err(|error| {
+                        vec![format!("cannot listen for webhooks on {wanted}: {error}")]
+                    })?;
+                let bound = listener
+                    .local_addr()
+                    .map_err(|error| vec![error.to_string()])?;
+                Some((listener, bound))
+            }
+        };
+        let hooks_address = hooks.as_ref().map(|(_, bound)| *bound);
         let media_address = media.as_ref().map(|(_, named)| *named);
         let media_base = match &media {
             Some((_, named)) => format!("http://{named}/media"),
@@ -269,6 +301,8 @@ impl Server {
                     let _ = ended.wait_for(|ended| *ended).await;
                 };
                 let media_api = api.clone();
+                let hooks_api = api.clone();
+                let hooks_ended = ended.clone();
                 let api_serving = axum::serve(listener, router(api, address, pages))
                     .with_graceful_shutdown(until(ended.clone()));
                 // The same for the API's own `/media` and its streams to clients: a moment, then cut.
@@ -301,16 +335,28 @@ impl Server {
                         }
                     }
                 };
+                let hooks_server = async move {
+                    if let Some((listener, _)) = hooks {
+                        let listener = tokio::net::TcpListener::from_std(listener)
+                            .expect("the listener is ready");
+                        let service = hooks_router(hooks_api)
+                            .into_make_service_with_connect_info::<SocketAddr>();
+                        let _ = axum::serve(listener, service)
+                            .with_graceful_shutdown(until(hooks_ended))
+                            .await;
+                    }
+                };
                 let stop = async {
                     let _ = stopped.await;
                     let _ = ending.send(true);
                 };
-                let _ = tokio::join!(api_server, media_server, stop);
+                let _ = tokio::join!(api_server, media_server, hooks_server, stop);
             });
         });
         Ok(Self {
             address,
             media: media_address,
+            hooks: hooks_address,
             stop: Some(stop),
             threads: vec![server, node],
         })
@@ -324,6 +370,11 @@ impl Server {
     /// Where outputs on the local network fetch the files the node hands them, if the server listens there too.
     pub fn media_address(&self) -> Option<SocketAddr> {
         self.media
+    }
+
+    /// Where the listener of incoming webhooks listens, if the server has one.
+    pub fn hooks_address(&self) -> Option<SocketAddr> {
+        self.hooks
     }
 
     /// Stops the server and the node and waits for both.
@@ -401,6 +452,7 @@ fn run(
             }
             Ok(Ask::Tile(hash, answer)) => drop(answer.send(node.tile(&hash))),
             Ok(Ask::Media(name, answer)) => drop(answer.send(node.media(&name).cloned())),
+            Ok(Ask::Webhook(token, answer)) => drop(answer.send(node.call_webhook(&token))),
             Ok(Ask::Note(line)) => node.note(line),
             Ok(Ask::Snapshot(topics, answer)) => {
                 let state = topics.iter().filter_map(|topic| match topic {
@@ -487,6 +539,26 @@ fn media_router(api: Api) -> Router {
         .route("/media/{name}", get(media))
         .layer(middleware::from_fn(local_only))
         .with_state(api)
+}
+
+/// The router of the listener of incoming webhooks on the local network: `POST /hooks/{token}` and nothing else, to
+/// senders on the local network only (D45).
+fn hooks_router(api: Api) -> Router {
+    Router::new()
+        .route("/hooks/{token}", axum::routing::post(webhook))
+        .layer(middleware::from_fn(local_only))
+        .with_state(api)
+}
+
+/// A webhook called: 204 for the token of a webhook, whose rules fire; 404 for any other, as for a path not served.
+/// The body of the request is not read.
+async fn webhook(State(api): State<Api>, Path(token): Path<String>) -> Response {
+    match ask(&api, |reply| Ask::Webhook(token, reply)).await {
+        Ok(true) => StatusCode::NO_CONTENT.into_response(),
+        // As a path the listener does not serve: nothing tells a wrong token from a wrong path.
+        Ok(false) => StatusCode::NOT_FOUND.into_response(),
+        Err(error) => respond(&error),
+    }
 }
 
 /// Refuses a request whose sender is not on this machine or on a local network: a loopback, private or link-local

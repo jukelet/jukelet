@@ -79,6 +79,8 @@ pub enum Trigger {
     ProfileSwitched { to: Option<ConfigKey> },
     /// `timer`: a timer of this name that a rule started ran out on a station (D102).
     Timer(Slug),
+    /// `webhook`: the incoming webhook of this name was called (F-ACT-4, D45).
+    Webhook(Slug),
 }
 
 /// What happened to an item on an output, for [`Trigger::Playback`].

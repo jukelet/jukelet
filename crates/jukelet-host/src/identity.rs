@@ -1,8 +1,8 @@
 //! The identity data of a node (F-PRF-4, D26): the PINs of its profiles and the secrets its HTTP requests name
 //! (F-ACT-4, D45), which are not configuration (ADR 0005, ADR 0006, F-CFG-6). They are kept in the file [`IDENTITY`]
 //! of the node's state folder (ADR 0028), which is written whole and readable by the service's user only: the PINs as
-//! Argon2id hashes, set with `jukeletd pin`, and the secrets as they are, since a request sends them, set with
-//! `jukeletd secret`.
+//! Argon2id hashes, set with `jukeletd pin`, the secrets as they are, since a request sends them, set with
+//! `jukeletd secret`, and the tokens of incoming webhooks, made with `jukeletd hook`.
 
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
 use serde::{Deserialize, Serialize};
@@ -27,6 +27,9 @@ struct Document {
     /// Each secret, by its name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     secrets: BTreeMap<String, String>,
+    /// The token of each incoming webhook, by its name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    hooks: BTreeMap<String, String>,
 }
 
 /// The identity data of a node, as its file has them.
@@ -35,7 +38,11 @@ pub struct Identity {
     path: PathBuf,
     pins: BTreeMap<String, String>,
     secrets: BTreeMap<String, String>,
+    hooks: BTreeMap<String, String>,
 }
+
+/// How many random bytes a webhook's token has: 256 bits, written as 64 hexadecimal digits.
+const TOKEN_BYTES: usize = 32;
 
 impl Identity {
     /// Reads the identity data in the state folder `folder`; a folder without the file has none yet.
@@ -47,7 +54,7 @@ impl Identity {
                 path.display()
             )
         };
-        let (pins, secrets) = match std::fs::read(&path) {
+        let (pins, secrets, hooks) = match std::fs::read(&path) {
             Ok(bytes) => {
                 let document: Document =
                     serde_json::from_slice(&bytes).map_err(|error| cannot(error.to_string()))?;
@@ -76,7 +83,14 @@ impl Identity {
                         )));
                     }
                 }
-                (document.pins, document.secrets)
+                for (name, token) in &document.hooks {
+                    if valid_secret_name(name).is_err() || !valid_token(token) {
+                        return Err(cannot(format!(
+                            "the token of the webhook '{name}' is not one this program made"
+                        )));
+                    }
+                }
+                (document.pins, document.secrets, document.hooks)
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Default::default(),
             Err(error) => return Err(cannot(error.to_string())),
@@ -85,7 +99,48 @@ impl Identity {
             path,
             pins,
             secrets,
+            hooks,
         })
+    }
+
+    /// The name of the webhook whose token this is, if one is. Every token is compared whole, so that how long the
+    /// answer takes does not say how much of a guess was right.
+    pub fn webhook_of(&self, token: &str) -> Option<&str> {
+        let mut found = None;
+        for (name, kept) in &self.hooks {
+            if same(kept.as_bytes(), token.as_bytes()) {
+                found = Some(name.as_str());
+            }
+        }
+        found
+    }
+
+    /// Makes a new token for the webhook of this name, which replaces the one it had, and writes the file; returns
+    /// the token.
+    pub fn make_webhook(&mut self, name: &str) -> Result<String, String> {
+        valid_secret_name(name).map_err(|_| {
+            format!("'{name}' cannot name a webhook: one lower-case word, as `door-bell`")
+        })?;
+        let mut bytes = [0; TOKEN_BYTES];
+        getrandom::fill(&mut bytes)
+            .map_err(|error| format!("no random token can be made: {error}"))?;
+        let token: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+        let before = self.hooks.insert(name.to_owned(), token.clone());
+        self.write().inspect_err(|_| match before {
+            Some(before) => drop(self.hooks.insert(name.to_owned(), before)),
+            None => drop(self.hooks.remove(name)),
+        })?;
+        Ok(token)
+    }
+
+    /// Takes the webhook of this name away, and writes the file; says whether there was one.
+    pub fn clear_webhook(&mut self, name: &str) -> Result<bool, String> {
+        let Some(before) = self.hooks.remove(name) else {
+            return Ok(false);
+        };
+        self.write()
+            .inspect_err(|_| drop(self.hooks.insert(name.to_owned(), before)))?;
+        Ok(true)
     }
 
     /// The secret of this name, if one is set.
@@ -167,6 +222,7 @@ impl Identity {
             schema: 1,
             pins: self.pins.clone(),
             secrets: self.secrets.clone(),
+            hooks: self.hooks.clone(),
         };
         let text = serde_json::to_vec_pretty(&document).map_err(|error| error.to_string())?;
         if let Some(folder) = self.path.parent() {
@@ -210,6 +266,17 @@ pub fn valid_secret_name(name: &str) -> Result<(), String> {
     (name.parse::<jukelet_domain::id::Slug>())
         .map(drop)
         .map_err(|_| format!("'{name}' cannot name a secret: one lower-case word, as `ha-token`"))
+}
+
+/// Whether a token is one [`Identity::make_webhook`] makes.
+fn valid_token(token: &str) -> bool {
+    token.len() == 2 * TOKEN_BYTES && token.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+/// Whether two byte strings are the same, compared in a time that depends on their lengths only.
+fn same(left: &[u8], right: &[u8]) -> bool {
+    left.len() == right.len()
+        && (left.iter().zip(right)).fold(0, |differ, (left, right)| differ | (left ^ right)) == 0
 }
 
 /// Whether a secret's value is one a request may send: one line, not empty.
@@ -339,6 +406,29 @@ mod tests {
         )
         .unwrap();
         assert!(Identity::open(&folder).is_err());
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_webhook_has_a_token_of_its_own_that_names_it() {
+        let folder = folder("hooks");
+        let mut identity = Identity::open(&folder).unwrap();
+        let bell = identity.make_webhook("door-bell").unwrap();
+        let other = identity.make_webhook("lights").unwrap();
+        assert_eq!(bell.len(), 64);
+        assert_ne!(bell, other);
+        let read = Identity::open(&folder).unwrap();
+        assert_eq!(read.webhook_of(&bell), Some("door-bell"));
+        assert_eq!(read.webhook_of(&other), Some("lights"));
+        assert_eq!(read.webhook_of(&bell[..63]), None);
+        assert_eq!(read.webhook_of(""), None);
+        let mut read = read;
+        let again = read.make_webhook("door-bell").unwrap();
+        assert_eq!(read.webhook_of(&bell), None, "a new token replaces the old");
+        assert_eq!(read.webhook_of(&again), Some("door-bell"));
+        assert!(read.clear_webhook("door-bell").unwrap());
+        assert_eq!(read.webhook_of(&again), None);
+        assert!(read.make_webhook("Door Bell").is_err());
         let _ = std::fs::remove_dir_all(&folder);
     }
 }
