@@ -509,6 +509,45 @@ wizard explains installation, the plugin checks the version and warns before exp
 subject to a hands-on evaluation in milestone 0.4 (Q-11). librespot and cspot stay [arch] and are not planned.
 The Embedded variant controls Spotify on network speakers and Connect devices only (ADR 0008).
 
+**Read for row A3 of `plan-0.4.md`** (2026-12-04; the other pages under
+`developer.spotify.com/documentation/soloist`, the post of 2026-08-13 with its update of October, and
+`github.com/spotify/soloist`). Nothing was installed: see the last point. Added to the reading above:
+
+- **Audio.** On Linux it plays through PipeWire, else PulseAudio (`--pipewire-device` chooses a node); no ALSA output
+  is documented and no configuration file is read (`/concepts/overview`, `/reference/command-line`). The node's own
+  output plays through ALSA (ADR 0030), so a machine without PipeWire or PulseAudio needs one of them for this output
+  alone. The aarch64 build is "primarily tested" on a Raspberry Pi 3 A+ with a Debian 13 system
+  (`/tutorials/getting-started`).
+- **How it is obtained.** Archives at fixed addresses on `soloist-builds.spotifycdn.com`
+  (`soloist_release_<arm64|arm32|x86_64>.tar.gz`), one current build for each platform, with no version in the name
+  and no checksum or signature on the page. A `HEAD` request without a sign-in was answered with 200 on 2026-12-04
+  (13 to 14 MB, last changed that day). No application to Spotify and no review is asked for: the gate is the key,
+  which the dashboard page "Spotify Soloist API Key" gives after "the Spotify Terms and Conditions of Use" are
+  accepted. The key "is for the person who generated it", may not be shared, published or put into distributed
+  scripts, and can be revoked; no expiry of the key is stated. The repository on GitHub shows a README and the issue
+  tracker: no source, no release, no licence.
+- **Redistribution.** "Do not redistribute Spotify Soloist archives or binaries directly. Link users to this page
+  instead" (`/reference/downloads-and-updates`). Nothing is said of images, containers, packages or installers that
+  fetch it; the Homebrew cask `spotify-soloist` fetches from Spotify's address when it is installed. The pages do not
+  say how the Developer Terms apply.
+- **Expiry.** The remaining time is logged at start and a warning comes before the end. Updating is by hand:
+  download, replace the executable, restart. No self-update is described, and no way to learn that a newer build
+  exists other than `--version` against a new download.
+- **The local interface.** `play` takes no start position: a start at a position is `play` and then `seek`
+  (`position_ms`). Further commands: `skip_next`, `skip_prev`, shuffle and repeat, `add_to_queue` (tracks only),
+  `get_state`, `get_queue`, `get_auth_state`. `position_sync` is sent "whenever the position anchor changes", and a
+  client reckons the position between two of them. A second mode, `--single-track URI`, plays one item and exits.
+- **What this means for an image.** An image or a package of Jukelet may not contain the program, and a copy older
+  than 90 days would not start. The key cannot be shipped either. The household downloads the build, makes a key and
+  pairs the device itself, and a new build must be fetched at least every 90 days. Whether an installer or a timer
+  of the project that downloads from Spotify's address on the household's machine redistributes "directly" the pages
+  do not say; only Spotify can.
+- **Not verified.** Nothing was downloaded, no key was made and no agreement accepted, since each is done in the
+  owner's name. The part of A3 by hand is still to do: install on a Linux machine; drive play, pause, seek, volume
+  and state over the WebSocket; compare `position_sync` with the clock; and the three questions that end the reading
+  above. Not found on the pages: audio quality settings, behaviour offline, several instances or accounts on one
+  machine.
+
 ## R-16 Sonos local control
 
 **Sources** – Sonos's "Connection Security" settings include a UPnP switch (on by default; Sonos calls the
