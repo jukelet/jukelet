@@ -915,6 +915,8 @@ pub enum ModeEnding {
     RanOut,
     /// The configuration no longer has it.
     Removed,
+    /// Another mode started on the station in its place.
+    Replaced,
 }
 
 /// Why a switch of the station's active profile was refused.
@@ -1776,8 +1778,10 @@ impl Core {
             .filter(|entry| self.play_denial_in(&facts, **entry).is_some())
             .copied()
             .collect();
-        let usable =
-            |entry: ItemId| on.usable(entry, &self.behaviours, profile) && !denied.contains(&entry);
+        let mode = self.modes.active(&self.stations[s].key);
+        let usable = |entry: ItemId| {
+            on.usable(entry, &self.behaviours, profile, mode) && !denied.contains(&entry)
+        };
         let finished = |entry: ItemId| {
             (self.progresses.get(profile, entry)).is_some_and(|progress| progress.finished)
         };
@@ -2063,26 +2067,37 @@ impl Core {
     fn start_mode(&mut self, s: usize, mode: ConfigKey, end: rules::ModeEnd) -> Vec<Output> {
         const DAY_MS: u64 = 86_400_000;
         let station = self.stations[s].key.clone();
-        let until_ms = match (end, self.clock.now()) {
-            (rules::ModeEnd::Never, _) => None,
-            // The next time the household's time of day is `minute`: a day after the last time it was.
-            (rules::ModeEnd::At(minute), Some(now)) => {
-                Some(rules::last_at(now.unix_ms, now.offset_s, minute).saturating_add(DAY_MS))
-            }
-            (rules::ModeEnd::After(ms), Some(now)) => {
-                Some(now.unix_ms.saturating_add(u64::from(ms)))
-            }
+        let (until_ms, offset_s) = match (end, self.clock.now()) {
+            (rules::ModeEnd::Never, _) => (None, None),
+            // The next time the household's time of day is `minute`: a day after the last time it was, by the offset
+            // that holds now, which a change of the clocks before then moves (`mode::Active::until`).
+            (rules::ModeEnd::At(minute), Some(now)) => (
+                Some(rules::last_at(now.unix_ms, now.offset_s, minute).saturating_add(DAY_MS)),
+                Some(now.offset_s),
+            ),
+            (rules::ModeEnd::After(ms), Some(now)) => (Some(now.unix_ms.saturating_add(ms)), None),
             (_, None) => return vec![Output::Event(Event::ModeNotStarted { station, mode })],
         };
-        let (from, write) = self.modes.start(&station, mode.clone(), until_ms);
+        let (from, write) = self.modes.start(&station, mode.clone(), until_ms, offset_s);
         self.keep(write);
         let again = from.as_ref() == Some(&mode);
-        let mut outputs = vec![Output::Event(Event::ModeStarted {
+        let mut outputs = Vec::new();
+        // The mode before ends, as it does when it is stopped, so that whoever follows modes sees it end.
+        if let Some(before) = from.clone().filter(|_| !again) {
+            let why = ModeEnding::Replaced;
+            let station = station.clone();
+            outputs.push(Output::Event(Event::ModeEnded {
+                station,
+                mode: before,
+                why,
+            }));
+        }
+        outputs.push(Output::Event(Event::ModeStarted {
             station,
             mode,
             from,
             until_ms,
-        })];
+        }));
         if !again {
             outputs.extend(self.renew_screens(s));
         }
@@ -2155,7 +2170,11 @@ impl Core {
     /// time service reports the time, if it has an end (D158).
     pub fn mode(&self, station: &ConfigKey) -> Option<(&mode::Mode, Option<u64>)> {
         let active = self.modes.of(station)?;
-        Some((self.mode_setups.get(&active.mode)?, active.until_ms))
+        let until_ms = match self.clock.now() {
+            Some(now) => active.until(now.offset_s),
+            None => active.until_ms,
+        };
+        Some((self.mode_setups.get(&active.mode)?, until_ms))
     }
 
     /// The modes of the configuration, in the order of their keys.
@@ -3020,6 +3039,7 @@ impl Core {
                     .collect();
                 let context = Context {
                     profile: Some(&self.stations[s].active),
+                    mode: self.modes.active(&self.stations[s].key),
                     ..Context::default()
                 };
                 let next = next_word(self.behaviours.value(NEXT, &context));
@@ -3043,6 +3063,7 @@ impl Core {
                 let context = Context {
                     profile: Some(&active),
                     item_type: Some(ItemType::Series),
+                    mode: self.modes.active(&self.stations[s].key),
                     ..Context::default()
                 };
                 // The list is the series itself: `series` follows it as `container` does.
@@ -3132,7 +3153,8 @@ impl Core {
     /// output plays it, and the active profile sees it (`core.hidden`, F-SRC-6).
     fn usable(&self, s: usize, entry: ItemId) -> bool {
         let station = &self.stations[s];
-        (self.playback.on(&station.output)).usable(entry, &self.behaviours, &station.active)
+        let mode = self.modes.active(&station.key);
+        (self.playback.on(&station.output)).usable(entry, &self.behaviours, &station.active, mode)
     }
 
     /// The entries of a container's list on the station `s` that its active profile sees, in the order the list shows
@@ -3145,6 +3167,7 @@ impl Core {
             profile: Some(&station.active),
             item_type: entry.item_type,
             item: Some(entry.id),
+            mode: self.modes.active(&station.key),
             ..Context::default()
         };
         let name = |item: &Item, context: &Context| match self.behaviours.value(LABEL, context) {
@@ -3241,7 +3264,12 @@ impl Core {
         let shown = (unlocked.entries.into_iter().enumerate())
             .take_while(|(at, _)| *at <= last)
             .filter(|(_, entry)| {
-                on.usable(*entry, &self.behaviours, &station.active) && !denied.contains(entry)
+                on.usable(
+                    *entry,
+                    &self.behaviours,
+                    &station.active,
+                    self.modes.active(&station.key),
+                ) && !denied.contains(entry)
             });
         let placements = (!back)
             .then(back_placement)
@@ -3315,6 +3343,7 @@ impl Core {
             profile: Some(&self.stations[s].active),
             item_type: entry.item_type,
             item: Some(entry.id),
+            mode: self.modes.active(&self.stations[s].key),
             ..Context::default()
         };
         self.behaviours.value(HIDDEN, &context) == Some(&Value::Boolean(true))
@@ -4016,6 +4045,7 @@ impl Core {
     fn narrows_by_groups(&self, s: usize) -> bool {
         let context = Context {
             profile: Some(&self.stations[s].active),
+            mode: self.modes.active(&self.stations[s].key),
             ..Context::default()
         };
         matches!(self.behaviours.value(LETTER_GROUPS, &context), Some(Value::Text(word)) if word == NARROW)
@@ -4045,6 +4075,7 @@ impl Core {
             profile: Some(&self.stations[s].active),
             item_type: entry.item_type,
             item: Some(entry.id),
+            mode: self.modes.active(&self.stations[s].key),
             ..Context::default()
         };
         match self.behaviours.value(LABEL, &context) {
@@ -5885,7 +5916,7 @@ impl Core {
                 outputs.push(Output::Event(Event::TimerRanOut { station, timer }));
             }
             // A mode whose end came ends, and its station shows what it shows without it (D158).
-            for station in self.modes.ending(now.unix_ms) {
+            for station in self.modes.ending(now.unix_ms, now.offset_s) {
                 if let Some(s) = self.station(&station) {
                     outputs.extend(self.stop_mode(s, None, ModeEnding::RanOut));
                 }

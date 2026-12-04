@@ -126,7 +126,7 @@ fn setup_of(config: &Config, items: Vec<Item>) -> Setup {
         series: Vec::new(),
         collections: Vec::new(),
         trees: config.trees.clone(),
-        modes: Vec::new(),
+        modes: config.modes.clone(),
     }
 }
 
@@ -378,6 +378,25 @@ fn entries_hidden_for_the_profile_are_not_shown() {
         labels(&outputs),
         ["↩", "Strażak Sam", "Wielki pożar", "Finał", "An album"]
     );
+}
+
+/// A mode's values hold for the entries of a tree too, while it is active on the station (rung 10, D157): under one
+/// whose `core.next` is `none`, nothing follows the entry pressed.
+#[test]
+fn a_modes_values_hold_for_the_entries_of_a_tree_while_it_is_active() {
+    let mut core = start(&config(json!({
+        "modes": { "single": { "name": "One at a time", "behaviours": { "core.next": "none" } } }
+    })));
+    core.step(Input::StartMode {
+        station: key("home"),
+        mode: key("single"),
+        end: jukelet_core::rules::ModeEnd::Never,
+    });
+    open_stories(&mut core);
+    let (play, item) = asked(&core.step(press(3))).expect("the entry plays");
+    assert_eq!(item, id(TREE));
+    report(&mut core, play, Transport::Playing);
+    assert_eq!(asked(&ends(&mut core, play)), None);
 }
 
 #[test]

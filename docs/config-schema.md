@@ -1523,10 +1523,12 @@ rules:
 - `rules` are rules as the section `rules` has them, templates included, and bind only on a station where the mode is
   active. Their keys are unique among all rules, the household's and every mode's; they keep no `counter` of their own
   and read the household's, whose count a mode does not change. `scope` is written as for any rule.
-- The condition `{ mode: <mode> }` holds where that mode is active, in `if` and inside `all`, `any` and `not`.
+- The condition `{ mode: <mode> }` holds where that mode is active, in `if` and inside `all`, `any` and `not`; it
+  takes nothing else, as `at-least`.
 - The action `mode.start` takes `mode` and at most one of `until` (a time of day, `HH:MM`: the next such time of the
-  household's day) and `for` (a time, `90s`, `20m`, `2h`). It starts the mode on each station the rule fires on, in
-  place of the one before; started again, the same mode only takes its new end. A mode with an end does not start
+  household's day, as the household reads it then, so that a change of the clocks overnight moves the end with them)
+  and `for` (a time, `90s`, `20m`, `2h`). It starts the mode on each station the rule fires on, in place of the one
+  before, which ends; started again, the same mode only takes its new end. A mode with an end does not start
   before the node has a time, and the rule log says `no-clock`. `mode.stop` stops the active mode; with `mode` only
   if that one is active, `not-running` otherwise.
 - A press does not start or stop a mode: a scene that does either is refused where a key runs it.
@@ -1534,7 +1536,7 @@ rules:
   passed meanwhile ends when the node reads the time. A mode the configuration no longer has ends where it was active.
 - A mode that ends while one of its rules lets an item overrun (row B4) forgets that overrun, so what plays goes on; a
   fade that has begun runs to its stop.
-- The node logs `ModeStarted`, `ModeNotStarted` and `ModeEnded` (stopped, ran out or removed). The API has the query
+- The node logs `ModeStarted`, `ModeNotStarted` and `ModeEnded` (stopped, ran out, replaced or removed). The API has the query
   `station.mode` (the active mode, its end in RFC 3339, and the modes there are) and the commands
   `station.start-mode` (`station`, `mode`, and `until` or `for`; `no-such-mode`, `malformed`, `no-clock`) and
   `station.stop-mode`.

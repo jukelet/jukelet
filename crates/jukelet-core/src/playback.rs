@@ -1351,15 +1351,18 @@ impl<'a> OnOutput<'a> {
     /// Whether an entry of a series plays here for `profile`: the core knows it, it is no container, the output plays
     /// it, and `core.hidden` does not hide it from the profile (F-SRC-6). "Continue series" chooses among these
     /// entries, queues them and counts them on its key, so that its count is full when it has nothing left to play.
+    /// `mode` is the station's active mode, whose values are above the others (rung 10).
     pub(crate) fn usable(
         &self,
         entry: ItemId,
         behaviours: &Behaviours,
         profile: &ConfigKey,
+        mode: Option<&ConfigKey>,
     ) -> bool {
         (self.playback.item(entry)).is_some_and(|known| {
             let context = Context {
                 profile: Some(profile),
+                mode,
                 item_type: known.item_type,
                 item: Some(entry),
                 ..Context::default()

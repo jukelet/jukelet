@@ -8,7 +8,9 @@
 //! count.
 //!
 //! The active mode of every station is kept in the store under the station's key with its end, so that it survives a
-//! restart: a mode whose end has passed meanwhile ends when the time service reports the time again.
+//! restart: a mode whose end has passed meanwhile ends when the time service reports the time again. An end at a time
+//! of day is kept with the household's offset from UTC it was reckoned with, and is the moment the household's time of
+//! day reaches it by the offset that holds then, so that a change of the clocks overnight moves it with them.
 
 use alloc::collections::BTreeMap;
 use alloc::string::{String, ToString};
@@ -41,6 +43,22 @@ pub(crate) struct Active {
     /// stopped.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) until_ms: Option<u64>,
+    /// For an end at a time of day, the household's offset from UTC in seconds that `until_ms` was reckoned with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) offset_s: Option<i32>,
+}
+
+impl Active {
+    /// When it ends, in milliseconds since 1970 in UTC, if the household's offset from UTC is `offset_s` then: an end
+    /// at a time of day moves by as much as the offset changed since it was reckoned.
+    pub(crate) fn until(&self, offset_s: i32) -> Option<u64> {
+        let until_ms = self.until_ms?;
+        let Some(reckoned) = self.offset_s else {
+            return Some(until_ms);
+        };
+        let moved_ms = (i64::from(reckoned) - i64::from(offset_s)) * 1000;
+        Some(until_ms.saturating_add_signed(moved_ms))
+    }
 }
 
 /// The modes active on the stations, by the station's key.
@@ -60,15 +78,20 @@ impl Modes {
         self.active.get(station)
     }
 
-    /// The mode becomes the station's active one until `until_ms`, in place of the one before, which is returned.
-    /// Returns also the write that keeps it.
+    /// The mode becomes the station's active one until `until_ms`, reckoned with the household's offset `offset_s` if
+    /// it is at a time of day, in place of the one before, which is returned. Returns also the write that keeps it.
     pub(crate) fn start(
         &mut self,
         station: &ConfigKey,
         mode: ConfigKey,
         until_ms: Option<u64>,
+        offset_s: Option<i32>,
     ) -> (Option<ConfigKey>, Write) {
-        let active = Active { mode, until_ms };
+        let active = Active {
+            mode,
+            until_ms,
+            offset_s,
+        };
         let write = put(station, &active);
         let before = self.active.insert(station.clone(), active);
         (before.map(|before| before.mode), write)
@@ -84,10 +107,11 @@ impl Modes {
         Some((active.mode, write))
     }
 
-    /// The stations whose active modes end by `now_ms`, in the order of their ends.
-    pub(crate) fn ending(&self, now_ms: u64) -> Vec<ConfigKey> {
+    /// The stations whose active modes end by `now_ms`, when the household's offset from UTC is `offset_s`, in the
+    /// order of their ends.
+    pub(crate) fn ending(&self, now_ms: u64, offset_s: i32) -> Vec<ConfigKey> {
         let mut ending: Vec<(u64, &ConfigKey)> = (self.active.iter())
-            .filter_map(|(station, active)| Some((active.until_ms?, station)))
+            .filter_map(|(station, active)| Some((active.until(offset_s)?, station)))
             .filter(|(until_ms, _)| *until_ms <= now_ms)
             .collect();
         ending.sort();
@@ -149,21 +173,33 @@ mod tests {
     #[test]
     fn a_mode_started_again_replaces_the_one_before_and_survives_a_restore() {
         let mut modes = Modes::default();
-        let (before, _) = modes.start(&key("mia"), key("evening"), None);
+        let (before, _) = modes.start(&key("mia"), key("evening"), None, None);
         assert_eq!(before, None);
-        let (before, write) = modes.start(&key("mia"), key("night"), Some(5_000));
+        let (before, write) = modes.start(&key("mia"), key("night"), Some(5_000), None);
         assert_eq!(before, Some(key("evening")));
         let mut restored = Modes::default();
         assert!(restored.restore(records(vec![write])).is_empty());
         assert_eq!(restored.active(&key("mia")), Some(&key("night")));
-        assert_eq!(restored.ending(4_999), Vec::<ConfigKey>::new());
-        assert_eq!(restored.ending(5_000), vec![key("mia")]);
+        assert_eq!(restored.ending(4_999, 0), Vec::<ConfigKey>::new());
+        assert_eq!(restored.ending(5_000, 3600), vec![key("mia")]);
+    }
+
+    #[test]
+    fn an_end_at_a_time_of_day_moves_with_the_clocks() {
+        let mut modes = Modes::default();
+        // Reckoned an hour ahead of UTC: after the clocks go forward, it comes an hour sooner in UTC, and after they go
+        // back, an hour later.
+        modes.start(&key("mia"), key("evening"), Some(10_000_000), Some(3600));
+        assert_eq!(modes.ending(6_399_999, 7200), Vec::<ConfigKey>::new());
+        assert_eq!(modes.ending(6_400_000, 7200), vec![key("mia")]);
+        assert_eq!(modes.ending(13_599_999, 0), Vec::<ConfigKey>::new());
+        assert_eq!(modes.ending(13_600_000, 0), vec![key("mia")]);
     }
 
     #[test]
     fn a_stopped_mode_is_forgotten_and_a_record_not_read_is_named() {
         let mut modes = Modes::default();
-        modes.start(&key("mia"), key("evening"), None);
+        modes.start(&key("mia"), key("evening"), None, None);
         let (mode, write) = modes.stop(&key("mia")).unwrap();
         assert_eq!(mode, key("evening"));
         assert!(matches!(write, Write::Delete { .. }));
