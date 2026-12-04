@@ -70,6 +70,9 @@ pub enum BadgeKind {
     /// A volume key goes no higher: the volume is at the station's ceiling, which the active profile or a rule sets,
     /// or the volume a key sets is above it (F-RULE-5, ADR 0009). Drawn as the word "max".
     Max,
+    /// A rule does not let the active profile have what the tile stands for: a node of a tree it may not explore
+    /// (F-EXP-7, D124). A press on it is refused with the rule's name.
+    Lock,
 }
 
 /// How an owner badge draws its profile: the profile's emoji, or, for a profile without one, the first letter of its

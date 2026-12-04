@@ -287,6 +287,19 @@ fn cases() -> Vec<(&'static str, Tile, Option<Picture>)> {
         None,
     ));
 
+    // A node of a tree a rule does not let the active profile explore (F-EXP-7, D124): a padlock in the top right corner.
+    cases.push((
+        "badge-lock",
+        Tile {
+            badges: vec![Badge {
+                kind: BadgeKind::Lock,
+                corner: Corner::TopRight,
+            }],
+            ..tile(Some("📻"), "Radio")
+        },
+        None,
+    ));
+
     // Progress on an item's tile (F-PRG-7): finished, and begun, in the top left corner, beside a badge of the top
     // right one.
     let progressed = |kind: BadgeKind| Tile {

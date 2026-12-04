@@ -276,6 +276,12 @@ fn draw(
                     colour: theme.warning,
                     text: false,
                 },
+                // A padlock: a rule keeps it from the active profile.
+                BadgeKind::Lock => Mark {
+                    sign: "🔒",
+                    colour: theme.warning,
+                    text: false,
+                },
                 BadgeKind::Count { .. } | BadgeKind::Max => unreachable!("drawn above"),
                 BadgeKind::Owner { mark, .. } => match mark {
                     OwnerMark::Emoji(emoji) => Mark {
