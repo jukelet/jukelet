@@ -1153,8 +1153,11 @@ impl Core {
     /// Follows the sessions for the counters after a step, and counts what was heard for long enough (D107).
     fn settle_counters(&mut self) -> Vec<Output> {
         let date = self.clock.now().map(|now| now.date);
-        let seen: Vec<counter::Seen<'_>> = (self.playback.sessions())
-            .map(|(output, session)| {
+        let ancestors: Vec<Vec<ItemId>> = (self.playback.sessions())
+            .map(|(_, session)| self.playback.ancestors(session.item()))
+            .collect();
+        let seen: Vec<counter::Seen<'_>> = (self.playback.sessions().zip(&ancestors))
+            .map(|((output, session), ancestors)| {
                 let item = session.item();
                 counter::Seen {
                     output,
@@ -1163,6 +1166,7 @@ impl Core {
                     played: rules::Played {
                         item,
                         item_type: self.playback.item(item).and_then(|known| known.item_type),
+                        ancestors,
                         through: self.playback.through(item),
                     },
                     heard: session.state() == SessionState::Playing,
