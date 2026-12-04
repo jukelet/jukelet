@@ -497,6 +497,8 @@ fn the_blocked_interactions_of_a_station() {
     let at = |position: u64, what: Blocking| Interaction {
         position,
         at: "2026-12-01T19:04:05Z".into(),
+        // The time service's confidence; none in an entry of a node before 0.3.
+        confidence: (position == 1).then_some(jukelet_api::rules::Confidence::Trusted),
         what,
     };
     is_written_as(
@@ -524,11 +526,107 @@ fn the_blocked_interactions_of_a_station() {
         json!({
             "station": "living-room",
             "blocked": [
-                { "position": 1, "at": "2026-12-01T19:04:05Z",
+                { "position": 1, "at": "2026-12-01T19:04:05Z", "confidence": "trusted",
                   "what": { "kind": "wrong-pin", "profile": "leo", "surface": "desk", "failures": 3 } },
                 { "position": 2, "at": "2026-12-01T19:04:05Z", "what": { "kind": "locked", "seconds": 300 } },
                 { "position": 3, "at": "2026-12-01T19:04:05Z", "what": { "kind": "refused", "profile": "leo" } },
             ],
         }),
+    );
+}
+
+#[test]
+fn the_rule_log() {
+    use jukelet_api::rules::{
+        Confidence, Log, LogEntry, Logged, Outcome, RefusedBecause, Restricted, RuleDid, Skipped,
+    };
+    assert_eq!(Log::NAME, "rules.log");
+    assert_eq!(Log::KIND, Kind::Query);
+    is_written_as(
+        &Log {
+            after: Some(7),
+            station: Some("hall".parse().unwrap()),
+            rule: None,
+        },
+        json!({ "after": 7, "station": "hall" }),
+    );
+    let key = |key: &str| key.parse().unwrap();
+    is_written_as(
+        &Logged {
+            entries: vec![
+                LogEntry {
+                    position: 8,
+                    at: Some("2026-12-04T19:00:00Z".into()),
+                    confidence: Some(Confidence::Trusted),
+                    what: RuleDid::Fired {
+                        rule: key("evening"),
+                        station: key("hall"),
+                    },
+                },
+                LogEntry {
+                    position: 9,
+                    at: Some("2026-12-04T19:00:00Z".into()),
+                    confidence: Some(Confidence::Uncertain),
+                    what: RuleDid::Acted {
+                        rule: key("evening"),
+                        station: key("hall"),
+                        action: "volume.set".into(),
+                        outcome: Outcome::Held {
+                            to: 30,
+                            rule: Some(key("quiet")),
+                        },
+                    },
+                },
+                LogEntry {
+                    position: 10,
+                    at: None,
+                    confidence: None,
+                    what: RuleDid::Acted {
+                        rule: key("sleep"),
+                        station: key("hall"),
+                        action: "timer.start".into(),
+                        outcome: Outcome::Refused {
+                            reason: RefusedBecause::NoClock,
+                            rule: None,
+                        },
+                    },
+                },
+                LogEntry {
+                    position: 11,
+                    at: Some("2026-12-04T20:10:00Z".into()),
+                    confidence: Some(Confidence::Trusted),
+                    what: RuleDid::ScheduleSkipped {
+                        rule: key("evening"),
+                        moment: "2026-12-04T19:00:00Z".into(),
+                        why: Skipped::Late,
+                    },
+                },
+                LogEntry {
+                    position: 12,
+                    at: Some("2026-12-04T20:11:00Z".into()),
+                    confidence: Some(Confidence::Trusted),
+                    what: RuleDid::Restricted {
+                        rule: key("quiet"),
+                        station: key("hall"),
+                        command: Restricted::Volume { to: None },
+                    },
+                },
+            ],
+        },
+        json!({ "entries": [
+            { "position": 8, "at": "2026-12-04T19:00:00Z", "confidence": "trusted",
+              "what": { "kind": "fired", "rule": "evening", "station": "hall" } },
+            { "position": 9, "at": "2026-12-04T19:00:00Z", "confidence": "uncertain",
+              "what": { "kind": "acted", "rule": "evening", "station": "hall", "action": "volume.set",
+                        "outcome": { "result": "held", "to": 30, "rule": "quiet" } } },
+            { "position": 10,
+              "what": { "kind": "acted", "rule": "sleep", "station": "hall", "action": "timer.start",
+                        "outcome": { "result": "refused", "reason": "no-clock" } } },
+            { "position": 11, "at": "2026-12-04T20:10:00Z", "confidence": "trusted",
+              "what": { "kind": "schedule-skipped", "rule": "evening", "moment": "2026-12-04T19:00:00Z", "why": "late" } },
+            { "position": 12, "at": "2026-12-04T20:11:00Z", "confidence": "trusted",
+              "what": { "kind": "restricted", "rule": "quiet", "station": "hall",
+                        "command": { "command": "volume" } } }
+        ] }),
     );
 }

@@ -127,3 +127,180 @@ pub struct ItemVerdict {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub badge: Option<String>,
 }
+
+/// `rules.log`: what the household's rules did (F-RULE-6, D104), oldest first, as the node journals it with the time
+/// service's time and its confidence: the rules that fired, each action and what became of it, the schedules
+/// skipped, the chains of rules cut, the timers that ran out, and the presses a rule restricted. A node keeps every
+/// entry of the last 90 days and older ones only while it has no more than a thousand in all, and keeps them only with
+/// a state folder. `after` gives only those after a position an earlier answer gave; `station` and `rule` give only
+/// those of that station or rule; at most a hundred come in one answer.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+#[schemars(rename = "RulesLog")]
+pub struct Log {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<String>")]
+    pub station: Option<ConfigKey>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<String>")]
+    pub rule: Option<ConfigKey>,
+}
+
+impl Operation for Log {
+    const NAME: &'static str = "rules.log";
+    const KIND: Kind = Kind::Query;
+    type Output = Logged;
+}
+
+/// Entries of the rule log.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct Logged {
+    pub entries: Vec<LogEntry>,
+}
+
+/// An entry of the rule log: its position in the journal; when, in UTC as RFC 3339 writes it, with the confidence of
+/// that time, both missing for what happened before the node read a clock; and what.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct LogEntry {
+    pub position: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confidence: Option<Confidence>,
+    pub what: RuleDid,
+}
+
+/// How far a time can be relied on (ADR 0018).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum Confidence {
+    /// From a synchronised clock.
+    Trusted,
+    /// The last known time moved on by running time, or a clock that is not synchronised.
+    Uncertain,
+}
+
+/// What a rule did, or what was done to it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum RuleDid {
+    /// A rule's trigger fired on the station.
+    Fired {
+        #[schemars(with = "String")]
+        rule: ConfigKey,
+        #[schemars(with = "String")]
+        station: ConfigKey,
+    },
+    /// One action of a rule that fired, by its name in the configuration (`volume.set`), and what became of it.
+    Acted {
+        #[schemars(with = "String")]
+        rule: ConfigKey,
+        #[schemars(with = "String")]
+        station: ConfigKey,
+        action: String,
+        outcome: Outcome,
+    },
+    /// A rule's schedule did not fire at the moment, in UTC as RFC 3339 writes it: the time was `uncertain`, or the
+    /// moment was longer ago than its `catch-up` (`late`).
+    ScheduleSkipped {
+        #[schemars(with = "String")]
+        rule: ConfigKey,
+        moment: String,
+        why: Skipped,
+    },
+    /// A rule set off by too many rules in a row was not fired.
+    ChainCut {
+        #[schemars(with = "String")]
+        rule: ConfigKey,
+        #[schemars(with = "String")]
+        station: ConfigKey,
+    },
+    /// A timer of the station ran out.
+    TimerRanOut {
+        #[schemars(with = "String")]
+        station: ConfigKey,
+        timer: String,
+    },
+    /// A press on the station asked for something a rule restricts.
+    Restricted {
+        #[schemars(with = "String")]
+        rule: ConfigKey,
+        #[schemars(with = "String")]
+        station: ConfigKey,
+        command: Restricted,
+    },
+}
+
+/// Why a schedule did not fire.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum Skipped {
+    Uncertain,
+    Late,
+}
+
+/// What became of an action.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "result", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum Outcome {
+    /// It was done.
+    Done,
+    /// A volume was held to a ceiling: that of `rule`, or of the active profile without one.
+    Held {
+        to: u8,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(with = "Option<String>")]
+        rule: Option<ConfigKey>,
+    },
+    /// It was not done: why, and the rule that refused it, if one did.
+    Refused {
+        reason: RefusedBecause,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(with = "Option<String>")]
+        rule: Option<ConfigKey>,
+    },
+}
+
+/// Why an action was not done.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum RefusedBecause {
+    /// A rule denies it to the active profile.
+    Restricted,
+    /// The item is not one the node knows.
+    UnknownItem,
+    /// The output is not attached.
+    OutputUnavailable,
+    /// The item cannot reach the output.
+    NotPlayable,
+    /// The item needs a connection that is away.
+    Offline,
+    /// The volume is at the ceiling already.
+    AtCeiling,
+    /// The volume is at 0 already.
+    Silent,
+    /// The output has not said its volume.
+    VolumeUnknown,
+    /// A timer needs the time, and the node has not read a clock.
+    NoClock,
+}
+
+/// What a press asked for that a rule restricted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "command", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum Restricted {
+    /// To play the item, which the rule denies.
+    Play {
+        #[schemars(with = "String")]
+        item: ItemId,
+    },
+    /// To raise the volume, which the rule's ceiling refused, or held to `to`.
+    Volume {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to: Option<u8>,
+    },
+}

@@ -276,6 +276,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/queries/rules.log": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** `rules.log`: what the household's rules did (F-RULE-6, D104), oldest first, as the node journals it with the time service's time and its confidence: the rules that fired, each action and what became of it, the schedules skipped, the chains of rules cut, the timers that ran out, and the presses a rule restricted */
+        get: operations["rules.log"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/queries/screen.users": {
         parameters: {
             query?: never;
@@ -317,7 +334,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** `station.blocked`: the interactions a station blocked (S-09, F-RULE-5, D31 of the plan of 0.2): wrong PINs, the locks they set and the presses refused while switching was locked, oldest first, as the node journals them with the time it had */
+        /** `station.blocked`: the interactions a station blocked (S-09, F-RULE-5, D31 of the plan of 0.2): wrong PINs, the locks they set and the presses refused while switching was locked, oldest first, as the node journals them with the time service's time and its confidence (D104 of the plan of 0.3) */
         get: operations["station.blocked"];
         put?: never;
         post?: never;
@@ -388,9 +405,9 @@ export interface components {
         /**
          * @description `station.blocked`: the interactions a station blocked (S-09, F-RULE-5, D31 of the plan of 0.2): wrong PINs, the
          *     locks they set and the presses refused while switching was locked, oldest first, as the node journals them with
-         *     the time it had. A node keeps every one of the last 90 days and older ones only while it has no more than a
-         *     thousand in all, and keeps them only with a state folder. `after` gives only those after a position an earlier
-         *     answer gave; at most a hundred come in one answer.
+         *     the time service's time and its confidence (D104 of the plan of 0.3). A node keeps every one of the last 90 days
+         *     and older ones only while it has no more than a thousand in all, and keeps them only with a state folder. `after`
+         *     gives only those after a position an earlier answer gave; at most a hundred come in one answer.
          */
         Blocked: {
             /** Format: uint64 */
@@ -424,6 +441,8 @@ export interface components {
             /** @description The edits, made in this order. */
             edits: components["schemas"]["Edit"][];
         };
+        /** @description How far a time can be relied on (ADR 0018). */
+        Confidence: "trusted" | "uncertain";
         /** @description A counter's count for the profile today (F-RULE-1). */
         CounterCount: {
             /**
@@ -628,11 +647,13 @@ export interface components {
          */
         Gesture: "press" | "long-press" | "double-press";
         /**
-         * @description An interaction the station blocked: its position in the journal, when, as the node's clock had it, in UTC as RFC
-         *     3339 writes it, and what it was.
+         * @description An interaction the station blocked: its position in the journal; when, as the time service had it, in UTC as RFC
+         *     3339 writes it, with the confidence of that time, which is missing for the system's time before the node read a
+         *     clock and for entries a node wrote before 0.3; and what it was.
          */
         Interaction: {
             at: string;
+            confidence?: components["schemas"]["Confidence"] | null;
             /** Format: uint64 */
             position: number;
             what: components["schemas"]["Blocking"];
@@ -677,6 +698,21 @@ export interface components {
          *     key that has a double press waits to see whether a second press follows.
          */
         Live: ("idle" | "starting" | "playing" | "paused" | "refused" | "failed") | "pressed";
+        /**
+         * @description An entry of the rule log: its position in the journal; when, in UTC as RFC 3339 writes it, with the confidence of
+         *     that time, both missing for what happened before the node read a clock; and what.
+         */
+        LogEntry: {
+            at?: string | null;
+            confidence?: components["schemas"]["Confidence"] | null;
+            /** Format: uint64 */
+            position: number;
+            what: components["schemas"]["RuleDid"];
+        };
+        /** @description Entries of the rule log. */
+        Logged: {
+            entries: components["schemas"]["LogEntry"][];
+        };
         /** @description From the server: something the client follows has changed. */
         Message: {
             event: components["schemas"]["Event"];
@@ -706,6 +742,22 @@ export interface components {
         /** @description `playback.now-playing`: what Jukelet is playing on an output. */
         NowPlaying: {
             output: string;
+        };
+        /** @description What became of an action. */
+        Outcome: {
+            /** @constant */
+            result: "done";
+        } | {
+            /** @constant */
+            result: "held";
+            rule?: string | null;
+            /** Format: uint8 */
+            to: number;
+        } | {
+            reason: components["schemas"]["RefusedBecause"];
+            /** @constant */
+            result: "refused";
+            rule?: string | null;
         };
         /** @description The overrides of the managed layer. */
         Overridden: {
@@ -794,6 +846,8 @@ export interface components {
         Refresh: {
             series: string;
         };
+        /** @description Why an action was not done. */
+        RefusedBecause: "restricted" | "unknown-item" | "output-unavailable" | "not-playable" | "offline" | "at-ceiling" | "silent" | "volume-unknown" | "no-clock";
         /**
          * @description `series.restart`: start a series again for a profile (D65): every entry it began starts from its beginning,
          *     unfinished.
@@ -801,6 +855,53 @@ export interface components {
         Restart: {
             profile: string;
             series: string;
+        };
+        /** @description What a press asked for that a rule restricted. */
+        Restricted: {
+            /** @constant */
+            command: "play";
+            item: string;
+        } | {
+            /** @constant */
+            command: "volume";
+            /** Format: uint8 */
+            to?: number | null;
+        };
+        /** @description What a rule did, or what was done to it. */
+        RuleDid: {
+            /** @constant */
+            kind: "fired";
+            rule: string;
+            station: string;
+        } | {
+            action: string;
+            /** @constant */
+            kind: "acted";
+            outcome: components["schemas"]["Outcome"];
+            rule: string;
+            station: string;
+        } | {
+            /** @constant */
+            kind: "schedule-skipped";
+            moment: string;
+            rule: string;
+            why: components["schemas"]["Skipped"];
+        } | {
+            /** @constant */
+            kind: "chain-cut";
+            rule: string;
+            station: string;
+        } | {
+            /** @constant */
+            kind: "timer-ran-out";
+            station: string;
+            timer: string;
+        } | {
+            command: components["schemas"]["Restricted"];
+            /** @constant */
+            kind: "restricted";
+            rule: string;
+            station: string;
         };
         /** @description A restriction that applies. */
         RuleRestriction: {
@@ -851,6 +952,20 @@ export interface components {
             "volume-ceiling": number;
             /** @description The rule whose `volume.max` the ceiling is; none when it is the profile's own. */
             "volume-ceiling-rule"?: string | null;
+        };
+        /**
+         * @description `rules.log`: what the household's rules did (F-RULE-6, D104), oldest first, as the node journals it with the time
+         *     service's time and its confidence: the rules that fired, each action and what became of it, the schedules
+         *     skipped, the chains of rules cut, the timers that ran out, and the presses a rule restricted. A node keeps every
+         *     entry of the last 90 days and older ones only while it has no more than a thousand in all, and keeps them only with
+         *     a state folder. `after` gives only those after a position an earlier answer gave; `station` and `rule` give only
+         *     those of that station or rule; at most a hundred come in one answer.
+         */
+        RulesLog: {
+            /** Format: uint64 */
+            after?: number | null;
+            rule?: string | null;
+            station?: string | null;
         };
         /** @description `surface.screen`: what a surface shows now. */
         Screen: {
@@ -914,6 +1029,11 @@ export interface components {
              */
             screen: string;
         };
+        /**
+         * @description Why a schedule did not fire.
+         * @enum {string}
+         */
+        Skipped: "uncertain" | "late";
         /** @description The state of what is playing. */
         State: ("playing" | "paused") | "starting";
         /** @description A station of the node, as `node.overview` describes it. */
@@ -1498,6 +1618,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RulesExplained"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "rules.log": {
+        parameters: {
+            query?: {
+                after?: number | null;
+                rule?: string | null;
+                station?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Logged"];
                 };
             };
             /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */

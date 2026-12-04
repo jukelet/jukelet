@@ -5,6 +5,7 @@
 mod common;
 
 use common::*;
+use jukelet_api::rules::{Confidence, Outcome, RuleDid};
 use jukelet_core::Event;
 use jukelet_host::clock::{Clock, WallClock};
 use jukelet_host::node::{Node, READ_CLOCK_EVERY};
@@ -141,4 +142,14 @@ fn a_trigger_of_inactivity_fires_on_a_node_while_nothing_else_waits() {
         );
     }
     assert!(fired, "the rule fired within 25 minutes of playing");
+    // The rule log has it, with the time service's time (D104).
+    let log = node.rules_log(&jukelet_api::rules::Log::default()).unwrap();
+    let entry = (log.entries.iter())
+        .find(|entry| matches!(&entry.what, RuleDid::Fired { rule, .. } if rule.to_string() == "sleep"))
+        .expect("the rule log says the rule fired");
+    assert_eq!(entry.confidence, Some(Confidence::Trusted));
+    assert!(log.entries.iter().any(|entry| matches!(
+        &entry.what,
+        RuleDid::Acted { action, outcome: Outcome::Done, .. } if action == "playback.stop"
+    )));
 }
