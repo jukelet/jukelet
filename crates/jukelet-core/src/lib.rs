@@ -1143,11 +1143,11 @@ impl Core {
         if self.rules.is_empty() {
             return None;
         }
-        let known = self.playback.item(item);
+        let ancestors = self.playback.ancestors(item);
         let played = rules::Played {
             item,
-            item_type: known.and_then(|known| known.item_type),
-            ancestors: known.map_or(&[], |known| known.ancestors.as_slice()),
+            item_type: self.playback.item(item).and_then(|known| known.item_type),
+            ancestors: &ancestors,
             through: self.playback.through(item),
         };
         self.rules.denial(&self.facts(s, profile), &played)
