@@ -28,7 +28,7 @@ project owner accepts them.
 | [0021](0021-announcements-and-speech.md) | Announcements and speech | A strategy chain per output, limited by content policy – **accepted** 2026-12-03 |
 | [0022](0022-tile-rendering.md) | Tile rendering | A portable pure-Rust renderer from a tile description – **accepted** 2026-11-29 |
 | [0023](0023-authentication-and-authorisation.md) | Authentication and authorisation | Setup code, users, scoped tokens, confirmation outside the conversation |
-| [0024](0024-internationalisation.md) | Internationalisation | Fluent messages across core, WebUI, plugins and packs – **accepted** 2026-12-03 |
+| [0024](0024-internationalisation.md) | Internationalisation | Fluent messages across core, WebUI, plugins and packs – **accepted** 2026-12-03, its portable core changed by ADR 0034 |
 | [0025](0025-platform-support-tiers.md) | Platform support tiers | Three tiers; Linux is tier 1 |
 | [0026](0026-licence.md) | Licence | MIT or Apache-2.0 for code, CC BY 4.0 for documentation – **accepted** 2026-11-29 |
 | [0027](0027-rust-form-of-the-plugin-contract.md) | Rust form of the plugin contract | Traits written by hand next to the WIT, compared with it by a test – **accepted** 2026-11-29 |
@@ -38,6 +38,7 @@ project owner accepts them.
 | [0031](0031-https-client.md) | The node's HTTPS client | ureq 3 with rustls and ring, the system's certificates; the stream proxy and the sources that fetch – **accepted** 2026-12-01 |
 | [0032](0032-tree-provider-port.md) | The tree provider port in the plugin contract | Child nodes and entries apart, names as text until ADR 0024, a world of its own beside `source-plugin`; changes ADR 0016's port – **accepted** 2026-12-03 |
 | [0033](0033-trusted-time-replaces-uncertain-time-ahead.md) | Trusted time replaces an uncertain time that is ahead of it | Once, with the household date; a time that was ever trusted never goes back; changes ADR 0018 – **accepted** 2026-12-03 |
+| [0034](0034-messages-formatted-on-hosts.md) | Messages are formatted on hosts | The core says a message key and its values; hosts format with Fluent; the Embedded variant formats only the core's own messages, without speech; changes ADR 0024 – **accepted** 2026-12-04 |
 
 ADRs 0002 to 0019 cover the list required by `bootstrap-prompt.md` section 4.6; 0020 to 0026 were added because
 other decisions depend on them. ADR 0027 was added during milestone M0, when the plugin contract first met its tools.
