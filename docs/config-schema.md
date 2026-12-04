@@ -442,11 +442,77 @@ layer, document and position of the offending value.
 
 ## 9. Migration from the PoC (C-16)
 
-A script maps the PoC's `config.yaml` to this schema: genres become screens, artists and `items` become
-placements and nested screens, `continue` becomes `core.next` at the matching rung, the artist settings become
-`core.on-enter` and related behaviours, `track_icons` and episode labels become item overrides, `daily_limit`
-becomes a rule from the daily-count template, `file:` and `stream:` entries become items of the local-files and
-radio sources. It is used on the reference household during 0.x and is not part of the 1.0 product.
+The program `jukelet-poc-migration` in `tools/poc-migration` (row F1 of [`plan-0.4.md`](plan-0.4.md), D92) reads the
+PoC's `config.yaml` and writes documents of the layer `files`. It is used on the reference household during 0.x and
+is not part of the 1.0 product; `CONTRIBUTING.md` says how it is run. It only reads the PoC's file, and it replaces
+no file of an earlier run unless it is told to: what it wrote is hand-written from then on (ADR 0005).
+
+It writes four files into the folder it is given:
+
+| File | What it holds |
+|---|---|
+| `household.yaml` | `household`, `sources`, `outputs`, `stations`, `profiles`, `templates`, `behaviours`, `collections`, `speech` and `rules` |
+| `screens.yaml` | `screens`: the main screen, one for each genre, one for each collection inside a genre |
+| `migration-pending.yaml.txt` | What the PoC's file holds and the two documents do not hold yet, one element each with where it comes from (`from`), where it belongs (`at`), the `reason`, what it waits for (`waits-for`), and what is to be written there (`write`) in this schema's form where the draft fixes one. It is YAML and no document: the layer reads files that end in `.yaml` or `.yml` |
+| `migration-report.txt` | What was carried over, by kind and number; every pending element with its reason; and what a person must know or do. The program prints it too |
+
+Nothing of the PoC's file is left out unsaid: a key its loader does not read is an error with its line, what its
+loader refuses is refused, and whatever is read is in a document, in the pending file or in a note of the report.
+
+What becomes what:
+
+| The PoC | Jukelet |
+|---|---|
+| The main screen's fixed keys: previous, play and pause, next, volume down and up, the heart, liked tracks | Placements of the screen `home` with `playback.previous`, `playback.play-pause`, `playback.next`, `volume.step`, `favourite.toggle`, and the collection `favourites` (`favourites-of: profile`), which holds Jukelet's own favourites and not the account's |
+| "Back" as the first key of every other screen | The template `main` with the slot `back`, as `household.layout-template` |
+| `main.title` | The name of the screen `home` |
+| `main.layout` | Nothing: a surface's grid is its device's. Said in the report |
+| A genre, with `label`, `icon` and `image` | A screen keyed by the genre's key as a word (`fairy_tales` is `fairy-tales`) and a placement of `home` that opens it, in the file's order |
+| An entry with `items` (a collection) | A screen `<screen>-<entry>` and a placement that opens it, to any depth |
+| An entry with `file` | A placement with `item: { source: files, path }`; the source `files` is `local-files` with the media folder as its root |
+| An entry with `stream` | A station of the source `radio` (`directory: false`) and a placement with `item: { source: radio, path: station/<key> }`; two entries with one address share a station |
+| `icon` and `image` | `icon: { emoji, file }`. A picture is named by the path the PoC has it at, and copied on request; an entry's emoji is shown in place of its picture, as in the PoC, and a genre's stands in for it |
+| `continue: none` on a genre, a collection or an entry | `behaviours: { core.next: none }` on the screen or the placement |
+| `daily_limit: true` with the limit and the grace period of the PoC's settings page | One rule `daily-limit` of the template `daily-count-limit`, `scope: household`, whose `items` are the local files and stations of every genre with the limit; the words a refused press hears as its `say`, and their recording in `speech.recorded` |
+| The highest volume and the volume step of the PoC's environment | `profiles.<profile>.volume.max` and the `by` of the volume keys |
+| The speaker of the PoC's environment | The output `sonos` and the station `jukebox` with one `streamdeck` surface |
+| `settings.playlist.autoplay: true` | `behaviours.playlist.core.on-enter: play` |
+
+The PoC has no profiles: the documents have one, which every key is for.
+
+What waits, and for what; each is an element of the pending file:
+
+| The PoC | Why it waits | Waits for |
+|---|---|---|
+| An entry with `track_id`, `episode_id`, `show_id` or `spotify_id` | The item is `{ source: spotify, uri: "spotify:<kind>:<id>" }`, as section 4 writes it; the program has no Spotify source, and a node does not apply a configuration that names a plugin it does not have | Rows B2 to C2 of `plan-0.4.md` |
+| An entry with a name only | The PoC searches Spotify for it each time it builds the screen; a placement names its item | Rows B2 to C2; the migration looks nothing up |
+| `track_icons` and `episodes` | They are overrides of items (`core.icon`, `core.label`, `core.hidden`), keyed by an identifier that is derived from what the source calls the item | Row C1 |
+| The artist settings (`autoplay`, `allow_navigation`, `show_albums`, `show_top_tracks`, `top_tracks_limit`) | No behaviour says what an artist's key does or what its screen shows | Rows C1 and E1; top tracks are for the parity list (D94) |
+| `continue: group` and `continue: artist` | `core.next` has no such value | Row C2 (D32) |
+| `continue: album` | No value of `core.next` continues a key of a library screen with its album | The parity list (D94) |
+| The keys "followed artists" and "my playlists", and favourites kept in the account | They are the account's library | Rows C2 and E1 |
+| The items of Spotify that the limit counts | They are added to the rule's `items` when they are written. A limit whose items all wait is not written, since a limit without items counts everything | Rows B2 to C2 |
+| A picture at an address, an absolute path or of another kind than PNG and JPEG | Section 10: pictures are files of the configuration's folder | The household; remote pictures are in no row |
+
+A screen that has nothing to press until its items are written, and every screen that only leads to such screens,
+is left out of `profiles.<profile>.screens`, which hides it and the keys that open it, as the PoC hides a genre of
+which nothing plays; the report names them.
+
+With `--spotify write` the items of Spotify are written into the documents instead, with a source `spotify`. `jukelet
+config check` accepts that today, because it does not know which plugins a node has; no node applies it. Which of
+the two is the default is a decision of `plan-0.4.md`, section 2.
+
+What this section said before the program was written, and what changed (2026-12-04):
+
+- "Artists and `items` become placements and nested screens": collections do; artists wait for the Spotify source.
+- "`continue` becomes `core.next` at the matching rung": only `none` has a value today.
+- "The artist settings become `core.on-enter` and related behaviours": they wait, since `core.on-enter` does not
+  apply to an artist; only the playlist setting is written.
+- "`track_icons` and episode labels become item overrides": they will, once a Spotify source says the identifiers.
+- "`daily_limit` becomes a rule from the daily-count template": it does. The number and the grace period are not in
+  `config.yaml`, and neither are the speaker, the media folder, the volume ceiling and step, or the words of the
+  limit's message; the program takes each as an option, with the PoC's own defaults.
+- The PoC counts each different story once a day, and the template counts every listening (D106); the report says so.
 
 ## 10. Schema 1 as built
 
