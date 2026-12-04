@@ -2899,6 +2899,18 @@ impl Node {
             let part = match &pending.found[index] {
                 Some(found) => {
                     whole &= found.iter().all(|prefix| prefix.done && !prefix.cut);
+                    if !found.iter().all(|prefix| prefix.done) {
+                        let key = asked.node.as_deref().unwrap_or_default();
+                        self.log.push(format!(
+                            "the tree of source '{}' did not search the node '{key}' for {} within {} s; \
+                             what it found so far is shown, and what was listed",
+                            asked.source,
+                            (pending.prefixes.iter().map(|prefix| format!("'{prefix}'")))
+                                .collect::<Vec<_>>()
+                                .join(", "),
+                            LISTING_WAIT.as_secs()
+                        ));
+                    }
                     let mut entries: Vec<Listed> = Vec::new();
                     for prefix in found {
                         let fresh = (prefix.entries.iter()).filter(|entry| {
@@ -5104,8 +5116,9 @@ fn prefixed(
             };
             // A page that is asked costs a request, whatever it answers.
             instance.budget.spend();
+            // The cursor stays until a page is answered, so that a page that waits is asked again, not the first.
             let page = Page {
-                cursor: found.cursor.take(),
+                cursor: found.cursor.clone(),
                 limit: ENTRIES_AT_ONCE,
             };
             let listed = match tree.entries_by_prefix(key.to_owned(), prefix.clone(), page) {
@@ -5114,22 +5127,26 @@ fn prefixed(
                 Err(error) => return Err(failed(error)),
             };
             let empty = listed.items.is_empty();
+            let mut left = false;
             for entry in listed.items {
                 if found.entries.len() == ENTRIES {
+                    left = true;
                     break;
                 }
                 found.entries.push(listed_entry(&kind, source, entry, said));
             }
             match listed.next {
                 Some(next) if !empty && found.entries.len() < ENTRIES => found.cursor = Some(next),
-                Some(_) if !empty => {
-                    said.push(format!(
-                        "node '{key}': only the first {ENTRIES} entries found for '{prefix}' are listed"
-                    ));
+                next => {
+                    // What a page had beyond the limit, or a further page, is left out.
+                    if left || (next.is_some() && !empty) {
+                        said.push(format!(
+                            "node '{key}': only the first {ENTRIES} entries found for '{prefix}' are listed"
+                        ));
+                        found.cut = true;
+                    }
                     found.done = true;
-                    found.cut = true;
                 }
-                _ => found.done = true,
             }
         }
     }
@@ -5189,16 +5206,19 @@ fn page(
             let listed = tree.child_nodes(key.to_owned(), page).map_err(failed)?;
             let empty = listed.nodes.is_empty();
             progress.nodes.extend(listed.nodes.into_iter().map(named));
+            let left = progress.nodes.len() > ENTRIES;
             progress.next = match listed.next {
                 Some(next) if !empty && progress.nodes.len() < ENTRIES => Next::Nodes(next),
-                Some(_) if !empty => {
-                    said.push(format!(
-                        "node '{key}': only its first {ENTRIES} child nodes are listed"
-                    ));
-                    progress.cut = true;
+                next => {
+                    // What a page had beyond the limit, or a further page, is left out.
+                    if left || (next.is_some() && !empty) {
+                        said.push(format!(
+                            "node '{key}': only its first {ENTRIES} child nodes are listed"
+                        ));
+                        progress.cut = true;
+                    }
                     Next::Entries(None)
                 }
-                _ => Next::Entries(None),
             };
             progress.nodes.truncate(ENTRIES);
         }
@@ -5209,8 +5229,10 @@ fn page(
             };
             let listed = tree.entries(key.to_owned(), page).map_err(failed)?;
             let empty = listed.items.is_empty();
+            let mut left = false;
             for entry in listed.items {
                 if progress.entries.len() == ENTRIES {
+                    left = true;
                     break;
                 }
                 let entry = listed_entry(&kind, source, entry, said);
@@ -5220,14 +5242,16 @@ fn page(
                 Some(next) if !empty && progress.entries.len() < ENTRIES => {
                     Next::Entries(Some(next))
                 }
-                Some(_) if !empty => {
-                    said.push(format!(
-                        "node '{key}': only its first {ENTRIES} entries are listed"
-                    ));
-                    progress.cut = true;
+                next => {
+                    // What a page had beyond the limit, or a further page, is left out.
+                    if left || (next.is_some() && !empty) {
+                        said.push(format!(
+                            "node '{key}': only its first {ENTRIES} entries are listed"
+                        ));
+                        progress.cut = true;
+                    }
                     Next::Done
                 }
-                _ => Next::Done,
             };
         }
         Next::Done => {}

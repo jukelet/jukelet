@@ -233,6 +233,8 @@ struct Remote {
     waiting: Rc<std::cell::Cell<u32>>,
     paged: Rc<std::cell::Cell<usize>>,
     entries_away: Rc<std::cell::Cell<bool>>,
+    searching: Rc<std::cell::Cell<u32>>,
+    short: Rc<std::cell::Cell<bool>>,
 }
 
 impl Remote {
@@ -315,6 +317,10 @@ impl TreeProvider for Remote {
         if self.entries_away.get() {
             return Err(Error::Unreachable("the entries do not come".into()));
         }
+        let mut page = page;
+        if self.short.get() {
+            page.limit -= 1;
+        }
         self.reach()?.entries(key, page)
     }
     fn entries_by_prefix(
@@ -323,6 +329,11 @@ impl TreeProvider for Remote {
         prefix: String,
         page: jukelet_plugin_api::types::Page,
     ) -> Result<jukelet_plugin_api::types::ItemPage, Error> {
+        self.paged.set(self.paged.get() + 1);
+        if page.cursor.is_some() && self.searching.get() > 0 {
+            self.searching.set(self.searching.get() - 1);
+            return Err(Error::Timeout);
+        }
         self.reach()?.entries_by_prefix(key, prefix, page)
     }
 }
@@ -347,6 +358,12 @@ pub struct Simulators {
     /// While set, the trees list child nodes but not entries, as a directory whose categories the plugin has and
     /// whose stations come over the network.
     pub entries_away: Rc<std::cell::Cell<bool>>,
+    /// How many more times the trees answer `timeout` when asked for a further page of what a prefix finds, as a
+    /// directory that answers its first page from what it keeps and the rest over the network.
+    pub searching: Rc<std::cell::Cell<u32>>,
+    /// While set, the trees answer a page of entries one short of what is asked, as a provider whose pages are of a
+    /// size of its own.
+    pub short: Rc<std::cell::Cell<bool>>,
     pub fickle: RefCell<Option<Rc<RefCell<FickleState>>>>,
     pub output: RefCell<Option<Rc<RefCell<SimulatedOutput>>>>,
     pub surface: RefCell<Option<Rc<RefCell<VirtualSurface>>>>,
@@ -368,6 +385,8 @@ impl Plugins for Simulators {
                     waiting: self.waiting.clone(),
                     paged: self.paged.clone(),
                     entries_away: self.entries_away.clone(),
+                    searching: self.searching.clone(),
+                    short: self.short.clone(),
                 }))
             }
             _ => Err("this program has no such source plugin".into()),
