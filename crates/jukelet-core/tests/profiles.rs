@@ -227,7 +227,7 @@ fn the_active_profile_sets_the_volume_ceiling() {
     assert_eq!(
         events(&outputs),
         [&Event::VolumeRefused {
-            surface: DECK,
+            surface: Some(DECK),
             output: key("living-room"),
             reason: VolumeRefusal::Ceiling,
             rule: None,

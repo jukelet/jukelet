@@ -7,7 +7,9 @@
 //! which is what the feedback, the log and the API's `rules.explain` use.
 //!
 //! The keys built here are `play: deny` with an item filter (D95) and `volume.max`. A rule may keep a counter
-//! ([`crate::counter`], row B3), which conditions read. Triggers and one-off actions come with row B2, templates with
+//! ([`crate::counter`], row B3), which conditions read. A rule with a **trigger** (`when`) does one-off **actions**
+//! instead of restrictions (row B2, D100 to D103): when its trigger fires and its condition holds, its actions run
+//! through the command gate as a press does, for the active profile of each station it acts on. Templates come with
 //! B4 and modes with B5.
 //!
 //! Who is bound (ADR 0009): a rule of a profile binds the commands of a station while the profile is the one acting
@@ -25,6 +27,8 @@ use alloc::vec::Vec;
 use jukelet_domain::id::{ConfigKey, ItemId, Slug};
 use jukelet_domain::item::ItemType;
 
+use crate::time::Date;
+
 /// The minutes of a day.
 pub const DAY_MINUTES: u16 = 24 * 60;
 
@@ -39,12 +43,193 @@ pub struct Rules {
 pub struct Rule {
     pub key: ConfigKey,
     pub scope: Scope,
-    /// What must hold for the restrictions to apply; nothing for always.
+    /// What must hold for the restrictions to apply, or for the actions to run when the trigger fires; nothing for
+    /// always.
     pub condition: Option<Condition>,
-    /// At least one.
+    /// At least one, for a rule without a trigger; none for one with a trigger.
     pub restrictions: Vec<Restriction>,
     /// The counter the rule keeps, which any rule's conditions may read.
     pub counter: Option<Counter>,
+    /// What sets the rule's actions off (D100); nothing for a rule of restrictions.
+    pub trigger: Option<Trigger>,
+    /// What the rule does when its trigger fires, in order, at least one (D101); none for a rule of restrictions.
+    pub actions: Vec<Action>,
+    /// For a trigger of the time of day: whether it fires while the time is uncertain (`when-uncertain: fire`, D103).
+    pub fire_when_uncertain: bool,
+    /// For a trigger of the time of day: how late it may still fire, in milliseconds, after a jump of the clock to a
+    /// trusted time (`catch-up`, D103); 0 for not at all.
+    pub catch_up_ms: u32,
+}
+
+/// What sets a rule's actions off (D100).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Trigger {
+    /// `time`: the household's time of day reaches `minute` after midnight, on the days of the week in `days`.
+    Time { minute: u16, days: Days },
+    /// `inactivity`: nobody pressed a key of a station for this many milliseconds while its output played.
+    Inactivity { ms: u32 },
+    /// `playback`: an item that the filter selects started, ended or was stopped on an output.
+    Playback {
+        event: PlaybackEvent,
+        filter: ItemFilter,
+    },
+    /// `press`: a key with this placement of a screen of the configuration was pressed, after the press was handled.
+    Press { screen: ConfigKey, placement: Slug },
+    /// `profile: switched`: the active profile of a station changed, to `to` if it is given.
+    ProfileSwitched { to: Option<ConfigKey> },
+    /// `timer`: a timer of this name that a rule started ran out on a station (D102).
+    Timer(Slug),
+}
+
+/// What happened to an item on an output, for [`Trigger::Playback`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PlaybackEvent {
+    /// `started`: it was asked to play, by a press, a rule or a queue that goes on by itself.
+    Started,
+    /// `ended`: it played to its end and the output stopped by itself.
+    Ended,
+    /// `stopped`: it stopped before its end: Jukelet or someone stopped it, or took the output over.
+    Stopped,
+}
+
+impl PlaybackEvent {
+    pub const ALL: [PlaybackEvent; 3] = [
+        PlaybackEvent::Started,
+        PlaybackEvent::Ended,
+        PlaybackEvent::Stopped,
+    ];
+
+    /// The word the configuration writes.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            PlaybackEvent::Started => "started",
+            PlaybackEvent::Ended => "ended",
+            PlaybackEvent::Stopped => "stopped",
+        }
+    }
+}
+
+/// Days of the week, Monday the first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Days(u8);
+
+impl Days {
+    /// The words the configuration writes, Monday first.
+    pub const WORDS: [&'static str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+
+    /// Every day.
+    pub const ALL: Days = Days(0b111_1111);
+
+    /// No day, to add days to.
+    pub const NONE: Days = Days(0);
+
+    /// These days and the day `index` after Monday, 0 to 6.
+    pub fn with(self, index: usize) -> Self {
+        Days(self.0 | (1 << (index % 7)))
+    }
+
+    /// Whether `date` is one of the days.
+    pub fn has(self, date: Date) -> bool {
+        // 1970-01-01 was a Thursday, the fourth day after Monday counted from 0.
+        let index = (date.days() + 3).rem_euclid(7);
+        self.0 & (1 << index) != 0
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+}
+
+/// A one-off action of a rule (D101).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Action {
+    /// `volume.set`: the volume of the station's output to this per cent, within the station's ceiling.
+    VolumeSet(u8),
+    /// `volume.step`: the volume up or down by this many points, within the station's ceiling.
+    VolumeStep(i8),
+    /// `playback.stop`: what plays on the station's output stops.
+    Stop,
+    /// `play`: the item plays on the station's output, for the station's active profile, where the profile left it.
+    Play(ItemId),
+    /// `profile.switch`: the profile becomes the station's active profile, if the station can have it.
+    SwitchProfile(ConfigKey),
+    /// `timer.start`: the station's timer of this name runs out after this many milliseconds, starting again if it
+    /// runs (D102).
+    StartTimer { timer: Slug, after_ms: u32 },
+    /// `timer.cancel`: the station's timer of this name stops without running out.
+    CancelTimer(Slug),
+}
+
+impl Action {
+    /// The action as the configuration writes it in `do`.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Action::VolumeSet(_) => "volume.set",
+            Action::VolumeStep(_) => "volume.step",
+            Action::Stop => "playback.stop",
+            Action::Play(_) => "play",
+            Action::SwitchProfile(_) => "profile.switch",
+            Action::StartTimer { .. } => "timer.start",
+            Action::CancelTimer(_) => "timer.cancel",
+        }
+    }
+}
+
+/// How late a schedule may fire after its time and still be on time: the host reads the clock every few seconds, and
+/// a busy node a little later (D103).
+pub const ON_TIME_MS: u64 = 60_000;
+
+/// What becomes of a schedule when the time moves from `before` to `now`, both in milliseconds since 1970 in UTC, in a
+/// zone `offset_s` ahead of UTC (D103).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Due {
+    /// Its time did not come between them, or not on one of its days.
+    No,
+    /// Its time came, at `at`: it fires.
+    Fire { at: u64 },
+    /// Its time came while the time is uncertain, and the rule does not say `when-uncertain: fire`.
+    Uncertain { at: u64 },
+    /// Its time came longer ago than the rule makes up for, as after a jump of the clock: it is skipped.
+    Missed { at: u64 },
+}
+
+impl Rule {
+    /// What becomes of the rule's schedule, if it has one, when the time moves from `before` to `now` with the
+    /// confidence `trusted`.
+    pub fn due(&self, before: u64, now: u64, offset_s: i32, trusted: bool) -> Due {
+        let Some(Trigger::Time { minute, days }) = &self.trigger else {
+            return Due::No;
+        };
+        let at = last_at(now, offset_s, *minute);
+        if at <= before || !days.has(date_of(at, offset_s)) {
+            return Due::No;
+        }
+        if !trusted && !self.fire_when_uncertain {
+            return Due::Uncertain { at };
+        }
+        match now - at <= ON_TIME_MS.max(u64::from(self.catch_up_ms)) {
+            true => Due::Fire { at },
+            false => Due::Missed { at },
+        }
+    }
+}
+
+/// The last moment at or before `now` at which the household's time of day was `minute`, in milliseconds since 1970
+/// in UTC.
+pub fn last_at(now: u64, offset_s: i32, minute: u16) -> u64 {
+    const DAY_MS: i64 = 86_400_000;
+    let local = now as i64 + i64::from(offset_s) * 1000;
+    let mut at = local.div_euclid(DAY_MS) * DAY_MS + i64::from(minute) * 60_000;
+    if at > local {
+        at -= DAY_MS;
+    }
+    (at - i64::from(offset_s) * 1000).max(0) as u64
+}
+
+/// The household's date of a time in milliseconds since 1970 in UTC.
+pub(crate) fn date_of(unix_ms: u64, offset_s: i32) -> Date {
+    let local = unix_ms as i64 + i64::from(offset_s) * 1000;
+    Date::from_days(local.div_euclid(86_400_000) as i32)
 }
 
 impl Rule {
@@ -227,7 +412,8 @@ pub struct Ceiling {
 }
 
 impl Scope {
-    fn binds(&self, facts: &Facts<'_>) -> bool {
+    /// Whether the rule binds a command in the context, or acts on its station.
+    pub fn binds(&self, facts: &Facts<'_>) -> bool {
         match self {
             Scope::Household => true,
             Scope::Profile(profile) => profile == facts.profile,
@@ -269,6 +455,16 @@ impl Rules {
 
     pub fn iter(&self) -> impl Iterator<Item = &Rule> {
         self.rules.iter()
+    }
+
+    /// The rules with a trigger, by their index, which [`Rules::get`] takes.
+    pub fn triggered(&self) -> impl Iterator<Item = (usize, &Rule)> {
+        (self.rules.iter().enumerate()).filter(|(_, rule)| rule.trigger.is_some())
+    }
+
+    /// The rule at an index that [`Rules::triggered`] gave.
+    pub fn get(&self, index: usize) -> Option<&Rule> {
+        self.rules.get(index)
     }
 
     /// The restrictions that apply in the context, with their rules, in the order of the rules' keys: those of the
@@ -408,6 +604,10 @@ mod tests {
                 },
             }],
             counter: None,
+            trigger: None,
+            actions: Vec::new(),
+            fire_when_uncertain: false,
+            catch_up_ms: 0,
         }
     }
 

@@ -51,7 +51,7 @@ fn a_press_plays_and_the_tile_follows_the_output() {
     assert_eq!(
         events,
         [Event::PlayRequested {
-            surface: jukelet_core::SurfaceId(1),
+            surface: Some(jukelet_core::SurfaceId(1)),
             output,
             item: item("sam/1")
         }]

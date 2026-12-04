@@ -221,7 +221,7 @@ fn a_ceiling_clamps_the_volume_and_the_steps_go_on() {
     let outputs = press(&mut core, LOUD_KEY);
     assert_eq!(asked(&outputs), [(Some(50), None), (None, Some(id(PARTY)))]);
     assert!(outputs.contains(&Output::Event(Event::VolumeCapped {
-        surface: DECK,
+        surface: Some(DECK),
         output: key("speaker"),
         asked: 80,
         ceiling: 50,
@@ -283,7 +283,7 @@ fn a_volume_step_at_the_ceiling_does_not_stop_a_list() {
     });
     let outputs = press(&mut core, QUIET_KEY);
     assert!(outputs.contains(&Output::Event(Event::VolumeRefused {
-        surface: DECK,
+        surface: Some(DECK),
         output: key("speaker"),
         reason: VolumeRefusal::Ceiling,
         rule: None,

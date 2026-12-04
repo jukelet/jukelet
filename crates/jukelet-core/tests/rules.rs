@@ -391,11 +391,16 @@ fn what_is_wrong_with_a_rule_is_said_where_it_is() {
         json!({ "r": { "scope": "household", "then": [ { "restrict": { "play": "deny" }, "feedback": { "badge": "moon" } } ] } }),
         "rules.r.then.0.feedback.badge",
     );
-    // What later rows bring is refused until then, rather than ignored: a trigger and a one-off action (B2), a spoken
+    // A trigger does actions, not restrictions, and an action needs a trigger (F-RULE-7, D100); `tests/triggers.rs`
+    // checks the triggers themselves. What later rows bring is refused until then, rather than ignored: a spoken
     // message (D4), a template (B4).
-    found(json!({ "r": { "scope": "household", "when": { "time": "20:00" }, "then": deny } }));
-    found(
+    at(
+        json!({ "r": { "scope": "household", "when": { "time": "20:00" }, "then": deny } }),
+        "rules.r.then.0.restrict",
+    );
+    at(
         json!({ "r": { "scope": "household", "then": [ { "do": "volume.set", "with": { "percent": 20 } } ] } }),
+        "rules.r.then.0.do",
     );
     found(
         json!({ "r": { "scope": "household", "then": [ { "restrict": { "play": "deny" }, "feedback": { "badge": "lock", "say": "core.limit" } } ] } }),
@@ -754,7 +759,7 @@ fn a_lower_volume_max_of_a_rule_takes_over_the_profiles_ceiling_and_names_its_ru
     // At 45, above 40: up changes nothing, and says which rule holds it.
     let outputs = press(&mut core, UP_KEY);
     assert!(outputs.contains(&Output::Event(Event::VolumeRefused {
-        surface: DECK,
+        surface: Some(DECK),
         output: output(),
         reason: VolumeRefusal::Ceiling,
         rule: Some(key("low")),
@@ -767,7 +772,7 @@ fn a_lower_volume_max_of_a_rule_takes_over_the_profiles_ceiling_and_names_its_ru
     let outputs = press(&mut core, SET_KEY);
     assert_eq!(volumes(&outputs), [40]);
     assert!(outputs.contains(&Output::Event(Event::VolumeCapped {
-        surface: DECK,
+        surface: Some(DECK),
         output: output(),
         asked: 60,
         ceiling: 40,

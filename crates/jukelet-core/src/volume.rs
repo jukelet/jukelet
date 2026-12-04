@@ -140,7 +140,12 @@ impl Volumes {
 
     /// The volume of `output` stepped by `by`, as pressed on `surface`. Either the output is asked for a volume, or
     /// the press is summed with others while a call is not answered, or it changes nothing and says why.
-    pub(crate) fn step(&mut self, surface: SurfaceId, output: &ConfigKey, by: i8) -> Vec<Output> {
+    pub(crate) fn step(
+        &mut self,
+        surface: Option<SurfaceId>,
+        output: &ConfigKey,
+        by: i8,
+    ) -> Vec<Output> {
         let rule = self.ceiling_rule(output);
         let refuse = |reason| {
             let rule = (reason == VolumeRefusal::Ceiling)
@@ -199,7 +204,7 @@ impl Volumes {
     /// pressed meanwhile is forgotten.
     pub(crate) fn set(
         &mut self,
-        surface: SurfaceId,
+        surface: Option<SurfaceId>,
         output: &ConfigKey,
         percent: u8,
     ) -> Vec<Output> {

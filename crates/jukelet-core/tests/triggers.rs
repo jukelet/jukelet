@@ -1,0 +1,819 @@
+//! Rules with triggers (ADR 0009, row B2a of the plan for 0.3): the triggers of D100 read and fired, the one-off actions
+//! of D101 run through the command gate for the station's active profile, timers of D102 that survive a restart, and
+//! schedules under uncertain time with `when-uncertain` and `catch-up` (D103, S-27).
+
+use jukelet_core::config::{Config, Problem, validate};
+use jukelet_core::schedule::Skipped;
+use jukelet_core::storage::{Record, Write};
+use jukelet_core::time::Reading;
+use jukelet_core::{
+    Core, Effect, Event, Input, Output, PlayId, Refusal, Setup, StationSetup, SurfaceId, Switch,
+    Transport,
+};
+use jukelet_domain::id::{ConfigKey, ItemId, Slug};
+use jukelet_domain::item::{Item, ItemType};
+use jukelet_domain::layout::Grid;
+use jukelet_domain::playback::{Accepts, Encoding, Form, Scheme};
+use serde_json::{Value as Json, json};
+
+const DECK: SurfaceId = SurfaceId(1);
+const SONG: &str = "itm_0000000000000000000000000b";
+const EPISODE: &str = "itm_0000000000000000000000000c";
+
+const SONG_KEY: usize = 0;
+const EPISODE_KEY: usize = 1;
+const UP_KEY: usize = 2;
+
+/// Thursday at noon in the household, whose zone is an hour ahead of UTC.
+const NOON: u64 = 1_796_295_600_000;
+const MINUTE: u64 = 60_000;
+
+/// The household's time of day `hours`:`minutes` on the day of [`NOON`].
+fn at(hours: u64, minutes: u64) -> u64 {
+    NOON - 12 * 60 * MINUTE + (hours * 60 + minutes) * MINUTE
+}
+
+fn id(text: &str) -> ItemId {
+    text.parse().unwrap()
+}
+
+fn key(text: &str) -> ConfigKey {
+    text.parse().unwrap()
+}
+
+fn slug(text: &str) -> Slug {
+    text.parse().unwrap()
+}
+
+fn item(item: &str, title: &str, item_type: ItemType) -> Item {
+    Item {
+        id: id(item),
+        title: title.into(),
+        forms: vec![Form::HttpStream {
+            scheme: Scheme::Http,
+            url: format!("http://files.example/{title}.mp3"),
+            encoding: Encoding::default(),
+            live: false,
+        }],
+        item_type: Some(item_type),
+        has_children: false,
+        artwork: false,
+        policy: Default::default(),
+        ancestors: Vec::new(),
+    }
+}
+
+/// Mia, the default profile, and Dad, who can be chosen; a screen with a song, an episode and a volume key.
+fn document(rules: Json) -> Json {
+    json!({
+        "schema": 1,
+        "outputs": { "speaker": { "plugin": "simulated-output" } },
+        "stations": { "hall": {
+            "output": "speaker/one",
+            "default-profile": "mia",
+            "selectable-profiles": ["mia", "dad"]
+        } },
+        "profiles": {
+            "mia": { "name": "Mia", "home": "home" },
+            "dad": { "name": "Dad", "home": "home" }
+        },
+        "screens": {
+            "home": {
+                "name": "Home",
+                "placements": {
+                    "song": { "order": 1, "item": SONG },
+                    "episode": { "order": 2, "item": EPISODE },
+                    "up": { "order": 3, "action": "volume.step", "with": { "by": 10 } }
+                }
+            }
+        },
+        "rules": rules
+    })
+}
+
+fn config(rules: Json) -> Config {
+    validate(&serde_json::from_value(document(rules)).unwrap()).expect("the document is valid")
+}
+
+fn problems(rules: Json) -> Vec<(String, String)> {
+    match serde_json::from_value(document(rules)) {
+        Err(error) => vec![(String::new(), error.to_string())],
+        Ok(document) => match validate(&document) {
+            Ok(_) => Vec::new(),
+            Err(problems) => (problems.into_iter())
+                .map(|Problem { path, message }| (path, message))
+                .collect(),
+        },
+    }
+}
+
+fn setup(config: &Config) -> Setup {
+    Setup {
+        stations: vec![StationSetup {
+            key: config.stations[0].key.clone(),
+            profiles: config.stations[0].profiles.clone(),
+            output: output(),
+            light: None,
+        }],
+        screens: config.screens.clone(),
+        items: vec![
+            item(SONG, "Song", ItemType::Track),
+            item(EPISODE, "Episode", ItemType::Episode),
+        ],
+        transformers: Vec::new(),
+        behaviours: config.behaviours.clone(),
+        household_slots: config.household_slots.clone(),
+        finished_rule: config.finished_rule,
+        gestures: config.gestures,
+        series: Vec::new(),
+        collections: Vec::new(),
+        trees: Vec::new(),
+        rules: config.rules.clone(),
+    }
+}
+
+fn output() -> ConfigKey {
+    key("speaker/one")
+}
+
+/// The node with the speaker at 45 and the deck attached, before any reading of the clock.
+fn unclocked(config: &Config) -> Core {
+    let mut core = Core::new(setup(config));
+    core.step(Input::OutputAttached {
+        output: output(),
+        accepts: Accepts {
+            schemes: vec![Scheme::Http],
+            ..Accepts::default()
+        },
+    });
+    core.step(Input::VolumeChanged {
+        output: output(),
+        percent: 45,
+    });
+    core.step(Input::SurfaceAttached {
+        surface: DECK,
+        grid: Grid::new(1, 4).unwrap(),
+        name: "deck".into(),
+        station: key("hall"),
+    });
+    core
+}
+
+/// The node at noon, with a trusted time.
+fn start(config: &Config) -> Core {
+    let mut core = unclocked(config);
+    clock(&mut core, NOON, true);
+    core
+}
+
+/// A reading of the clock at `unix_ms`, with running time that moved as much since noon.
+fn clock(core: &mut Core, unix_ms: u64, trusted: bool) -> Vec<Output> {
+    read(core, unix_ms, unix_ms.saturating_sub(NOON) + 1_000, trusted)
+}
+
+fn read(core: &mut Core, unix_ms: u64, running_ms: u64, trusted: bool) -> Vec<Output> {
+    core.step(Input::ClockRead {
+        reading: Reading {
+            running_ms,
+            unix_ms,
+            synchronised: trusted,
+            offset_s: 3600,
+        },
+    })
+}
+
+fn press(core: &mut Core, key: usize) -> Vec<Output> {
+    core.step(Input::KeyPressed { surface: DECK, key })
+}
+
+fn played(outputs: &[Output]) -> Option<(PlayId, ItemId)> {
+    outputs.iter().find_map(|output| match output {
+        Output::Effect(Effect::Play { play, item, .. }) => Some((*play, *item)),
+        _ => None,
+    })
+}
+
+fn volumes(outputs: &[Output]) -> Vec<u8> {
+    (outputs.iter())
+        .filter_map(|output| match output {
+            Output::Effect(Effect::SetVolume { percent, .. }) => Some(*percent),
+            _ => None,
+        })
+        .collect()
+}
+
+fn fired(outputs: &[Output]) -> Vec<String> {
+    (outputs.iter())
+        .filter_map(|output| match output {
+            Output::Event(Event::RuleFired { rule, station }) => {
+                assert_eq!(*station, key("hall"));
+                Some(rule.to_string())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn stopped(outputs: &[Output]) -> bool {
+    outputs.contains(&Output::Effect(Effect::Stop { output: output() }))
+}
+
+fn transport(core: &mut Core, play: PlayId, state: Transport) -> Vec<Output> {
+    core.step(Input::TransportChanged {
+        output: output(),
+        play,
+        state,
+    })
+}
+
+/// Presses the key of `item` and the speaker reports that it plays it.
+fn play(core: &mut Core, key: usize) -> (PlayId, Vec<Output>) {
+    let (play, _) = played(&press(core, key)).expect("the key plays");
+    (play, transport(core, play, Transport::Playing))
+}
+
+fn writes(outputs: &[Output]) -> Vec<Write> {
+    (outputs.iter())
+        .filter_map(|output| match output {
+            Output::Effect(Effect::Store { batch }) => Some(batch.clone()),
+            _ => None,
+        })
+        .flatten()
+        .collect()
+}
+
+#[test]
+fn what_is_wrong_with_a_trigger_or_an_action_is_said_where_it_is() {
+    let at = |rules: Json, path: &str| {
+        let problems = problems(rules);
+        assert!(
+            problems.iter().any(|(at, _)| at == path),
+            "a problem at {path}: {problems:?}"
+        );
+    };
+    let set = json!([ { "do": "volume.set", "with": { "percent": 20 } } ]);
+    // A trigger with restrictions, and an action without a trigger (F-RULE-7).
+    at(
+        json!({ "r": { "scope": "household", "when": { "time": "20:00" }, "then": [ { "restrict": { "play": "deny" } } ] } }),
+        "rules.r.then.0.restrict",
+    );
+    at(
+        json!({ "r": { "scope": "household", "then": set } }),
+        "rules.r.then.0.do",
+    );
+    at(
+        json!({ "r": { "scope": "household", "when": { "time": "20:00", "press": "home/song" }, "then": set } }),
+        "rules.r.when",
+    );
+    at(
+        json!({ "r": { "scope": "household", "when": { "time": "25:00" }, "then": set } }),
+        "rules.r.when.time",
+    );
+    at(
+        json!({ "r": { "scope": "household", "when": { "time": "20:00", "days": ["mon", "someday"] }, "then": set } }),
+        "rules.r.when.days.1",
+    );
+    at(
+        json!({ "r": { "scope": "household", "when": { "press": "home/nothing" }, "then": set } }),
+        "rules.r.when.press",
+    );
+    at(
+        json!({ "r": { "scope": "household", "when": { "profile": "switched", "to": "nobody" }, "then": set } }),
+        "rules.r.when.to",
+    );
+    at(
+        json!({ "r": { "scope": "household", "when": { "playback": "paused" }, "then": set } }),
+        "rules.r.when.playback",
+    );
+    at(
+        json!({ "r": { "scope": "household", "when": { "inactivity": "0m" }, "then": set } }),
+        "rules.r.when.inactivity",
+    );
+    at(
+        json!({ "r": { "scope": "household", "when": { "press": "home/song", "days": ["mon"] }, "then": set } }),
+        "rules.r.when.days",
+    );
+    // Actions that need someone at the keys, and those that do not exist.
+    at(
+        json!({ "r": { "scope": "household", "when": { "time": "20:00" }, "then": [ { "do": "nav.home" } ] } }),
+        "rules.r.then.0.do",
+    );
+    at(
+        json!({ "r": { "scope": "household", "when": { "time": "20:00" }, "then": [ { "do": "dance" } ] } }),
+        "rules.r.then.0.do",
+    );
+    at(
+        json!({ "r": { "scope": "household", "when": { "time": "20:00" }, "then": [ { "do": "volume.set", "with": { "percent": 120 } } ] } }),
+        "rules.r.then.0.with.percent",
+    );
+    at(
+        json!({ "r": { "scope": "household", "when": { "time": "20:00" }, "then": [ { "do": "timer.start", "with": { "timer": "sleep" } } ] } }),
+        "rules.r.then.0.with",
+    );
+    at(
+        json!({ "r": { "scope": "household", "when": { "time": "20:00" }, "then": [ { "do": "playback.stop", "with": { "percent": 1 } } ] } }),
+        "rules.r.then.0.with.percent",
+    );
+    at(
+        json!({ "r": { "scope": "household", "when": { "time": "20:00" }, "then": [ { "do": "profile.switch", "with": { "profile": "nobody" } } ] } }),
+        "rules.r.then.0.with.profile",
+    );
+    // The options of schedules go with a schedule.
+    at(
+        json!({ "r": { "scope": "household", "when": { "press": "home/song" }, "catch-up": "30m", "then": set } }),
+        "rules.r.catch-up",
+    );
+    at(
+        json!({ "r": { "scope": "household", "when": { "time": "20:00" }, "when-uncertain": "maybe", "then": set } }),
+        "rules.r.when-uncertain",
+    );
+}
+
+#[test]
+fn a_schedule_fires_once_at_its_time_and_on_its_days_only() {
+    let config = config(json!({
+        "evening": {
+            "scope": { "station": "hall" },
+            "when": { "time": "20:00" },
+            "then": [ { "do": "volume.set", "with": { "percent": 20 } } ]
+        },
+        "weekend": {
+            "scope": "household",
+            "when": { "time": "20:00", "days": ["sat", "sun"] },
+            "then": [ { "do": "volume.set", "with": { "percent": 5 } } ]
+        }
+    }));
+    let mut core = start(&config);
+    assert_eq!(
+        fired(&clock(&mut core, at(19, 59), true)),
+        Vec::<String>::new()
+    );
+    let outputs = clock(&mut core, at(20, 0) + 3_000, true);
+    assert_eq!(fired(&outputs), ["evening"]);
+    assert_eq!(volumes(&outputs), [20]);
+    // What the schedule handled is kept, so that a restart does not fire it again.
+    assert!(writes(&outputs).iter().any(|write| matches!(
+        write,
+        Write::Put { collection, .. } if collection == "schedules"
+    )));
+    assert_eq!(
+        fired(&clock(&mut core, at(20, 1), true)),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        fired(&clock(&mut core, at(23, 0), true)),
+        Vec::<String>::new()
+    );
+    // The next day, a Friday, it fires again; the weekend's does not.
+    let friday = at(20, 0) + 24 * 60 * MINUTE + 3_000;
+    assert_eq!(
+        fired(&clock(&mut core, friday - 2 * MINUTE, true)),
+        Vec::<String>::new()
+    );
+    assert_eq!(fired(&clock(&mut core, friday, true)), ["evening"]);
+}
+
+#[test]
+fn a_schedule_waits_for_trusted_time_unless_it_fires_when_uncertain() {
+    let rules = |uncertain: Option<&str>| {
+        let mut rule = json!({
+            "scope": "household",
+            "when": { "time": "20:00" },
+            "then": [ { "do": "volume.set", "with": { "percent": 20 } } ]
+        });
+        if let Some(uncertain) = uncertain {
+            rule["when-uncertain"] = json!(uncertain);
+        }
+        config(json!({ "evening": rule }))
+    };
+    let mut core = unclocked(&rules(None));
+    clock(&mut core, at(19, 59), false);
+    let outputs = clock(&mut core, at(20, 0) + 3_000, false);
+    assert_eq!(fired(&outputs), Vec::<String>::new());
+    assert!(outputs.contains(&Output::Event(Event::ScheduleSkipped {
+        rule: key("evening"),
+        at_ms: at(20, 0),
+        why: Skipped::Uncertain,
+    })));
+
+    let mut core = unclocked(&rules(Some("fire")));
+    clock(&mut core, at(19, 59), false);
+    assert_eq!(
+        fired(&clock(&mut core, at(20, 0) + 3_000, false)),
+        ["evening"]
+    );
+}
+
+#[test]
+fn a_jump_to_trusted_time_fires_what_it_missed_within_its_catch_up_and_skips_the_rest() {
+    let rules = |catch_up: Option<&str>| {
+        let mut rule = json!({
+            "scope": "household",
+            "when": { "time": "20:00" },
+            "then": [ { "do": "volume.set", "with": { "percent": 20 } } ]
+        });
+        if let Some(catch_up) = catch_up {
+            rule["catch-up"] = json!(catch_up);
+        }
+        config(json!({ "evening": rule }))
+    };
+    // The node starts at 19:50 by a clock it does not trust, and learns at 20:20 by running time a second later.
+    let jump = |core: &mut Core| {
+        read(core, at(19, 50), 1_000, false);
+        read(core, at(20, 20), 2_000, true)
+    };
+    let mut core = unclocked(&rules(Some("30m")));
+    assert_eq!(fired(&jump(&mut core)), ["evening"]);
+
+    let mut core = unclocked(&rules(Some("10m")));
+    let outputs = jump(&mut core);
+    assert_eq!(fired(&outputs), Vec::<String>::new());
+    assert!(outputs.contains(&Output::Event(Event::ScheduleSkipped {
+        rule: key("evening"),
+        at_ms: at(20, 0),
+        why: Skipped::Late,
+    })));
+
+    // An uncertain time that passed the schedule says so, and the trusted time finds it all the same.
+    let mut core = unclocked(&rules(Some("30m")));
+    read(&mut core, at(19, 50), 1_000, false);
+    // An uncertain time moves on by running time.
+    let outputs = read(&mut core, at(20, 5), 1_000 + 15 * MINUTE, false);
+    assert_eq!(fired(&outputs), Vec::<String>::new());
+    assert!(outputs.contains(&Output::Event(Event::ScheduleSkipped {
+        rule: key("evening"),
+        at_ms: at(20, 0),
+        why: Skipped::Uncertain,
+    })));
+    assert_eq!(
+        fired(&read(&mut core, at(20, 20), 2_000 + 15 * MINUTE, true)),
+        ["evening"]
+    );
+
+    // Without a catch-up nothing is made up.
+    let mut core = unclocked(&rules(None));
+    assert_eq!(fired(&jump(&mut core)), Vec::<String>::new());
+}
+
+#[test]
+fn a_schedule_missed_while_the_node_was_off_is_caught_up_from_what_the_store_kept() {
+    let config = config(json!({
+        "morning": {
+            "scope": "household",
+            "when": { "time": "13:00" },
+            "catch-up": "30m",
+            "then": [ { "do": "volume.set", "with": { "percent": 30 } } ]
+        },
+        "evening": {
+            "scope": "household",
+            "when": { "time": "20:00" },
+            "catch-up": "30m",
+            "then": [ { "do": "volume.set", "with": { "percent": 20 } } ]
+        }
+    }));
+    let mut core = start(&config);
+    let kept = writes(&clock(&mut core, at(13, 0) + 1_000, true));
+    let records: Vec<Record> = (kept.into_iter())
+        .filter_map(|write| match write {
+            Write::Put {
+                collection,
+                key,
+                value,
+            } if collection == "schedules" => Some(Record { key, value }),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(records.len(), 1);
+    // The node is off from then until 20:10.
+    let mut core = unclocked(&config);
+    core.step(Input::Restored {
+        collection: "schedules".into(),
+        records,
+    });
+    assert_eq!(fired(&clock(&mut core, at(20, 10), true)), ["evening"]);
+}
+
+#[test]
+fn an_action_goes_through_the_gate_for_the_stations_active_profile() {
+    let config = config(json!({
+        "a-quiet-evening": {
+            "scope": "household",
+            "if": { "time-between": ["20:00", "07:00"] },
+            "then": [ { "restrict": { "volume.max": 25 } } ]
+        },
+        "b-evening": {
+            "scope": "household",
+            "when": { "time": "20:00" },
+            "then": [ { "do": "volume.set", "with": { "percent": 60 } } ]
+        },
+        "c-no-episodes-for-mia": {
+            "scope": { "profile": "mia" },
+            "then": [ { "restrict": { "play": "deny", "types": ["episode"] } } ]
+        },
+        "d-an-episode-at-night": {
+            "scope": "household",
+            "when": { "time": "21:00" },
+            "then": [ { "do": "play", "with": { "item": EPISODE } } ]
+        }
+    }));
+    let mut core = start(&config);
+    clock(&mut core, at(19, 59), true);
+    // The window of the ceiling opens at the moment the schedule fires: the ceiling holds the action.
+    let outputs = clock(&mut core, at(20, 0) + 1_000, true);
+    assert_eq!(fired(&outputs), ["b-evening"]);
+    assert_eq!(volumes(&outputs), [25]);
+    assert!(outputs.contains(&Output::Event(Event::VolumeCapped {
+        surface: None,
+        output: output(),
+        asked: 60,
+        ceiling: 25,
+        rule: Some(key("a-quiet-evening")),
+    })));
+    // Mia may not play episodes, and the rule acts for her.
+    clock(&mut core, at(20, 59), true);
+    let outputs = clock(&mut core, at(21, 0) + 1_000, true);
+    assert_eq!(fired(&outputs), ["d-an-episode-at-night"]);
+    assert_eq!(played(&outputs), None);
+    assert!(outputs.contains(&Output::Event(Event::PlayRefused {
+        surface: None,
+        item: id(EPISODE),
+        reason: Refusal::Restricted {
+            rule: key("c-no-episodes-for-mia"),
+            feedback: jukelet_core::rules::Feedback {
+                badge: jukelet_core::rules::FeedbackBadge::Lock
+            },
+        },
+    })));
+    // For Dad it plays.
+    core.step(Input::SwitchProfile {
+        station: key("hall"),
+        profile: key("dad"),
+    });
+    clock(&mut core, at(20, 59) + 24 * 60 * MINUTE, true);
+    let outputs = clock(&mut core, at(21, 0) + 24 * 60 * MINUTE + 1_000, true);
+    assert_eq!(played(&outputs).map(|(_, item)| item), Some(id(EPISODE)));
+}
+
+#[test]
+fn a_rule_of_a_profile_fires_only_where_the_profile_is_active() {
+    let config = config(json!({
+        "dads-evening": {
+            "scope": { "profile": "dad" },
+            "when": { "time": "20:00" },
+            "then": [ { "do": "volume.set", "with": { "percent": 20 } } ]
+        }
+    }));
+    let mut core = start(&config);
+    clock(&mut core, at(19, 59), true);
+    assert_eq!(
+        fired(&clock(&mut core, at(20, 0), true)),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn a_press_on_a_placement_sets_off_its_rules_after_the_press() {
+    let config = config(json!({
+        "song-quietly": {
+            "scope": "household",
+            "when": { "press": "home/song" },
+            "then": [ { "do": "volume.set", "with": { "percent": 15 } } ]
+        }
+    }));
+    let mut core = start(&config);
+    let outputs = press(&mut core, SONG_KEY);
+    assert_eq!(played(&outputs).map(|(_, item)| item), Some(id(SONG)));
+    assert_eq!(fired(&outputs), ["song-quietly"]);
+    assert_eq!(volumes(&outputs), [15]);
+    assert_eq!(fired(&press(&mut core, UP_KEY)), Vec::<String>::new());
+}
+
+#[test]
+fn a_switch_of_profile_sets_off_the_rules_of_the_profile_switched_to() {
+    let config = config(json!({
+        "dad-loud": {
+            "scope": "household",
+            "when": { "profile": "switched", "to": "dad" },
+            "then": [ { "do": "volume.set", "with": { "percent": 70 } } ]
+        },
+        "any-switch": {
+            "scope": "household",
+            "when": { "profile": "switched" },
+            "then": [ { "do": "playback.stop" } ]
+        }
+    }));
+    let mut core = start(&config);
+    play(&mut core, SONG_KEY);
+    let outputs = core.step(Input::SwitchProfile {
+        station: key("hall"),
+        profile: key("dad"),
+    });
+    assert_eq!(fired(&outputs), ["any-switch", "dad-loud"]);
+    assert!(stopped(&outputs));
+    assert_eq!(volumes(&outputs), [70]);
+    let outputs = core.step(Input::SwitchProfile {
+        station: key("hall"),
+        profile: key("mia"),
+    });
+    assert_eq!(fired(&outputs), ["any-switch"]);
+}
+
+#[test]
+fn a_rule_switches_the_profile_and_rules_that_set_one_another_off_are_cut() {
+    let config = config(json!({
+        "a-to-mia": {
+            "scope": "household",
+            "when": { "profile": "switched", "to": "dad" },
+            "then": [ { "do": "profile.switch", "with": { "profile": "mia" } } ]
+        },
+        "b-to-dad": {
+            "scope": "household",
+            "when": { "profile": "switched", "to": "mia" },
+            "then": [ { "do": "profile.switch", "with": { "profile": "dad" } } ]
+        }
+    }));
+    let mut core = start(&config);
+    let outputs = core.step(Input::SwitchProfile {
+        station: key("hall"),
+        profile: key("dad"),
+    });
+    assert_eq!(
+        fired(&outputs),
+        ["a-to-mia", "b-to-dad", "a-to-mia", "b-to-dad"]
+    );
+    assert!(outputs.iter().any(|output| matches!(
+        output,
+        Output::Event(Event::ProfileSwitched {
+            why: Switch::Rule,
+            ..
+        })
+    )));
+    assert!(outputs.contains(&Output::Event(Event::RuleChainCut {
+        rule: key("a-to-mia"),
+        station: key("hall"),
+    })));
+}
+
+#[test]
+fn playback_that_starts_ends_or_is_stopped_sets_off_the_rules_that_select_its_item() {
+    let config = config(json!({
+        "a-episode-started": {
+            "scope": { "output": "speaker/one" },
+            "when": { "playback": "started", "types": ["episode"] },
+            "then": [ { "do": "volume.set", "with": { "percent": 30 } } ]
+        },
+        "b-song-ended": {
+            "scope": "household",
+            "when": { "playback": "ended", "items": [SONG] },
+            "then": [ { "do": "volume.set", "with": { "percent": 10 } } ]
+        },
+        "c-stopped": {
+            "scope": "household",
+            "when": { "playback": "stopped" },
+            "then": [ { "do": "volume.set", "with": { "percent": 40 } } ]
+        }
+    }));
+    let mut core = start(&config);
+    // The song starts: no rule selects it.
+    let (song, outputs) = play(&mut core, SONG_KEY);
+    assert_eq!(fired(&outputs), Vec::<String>::new());
+    // It comes to its end by itself.
+    core.step(Input::PositionChanged {
+        output: output(),
+        play: song,
+        elapsed_ms: 180_000,
+        duration_ms: Some(180_000),
+    });
+    assert_eq!(
+        fired(&transport(&mut core, song, Transport::Stopped)),
+        ["b-song-ended"]
+    );
+    // The episode becomes audible, and is then stopped.
+    let (episode, outputs) = play(&mut core, EPISODE_KEY);
+    assert_eq!(fired(&outputs), ["a-episode-started"]);
+    assert_eq!(volumes(&outputs), [30]);
+    core.step(Input::StopRequested { output: output() });
+    assert_eq!(
+        fired(&transport(&mut core, episode, Transport::Stopped)),
+        ["c-stopped"]
+    );
+    // The song is taken over midway on the speaker: that is no end.
+    let (song, _) = play(&mut core, SONG_KEY);
+    core.step(Input::PositionChanged {
+        output: output(),
+        play: song,
+        elapsed_ms: 10_000,
+        duration_ms: Some(180_000),
+    });
+    assert_eq!(
+        fired(&transport(&mut core, song, Transport::Stopped)),
+        ["c-stopped"]
+    );
+    // A press that plays something else stops what played.
+    let (_, _) = play(&mut core, SONG_KEY);
+    assert_eq!(fired(&press(&mut core, EPISODE_KEY)), ["c-stopped"]);
+}
+
+#[test]
+fn a_timer_runs_out_in_the_time_services_time_and_survives_a_restart() {
+    let config = config(json!({
+        "a-sleep": {
+            "scope": "household",
+            "when": { "press": "home/song" },
+            "then": [ { "do": "timer.start", "with": { "timer": "sleep", "after": "20m" } } ]
+        },
+        "b-stop": {
+            "scope": "household",
+            "when": { "timer": "sleep" },
+            "then": [ { "do": "playback.stop" } ]
+        },
+        "c-cancel": {
+            "scope": "household",
+            "when": { "press": "home/up" },
+            "then": [ { "do": "timer.cancel", "with": { "timer": "sleep" } } ]
+        }
+    }));
+    let mut core = start(&config);
+    let outputs = press(&mut core, SONG_KEY);
+    let deadline_ms = NOON + 20 * MINUTE;
+    assert!(outputs.contains(&Output::Event(Event::TimerStarted {
+        station: key("hall"),
+        timer: slug("sleep"),
+        deadline_ms,
+    })));
+    let records: Vec<Record> = (writes(&outputs).into_iter())
+        .filter_map(|write| match write {
+            Write::Put {
+                collection,
+                key,
+                value,
+            } if collection == "timers" => Some(Record { key, value }),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        fired(&clock(&mut core, NOON + 19 * MINUTE, true)),
+        Vec::<String>::new()
+    );
+    let outputs = clock(&mut core, NOON + 20 * MINUTE + 1_000, true);
+    assert!(outputs.contains(&Output::Event(Event::TimerRanOut {
+        station: key("hall"),
+        timer: slug("sleep"),
+    })));
+    assert_eq!(fired(&outputs), ["b-stop"]);
+
+    // A restart: the timer kept runs out when its time has passed, also if the clock moved on further meanwhile.
+    let mut core = unclocked(&config);
+    core.step(Input::Restored {
+        collection: "timers".into(),
+        records,
+    });
+    let outputs = clock(&mut core, NOON + 40 * MINUTE, true);
+    assert_eq!(fired(&outputs), ["b-stop"]);
+    assert!(writes(&outputs).iter().any(|write| matches!(
+        write,
+        Write::Delete { collection, .. } if collection == "timers"
+    )));
+
+    // A timer cancelled does not run out.
+    let mut core = start(&config);
+    press(&mut core, SONG_KEY);
+    let outputs = press(&mut core, UP_KEY);
+    assert!(outputs.contains(&Output::Event(Event::TimerCancelled {
+        station: key("hall"),
+        timer: slug("sleep"),
+    })));
+    assert_eq!(
+        fired(&clock(&mut core, NOON + 30 * MINUTE, true)),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn inactivity_counts_running_time_while_the_output_plays_and_a_press_starts_it_again() {
+    let config = config(json!({
+        "sleep": {
+            "scope": { "station": "hall" },
+            "when": { "inactivity": "20m" },
+            "then": [ { "do": "playback.stop" } ]
+        }
+    }));
+    let pass = |core: &mut Core, minutes: u32| {
+        core.step(Input::TimePassed {
+            millis: minutes * 60_000,
+        })
+    };
+    let mut core = start(&config);
+    // Nothing plays: the time does not count.
+    assert_eq!(fired(&pass(&mut core, 30)), Vec::<String>::new());
+    play(&mut core, SONG_KEY);
+    assert_eq!(fired(&pass(&mut core, 15)), Vec::<String>::new());
+    // A press starts the count again.
+    press(&mut core, UP_KEY);
+    assert_eq!(fired(&pass(&mut core, 15)), Vec::<String>::new());
+    let outputs = pass(&mut core, 5);
+    assert_eq!(fired(&outputs), ["sleep"]);
+    assert!(stopped(&outputs));
+    // It fires once until someone presses a key again.
+    assert_eq!(fired(&pass(&mut core, 30)), Vec::<String>::new());
+}

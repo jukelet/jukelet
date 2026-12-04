@@ -25,6 +25,7 @@
 mod announce;
 
 use crate::behaviour::{Behaviours, Context, HIDDEN, Value};
+use crate::rules::PlaybackEvent;
 use crate::{Effect, Event, Output, PlayId, Refusal, SurfaceId, Transport};
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
@@ -67,6 +68,9 @@ pub(crate) struct Playback {
     last: BTreeMap<ConfigKey, Last>,
     /// Where sessions are in their items, for the progress of their owners, since the core last took them.
     notes: Vec<Note>,
+    /// What started, ended and stopped being heard on the outputs since the core last took it, for the rules'
+    /// triggers (D100).
+    lived: Vec<Lived>,
     /// The next item of a session's queue, when its item came to its end, for the core to play. One is enough: each
     /// input reports about one output, so at most one session ends in a step; an input that ends several at once
     /// would need a list.
@@ -109,7 +113,7 @@ impl Queue {
 pub(crate) struct Following {
     /// The output the session played on, which the next item plays on too.
     pub(crate) output: ConfigKey,
-    pub(crate) surface: SurfaceId,
+    pub(crate) surface: Option<SurfaceId>,
     pub(crate) owner: ConfigKey,
     pub(crate) queue: Queue,
 }
@@ -169,6 +173,14 @@ struct Last {
     queue: Option<Queue>,
     /// How it ended; nothing while it is current.
     ending: Option<Ending>,
+}
+
+/// An item became audible on an output, came to its end there, or stopped before it (D100).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Lived {
+    pub(crate) output: ConfigKey,
+    pub(crate) item: ItemId,
+    pub(crate) event: PlaybackEvent,
 }
 
 /// How a request ended, which decides whether a press on play and pause plays it again ([`Replay`]).
@@ -232,8 +244,8 @@ pub(crate) struct Session {
     /// The profile that was active on the station when the session started. Pausing, going on and the volume do not
     /// change it (F-SES-1).
     pub(crate) owner: ConfigKey,
-    /// The surface of the station whose press started it.
-    pub(crate) surface: SurfaceId,
+    /// The surface of the station whose press started it; none when a rule's action started it (D101).
+    pub(crate) surface: Option<SurfaceId>,
     /// Whether it plays a live stream, which has no progress.
     live: bool,
     /// Where the output last said it is, and how long the item is, if it said.
@@ -382,6 +394,7 @@ impl Playback {
             next_play: 1,
             last: BTreeMap::new(),
             notes: Vec::new(),
+            lived: Vec::new(),
             following: None,
             network_away: false,
             internet_away: false,
@@ -511,6 +524,13 @@ impl Playback {
             (self.outputs.get(output)).and_then(|attached| attached.playing.as_ref())
         {
             self.notes.extend(session.note(true));
+            if session.audible.is_some() {
+                self.lived.push(Lived {
+                    output: output.clone(),
+                    item: session.asked.item,
+                    event: PlaybackEvent::Stopped,
+                });
+            }
             Self::ended(&mut self.last, output, Ending::Ended);
         }
         match self.outputs.remove(output) {
@@ -545,7 +565,7 @@ impl Playback {
     pub(crate) fn play(
         &mut self,
         output: &ConfigKey,
-        surface: SurfaceId,
+        surface: Option<SurfaceId>,
         item: ItemId,
         origin: Option<Origin>,
         owner: &ConfigKey,
@@ -601,6 +621,13 @@ impl Playback {
         let start_ms = if live { 0 } else { start_ms };
         if let Some(replaced) = &attached.playing {
             self.notes.extend(replaced.note(true));
+            if replaced.audible.is_some() && !replaced.detached {
+                self.lived.push(Lived {
+                    output: output.clone(),
+                    item: replaced.asked.item,
+                    event: PlaybackEvent::Stopped,
+                });
+            }
         }
         // What an announcement interrupted is replaced, and not played again after it; a clip that the output plays
         // as a request is replaced with it.
@@ -772,6 +799,13 @@ impl Playback {
             self.notes.extend(current.note(false));
         }
         if matches!(state, Transport::Playing | Transport::Paused) {
+            if current.audible.is_none() {
+                self.lived.push(Lived {
+                    output: output.clone(),
+                    item,
+                    event: PlaybackEvent::Started,
+                });
+            }
             current.audible = Some(state);
             // It plays on after all: an end that comes later is the output's own. A report that says again what the
             // output said before, as one sent before the stop arrived, does not say so.
@@ -799,6 +833,18 @@ impl Playback {
             // (F-PRG-6), and one that ended by itself may have come to its end.
             let ended = ending == Ending::Ended;
             (self.notes).extend(current.note(true).map(|note| Note { ended, ..note }));
+            // Taken over midway is stopped as far as the rules go: only an end is an end.
+            if current.audible.is_some() {
+                let event = match ended && current.at_end() {
+                    true => PlaybackEvent::Ended,
+                    false => PlaybackEvent::Stopped,
+                };
+                self.lived.push(Lived {
+                    output: output.clone(),
+                    item,
+                    event,
+                });
+            }
             // An item that came to its end is followed by the next of its queue, for the session's owner.
             // One stopped midway was taken over or stopped on the speaker, and is not followed (found by the review of
             // D3).
@@ -895,6 +941,16 @@ impl Playback {
     /// Where sessions are in their items since this was last asked.
     pub(crate) fn take_notes(&mut self) -> Vec<Note> {
         core::mem::take(&mut self.notes)
+    }
+
+    /// What started, ended and stopped being heard since this was last asked.
+    pub(crate) fn take_lived(&mut self) -> Vec<Lived> {
+        core::mem::take(&mut self.lived)
+    }
+
+    /// Whether the output plays something of Jukelet's that is heard: started, and not paused.
+    pub(crate) fn sounding(&self, output: &ConfigKey) -> bool {
+        (self.session(output)).is_some_and(|session| session.audible == Some(Transport::Playing))
     }
 
     /// The title of an item the node knows.
@@ -1136,7 +1192,7 @@ impl Playback {
                         queue,
                         ..
                     } = last;
-                    self.play(&output, surface, item, origin, owner, start_ms, queue)
+                    self.play(&output, Some(surface), item, origin, owner, start_ms, queue)
                 }
                 _ => vec![Output::Event(Event::PlayPauseRefused { surface, output })],
             },

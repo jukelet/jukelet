@@ -278,6 +278,13 @@ impl Playback {
             });
         }
         self.notes.extend(session.note(true));
+        if session.audible.is_some() && !session.detached {
+            self.lived.push(super::Lived {
+                output: output.clone(),
+                item,
+                event: crate::rules::PlaybackEvent::Stopped,
+            });
+        }
         Self::ended(&mut self.last, output, Ending::Stopped);
         vec![Output::Event(Event::PlaybackChanged {
             output: output.clone(),
