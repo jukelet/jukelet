@@ -303,7 +303,8 @@ fn make_in(
         .and_then(|()| std::fs::write(&said, &made_of))
         .and_then(|()| std::fs::rename(path, &sound));
     kept.map_err(|error| format!("the sound cannot be kept in {}: {error}", folder.display()))?;
-    std::mem::forget(partial);
+    let mut partial = partial;
+    partial.0 = None;
     prune(folder, KEPT);
     Ok(sound)
 }
@@ -316,14 +317,26 @@ fn is_wav(path: &Path) -> bool {
         .is_ok_and(|()| &header[..4] == b"RIFF" && &header[8..] == b"WAVE")
 }
 
-/// Removes the sounds used longest ago, with their texts, until at most `kept` are left.
+/// Removes the sounds used longest ago, with their texts, until at most `kept` are left, and what an engine wrote
+/// that was never finished: an engine still running when the node ended finishes by itself and leaves its file.
 fn prune(folder: &Path, kept: usize) {
     let Ok(listed) = std::fs::read_dir(folder) else {
         return;
     };
-    let mut sounds: Vec<(SystemTime, PathBuf)> = listed
+    let paths: Vec<PathBuf> = listed
         .filter_map(Result::ok)
         .map(|entry| entry.path())
+        .collect();
+    for path in &paths {
+        let partial = path.to_string_lossy().ends_with(".partial.wav");
+        let old = std::fs::metadata(path)
+            .and_then(|meta| meta.modified())
+            .is_ok_and(|modified| modified.elapsed().is_ok_and(|age| age > TIMEOUT * 2));
+        if partial && old {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+    let mut sounds: Vec<(SystemTime, PathBuf)> = (paths.into_iter())
         .filter(|path| {
             path.extension().is_some_and(|extension| extension == "wav")
                 && !path.to_string_lossy().ends_with(".partial.wav")
@@ -357,12 +370,28 @@ fn name(made_of: &str) -> String {
 /// The arguments of the voice's command with what stands for the output, the language and the text filled in. A text
 /// that would begin an argument with `-` is given a space before it, so that the engine does not take it for an option.
 fn filled(voice: &Voice, language: Language, text: &str, output: &str) -> Vec<String> {
+    let values = [(OUTPUT, output), (LANGUAGE, language.tag()), (TEXT, text)];
     (voice.command.iter())
         .map(|argument| {
-            let filled = argument
-                .replace(OUTPUT, output)
-                .replace(LANGUAGE, language.tag())
-                .replace(TEXT, text);
+            // In one pass over the argument as written, so that what is filled in is never read for placeholders.
+            let mut filled = String::new();
+            let mut rest = argument.as_str();
+            while !rest.is_empty() {
+                match values
+                    .iter()
+                    .find(|(placeholder, _)| rest.starts_with(placeholder))
+                {
+                    Some((placeholder, value)) => {
+                        filled.push_str(value);
+                        rest = &rest[placeholder.len()..];
+                    }
+                    None => {
+                        let next = rest.chars().next().map_or(1, char::len_utf8);
+                        filled.push_str(&rest[..next]);
+                        rest = &rest[next..];
+                    }
+                }
+            }
             match argument.starts_with(TEXT) && filled.starts_with('-') {
                 true => format!(" {filled}"),
                 false => filled,
@@ -409,7 +438,8 @@ fn run(
         let _ = child.wait();
     };
     // Read from the start, so that an engine that says much is not stopped by a full pipe; the end of what it said is
-    // kept, where an engine says why it failed.
+    // kept, where an engine says why it failed. A process the engine leaves behind that holds its error output keeps
+    // this thread until it ends: it is not stopped, as its group's number may be another's once the engine is reaped.
     let (told, reason) = mpsc::channel();
     if let Some(mut stderr) = child.stderr.take() {
         std::thread::spawn(move || {
@@ -678,12 +708,17 @@ mod tests {
             file.set_modified(SystemTime::now() - Duration::from_secs(age))
                 .unwrap();
         }
+        let stale = here.join("4.partial.wav");
+        std::fs::write(&stale, b"RIFF").unwrap();
+        let file = std::fs::File::options().append(true).open(&stale).unwrap();
+        file.set_modified(SystemTime::now() - TIMEOUT * 3).unwrap();
+        std::fs::write(here.join("5.partial.wav"), b"RIFF").unwrap();
         prune(&here, 2);
         let mut left: Vec<_> = (std::fs::read_dir(&here).unwrap())
             .map(|entry| entry.unwrap().file_name().into_string().unwrap())
             .collect();
         left.sort();
-        assert_eq!(left, ["2.txt", "2.wav", "3.txt", "3.wav"]);
+        assert_eq!(left, ["2.txt", "2.wav", "3.txt", "3.wav", "5.partial.wav"]);
         let _ = std::fs::remove_dir_all(&here);
     }
 
@@ -704,6 +739,20 @@ mod tests {
         assert_eq!(
             filled(&voice, Language::En, "Now playing.", "a.wav"),
             ["engine", "--out=a.wav", "Now playing."]
+        );
+        // What is filled in is not read for placeholders again.
+        assert_eq!(
+            filled(
+                &voice,
+                Language::En,
+                "Say {language}.",
+                "/var/lib/jukelet-{text}/a.wav"
+            ),
+            [
+                "engine",
+                "--out=/var/lib/jukelet-{text}/a.wav",
+                "Say {language}."
+            ]
         );
         let empty = Voice { command: vec![] };
         assert!(!empty.takes_text_as_argument());
