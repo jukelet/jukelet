@@ -17,6 +17,11 @@
 //! "back", to the last tile of the new screen being handed to the surface driver, on two screens that each fill
 //! the grid. Warm is a screen the node has drawn before, cold one it has not.
 //!
+//! It measures the **transition to a node of a source's tree** (F-EXP-9): a press on a placement that explores the
+//! node that is a folder of as many stories as a node lists, to the last tile of its screen; the source's tree lists
+//! its first page on the node's thread before the screen is drawn. Warm is into the node and back, cold the first
+//! opening on a new node.
+//!
 //! It measures the screen transition once more to a screen whose tiles show **pictures** from files (F-TILE-1):
 //! cold is a screen never drawn whose pictures the image service has read, which is the most work a transition
 //! does on the node's thread with pictures; until a picture is read its tile shows what stands in for it, which
@@ -178,7 +183,23 @@ impl Plugins for Bench {
                 stream,
             )
         });
-        Ok(Box::new(SimulatedSource::new(tracks.collect())))
+        // Beside them a folder of as many stories as a node lists, which the tree of the source has as a node.
+        let stories = (0..EXPLORED).map(|index| {
+            let stream = PlayableForm::HttpStream(HttpStream {
+                url: format!("http://stream.example/explored-{index}.mp3"),
+                encoding: Default::default(),
+                live: false,
+            });
+            Entry::track(
+                &format!("explored/{index}"),
+                &format!("Explored story {index}"),
+                stream,
+            )
+        });
+        let folder = Entry::folder("explored", "Explored", stories.collect());
+        Ok(Box::new(SimulatedSource::new(
+            tracks.chain([folder]).collect(),
+        )))
     }
 
     fn output(
@@ -304,6 +325,25 @@ fn two_screens(keys: usize) -> String {
     let _ = writeln!(
         document,
         "      back: {{ order: {keys}, action: nav.back }}"
+    );
+    document
+}
+
+/// How many entries the folder that the exploration transition opens has: as many as a node lists.
+const EXPLORED: usize = jukelet_host::node::ENTRIES;
+
+/// A household as [`household`] whose last key opens the node of the source's tree that is the folder of
+/// [`EXPLORED`] stories.
+fn exploring(keys: usize) -> String {
+    // The samples open the node hundreds of times without time going by: the source's budget (D118) is set as high
+    // as it goes, so that what is measured is the transition and not the wait for a request.
+    let mut document = household(keys - 1, None).replace(
+        "library: { plugin: simulated-source }",
+        "library: { plugin: simulated-source, requests-per-second: 65535 }",
+    );
+    let _ = writeln!(
+        document,
+        "      explore: {{ order: {keys}, explore: library/explored, icon: {{ emoji: \"🔎\" }} }}"
     );
     document
 }
@@ -538,6 +578,7 @@ fn main() -> ExitCode {
     let mut samples = Vec::new();
     let mut applies = Vec::new();
     let mut transitions = Vec::new();
+    let mut explored = Vec::new();
     let mut pictured = Vec::new();
     let mut read = Vec::new();
     let mut widgets = Vec::new();
@@ -558,6 +599,25 @@ fn main() -> ExitCode {
             .collect::<Vec<_>>();
         transitions.push((grid, "warm", warm));
         transitions.push((grid, "cold", cold));
+
+        // The transition to a node of a source's tree (F-EXP-9, row E3 of milestone 0.3): the source lists the node
+        // on the node's thread before the screen is drawn, a page of it. Warm: into the node and back, its tiles
+        // drawn before. Cold: the first opening of the node.
+        let mut running = start_with(grid, &exploring(keys));
+        running.navigate(last.0, last.1);
+        running.navigate(0, 0);
+        let warm = (0..WARM_SAMPLES)
+            .map(|_| {
+                let took = running.navigate(last.0, last.1);
+                running.navigate(0, 0);
+                took
+            })
+            .collect::<Vec<_>>();
+        let cold = (0..COLD_SAMPLES)
+            .map(|_| start_with(grid, &exploring(keys)).navigate(last.0, last.1))
+            .collect::<Vec<_>>();
+        explored.push((grid, "warm", warm));
+        explored.push((grid, "cold", cold));
 
         // The same with pictures on the second screen. Cold: the pictures were read, the tiles never drawn.
         let (document, folder) = with_pictures(keys);
@@ -719,6 +779,29 @@ fn main() -> ExitCode {
     );
     println!("|---|---|---|---|---|---|---|");
     for (grid, cache, times) in &mut transitions {
+        let (rows, columns, size) = *grid;
+        let transition_95 = percentile(times, 95);
+        within &= transition_95 <= SCREEN_TRANSITION;
+        println!(
+            "| {} | {size} px | {cache} | {} | {} | {} | {} |",
+            u32::from(rows) * u32::from(columns),
+            times.len(),
+            milliseconds(percentile(times, 50)),
+            milliseconds(transition_95),
+            milliseconds(*times.last().expect("there are samples")),
+        );
+    }
+    println!("\n### Screen transition to a node of a tree\n");
+    println!(
+        "A press that opens the node of a source's tree that is a folder of {EXPLORED} stories, to the last tile of its \
+         screen being handed to the surface: the source's first page is listed on the node's thread; times in \
+         milliseconds.\n"
+    );
+    println!(
+        "| Keys | Tile | Cache | Samples | Transition p50 | Transition p95 | Transition max |"
+    );
+    println!("|---|---|---|---|---|---|---|");
+    for (grid, cache, times) in &mut explored {
         let (rows, columns, size) = *grid;
         let transition_95 = percentile(times, 95);
         within &= transition_95 <= SCREEN_TRANSITION;
