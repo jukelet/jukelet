@@ -2790,7 +2790,8 @@ fn rule_counter(
                 problem(
                     format!("{at}.grace"),
                     format!(
-                        "a grace period is a whole number of seconds or milliseconds, as 180s, up to                          {LONGEST_GRACE_S}s; found '{grace}'"
+                        "a grace period is a whole number of seconds or milliseconds, as 180s, up to \
+                         {LONGEST_GRACE_S}s; found '{grace}'"
                     ),
                 );
                 None

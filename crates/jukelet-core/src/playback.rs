@@ -1043,7 +1043,6 @@ impl Playback {
         }
     }
 
-    /// The session of an output, if it has one.
     /// The outputs' sessions.
     pub(crate) fn sessions(&self) -> impl Iterator<Item = (&ConfigKey, &Session)> {
         (self.outputs.iter())
@@ -1059,6 +1058,7 @@ impl Playback {
         }
     }
 
+    /// The session of an output, if it has one.
     pub(crate) fn session(&self, output: &ConfigKey) -> Option<&Session> {
         self.outputs.get(output)?.playing.as_ref()
     }
