@@ -21,6 +21,7 @@ const VISIT_LIMIT: usize = 200;
 /// - Hand over a PNG or JPEG picture for an item whose artwork is `from-source`, the same twice, and answer
 ///   `not-found` for any other item; name artwork at a URL by an absolute `http` or `https` address.
 /// - Answer `not-found` for an identifier it does not have.
+/// - Name as an item's ancestors items it has that can be opened, each once, never the item itself (contract 0.8).
 pub fn check(source: &mut dyn Source, unknown: &str) {
     let roots = source.roots().expect("roots succeeds");
     assert_eq!(
@@ -71,6 +72,7 @@ pub fn check(source: &mut dyn Source, unknown: &str) {
         }
 
         check_artwork(source, &item);
+        check_ancestors(source, &item);
 
         let children = all_children(source, id, 50);
         assert_distinct(&children, &format!("the children of '{id}'"));
@@ -114,6 +116,26 @@ pub fn check(source: &mut dyn Source, unknown: &str) {
         Err(Error::NotFound),
         "`children` of an unknown identifier"
     );
+}
+
+/// The containers the item is inside are items of the source that can be opened.
+fn check_ancestors(source: &mut dyn Source, item: &Item) {
+    let id = &item.external;
+    let mut named = BTreeSet::new();
+    for ancestor in &item.ancestors {
+        assert!(ancestor != id, "'{id}' is not inside itself");
+        assert!(
+            named.insert(ancestor),
+            "'{id}' names '{ancestor}' once among its ancestors"
+        );
+        let container = source.get(ancestor.clone()).unwrap_or_else(|error| {
+            panic!("'{id}' is inside '{ancestor}', which `get` describes: {error:?}")
+        });
+        assert!(
+            container.has_children,
+            "'{ancestor}', which '{id}' is inside, can be opened"
+        );
+    }
 }
 
 /// The item's artwork is where it says.

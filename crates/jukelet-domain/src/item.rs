@@ -24,6 +24,9 @@ pub struct Item {
     pub artwork: bool,
     /// What its source asks of how it is played (ADR 0021): the household's own items ask nothing.
     pub policy: Policy,
+    /// The containers its source keeps it in, the nearest first, as the folders above a file are; empty for an item
+    /// that is in none. A rule that names a container selects what is inside it by them (D95, D99).
+    pub ancestors: Vec<ItemId>,
 }
 
 /// What a source asks of how its content is played, as its service's terms require (ADR 0021, Q-01).

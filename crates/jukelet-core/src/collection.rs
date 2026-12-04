@@ -61,6 +61,7 @@ impl CollectionSetup {
             has_children: true,
             artwork: false,
             policy: Default::default(),
+            ancestors: Vec::new(),
         }
     }
 
@@ -117,6 +118,7 @@ mod tests {
             has_children: container,
             artwork: false,
             policy: Default::default(),
+            ancestors: Vec::new(),
         }
     }
 

@@ -4,12 +4,13 @@
 /// implement the Rust traits of the crate `jukelet-plugin-api`, which a test keeps in step with this file
 /// (ADR 0027).
 ///
-/// Version 0.7 holds what milestone 0.3 uses so far: a source that lists and offers items with their type, artwork and
-/// content policy, and may offer a category tree of them (ADR 0032); an output that plays one item, pauses and goes on,
-/// reports its position, what it plays and its volume, and declares how it makes an announcement heard (ADR 0021); a
-/// control surface with a key grid; and the events a plugin reports to the host. It is a subset of the draft in
+/// Version 0.8 holds what milestone 0.3 uses so far: a source that lists and offers items with their type, artwork,
+/// content policy and the containers it keeps them in, and may offer a category tree of them (ADR 0032); an output
+/// that plays one item, pauses and goes on, reports its position, what it plays and its volume, and declares how it
+/// makes an announcement heard (ADR 0021); a control surface with a key grid; and the events a plugin reports to the
+/// host. It is a subset of the draft in
 /// `docs/plugin-api.md` and grows towards it; section 14 there says what each version changed.
-package jukelet:plugin@0.7.0;
+package jukelet:plugin@0.8.0;
 
 interface types {
     /// Identifier at the provider, opaque to the core.
@@ -36,6 +37,10 @@ interface types {
         released: option<s64>,
         /// What the source asks of how the item is played (0.7).
         policy: content-policy,
+        /// The containers the source keeps the item in, the nearest first, as the folders above a file are: the same
+        /// wherever the item is listed, and empty for an item that is in none, as a radio station that many
+        /// categories list is (0.8).
+        ancestors: list<external-id>,
     }
 
     /// What a source asks of how its content is played, as its service's terms require (ADR 0021, Q-01).

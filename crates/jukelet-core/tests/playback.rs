@@ -27,6 +27,7 @@ fn item(kind: &str, external: &str, title: &str, forms: Vec<Form>) -> Item {
         has_children: false,
         artwork: false,
         policy: Default::default(),
+        ancestors: Vec::new(),
     }
 }
 

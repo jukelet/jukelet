@@ -166,6 +166,18 @@ impl LocalFiles {
     }
 }
 
+/// The folders an item's identifier names above it, the nearest first: `Bajki/Straszne` and `Bajki` for
+/// `Bajki/Straszne/01.mp3`. The media folder itself is not an item, so an item at its top has none.
+fn ancestors(id: &str) -> Vec<String> {
+    let mut ancestors = Vec::new();
+    let mut rest = id;
+    while let Some((parent, _)) = rest.rsplit_once('/') {
+        ancestors.push(parent.to_owned());
+        rest = parent;
+    }
+    ancestors
+}
+
 impl LocalFiles {
     /// An item as the folder and the file's tags describe it. A file is named by its tag's title, or else by its name
     /// without its extension; a folder by all of its name ("Vol. 2").
@@ -180,6 +192,7 @@ impl LocalFiles {
         let named = composed(name.and_then(|name| name.to_str()).unwrap_or(&id));
         let tags = tags.unwrap_or_default();
         let number = tags.number();
+        let ancestors = ancestors(&id);
         Item {
             title: tags.title.unwrap_or(named),
             external: id,
@@ -203,6 +216,7 @@ impl LocalFiles {
             number,
             released: None,
             policy: Default::default(),
+            ancestors,
         }
     }
 

@@ -53,6 +53,7 @@ fn item(
         has_children: children,
         artwork: false,
         policy: Default::default(),
+        ancestors: Vec::new(),
     }
 }
 

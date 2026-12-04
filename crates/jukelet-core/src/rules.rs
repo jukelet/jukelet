@@ -99,9 +99,9 @@ impl Limit {
     }
 }
 
-/// Which items a `play: deny` selects (D95): those it names, and every entry the node listed through one of them, at
-/// any depth, such as the files of a folder of stories; and those of the types it names. A filter that names neither
-/// selects every item.
+/// Which items a `play: deny` selects (D95): those it names, and every item inside one of them, at any depth, such as
+/// the files of a folder of stories, whether its source says it is inside (D99) or the node listed it through it; and
+/// those of the types it names. A filter that names neither selects every item.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ItemFilter {
     pub items: BTreeSet<ItemId>,
@@ -115,6 +115,7 @@ impl ItemFilter {
             return true;
         }
         let named = core::iter::once(&played.item)
+            .chain(played.ancestors)
             .chain(played.through)
             .any(|item| self.items.contains(item));
         named || (played.item_type).is_some_and(|kind| self.types.contains(&kind))
@@ -186,6 +187,8 @@ pub struct Facts<'a> {
 pub struct Played<'a> {
     pub item: ItemId,
     pub item_type: Option<ItemType>,
+    /// The containers its source keeps it in, the nearest first (D99).
+    pub ancestors: &'a [ItemId],
     /// The containers the node listed it through, the nearest first.
     pub through: &'a [ItemId],
 }
@@ -417,6 +420,7 @@ mod tests {
             filter.selects(&Played {
                 item,
                 item_type,
+                ancestors: &[],
                 through,
             })
         };
@@ -425,6 +429,13 @@ mod tests {
         assert!(selects(&filter, song, Some(ItemType::Episode), &[]));
         assert!(!selects(&filter, song, Some(ItemType::Track), &[story]));
         assert!(selects(&ItemFilter::default(), song, None, &[]));
+        // An item its source keeps inside the folder named, which the node never listed through it.
+        assert!(filter.selects(&Played {
+            item: story,
+            item_type: None,
+            ancestors: &[folder],
+            through: &[],
+        }));
     }
 
     #[test]

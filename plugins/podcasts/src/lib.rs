@@ -327,6 +327,7 @@ impl Podcasts {
             number: None,
             released: None,
             policy: Default::default(),
+            ancestors: Vec::new(),
         }
     }
 
@@ -530,6 +531,7 @@ fn episode(key: &str, episode: &Episode) -> Item {
         number: None,
         released: episode.released.as_ref().map(|(_, moment)| *moment),
         policy: Default::default(),
+        ancestors: vec![format!("feed/{key}")],
     }
 }
 

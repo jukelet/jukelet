@@ -40,6 +40,7 @@ fn item(id: &str, title: &str, live: bool, policy: Policy) -> Item {
         has_children: false,
         artwork: false,
         policy,
+        ancestors: Vec::new(),
     }
 }
 

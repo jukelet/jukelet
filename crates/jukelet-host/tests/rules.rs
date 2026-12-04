@@ -115,6 +115,31 @@ fn explain_says_which_rule_denies_an_item_for_the_profile_asked_about_or_active(
     }
 }
 
+/// D99: a rule on a folder denies what its source keeps inside it, though the node never listed the folder: the episode
+/// is on a key of its own, and the catalogue says it is inside the folder of Strażak Sam.
+#[test]
+fn a_rule_on_a_folder_denies_what_the_source_keeps_in_it_unlisted() {
+    let document = HOUSEHOLD.to_owned()
+        + r#"
+rules:
+  no-sam:
+    scope: household
+    then:
+      - restrict: { play: deny, items: [ { source: catalogue, path: sam } ] }
+"#;
+    let home = household(&document);
+    let explained = (home.node)
+        .explain_rules(&Explain {
+            item: Some(item("sam/1")),
+            ..explain()
+        })
+        .unwrap();
+    assert_eq!(
+        explained.item.and_then(|item| item.denied_by),
+        Some(key("no-sam"))
+    );
+}
+
 #[test]
 fn explain_refuses_what_the_node_does_not_know() {
     let home = household_with_rules();

@@ -33,6 +33,15 @@ enum SourceFault {
     KnowsEverything,
     LosesTheArtwork,
     ShoutsItsCodec,
+    PutsItemsInAnUnknownFolder,
+}
+
+/// An item inside something besides what it is inside, which the source does not have.
+fn misplaced(mut item: Item) -> Item {
+    if !item.ancestors.is_empty() {
+        item.ancestors.push("nowhere".into());
+    }
+    item
 }
 
 struct BrokenSource {
@@ -63,6 +72,7 @@ impl Source for BrokenSource {
 
     fn get(&mut self, id: ExternalId) -> Result<Item, Error> {
         match (self.fault, self.inner.get(id.clone())) {
+            (SourceFault::PutsItemsInAnUnknownFolder, Ok(item)) => Ok(misplaced(item)),
             (SourceFault::RenamesOnGet, Ok(item)) => Ok(Item {
                 title: item.title.to_uppercase(),
                 ..item
@@ -78,6 +88,7 @@ impl Source for BrokenSource {
                 kind: None,
                 number: None,
                 released: None,
+                ancestors: Vec::new(),
                 policy: Default::default(),
             }),
             (_, answer) => answer,
@@ -92,7 +103,11 @@ impl Source for BrokenSource {
             },
             _ => page,
         };
-        self.inner.children(id, page)
+        let mut children = self.inner.children(id, page)?;
+        if self.fault == SourceFault::PutsItemsInAnUnknownFolder {
+            children.items = children.items.into_iter().map(misplaced).collect();
+        }
+        Ok(children)
     }
 
     fn forms(&mut self, id: ExternalId) -> Result<Vec<PlayableForm>, Error> {
@@ -154,6 +169,15 @@ fn a_source_that_never_says_not_found() {
 #[should_panic(expected = "names its encoding in words, not 'MP3'")]
 fn a_source_that_names_an_encoding_in_capitals() {
     source::check(&mut broken_source(SourceFault::ShoutsItsCodec), "nothing");
+}
+
+#[test]
+#[should_panic(expected = "'t4' is inside 'nowhere', which `get` describes: NotFound")]
+fn a_source_that_puts_an_item_in_a_folder_it_does_not_have() {
+    source::check(
+        &mut broken_source(SourceFault::PutsItemsInAnUnknownFolder),
+        "nothing",
+    );
 }
 
 #[test]

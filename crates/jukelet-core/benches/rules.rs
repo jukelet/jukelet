@@ -120,6 +120,7 @@ fn core(config: &Config) -> Core {
             has_children: false,
             artwork: false,
             policy: Default::default(),
+            ancestors: Vec::new(),
         })
         .collect();
     let mut core = Core::new(Setup {

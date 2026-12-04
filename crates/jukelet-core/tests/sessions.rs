@@ -85,6 +85,7 @@ fn setup(selectable: Vec<Profile>) -> Setup {
             has_children: false,
             artwork: false,
             policy: Default::default(),
+            ancestors: Vec::new(),
         }],
         transformers: Vec::new(),
         behaviours: Default::default(),

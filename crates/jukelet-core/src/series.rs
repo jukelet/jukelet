@@ -233,6 +233,9 @@ pub struct KeptEntry {
     /// source lists it again (D95). A record written before has none, and one the program does not know is passed over.
     #[serde(default, rename = "type", skip_serializing_if = "Option::is_none")]
     pub item_type: Option<String>,
+    /// The containers its source keeps it in, the nearest first (D99). A record written before has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ancestors: Vec<ItemId>,
 }
 
 /// An entry of a series as the household sees it: after the corrections.
@@ -460,6 +463,7 @@ impl AllSeries {
                     has_children: false,
                     artwork: false,
                     policy: Default::default(),
+                    ancestors: entry.ancestors.clone(),
                 });
             }
             for (season, entries) in by_season {
@@ -601,6 +605,7 @@ fn generate(order: &Order, seasons: &[ListedSeason]) -> (Vec<KeptSeason>, Vec<Ke
                     lost: false,
                     forms: entry.item.forms.clone(),
                     item_type: (entry.item.item_type).map(|item_type| item_type.as_str().into()),
+                    ancestors: entry.item.ancestors.clone(),
                 });
             }
         }

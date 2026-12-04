@@ -37,6 +37,7 @@ fn story(number: usize) -> Item {
         has_children: false,
         artwork: false,
         policy: Default::default(),
+        ancestors: Vec::new(),
     }
 }
 
