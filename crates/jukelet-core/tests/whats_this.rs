@@ -5,7 +5,9 @@
 //! the key does. Each is said in the language and the voice of the station's active profile.
 
 use jukelet_core::config::{Config, validate};
-use jukelet_core::message::{Language, Message, NOW_PLAYING, NOW_PLAYING_BY, STATION_DOES_NOT_SAY};
+use jukelet_core::message::{
+    Language, Message, NOW_PLAYING, NOW_PLAYING_ARTIST, NOW_PLAYING_BY, STATION_DOES_NOT_SAY,
+};
 use jukelet_core::message::{TILE_NAME, Value as MessageValue};
 use jukelet_core::{
     ANSWER_PRIORITY, Core, Effect, Event, Input, NOW_PLAYING_KIND, Output, PlayId, Setup,
@@ -26,6 +28,7 @@ const RADIO_KEY: usize = 1;
 const WHAT_KEY: usize = 2;
 const BACK_KEY: usize = 3;
 const NAMED_KEY: usize = 4;
+const STEPS_KEY: usize = 5;
 
 fn id(text: &str) -> ItemId {
     text.parse().unwrap()
@@ -78,6 +81,14 @@ fn document() -> Json {
                         "item": SONG,
                         "label": "Kołysanki",
                         "gestures": { "double-press": { "action": "say.tile-name" } }
+                    },
+                    "steps": {
+                        "order": 6,
+                        "label": "Steps",
+                        "gestures": { "press": [
+                            { "do": "say.now-playing" },
+                            { "do": "volume.set", "with": { "percent": 20 } }
+                        ] }
                     }
                 }
             }
@@ -224,7 +235,7 @@ fn whats_this_song_says_the_title_and_the_artist_the_output_names() {
         )
     );
 
-    // A title alone is said alone, and so is an artist alone.
+    // A title alone is said alone, and so is an artist alone, as an artist.
     told(&mut core, play, Some("Dziewczyna z Ipanemy"), None);
     assert_eq!(
         said(&press(&mut core, WHAT_KEY)),
@@ -233,12 +244,19 @@ fn whats_this_song_says_the_title_and_the_artist_the_output_names() {
     told(&mut core, play, None, Some("Astrud Gilberto"));
     assert_eq!(
         said(&press(&mut core, WHAT_KEY)),
-        song(Message::new(NOW_PLAYING).with("title", text("Astrud Gilberto")))
+        song(Message::new(NOW_PLAYING_ARTIST).with("artist", text("Astrud Gilberto")))
+    );
+
+    // Names of spaces are none: the station does not say.
+    told(&mut core, play, Some("  "), Some(" "));
+    assert_eq!(
+        said(&press(&mut core, WHAT_KEY)),
+        song(Message::new(STATION_DOES_NOT_SAY))
     );
 }
 
 #[test]
-fn a_live_stream_that_names_nothing_does_not_tell_and_a_file_says_its_title() {
+fn a_live_stream_that_names_nothing_does_not_tell_and_a_track_says_its_title_in_the_library() {
     let mut core = start(&config(document()));
     let play = play(&mut core, RADIO_KEY);
     assert_eq!(
@@ -267,15 +285,33 @@ fn a_live_stream_that_names_nothing_does_not_tell_and_a_file_says_its_title() {
         said(&press(&mut core, WHAT_KEY)),
         song(Message::new(NOW_PLAYING).with("title", text("Kołysanka")))
     );
-    told(&mut core, song_play, Some("Lullaby"), Some("Brahms"));
+    // A track keeps the title the household knows it by, whatever its tags say, and takes the artist they name.
+    told(&mut core, song_play, Some("Track 01"), Some("Brahms"));
     assert_eq!(
         said(&press(&mut core, WHAT_KEY)),
         song(
             Message::new(NOW_PLAYING_BY)
-                .with("title", text("Lullaby"))
+                .with("title", text("Kołysanka"))
                 .with("artist", text("Brahms"))
         )
     );
+}
+
+#[test]
+fn whats_this_song_with_nothing_to_say_refuses_the_list_it_is_a_step_of() {
+    let mut core = start(&config(document()));
+    let outputs = press(&mut core, STEPS_KEY);
+    assert_eq!(said(&outputs), []);
+    assert!(
+        outputs.contains(&Output::Event(Event::StepsRefused {
+            surface: DECK,
+            step: 0,
+        })),
+        "{outputs:?}"
+    );
+    let volume =
+        (outputs.iter()).any(|output| matches!(output, Output::Effect(Effect::SetVolume { .. })));
+    assert!(!volume, "the step after it did not run");
 }
 
 #[test]

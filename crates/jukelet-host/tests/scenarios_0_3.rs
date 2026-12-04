@@ -1056,11 +1056,7 @@ fn s_03_whats_this_song_during_radio() {
     );
     assert_eq!(output.borrow_mut().volume("tab".into()).unwrap(), volume);
 
-    // The station stops naming its songs, as between them.
-    output
-        .borrow_mut()
-        .report_metadata("tab", NowPlaying::default());
-    node.pump();
+    // The radio played again is a new request, which has named no song yet: what it named before is not said of it.
     let (said, events) = ask_the_song(&mut node, &plugins);
     assert_eq!(said, "Ta stacja nie mówi, co gra.");
     assert_eq!(radio(&output.borrow()), playing, "{events:?}");
