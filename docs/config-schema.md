@@ -1522,7 +1522,9 @@ rules:
   `modes.<mode>.behaviours[.<type>].<behaviour>`.
 - `rules` are rules as the section `rules` has them, templates included, and bind only on a station where the mode is
   active. Their keys are unique among all rules, the household's and every mode's; they keep no `counter` of their own
-  and read the household's, whose count a mode does not change. `scope` is written as for any rule.
+  and read the household's, whose count a mode does not change. `scope` is written as for any rule. The counts a
+  mode's rules compare with are among a profile's counts (`rules.explain`) whether the mode is active or not, since a
+  count is the profile's on every station.
 - The condition `{ mode: <mode> }` holds where that mode is active, in `if` and inside `all`, `any` and `not`; it
   takes nothing else, as `at-least`.
 - The action `mode.start` takes `mode` and at most one of `until` (a time of day, `HH:MM`: the next such time of the

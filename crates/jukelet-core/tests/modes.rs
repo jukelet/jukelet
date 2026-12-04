@@ -891,3 +891,53 @@ fn a_mode_may_last_longer_than_a_month() {
         Ok(ModeEnd::After(hours * 60 * MINUTE))
     );
 }
+
+/// The inactivity of a mode's rule counts from when the mode started, if no press came after: what played unpressed
+/// before does not stop at once when the evening begins (D158).
+#[test]
+fn a_modes_inactivity_counts_from_its_start() {
+    let sleep = json!({ "evening": { "rules": { "evening-sleep": {
+        "scope": "household",
+        "when": { "inactivity": "1m" },
+        "then": [ { "do": "playback.stop" } ]
+    } } } });
+    let config = config(json!({}), sleep);
+    let mut core = start(&config);
+    play(&mut core, SONG_KEY);
+    core.step(Input::TimePassed {
+        millis: 30 * 60_000,
+    });
+    let outputs = start_mode(&mut core, "evening", ModeEnd::Never);
+    assert!(
+        fired(&outputs).is_empty() && !stopped(&outputs),
+        "{outputs:?}"
+    );
+    let outputs = core.step(Input::TimePassed { millis: 59_000 });
+    assert!(fired(&outputs).is_empty(), "{outputs:?}");
+    let outputs = core.step(Input::TimePassed { millis: 2_000 });
+    assert_eq!(fired(&outputs), ["evening-sleep"]);
+    assert!(stopped(&outputs));
+}
+
+/// A mode without screens of its own leaves every surface where it is, when it starts and when it ends (D157).
+#[test]
+fn a_mode_without_screens_leaves_the_surfaces_where_they_are() {
+    let config = config(json!({}), json!({}));
+    let mut core = start(&config);
+    let (screen, _) = sent(&press(&mut core, 2)).expect("the key opens the music");
+    assert_eq!(screen, library("music"));
+    let outputs = start_mode(&mut core, "night", ModeEnd::Never);
+    assert_ne!(
+        sent(&outputs).map(|(screen, _)| screen),
+        Some(library("home"))
+    );
+    let outputs = stop_mode(&mut core);
+    assert_eq!(ended(&outputs), Some((key("night"), ModeEnding::Stopped)));
+    assert_ne!(
+        sent(&outputs).map(|(screen, _)| screen),
+        Some(library("home"))
+    );
+    // The surface is still on the music: its first key plays the song.
+    let (_, song) = played(&press(&mut core, 0)).expect("the key plays");
+    assert_eq!(song, id(SONG));
+}
