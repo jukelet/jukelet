@@ -349,6 +349,12 @@ pub struct Node {
     /// The nodes shown whose trees have more to list, by the surface that opened them: the next page is asked when the
     /// surface comes near the end of what was listed (E3), and they are forgotten when the core lets the node go.
     further: BTreeMap<(SurfaceId, NodeAt), Further>,
+    /// The nodes shown as the cache kept them whose sources have not answered yet, by the surface that opened them,
+    /// with how long the node has waited: they are asked as time goes by while the core keeps them, whatever the
+    /// surface opens meanwhile (D117).
+    renewing: BTreeMap<(SurfaceId, NodeAt), (PendingNode, Duration)>,
+    /// The nodes whose next page a surface came near while nothing was there to ask it: it is asked once it is.
+    ahead: BTreeSet<(SurfaceId, NodeAt)>,
     /// The series whose source answered `timeout`, with how long they have been waited for.
     listing_series: BTreeMap<ConfigKey, Duration>,
     /// The items whose sources could not reach them, or had not answered yet, when they were last asked for.
@@ -685,6 +691,8 @@ impl Node {
             listing: BTreeMap::new(),
             listing_nodes: BTreeMap::new(),
             further: BTreeMap::new(),
+            renewing: BTreeMap::new(),
+            ahead: BTreeSet::new(),
             listing_series: BTreeMap::new(),
             screens: BTreeMap::new(),
             playing: BTreeMap::new(),
@@ -1011,6 +1019,19 @@ impl Node {
             .filter(|(id, _)| !self.from_cache.contains(id))
             .map(|(id, item)| (*id, item.clone()))
             .collect();
+        // A node being listed of a source made again is let go: its pages' cursors are the old plugin's.
+        let from_replaced = |pending: &PendingNode| {
+            pending
+                .from
+                .iter()
+                .any(|at| new_sources.contains_key(&at.source))
+        };
+        self.listing_nodes
+            .retain(|_, (pending, _)| !from_replaced(pending));
+        self.renewing
+            .retain(|_, (pending, _)| !from_replaced(pending));
+        self.further
+            .retain(|_, further| !from_replaced(&further.pending));
         self.sources.append(&mut new_sources);
         let mut said = Vec::new();
         let Described {
@@ -1279,6 +1300,13 @@ impl Node {
         }
         let core = &self.core;
         (self.further).retain(|(surface, node), _| core.keeps_node(*surface, node));
+        (self.ahead).retain(|(surface, node)| core.keeps_node(*surface, node));
+        // A node shown as the cache kept it is asked of its sources while the core keeps it.
+        for ((surface, _), (pending, waited)) in std::mem::take(&mut self.renewing) {
+            if self.core.keeps_node(surface, &pending.node) {
+                self.list_node(surface, pending, waited + elapsed);
+            }
+        }
         let wanted: Vec<(SurfaceId, NodeAt)> = (self.further.iter())
             .filter(|(_, further)| further.wanted)
             .map(|(key, _)| key.clone())
@@ -1287,8 +1315,7 @@ impl Node {
             self.list_further(surface, node);
         }
         for (surface, (pending, waited)) in std::mem::take(&mut self.listing_nodes) {
-            // A node shown as the cache kept it is still asked of its sources, to be shown as they answer.
-            if pending.shown || self.core.awaits_node(surface, &pending.node) {
+            if self.core.awaits_node(surface, &pending.node) {
                 self.list_node(surface, pending, waited + elapsed);
             }
         }
@@ -2238,8 +2265,10 @@ impl Node {
             return;
         };
         let mut said = Vec::new();
+        // A list to show is exploration; the entries of what plays are asked without waiting for the budget.
+        let counted = self.core.awaits_entries_to_show(surface, item);
         let listed = match self.sources.get_mut(&source) {
-            Some(instance) => children(instance, &external, &mut said, true),
+            Some(instance) => children(instance, &external, &mut said, counted),
             None => Err(Listing::Failed(format!(
                 "there is no source '{source}' any more"
             ))),
@@ -2311,7 +2340,14 @@ impl Node {
     /// A tree that answers `timeout` is asked again as time goes by, for [`LISTING_WAIT`] since the press, as the
     /// entries of a container are; all of them are asked again, from the answers their sources keep.
     fn list_node(&mut self, surface: SurfaceId, mut pending: PendingNode, waited: Duration) {
-        self.listing_nodes.remove(&surface);
+        // A node renewed behind a screen does not take the place of what a press on the surface waits for.
+        if (self.listing_nodes.get(&surface))
+            .is_some_and(|(waiting, _)| waiting.node == pending.node)
+            || !pending.shown
+        {
+            self.listing_nodes.remove(&surface);
+        }
+        self.renewing.remove(&(surface, pending.node.clone()));
         self.further.remove(&(surface, pending.node.clone()));
         self.forget_entries();
         let now = SystemTime::now();
@@ -2349,7 +2385,8 @@ impl Node {
             }
             // A node not listed whole yet is shown as the cache kept it, beyond what its tree listed: radio
             // directories and feeds answer their child nodes at once and their entries over the network.
-            if !pending.progress[index].whole() && pending.kept[index].is_none() {
+            if !pending.progress[index].whole() && !pending.consulted[index] {
+                pending.consulted[index] = true;
                 pending.kept[index] = self.kept_node(&asked, now);
             }
         }
@@ -2370,7 +2407,15 @@ impl Node {
                     released,
                 });
             }
-            self.listing_nodes.insert(surface, (pending, waited));
+            match pending.shown {
+                true => {
+                    let key = (surface, pending.node.clone());
+                    self.renewing.insert(key, (pending, waited));
+                }
+                false => {
+                    self.listing_nodes.insert(surface, (pending, waited));
+                }
+            }
             return;
         }
         let mut fresh = false;
@@ -2393,7 +2438,8 @@ impl Node {
                 None => "the roots".to_owned(),
             };
             // A source out of reach, or one that did not answer in time, is shown as the cache kept it (NF-OFF-3).
-            if pending.kept[index].is_none() {
+            if !pending.consulted[index] {
+                pending.consulted[index] = true;
                 pending.kept[index] = self.kept_node(asked, now);
             }
             let shown_as = match (progress.answered, &pending.kept[index]) {
@@ -2414,6 +2460,14 @@ impl Node {
         }
         let (nodes, entries, released) = self.joined(&pending.from, parts);
         let node = pending.node.clone();
+        // Kept before the core is told, so that a surface the node is shown on near its end asks the next page.
+        if listed_any && pending.progress.iter().any(Progress::more) {
+            let further = Further {
+                pending,
+                wanted: false,
+            };
+            self.store_further((surface, node.clone()), further);
+        }
         match listed_any {
             true => self.step(Input::NodeListed {
                 surface,
@@ -2427,22 +2481,39 @@ impl Node {
                 node: node.clone(),
             }),
         }
-        if listed_any && pending.progress.iter().any(Progress::more) {
-            let further = Further {
-                pending,
-                wanted: false,
-            };
-            self.further.insert((surface, node), further);
-        }
+    }
+
+    /// Keeps a node shown whose trees have more to list; its next page is wanted at once if a surface came near it.
+    fn store_further(&mut self, key: (SurfaceId, NodeAt), mut further: Further) {
+        further.wanted |= self.ahead.remove(&key);
+        self.further.insert(key, further);
     }
 
     /// The next page of a node shown on `surface` whose trees have more to list: asked of each that has, and the node
     /// shown again with what came (E3). One whose source answers `timeout` is asked again as time goes by.
     fn list_further(&mut self, surface: SurfaceId, node: NodeAt) {
-        let key = (surface, node);
+        // The node may have been opened on another surface of the station, which shares its screens.
+        let station = self.core.station_of_surface(surface).cloned();
+        let core = &self.core;
+        let opened = (self.further.keys())
+            .find(|(opener, at)| {
+                *at == node
+                    && (*opener == surface
+                        || (station.is_some()
+                            && core.station_of_surface(*opener) == station.as_ref()))
+            })
+            .map(|(opener, _)| *opener);
+        let Some(opener) = opened else {
+            if self.core.keeps_node(surface, &node) {
+                self.ahead.insert((surface, node));
+            }
+            return;
+        };
+        let key = (opener, node);
         let Some(mut further) = self.further.remove(&key) else {
             return;
         };
+        let surface = opener;
         if !self.core.keeps_node(surface, &key.1) {
             return;
         }
@@ -2487,19 +2558,20 @@ impl Node {
                 }
             }
         }
-        if grew {
-            let (nodes, entries, released) = self.joined(&pending.from, pending.shown_parts());
+        let listed = grew.then(|| self.joined(&pending.from, pending.shown_parts()));
+        // Kept before the core is told, so that a surface still near the end asks the page after.
+        if further.pending.progress.iter().any(Progress::more) {
+            further.wanted = waiting;
+            self.store_further(key.clone(), further);
+        }
+        if let Some((nodes, entries, released)) = listed {
             self.step(Input::NodeListed {
                 surface,
-                node: key.1.clone(),
+                node: key.1,
                 nodes,
                 entries,
                 released,
             });
-        }
-        if further.pending.progress.iter().any(Progress::more) {
-            further.wanted = waiting;
-            self.further.insert(key, further);
         }
     }
 
@@ -2529,9 +2601,9 @@ impl Node {
         (self.cache.as_ref())?.node(&node.source, node.node.as_deref(), now)
     }
 
-    /// Keeps what a node of a source's tree listed so far in the node's cache, if it has one: all of it, or what is
-    /// not shorter than what the cache holds, so that a first page does not take the place of a longer listing; never
-    /// what a failure cut short. A failure to write is said once, as for an item.
+    /// Keeps what a node of a source's tree listed so far in the node's cache, if it has one, followed while it has more
+    /// to list by what the cache held beyond it; never what a failure cut short. A failure to write is said once, as
+    /// for an item.
     fn keep_node(&mut self, node: &NodeAt, progress: &Progress, now: SystemTime) {
         let Some(cache) = &self.cache else {
             return;
@@ -2541,14 +2613,26 @@ impl Node {
             return;
         }
         let (source, key) = (&node.source, node.node.as_deref());
-        let listed = progress.nodes.len() + progress.entries.len();
+        let (mut nodes, mut entries) = (progress.nodes.clone(), progress.entries.clone());
+        // What is not listed yet keeps what the cache held beyond what was, so that a first page takes the place of
+        // the head of a longer listing and not of all of it.
         if progress.more()
-            && (cache.node(source, key, now))
-                .is_some_and(|(nodes, entries)| nodes.len() + entries.len() > listed)
+            && let Some((kept_nodes, kept_entries)) = cache.node(source, key, now)
         {
-            return;
+            let known: BTreeSet<String> = nodes.iter().map(|node| node.key.clone()).collect();
+            nodes.extend(
+                kept_nodes
+                    .into_iter()
+                    .filter(|node| !known.contains(&node.key)),
+            );
+            let known: BTreeSet<ItemId> = entries.iter().map(|entry| entry.item.id).collect();
+            entries.extend(
+                kept_entries
+                    .into_iter()
+                    .filter(|entry| !known.contains(&entry.item.id)),
+            );
         }
-        if let Err(error) = cache.keep_node(source, key, &progress.nodes, &progress.entries, now)
+        if let Err(error) = cache.keep_node(source, key, &nodes, &entries, now)
             && cache.first_failure()
         {
             self.log.push(error);
@@ -4079,8 +4163,10 @@ struct PendingNode {
     node: NodeAt,
     from: Vec<NodeAt>,
     progress: Vec<Progress>,
-    /// What the cache kept of each node `from` whose source answered `timeout` to its first page (D117).
+    /// What the cache kept of each node `from` that its tree has not listed whole (D117), and whether the cache was
+    /// read for it, so that it is read once.
     kept: Vec<Option<Below>>,
+    consulted: Vec<bool>,
     /// Whether the node was shown as the cache kept it before every source answered: it is shown again when they do.
     shown: bool,
 }
@@ -4090,6 +4176,7 @@ impl PendingNode {
         Self {
             progress: from.iter().map(|_| Progress::default()).collect(),
             kept: from.iter().map(|_| None).collect(),
+            consulted: from.iter().map(|_| false).collect(),
             node,
             from,
             shown: false,

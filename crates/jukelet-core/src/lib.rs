@@ -3065,6 +3065,15 @@ impl Core {
         (self.entering.get(&surface)).is_some_and(|entering| entering.item == item)
     }
 
+    /// Whether a press on `surface` waits for the entries of the container to show them on a list, rather than to play
+    /// one of them or to let a collection's rule take one: the host asks the source for a list within its budget of
+    /// exploration, and for what plays without waiting (D118).
+    pub fn awaits_entries_to_show(&self, surface: SurfaceId, item: ItemId) -> bool {
+        (self.entering.get(&surface)).is_some_and(|entering| {
+            entering.item == item && entering.then == Enter::List && entering.collection.is_none()
+        })
+    }
+
     /// The source did not list the entries of a container a press entered.
     fn not_listed(&mut self, surface: SurfaceId, item: ItemId) -> Vec<Output> {
         let Some(entering) = self

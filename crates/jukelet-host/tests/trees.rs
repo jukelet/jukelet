@@ -356,3 +356,99 @@ fn entries_that_do_not_come_after_child_nodes_that_did_are_shown_as_the_cache_ke
     home.press(0, 1);
     assert_eq!(labels(&shown(&home)), ["Wielki pożar"]);
 }
+
+#[test]
+fn a_container_that_plays_does_not_wait_for_the_budget_of_exploration() {
+    let document = DOCUMENT
+        .replace(
+            "catalogue: { plugin: simulated-source }",
+            "catalogue: { plugin: simulated-source, requests-per-second: 1 }",
+        )
+        .replace(
+            "      sam: { order: 20, explore: catalogue/sam }\n",
+            "      sam: { order: 20, explore: catalogue/sam }\n      \
+             folder: { order: 30, item: { source: catalogue, path: sam } }\nbehaviours:\n  folder:\n    \
+             core.on-enter: play\n",
+        );
+    let mut home = household(&document);
+    // The node takes the one request of the second, and waits for the next.
+    home.press(0, 1);
+    assert_eq!(shown(&home).screen.to_string(), "stories");
+    let events = home.press(0, 2);
+    assert!(
+        matches!(&events[..], [Event::PlayRequested { item: played, .. }] if *played == item("sam/1")),
+        "{events:?}"
+    );
+}
+
+/// The folder "Strażak Sam" with a season in it and a story, and, grown, a second story.
+fn seasons() -> jukelet_plugin_simulators::SimulatedSource {
+    use jukelet_plugin_simulators::{Node as Entry, SimulatedSource};
+    SimulatedSource::new(vec![Entry::folder(
+        "sam",
+        "Strażak Sam",
+        vec![
+            Entry::folder(
+                "sam/s1",
+                "Sezon 1",
+                vec![Entry::track(
+                    "sam/s1/1",
+                    "Wielki pożar",
+                    stream("http://files/s1-1.mp3"),
+                )],
+            ),
+            Entry::track("sam/2", "Kot na drzewie", stream("http://files/sam-2.mp3")),
+        ],
+    )])
+}
+
+fn seasons_grown() -> jukelet_plugin_simulators::SimulatedSource {
+    use jukelet_plugin_simulators::{Node as Entry, SimulatedSource};
+    SimulatedSource::new(vec![Entry::folder(
+        "sam",
+        "Strażak Sam",
+        vec![
+            Entry::folder(
+                "sam/s1",
+                "Sezon 1",
+                vec![Entry::track(
+                    "sam/s1/1",
+                    "Wielki pożar",
+                    stream("http://files/s1-1.mp3"),
+                )],
+            ),
+            Entry::track("sam/2", "Kot na drzewie", stream("http://files/sam-2.mp3")),
+            Entry::track("sam/3", "Most", stream("http://files/sam-3.mp3")),
+        ],
+    )])
+}
+
+#[test]
+fn a_node_shown_as_kept_is_renewed_although_a_child_node_was_opened_meanwhile() {
+    let folder = cache_folder("renewed-behind");
+    let first = Simulators::default();
+    first.changed.set(Some(seasons));
+    let mut first = household_in(DOCUMENT, &folder, first);
+    first.press(0, 1);
+    assert_eq!(labels(&shown(&first)), ["Sezon 1", "Kot na drzewie"]);
+    drop(first);
+    let plugins = Simulators::default();
+    plugins.changed.set(Some(seasons_grown));
+    plugins.waiting.set(2);
+    let mut home = household_in(DOCUMENT, &folder, plugins);
+    home.press(0, 1);
+    assert_eq!(
+        labels(&shown(&home)),
+        ["Sezon 1", "Kot na drzewie"],
+        "as the cache kept it"
+    );
+    // The season is opened before the source answered for the node above it.
+    home.press(0, 1);
+    for _ in 0..3 {
+        home.node.advance(Duration::from_millis(20));
+        home.node.pump();
+    }
+    assert_eq!(shown(&home).screen.to_string(), "@tree/catalogue/sam/s1");
+    home.press(0, 0);
+    assert_eq!(labels(&shown(&home)), ["Sezon 1", "Kot na drzewie", "Most"]);
+}
