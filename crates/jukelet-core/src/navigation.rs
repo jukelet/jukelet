@@ -958,9 +958,10 @@ struct Lead<'a> {
 pub(crate) struct Unlocked {
     /// The entries kept from it, with the badge of the rule's feedback, which their keys show.
     pub(crate) locked: BTreeMap<ItemId, FeedbackBadge>,
-    /// The entries that a `play: deny` keeps from it, which `unlock` and "continue series" pass over: the count of the
-    /// series' key does not count them, as it does not count those the profile does not see.
-    pub(crate) passed: alloc::collections::BTreeSet<ItemId>,
+    /// The entries of each series under `unlock` that a `play: deny` keeps from it, which `unlock` and "continue
+    /// series" pass over: the count of the series' key does not count them, as it does not count those the profile does
+    /// not see.
+    pub(crate) passed: BTreeMap<ConfigKey, alloc::collections::BTreeSet<ItemId>>,
 }
 
 impl Lead<'_> {
@@ -1375,7 +1376,8 @@ fn tile(
         Some(Target::Series(series)) => {
             let usable = |entry| {
                 playback.usable(entry, lead.behaviours, &lead.profile.key)
-                    && !lead.locked.passed.contains(&entry)
+                    && !(lead.locked.passed.get(series))
+                        .is_some_and(|passed| passed.contains(&entry))
             };
             (lead
                 .series

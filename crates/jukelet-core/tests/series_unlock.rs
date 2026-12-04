@@ -496,12 +496,13 @@ fn an_entry_another_rule_denies_does_not_hold_the_series_back() {
 }
 
 #[test]
-fn of_two_rules_that_refuse_an_entry_the_first_by_key_is_named() {
+fn an_entry_a_play_deny_keeps_is_refused_with_that_rule_whatever_the_keys() {
     let deny_nine = json!({
         "scope": { "profile": "mia" },
         "then": [{ "restrict": { "play": "deny", "items": [episode(9).to_string()] } }]
     });
-    for (deny, named) in [("a-no-nine", "a-no-nine"), ("z-no-nine", "sam-in-order")] {
+    // `unlock` passes over what a `play: deny` refuses, so that rule is named, before or after it by key.
+    for (deny, named) in [("a-no-nine", "a-no-nine"), ("z-no-nine", "z-no-nine")] {
         let mut rules = in_order();
         rules[deny] = deny_nine.clone();
         let core = start(rules, 1..=4, &[]);
@@ -592,4 +593,42 @@ fn the_queue_from_the_screen_passes_over_a_denied_entry_and_goes_in_order_under_
     assert_eq!(item, episode(5));
     let ended = ends(&mut core, play);
     assert_eq!(asked(&ended).map(|(_, item)| item), Some(episode(7)));
+}
+
+#[test]
+fn under_next_series_the_screen_goes_on_through_its_own_series_past_a_denied_entry_which_it_does_not_show()
+ {
+    // Episodes 2 and 6 are denied to Mia, whose `core.next` is `series`: the screen leaves 2 out, and from 5 the queue
+    // goes on to 7.
+    let mut rules = in_order();
+    rules["no-two-six"] = json!({
+        "scope": { "profile": "mia" },
+        "then": [{ "restrict": { "play": "deny", "items": [episode(2).to_string(), episode(6).to_string()] } }]
+    });
+    let in_series = json!({ "profiles": { "mia": { "behaviours": { "core.next": "series" } } } });
+    let mut core = start_with(rules, in_series, 1..=4, &[]).0;
+    let shown = tiles(&press(&mut core, ENTRIES)).expect("the screen of the series is shown");
+    assert_eq!(labels(&shown), episodes([1, 3, 4, 5]));
+    let (play, item) = asked(&press(&mut core, 4)).expect("the fifth episode plays");
+    assert_eq!(item, episode(5));
+    let ended = ends(&mut core, play);
+    assert_eq!(asked(&ended).map(|(_, item)| item), Some(episode(7)));
+}
+
+#[test]
+fn the_key_of_the_entries_is_refused_when_the_screen_would_show_none() {
+    let hidden: serde_json::Map<String, Json> = (1..=10)
+        .map(|number| {
+            (
+                episode(number).to_string(),
+                json!({ "profiles": { "mia": { "core.hidden": true } } }),
+            )
+        })
+        .collect();
+    let mut core = start_with(json!({}), json!({ "items": hidden }), [], &[]).0;
+    let pressed = press(&mut core, ENTRIES);
+    assert!(pressed.iter().any(|output| matches!(
+        output,
+        Output::Event(Event::SeriesRefused { series, .. }) if *series == key("sam")
+    )));
 }
