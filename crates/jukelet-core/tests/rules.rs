@@ -1022,7 +1022,8 @@ fn quiet_hours_that_begin_during_an_announcement_hold_it() {
     assert_eq!(volumes(&outputs), [30]);
 }
 
-/// A volume set during an announcement stays after it, and is lowered too when quiet hours begin while it plays.
+/// A volume set during an announcement under no hold is lowered too when quiet hours begin while it plays, and comes
+/// back after it: quiet hours hold the announcement, and a ceiling that falls does not lower what plays (F-RULE-3).
 #[test]
 fn quiet_hours_lower_a_volume_set_during_an_announcement() {
     use jukelet_core::announce::{Clip, Request, Strategies};
@@ -1051,19 +1052,26 @@ fn quiet_hours_lower_a_volume_set_during_an_announcement() {
         play: song,
         state: Transport::Playing,
     });
-    core.step(Input::Announce {
-        request: Request {
-            output: output(),
-            clip: Clip {
-                forms: stream("chime"),
-                title: "chime".into(),
+    let clip = (core
+        .step(Input::Announce {
+            request: Request {
+                output: output(),
+                clip: Clip {
+                    forms: stream("chime"),
+                    title: "chime".into(),
+                },
+                kind: "chime".into(),
+                priority: 1,
+                within_ms: 10_000,
+                surface: None,
             },
-            kind: "chime".into(),
-            priority: 1,
-            within_ms: 10_000,
-            surface: None,
-        },
-    });
+        })
+        .into_iter())
+    .find_map(|output| match output {
+        Output::Effect(Effect::Overlay { play, .. }) => Some(play),
+        _ => None,
+    })
+    .expect("the clip is overlaid");
     // Set to 60, capped to Mia's ceiling of 50, while the chime plays; then quiet hours hold it to 25.
     assert_eq!(volumes(&press(&mut core, SET_KEY)), [50]);
     core.step(Input::VolumeChanged {
@@ -1071,4 +1079,19 @@ fn quiet_hours_lower_a_volume_set_during_an_announcement() {
         percent: 50,
     });
     assert_eq!(volumes(&clock(&mut core, EVENING)), [25]);
+    core.step(Input::VolumeChanged {
+        output: output(),
+        percent: 25,
+    });
+    core.step(Input::TransportChanged {
+        output: output(),
+        play: clip,
+        state: Transport::Playing,
+    });
+    let outputs = core.step(Input::TransportChanged {
+        output: output(),
+        play: clip,
+        state: Transport::Stopped,
+    });
+    assert_eq!(volumes(&outputs), [50]);
 }

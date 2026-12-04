@@ -174,7 +174,11 @@ impl Volumes {
         let Some(ceiling) = self.ceilings.get(output).map(|ceiling| ceiling.percent) else {
             return Vec::new();
         };
-        if (self.announcing.get(output)).is_some_and(|checked| ceiling >= *checked) {
+        // A ceiling that rose is the one a later fall is measured from.
+        if let Some(checked) = self.announcing.get_mut(output)
+            && ceiling >= *checked
+        {
+            *checked = ceiling;
             return Vec::new();
         }
         // A volume not known yet is looked at again in the steps that follow, until the output reports it.
@@ -185,8 +189,8 @@ impl Volumes {
         let Some(level) = self.outputs.get_mut(output).filter(|_| heading > ceiling) else {
             return Vec::new();
         };
-        // A volume changed while the announcement played is lowered too when the ceiling falls below it; it then stays
-        // where the ceiling put it.
+        // A volume changed while the announcement played is lowered too when the ceiling falls below it. The volume
+        // that comes back after it is the one it had when it was first lowered, unless it was changed after that.
         let held = level.held.get_or_insert(Held {
             was: heading,
             to: ceiling,
