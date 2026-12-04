@@ -1226,12 +1226,15 @@ rules:
   - the schedules skipped, and why;
   - the chains of rules cut;
   - the timers that ran out;
-  - each press that asked for an item a rule denies, or met a rule's volume ceiling.
+  - each press that asked for an item a rule denies, or met a rule's volume ceiling, before the rules the press set
+    off;
+  - each queue that went on by itself into an item a rule denies, and ended there.
 
   It keeps what the journal of blocked interactions keeps: every entry of the last 90 days, and older ones only while
   it has no more than a thousand. The API's query `rules.log` reads it, oldest first, a hundred at a time, of a
-  station or a rule if asked; `jukelet rules log [--station <station>] [--rule <rule>]` prints it. The journal of
-  blocked interactions is stamped with the time service's time and its confidence too, since 0.3.
+  station or a rule if asked; one answer reads at most a thousand entries and says where to read on (`more-after`).
+  `jukelet rules log [--station <station>] [--rule <rule>]` prints it. The journal of blocked interactions is
+  stamped with the time service's time and its confidence too, since 0.3.
 - Not yet: templates and spoken feedback (`template`, `say`; rows B4 and D4), modes (row B5) and other windows of a
   counter; each is refused with an error.
 

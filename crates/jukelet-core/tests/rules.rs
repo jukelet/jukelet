@@ -538,6 +538,29 @@ fn a_queue_does_not_go_on_to_a_denied_entry() {
         refusal(&ended),
         Some(&restricted("no-bear", FeedbackBadge::Lock))
     );
+    // The rule log says the rule ended the queue, and no press (D104).
+    let logged: Vec<jukelet_core::rule_log::What> = (ended.iter())
+        .filter_map(|output| match output {
+            Output::Effect(Effect::Store { batch }) => Some(batch.clone()),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|write| match write {
+            jukelet_core::storage::Write::Append { journal, entry } if journal == "rules" => {
+                serde_json::from_slice::<jukelet_core::rule_log::Entry>(&entry).ok()
+            }
+            _ => None,
+        })
+        .map(|entry| entry.what)
+        .collect();
+    assert_eq!(
+        logged,
+        [jukelet_core::rule_log::What::QueueRefused {
+            rule: key("no-bear"),
+            station: key("hall"),
+            item: id(BEAR),
+        }]
+    );
 }
 
 fn report(core: &mut Core, play: PlayId, state: Transport) -> Vec<Output> {

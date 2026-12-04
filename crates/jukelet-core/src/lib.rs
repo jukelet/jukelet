@@ -4099,6 +4099,9 @@ impl Core {
         let (events, effects): (Vec<Output>, Vec<Output>) = outputs
             .into_iter()
             .partition(|output| matches!(output, Output::Event(_)));
+        // What a press of the step asked for that a rule restricted goes to the rule log first, before what the rules
+        // that the step sets off do (D104).
+        self.log_restricted(&events);
         // Where sessions are in their items goes to their owners' progress, and is kept with the step.
         self.keep_notes();
         // An item that came to its end is followed by the next of its queue, from where its owner left that one.
@@ -4132,6 +4135,22 @@ impl Core {
             if (played.iter()).any(|output| matches!(output, Output::Effect(Effect::Play { .. }))) {
                 self.playback.started_by_itself(&following.output);
             }
+            // A queue that a rule ends is in the rule log, as no press (D104).
+            for output in &played {
+                if let Output::Event(Event::PlayRefused {
+                    item,
+                    reason: Refusal::Restricted { rule, .. },
+                    ..
+                }) = output
+                    && let Some(&s) = self.stations_on(&following.output).first()
+                {
+                    self.logged.push(rule_log::What::QueueRefused {
+                        rule: rule.clone(),
+                        station: self.stations[s].key.clone(),
+                        item: *item,
+                    });
+                }
+            }
             for output in played {
                 match output {
                     Output::Event(_) => events.push(output),
@@ -4150,8 +4169,7 @@ impl Core {
         }
         // What the rules' actions stopped or replaced is kept with the step too.
         self.keep_notes();
-        // What the rules did goes to their log, with what a press asked for that a rule restricted (D104).
-        self.log_restricted(&events);
+        // What the rules did goes to their log (D104).
         let logged = core::mem::take(&mut self.logged);
         self.pending
             .extend(rule_log::append(self.clock.now().as_ref(), logged));
@@ -4404,11 +4422,19 @@ impl Core {
         });
         for action in &actions {
             let acted = self.rule_act(s, &rule, action);
+            let outcome = match action {
+                // A cancel of a timer that does not run does nothing, and says nothing.
+                rules::Action::CancelTimer(_) if acted.is_empty() => rule_log::Outcome::Refused {
+                    reason: rule_log::Reason::NotRunning,
+                    rule: None,
+                },
+                _ => outcome(&acted),
+            };
             self.logged.push(rule_log::What::Acted {
                 rule: rule.clone(),
                 station: station.clone(),
                 action: action.name().into(),
-                outcome: outcome(&acted),
+                outcome,
             });
             outputs.extend(acted);
         }
@@ -4553,6 +4579,13 @@ fn outcome(outputs: &[Output]) -> rule_log::Outcome {
             }
             Event::TimerNotStarted { .. } => {
                 let reason = Reason::NoClock;
+                return Outcome::Refused { reason, rule: None };
+            }
+            Event::ProfileSwitchRefused { why, .. } => {
+                let reason = match why {
+                    SwitchRefusal::Unselectable => Reason::Unselectable,
+                    SwitchRefusal::Locked => Reason::Locked,
+                };
                 return Outcome::Refused { reason, rule: None };
             }
             _ => {}

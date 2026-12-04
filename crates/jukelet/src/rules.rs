@@ -8,9 +8,6 @@ use jukelet_api::rules::{
 };
 use std::fmt::Write;
 
-/// How many entries the node gives in one answer at most: an answer with fewer has all there is.
-const AT_ONCE: usize = 100;
-
 pub fn log(node: &str, station: Option<&str>, rule: Option<&str>) -> Said {
     match lines(node, station, rule) {
         Ok(out) => Said {
@@ -44,9 +41,9 @@ fn lines(node: &str, station: Option<&str>, rule: Option<&str>) -> Result<String
         for entry in &logged.entries {
             let _ = writeln!(out, "{}", line(entry));
         }
-        match logged.entries.last() {
-            Some(last) if logged.entries.len() == AT_ONCE => after = Some(last.position),
-            _ => break,
+        match logged.more_after {
+            Some(more) => after = Some(more),
+            None => break,
         }
     }
     if out.is_empty() {
@@ -100,6 +97,11 @@ fn what(what: &RuleDid) -> String {
             format!("{station}: {rule} was not fired: too many rules set one another off")
         }
         RuleDid::TimerRanOut { station, timer } => format!("{station}: the timer {timer} ran out"),
+        RuleDid::QueueRefused {
+            rule,
+            station,
+            item,
+        } => format!("{station}: the rule {rule} ended a queue before {item}"),
         RuleDid::Restricted {
             rule,
             station,
@@ -129,6 +131,9 @@ fn because(reason: RefusedBecause) -> &'static str {
         RefusedBecause::Silent => "the volume is at 0",
         RefusedBecause::VolumeUnknown => "the output has not said its volume",
         RefusedBecause::NoClock => "the node has not read a clock",
+        RefusedBecause::NotRunning => "the timer does not run",
+        RefusedBecause::Unselectable => "the profile cannot be chosen on the station",
+        RefusedBecause::Locked => "switching to the profile is locked after wrong PINs",
     }
 }
 
