@@ -1538,3 +1538,44 @@ fn a_source_has_ten_requests_a_second_unless_it_says_how_many() {
         "{none:?}"
     );
 }
+
+#[test]
+fn a_profile_speaks_its_own_language_or_the_households() {
+    let languages = |household: &str, mia: &str| {
+        let document = with_selectable("[family, mia]").replacen(
+            "    volume: { max: 30 }\n",
+            &format!("    volume: {{ max: 30 }}\n{mia}"),
+            1,
+        );
+        format!("{document}\n{household}")
+    };
+    let language = |document: &str, profile: &str| {
+        let config = parse(document, "home.yaml").unwrap();
+        let profile = config.stations[0].profiles.get(&key(profile)).unwrap();
+        profile.language.clone()
+    };
+    let both = languages("household: { language: pl }\n", "    language: en-GB\n");
+    assert_eq!(language(&both, "mia").as_deref(), Some("en-GB"));
+    assert_eq!(language(&both, "family").as_deref(), Some("pl"));
+    let neither = languages("", "");
+    assert_eq!(language(&neither, "family"), None);
+    // A language the alphabets do not know is no problem: it searches with the Latin letters (D120).
+    assert_eq!(
+        language(&languages("household: { language: tlh }\n", ""), "mia").as_deref(),
+        Some("tlh")
+    );
+    for written in ["polish", "p", "pl_PL", "pl-", "1x"] {
+        let reported = problems(&languages("", &format!("    language: \"{written}\"\n")));
+        assert!(
+            reported.iter().any(|problem| problem.contains(
+                "profiles.mia.language: a language is a language tag, as 'pl' or 'en-GB'"
+            )),
+            "{written}: {reported:?}"
+        );
+    }
+    let reported = problems(&languages("household: { language: \"en GB\" }\n", ""));
+    assert!(
+        reported[0].contains("household.language: a language is a language tag"),
+        "{reported:?}"
+    );
+}

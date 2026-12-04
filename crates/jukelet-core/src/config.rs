@@ -475,6 +475,9 @@ pub struct HouseholdDocument {
     /// of its clock.
     #[serde(default)]
     pub timezone: Option<String>,
+    /// The household's language, as a language tag (`pl`, `en-GB`): the language of a profile that names none (D119).
+    #[serde(default)]
+    pub language: Option<String>,
 }
 
 /// The household's times of the gestures, as written: `600ms`, `1s`.
@@ -1014,6 +1017,9 @@ pub struct ProfileDocument {
     pub icon: Option<IconDocument>,
     /// The screen the profile starts on.
     pub home: ConfigKey,
+    /// The profile's language, as a language tag (`pl`); without it, the household's (D119).
+    #[serde(default)]
+    pub language: Option<String>,
     /// The ceiling of the volume keys of a station that has this profile (F-RULE-3). Without it, they go up to 100.
     #[serde(default)]
     pub volume: Option<VolumeDocument>,
@@ -1635,6 +1641,31 @@ fn step(
 
 /// A time span as configuration writes it, in seconds: a whole number and `s`, `m` or `h`. Whether spans and
 /// times of day stay text is an open point of the schema; this reads the form its draft uses.
+/// Whether a language is written as a language tag: a primary subtag of two or three letters, then subtags of letters
+/// and digits after hyphens (`pl`, `en-GB`, `sr-Latn`); a problem at `path` says so where it is not. A language the
+/// alphabets do not know is no problem: it searches with the default alphabet, and the host says so (D120).
+fn language(path: &str, written: &str, problem: &mut impl FnMut(String, String)) -> bool {
+    let mut subtags = written.split('-');
+    let primary = subtags.next().unwrap_or_default();
+    let valid = (2..=3).contains(&primary.len())
+        && primary
+            .chars()
+            .all(|character| character.is_ascii_alphabetic())
+        && subtags.all(|subtag| {
+            (1..=8).contains(&subtag.len())
+                && subtag
+                    .chars()
+                    .all(|character| character.is_ascii_alphanumeric())
+        });
+    if !valid {
+        problem(
+            path.into(),
+            format!("a language is a language tag, as 'pl' or 'en-GB'; found '{written}'"),
+        );
+    }
+    valid
+}
+
 fn seconds(written: &str) -> Option<u32> {
     let unit = written.chars().last()?;
     let digits = written.strip_suffix(unit)?;
@@ -2507,6 +2538,9 @@ pub fn validate_with(
         }
     }
 
+    let household_language = (document.household.as_ref())
+        .and_then(|household| household.language.as_ref())
+        .filter(|written| self::language("household.language", written, &mut problem));
     let mut profiles = BTreeMap::new();
     for (key, profile) in &document.profiles {
         let icon = (profile.icon.as_ref())
@@ -2518,6 +2552,11 @@ pub fn validate_with(
         let mut known = Profile::new(key.clone(), profile.name.clone(), profile.home.clone())
             .with_volume_ceiling(volume_ceiling);
         known.icon = icon;
+        let path = format!("profiles.{key}.language");
+        known.language = (profile.language.as_ref())
+            .filter(|written| self::language(&path, written, &mut problem))
+            .or(household_language)
+            .cloned();
         if let Some(SwitchDocument {
             pin: Some(PinDocument::Required),
         }) = &profile.switch
