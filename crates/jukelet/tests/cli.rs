@@ -482,3 +482,42 @@ fn a_folder_that_was_passed_over_is_named() {
         );
     }
 }
+
+#[test]
+fn counters_reset_asks_the_node_and_says_what_it_answered() {
+    let node = answering(&[("/api/v1/commands/counters.reset", "200 OK", "null")]);
+    let here = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let arguments = [
+        "counters",
+        "reset",
+        "stories-today",
+        "--profile",
+        "mia",
+        "--node",
+        &node,
+    ];
+    let (code, out, problems) = jukelet(here, &arguments);
+    assert_eq!((code, problems.as_str()), (Some(0), ""), "{out}");
+    assert_eq!(out, "The count of stories-today for mia is 0 for today.\n");
+
+    let refusing = answering(&[(
+        "/api/v1/commands/counters.reset",
+        "400 Bad Request",
+        r#"{"kind":"validation","message":"the household has no counter 'stories-today'","reason":"no-such-counter"}"#,
+    )]);
+    let arguments = [
+        "counters",
+        "reset",
+        "stories-today",
+        "--profile",
+        "mia",
+        "--node",
+        &refusing,
+    ];
+    let (code, _, problems) = jukelet(here, &arguments);
+    assert_eq!(code, Some(1));
+    assert_eq!(
+        problems,
+        "jukelet: the node refused counters.reset: the household has no counter 'stories-today'\n"
+    );
+}

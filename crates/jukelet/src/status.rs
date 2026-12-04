@@ -16,9 +16,27 @@ use std::time::{Duration, Instant};
 /// How long the node is waited for in one query, so that a node that hangs does not hang this program.
 const PATIENCE: Duration = Duration::from_secs(5);
 
-/// One query of the application API; the answer as data, or why there is none. The whole of it, from the
-/// connection to the last byte of the answer, takes no longer than [`PATIENCE`].
+/// One query of the application API; the answer as data, or why there is none.
 fn query(node: &str, name: &str, argument: &str) -> Result<Value, String> {
+    let path = format!("/api/v1/queries/{name}{argument}");
+    let request = format!("GET {path} HTTP/1.1\r\nHost: {node}\r\nConnection: close\r\n\r\n");
+    exchange(node, name, &request)
+}
+
+/// One command of the application API, with its body; the answer as data, or why the node refused it.
+pub(crate) fn command(node: &str, name: &str, body: &Value) -> Result<Value, String> {
+    let body = body.to_string();
+    let request = format!(
+        "POST /api/v1/commands/{name} HTTP/1.1\r\nHost: {node}\r\nContent-Type: application/json\r\n\
+         Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    exchange(node, name, &request)
+}
+
+/// Sends a whole request of the operation `name` and reads the answer. The whole of it, from the connection to the
+/// last byte of the answer, takes no longer than [`PATIENCE`].
+fn exchange(node: &str, name: &str, request: &str) -> Result<Value, String> {
     let until = Instant::now() + PATIENCE;
     let unreachable = |error: std::io::Error| format!("no node answers at {node}: {error}");
     let slow = || format!("the node at {node} did not answer {name} within {PATIENCE:?}");
@@ -28,8 +46,6 @@ fn query(node: &str, name: &str, argument: &str) -> Result<Value, String> {
     stream
         .set_write_timeout(Some(PATIENCE))
         .map_err(unreachable)?;
-    let path = format!("/api/v1/queries/{name}{argument}");
-    let request = format!("GET {path} HTTP/1.1\r\nHost: {node}\r\nConnection: close\r\n\r\n");
     stream.write_all(request.as_bytes()).map_err(unreachable)?;
     let mut answer = Vec::new();
     let mut piece = [0; 4096];
