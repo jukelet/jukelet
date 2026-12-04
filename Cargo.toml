@@ -52,6 +52,8 @@ libc = "0.2.191"
 # The secret of the names the node serves local files under, drawn from the system once its generator is seeded.
 # Already in the build.
 getrandom = "0.3.4"
+fluent-bundle = "0.16.0"
+fluent-syntax = "0.12.0"
 # The tests of the media listener call its router directly. Already in the build through axum.
 tower = { version = "0.5.3", default-features = false, features = ["util"] }
 # Reads the ICY titles of radio stations that are not in UTF-8, as Polish stations in Windows-1250 often are. Already in

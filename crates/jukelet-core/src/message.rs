@@ -1,0 +1,111 @@
+//! What the node says, as the core names it (ADR 0024, ADR 0034, D36): a message of the core's own catalogues by its
+//! key, and the values it is said with. The core formats nothing: a host formats a message in a language with the
+//! catalogue of that language, which is Fluent text kept with the core ([`catalogue`]).
+//!
+//! The languages are those the core's messages are written in ([`Language`]). A profile is spoken to in the one of its
+//! language tag, its own or the household's (D119), and in English where that is another language.
+
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::fmt;
+
+/// A language of the core's messages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub enum Language {
+    /// English, the language of a household that names none.
+    #[default]
+    En,
+    /// Polish.
+    Pl,
+}
+
+impl Language {
+    /// Every language of the core's messages, in the order the documents name them.
+    pub const ALL: [Language; 2] = [Language::En, Language::Pl];
+
+    /// The language's tag, as a configuration writes it: `en`, `pl`.
+    pub fn tag(self) -> &'static str {
+        match self {
+            Language::En => "en",
+            Language::Pl => "pl",
+        }
+    }
+}
+
+impl fmt::Display for Language {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.tag())
+    }
+}
+
+impl Language {
+    /// The language of the core's messages a profile is spoken to in, from its language tag (D119): the one of the
+    /// tag's primary subtag, in any case (`pl`, `pl-PL`, `PL`), and English for a tag of any other language or for
+    /// none.
+    pub fn of(tag: Option<&str>) -> Language {
+        let primary = tag
+            .and_then(|tag| tag.split('-').next())
+            .unwrap_or_default();
+        (Language::ALL.into_iter())
+            .find(|language| language.tag().eq_ignore_ascii_case(primary))
+            .unwrap_or_default()
+    }
+}
+
+/// The catalogue of the core's messages in a language, as Fluent text.
+pub fn catalogue(language: Language) -> &'static str {
+    match language {
+        Language::En => include_str!("../messages/en.ftl"),
+        Language::Pl => include_str!("../messages/pl.ftl"),
+    }
+}
+
+/// A message of the core's catalogues and the values it is said with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Message {
+    /// The message's key in every catalogue, as `stories-left`.
+    pub key: String,
+    /// The values its placeables and its plural and select expressions take, by name.
+    pub values: Vec<(String, Value)>,
+}
+
+impl Message {
+    /// The message of this key, with no values.
+    pub fn new(key: impl Into<String>) -> Self {
+        Self {
+            key: key.into(),
+            values: Vec::new(),
+        }
+    }
+
+    /// The message with one value more.
+    pub fn with(mut self, name: impl Into<String>, value: Value) -> Self {
+        self.values.push((name.into(), value));
+        self
+    }
+}
+
+/// A value of a message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Value {
+    /// A whole number, which a plural expression chooses by.
+    Number(i64),
+    /// A text said as it is, as a title.
+    Text(String),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tag_is_spoken_to_in_the_language_of_its_primary_subtag_or_in_english() {
+        assert_eq!(Language::of(Some("pl")), Language::Pl);
+        assert_eq!(Language::of(Some("pl-PL")), Language::Pl);
+        assert_eq!(Language::of(Some("PL")), Language::Pl);
+        assert_eq!(Language::of(Some("en-GB")), Language::En);
+        assert_eq!(Language::of(Some("de")), Language::En);
+        assert_eq!(Language::of(Some("plx")), Language::En);
+        assert_eq!(Language::of(None), Language::En);
+    }
+}

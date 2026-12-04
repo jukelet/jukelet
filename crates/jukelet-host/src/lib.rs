@@ -15,6 +15,7 @@ pub mod config;
 pub mod connectivity;
 pub mod http;
 pub mod identity;
+pub mod messages;
 pub mod node;
 pub mod pictures;
 mod proxy;

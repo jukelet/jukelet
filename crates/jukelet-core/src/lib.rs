@@ -23,6 +23,7 @@ pub mod favourite;
 pub mod gesture;
 pub mod letters;
 pub mod light;
+pub mod message;
 mod navigation;
 mod playback;
 pub mod profile;
