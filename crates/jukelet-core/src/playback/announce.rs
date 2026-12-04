@@ -93,6 +93,13 @@ impl Attached {
 }
 
 impl Playback {
+    /// The outputs on which an announcement plays now.
+    pub(crate) fn speaking(&self) -> impl Iterator<Item = &ConfigKey> {
+        (self.outputs.iter())
+            .filter(|(_, attached)| attached.announcing.is_some())
+            .map(|(output, _)| output)
+    }
+
     /// The output makes announcements heard in these ways from now on.
     pub(crate) fn announces(&mut self, output: &ConfigKey, strategies: Strategies) {
         if let Some(attached) = self.outputs.get_mut(output) {
