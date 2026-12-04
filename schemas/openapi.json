@@ -1448,6 +1448,7 @@
         ]
       },
       "RuleDid": {
+        "description": "What a rule did, or what was done to it.",
         "oneOf": [
           {
             "additionalProperties": false,
@@ -1818,7 +1819,7 @@
       },
       "SceneStep": {
         "additionalProperties": false,
-        "description": "What a rule did, or what was done to it.\nA step of a scene that a rule ran, by its name in the configuration, and what became of it (D130).",
+        "description": "A step of a scene that a rule ran, by its name in the configuration, and what became of it (D130).",
         "properties": {
           "action": {
             "type": "string"

@@ -885,6 +885,7 @@ export interface components {
             /** Format: uint8 */
             to?: number | null;
         };
+        /** @description What a rule did, or what was done to it. */
         RuleDid: {
             /** @constant */
             kind: "fired";
@@ -1001,10 +1002,7 @@ export interface components {
             rule?: string | null;
             station?: string | null;
         };
-        /**
-         * @description What a rule did, or what was done to it.
-         *     A step of a scene that a rule ran, by its name in the configuration, and what became of it (D130).
-         */
+        /** @description A step of a scene that a rule ran, by its name in the configuration, and what became of it (D130). */
         SceneStep: {
             action: string;
             outcome: components["schemas"]["Outcome"];
