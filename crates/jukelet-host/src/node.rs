@@ -3090,8 +3090,12 @@ impl Node {
     ) -> Result<Option<u64>, StoreError> {
         let mut from = 1;
         let mut before = None;
+        // The first entry alone first: in a journal that has nothing to drop, as is usual once it is full of recent
+        // entries, one entry is all a step that appends to it reads.
+        let mut page = 1;
         loop {
-            let entries = self.store.read(journal, from, SCAN)?;
+            let entries = self.store.read(journal, from, page)?;
+            page = SCAN;
             let Some(last) = entries.last().map(|entry| entry.position) else {
                 return Ok(before);
             };

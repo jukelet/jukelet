@@ -956,12 +956,62 @@ fn the_rule_log_is_kept_and_read_as_the_journal_of_blocked_interactions() {
         node.rules_log(&Log::default()).unwrap().more_after,
         Some(102)
     );
-    // A station the node does not have is refused.
-    assert!(
-        node.rules_log(&Log {
+    // A station the configuration does not have is a filter as any other: its entries stay in the log.
+    let other = node
+        .rules_log(&Log {
             station: Some("other".parse().unwrap()),
             ..Log::default()
         })
-        .is_err()
-    );
+        .unwrap()
+        .entries;
+    assert_eq!(other.len(), 1);
+    assert_eq!(other[0].position, 1002);
+}
+
+/// A rule asked for in `rules.log` gives also the actions of other rules that it held or refused.
+#[test]
+fn the_rule_log_of_a_rule_has_what_it_held_for_other_rules() {
+    use jukelet_api::rules::Log;
+    use jukelet_core::rule_log::{Entry, JOURNAL, Outcome, What};
+    let config = parse(HOUSEHOLD, "home.yaml").unwrap();
+    let plugins = Simulated::default();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    let acted = |outcome| What::Acted {
+        rule: "evening".parse().unwrap(),
+        station: "home".parse().unwrap(),
+        action: "volume.set".into(),
+        outcome,
+    };
+    let batch = [
+        acted(Outcome::Done),
+        acted(Outcome::Held {
+            to: 25,
+            rule: Some("quiet".parse().unwrap()),
+        }),
+    ]
+    .into_iter()
+    .map(|what| jukelet_core::storage::Write::Append {
+        journal: JOURNAL.into(),
+        entry: serde_json::to_vec(&Entry {
+            at: None,
+            confidence: None,
+            what,
+        })
+        .unwrap(),
+    })
+    .collect();
+    node.carry_out(vec![CoreOutput::Effect(Effect::Store { batch })], true);
+    let mut of = |rule: &str| {
+        let query = Log {
+            rule: Some(rule.parse().unwrap()),
+            ..Log::default()
+        };
+        let entries = node.rules_log(&query).unwrap().entries;
+        entries
+            .iter()
+            .map(|entry| entry.position)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(of("evening"), [1, 2]);
+    assert_eq!(of("quiet"), [2]);
 }

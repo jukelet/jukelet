@@ -882,7 +882,7 @@
             "type": "array"
           },
           "more-after": {
-            "description": "The position to ask `after` to read on from, when the journal may have more than this answer read; missing\nwhen the answer read to its end.",
+            "description": "The position to ask `after` to read on from, when the journal may have more than this answer gave: the answer\nis full, or read as many entries as one answer reads. A further answer may then be empty. Missing when the\nanswer read the journal to its end.",
             "format": "uint64",
             "minimum": 0,
             "type": [
@@ -1706,7 +1706,7 @@
       },
       "RulesLog": {
         "additionalProperties": false,
-        "description": "`rules.log`: what the household's rules did (F-RULE-6, D104), oldest first, as the node journals it with the time\nservice's time and its confidence: the rules that fired, each action and what became of it, the schedules\nskipped, the chains of rules cut, the timers that ran out, and the presses a rule restricted. A node keeps every\nentry of the last 90 days and older ones only while it has no more than a thousand in all, and keeps them only with\na state folder. `after` gives only those after a position an earlier answer gave; `station` and `rule` give only\nthose of that station or rule; at most a hundred come in one answer, and one answer reads at most a thousand\nentries of the journal, so that a rare rule's entries may take several answers.",
+        "description": "`rules.log`: what the household's rules did (F-RULE-6, D104), oldest first, as the node journals it with the time\nservice's time and its confidence: the rules that fired, each action and what became of it, the schedules\nskipped, the chains of rules cut, the timers that ran out, and the presses a rule restricted. A node keeps every\nentry of the last 90 days and older ones only while it has no more than a thousand in all, and keeps them only with\na state folder. `after` gives only those after a position an earlier answer gave; `station` gives only\nthose of that station, one the configuration no longer has too; `rule` gives those of that rule, as the rule that\nacted or the one that held or refused an action. At most a hundred come in one answer, and one answer reads at most\na thousand entries of the journal, so that a rare rule's entries may take several answers.",
         "properties": {
           "after": {
             "format": "uint64",
