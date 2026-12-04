@@ -6,7 +6,9 @@
 //! of the core, in a household of 200 rules: each with a scope that binds the press, a condition of `all`, `any`,
 //! `not` and windows of the time of day three levels deep, and a `play: deny` of 50 items and two types that the item
 //! pressed is not among, or a `volume.max`, so that the gate evaluates every rule and finds nothing to refuse. The same
-//! press without rules is measured beside it.
+//! press without rules is measured beside it, and with 100 rules with triggers besides (row B2, D100): a press on one
+//! of the tiles with the condition of the others, which sets its `volume.set` off where the condition holds, a
+//! schedule of the time of day, which the end of every step looks at, and a playback event with an item filter.
 //!
 //! The run fails if the 95th percentile exceeds the budget of a command accept for the Full variant; the table is the
 //! result worth reading.
@@ -31,6 +33,7 @@ use std::time::{Duration, Instant};
 const COMMAND_ACCEPT: Duration = Duration::from_millis(50);
 const TILES: usize = 32;
 const RULES: usize = 200;
+const TRIGGERED: usize = 100;
 const DENIED_ITEMS: usize = 50;
 const SAMPLES: usize = 2000;
 const DECK: SurfaceId = SurfaceId(1);
@@ -55,7 +58,7 @@ fn condition(index: usize) -> Json {
     }
 }
 
-fn document(rules: usize) -> Document {
+fn document(rules: usize, triggered: usize) -> Document {
     let mut placements = Map::new();
     for tile in 0..TILES {
         let id = item(&format!("tile-{tile}"));
@@ -87,6 +90,36 @@ fn document(rules: usize) -> Document {
                 "scope": scopes[index % scopes.len()],
                 "if": condition(index),
                 "then": [ { "restrict": restriction } ]
+            }),
+        );
+    }
+    for index in 0..triggered {
+        let (when, then) = match index % 3 {
+            0 => (
+                json!({ "press": format!("home/tile-{}", index % TILES) }),
+                json!({ "do": "volume.set", "with": { "percent": 30 } }),
+            ),
+            1 => (
+                json!({ "time": "20:00" }),
+                json!({ "do": "volume.set", "with": { "percent": 20 } }),
+            ),
+            _ => {
+                let items: Vec<String> = (0..DENIED_ITEMS)
+                    .map(|selected| item(&format!("selected-{index}-{selected}")).to_string())
+                    .collect();
+                (
+                    json!({ "playback": "stopped", "items": items }),
+                    json!({ "do": "playback.stop" }),
+                )
+            }
+        };
+        written.insert(
+            format!("trigger-{index:03}"),
+            json!({
+                "scope": scopes[index % scopes.len()],
+                "if": condition(index),
+                "when": when,
+                "then": [ then ]
             }),
         );
     }
@@ -200,14 +233,18 @@ fn percentile(samples: &[Duration], percent: usize) -> Duration {
 fn main() -> ExitCode {
     println!(
         "A press that plays, from the press to the play effect, {SAMPLES} times, with {RULES} rules of {DENIED_ITEMS} \
-         denied items each and without rules; times in milliseconds.\n"
+         denied items each, with {TRIGGERED} rules with triggers besides, and without rules; times in milliseconds.\n"
     );
     println!("| Metric | p50 | p95 | max | Budget (p95) |");
     println!("|---|---|---|---|---|");
     let mut over = false;
-    for (name, rules) in [("Press, no rules", 0), ("Press, 200 rules", RULES)] {
-        let config = validate(&document(rules)).expect("the document is valid");
-        assert_eq!(config.rules.iter().count(), rules);
+    for (name, rules, triggered) in [
+        ("Press, no rules", 0, 0),
+        ("Press, 200 rules", RULES, 0),
+        ("Press, 200 rules and 100 triggers", RULES, TRIGGERED),
+    ] {
+        let config = validate(&document(rules, triggered)).expect("the document is valid");
+        assert_eq!(config.rules.iter().count(), rules + triggered);
         let mut core = core(&config);
         let station = &config.stations[0].key;
         let explained = (core.explain_rules(station, &"a".parse().unwrap(), None)).unwrap();
