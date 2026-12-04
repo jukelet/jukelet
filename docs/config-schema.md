@@ -306,7 +306,7 @@ rules:
     if: { counter: stories-today, at-least: 3 }
     then:
       - restrict: { play: deny, category: stories }
-        feedback: { badge: limit, say: core.limit.stories-reached }
+        feedback: { badge: limit, say: { pl: "To już wszystkie bajki na dziś." } }   # the household's words (D110)
 
   quiet-hours-mia-room:
     scope: { output: sonos/mia-room }
@@ -1286,7 +1286,7 @@ which are Fluent files kept with the core, `crates/jukelet-core/messages/en.ftl`
 - Every catalogue has every message, with the same values; a test of the host says so, and that each is said in
   every language. So far the catalogues hold what plays now and a station that does not say. The core's messages
   assume nothing of what a household plays or counts: how a limit is spoken takes its words from the configuration
-  (row D4), not from the core.
+  (D110, built in row D4), not from the core.
 - Messages of the household, of packs and of plugins, and the WebUI's translations, are not read yet. On the Embedded
   variant, when it is built, only the core's messages are said (ADR 0034).
 

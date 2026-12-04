@@ -107,7 +107,7 @@ pub struct Clip {
 pub struct Request {
     pub output: ConfigKey,
     pub clip: Clip,
-    /// What it is, such as `now-playing` or `limit-reached`: a newer request of a kind replaces one of it that waits.
+    /// What it is, such as `now-playing`: a newer request of a kind replaces one of it that waits.
     pub kind: String,
     /// Higher goes first.
     pub priority: u8,
