@@ -877,6 +877,7 @@ impl Node {
         let Some(written) = self.config.requests.get(&request) else {
             return failed("the configuration has no such request any more".into());
         };
+        let secret_url = matches!(written.url, jukelet_core::request::Value::Secret(_));
         let (outgoing, secrets) = match fill_in(written, self.identity.as_deref()) {
             Ok(filled) => filled,
             Err(reason) => return failed(reason),
@@ -903,8 +904,13 @@ impl Node {
             .spawn(move || {
                 let outcome = match http::send(&outgoing) {
                     Ok(status) => RequestOutcome::Answered { status },
-                    Err(reason) => RequestOutcome::Failed {
-                        reason: redacted(reason, &secrets),
+                    // The client may say a URL in a form of its own, or only its host or path; a URL that is a
+                    // secret is left out by saying only the kind of failure.
+                    Err(failed) => RequestOutcome::Failed {
+                        reason: match secret_url {
+                            true => failed.kind,
+                            false => redacted(failed.said, &secrets),
+                        },
                     },
                 };
                 sending.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
@@ -3913,19 +3919,6 @@ fn fill_in(
     if matches!(written.url, Value::Secret(_)) {
         jukelet_core::request::check_url(&url)
             .map_err(|_| "the URL its secret holds is not one a request may have: http:// or https:// and a host".to_owned())?;
-        // The client says a URL as it parsed it, and an error of TLS names the host: each part is left out too.
-        if let Ok(parsed) = url.parse::<ureq::http::Uri>() {
-            secrets.push(parsed.to_string());
-            if let Some(authority) = parsed.authority() {
-                secrets.push(authority.to_string());
-                secrets.push(authority.host().to_owned());
-            }
-            if let Some(path) = parsed.path_and_query().filter(|path| path.as_str() != "/") {
-                secrets.push(path.to_string());
-            }
-        }
-        secrets.sort();
-        secrets.dedup();
     }
     if (headers.iter()).any(|(_, value)| value.contains(['\r', '\n'])) {
         return Err("a header's value is one line".into());
@@ -3941,7 +3934,9 @@ fn fill_in(
 
 /// `reason` with every secret in it left out, the longest first, so that a part of a secret does not break the whole.
 fn redacted(mut reason: String, secrets: &[String]) -> String {
-    let mut secrets: Vec<&String> = secrets.iter().filter(|secret| !secret.is_empty()).collect();
+    let mut secrets: Vec<&String> = (secrets.iter())
+        .filter(|secret| !secret.is_empty())
+        .collect();
     secrets.sort_by_key(|secret| std::cmp::Reverse(secret.len()));
     for secret in secrets {
         reason = reason.replace(secret.as_str(), "[secret]");
@@ -3987,39 +3982,8 @@ mod request_tests {
             .unwrap();
         let (outgoing, secrets) = fill_in(&request, Some(&identity)).unwrap();
         assert_eq!(outgoing.url, "https://hooks.example/x");
-        assert_eq!(secrets, ["/x", "hooks.example", "https://hooks.example/x"]);
+        assert_eq!(secrets, ["https://hooks.example/x"]);
         assert!(fill_in(&request, None).is_err());
-        let _ = std::fs::remove_dir_all(&folder);
-    }
-
-    #[test]
-    fn a_url_that_is_a_secret_is_left_out_in_every_form_the_client_says() {
-        let written = Request {
-            method: Method::Get,
-            url: Value::Secret("hook-url".parse().unwrap()),
-            headers: Vec::new(),
-            body: None,
-        };
-        let folder =
-            std::env::temp_dir().join(format!("jukelet-url-secret-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&folder);
-        std::fs::create_dir_all(&folder).unwrap();
-        let mut identity = Identity::open(&folder).unwrap();
-        identity
-            .set_secret("hook-url", "http://Hooks.Example:8443/made-up/path?key=1")
-            .unwrap();
-        let (_, secrets) = fill_in(&written, Some(&identity)).unwrap();
-        for said in [
-            "bad uri: http://Hooks.Example:8443/made-up/path?key=1 is missing scheme",
-            "rustls: invalid peer certificate: certificate not valid for name \"Hooks.Example\"",
-            "io: connection refused (Hooks.Example:8443)",
-            "GET /made-up/path?key=1 failed",
-        ] {
-            let reason = redacted(said.into(), &secrets);
-            for part in ["Hooks.Example", "made-up", "key=1"] {
-                assert!(!reason.contains(part), "{reason}");
-            }
-        }
         let _ = std::fs::remove_dir_all(&folder);
     }
 }

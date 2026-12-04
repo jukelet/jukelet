@@ -75,7 +75,7 @@ pub struct Outgoing {
 /// listens, and reaches the local network, as local integrations need (threat model 4.11). A
 /// redirect is not followed: its status is the answer, so that a server cannot send the request, with its secrets,
 /// somewhere else. The body of the answer is not read.
-pub fn send(request: &Outgoing) -> Result<u16, String> {
+pub fn send(request: &Outgoing) -> Result<u16, Failed> {
     use jukelet_core::request::Method;
     let agent = agent();
     let url = request.url.as_str();
@@ -105,10 +105,44 @@ pub fn send(request: &Outgoing) -> Result<u16, String> {
     };
     match answered {
         Ok(response) => Ok(response.status().as_u16()),
-        Err(error) => Err(match store_problem() {
-            Some(problem) => format!("{error} ({problem})"),
-            None => error.to_string(),
-        }),
+        Err(error) => {
+            let problem = store_problem().map_or(String::new(), |problem| format!(" ({problem})"));
+            Err(Failed {
+                said: format!("{error}{problem}"),
+                kind: format!("{}{problem}", kind(&error)),
+            })
+        }
+    }
+}
+
+/// Why a request had no answer, as the client said it and as a kind of failure only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Failed {
+    /// The client's words, which may name the URL, its host or its path, in any form the client gives them.
+    pub said: String,
+    /// The kind of failure, which says nothing of the request: for a request whose URL must not be said.
+    pub kind: String,
+}
+
+/// The kind of a failure of the client, in words that hold nothing of the request.
+fn kind(error: &ureq::Error) -> String {
+    match error {
+        ureq::Error::Timeout(_) => "no answer in time".into(),
+        ureq::Error::HostNotFound => "the host was not found".into(),
+        ureq::Error::ConnectionFailed => "no connection could be made".into(),
+        ureq::Error::Io(error) => format!("io: {}", error.kind()),
+        ureq::Error::Tls(_)
+        | ureq::Error::Pem(_)
+        | ureq::Error::Rustls(_)
+        | ureq::Error::TlsRequired => "TLS failed".into(),
+        ureq::Error::BadUri(_) | ureq::Error::RequireHttpsOnly(_) => {
+            "the URL cannot be used".into()
+        }
+        ureq::Error::Http(_) => "the request cannot be made".into(),
+        ureq::Error::Protocol(_) | ureq::Error::LargeResponseHeader(..) => {
+            "the answer was not HTTP".into()
+        }
+        _ => "the request failed".into(),
     }
 }
 

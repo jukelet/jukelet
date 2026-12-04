@@ -220,3 +220,50 @@ fn a_server_that_cannot_be_reached_is_said_without_the_secret() {
     let said = serde_json::to_string(&logged).unwrap();
     assert!(!said.contains("made-up-token"), "{said}");
 }
+
+/// A URL that is a secret is said by no part of it: the client may name it, its host or its path in a form of its own,
+/// so what came of the request says only the kind of failure.
+#[test]
+fn a_url_that_is_a_secret_is_said_by_no_part_of_it() {
+    let folder = folder("secret-url");
+    let port = {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.local_addr().unwrap().port()
+    };
+    let (mut node, plugins) = start(
+        &folder,
+        "{ secret: hook-url }",
+        Some("Bearer made-up-token"),
+    );
+    let mut identity = Identity::open(&folder).unwrap();
+    identity
+        .set_secret(
+            "hook-url",
+            &format!("http://127.0.0.1:{port}/Made-Up/Path?key=1"),
+        )
+        .unwrap();
+    node.use_identity(identity);
+    node.take_events();
+    press_sam(&mut node, &plugins);
+    node.wait_for_requests(Duration::from_secs(15));
+    let outcomes = done(&node.take_events());
+    let [RequestOutcome::Failed { reason }] = &outcomes[..] else {
+        panic!("{outcomes:?}");
+    };
+    // Sent, and refused by the port nobody listens on: not held back for want of the secret.
+    assert!(!reason.contains("secret"), "{reason}");
+    for part in [
+        "127.0.0.1",
+        &port.to_string(),
+        "Made-Up",
+        "made-up",
+        "key=1",
+    ] {
+        assert!(!reason.contains(part), "{reason}");
+    }
+    let said = serde_json::to_string(&node.rules_log(&jukelet_api::rules::Log::default()).unwrap())
+        .unwrap();
+    for part in ["127.0.0.1", "Made-Up", "made-up", "made-up-token"] {
+        assert!(!said.contains(part), "{said}");
+    }
+}
