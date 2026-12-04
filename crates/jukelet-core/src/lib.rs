@@ -1206,6 +1206,9 @@ struct Station {
     /// inactivity, and the rules of those that fired since then (D100).
     quiet: u64,
     quiet_fired: BTreeSet<ConfigKey>,
+    /// As `quiet`, since the last press or the start of the station's mode, whichever came later: the inactivity of a
+    /// mode's rule counts from when the mode started (D158).
+    mode_quiet: u64,
 }
 
 /// What a station's output played and at what volume before a press that started something there, and the record
@@ -1269,6 +1272,7 @@ impl Station {
             kept_press: 0,
             quiet: 0,
             quiet_fired: BTreeSet::new(),
+            mode_quiet: 0,
         }
     }
 
@@ -1276,6 +1280,7 @@ impl Station {
     fn touched(&mut self) {
         self.quiet = 0;
         self.quiet_fired.clear();
+        self.mode_quiet = 0;
     }
 
     /// The station's active profile.
@@ -1617,7 +1622,8 @@ impl Core {
 
     /// The counters of `profile` with what it has played today of each, and the counts its rules compare them with
     /// (D108): the PoC's "today 0 of 1". A counter of a rule that binds another profile only is not the profile's, and
-    /// neither is a condition of such a rule.
+    /// neither is a condition of such a rule. The counts a mode's rules compare with are listed whether the mode is
+    /// active or not, since a count is the profile's on every station and a mode is a station's (D157).
     pub fn counts(&self, profile: &ConfigKey) -> Vec<counter::Count> {
         let today = self.counters.today(self.clock.now().map(|now| now.date));
         (self.rules.iter())
@@ -2061,6 +2067,28 @@ impl Core {
         outputs
     }
 
+    /// What the station `s` shows after its mode changed from `before` to what is active now: every surface goes home,
+    /// as [`Self::renew_screens`] says, if either mode has screens of its own; otherwise the screens stay the profile's
+    /// and every surface stays where it is, its tiles drawn again with the values of the mode now active (D157).
+    fn mode_changed(&mut self, s: usize, before: Option<&ConfigKey>) -> Vec<Output> {
+        let screens = |mode: Option<&ConfigKey>| {
+            (mode.and_then(|mode| self.mode_setups.get(mode)))
+                .is_some_and(|mode| !mode.screens.is_empty())
+        };
+        let now = self.modes.active(&self.stations[s].key);
+        if screens(before) || screens(now) {
+            return self.renew_screens(s);
+        }
+        let station = &self.stations[s];
+        let profile = (station.profiles.get(&station.active))
+            .expect("the active profile is one of the station's");
+        let (shown, home) = seen(&self.screens, &self.behaviours, profile, None);
+        self.remake_lists(s);
+        let outputs = self.stations[s].navigation.set(shown, home, false);
+        self.settle_ceilings();
+        outputs
+    }
+
     /// The mode becomes the active one of the station `s` until `end`, in place of the one active there (D158). Every
     /// surface of the station goes to the home of the mode's screens, unless the mode was active already: then it
     /// only takes the new end. A mode with an end needs the time, and does not start before the node read a clock.
@@ -2081,6 +2109,19 @@ impl Core {
         let (from, write) = self.modes.start(&station, mode.clone(), until_ms, offset_s);
         self.keep(write);
         let again = from.as_ref() == Some(&mode);
+        // The inactivity of the mode's rules counts from now, also for a mode that was active before without a press
+        // since (D158).
+        if !again {
+            let of_modes: Vec<ConfigKey> = (self.rules.triggered())
+                .filter(|(_, rule)| rule.mode.is_some())
+                .map(|(_, rule)| rule.key.clone())
+                .collect();
+            let started = &mut self.stations[s];
+            started.mode_quiet = 0;
+            started
+                .quiet_fired
+                .retain(|fired| !of_modes.contains(fired));
+        }
         let mut outputs = Vec::new();
         // The mode before ends, as it does when it is stopped, so that whoever follows modes sees it end.
         if let Some(before) = from.clone().filter(|_| !again) {
@@ -2095,11 +2136,11 @@ impl Core {
         outputs.push(Output::Event(Event::ModeStarted {
             station,
             mode,
-            from,
+            from: from.clone(),
             until_ms,
         }));
         if !again {
-            outputs.extend(self.renew_screens(s));
+            outputs.extend(self.mode_changed(s, from.as_ref()));
         }
         outputs
     }
@@ -2116,8 +2157,12 @@ impl Core {
             return Vec::new();
         };
         self.keep(write);
-        let mut outputs = vec![Output::Event(Event::ModeEnded { station, mode, why })];
-        outputs.extend(self.renew_screens(s));
+        let mut outputs = vec![Output::Event(Event::ModeEnded {
+            station,
+            mode: mode.clone(),
+            why,
+        })];
+        outputs.extend(self.mode_changed(s, Some(&mode)));
         outputs
     }
 
@@ -5525,6 +5570,7 @@ impl Core {
                     // Inactivity counts while the output plays (D100).
                     if sounding {
                         station.quiet = station.quiet.saturating_add(u64::from(millis));
+                        station.mode_quiet = station.mode_quiet.saturating_add(u64::from(millis));
                     }
                     // What a press changed can be undone for the household's time (D71).
                     let within = u64::from(self.timings.oops_ms);
@@ -5922,19 +5968,24 @@ impl Core {
                 }
             }
         }
-        let inactive: Vec<(usize, ConfigKey, u64)> = (self.rules.triggered())
+        let inactive: Vec<(usize, ConfigKey, u64, bool)> = (self.rules.triggered())
             .filter_map(|(index, rule)| match rule.trigger {
                 Some(rules::Trigger::Inactivity { ms }) => {
-                    Some((index, rule.key.clone(), u64::from(ms)))
+                    Some((index, rule.key.clone(), u64::from(ms), rule.mode.is_some()))
                 }
                 _ => None,
             })
             .collect();
         // A rule whose scope or condition does not hold yet is looked at again in later steps, as the time goes on.
+        // A mode's rule counts from when its mode started, if that came after the last press.
         for s in 0..self.stations.len() {
-            for (rule, key, ms) in &inactive {
+            for (rule, key, ms, of_mode) in &inactive {
                 let station = &self.stations[s];
-                if station.quiet < *ms || station.quiet_fired.contains(key) {
+                let quiet = match of_mode {
+                    true => station.mode_quiet,
+                    false => station.quiet,
+                };
+                if quiet < *ms || station.quiet_fired.contains(key) {
                     continue;
                 }
                 let inactive = Occurrence::Inactive { s, rule: *rule };

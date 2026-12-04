@@ -592,7 +592,8 @@ impl Rules {
     }
 
     /// The counts that the conditions of the rules that may bind `profile` compare `counter` with (`at-least`), lowest
-    /// first, each once.
+    /// first, each once. A mode's rules are among them whether the mode is active or not: a count is the profile's,
+    /// wherever it listens, and a mode is active on a station (D157).
     pub fn limits(&self, counter: &Slug, profile: &ConfigKey) -> Vec<u32> {
         fn walk(condition: &Condition, counter: &Slug, found: &mut BTreeSet<u32>) {
             match condition {

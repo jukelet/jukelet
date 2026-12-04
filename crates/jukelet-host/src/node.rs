@@ -2556,7 +2556,11 @@ impl Node {
                             from,
                             until_ms,
                         } => {
-                            let from = from.as_ref().map_or(String::new(), |from| format!(", in place of '{from}'"));
+                            let from = match from {
+                                Some(from) if from == mode => ", again, with a new end".to_string(),
+                                Some(from) => format!(", in place of '{from}'"),
+                                None => String::new(),
+                            };
                             let until = until_ms.map_or(String::new(), |until| {
                                 format!("; it ends at {until} ms since 1970")
                             });
