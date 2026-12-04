@@ -1072,8 +1072,9 @@ screens:
     source is out of reach, or does not answer within 10 s, is shown as kept and said in the log. A first page does not
     replace a longer listing in the cache, and is shown with what the cache kept beyond it.
   - The pages that exploration asks of a source, of trees and of containers, are at most its `requests-per-second`
-    (D118); a page over it waits, as for an answer of `timeout`. Playback is not counted and never waits. A change of
-    the rate alone keeps the source's plugin.
+    (D118); a page over it waits, as for an answer of `timeout`. A container's entries are listed whole once begun, up
+    to five pages, and what they took over the rate is paid before the next listing starts. Playback is not counted and
+    never waits. A change of the rate alone keeps the source's plugin.
   - Going back to a node is instant: its screen is kept while a surface may come back to it.
 - Not yet: letter search (row E4), a profile's `exploration` (row E5), the
   icons of nodes, and sorting a node's entries by title. A query that a source runs, as `query: { tags, language }` in

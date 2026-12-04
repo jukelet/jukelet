@@ -256,7 +256,9 @@ fn same_plugin(one: &config::SourceInstance, other: &config::SourceInstance) -> 
 /// The requests that the calls of exploration may still make of a source (A-6, D118): a bucket that fills at the
 /// source's requests a second, up to one second of them. A page asked of a tree or of a container is one request;
 /// the forms of the entries a page listed are not counted, as the source has them from the page. A page is asked only
-/// while a request is left; a node's listing that runs out goes on from the page it left off when the bucket fills.
+/// while a request is left; a node's listing that runs out goes on from the page it left off when the bucket fills. The
+/// entries of a container are listed whole once begun, up to five pages, as they are not listed page by page: the
+/// bucket goes below empty, and what it took over is paid before the next listing starts.
 #[derive(Debug)]
 struct Budget {
     rate: f64,
@@ -2345,7 +2347,9 @@ impl Node {
                 let progress = &pending.progress[index];
                 self.keep_node(&asked, progress, now);
             }
-            if !pending.progress[index].answered && pending.kept[index].is_none() {
+            // A node not listed whole yet is shown as the cache kept it, beyond what its tree listed: radio
+            // directories and feeds answer their child nodes at once and their entries over the network.
+            if !pending.progress[index].whole() && pending.kept[index].is_none() {
                 pending.kept[index] = self.kept_node(&asked, now);
             }
         }
@@ -2389,12 +2393,13 @@ impl Node {
                 None => "the roots".to_owned(),
             };
             // A source out of reach, or one that did not answer in time, is shown as the cache kept it (NF-OFF-3).
-            if !progress.answered && pending.kept[index].is_none() {
+            if pending.kept[index].is_none() {
                 pending.kept[index] = self.kept_node(asked, now);
             }
             let shown_as = match (progress.answered, &pending.kept[index]) {
                 (false, Some(_)) => "; it is shown as the cache kept it",
-                _ => "",
+                (true, Some(_)) => "; what it did not list is shown as the cache kept it",
+                (_, None) => "",
             };
             self.log.push(format!(
                 "the tree of source '{}' did not list {what}: {reason}{shown_as}",
@@ -2525,12 +2530,16 @@ impl Node {
     }
 
     /// Keeps what a node of a source's tree listed so far in the node's cache, if it has one: all of it, or what is
-    /// not shorter than what the cache holds, so that a first page does not take the place of a longer listing. A
-    /// failure to write is said once, as for an item.
+    /// not shorter than what the cache holds, so that a first page does not take the place of a longer listing; never
+    /// what a failure cut short. A failure to write is said once, as for an item.
     fn keep_node(&mut self, node: &NodeAt, progress: &Progress, now: SystemTime) {
         let Some(cache) = &self.cache else {
             return;
         };
+        // A listing cut short by a failure is not kept: what the cache holds may be all of it.
+        if progress.failed.is_some() {
+            return;
+        }
         let (source, key) = (&node.source, node.node.as_deref());
         let listed = progress.nodes.len() + progress.entries.len();
         if progress.more()
@@ -4098,7 +4107,9 @@ impl PendingNode {
                 }
                 let mut nodes = progress.nodes.clone();
                 let mut entries = progress.entries.clone();
-                if let Some((kept_nodes, kept_entries)) = kept.as_ref().filter(|_| progress.more())
+                // What has not come, because it is still to come or did not, is shown as the cache kept it.
+                if let Some((kept_nodes, kept_entries)) =
+                    kept.as_ref().filter(|_| !progress.whole())
                 {
                     let known: BTreeSet<&str> =
                         nodes.iter().map(|node| node.key.as_str()).collect();
@@ -4114,6 +4125,10 @@ impl PendingNode {
                         .cloned()
                         .collect();
                     entries.extend(tail);
+                }
+                // A node that failed before it listed anything is not listed.
+                if progress.failed.is_some() && nodes.is_empty() && entries.is_empty() {
+                    return None;
                 }
                 Some((nodes, entries))
             })
@@ -4163,6 +4178,11 @@ impl Progress {
     /// Whether its tree has more to list.
     fn more(&self) -> bool {
         self.failed.is_none() && self.next != Next::Done
+    }
+
+    /// Whether its tree listed all of it.
+    fn whole(&self) -> bool {
+        self.failed.is_none() && self.next == Next::Done
     }
 }
 
@@ -4279,9 +4299,10 @@ fn listed_entry(
     }
 }
 
-/// The entries of a container at its source, as [`entries`] lists them.
-/// The entries of a container. Those that exploration lists, `counted`, are asked within the source's budget
-/// (D118): none while it has no request left, which is as an answer of `timeout`.
+/// The entries of a container at its source, as [`entries`] lists them. Those that exploration lists, `counted`, are
+/// asked within the source's budget (D118): none while it has no request left, which is as an answer of `timeout`; a
+/// listing begun asks all its pages, as a container is not listed page by page, and what it took over the budget is
+/// paid before the next starts.
 fn children(
     instance: &mut SourceInstance,
     external: &str,
@@ -4315,11 +4336,14 @@ fn page(
 ) -> Result<(), Listing> {
     // Within the source's budget (D118): nothing is asked while it has no request left, which is as an answer of
     // `timeout`.
+    if progress.next == Next::Done {
+        return Ok(());
+    }
     if !instance.budget.open() {
         return Err(Listing::Wait);
     }
-    instance.budget.spend();
     let kind = instance.instance.plugin.clone();
+    let budget = &mut instance.budget;
     let source = &mut *instance.plugin;
     let Some(tree) = source.tree() else {
         return Err(Listing::Failed("it offers no tree".into()));
@@ -4328,6 +4352,8 @@ fn page(
         key: node.key,
         name: node.name,
     };
+    // A page that is asked costs a request, whatever it answers.
+    budget.spend();
     let Some(key) = node else {
         let mut roots = tree.roots().map_err(failed)?;
         if roots.len() > ENTRIES {

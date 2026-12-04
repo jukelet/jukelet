@@ -325,3 +325,34 @@ fn a_long_node_opens_with_its_first_page_and_the_next_comes_before_the_surface_r
     assert_eq!(home.plugins.paged.get(), 4);
     assert_eq!(home.node.take_log(), Vec::<String>::new());
 }
+
+#[test]
+fn entries_that_do_not_come_after_child_nodes_that_did_are_shown_as_the_cache_kept_them() {
+    let folder = cache_folder("entries-away");
+    let mut first = household_in(DOCUMENT, &folder, Simulators::default());
+    first.press(0, 1);
+    drop(first);
+    // The child nodes are listed at once, as a radio directory's categories are, and the entries do not come.
+    let plugins = Simulators::default();
+    plugins.entries_away.set(true);
+    let mut home = household_in(DOCUMENT, &folder, plugins);
+    home.node.take_log();
+    home.press(0, 1);
+    let sam = shown(&home);
+    assert_eq!(sam.screen.to_string(), "@tree/catalogue/sam");
+    assert_eq!(labels(&sam), ["Wielki pożar"], "the screen is not emptied");
+    assert_eq!(
+        home.node.take_log(),
+        [
+            "the tree of source 'catalogue' did not list the node 'sam': Unreachable(\"the entries do not come\"); \
+             what it did not list is shown as the cache kept it"
+        ]
+    );
+    drop(home);
+    // What failed did not take the place of what the cache held.
+    let plugins = Simulators::default();
+    plugins.offline.set(true);
+    let mut home = household_in(DOCUMENT, &folder, plugins);
+    home.press(0, 1);
+    assert_eq!(labels(&shown(&home)), ["Wielki pożar"]);
+}

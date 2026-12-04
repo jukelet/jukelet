@@ -241,7 +241,6 @@ impl Cache {
         self.picture(id).is_file()
     }
 
-    /// Why a picture could not be kept, if that was not said yet.
     /// The file of what a node of a source's tree listed, `None` for the tree's roots: named by a digest of the source
     /// and the node, as a node's key may be any text. A source's key has no `/`, so the roots and a node differ.
     fn node_file(&self, source: &ConfigKey, node: Option<&str>) -> PathBuf {
@@ -307,6 +306,7 @@ impl Cache {
         self.write(&path, &text, true)
     }
 
+    /// Why a picture could not be kept, if that was not said yet.
     pub fn take_unsaid(&self) -> Option<String> {
         self.unsaid
             .lock()

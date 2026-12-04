@@ -232,6 +232,7 @@ struct Remote {
     broken: Rc<std::cell::Cell<bool>>,
     waiting: Rc<std::cell::Cell<u32>>,
     paged: Rc<std::cell::Cell<usize>>,
+    entries_away: Rc<std::cell::Cell<bool>>,
 }
 
 impl Remote {
@@ -311,6 +312,9 @@ impl TreeProvider for Remote {
         page: jukelet_plugin_api::types::Page,
     ) -> Result<jukelet_plugin_api::types::ItemPage, Error> {
         self.paged.set(self.paged.get() + 1);
+        if self.entries_away.get() {
+            return Err(Error::Unreachable("the entries do not come".into()));
+        }
         self.reach()?.entries(key, page)
     }
     fn entries_by_prefix(
@@ -340,6 +344,9 @@ pub struct Simulators {
     pub waiting: Rc<std::cell::Cell<u32>>,
     /// How many pages of child nodes and of entries the sources' trees were asked for.
     pub paged: Rc<std::cell::Cell<usize>>,
+    /// While set, the trees list child nodes but not entries, as a directory whose categories the plugin has and
+    /// whose stations come over the network.
+    pub entries_away: Rc<std::cell::Cell<bool>>,
     pub fickle: RefCell<Option<Rc<RefCell<FickleState>>>>,
     pub output: RefCell<Option<Rc<RefCell<SimulatedOutput>>>>,
     pub surface: RefCell<Option<Rc<RefCell<VirtualSurface>>>>,
@@ -360,6 +367,7 @@ impl Plugins for Simulators {
                     broken: self.broken.clone(),
                     waiting: self.waiting.clone(),
                     paged: self.paged.clone(),
+                    entries_away: self.entries_away.clone(),
                 }))
             }
             _ => Err("this program has no such source plugin".into()),
