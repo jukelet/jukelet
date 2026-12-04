@@ -25,7 +25,7 @@ use jukelet_api::station::Blocking;
 use jukelet_api::stream;
 use jukelet_api::surface::Shown;
 use jukelet_core::announce::Unspoken;
-use jukelet_core::config::{Config, ItemAtSource, PluginInstance, Shift, Station};
+use jukelet_core::config::{self, Config, ItemAtSource, PluginInstance, Shift, Station};
 use jukelet_core::series::{ListedEntry, ListedSeason};
 use jukelet_core::storage::{MemoryStore, Record, Store, StoreError};
 use jukelet_core::time::Confidence;
@@ -230,8 +230,63 @@ impl HostEvents for Sink {
 
 struct SourceInstance {
     /// What the configuration says of the instance, to tell whether a new configuration changes it.
-    instance: PluginInstance,
+    instance: config::SourceInstance,
     plugin: Box<dyn Source>,
+    /// What exploration may still ask of it (D118).
+    budget: Budget,
+}
+
+impl SourceInstance {
+    fn new(instance: config::SourceInstance, plugin: Box<dyn Source>) -> Self {
+        let budget = Budget::new(instance.requests_per_second);
+        Self {
+            instance,
+            plugin,
+            budget,
+        }
+    }
+}
+
+/// Whether two instances of a source run the same plugin with the same settings: one that differs only in its
+/// requests a second keeps its plugin, and what the plugin holds.
+fn same_plugin(one: &config::SourceInstance, other: &config::SourceInstance) -> bool {
+    one.plugin == other.plugin && one.settings == other.settings
+}
+
+/// The requests that the calls of exploration may still make of a source (A-6, D118): a bucket that fills at the
+/// source's requests a second, up to one second of them. A page asked of a tree or of a container is one request;
+/// the forms of the entries a page listed are not counted, as the source has them from the page. A listing starts
+/// only while a request is left, and is not cut in the middle when the bucket runs dry: what it took over is paid
+/// before the next one starts, so that the source sees no more than its rate over time.
+#[derive(Debug)]
+struct Budget {
+    rate: f64,
+    left: f64,
+}
+
+impl Budget {
+    fn new(rate: core::num::NonZeroU16) -> Self {
+        let rate = f64::from(rate.get());
+        Self { rate, left: rate }
+    }
+
+    fn set_rate(&mut self, rate: core::num::NonZeroU16) {
+        self.rate = f64::from(rate.get());
+        self.left = self.left.min(self.rate);
+    }
+
+    fn fill(&mut self, elapsed: Duration) {
+        self.left = (self.left + self.rate * elapsed.as_secs_f64()).min(self.rate);
+    }
+
+    /// Whether a listing may start now.
+    fn open(&self) -> bool {
+        self.left >= 1.0
+    }
+
+    fn spend(&mut self) {
+        self.left -= 1.0;
+    }
 }
 
 struct OutputInstance {
@@ -486,10 +541,10 @@ impl Node {
         for (key, instance) in &config.sources {
             match plugins.source(&instance.plugin, &instance.settings) {
                 Ok(plugin) => {
-                    let instance = instance.clone();
-                    sources.insert(key.clone(), SourceInstance { instance, plugin });
+                    let instance = SourceInstance::new(instance.clone(), plugin);
+                    sources.insert(key.clone(), instance);
                 }
-                Err(reason) => problems.push(unavailable("source", key, instance, &reason)),
+                Err(reason) => problems.push(unavailable("source", key, &instance.plugin, &reason)),
             }
         }
         let mut next_instance = 0;
@@ -856,15 +911,16 @@ impl Node {
 
         let mut new_sources = BTreeMap::new();
         for (key, instance) in &config.sources {
-            if (self.sources.get(key)).is_some_and(|source| source.instance == *instance) {
+            if (self.sources.get(key)).is_some_and(|source| same_plugin(&source.instance, instance))
+            {
                 continue;
             }
             match plugins.source(&instance.plugin, &instance.settings) {
                 Ok(plugin) => {
-                    let instance = instance.clone();
-                    new_sources.insert(key.clone(), SourceInstance { instance, plugin });
+                    let instance = SourceInstance::new(instance.clone(), plugin);
+                    new_sources.insert(key.clone(), instance);
                 }
-                Err(reason) => problems.push(unavailable("source", key, instance, &reason)),
+                Err(reason) => problems.push(unavailable("source", key, &instance.plugin, &reason)),
             }
         }
         let mut new_outputs = Vec::new();
@@ -930,7 +986,14 @@ impl Node {
 
         // From here on the change happens.
         self.sources.retain(|key, source| {
-            (config.sources.get(key)).is_some_and(|instance| source.instance == *instance)
+            let Some(instance) = (config.sources.get(key))
+                .filter(|instance| same_plugin(&source.instance, instance))
+            else {
+                return false;
+            };
+            source.budget.set_rate(instance.requests_per_second);
+            source.instance = instance.clone();
+            true
         });
         // Items of a source that is as it was are not asked for again: a source that does not answer just
         // now must not take away tiles that work, and a change costs no more than what it changes.
@@ -1182,6 +1245,9 @@ impl Node {
         }
         // The pictures in use are read again now and then, whatever the core waits for.
         self.pictures.advance(elapsed);
+        for source in self.sources.values_mut() {
+            source.budget.fill(elapsed);
+        }
         if let Some(cache) = &self.cache {
             cache.trim_if_wanted();
         }
@@ -2156,7 +2222,7 @@ impl Node {
         };
         let mut said = Vec::new();
         let listed = match self.sources.get_mut(&source) {
-            Some(instance) => children(instance, &external, &mut said),
+            Some(instance) => children(instance, &external, &mut said, true),
             None => Err(Listing::Failed(format!(
                 "there is no source '{source}' any more"
             ))),
@@ -3428,7 +3494,7 @@ fn new_output(
                 declared: BTreeMap::new(),
             },
         )),
-        Err(reason) => Err(unavailable("output", key, instance, &reason)),
+        Err(reason) => Err(unavailable("output", key, &instance.plugin, &reason)),
     }
 }
 
@@ -3458,7 +3524,7 @@ fn new_surface(
                 devices: BTreeMap::new(),
             },
         )),
-        Err(reason) => Err(unavailable("surface", station, instance, &reason)),
+        Err(reason) => Err(unavailable("surface", station, &instance.plugin, &reason)),
     }
 }
 
@@ -3685,11 +3751,8 @@ struct Described {
     urls: BTreeMap<ItemId, Option<String>>,
 }
 
-fn unavailable(kind: &str, key: &ConfigKey, instance: &PluginInstance, reason: &str) -> String {
-    format!(
-        "{kind} '{key}': the plugin '{}' is not available: {reason}",
-        instance.plugin
-    )
+fn unavailable(kind: &str, key: &ConfigKey, plugin: &Slug, reason: &str) -> String {
+    format!("{kind} '{key}': the plugin '{plugin}' is not available: {reason}")
 }
 
 /// The key the core knows an output device by: `<instance>/<device>`.
@@ -3860,10 +3923,12 @@ fn entries(
     instance: &mut SourceInstance,
     what: &str,
     said: &mut Vec<String>,
+    counted: bool,
     mut pages: impl FnMut(&mut dyn Source, Page) -> Result<ItemPage, PluginError>,
 ) -> Result<Vec<Listed>, Listing> {
     let kind = &instance.instance.plugin;
     let source = &mut *instance.plugin;
+    let budget = &mut instance.budget;
     let mut found = Vec::new();
     let mut cursor = None;
     let mut more = false;
@@ -3872,6 +3937,9 @@ fn entries(
             cursor: cursor.take(),
             limit: ENTRIES_AT_ONCE,
         };
+        if counted {
+            budget.spend();
+        }
         let listed = pages(source, page).map_err(failed)?;
         let empty = listed.items.is_empty();
         found.extend(listed.items);
@@ -3934,13 +4002,19 @@ fn entries(
 }
 
 /// The entries of a container at its source, as [`entries`] lists them.
+/// The entries of a container. Those that exploration lists, `counted`, are asked within the source's budget
+/// (D118): none while it has no request left, which is as an answer of `timeout`.
 fn children(
     instance: &mut SourceInstance,
     external: &str,
     said: &mut Vec<String>,
+    counted: bool,
 ) -> Result<Vec<Listed>, Listing> {
+    if counted && !instance.budget.open() {
+        return Err(Listing::Wait);
+    }
     let what = format!("container '{external}'");
-    entries(instance, &what, said, |source, page| {
+    entries(instance, &what, said, counted, |source, page| {
         source.children(external.to_owned(), page)
     })
 }
@@ -3960,6 +4034,12 @@ fn below(
     node: Option<&str>,
     said: &mut Vec<String>,
 ) -> Result<Below, Listing> {
+    // Within the source's budget (D118): nothing is asked while it has no request left, which is as an answer of
+    // `timeout`.
+    if !instance.budget.open() {
+        return Err(Listing::Wait);
+    }
+    let budget = &mut instance.budget;
     let Some(tree) = instance.plugin.tree() else {
         return Err(Listing::Failed("it offers no tree".into()));
     };
@@ -3968,6 +4048,7 @@ fn below(
         name: node.name,
     };
     let Some(key) = node else {
+        budget.spend();
         let mut roots = tree.roots().map_err(failed)?;
         if roots.len() > ENTRIES {
             said.push(format!("the roots: only the first {ENTRIES} are listed"));
@@ -3982,6 +4063,7 @@ fn below(
             cursor: cursor.take(),
             limit: ENTRIES_AT_ONCE,
         };
+        budget.spend();
         let listed = tree.child_nodes(key.to_owned(), page).map_err(failed)?;
         let empty = listed.nodes.is_empty();
         nodes.extend(listed.nodes.into_iter().map(named));
@@ -4001,6 +4083,7 @@ fn below(
         instance,
         &format!("node '{key}'"),
         said,
+        true,
         |source, page| match source.tree() {
             Some(tree) => tree.entries(key.to_owned(), page),
             None => Err(PluginError::NotSupported),
@@ -4033,7 +4116,7 @@ fn seasons(
     name: &str,
     said: &mut Vec<String>,
 ) -> Result<(Vec<ListedSeason>, Vec<At>), Listing> {
-    let top = children(instance, &from.external, said)?;
+    let top = children(instance, &from.external, said, false)?;
     let mut at = Vec::new();
     let mut seasons = Vec::new();
     let season =
@@ -4061,7 +4144,7 @@ fn seasons(
     }
     for container in containers {
         let (inner, deeper): (Vec<Listed>, Vec<Listed>) =
-            (children(instance, &container.external, said)?)
+            (children(instance, &container.external, said, false)?)
                 .into_iter()
                 .partition(|entry| !entry.item.has_children);
         // A container in a season, such as the folder of one disc, is not an episode: it is left out, and said.

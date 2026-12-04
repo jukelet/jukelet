@@ -1518,3 +1518,23 @@ templates:
         ]
     );
 }
+
+#[test]
+fn a_source_has_ten_requests_a_second_unless_it_says_how_many() {
+    let config = parse(HOUSEHOLD, "home.yaml").expect("the document is valid");
+    assert_eq!(config.sources[&key("files")].requests_per_second.get(), 10);
+    let limited = household_with(
+        "    plugin: local-files\n",
+        "    plugin: local-files\n    requests-per-second: 3\n",
+    );
+    let config = parse(&limited, "home.yaml").expect("the document is valid");
+    assert_eq!(config.sources[&key("files")].requests_per_second.get(), 3);
+    let none = problems(&household_with(
+        "    plugin: local-files\n",
+        "    plugin: local-files\n    requests-per-second: 0\n",
+    ));
+    assert!(
+        none[0].contains("sources.files.requests-per-second"),
+        "{none:?}"
+    );
+}

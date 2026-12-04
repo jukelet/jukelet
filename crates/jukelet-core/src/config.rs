@@ -17,6 +17,8 @@
 
 pub mod layers;
 
+use core::num::NonZeroU16;
+
 use crate::behaviour::{Behaviours, Definitions, Reader};
 use crate::collection::{self, CollectionSetup, Rule, Whose};
 use crate::counter::Counter;
@@ -58,7 +60,7 @@ pub const SCHEMA: u32 = 1;
 pub struct Document {
     pub schema: u32,
     #[serde(default)]
-    pub sources: BTreeMap<ConfigKey, PluginInstance>,
+    pub sources: BTreeMap<ConfigKey, SourceInstance>,
     #[serde(default)]
     pub outputs: BTreeMap<ConfigKey, PluginInstance>,
     #[serde(default)]
@@ -815,7 +817,29 @@ impl<'de> Deserialize<'de> for TemplateChoice {
     }
 }
 
-/// An instance of a source or output plugin.
+/// An instance of a source plugin: its plugin and settings, and how many requests exploration may make of it a second
+/// (A-6, D118).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct SourceInstance {
+    pub plugin: Slug,
+    /// Settings that only the plugin understands.
+    #[serde(default)]
+    pub settings: serde_json::Map<String, serde_json::Value>,
+    /// How many requests the calls of exploration make of the source a second at most: the trees' and the lists of
+    /// entries'. The calls of playback are not counted and never wait.
+    #[serde(default = "requests_per_second")]
+    pub requests_per_second: NonZeroU16,
+}
+
+/// The requests a second of a source whose configuration does not say (D118).
+pub const REQUESTS_PER_SECOND: NonZeroU16 = NonZeroU16::new(10).unwrap();
+
+fn requests_per_second() -> NonZeroU16 {
+    REQUESTS_PER_SECOND
+}
+
+/// An instance of an output plugin.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct PluginInstance {
@@ -1160,7 +1184,7 @@ pub struct IconDocument {
 /// A configuration that passed validation: what a node runs.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
-    pub sources: BTreeMap<ConfigKey, PluginInstance>,
+    pub sources: BTreeMap<ConfigKey, SourceInstance>,
     pub outputs: BTreeMap<ConfigKey, PluginInstance>,
     /// The stations, in the order of their keys; there is at least one (ADR 0013).
     pub stations: Vec<Station>,
