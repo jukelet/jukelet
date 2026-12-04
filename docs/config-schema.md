@@ -51,6 +51,7 @@ schema: 1
 | `behaviours` | Behaviour values at the household and item-type rungs | 0010 |
 | `items` | Overrides and behaviour values for individual items | 0010 |
 | `scenes` | Named action sequences | – |
+| `http-requests` | Named HTTP requests that rules send (F-ACT-4) | – |
 | `speech` | Speech providers, voices, recorded utterances | 0021 |
 | `plugins` | Installed plugins, granted permissions, settings | 0004 |
 | `packs` | Installed packs and their versions (managed by the program) | 0005 |
@@ -1199,8 +1200,9 @@ rules:
     out. Cards, webhooks, entities of Home Assistant and modes come with their rows.
   - The actions are `volume.set` (`percent`), `volume.step` (`by`), `playback.stop`, `play` (`item`, a reference as a
     placement's `item` writes it), `profile.switch` (`profile`), `timer.start` (`timer`, a name, and `after`, a time)
-    and `timer.cancel` (`timer`). Navigation, the profile switcher, play and pause, next and previous, oops and
-    favourites need someone at the keys and are refused.
+    and `timer.cancel` (`timer`), and since row C2 `http.request` (`request`, a key of `http-requests`; see "HTTP
+    requests as built"). Navigation, the profile switcher, play and pause, next and previous, oops and favourites need
+    someone at the keys and are refused.
   - A rule fires on each station it binds (every station for `household`, the station, the station of the output, the
     stations where the profile is active) where its `if` holds, and its actions run there in order, for the station's
     active profile, through the same gate as a press: a ceiling holds `volume.set`, a `play: deny` refuses `play`, and
@@ -1218,6 +1220,46 @@ rules:
     `when-uncertain` and `catch-up` go with `when: { time: … }` only.
 - Not yet: templates and spoken feedback (`template`, `say`; rows B4 and D4), modes (row B5) and other windows of a
   counter; each is refused with an error. The rule log of F-RULE-6 is row B2b.
+
+### HTTP requests as built
+
+Since row C2 of milestone 0.3 (F-ACT-4, D45), the section `http-requests` names the HTTP requests that rules send with
+the action `http.request`:
+
+```yaml
+http-requests:
+  lights-off:
+    method: POST
+    url: http://homeassistant.lan:8123/api/services/light/turn_off
+    headers:
+      Authorization: { secret: ha-token }     # the whole value, as `Bearer …`
+      Content-Type: application/json
+    body: '{"entity_id": "light.kids_room"}'
+rules:
+  lights-with-the-lullaby:
+    scope: { station: mia }
+    when: { playback: started, items: [ { source: files, path: lullabies } ] }
+    then:
+      - do: http.request
+        with: { request: lights-off }
+```
+
+- `method` is one of `GET`, `POST`, `PUT`, `PATCH` and `DELETE`; `url` starts with `http://` or `https://` and names a
+  host; `headers` and `body` are optional, and a `GET` has no body. A header's name is a token of HTTP, its value one
+  line; `Host`, `Content-Length`, `Transfer-Encoding`, `Connection` and `Upgrade` are set by the node and refused.
+- `url`, a header's value and `body` may each be `{ secret: <name> }`: the whole value is then the secret of that
+  name, which is kept in the identity data of the node's state folder (`identity.json`, beside the PINs), never in a
+  configuration file, and set with `jukeletd secret <name> --state <folder>`, which reads it from standard input. A
+  node reads the secrets when it starts. A URL that is a secret is checked when the request is sent.
+- The node sends a request on a thread of its own, at most eight at a time, and waits at most 10 s for the status of
+  the answer; the body of the answer is not read. The request reaches the local network, as local integrations need,
+  but no address of the node's own machine, so that it cannot reach the node's API (threat model 4.11). Beyond 4.11,
+  a redirect is not followed: its status is the answer, so that a server cannot send the request, and the secrets in
+  it, somewhere else.
+- The rule's other actions do not wait for the answer. What came of the request, the status of the answer or why
+  there was none, is said in the node's log and as the event `HttpRequestDone`; a request whose secret is not set is
+  not sent. Nothing that is said of a request holds its secrets.
+- Incoming webhooks, a rule's `when: { webhook: … }`, are the second half of row C2.
 
 ### Layers as built
 
