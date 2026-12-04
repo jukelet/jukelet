@@ -170,10 +170,13 @@ impl Counters {
     /// The counters from now on, as a new configuration sets them up; the counts stay, and a session that plays goes
     /// on counting for the counters it may still count for.
     pub(crate) fn set(&mut self, counters: Vec<Counter>) {
+        // A counter that now counts the other way is left: a session counts it from its next start.
+        let kept = |name: &Slug, time: bool| {
+            (counters.iter()).any(|counter| counter.name == *name && counter.time == time)
+        };
         for listening in self.listening.values_mut().chain(self.left.values_mut()) {
-            let known = |name: &Slug| counters.iter().any(|counter| counter.name == *name);
-            listening.waiting.retain(known);
-            listening.timing.retain(known);
+            listening.waiting.retain(|name| kept(name, false));
+            listening.timing.retain(|name| kept(name, true));
         }
         self.counters = counters;
     }
@@ -442,5 +445,46 @@ mod tests {
             parse_key(&record_key(&profile, &counter)),
             Some((profile, counter))
         );
+    }
+
+    /// A counter that a new configuration makes count the other way is not counted the old way by a session that
+    /// plays: its count of items is not taken for minutes.
+    #[test]
+    fn a_counter_that_counts_the_other_way_after_a_change_keeps_its_count() {
+        let name: Slug = "stories".parse().unwrap();
+        let counter = |time| Counter {
+            name: name.clone(),
+            filter: ItemFilter::default(),
+            automatic: true,
+            grace_ms: 0,
+            time,
+        };
+        let output: ConfigKey = "speaker/one".parse().unwrap();
+        let mia: ConfigKey = "mia".parse().unwrap();
+        let item: ItemId = "itm_0000000000000000000000001a".parse().unwrap();
+        let seen = [Seen {
+            output: &output,
+            session: 1,
+            owner: &mia,
+            played: Played {
+                item,
+                item_type: None,
+                ancestors: &[],
+                through: &[],
+            },
+            heard: true,
+            by_itself: false,
+        }];
+        let date = Some(Date::from_days(20_000));
+        let mut counters = Counters::new(alloc::vec![counter(true)]);
+        counters.settle(date, &seen);
+        counters.pass(120_000);
+        counters.settle(date, &seen);
+        assert_eq!(counters.today(date).count(&mia, &name), 2, "two minutes");
+        counters.set(alloc::vec![counter(false)]);
+        counters.pass(120_000);
+        let (writes, counted) = counters.settle(date, &seen);
+        assert!(writes.is_empty() && counted.is_empty());
+        assert_eq!(counters.today(date).count(&mia, &name), 2);
     }
 }

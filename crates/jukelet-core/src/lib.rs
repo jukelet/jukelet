@@ -5204,9 +5204,8 @@ impl Core {
                 // back (D133).
                 let (faded, done) = self.volumes.pass_fades(millis);
                 outputs.extend(faded);
-                for (output, from) in done {
-                    outputs.extend(self.playback.stop(output.clone()));
-                    outputs.extend(self.volumes.faded(&output, from));
+                for output in done {
+                    outputs.extend(self.playback.stop(output));
                 }
                 // A key that is down or waits for a second press is someone at the station: its surface does not dim
                 // under the finger and the station does not go back to its default profile, so that the gesture acts
@@ -5517,8 +5516,11 @@ impl Core {
                 false => (self.rules).play_denials(&self.facts(s, &self.stations[s].active)),
             })
             .collect();
-        // What a limit denies that plays goes on for its overrun, then fades out and stops (D132).
-        for output in self.settle_overruns(&denials) {
+        // What a limit denies that plays goes on for its overrun, then fades out and stops (D132); a fade whose output
+        // no longer plays is over.
+        let mut settled = self.settle_fades();
+        settled.extend(self.settle_overruns(&denials));
+        for output in settled {
             match output {
                 Output::Event(_) => events.push(output),
                 _ => effects.push(output),
@@ -5594,7 +5596,7 @@ impl Core {
                     && let Some(s) = self.station(&station)
                 {
                     let output = self.stations[s].output.clone();
-                    outputs.extend(self.stop_fading(output, stop.fade_ms));
+                    outputs.extend(self.stop_fading(output, stop.fade_ms, true));
                 }
                 if let Some(s) = self.station(&station) {
                     let timed_out = Occurrence::TimedOut {
@@ -5938,7 +5940,7 @@ impl Core {
                 after: None,
                 fade_ms,
                 ..
-            } => self.stop_fading(output, *fade_ms),
+            } => self.stop_fading(output, *fade_ms, true),
             // Stopping later is a timer that stops what plays when it runs out (D127), which a press may start again
             // (D134).
             Command::Stop {
@@ -5993,10 +5995,11 @@ impl Core {
 
     /// Stops what plays on `output`, fading it out over `fade_ms` first where that is above 0, something plays and its
     /// volume is known (D133); at once otherwise.
-    fn stop_fading(&mut self, output: ConfigKey, fade_ms: u32) -> Vec<Output> {
+    /// A press ends the fade if it `yields` to one.
+    fn stop_fading(&mut self, output: ConfigKey, fade_ms: u32, yields: bool) -> Vec<Output> {
         if fade_ms > 0
             && self.playback.sounding(&output)
-            && let Ok(outputs) = self.volumes.fade(&output, fade_ms)
+            && let Ok(outputs) = self.volumes.fade(&output, fade_ms, yields)
         {
             return outputs;
         }
@@ -6011,12 +6014,31 @@ impl Core {
         };
         let output = self.stations[s].output.clone();
         let station = self.stations[s].key.clone();
+        let mut outputs = Vec::new();
         if let Some(now) = self.clock.now() {
-            for (_, _, write) in self.timers.pressed(&station, now.unix_ms) {
+            for (timer, deadline_ms, write) in self.timers.pressed(&station, now.unix_ms) {
                 self.keep(write);
+                outputs.push(Output::Event(Event::TimerStarted {
+                    station: station.clone(),
+                    timer,
+                    deadline_ms,
+                }));
             }
         }
-        self.volumes.cancel_fade(&output)
+        outputs.extend(self.volumes.pressed(&output));
+        outputs
+    }
+
+    /// A fade whose output no longer plays is over, before its time or after the stop it asked for: the output gets its
+    /// volume back (D133).
+    fn settle_fades(&mut self) -> Vec<Output> {
+        let over: Vec<ConfigKey> = (self.stations.iter())
+            .map(|station| station.output.clone())
+            .filter(|output| self.volumes.fades(output) && !self.playback.sounding(output))
+            .collect();
+        (over.iter())
+            .flat_map(|output| self.volumes.end_fade(output))
+            .collect()
     }
 
     /// The overruns of the rules' `play: deny` on each station (D132): when one with an overrun starts to deny what
@@ -6084,13 +6106,10 @@ impl Core {
                         station: station.clone(),
                         rule: rule.clone(),
                     }));
-                    outputs.extend(self.stop_fading(output.clone(), overrun.fade_ms));
+                    // A press does not end the fade of a limit: pressing would keep what it denies playing.
+                    outputs.extend(self.stop_fading(output.clone(), overrun.fade_ms, false));
                     break;
                 }
-            }
-            // A fade whose output stopped playing meanwhile is over: the output gets its volume back.
-            if self.volumes.fades(&output) && !self.playback.sounding(&output) {
-                outputs.extend(self.volumes.cancel_fade(&output));
             }
         }
         outputs
