@@ -96,7 +96,11 @@ fn document(rules: Json, extra: Json) -> Json {
 }
 
 fn config(rules: Json) -> Config {
-    validate(&serde_json::from_value(document(rules, json!({}))).unwrap())
+    config_with(rules, json!({}))
+}
+
+fn config_with(rules: Json, extra: Json) -> Config {
+    validate(&serde_json::from_value(document(rules, extra)).unwrap())
         .expect("the document is valid")
 }
 
@@ -668,4 +672,165 @@ fn a_screen_reached_through_an_allowed_branch_on_one_surface_stays_whatever_anot
     };
     assert_eq!(shown_on(DECK), Some(ScreenId::Tree(node("radio/tags"))));
     assert_eq!(shown_on(PHONE), Some(ScreenId::Library(key("home"))));
+}
+
+/// What the step wrote to the rule log.
+fn rule_log(outputs: &[Output]) -> Vec<jukelet_core::rule_log::What> {
+    (outputs.iter())
+        .filter_map(|output| match output {
+            Output::Effect(Effect::Store { batch }) => Some(batch.clone()),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|write| match write {
+            jukelet_core::storage::Write::Append { journal, entry } if journal == "rules" => {
+                serde_json::from_slice::<jukelet_core::rule_log::Entry>(&entry).ok()
+            }
+            _ => None,
+        })
+        .map(|entry| entry.what)
+        .collect()
+}
+
+#[test]
+fn a_refused_exploration_is_in_the_rule_log() {
+    let mut core = start(&config(only_children()));
+    let refused = press(&mut core, 2);
+    assert_eq!(
+        rule_log(&refused),
+        [jukelet_core::rule_log::What::Restricted {
+            rule: key("children-only"),
+            station: key("hall"),
+            command: jukelet_core::rule_log::Command::Explore {
+                node: "radio/tag/rock".into()
+            },
+        }]
+    );
+}
+
+#[test]
+fn the_badge_of_a_denied_key_is_the_rules_feedback() {
+    let rules = json!({ "rock-limit": {
+        "scope": "household",
+        "then": [{
+            "restrict": { "explore": "deny", "nodes": ["radio/tag/rock"] },
+            "feedback": { "badge": "limit" }
+        }]
+    } });
+    let (_, attached) = start_shown(&config(rules));
+    let (_, home) = tiles(&attached);
+    assert_eq!(
+        home[2].badges,
+        [Badge {
+            kind: BadgeKind::Limit,
+            corner: Corner::TopRight,
+        }]
+    );
+}
+
+#[test]
+fn a_surface_that_leaves_and_comes_back_keeps_its_way_to_an_allowed_node() {
+    let mut core = start(&config(only_children()));
+    press(&mut core, 0);
+    press(&mut core, 1);
+    listed(
+        &mut core,
+        "radio/tag/children",
+        vec![child("station/7", "Bajki na dobranoc")],
+    );
+    press(&mut core, 1);
+    let station = listed(&mut core, "radio/station/7", Vec::new());
+    assert_eq!(shown(&station).0, ScreenId::Tree(node("radio/station/7")));
+    core.step(Input::SurfaceDetached { surface: DECK });
+    let back = core.step(Input::SurfaceAttached {
+        surface: DECK,
+        grid: Grid::new(2, 4).unwrap(),
+        name: "deck".into(),
+        station: key("hall"),
+    });
+    assert_eq!(shown(&back).0, ScreenId::Tree(node("radio/station/7")));
+    let later = clock(&mut core, NOON + 60_000);
+    assert!(
+        !events(&later)
+            .iter()
+            .any(|event| matches!(event, Event::ScreenShown { .. })),
+        "{later:?}"
+    );
+}
+
+/// The tree of the configuration with a branch of stories and Sam in it, and a key into Sam.
+fn with_stories() -> Json {
+    json!({
+        "trees": { "kids": { "roots": [
+            {
+                "key": "stories",
+                "name": "Bajki",
+                "children": [{ "key": "sam", "name": "Strażak Sam", "from": ["radio/tag/children"] }]
+            },
+            { "key": "music", "name": "Music", "from": ["radio/tag/rock", "radio/tag/children"] }
+        ] } },
+        "screens": { "home": { "placements": { "sam": { "order": 6, "explore": "kids/sam" } } } }
+    })
+}
+
+#[test]
+fn a_node_of_a_tree_of_the_configuration_is_inside_its_parent_however_it_is_reached() {
+    let deny = |restrict: Json| json!({ "r": { "scope": "household", "then": [{ "restrict": restrict }] } });
+    let (_, attached) = start_shown(&config_with(
+        deny(json!({ "explore": "deny", "nodes": ["kids/stories"] })),
+        with_stories(),
+    ));
+    let (_, home) = tiles(&attached);
+    assert_eq!(home[5].label, "sam");
+    assert!(locked(&home[5]), "{home:?}");
+    let (_, attached) = start_shown(&config_with(
+        deny(json!({ "explore": "deny", "except": ["kids/stories"] })),
+        with_stories(),
+    ));
+    let (_, home) = tiles(&attached);
+    assert!(!locked(&home[5]), "{home:?}");
+    assert!(locked(&home[4]), "{home:?}");
+}
+
+#[test]
+fn a_node_of_a_tree_of_the_configuration_whose_from_the_rules_change_is_left() {
+    let mut core = start(&config(no_rock_at_night()));
+    let asked = press(&mut core, 4);
+    assert_eq!(
+        effects(&asked),
+        [&Effect::ListNode {
+            surface: DECK,
+            node: node("kids/music"),
+            from: vec![node("radio/tag/rock"), node("radio/tag/children")],
+        }]
+    );
+    let music = listed(&mut core, "kids/music", Vec::new());
+    assert_eq!(shown(&music).0, ScreenId::Tree(node("kids/music")));
+    // What rock listed is not shown at night: the screen is left, and a press asks again without it.
+    let evening = clock(&mut core, EVENING);
+    assert_eq!(shown(&evening).0, ScreenId::Library(key("home")));
+    let again = press(&mut core, 4);
+    assert_eq!(
+        effects(&again),
+        [&Effect::ListNode {
+            surface: DECK,
+            node: node("kids/music"),
+            from: vec![node("radio/tag/children")],
+        }]
+    );
+}
+
+#[test]
+fn a_refused_press_cancels_the_one_that_waits_for_its_tree() {
+    let mut core = start(&config(only_children()));
+    let asked = press(&mut core, 1);
+    assert!(matches!(effects(&asked)[..], [Effect::ListNode { .. }]));
+    press(&mut core, 2);
+    let answered = listed(&mut core, "radio/tag/children", Vec::new());
+    assert!(
+        !events(&answered)
+            .iter()
+            .any(|event| matches!(event, Event::ScreenShown { .. })),
+        "{answered:?}"
+    );
 }

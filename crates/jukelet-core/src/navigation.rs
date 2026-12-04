@@ -18,7 +18,7 @@ use crate::gesture::{Binds, Gesture};
 use crate::playback::{OnOutput, Origin};
 use crate::profile::{Profile, Profiles};
 use crate::progress::{Progress, Progresses};
-use crate::rules::Exploration;
+use crate::rules::{Exploration, FeedbackBadge};
 use crate::series::AllSeries;
 use crate::{Effect, Event, Output, SurfaceId};
 use alloc::collections::BTreeMap;
@@ -398,12 +398,19 @@ impl Navigation {
         events
     }
 
-    /// Whether the surface shows a screen that `which` picks, or may come back to one.
-    pub(crate) fn reaches(&self, surface: SurfaceId, which: impl Fn(&ScreenId) -> bool) -> bool {
-        (self.surfaces.get(&surface)).is_some_and(|shown| {
-            which(&shown.trail.at.screen)
-                || shown.trail.history.iter().any(|visit| which(&visit.screen))
-        })
+    /// The name of an attached surface, which it is known by when it leaves and comes back.
+    pub(crate) fn name(&self, surface: SurfaceId) -> Option<&str> {
+        (self.surfaces.get(&surface)).map(|shown| shown.name.as_str())
+    }
+
+    /// Whether the surface named `name`, attached or one that left, shows a screen that `which` picks, or may come
+    /// back to one.
+    pub(crate) fn reaches(&self, name: &str, which: impl Fn(&ScreenId) -> bool) -> bool {
+        let on = |trail: &Trail| {
+            which(&trail.at.screen) || trail.history.iter().any(|visit| which(&visit.screen))
+        };
+        (self.surfaces.values()).any(|shown| shown.name == name && on(&shown.trail))
+            || (self.departed.iter()).any(|(left, trail)| left == name && on(trail))
     }
 
     /// Whether an attached surface shows the screen `id`.
@@ -963,11 +970,17 @@ fn compose(
             // A key of the library into a node of a tree that the rules do not let the active profile explore keeps
             // its place and says so before it is pressed (D124). The keys of a tree's screens are only those that
             // may be explored.
+            // Its badge is the one of the rule's feedback (D97).
             if let (Some(_), Some(Target::Explore(node))) = (id.library(), target)
-                && lead.exploration.refusal(node, &[]).is_some()
+                && let Some(denial) = lead.exploration.refusal(node, &[])
             {
+                let kind = match denial.feedback.badge {
+                    FeedbackBadge::Lock => BadgeKind::Lock,
+                    FeedbackBadge::Limit => BadgeKind::Limit,
+                    FeedbackBadge::Max => BadgeKind::Max,
+                };
                 tile.badges.push(Badge {
-                    kind: BadgeKind::Lock,
+                    kind,
                     corner: Corner::TopRight,
                 });
             }

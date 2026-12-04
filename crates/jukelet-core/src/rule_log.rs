@@ -152,6 +152,8 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         to: Option<u8>,
     },
+    /// To explore the node of a tree, `<source>` or `<source>/<node key>`, which the rule denies (D123).
+    Explore { node: String },
 }
 
 /// The writes that add the entries to the log, stamped with `now`.

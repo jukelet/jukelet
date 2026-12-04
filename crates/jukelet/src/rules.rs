@@ -130,6 +130,9 @@ fn what(what: &RuleDid) -> String {
             Restricted::Volume { to: Some(to) } => {
                 format!("{station}: the rule {rule} held the volume at {to} %")
             }
+            Restricted::Explore { node } => {
+                format!("{station}: the rule {rule} refused to explore {node}")
+            }
         },
         RuleDid::RequestDone {
             rule,

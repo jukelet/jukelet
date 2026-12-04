@@ -73,6 +73,8 @@ pub enum BadgeKind {
     /// A rule does not let the active profile have what the tile stands for: a node of a tree it may not explore
     /// (F-EXP-7, D124). A press on it is refused with the rule's name.
     Lock,
+    /// As [`Lock`](Self::Lock), for a rule whose feedback is `limit`, as a limit that was reached: drawn as 🌙.
+    Limit,
 }
 
 /// How an owner badge draws its profile: the profile's emoji, or, for a profile without one, the first letter of its

@@ -282,6 +282,12 @@ fn draw(
                     colour: theme.warning,
                     text: false,
                 },
+                // The moon of a limit reached, as F-RULE-1 has it.
+                BadgeKind::Limit => Mark {
+                    sign: "🌙",
+                    colour: theme.foreground,
+                    text: false,
+                },
                 BadgeKind::Count { .. } | BadgeKind::Max => unreachable!("drawn above"),
                 BadgeKind::Owner { mark, .. } => match mark {
                     OwnerMark::Emoji(emoji) => Mark {

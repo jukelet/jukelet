@@ -361,4 +361,6 @@ pub enum Restricted {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         to: Option<u8>,
     },
+    /// To explore the node of a tree, `<source>` or `<source>/<node key>`, which the rule denies.
+    Explore { node: String },
 }
