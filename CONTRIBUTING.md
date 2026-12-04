@@ -122,6 +122,14 @@ and says whether it is valid, with the file and line of every problem; `config s
 to (`--origins` adds where each value is written), `config diff` lists what the managed file overrides, and
 `status` asks a running node what it has. `cargo run -p jukelet` alone prints the usage.
 
+`cargo run -p jukelet-poc-migration -- <config.yaml> --out <folder> --sonos <device>` turns the configuration of
+the proof of concept, the program the reference household ran before Jukelet, into documents of the layer `files`
+(C-16). It is repository tooling for that one household and is not released; `--help` lists its options, and
+[section 9 of the configuration schema](docs/config-schema.md) says what becomes what. Its tests use a made-up
+configuration (`tools/poc-migration/tests/fixtures/config.yaml`) and compare what it writes with the files beside
+it, which `JUKELET_UPDATE_EXPECTED=1 cargo test -p jukelet-poc-migration` writes again after a change of the mapping.
+Nothing of a real household's configuration belongs in the repository.
+
 `cargo deny` needs [cargo-deny](https://github.com/EmbarkStudios/cargo-deny). CI also builds the portable crates
 for `xtensa-esp32s3-none-elf`, which needs Espressif's compiler (installed with
 [espup](https://github.com/esp-rs/espup)); running that check locally is optional.
