@@ -1564,11 +1564,12 @@ speech:
   `docs/CLI.md`); paths and model names are the household's.
 - **Made ahead of time** (ADR 0021, NF-OFF-1): when the node starts, when its configuration changes and when it is
   given its state folder, it asks its engines for the sound of every core message that takes no values, in each
-  voice and language of the profiles its stations can be switched to, except the texts that have a recording. These
-  sounds are made at low priority: a sound to be said goes first, and waits at most for the one sound made ahead that
-  is being made. A newer batch replaces the one before, whose sounds not yet begun are not made. The sounds of the
-  last batch are kept besides the 200 above and are never the ones that go first. A sound made ahead that fails is
-  said in the log, and the node goes on.
+  voice and language of the profiles its stations can be switched to, except the texts whose recording can be
+  played. These
+  sounds are made at low priority: a sound to be said goes first, and stops the engine of one made ahead, which is
+  made again after it. A newer batch replaces the one before, whose sounds not yet begun are not made. The sounds of the
+  last batch are kept beside the 200 above and are never the ones that go first. Why a sound made ahead failed is
+  said in the log once in a batch, a recording that cannot be played when it is new, and the node goes on.
 - Not built yet: what says a message: a press of "what's this song?" and a rule's `say` (row D4). `Node::say` says
   one for now.
 

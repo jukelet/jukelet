@@ -365,6 +365,10 @@ pub struct Node {
     ahead_due: bool,
     ahead_asked: u64,
     ahead_wanted: Arc<std::sync::atomic::AtomicBool>,
+    /// The reasons why sounds of the current batch made ahead failed that the log has said, so that each is said once.
+    ahead_failed: BTreeSet<String>,
+    /// The recordings that cannot be played, by language and text, with why, as last said in the log.
+    unplayable: BTreeMap<(Language, String), String>,
     /// The number of the last sound asked for, by the output and the kind of its announcement: a newer one of a kind
     /// takes the place of one still being made, as it does of one that waits for the output.
     speaking: BTreeMap<(ConfigKey, String), (u64, Arc<std::sync::atomic::AtomicBool>)>,
@@ -703,6 +707,8 @@ impl Node {
             ahead_due: false,
             ahead_asked: 0,
             ahead_wanted: Arc::default(),
+            ahead_failed: BTreeSet::new(),
+            unplayable: BTreeMap::new(),
             speaking: BTreeMap::new(),
             asked: 0,
             checking: false,
@@ -1044,15 +1050,24 @@ impl Node {
             .store(false, std::sync::atomic::Ordering::Release);
         self.ahead_wanted = Arc::new(std::sync::atomic::AtomicBool::new(true));
         self.ahead_asked += 1;
-        for (key, recording) in &self.config.recordings {
-            if let Err(reason) = self.recording(&recording.file) {
-                let (language, text) = key;
-                self.log.push(format!(
-                    "the recording of '{text}' in '{language}', '{}', cannot be played: {reason}",
-                    recording.file
-                ));
+        self.ahead_failed.clear();
+        // Said in the log when it is new, not again at each batch.
+        let unplayable: BTreeMap<_, _> = (self.config.recordings.iter())
+            .filter_map(|(key, recording)| {
+                let reason = self.recording(&recording.file).err()?;
+                Some((
+                    key.clone(),
+                    format!("'{}', cannot be played: {reason}", recording.file),
+                ))
+            })
+            .collect();
+        for ((language, text), why) in &unplayable {
+            if self.unplayable.get(&(*language, text.clone())) != Some(why) {
+                self.log
+                    .push(format!("the recording of '{text}' in '{language}', {why}"));
             }
         }
+        self.unplayable = unplayable;
         let Ok(messages) = &self.messages else {
             return;
         };
@@ -1069,9 +1084,11 @@ impl Node {
             let texts = (fixed.into_iter())
                 .filter(|(_, values)| values.is_empty())
                 .filter_map(|(key, _)| messages.format(language, &Message::new(key)).ok())
+                // A text whose recording cannot be played is said by the voice, so its sound is made as well.
                 .filter(|text| {
                     let recorded = (language, text.trim().to_owned());
                     !self.config.recordings.contains_key(&recorded)
+                        || self.unplayable.contains_key(&recorded)
                 });
             for text in texts {
                 let known = jobs
@@ -1176,8 +1193,10 @@ impl Node {
             // Why a sound made ahead for the configuration as it is could not be made is worth a line; it is made
             // again when it is said.
             Sound::Ahead(asked) => {
+                // Each reason once in a batch: a broken engine fails every sound of it the same way.
                 if let (Err(reason), false, true) =
                     (made.result, made.skipped, asked == self.ahead_asked)
+                    && self.ahead_failed.insert(reason.clone())
                 {
                     self.log.push(format!(
                         "a sound made ahead of time cannot be made: {reason}"
@@ -4683,7 +4702,6 @@ fn read_whole(store: &dyn Store, collection: &str) -> Result<Vec<Record>, StoreE
     }
 }
 
-/// The picture a tile shows as its icon, if it shows one.
 /// The announcement of a sound in `form`, as `said` asked for it, which waited `waited` ms for its sound.
 fn announced(said: Said, form: Form, title: String, waited: u64) -> Input {
     Input::Announce {
@@ -4710,6 +4728,7 @@ fn not_said(said: Said, reason: Unspoken) -> Input {
     }
 }
 
+/// The picture a tile shows as its icon, if it shows one.
 fn picture_of(tile: &Tile) -> Option<&ImageRef> {
     match &tile.icon {
         Some(Icon::Picture { image, .. }) => Some(image),

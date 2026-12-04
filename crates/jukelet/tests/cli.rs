@@ -151,7 +151,7 @@ fn check_says_which_icon_files_cannot_be_shown() {
     );
 }
 
-/// Nor does a recording that cannot be played, since the voice says its text instead.
+/// Nor does a recording that cannot be played, since a profile's voice says its text instead.
 #[test]
 fn check_says_which_recordings_cannot_be_played() {
     let household = format!(
@@ -167,8 +167,8 @@ fn check_says_which_recordings_cannot_be_played() {
     assert!(out.starts_with("The configuration is valid"), "{out}");
     assert_eq!(
         said,
-        "jukelet: the recording of 'Good night.' in 'en', 'recordings/good-night.wav', cannot be played, and the \
-         voice says its text instead: there is no such file\n"
+        "jukelet: the recording of 'Good night.' in 'en', 'recordings/good-night.wav', cannot be played, and its \
+         text is said in the profile's voice instead, if it has one: there is no such file\n"
     );
 }
 
