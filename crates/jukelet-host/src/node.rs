@@ -2411,6 +2411,25 @@ impl Node {
                         Event::TimerCancelled { station, timer } => self.log.push(format!(
                             "a rule cancelled the timer '{timer}' of the station '{station}'"
                         )),
+                        Event::FadeStarted { output, fade_ms } => self.log.push(format!(
+                            "'{output}' fades out over {} s, then stops",
+                            fade_ms / 1000
+                        )),
+                        Event::FadeCancelled { output } => self.log.push(format!(
+                            "the fade of '{output}' ended before its time; its volume is set back"
+                        )),
+                        Event::OverrunStarted {
+                            station,
+                            rule,
+                            deadline_ms,
+                        } => self.log.push(format!(
+                            "the rule '{rule}' denies what plays on the station '{station}'; it goes on until \
+                             {deadline_ms} ms since 1970"
+                        )),
+                        Event::OverrunOver { station, rule } => self.log.push(format!(
+                            "the overrun of the rule '{rule}' on the station '{station}' is over: what plays fades \
+                             out and stops"
+                        )),
                         Event::Undone { .. } => self
                             .log
                             .push("oops: what played before the last press is back".into()),

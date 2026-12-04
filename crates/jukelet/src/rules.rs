@@ -111,6 +111,11 @@ fn what(what: &RuleDid) -> String {
             format!("{station}: {rule} was not fired: too many rules set one another off")
         }
         RuleDid::TimerRanOut { station, timer } => format!("{station}: the timer {timer} ran out"),
+        RuleDid::OverrunOver { rule, station } => {
+            format!(
+                "{station}: the overrun of {rule} was over; what it denies faded out and stopped"
+            )
+        }
         RuleDid::QueueRefused {
             rule,
             station,

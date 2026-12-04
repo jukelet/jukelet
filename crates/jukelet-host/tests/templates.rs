@@ -64,6 +64,14 @@ fn every_built_in_template_makes_a_rule_the_node_reads() {
     scope: { station: demo }
     template: return-to-default-profile
     with: { at: "21:00", profile: family }
+  story-time:
+    scope: { profile: family }
+    template: daily-time-limit
+    with: { minutes: 45, types: [episode] }
+  sleep:
+    scope: { station: demo }
+    template: sleep-timer
+    with: { after: 30m }
 "#,
     );
     let config = parse(&document, "home.yaml");
@@ -96,6 +104,31 @@ fn every_built_in_template_makes_a_rule_the_node_reads() {
             "scope": { "station": "demo" },
             "when": { "time": "21:00" },
             "then": [ { "do": "profile.switch", "with": { "profile": "family" } } ],
+        })
+    );
+    assert_eq!(
+        rules["story-time"],
+        json!({
+            "scope": { "profile": "family" },
+            "counter": {
+                "name": "story-time",
+                "window": "day",
+                "counts-time": true,
+                "counts": { "types": ["episode"], "automatic-starts": true },
+            },
+            "if": { "counter": "story-time", "at-least-minutes": 45 },
+            "then": [ {
+                "restrict": { "play": "deny", "types": ["episode"], "overrun": "5m", "fade": "30s" },
+                "feedback": { "badge": "limit" },
+            } ],
+        })
+    );
+    assert_eq!(
+        rules["sleep"],
+        json!({
+            "scope": { "station": "demo" },
+            "when": { "inactivity": "30m" },
+            "then": [ { "do": "playback.stop", "with": { "fade": "30s" } } ],
         })
     );
     // A value of the rule made is shown where the rule is written.

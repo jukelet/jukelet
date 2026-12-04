@@ -30,7 +30,7 @@ use crate::progress::FinishedRule;
 use crate::request::{self, Request, RequestDocument};
 use crate::rules::{
     Action as RuleAction, Condition, Days, Feedback, FeedbackBadge, ItemFilter, Limit, NodeFilter,
-    PlaybackEvent, Restriction, Rule as RuleSetup, Rules, Scope, Trigger,
+    Overrun, PlaybackEvent, Restriction, Rule as RuleSetup, Rules, Scope, Trigger,
 };
 use crate::series::{Correction, Order, Pattern, SeriesSetup};
 use crate::speech::{self, SpeechDocument, Voice};
@@ -245,6 +245,9 @@ pub struct CounterDocument {
     pub name: String,
     /// `day`, the household date.
     pub window: String,
+    /// Whether it counts the minutes its items are heard rather than the items (D132).
+    #[serde(default)]
+    pub counts_time: Option<bool>,
     /// Without it, every item.
     #[serde(default)]
     pub counts: Option<CountsDocument>,
@@ -305,6 +308,9 @@ pub struct ConditionDocument {
     /// Read wide, so that any whole number out of range is refused with the range.
     #[serde(default)]
     pub at_least: Option<i64>,
+    /// For a counter of time: the profile that acts has heard at least this many minutes of it today (D132).
+    #[serde(default)]
+    pub at_least_minutes: Option<i64>,
 }
 
 /// An effect of a rule as written: a standing restriction (`restrict`) and the feedback shown when it bites, or for a
@@ -353,6 +359,12 @@ pub struct RuleWithDocument {
     /// The scene `scene.run` runs.
     #[serde(default)]
     pub scene: Option<ConfigKey>,
+    /// Over how long `playback.stop` fades out what plays, as `30s` (D133).
+    #[serde(default)]
+    pub fade: Option<String>,
+    /// From when `playback.stop` with `after` counts: `start`, the default, or `last-press` (D134).
+    #[serde(default)]
+    pub from: Option<String>,
 }
 
 /// A restriction as written: one key, `play`, `volume.max`, `explore` or `unlock`; for `play` the items it selects
@@ -383,6 +395,13 @@ pub struct RestrictDocument {
     /// The item types `play` selects, as `episode`.
     #[serde(default)]
     pub types: Option<Vec<String>>,
+    /// With `play: deny`: how long what plays when the restriction starts to hold goes on, as `5m`, before it fades out
+    /// and stops (D132); it is not stopped without it.
+    #[serde(default)]
+    pub overrun: Option<String>,
+    /// With `overrun`: over how long it fades out, as `30s` (D133).
+    #[serde(default)]
+    pub fade: Option<String>,
 }
 
 /// The value of `play`.
@@ -635,6 +654,10 @@ pub struct GestureWithDocument {
     pub request: Option<ConfigKey>,
     #[serde(default)]
     pub scene: Option<ConfigKey>,
+    #[serde(default)]
+    pub fade: Option<String>,
+    #[serde(default)]
+    pub from: Option<String>,
 }
 
 impl GestureWithDocument {
@@ -647,6 +670,8 @@ impl GestureWithDocument {
             ("after", self.after.is_some()),
             ("request", self.request.is_some()),
             ("scene", self.scene.is_some()),
+            ("fade", self.fade.is_some()),
+            ("from", self.from.is_some()),
         ];
         let own = WithDocument {
             by: self.by,
@@ -673,6 +698,8 @@ impl GestureWithDocument {
             after: self.after.clone(),
             request: self.request.clone(),
             scene: self.scene.clone(),
+            fade: self.fade.clone(),
+            from: self.from.clone(),
         }
     }
 }
@@ -3216,11 +3243,12 @@ fn rule_setups(
     let mut rules = Vec::new();
     // The names of the counters, which a condition of any rule may read; a name used twice is wrong where it is used
     // again, in the order of the rules' keys.
-    let mut names = BTreeSet::new();
+    let mut names = BTreeMap::new();
     for (key, written) in &document.rules {
-        if let Some(name) =
-            (written.counter.as_ref()).and_then(|counter| counter.name.parse::<Slug>().ok())
-            && !names.insert(name.clone())
+        let counter = written.counter.as_ref();
+        let time = counter.is_some_and(|counter| counter.counts_time == Some(true));
+        if let Some(name) = counter.and_then(|counter| counter.name.parse::<Slug>().ok())
+            && names.insert(name.clone(), time).is_some()
         {
             problem(
                 format!("rules.{key}.counter.name"),
@@ -3417,6 +3445,16 @@ fn rule_counter(
         );
         return None;
     }
+    let time = counter.counts_time == Some(true);
+    // A counter of time counts every moment heard: there is no mistake to forgive (D132).
+    if time && written.grace.is_some() {
+        problem(
+            format!("{at}.counts-time"),
+            "a counter of time counts every moment an item is heard; it takes no grace period"
+                .into(),
+        );
+        return None;
+    }
     let counts = counter.counts.as_ref();
     let filter = item_filter(
         document,
@@ -3432,6 +3470,7 @@ fn rule_counter(
             .and_then(|counts| counts.automatic_starts)
             .unwrap_or(true),
         grace_ms: grace_ms?,
+        time,
     })
 }
 
@@ -3539,7 +3578,7 @@ fn rule_condition(
     at: &str,
     written: &ConditionDocument,
     depth: usize,
-    counters: &BTreeSet<Slug>,
+    counters: &BTreeMap<Slug, bool>,
     problem: &mut dyn FnMut(String, String),
 ) -> Condition {
     let wrong = Condition::All(Vec::new());
@@ -3557,6 +3596,7 @@ fn rule_condition(
         time_between,
         counter,
         at_least,
+        at_least_minutes,
     } = written;
     let given = [
         all.is_some(),
@@ -3572,30 +3612,54 @@ fn rule_condition(
         );
         return wrong;
     }
-    if at_least.is_some() && counter.is_none() {
+    if (at_least.is_some() || at_least_minutes.is_some()) && counter.is_none() {
+        let field = match at_least.is_some() {
+            true => "at-least",
+            false => "at-least-minutes",
+        };
         problem(
-            format!("{at}.at-least"),
-            "at-least says how many items of a counter; this condition names no counter".into(),
+            format!("{at}.{field}"),
+            format!("{field} says how much of a counter; this condition names no counter"),
         );
         return wrong;
     }
     if let Some(counter) = counter {
-        let name = (counter.parse::<Slug>().ok()).filter(|name| counters.contains(name));
-        let Some(counter) = name else {
+        let name = counter.parse::<Slug>().ok();
+        let Some((counter, time)) =
+            name.and_then(|name| Some((name.clone(), *counters.get(&name)?)))
+        else {
             problem(
                 format!("{at}.counter"),
                 format!("no rule keeps a counter named '{counter}'"),
             );
             return wrong;
         };
-        return match at_least.map(u32::try_from) {
+        // A counter of time is read in minutes, one of items in items (D132): a count is of one or the other.
+        let (field, wanted, other) = match time {
+            true => ("at-least-minutes", at_least_minutes, at_least),
+            false => ("at-least", at_least, at_least_minutes),
+        };
+        if other.is_some() {
+            let (what, other_field) = match time {
+                true => ("minutes heard", "at-least"),
+                false => ("items", "at-least-minutes"),
+            };
+            problem(
+                format!("{at}.{other_field}"),
+                format!(
+                    "the counter '{counter}' counts {what}: the condition reads it with {field}"
+                ),
+            );
+            return wrong;
+        }
+        return match wanted.map(u32::try_from) {
             Some(Ok(at_least)) => Condition::CounterAtLeast { counter, at_least },
             Some(_) => {
                 problem(
-                    format!("{at}.at-least"),
+                    format!("{at}.{field}"),
                     format!(
-                        "at-least is a whole number from 0, which always holds; found {}",
-                        at_least.unwrap_or_default()
+                        "{field} is a whole number from 0, which always holds; found {}",
+                        wanted.unwrap_or_default()
                     ),
                 );
                 wrong
@@ -3603,7 +3667,10 @@ fn rule_condition(
             None => {
                 problem(
                     at.into(),
-                    "a condition on a counter says how many items it needs: at-least".into(),
+                    format!(
+                        "a condition on a counter says how many {} it needs: {field}",
+                        if time { "minutes" } else { "items" }
+                    ),
                 );
                 wrong
             }
@@ -3871,7 +3938,7 @@ fn rule_trigger(
 const RULE_ACTIONS: [(&str, &[&str], &[&str]); 9] = [
     ("volume.set", &["percent"], &[]),
     ("volume.step", &["by"], &[]),
-    ("playback.stop", &[], &["after", "timer"]),
+    ("playback.stop", &[], &["after", "timer", "fade", "from"]),
     ("play", &["item"], &[]),
     ("profile.switch", &["profile"], &[]),
     ("timer.start", &["timer", "after"], &[]),
@@ -3882,6 +3949,33 @@ const RULE_ACTIONS: [(&str, &[&str], &[&str]); 9] = [
 
 /// The timer that `playback.stop` with `after` starts unless it names one (D127).
 const SLEEP: &str = "sleep";
+
+/// The shortest and the longest fade, in seconds (D133).
+const FADE_SHORTEST_S: u32 = 5;
+const FADE_LONGEST_S: u32 = 300;
+
+/// The fade when a restriction's overrun names none, in seconds (D133).
+const FADE_S: u32 = 30;
+
+/// The longest overrun of a restriction, in seconds: an hour (D132).
+const LONGEST_OVERRUN_S: u32 = 3600;
+
+/// A fade written at `at`, in milliseconds, or none and a problem (D133).
+fn fade(at: &str, written: &str, problem: &mut dyn FnMut(String, String)) -> Option<u32> {
+    let fade_ms = seconds(written)
+        .filter(|seconds| (FADE_SHORTEST_S..=FADE_LONGEST_S).contains(seconds))
+        .map(|seconds| seconds * 1000);
+    if fade_ms.is_none() {
+        problem(
+            at.into(),
+            format!(
+                "a fade is a time from {FADE_SHORTEST_S}s to {}m, as `30s`; found '{written}'",
+                FADE_LONGEST_S / 60
+            ),
+        );
+    }
+    fade_ms
+}
 
 /// The scenes, by their keys, each with its steps and the steps of the scenes it runs in their places; none for one
 /// that is wrong, which a problem says where the scene is written (D126, D128).
@@ -3992,6 +4086,8 @@ fn scene_named(
             after,
             request,
             scene: _,
+            fade,
+            from,
         } = with;
         percent.is_none()
             && by.is_none()
@@ -4000,6 +4096,8 @@ fn scene_named(
             && timer.is_none()
             && after.is_none()
             && request.is_none()
+            && fade.is_none()
+            && from.is_none()
     });
     let Some(scene) = with.and_then(|with| with.scene.clone()) else {
         problem(
@@ -4062,6 +4160,8 @@ fn rule_action(
         after: None,
         request: None,
         scene: None,
+        fade: None,
+        from: None,
     };
     let with = with.unwrap_or(&empty);
     let given = [
@@ -4073,6 +4173,8 @@ fn rule_action(
         ("after", with.after.is_some()),
         ("request", with.request.is_some()),
         ("scene", with.scene.is_some()),
+        ("fade", with.fade.is_some()),
+        ("from", with.from.is_some()),
     ];
     let takes: Vec<&str> = needs.iter().chain(may).copied().collect();
     let mut fine = true;
@@ -4164,28 +4266,57 @@ fn rule_action(
                 }
             }
         }
-        // With `after`, a timer of the station that stops what plays when it runs out: `sleep` unless named (D127).
-        "playback.stop" => match (&with.after, &with.timer) {
-            (None, None) => Some(RuleAction::Command(Command::Stop { after: None })),
-            (None, Some(_)) => {
-                problem(
-                    format!("{at}.with.timer"),
-                    "`playback.stop` takes a timer with `after`, the time after which it stops"
-                        .into(),
-                );
-                None
-            }
-            (Some(_), named) => {
-                let timer = match named {
-                    Some(_) => timer(problem),
-                    None => Some(SLEEP.parse().expect("`sleep` is a timer's name")),
-                };
-                let after_ms = after(problem);
-                let (timer, after_ms) = (timer?, after_ms?);
-                let after = Some((timer, after_ms));
-                Some(RuleAction::Command(Command::Stop { after }))
-            }
-        },
+        // With `after`, a timer of the station that stops what plays when it runs out: `sleep` unless named (D127);
+        // with `fade`, what plays fades out first (D133); with `from: last-press`, a press starts the timer again (D134).
+        "playback.stop" => {
+            let fade_ms = match &with.fade {
+                None => Some(0),
+                Some(written) => fade(&format!("{at}.with.fade"), written, problem),
+            };
+            let from_press = match with.from.as_deref() {
+                None | Some("start") => Some(false),
+                Some("last-press") if with.after.is_some() => Some(true),
+                Some("last-press") => {
+                    problem(
+                        format!("{at}.with.from"),
+                        "`from: last-press` counts the time of `after` from the last press; give `after`".into(),
+                    );
+                    None
+                }
+                Some(other) => {
+                    problem(
+                        format!("{at}.with.from"),
+                        format!("`from` is `start` or `last-press`; found '{other}'"),
+                    );
+                    None
+                }
+            };
+            let after = match (&with.after, &with.timer) {
+                (None, None) => Some(None),
+                (None, Some(_)) => {
+                    problem(
+                        format!("{at}.with.timer"),
+                        "`playback.stop` takes a timer with `after`, the time after which it stops"
+                            .into(),
+                    );
+                    None
+                }
+                (Some(_), named) => {
+                    let timer = match named {
+                        Some(_) => timer(problem),
+                        None => Some(SLEEP.parse().expect("`sleep` is a timer's name")),
+                    };
+                    let after_ms = after(problem);
+                    Some(Some((timer?, after_ms?)))
+                }
+            };
+            let (after, fade_ms, from_press) = (after?, fade_ms?, from_press?);
+            Some(RuleAction::Command(Command::Stop {
+                after,
+                fade_ms,
+                from_press,
+            }))
+        }
         "play" => {
             let at = format!("{at}.with.item");
             match with.item.as_ref()? {
@@ -4423,6 +4554,47 @@ fn restriction(
             }
         }
     };
+    // What plays when a `play: deny` starts to hold goes on for its overrun, then fades out and stops (D132).
+    let stop = match (&restrict.overrun, &restrict.fade) {
+        (None, None) => None,
+        (None, Some(_)) => {
+            problem(
+                format!("{at_restrict}.fade"),
+                "a fade says how what plays stops after the overrun; give `overrun`".into(),
+            );
+            return None;
+        }
+        (Some(_), _) if !matches!(limit, Limit::PlayDeny(_)) => {
+            problem(
+                format!("{at_restrict}.overrun"),
+                "an overrun is how long what plays goes on once `play: deny` holds; this restriction sets no `play`"
+                    .into(),
+            );
+            return None;
+        }
+        (Some(overrun), fade_written) => {
+            let after_ms = seconds(overrun)
+                .filter(|seconds| *seconds <= LONGEST_OVERRUN_S)
+                .map(|seconds| seconds * 1000);
+            if after_ms.is_none() {
+                problem(
+                    format!("{at_restrict}.overrun"),
+                    format!(
+                        "an overrun is a time up to {}h, as `5m`, or `0s` to stop at once; found '{overrun}'",
+                        LONGEST_OVERRUN_S / 3600
+                    ),
+                );
+            }
+            let fade_ms = match fade_written {
+                None => Some(FADE_S * 1000),
+                Some(written) => fade(&format!("{at_restrict}.fade"), written, problem),
+            };
+            Some(Overrun {
+                after_ms: after_ms?,
+                fade_ms: fade_ms?,
+            })
+        }
+    };
     // The word "max" says a volume goes no higher, which a node does not.
     if matches!(limit, Limit::ExploreDeny(_) | Limit::Unlock(_))
         && feedback.badge == FeedbackBadge::Max
@@ -4434,7 +4606,11 @@ fn restriction(
         );
         return None;
     }
-    Some(Restriction { limit, feedback })
+    Some(Restriction {
+        limit,
+        feedback,
+        stop,
+    })
 }
 
 /// The item a reference at `at` names: its identifier, or the one derived from where a source has it. Nothing, and a

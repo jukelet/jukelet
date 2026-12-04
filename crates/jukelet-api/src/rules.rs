@@ -73,11 +73,15 @@ pub struct CounterCount {
     /// The rule that keeps it.
     #[schemars(with = "String")]
     pub rule: ConfigKey,
-    /// How many items the profile has played today that counted: each once it was heard for the rule's grace period.
+    /// How many items the profile has played today that counted: each once it was heard for the rule's grace period;
+    /// for a counter of time, the whole minutes heard (D132).
     pub count: u32,
-    /// The counts the rules' conditions compare it with (`at-least`), lowest first: the first is a limit, when a rule
-    /// denies at it.
+    /// The counts the rules' conditions compare it with (`at-least`, or `at-least-minutes` for a counter of time),
+    /// lowest first: the first is a limit, when a rule denies at it.
     pub at_least: Vec<u32>,
+    /// Whether it counts minutes heard rather than items (D132).
+    #[serde(default)]
+    pub minutes: bool,
 }
 
 /// `counters.reset`: sets a profile's count of a counter to 0 for today, as a parent who gives one more does (D108).
@@ -247,6 +251,14 @@ pub enum RuleDid {
         #[schemars(with = "String")]
         station: ConfigKey,
         timer: String,
+    },
+    /// The overrun of the rule's `play: deny` on the station was over: what it denies that played there faded out and
+    /// stopped (D132).
+    OverrunOver {
+        #[schemars(with = "String")]
+        rule: ConfigKey,
+        #[schemars(with = "String")]
+        station: ConfigKey,
     },
     /// A queue that went on by itself on the station met a rule that denies its next item, and ended there.
     QueueRefused {

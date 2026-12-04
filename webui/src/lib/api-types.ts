@@ -446,16 +446,22 @@ export interface components {
         /** @description A counter's count for the profile today (F-RULE-1). */
         CounterCount: {
             /**
-             * @description The counts the rules' conditions compare it with (`at-least`), lowest first: the first is a limit, when a rule
-             *     denies at it.
+             * @description The counts the rules' conditions compare it with (`at-least`, or `at-least-minutes` for a counter of time),
+             *     lowest first: the first is a limit, when a rule denies at it.
              */
             "at-least": number[];
             /**
              * Format: uint32
-             * @description How many items the profile has played today that counted: each once it was heard for the rule's grace period.
+             * @description How many items the profile has played today that counted: each once it was heard for the rule's grace period;
+             *     for a counter of time, the whole minutes heard (D132).
              */
             count: number;
             counter: string;
+            /**
+             * @description Whether it counts minutes heard rather than items (D132).
+             * @default false
+             */
+            minutes: boolean;
             /** @description The rule that keeps it. */
             rule: string;
         };
@@ -924,6 +930,11 @@ export interface components {
             kind: "timer-ran-out";
             station: string;
             timer: string;
+        } | {
+            /** @constant */
+            kind: "overrun-over";
+            rule: string;
+            station: string;
         } | {
             item: string;
             /** @constant */

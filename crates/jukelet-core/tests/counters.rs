@@ -312,6 +312,7 @@ fn a_story_counts_after_its_grace_period_and_then_the_stories_are_closed() {
             rule: key("story-limit"),
             count: 1,
             at_least: vec![1],
+            minutes: false,
         }]
     );
     assert!(refused(&press(&mut core, BEAR_KEY)), "the limit is reached");

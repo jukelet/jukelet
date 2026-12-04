@@ -26,6 +26,40 @@ rule-templates:
         - restrict: { play: deny, items: $items, types: $types }
           feedback: { badge: limit }
 
+  # Minutes a day (C-08, D132): once the profile has heard `minutes` of the items, counted while they are heard, the
+  # rest of them are refused until the next day, and their keys show 🌙; 0 closes them at once. What plays at the limit
+  # goes on for `overrun`, then fades out over `fade` and stops, keeping its position.
+  daily-time-limit:
+    parameters:
+      minutes: { type: number, min: 0, max: 1440 }
+      items: { type: items, optional: true }
+      types: { type: types, optional: true }
+      overrun: { type: duration, default: 5m, min: 0s, max: 1h }
+      fade: { type: duration, default: 30s, min: 5s, max: 5m }
+      automatic-starts: { type: boolean, default: true }
+    rule:
+      counter:
+        name: $rule
+        window: day
+        counts-time: true
+        counts: { items: $items, types: $types, automatic-starts: $automatic-starts }
+      if: { counter: $rule, at-least-minutes: $minutes }
+      then:
+        - restrict: { play: deny, items: $items, types: $types, overrun: $overrun, fade: $fade }
+          feedback: { badge: limit }
+
+  # What plays stops once nobody has pressed a key of the station for `after` (D134), fading out over `fade`; every
+  # press, a refused one too, starts the time again. A stop at a time of day is a rule with `when: { time }`.
+  sleep-timer:
+    parameters:
+      after: { type: duration, default: 20m, min: 1m, max: 4h }
+      fade: { type: duration, default: 30s, min: 5s, max: 5m }
+    rule:
+      when: { inactivity: $after }
+      then:
+        - do: playback.stop
+          with: { fade: $fade }
+
   # Nothing of the items plays between `from` and `until` (all of them without `items` and `types`); their keys show
   # 🌙 meanwhile. A window whose start is later than its end runs over midnight.
   quiet-hours:

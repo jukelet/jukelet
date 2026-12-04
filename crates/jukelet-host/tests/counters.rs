@@ -103,6 +103,7 @@ fn sam_today(count: u32) -> Vec<CounterCount> {
         rule: "one-sam".parse().unwrap(),
         count,
         at_least: vec![1],
+        minutes: false,
     }]
 }
 

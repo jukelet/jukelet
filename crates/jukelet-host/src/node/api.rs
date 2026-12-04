@@ -314,6 +314,7 @@ impl Node {
                     rule: count.rule,
                     count: count.count,
                     at_least: count.at_least,
+                    minutes: count.minutes,
                 })
                 .collect(),
         })
@@ -1003,6 +1004,7 @@ fn wanted(query: &rules::Log, what: &RuleDid) -> bool {
             RuleDid::Fired { rule, station }
             | RuleDid::Acted { rule, station, .. }
             | RuleDid::ChainCut { rule, station }
+            | RuleDid::OverrunOver { rule, station }
             | RuleDid::QueueRefused { rule, station, .. }
             | RuleDid::Restricted { rule, station, .. }
             | RuleDid::RequestDone { rule, station, .. } => (Some(rule), Some(station)),
