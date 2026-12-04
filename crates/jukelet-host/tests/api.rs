@@ -321,6 +321,7 @@ fn a_client_learns_what_the_node_has() {
                 surfaces: vec![key("deck")],
             }],
             keeps_changes: false,
+            sources: Vec::new(),
         }
     );
 

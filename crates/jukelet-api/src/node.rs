@@ -44,6 +44,36 @@ pub struct Described {
     /// `config.change` and `config.overrides` are refused, and a client need not offer or ask them.
     #[serde(default)]
     pub keeps_changes: bool,
+    /// The sources that the configuration gives accounts, in the order of their names, each with its accounts and
+    /// whether they are signed in (F-SRC-9, F-SRC-10), so that a client says which sign-in is missing.
+    #[serde(default)]
+    pub sources: Vec<SourceDetails>,
+}
+
+/// A source with accounts, as `node.overview` describes it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct SourceDetails {
+    #[schemars(with = "String")]
+    pub source: ConfigKey,
+    /// Its accounts, in the order of their keys.
+    pub accounts: Vec<AccountDetails>,
+}
+
+/// An account at a source's service, as `node.overview` describes it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct AccountDetails {
+    /// Its key in the configuration, which the behaviour `core.account.<source>` names it by.
+    pub account: String,
+    /// What people call it: the configuration's label, or its key.
+    pub label: String,
+    /// Whether it is the account of those for whom nothing names another.
+    pub default: bool,
+    /// Whether its source says that it is signed in. While it is not, the tiles of the source's items show
+    /// "authorisation needed" for the profiles that listen with it, and a press on one plays nothing. An account whose
+    /// source has not said yet counts as signed in.
+    pub signed_in: bool,
 }
 
 /// A station of the node, as `node.overview` describes it.

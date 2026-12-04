@@ -8,7 +8,7 @@ use jukelet_api::behaviour::{Explain, Explained, Found};
 use jukelet_api::config::{Change, Overridden};
 use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::favourite::{Favourite, FavouriteList, Favourites, SetFavourite};
-use jukelet_api::node::{Described, StationDetails};
+use jukelet_api::node::{AccountDetails, Described, SourceDetails, StationDetails};
 use jukelet_api::playback::{Now, NowPlaying, Playing, State, Stop};
 use jukelet_api::rules::{self, LogEntry, Logged, RuleDid};
 use jukelet_api::screen::{Used, Users};
@@ -709,6 +709,23 @@ impl Node {
                 .expect("the node runs only a configuration whose outputs are named"),
             station_details,
             keeps_changes: self.configuration.is_some(),
+            sources: (self.config.sources.iter())
+                .filter(|(_, source)| !source.accounts.is_empty())
+                .map(|(key, source)| SourceDetails {
+                    source: key.clone(),
+                    accounts: (source.accounts.iter())
+                        .map(|(account, written)| AccountDetails {
+                            account: account.to_string(),
+                            label: (written.label.clone()).unwrap_or_else(|| account.to_string()),
+                            default: source.default_account() == Some(account),
+                            signed_in: (self.accounts.get(key))
+                                .and_then(|accounts| accounts.get(account))
+                                .copied()
+                                .unwrap_or(true),
+                        })
+                        .collect(),
+                })
+                .collect(),
         }
     }
 

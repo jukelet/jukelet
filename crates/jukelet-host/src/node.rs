@@ -55,8 +55,8 @@ use jukelet_core::series::{ListedEntry, ListedSeason};
 use jukelet_core::storage::{MemoryStore, Record, Store, StoreError};
 use jukelet_core::time::Confidence;
 use jukelet_core::{
-    Core, Effect, Event, Input, Output as CoreOutput, PinOutcome, PlayId, RequestOutcome, Setup,
-    StationSetup, SurfaceId, Transport,
+    Core, Effect, Event, Input, NeedsSignIn, Output as CoreOutput, PinOutcome, PlayId,
+    RequestOutcome, Setup, StationSetup, SurfaceId, Transport,
 };
 use jukelet_domain::id::{ConfigKey, ItemId, Slug};
 use jukelet_domain::item::{Item, ItemType};
@@ -502,6 +502,19 @@ pub struct Node {
     /// Where the entries of containers that sources listed are: their source and their identifier there, so that an
     /// entry that is itself a container can be listed in turn.
     entries_at: BTreeMap<ItemId, (ConfigKey, String)>,
+    /// Whether each account of a source that the configuration gives accounts is signed in, as the source last said
+    /// (F-SRC-9); an account the source does not name is not. A source that has not said is not here, and none of
+    /// its accounts waits for a sign-in.
+    accounts: BTreeMap<ConfigKey, BTreeMap<Slug, bool>>,
+    /// How long until the sources are asked for their accounts again.
+    accounts_in: Duration,
+    /// Whether a source answered that it needs a sign-in since the sources were asked for their accounts: they are
+    /// asked at the next tick.
+    accounts_now: bool,
+    /// Why a source did not say its accounts when it was last asked, said in the log once.
+    accounts_unsaid: BTreeMap<ConfigKey, String>,
+    /// The sources with accounts that are not signed in, as the core was last told.
+    told_accounts: Vec<NeedsSignIn>,
     /// What each surface shows, as the API describes it.
     screens: BTreeMap<SurfaceId, Shown>,
     /// What each attached output plays of Jukelet's, as the API describes it.
@@ -774,6 +787,11 @@ impl Node {
             items: described,
             titles,
             entries_at: BTreeMap::new(),
+            accounts: BTreeMap::new(),
+            accounts_in: ACCOUNTS_EVERY,
+            accounts_now: false,
+            accounts_unsaid: BTreeMap::new(),
+            told_accounts: Vec::new(),
             listing: BTreeMap::new(),
             listing_nodes: BTreeMap::new(),
             searching_nodes: BTreeMap::new(),
@@ -798,6 +816,8 @@ impl Node {
         node.restore(jukelet_core::RESTORED);
         // The items whose sources could not reach them are offline from the first image on (found by the review of A2).
         node.connect();
+        // And those of an account that is not signed in say so from the first image on.
+        node.read_accounts();
         for output in node.outputs.keys().copied().collect::<Vec<_>>() {
             node.refresh_output(output);
         }
@@ -1510,6 +1530,7 @@ impl Node {
             .retain(|_, (pending, _)| !from_replaced(pending));
         self.further
             .retain(|_, further| !from_replaced(&further.pending));
+        let replaced: Vec<ConfigKey> = new_sources.keys().cloned().collect();
         self.sources.append(&mut new_sources);
         let mut said = Vec::new();
         let Described {
@@ -1673,6 +1694,9 @@ impl Node {
         self.say_missing_pins();
         self.aim_probe();
         self.connect();
+        // The accounts are the new configuration's, and a new plugin's.
+        self.accounts.retain(|source, _| !replaced.contains(source));
+        self.read_accounts();
         self.pump();
         Ok(true)
     }
@@ -1756,6 +1780,10 @@ impl Node {
         self.pictures.advance(elapsed);
         for source in self.sources.values_mut() {
             source.budget.fill(elapsed);
+        }
+        match self.accounts_in.checked_sub(elapsed) {
+            Some(left) if !left.is_zero() && !self.accounts_now => self.accounts_in = left,
+            _ => self.read_accounts(),
         }
         if let Some(cache) = &self.cache {
             cache.trim_if_wanted();
@@ -1932,6 +1960,7 @@ impl Node {
             mut kept,
             unwritten,
             urls,
+            unauthorised,
             ..
         } = describe(
             &mut self.sources,
@@ -1941,6 +1970,7 @@ impl Node {
             &mut said,
             self.cache.as_ref(),
         );
+        self.accounts_now |= unauthorised;
         self.keep_from_before(&config, &unreached, &mut items, &mut kept);
         self.log.extend(unwritten);
         self.learn_artwork_urls(urls);
@@ -2014,6 +2044,7 @@ impl Node {
             kept,
             unwritten,
             urls,
+            unauthorised,
         } = describe(
             &mut self.sources,
             &config,
@@ -2022,6 +2053,7 @@ impl Node {
             &mut said,
             self.cache.as_ref(),
         );
+        self.accounts_now |= unauthorised;
         self.log.extend(unwritten);
         self.learn_artwork_urls(urls);
         // What the cache gives an item the node knows is no newer than what the node knows: the node keeps its own,
@@ -2404,8 +2436,120 @@ impl Node {
     }
 
     fn step(&mut self, input: Input) {
+        // The core is told which items wait for a sign-in before it is told what shows them, so that an entry listed
+        // while its account is not signed in says so from its first image on.
+        if matches!(
+            input,
+            Input::EntriesListed { .. }
+                | Input::NodeListed { .. }
+                | Input::NodeSearched { .. }
+                | Input::SeriesListed { .. }
+                | Input::SetupChanged { .. }
+        ) {
+            self.tell_accounts();
+        }
         let outputs = self.core.step(input);
         self.carry_out(outputs, true);
+    }
+
+    /// Asks every source that the configuration gives accounts which of them are signed in (F-SRC-9), says in the
+    /// log what changed, and tells the core. An account of the configuration that its source does not name is not
+    /// signed in. A source that does not answer keeps what it said before. When an account is signed in again, the
+    /// items its source could not describe meanwhile are asked for at once, so that the tiles recover without a
+    /// restart. The next asking is due in [`ACCOUNTS_EVERY`].
+    fn read_accounts(&mut self) {
+        self.accounts_in = ACCOUNTS_EVERY;
+        self.accounts_now = false;
+        let mut now = BTreeMap::new();
+        let mut back = false;
+        for (key, written) in &self.config.sources {
+            if written.accounts.is_empty() {
+                continue;
+            }
+            let Some(instance) = self.sources.get_mut(key) else {
+                continue;
+            };
+            let before = self.accounts.get(key);
+            let states = match instance.plugin.accounts() {
+                Ok(states) => states,
+                Err(error) => {
+                    let reason = format!("{error:?}");
+                    if self.accounts_unsaid.get(key) != Some(&reason) {
+                        self.log.push(format!(
+                            "source '{key}' did not say which of its accounts are signed in ({reason}); they \
+                             count as it last said"
+                        ));
+                        self.accounts_unsaid.insert(key.clone(), reason);
+                    }
+                    if let Some(before) = before {
+                        now.insert(key.clone(), before.clone());
+                    }
+                    continue;
+                }
+            };
+            self.accounts_unsaid.remove(key);
+            let mut signed = BTreeMap::new();
+            for account in written.accounts.keys() {
+                let signed_in = (states.iter())
+                    .any(|state| state.account == account.as_str() && state.authorised);
+                let was = before.and_then(|before| before.get(account)).copied();
+                match (was, signed_in) {
+                    (None | Some(true), false) => self.log.push(format!(
+                        "the account '{account}' of the source '{key}' is not signed in: its tiles say so, and \
+                         play again once it is"
+                    )),
+                    (Some(false), true) => {
+                        back = true;
+                        self.log.push(format!(
+                            "the account '{account}' of the source '{key}' is signed in again: its tiles play \
+                             again"
+                        ));
+                    }
+                    _ => {}
+                }
+                signed.insert(account.clone(), signed_in);
+            }
+            now.insert(key.clone(), signed);
+        }
+        self.accounts = now;
+        if back && !self.unreached.is_empty() {
+            self.describe_unreached();
+        }
+        self.tell_accounts();
+    }
+
+    /// Tells the core which sources have accounts that are not signed in, with the items of each that the node knows:
+    /// those of the configuration, described or not, and the entries the source listed. Nothing when that is what
+    /// the core was last told.
+    fn tell_accounts(&mut self) {
+        let needed: Vec<NeedsSignIn> = (self.accounts.iter())
+            .filter_map(|(source, accounts)| {
+                let out: Vec<Slug> = (accounts.iter())
+                    .filter(|(_, signed_in)| !**signed_in)
+                    .map(|(account, _)| account.clone())
+                    .collect();
+                if out.is_empty() {
+                    return None;
+                }
+                let named = (self.config.items.iter())
+                    .filter(|item| item.source == *source)
+                    .map(|item| item.id);
+                let listed = (self.entries_at.iter())
+                    .filter(|(_, (at, _))| at == source)
+                    .map(|(item, _)| *item);
+                let items: BTreeSet<ItemId> = named.chain(listed).collect();
+                Some(NeedsSignIn {
+                    source: source.clone(),
+                    accounts: out,
+                    items: items.into_iter().collect(),
+                })
+            })
+            .collect();
+        if needed == self.told_accounts {
+            return;
+        }
+        self.told_accounts = needed.clone();
+        self.step(Input::Authorisation { needed });
     }
 
     /// Carries out what a step of the core gave. A store that did not take a batch is told to the core after it, so
@@ -4945,6 +5089,11 @@ fn titles_of(items: &[Item]) -> BTreeMap<ItemId, String> {
 /// as a source that asks on a thread of its own has its answer by then, and then every 30 s.
 pub const DESCRIBE_SOON: Duration = Duration::from_secs(2);
 
+/// How often the node asks its sources which of their accounts are signed in (F-SRC-9): a sign-in that ran out, and
+/// one made again, show on the tiles within this time. A source answers from what it knows, without asking its
+/// service, so the asking costs no request there.
+pub const ACCOUNTS_EVERY: Duration = Duration::from_secs(15);
+
 /// How often the node reads its clock for the core's time service: a jump of the system's clock, a clock that becomes
 /// synchronised and midnight are seen within this time.
 pub const READ_CLOCK_EVERY: Duration = Duration::from_secs(5);
@@ -4983,6 +5132,7 @@ fn describe(
     let mut kept = BTreeSet::new();
     let mut unwritten = None;
     let mut urls = BTreeMap::new();
+    let mut unauthorised = false;
     let now = SystemTime::now();
     for item in &config.items {
         if let Some(known) = known.get(&item.id) {
@@ -5047,10 +5197,14 @@ fn describe(
             Err(error) => {
                 // What the source said before, while it cannot say it now (NF-OFF-3): the tile looks as it did, and
                 // the source is asked again all the same.
-                let from_cache =
-                    matches!(error, PluginError::Timeout | PluginError::Unreachable(_))
-                        .then(|| cache.and_then(|cache| cache.item(item.id, now)))
-                        .flatten();
+                let from_cache = matches!(
+                    error,
+                    PluginError::Timeout
+                        | PluginError::Unreachable(_)
+                        | PluginError::AuthorisationNeeded
+                )
+                .then(|| cache.and_then(|cache| cache.item(item.id, now)))
+                .flatten();
                 let cached = from_cache.is_some();
                 if let Some(described) = from_cache {
                     kept.insert(item.id);
@@ -5067,6 +5221,14 @@ fn describe(
                     unreached.insert(item.id);
                     away.insert(item.id);
                 }
+                // A source that needs a sign-in to say the item is asked again, as one out of reach is, and at once
+                // when an account of it is signed in again; the item is not offline, and its tile says what it
+                // needs once the source has said which of its accounts are not signed in (F-SRC-9).
+                let unsigned = error == PluginError::AuthorisationNeeded;
+                if unsigned {
+                    unreached.insert(item.id);
+                    unauthorised = true;
+                }
                 if error == PluginError::NotFound {
                     missing.insert(item.id);
                     if let Some(cache) = cache {
@@ -5077,15 +5239,22 @@ fn describe(
                     true => "; its tiles show what the cache kept of it",
                     false => "",
                 };
-                log.push((item.id, match far {
-                    true => format!(
+                log.push((item.id, match (far, unsigned) {
+                    (true, _) => format!(
                         "source '{}' {OUT_OF_REACH} '{}' ({error:?}); it is asked again in a moment, then every {} \
                          s{instead}",
                         item.source,
                         item.external,
                         DESCRIBE_AGAIN.as_secs()
                     ),
-                    false => format!(
+                    (false, true) => format!(
+                        "source '{}' {OUT_OF_REACH} '{}': it needs a sign-in; it is asked again when an account of \
+                         it is signed in, and every {} s{instead}",
+                        item.source,
+                        item.external,
+                        DESCRIBE_AGAIN.as_secs()
+                    ),
+                    (false, false) => format!(
                         "source '{}' does not offer '{}' ({error:?}); its tiles will not play",
                         item.source, item.external
                     ),
@@ -5101,6 +5270,7 @@ fn describe(
         kept,
         unwritten,
         urls,
+        unauthorised,
     }
 }
 
@@ -5152,6 +5322,9 @@ struct Described {
     /// Of `items`, those the source described now, with where their artwork is on the network, if their sources give
     /// an address.
     urls: BTreeMap<ItemId, Option<String>>,
+    /// Whether a source answered that it needs a sign-in: the sources are asked which of their accounts are not
+    /// signed in.
+    unauthorised: bool,
 }
 
 fn unavailable(kind: &str, key: &ConfigKey, plugin: &Slug, reason: &str) -> String {
