@@ -118,6 +118,8 @@ pub fn start(
         .map(Identity::open)
         .transpose()
         .map_err(|reason| vec![reason])?;
+    // The sounds of what the node says, made once and kept, so that they are said again without their engine (F-ACT-11).
+    let speech = state.map(|folder| folder.join(SPEECH_FOLDER));
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     Server::start_listening(address, pages(), media, hooks, move |media| {
         let plugins = Rc::new(Linked::default());
@@ -143,6 +145,9 @@ pub fn start(
         if let Some(identity) = identity {
             node.use_identity(identity);
         }
+        if let Some(folder) = speech {
+            node.use_speech_folder(folder);
+        }
         node.use_clock(Box::new(match untrusted_clock {
             true => SystemClock::untrusted(),
             false => SystemClock::new(),
@@ -165,6 +170,9 @@ pub fn start(
         Ok((node, plugins.ticker(Some(watcher))))
     })
 }
+
+/// The name of the folder of the sounds of speech in the node's state folder.
+pub const SPEECH_FOLDER: &str = "speech";
 
 /// The name of the state database in the node's state folder.
 pub const STATE_DATABASE: &str = "state.db";

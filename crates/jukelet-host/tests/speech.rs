@@ -1,0 +1,125 @@
+//! Speech through a node (F-ACT-11, row D3 of the plan for 0.3, D109): a message said on a station is formatted in
+//! the language of its active profile, made by the profile's voice, an engine the configuration names as a command,
+//! kept, and announced on the station's output; one whose sound cannot be made, or said to a profile without a voice,
+//! is said in the log.
+#![cfg(unix)]
+
+mod common;
+
+use common::*;
+use jukelet_core::Event;
+use jukelet_core::message::{Message, Value};
+use jukelet_plugin_api::types::PlayableForm;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+const DEVICE: &str = "tab";
+
+/// The household of the other tests, speaking Polish in the voice `fake`, whose engine is the shell `script`; its
+/// output plays the node's own files, and an announcement only while nothing plays.
+fn document(script: &str, voice: bool) -> String {
+    let household = match voice {
+        true => "household: { language: pl, voice: fake }\n",
+        false => "household: { language: pl }\n",
+    };
+    let script = script.replace('\'', "''");
+    HOUSEHOLD.replace(
+        "browser: { plugin: simulated-output }",
+        "browser: { plugin: simulated-output, settings: { local-files: true, plays: [wav, pcm], announce: [when-silent] } }",
+    ) + household
+        + &format!(
+            "speech:\n  voices:\n    fake: {{ command: [sh, -c, '{script}', engine, '{{output}}', '{{language}}'] }}\n"
+        )
+}
+
+/// Writes a WAV header, then the language and the text the engine was given.
+const WRITES: &str = r#"{ printf 'RIFF\0\0\0\0WAVE'; printf '%s:' "$2"; cat; } > "$1""#;
+
+fn scratch(name: &str) -> PathBuf {
+    let folder =
+        std::env::temp_dir().join(format!("jukelet-host-speech-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    folder
+}
+
+fn say(home: &mut Household) {
+    home.node.say(
+        "demo".parse().unwrap(),
+        Message::new("now-playing").with("title", Value::Text("Kołysanka".into())),
+        "now-playing".into(),
+        1,
+        Duration::from_secs(10),
+        None,
+    );
+    home.node.wait_for_speech(Duration::from_secs(10));
+}
+
+fn sound(home: &Household) -> Option<(String, PathBuf)> {
+    let output = home.output.borrow();
+    let taken = output.taken(DEVICE)?;
+    match &taken.form {
+        PlayableForm::LocalFile(file) => Some((taken.title.clone(), PathBuf::from(&file.path))),
+        _ => None,
+    }
+}
+
+fn in_folder(path: &Path, folder: &Path) -> bool {
+    path.parent() == Some(folder)
+}
+
+#[test]
+fn a_message_is_said_in_the_profile_s_language_and_voice_and_its_sound_is_kept() {
+    let folder = scratch("said");
+    let mut home = household(&document(WRITES, true));
+    home.node.use_speech_folder(folder.clone());
+    home.node.take_events();
+
+    say(&mut home);
+    let events = home.node.take_events();
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, Event::Announcing { .. })),
+        "{events:?}"
+    );
+    let (title, path) = sound(&home).expect("the output was handed the sound");
+    assert_eq!(title, "Teraz gra: Kołysanka.");
+    assert!(in_folder(&path, &folder), "{path:?}");
+    assert_eq!(
+        &std::fs::read(&path).unwrap()[12..],
+        "pl:Teraz gra: Kołysanka.".as_bytes()
+    );
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn a_sound_that_cannot_be_made_or_a_profile_without_a_voice_is_said_in_the_log() {
+    let folder = scratch("unsaid");
+    let mut home = household(&document("echo 'no such model' >&2; exit 2", true));
+    home.node.use_speech_folder(folder.clone());
+    home.node.take_log();
+    say(&mut home);
+    let said = home.node.take_log();
+    assert!(
+        said.iter().any(|line| line.starts_with(
+            "cannot speak now on the output 'browser/tab': its sound cannot be made: the voice's engine 'sh' ended with"
+        ) && line.ends_with("no such model")),
+        "{said:?}"
+    );
+    assert!(sound(&home).is_none());
+
+    let mut home = household(&document(WRITES, false));
+    home.node.use_speech_folder(folder.clone());
+    home.node.take_log();
+    say(&mut home);
+    let said = home.node.take_log();
+    assert!(
+        said.contains(
+            &"cannot speak now on the output 'browser/tab': the profile has no voice, nor has the household"
+                .to_owned()
+        ),
+        "{said:?}"
+    );
+    let _ = std::fs::remove_dir_all(&folder);
+}

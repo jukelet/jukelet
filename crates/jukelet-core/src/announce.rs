@@ -132,4 +132,8 @@ pub enum Unspoken {
     Replaced,
     /// The output did not make it heard.
     NotHeard,
+    /// The profile it was said to has no voice, nor has the household (F-ACT-11).
+    NoVoice,
+    /// Its sound could not be made, and why, as the host said it.
+    NotMade(String),
 }
