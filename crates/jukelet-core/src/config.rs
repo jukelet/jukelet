@@ -26,6 +26,7 @@ use crate::gesture::{self, Timings};
 use crate::light::{Dim, Light};
 use crate::profile::{Lockout, Profile, ProfileScreens, Profiles};
 use crate::progress::FinishedRule;
+use crate::request::{self, Request, RequestDocument};
 use crate::rules::{
     Action as RuleAction, Condition, Days, Feedback, FeedbackBadge, ItemFilter, Limit,
     PlaybackEvent, Restriction, Rule as RuleSetup, Rules, Scope, Trigger,
@@ -93,6 +94,9 @@ pub struct Document {
     /// Trees the household arranges itself, which placements explore (F-EXP-3, D115).
     #[serde(default)]
     pub trees: BTreeMap<ConfigKey, TreeDocument>,
+    /// The HTTP requests that rules send (F-ACT-4).
+    #[serde(default)]
+    pub http_requests: BTreeMap<ConfigKey, RequestDocument>,
 }
 
 /// A tree as written: its roots, each a node with its child nodes below it.
@@ -308,6 +312,9 @@ pub struct RuleWithDocument {
     /// How long after `timer.start` the timer runs out, as `20m`.
     #[serde(default)]
     pub after: Option<String>,
+    /// The HTTP request `http.request` sends.
+    #[serde(default)]
+    pub request: Option<ConfigKey>,
 }
 
 /// A restriction as written: one key, `play` or `volume.max`, and for `play` the items it selects (D95).
@@ -1290,6 +1297,8 @@ pub struct Config {
     pub trees: Vec<TreeSetup>,
     /// The household's time zone as written, `Europe/Warsaw`; nothing for the system's (ADR 0018).
     pub timezone: Option<String>,
+    /// The HTTP requests that rules send, by their keys (F-ACT-4).
+    pub requests: BTreeMap<ConfigKey, Request>,
 }
 
 /// A station of the node: a place with its surfaces, its output and the profiles that listen there (ADR 0013).
@@ -2790,6 +2799,7 @@ pub fn validate_with(
 
     let series = series_setups(document, &mut problem);
     let collections = collection_setups(document, &mut items, &mut problem);
+    let requests = request::requests(&document.http_requests, &mut problem);
     let rules = rule_setups(document, &mut items, &mut problem);
     let trees = tree_setups(document, &mut items, &mut problem);
 
@@ -2812,6 +2822,7 @@ pub fn validate_with(
             trees,
             timezone: (document.household.as_ref())
                 .and_then(|household| household.timezone.clone()),
+            requests,
         }),
         false => Err(problems),
     }
@@ -3462,7 +3473,7 @@ fn rule_trigger(
 }
 
 /// The actions a rule does (D101), each with the fields of its `with`.
-const RULE_ACTIONS: [(&str, &[&str]); 7] = [
+const RULE_ACTIONS: [(&str, &[&str]); 8] = [
     ("volume.set", &["percent"]),
     ("volume.step", &["by"]),
     ("playback.stop", &[]),
@@ -3470,6 +3481,7 @@ const RULE_ACTIONS: [(&str, &[&str]); 7] = [
     ("profile.switch", &["profile"]),
     ("timer.start", &["timer", "after"]),
     ("timer.cancel", &["timer"]),
+    ("http.request", &["request"]),
 ];
 
 /// A rule's action written at `at` with the name `name`, or none and a problem (D101). The item `play` plays is added
@@ -3506,6 +3518,7 @@ fn rule_action(
         profile: None,
         timer: None,
         after: None,
+        request: None,
     };
     let with = with.unwrap_or(&empty);
     let given = [
@@ -3515,6 +3528,7 @@ fn rule_action(
         ("profile", with.profile.is_some()),
         ("timer", with.timer.is_some()),
         ("after", with.after.is_some()),
+        ("request", with.request.is_some()),
     ];
     let mut fine = true;
     for (field, given) in given {
@@ -3632,6 +3646,17 @@ fn rule_action(
                     None
                 }
             }
+        }
+        "http.request" => {
+            let request = with.request.clone()?;
+            if !document.http_requests.contains_key(&request) {
+                problem(
+                    format!("{at}.with.request"),
+                    format!("there is no request '{request}' in http-requests"),
+                );
+                return None;
+            }
+            Some(RuleAction::Request(request))
         }
         _ => timer(problem).map(RuleAction::CancelTimer),
     }

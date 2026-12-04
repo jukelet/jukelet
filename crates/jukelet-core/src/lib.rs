@@ -26,6 +26,7 @@ mod navigation;
 mod playback;
 pub mod profile;
 pub mod progress;
+pub mod request;
 pub mod rules;
 pub mod schedule;
 pub mod series;
@@ -240,6 +241,14 @@ pub enum Input {
     },
     /// The store did not take the writes of an [`Effect::Store`]: none of them was kept ([`Event::StateNotKept`]).
     StoreFailed { reason: String },
+    /// What came of the [`Effect::SendRequest`] of a rule: the status the server answered, or why there was no answer
+    /// (F-ACT-4).
+    RequestDone {
+        rule: ConfigKey,
+        station: ConfigKey,
+        request: ConfigKey,
+        outcome: RequestOutcome,
+    },
     /// What came of the [`Effect::CheckPin`] with the number `check`.
     PinChecked {
         profile: ConfigKey,
@@ -721,6 +730,13 @@ pub enum Event {
         station: ConfigKey,
         timer: Slug,
     },
+    /// What came of an HTTP request that the rule `rule` sent when it fired on `station` (F-ACT-4).
+    HttpRequestDone {
+        rule: ConfigKey,
+        station: ConfigKey,
+        request: ConfigKey,
+        outcome: RequestOutcome,
+    },
 }
 
 /// How many rules in a row the actions of rules may set off after the first, which a press, the time or the output set
@@ -885,6 +901,23 @@ pub enum Effect {
         pin: String,
         check: u32,
     },
+    /// Send the configuration's HTTP request `request` for the rule `rule` that fired on `station` (F-ACT-4), with
+    /// the secrets it names, and answer with [`Input::RequestDone`]. The core waits for nothing: the rule's other
+    /// actions have run.
+    SendRequest {
+        rule: ConfigKey,
+        station: ConfigKey,
+        request: ConfigKey,
+    },
+}
+
+/// What came of an HTTP request a rule sent (F-ACT-4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RequestOutcome {
+    /// The server answered with this status, whichever it is.
+    Answered { status: u16 },
+    /// There was no answer, or the request could not be sent, for this reason, without the secrets it names.
+    Failed { reason: String },
 }
 
 /// The application core of one node.
@@ -3703,6 +3736,17 @@ impl Core {
                 outcome,
                 check,
             } => self.pin_checked(profile, outcome, check),
+            Input::RequestDone {
+                rule,
+                station,
+                request,
+                outcome,
+            } => vec![Output::Event(Event::HttpRequestDone {
+                rule,
+                station,
+                request,
+                outcome,
+            })],
             Input::EntriesListed {
                 surface,
                 item,
@@ -4323,19 +4367,20 @@ impl Core {
             return Vec::new();
         };
         let actions = rule.actions.clone();
+        let rule_key = rule.key.clone();
         let mut outputs = vec![Output::Event(Event::RuleFired {
             rule: rule.key.clone(),
             station: self.stations[s].key.clone(),
         })];
         for action in &actions {
-            outputs.extend(self.rule_act(s, action));
+            outputs.extend(self.rule_act(s, &rule_key, action));
         }
         outputs
     }
 
     /// A rule's action on the station `s`, for its active profile, through the command gate as a press's (D101): a
     /// ceiling holds the volume, and what a rule denies does not play.
-    fn rule_act(&mut self, s: usize, action: &rules::Action) -> Vec<Output> {
+    fn rule_act(&mut self, s: usize, rule: &ConfigKey, action: &rules::Action) -> Vec<Output> {
         let output = self.stations[s].output.clone();
         let station = self.stations[s].key.clone();
         match action {
@@ -4369,6 +4414,11 @@ impl Core {
                     timer: timer.clone(),
                 })],
             },
+            rules::Action::Request(request) => vec![Output::Effect(Effect::SendRequest {
+                rule: rule.clone(),
+                station,
+                request: request.clone(),
+            })],
             rules::Action::CancelTimer(timer) => match self.timers.cancel(&station, timer) {
                 Some(write) => {
                     self.keep(write);

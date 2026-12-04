@@ -58,6 +58,60 @@ fn fetch_within(url: &str, within: Duration, largest: u64) -> Result<Vec<u8>, St
     Ok(body)
 }
 
+/// How long the request of an HTTP action may take in all, from the connection to the status of the answer.
+const ACTION: Duration = Duration::from_secs(10);
+
+/// The request of an HTTP action (F-ACT-4), with its secrets filled in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Outgoing {
+    pub method: jukelet_core::request::Method,
+    pub url: String,
+    pub headers: Vec<(String, String)>,
+    pub body: Option<String>,
+}
+
+/// Sends the request of an HTTP action and gives the status of the answer, whichever it is, or says why there was
+/// none, within [`ACTION`]. The client is the node's: it connects to no address of this machine, so that a request
+/// cannot reach the node's own API, and reaches the local network, as local integrations need (threat model 4.11). A
+/// redirect is not followed: its status is the answer, so that a server cannot send the request, with its secrets,
+/// somewhere else. The body of the answer is not read.
+pub fn send(request: &Outgoing) -> Result<u16, String> {
+    use jukelet_core::request::Method;
+    let agent = agent();
+    let url = request.url.as_str();
+    fn prepared<B>(
+        mut builder: ureq::RequestBuilder<B>,
+        headers: &[(String, String)],
+    ) -> ureq::RequestBuilder<B> {
+        for (name, value) in headers {
+            builder = builder.header(name.as_str(), value.as_str());
+        }
+        (builder.config())
+            .timeout_global(Some(ACTION))
+            .max_redirects(0)
+            .build()
+    }
+    let body = request.body.as_deref().unwrap_or_default().as_bytes();
+    let headers = &request.headers;
+    let answered = match (request.method, &request.body) {
+        (Method::Get, _) => prepared(agent.get(url), headers).call(),
+        (Method::Delete, None) => prepared(agent.delete(url), headers).call(),
+        (Method::Delete, Some(_)) => prepared(agent.delete(url), headers)
+            .force_send_body()
+            .send(body),
+        (Method::Post, _) => prepared(agent.post(url), headers).send(body),
+        (Method::Put, _) => prepared(agent.put(url), headers).send(body),
+        (Method::Patch, _) => prepared(agent.patch(url), headers).send(body),
+    };
+    match answered {
+        Ok(response) => Ok(response.status().as_u16()),
+        Err(error) => Err(match store_problem() {
+            Some(problem) => format!("{error} ({problem})"),
+            None => error.to_string(),
+        }),
+    }
+}
+
 /// Certificates the tests trust besides the system's, given before the client is first used.
 #[cfg(feature = "test-support")]
 static TRUSTED: std::sync::Mutex<Vec<Vec<u8>>> = std::sync::Mutex::new(Vec::new());
@@ -71,6 +125,12 @@ static THIS_MACHINE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 #[cfg(feature = "test-support")]
 pub fn reach_a_test_server(authority: &[u8]) {
     TRUSTED.lock().unwrap().push(authority.to_vec());
+    THIS_MACHINE.store(true, Ordering::Release);
+}
+
+/// Lets the client reach a server of the tests on this machine over plain HTTP, which it otherwise refuses.
+#[cfg(feature = "test-support")]
+pub fn reach_this_machine() {
     THIS_MACHINE.store(true, Ordering::Release);
 }
 

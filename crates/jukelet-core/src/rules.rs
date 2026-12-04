@@ -158,6 +158,8 @@ pub enum Action {
     StartTimer { timer: Slug, after_ms: u32 },
     /// `timer.cancel`: the station's timer of this name stops without running out.
     CancelTimer(Slug),
+    /// `http.request`: the configuration's HTTP request of this name is sent (F-ACT-4).
+    Request(ConfigKey),
 }
 
 impl Action {
@@ -171,6 +173,7 @@ impl Action {
             Action::SwitchProfile(_) => "profile.switch",
             Action::StartTimer { .. } => "timer.start",
             Action::CancelTimer(_) => "timer.cancel",
+            Action::Request(_) => "http.request",
         }
     }
 }
