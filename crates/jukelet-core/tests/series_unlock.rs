@@ -294,7 +294,7 @@ fn refused_by(outputs: &[Output]) -> Option<(ItemId, ConfigKey, Feedback)> {
             item,
             reason: Refusal::Restricted { rule, feedback },
             ..
-        }) => Some((*item, rule.clone(), *feedback)),
+        }) => Some((*item, rule.clone(), feedback.clone())),
         _ => None,
     })
 }

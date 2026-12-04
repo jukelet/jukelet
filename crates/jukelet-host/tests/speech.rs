@@ -309,3 +309,38 @@ fn the_texts_said_without_values_are_made_ahead_of_time_when_the_configuration_c
     assert_eq!(count(), 3);
     let _ = std::fs::remove_dir_all(&here);
 }
+
+#[test]
+fn a_press_that_a_rule_refuses_hears_the_words_given_to_its_template_made_ahead_of_time() {
+    let here = scratch("refused");
+    let sounds = here.join("speech");
+    let runs = here.join("runs");
+    let script = format!("echo >> '{}'; {WRITES}", runs.display());
+    let count = || std::fs::read_to_string(&runs).map_or(0, |runs| runs.lines().count());
+    let written = document(&script, true)
+        + r#"rules:
+  sam-a-day:
+    scope: { profile: family }
+    template: daily-count-limit
+    with: { limit: 0, items: [ { source: catalogue, path: sam/1 } ], say: { pl: "Na dziś to już wszystko." } }
+"#;
+    let mut home = household(&written);
+    home.node.use_speech_folder(sounds.clone());
+    home.node.pump();
+    home.node.wait_for_speech(Duration::from_secs(10));
+    assert!(
+        kept(&sounds).contains(&"Na dziś to już wszystko.".to_owned()),
+        "{:?}",
+        kept(&sounds)
+    );
+    let made = count();
+
+    home.surface.borrow_mut().press("deck", 0, 0).unwrap();
+    home.node.pump();
+    home.node.wait_for_speech(Duration::from_secs(10));
+    let (title, path) = sound(&home).expect("the output was handed the words");
+    assert_eq!(title, "Na dziś to już wszystko.");
+    assert!(in_folder(&path, &sounds), "{path:?}");
+    assert_eq!(count(), made, "the words were made ahead of time");
+    let _ = std::fs::remove_dir_all(&here);
+}

@@ -60,6 +60,10 @@ pub fn catalogue(language: Language) -> &'static str {
     }
 }
 
+/// The message that says the household's own words as they are written, as the feedback of a rule gives them (D110):
+/// its value `words` is the text.
+pub const HOUSEHOLD_WORDS: &str = "household-words";
+
 /// A message of the core's catalogues and the values it is said with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Message {

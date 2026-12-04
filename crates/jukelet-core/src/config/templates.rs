@@ -68,10 +68,12 @@ enum Kind {
     Profile,
     /// A key of the configuration, or a name such as a counter's or a timer's.
     Key,
+    /// Words said, by language tag, as a feedback's `say` writes them (D146).
+    Words,
 }
 
 impl Kind {
-    const ALL: [(&'static str, Kind); 10] = [
+    const ALL: [(&'static str, Kind); 11] = [
         ("number", Kind::Number),
         ("boolean", Kind::Boolean),
         ("duration", Kind::Duration),
@@ -82,6 +84,7 @@ impl Kind {
         ("days", Kind::Days),
         ("profile", Kind::Profile),
         ("key", Kind::Key),
+        ("words", Kind::Words),
     ];
 
     fn named(name: &str) -> Option<Kind> {
@@ -131,6 +134,10 @@ impl Kind {
                 Some(list) if list.iter().all(Value::is_string) => Ok(None),
                 _ if self == Kind::Types => Err("a list of item types, as [episode]".into()),
                 _ => Err("a list of days, as [mon, tue]".into()),
+            },
+            Kind::Words => match value.as_object() {
+                Some(words) if words.values().all(Value::is_string) => Ok(None),
+                _ => Err("words by language, as { pl: \"Na dziś to już wszystko.\" }".into()),
             },
             Kind::Profile | Kind::Key => {
                 match value

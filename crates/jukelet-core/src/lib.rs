@@ -1367,6 +1367,16 @@ struct Toggled {
 /// refused, so that a key is never held by an output that does not answer.
 pub const TOGGLE_ANSWER: core::time::Duration = core::time::Duration::from_secs(5);
 
+/// The kind of the announcement that says the words of a rule's feedback when it refuses a press (F-RULE-5): a newer
+/// refusal replaces one that waits.
+pub const REFUSAL_KIND: &str = "refusal";
+
+/// The priority of a refusal's words among the announcements that wait for an output (higher goes first).
+pub const REFUSAL_PRIORITY: u8 = 2;
+
+/// How long a refusal's words may wait for the output, in milliseconds: later they no longer answer the press.
+pub const REFUSAL_WITHIN_MS: u64 = 10_000;
+
 impl Core {
     pub fn new(setup: Setup) -> Self {
         let stations = (setup.stations.into_iter())
@@ -1781,6 +1791,58 @@ impl Core {
     /// The index of a station by its key.
     fn station(&self, key: &ConfigKey) -> Option<usize> {
         self.stations.iter().position(|station| station.key == *key)
+    }
+
+    /// What the presses that rules refused hear: the words of the rule's feedback in the language of the active profile
+    /// of the station pressed, in its voice, once a surface. Nothing for a refusal of a rule's action, which no one
+    /// pressed, nor where the feedback has no words in the profile's language (D110).
+    fn say_refusals(&self, events: &[Output]) -> Vec<Output> {
+        let mut said: Vec<Output> = Vec::new();
+        let mut surfaces: Vec<SurfaceId> = Vec::new();
+        for output in events {
+            let (surface, feedback) = match output {
+                Output::Event(
+                    Event::PlayRefused {
+                        surface: Some(surface),
+                        reason: Refusal::Restricted { feedback, .. },
+                        ..
+                    }
+                    | Event::ExploreRefused {
+                        surface, feedback, ..
+                    }
+                    | Event::ScreenRefused {
+                        surface, feedback, ..
+                    },
+                ) => (*surface, feedback),
+                _ => continue,
+            };
+            let Some(s) = (self.surfaces.get(&surface)).and_then(|station| self.station(station))
+            else {
+                continue;
+            };
+            let station = &self.stations[s];
+            let profile = station.active_profile();
+            let language = message::Language::of(profile.language.as_deref());
+            let Some(words) = feedback.say.get(&language) else {
+                continue;
+            };
+            if surfaces.contains(&surface) {
+                continue;
+            }
+            surfaces.push(surface);
+            said.push(Output::Effect(Effect::Speak {
+                output: station.output.clone(),
+                message: message::Message::new(message::HOUSEHOLD_WORDS)
+                    .with("words", message::Value::Text(words.clone())),
+                language,
+                voice: profile.voice.clone(),
+                kind: REFUSAL_KIND.into(),
+                priority: REFUSAL_PRIORITY,
+                within_ms: REFUSAL_WITHIN_MS,
+                surface: Some(surface),
+            }));
+        }
+        said
     }
 
     /// The index of the station a surface is attached to.
@@ -5492,6 +5554,8 @@ impl Core {
                 _ => effects.push(output),
             }
         }
+        // A press that a rule refused hears the words of the rule's feedback (F-RULE-5).
+        effects.extend(self.say_refusals(&events));
         // What the rules' actions stopped or replaced is kept with the step too.
         self.keep_notes();
         // What the rules did goes to their log (D104).

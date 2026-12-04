@@ -6,3 +6,7 @@ now-playing = Now playing: { $title }.
 
 # A station that does not say what it plays (F-ACT-8).
 station-does-not-say = This station does not say what it plays.
+
+# The household's own words, as the feedback of a rule gives them (F-RULE-5, D110): said as they are written.
+# $words (text): the words.
+household-words = { $words }

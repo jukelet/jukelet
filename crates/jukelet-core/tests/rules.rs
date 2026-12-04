@@ -229,7 +229,10 @@ fn refusal(outputs: &[Output]) -> Option<&Refusal> {
 fn restricted(rule: &str, badge: FeedbackBadge) -> Refusal {
     Refusal::Restricted {
         rule: key(rule),
-        feedback: Feedback { badge },
+        feedback: Feedback {
+            badge,
+            say: Default::default(),
+        },
     }
 }
 

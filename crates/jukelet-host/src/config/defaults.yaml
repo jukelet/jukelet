@@ -7,7 +7,8 @@ schema: 1
 rule-templates:
   # A number of items a day (the PoC's story limit, C-08): once the profile has played `limit` of the items, the rest
   # of them are refused until the next day, and their keys show 🌙. An item counts once it was heard for `grace`, so
-  # that a mistake made at the limit can still be put right; 0 closes them at once.
+  # that a mistake made at the limit can still be put right; 0 closes them at once. A refused press hears `say`, the
+  # household's own words by language, if it is given.
   daily-count-limit:
     parameters:
       limit: { type: number, min: 0, max: 50 }
@@ -15,6 +16,7 @@ rule-templates:
       types: { type: types, optional: true }
       grace: { type: duration, default: 60s, min: 0s, max: 600s }
       automatic-starts: { type: boolean, default: true }
+      say: { type: words, optional: true }
     rule:
       counter:
         name: $rule
@@ -24,11 +26,12 @@ rule-templates:
       if: { counter: $rule, at-least: $limit }
       then:
         - restrict: { play: deny, items: $items, types: $types }
-          feedback: { badge: limit }
+          feedback: { badge: limit, say: $say }
 
   # Minutes a day (C-08, D132): once the profile has heard `minutes` of the items, counted while they are heard, the
   # rest of them are refused until the next day, and their keys show 🌙; 0 closes them at once. What plays at the limit
-  # goes on for `overrun`, then fades out over `fade` and stops, keeping its position.
+  # goes on for `overrun`, then fades out over `fade` and stops, keeping its position. A refused press hears `say`, if
+  # it is given.
   daily-time-limit:
     parameters:
       minutes: { type: number, min: 0, max: 1440 }
@@ -37,6 +40,7 @@ rule-templates:
       overrun: { type: duration, default: 5m, min: 0s, max: 1h }
       fade: { type: duration, default: 30s, min: 5s, max: 5m }
       automatic-starts: { type: boolean, default: true }
+      say: { type: words, optional: true }
     rule:
       counter:
         name: $rule
@@ -46,7 +50,7 @@ rule-templates:
       if: { counter: $rule, at-least-minutes: $minutes }
       then:
         - restrict: { play: deny, items: $items, types: $types, overrun: $overrun, fade: $fade }
-          feedback: { badge: limit }
+          feedback: { badge: limit, say: $say }
 
   # What plays stops once nobody has pressed a key of the station for `after` (D134), fading out over `fade`; every
   # press, a refused one too, starts the time again. A stop at a time of day is a rule with `when: { time }`.
@@ -61,18 +65,20 @@ rule-templates:
           with: { fade: $fade }
 
   # Nothing of the items plays between `from` and `until` (all of them without `items` and `types`); their keys show
-  # 🌙 meanwhile. A window whose start is later than its end runs over midnight.
+  # 🌙 meanwhile, and a refused press hears `say`, if it is given. A window whose start is later than its end runs over
+  # midnight.
   quiet-hours:
     parameters:
       from: { type: time }
       until: { type: time }
       items: { type: items, optional: true }
       types: { type: types, optional: true }
+      say: { type: words, optional: true }
     rule:
       if: { time-between: [$from, $until] }
       then:
         - restrict: { play: deny, items: $items, types: $types }
-          feedback: { badge: limit }
+          feedback: { badge: limit, say: $say }
 
   # The volume goes no higher than `percent` between `from` and `until`.
   volume-ceiling-by-time:

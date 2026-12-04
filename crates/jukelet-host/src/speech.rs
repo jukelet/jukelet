@@ -10,10 +10,10 @@
 //! file with a text file beside it that holds all three, which is compared before a kept sound is used: two texts
 //! that share a name do not share a sound. At most [`KEPT`] sounds are kept; the one used longest ago goes first.
 //!
-//! Sounds may be asked for ahead of time ([`Speech::ahead`]): those of the texts the node says without values, made
-//! when the configuration changes so that they are there when they are said, also offline (ADR 0021, NF-OFF-1). They
-//! are made after every sound asked for to be said: one asked for while a sound is made ahead stops its engine, and
-//! that sound is made again after it. They are kept beside the [`KEPT`] others.
+//! Sounds may be asked for ahead of time ([`Speech::ahead`]): those of the texts the node says without values, as the
+//! words of a rule's feedback, made when the configuration changes so that they are there when they are said, also
+//! offline (ADR 0021, NF-OFF-1). They are made after every sound asked for to be said: one asked for while a sound is
+//! made ahead stops its engine, and that sound is made again after it. They are kept beside the [`KEPT`] others.
 
 use jukelet_core::message::Language;
 use jukelet_core::speech::{LANGUAGE, OUTPUT, TEXT, Voice};
