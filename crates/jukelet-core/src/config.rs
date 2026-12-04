@@ -4274,15 +4274,16 @@ fn rule_action(
                 Some(written) => fade(&format!("{at}.with.fade"), written, problem),
             };
             let from_press = match with.from.as_deref() {
-                None | Some("start") => Some(false),
-                Some("last-press") if with.after.is_some() => Some(true),
-                Some("last-press") => {
+                None => Some(false),
+                Some(_) if with.after.is_none() => {
                     problem(
                         format!("{at}.with.from"),
-                        "`from: last-press` counts the time of `after` from the last press; give `after`".into(),
+                        "`from` says where the time of `after` counts from; give `after`".into(),
                     );
                     None
                 }
+                Some("start") => Some(false),
+                Some("last-press") => Some(true),
                 Some(other) => {
                     problem(
                         format!("{at}.with.from"),

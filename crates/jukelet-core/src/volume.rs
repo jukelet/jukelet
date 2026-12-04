@@ -17,9 +17,10 @@
 //! which then stays.
 //!
 //! A fade (D133) lowers an output's volume in steps every [`FADE_STEP`] over its time, from the volume it heads for
-//! when it begins down towards 0; when its time is over, the output is to stop and is asked for that volume again, so
-//! that what plays next is not silent. A press on the station ends it and asks for that volume at once. An output
-//! whose volume is not known cannot fade: it stops at once.
+//! when it begins down towards 0; when its time is over, the output is to stop, and once it no longer plays it is asked
+//! for that volume again, so that what plays next is not silent. A press on the station ends a fade that yields to one
+//! and asks for that volume at once; the fade of a limit does not yield, so that pressing does not keep what it denies
+//! playing. An output whose volume is not known cannot fade: it stops at once.
 
 use crate::{Effect, Event, Output, SurfaceId};
 use alloc::collections::BTreeMap;
@@ -109,6 +110,10 @@ struct Fade {
     gone_ms: u64,
     /// The volume it last asked for.
     asked: u8,
+    /// Whether a press ends it.
+    yields: bool,
+    /// Whether its time is over and the output was asked to stop: it waits for the output to stop playing.
+    stopping: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -132,9 +137,15 @@ impl Volumes {
         }
     }
 
-    /// Begins to fade `output` out over `fade_ms`, from the volume it heads for. Returns false, and does nothing, if
-    /// that volume is not known or it already fades: then whoever asked stops it at once, or lets the fade go on.
-    pub(crate) fn fade(&mut self, output: &ConfigKey, fade_ms: u32) -> Result<Vec<Output>, ()> {
+    /// Begins to fade `output` out over `fade_ms`, from the volume it heads for; a press ends it if it `yields`. An
+    /// error, and nothing done, if that volume is not known: then whoever asked stops it at once. Nothing if it already
+    /// fades: that fade goes on.
+    pub(crate) fn fade(
+        &mut self,
+        output: &ConfigKey,
+        fade_ms: u32,
+        yields: bool,
+    ) -> Result<Vec<Output>, ()> {
         if self.fading.contains_key(output) {
             return Ok(Vec::new());
         }
@@ -146,6 +157,8 @@ impl Volumes {
             fade_ms: u64::from(fade_ms).max(1),
             gone_ms: 0,
             asked: from,
+            yields,
+            stopping: false,
         };
         self.fading.insert(output.clone(), fade);
         Ok(vec![Output::Event(Event::FadeStarted {
@@ -154,19 +167,32 @@ impl Volumes {
         })])
     }
 
-    /// Whether `output` fades out.
+    /// Whether `output` fades out, or waits to stop after a fade.
     pub(crate) fn fades(&self, output: &ConfigKey) -> bool {
         self.fading.contains_key(output)
     }
 
-    /// A press on the station ends the fade of its output, which is asked for the volume it began from (D133).
-    pub(crate) fn cancel_fade(&mut self, output: &ConfigKey) -> Vec<Output> {
+    /// A press on the station ends the fade of its output if it yields to one, and the output is asked for the volume
+    /// it began from (D133).
+    pub(crate) fn pressed(&mut self, output: &ConfigKey) -> Vec<Output> {
+        match self.fading.get(output) {
+            Some(fade) if fade.yields && !fade.stopping => self.end_fade(output),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The output no longer plays: its fade is over, before its time or after the stop it asked for, and the output
+    /// is asked for the volume it began from.
+    pub(crate) fn end_fade(&mut self, output: &ConfigKey) -> Vec<Output> {
         let Some(fade) = self.fading.remove(output) else {
             return Vec::new();
         };
-        let mut outputs = vec![Output::Event(Event::FadeCancelled {
-            output: output.clone(),
-        })];
+        let mut outputs = Vec::new();
+        if !fade.stopping {
+            outputs.push(Output::Event(Event::FadeCancelled {
+                output: output.clone(),
+            }));
+        }
         outputs.extend(self.restore(output, fade.from));
         outputs
     }
@@ -185,18 +211,19 @@ impl Volumes {
     }
 
     /// Time went by for the fades: each lowers the volume at every step, and one whose time is over is done. Returns
-    /// what the steps ask for, and the outputs whose fades are done, which are to stop before they are asked for the
-    /// volume the fade began from with [`Volumes::faded`].
-    pub(crate) fn pass_fades(&mut self, millis: u32) -> (Vec<Output>, Vec<(ConfigKey, u8)>) {
+    /// what the steps ask for, and the outputs whose fades are done, which are to stop; once one no longer plays,
+    /// [`Volumes::end_fade`] asks for the volume its fade began from.
+    pub(crate) fn pass_fades(&mut self, millis: u32) -> (Vec<Output>, Vec<ConfigKey>) {
         let step = FADE_STEP.as_millis() as u64;
         let mut outputs = Vec::new();
         let mut done = Vec::new();
         let mut steps = Vec::new();
-        for (output, fade) in &mut self.fading {
+        for (output, fade) in self.fading.iter_mut().filter(|(_, fade)| !fade.stopping) {
             let before = fade.gone_ms / step;
             fade.gone_ms = fade.gone_ms.saturating_add(u64::from(millis));
             if fade.gone_ms >= fade.fade_ms {
-                done.push((output.clone(), fade.from));
+                fade.stopping = true;
+                done.push(output.clone());
             } else if fade.gone_ms / step != before {
                 let left = fade.fade_ms - fade.gone_ms;
                 let to = (u64::from(fade.from) * left / fade.fade_ms) as u8;
@@ -206,9 +233,6 @@ impl Volumes {
                 }
             }
         }
-        for (output, _) in &done {
-            self.fading.remove(output);
-        }
         for (output, to) in steps {
             if let Some(level) = self.outputs.get_mut(&output) {
                 let from = (level.asked.map(|asked| asked.target)).or(level.known);
@@ -217,11 +241,6 @@ impl Volumes {
             }
         }
         (outputs, done)
-    }
-
-    /// A fade is done and its output was asked to stop: it is asked for the volume the fade began from.
-    pub(crate) fn faded(&mut self, output: &ConfigKey, from: u8) -> Vec<Output> {
-        self.restore(output, from)
     }
 
     /// The ceilings of the stations' outputs, as their active profiles and the rules set them now.
@@ -488,7 +507,8 @@ impl Volumes {
 
     /// Whether a call waits for its answer or an output fades, which the core must be told the time for.
     pub(crate) fn waits(&self) -> bool {
-        !self.fading.is_empty() || self.outputs.values().any(|level| level.asked.is_some())
+        self.fading.values().any(|fade| !fade.stopping)
+            || self.outputs.values().any(|level| level.asked.is_some())
     }
 
     /// Time went by. A call not answered within [`VOLUME_ANSWER`] is taken for lost, and what was pressed meanwhile is

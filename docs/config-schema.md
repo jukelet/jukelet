@@ -1320,9 +1320,10 @@ rules:
     when it is over. Without `overrun` a `play: deny` lets what plays go on, as a count limit does (C-08); `overrun` on
     another restriction, or `fade` without `overrun`, is an error.
   - A fade lowers the output's volume every 2 s, from the volume it had towards 0, then stops the output, which keeps
-    its position as at any stop, and sets the volume back to what it had. A press on the station, refused or not,
-    ends a fade and sets the volume back; what plays goes on. An output whose volume the node does not know stops at
-    once.
+    its position as at any stop, and sets the volume back to what it had once the output no longer plays; one whose
+    output stops before its time ends there. A press on the station, refused or not, ends the fade of `playback.stop`
+    and sets the volume back, and what plays goes on; it does not end the fade of a limit, which pressing would
+    otherwise keep playing. An output whose volume the node does not know stops at once.
 - Since row B2 (D100 to D103), a rule may have a trigger, `when`, instead of restrictions: its `then` is then a list
   of one-off actions, each `{ do: <action>, with: { … } }`, and a rule without `when` has only `restrict` effects;
   mixing them is an error.
@@ -1665,7 +1666,8 @@ rules:
 - Since row B4b (D133, D134) `playback.stop` takes `fade`, a time from `5s` to `5m`: what plays fades out over it
   first, as a limit's overrun does, and stops at once where nothing plays or its volume is not known. With `after`, it
   takes `from`: `start`, the default, counts the time from when the action ran; `last-press` starts the timer again at
-  every press on the station, a refused one too, so that it stops once nobody has pressed for that long. `from`
+  every press on the station, a refused one too, so that it stops once nobody has pressed for that long; the node says
+  so as when a rule starts a timer again. `from`
   without `after` is an error. The template `sleep-timer` (`after`, `20m` by default, and `fade`) writes the rule
   `when: { inactivity: <after> }` with `playback.stop` and its `fade`, which stops once nobody has pressed for that
   long while something plays; a stop at a time of day is a rule with `when: { time }`.

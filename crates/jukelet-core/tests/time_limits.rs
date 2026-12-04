@@ -24,7 +24,6 @@ const FOLDER: &str = "itm_0000000000000000000000002a";
 const WOLF_KEY: usize = 0;
 const BEAR_KEY: usize = 1;
 const SONG_KEY: usize = 2;
-const OOPS_KEY: usize = 3;
 const TOGGLE_KEY: usize = 4;
 
 /// 2026-12-03 in Warsaw (UTC+1), 12:00.
@@ -346,17 +345,27 @@ fn a_time_limit_overruns_then_fades_out_and_stops() {
         Event::OverrunOver { .. }
     )));
     assert!(fade_started(&outputs) && !stopped(&outputs));
-    // Every 2 s a step down, from 40 towards 0 over 6 s; then the output stops and gets its 40 back.
+    // Every 2 s a step down, from 40 towards 0 over 6 s; then the output stops.
     let outputs = go_by(&mut core, 6_000);
-    assert_eq!(asked(&outputs), [26, 13, 40], "{outputs:?}");
-    let stop =
-        (outputs.iter()).position(|output| matches!(output, Output::Effect(Effect::Stop { .. })));
-    let back = (outputs.iter())
-        .rposition(|output| matches!(output, Output::Effect(Effect::SetVolume { .. })));
+    assert_eq!(asked(&outputs), [26, 13], "{outputs:?}");
+    assert!(stopped(&outputs));
+    // While the output has not stopped yet, nothing begins again and nothing is said twice.
+    let outputs = clock(&mut core, NOON + 130_000, true);
     assert!(
-        stop.unwrap() < back.unwrap(),
-        "the volume comes back after the stop"
+        !fade_started(&outputs) && asked(&outputs).is_empty(),
+        "{outputs:?}"
     );
+    assert!(!event(&outputs, |event| matches!(
+        event,
+        Event::OverrunOver { .. }
+    )));
+    // Once it has stopped, it gets its 40 back.
+    let outputs = reported(&mut core, play, Transport::Stopped);
+    assert_eq!(asked(&outputs), [40], "{outputs:?}");
+    assert!(!event(&outputs, |event| matches!(
+        event,
+        Event::FadeCancelled { .. }
+    )));
 }
 
 /// An overrun of 0 fades out at once, and what the limit denies fades out again whenever it plays after the overrun:
@@ -370,13 +379,16 @@ fn what_the_limit_denies_fades_out_whenever_it_plays_after_the_overrun() {
     let play = playing(&mut core, WOLF_KEY);
     let outputs = pass(&mut core, 60_000);
     assert!(fade_started(&outputs), "{outputs:?}");
-    // A press ends the fade and sets the volume back; the overrun is over, so it begins again.
-    let outputs = press(&mut core, OOPS_KEY);
-    assert!(event(&outputs, |event| matches!(
-        event,
-        Event::FadeCancelled { .. }
-    )));
-    assert!(fade_started(&outputs), "{outputs:?}");
+    // A press does not end the fade of a limit: a refused one, again and again.
+    go_by(&mut core, 2_000);
+    for _ in 0..2 {
+        let outputs = press(&mut core, BEAR_KEY);
+        assert!(!event(&outputs, |event| matches!(
+            event,
+            Event::FadeCancelled { .. }
+        )));
+        assert!(asked(&outputs).is_empty(), "{outputs:?}");
+    }
     // Paused, it does not fade; resumed, it fades again.
     press(&mut core, TOGGLE_KEY);
     let outputs = reported(&mut core, play, Transport::Paused);
@@ -414,6 +426,54 @@ fn a_press_ends_a_fade_and_sets_the_volume_back() {
         Event::FadeCancelled { .. }
     )));
     assert_eq!(asked(&outputs).first(), Some(&40), "{outputs:?}");
+    assert!(!stopped(&go_by(&mut core, 10_000)));
+}
+
+/// A fade whose output stops meanwhile is over, also before the node has read a clock: the output gets its volume
+/// back at once.
+#[test]
+fn a_fade_ends_when_its_output_stops() {
+    let rules = json!({
+        "sleep": {
+            "scope": "household",
+            "when": { "inactivity": "1m" },
+            "then": [ { "do": "playback.stop", "with": { "fade": "10s" } } ]
+        }
+    });
+    let config = config(rules);
+    let mut core = Core::new(setup(&config));
+    for collection in RESTORED {
+        core.step(Input::Restored {
+            collection: (*collection).into(),
+            records: Vec::new(),
+        });
+    }
+    core.step(Input::OutputAttached {
+        output: output(),
+        accepts: Accepts {
+            schemes: vec![Scheme::Http],
+            ..Accepts::default()
+        },
+    });
+    core.step(Input::VolumeChanged {
+        output: output(),
+        percent: 40,
+    });
+    core.step(Input::SurfaceAttached {
+        surface: DECK,
+        grid: Grid::new(1, 6).unwrap(),
+        name: "deck".into(),
+        station: key("hall"),
+    });
+    let play = playing(&mut core, WOLF_KEY);
+    assert!(fade_started(&pass(&mut core, 60_000)));
+    go_by(&mut core, 2_000);
+    let outputs = reported(&mut core, play, Transport::Stopped);
+    assert!(event(&outputs, |event| matches!(
+        event,
+        Event::FadeCancelled { .. }
+    )));
+    assert_eq!(asked(&outputs), [40], "{outputs:?}");
     assert!(!stopped(&go_by(&mut core, 10_000)));
 }
 
@@ -463,7 +523,16 @@ fn every_press_starts_a_sleep_timer_from_the_last_press_again() {
     let mut core = start(&config);
     playing(&mut core, WOLF_KEY);
     clock(&mut core, NOON + 9 * 60_000, true);
-    assert!(refused(&press(&mut core, SONG_KEY)));
+    let outputs = press(&mut core, SONG_KEY);
+    assert!(refused(&outputs));
+    assert!(
+        event(
+            &outputs,
+            |event| matches!(event, Event::TimerStarted { deadline_ms, .. }
+            if *deadline_ms == NOON + 19 * 60_000)
+        ),
+        "the timer says it moved: {outputs:?}"
+    );
     let outputs = clock(&mut core, NOON + 11 * 60_000, true);
     assert!(!fade_started(&outputs) && !stopped(&outputs));
     let outputs = clock(&mut core, NOON + 19 * 60_000, true);
@@ -513,13 +582,15 @@ fn what_is_wrong_with_a_time_limit_or_a_fade_is_said() {
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].0, "rules.quiet.then.0.restrict.overrun");
 
-    let found = problems(json!({ "sleep": {
-        "scope": "household",
-        "when": { "inactivity": "1m" },
-        "then": [ { "do": "playback.stop", "with": { "from": "last-press" } } ]
-    } }));
-    assert_eq!(found.len(), 1, "{found:?}");
-    assert_eq!(found[0].0, "rules.sleep.then.0.with.from");
+    for from in ["last-press", "start"] {
+        let found = problems(json!({ "sleep": {
+            "scope": "household",
+            "when": { "inactivity": "1m" },
+            "then": [ { "do": "playback.stop", "with": { "from": from } } ]
+        } }));
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].0, "rules.sleep.then.0.with.from");
+    }
 }
 
 /// The time heard is kept with the count, so that a restart goes on from it.
