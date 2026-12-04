@@ -2,9 +2,11 @@
 //!
 //! `jukelet config` reads the documents of a configuration from disk, as `jukeletd run` does, and needs no
 //! running node: `check` says whether they would be applied, `show` prints what they merge to, and `diff`
-//! lists what the managed layer overrides (ADR 0005). `jukelet status` asks a running node what it has.
+//! lists what the managed layer overrides (ADR 0005). `jukelet status` asks a running node what it has, and
+//! `jukelet counters reset` sets a count of a limit to 0 there (D108).
 
 mod config;
+mod counters;
 mod status;
 
 use std::io::Write;
@@ -16,6 +18,7 @@ Usage: jukelet config check <configuration> [--managed <file>]
        jukelet config show [--effective] <configuration> [--managed <file>] [--origins]
        jukelet config diff <configuration> --managed <file>
        jukelet status [--node <host:port>]
+       jukelet counters reset <counter> --profile <profile> [--node <host:port>]
        jukelet --version
 
   config check   Read a configuration and say whether a node would apply it, or what is wrong with it,
@@ -24,6 +27,8 @@ Usage: jukelet config check <configuration> [--managed <file>]
                  is YAML too. With --origins, one line per value, with the document and line that says it.
   config diff    List what the managed file overrides in the configuration, value by value.
   status         Ask a running node for its surfaces and outputs and what they do now.
+  counters reset Set a profile's count of a counter to 0 for today on a running node, as when a parent
+                 gives one more story.
 
   <configuration>   A file, or a folder with every *.yaml and *.yml file in and below it.
   --managed <file>  The file with what was changed through the program; it need not exist.
@@ -48,6 +53,11 @@ enum Command {
         managed: PathBuf,
     },
     Status {
+        node: String,
+    },
+    ResetCounter {
+        counter: String,
+        profile: String,
         node: String,
     },
     Version,
@@ -85,6 +95,36 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
                 }
             }
             Ok(Command::Status { node })
+        }
+        Some("counters") => {
+            match arguments.next() {
+                Some("reset") => {}
+                Some(other) => return Err(format!("there is no command 'counters {other}'")),
+                None => return Err("counters needs one of: reset".into()),
+            }
+            let (mut counter, mut profile, mut node) = (None, None, "127.0.0.1:7878".to_string());
+            while let Some(argument) = arguments.next() {
+                match argument {
+                    "--node" => node = arguments.next().ok_or("--node needs a value")?.into(),
+                    "--profile" => {
+                        profile = Some(arguments.next().ok_or("--profile needs a value")?.into());
+                    }
+                    option if option.starts_with('-') => {
+                        return Err(format!("counters reset has no option '{option}'"));
+                    }
+                    name if counter.is_none() => counter = Some(name.into()),
+                    extra => {
+                        return Err(format!(
+                            "counters reset takes one counter; '{extra}' is one more"
+                        ));
+                    }
+                }
+            }
+            Ok(Command::ResetCounter {
+                counter: counter.ok_or("counters reset needs the name of a counter")?,
+                profile: profile.ok_or("counters reset needs --profile: whose count it is")?,
+                node,
+            })
         }
         Some("config") => {
             let action = arguments
@@ -163,6 +203,11 @@ fn main() -> ExitCode {
         }) => config::show(&files, managed.as_deref(), origins),
         Ok(Command::Diff { files, managed }) => config::diff(&files, &managed),
         Ok(Command::Status { node }) => status::status(&node),
+        Ok(Command::ResetCounter {
+            counter,
+            profile,
+            node,
+        }) => counters::reset(&node, &counter, &profile),
         Err(problem) => {
             let _ = write!(std::io::stderr(), "jukelet: {problem}\n\n{USAGE}");
             return ExitCode::from(2);
@@ -261,6 +306,26 @@ mod tests {
         assert_eq!(
             command("status now"),
             Err("status has no argument 'now'".into())
+        );
+        assert_eq!(
+            command("counters reset stories-today --profile mia --node 127.0.0.1:9000"),
+            Ok(Command::ResetCounter {
+                counter: "stories-today".into(),
+                profile: "mia".into(),
+                node: "127.0.0.1:9000".into()
+            })
+        );
+        assert_eq!(
+            command("counters reset stories-today"),
+            Err("counters reset needs --profile: whose count it is".into())
+        );
+        assert_eq!(
+            command("counters reset --profile mia"),
+            Err("counters reset needs the name of a counter".into())
+        );
+        assert_eq!(
+            command("counters undo"),
+            Err("there is no command 'counters undo'".into())
         );
         assert_eq!(command("serve"), Err("there is no command 'serve'".into()));
     }
