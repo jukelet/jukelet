@@ -931,14 +931,21 @@ impl Playback {
         }
     }
 
-    /// The output says what it plays within a request, as the song a radio station names (F-ACT-8). One about a
-    /// request that was replaced is passed over.
+    /// The output says what it plays within a request, as the song a radio station names (F-ACT-8): a title or an
+    /// artist of spaces is none. One about a request that was replaced is passed over.
     pub(crate) fn metadata_changed(&mut self, output: &ConfigKey, play: PlayId, told: Told) {
+        let said = |text: Option<String>| {
+            text.map(|text| String::from(text.trim()))
+                .filter(|text| !text.is_empty())
+        };
         if let Some(session) = (self.outputs.get_mut(output))
             .and_then(|attached| attached.playing.as_mut())
             .filter(|session| session.play == play)
         {
-            session.told = told;
+            session.told = Told {
+                title: said(told.title),
+                artist: said(told.artist),
+            };
         }
     }
 

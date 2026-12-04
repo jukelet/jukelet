@@ -2241,16 +2241,11 @@ impl Node {
                     else {
                         continue;
                     };
-                    // What says nothing is no metadata: a title or an artist of spaces is none.
-                    let said = |text: Option<String>| {
-                        text.map(|text| text.trim().to_owned())
-                            .filter(|text| !text.is_empty())
-                    };
                     self.step(Input::MetadataChanged {
                         output: key,
                         play: PlayId(play),
-                        title: said(metadata.title),
-                        artist: said(metadata.artist),
+                        title: metadata.title,
+                        artist: metadata.artist,
                     });
                 }
             }

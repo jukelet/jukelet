@@ -70,6 +70,10 @@ pub const NOW_PLAYING: &str = "now-playing";
 /// What plays now, by its title and its artist (F-ACT-8): its values `title` and `artist`.
 pub const NOW_PLAYING_BY: &str = "now-playing-by";
 
+/// What plays now, by its artist alone, as a station that names the artist and not the song (F-ACT-8): its value
+/// `artist`.
+pub const NOW_PLAYING_ARTIST: &str = "now-playing-artist";
+
 /// That a station does not say what it plays (F-ACT-8).
 pub const STATION_DOES_NOT_SAY: &str = "station-does-not-say";
 

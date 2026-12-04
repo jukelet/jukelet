@@ -1,7 +1,7 @@
 //! The announcement service of the core: which announcement plays on an output, in which way, and how what it
 //! interrupted plays again (ADR 0021). [`crate::announce`] describes it for the core's users.
 
-use super::{Attached, Ended, Ending, Playback, Session, SessionState};
+use super::{Attached, Ended, Ending, Playback, Session, SessionState, Told};
 use crate::announce::{HEARD_AT_MOST, RESTORE_TRIES, Request, Strategies, Strategy, Unspoken};
 use crate::{Effect, Event, Output, PlayId, STARTING_TIMEOUT, SurfaceId, Transport};
 use alloc::vec;
@@ -420,6 +420,8 @@ impl Playback {
             return Vec::new();
         };
         session.play = play;
+        // A new request: what the output said of the one before is not said of it, as a stream may name another song.
+        session.told = Told::default();
         session.detached = false;
         session.transport = None;
         session.stopping = false;
@@ -527,6 +529,8 @@ impl Playback {
             return outputs;
         };
         session.play = play;
+        // A new request: what the output said of the one before is not said of it, as a stream may name another song.
+        session.told = Told::default();
         session.detached = false;
         session.transport = None;
         session.audible = None;

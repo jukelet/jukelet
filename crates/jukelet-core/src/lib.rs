@@ -1954,11 +1954,12 @@ impl Core {
         })
     }
 
-    /// "What's this song?" on the station `s` (F-ACT-8): what its output plays or holds paused of Jukelet's, by the
-    /// title and the artist the output says it plays, as a radio station names its song, else by the item's title; a
-    /// live stream whose output says nothing is a station that does not tell. It is said as an announcement, so that
-    /// what plays goes on as it was after it, and it is no press that plays: progress, limits and history do not hear
-    /// of it. With nothing there the key is marked as refused.
+    /// "What's this song?" on the station `s` (F-ACT-8): what its output plays or holds paused of Jukelet's. A track,
+    /// not live, is said by its title in the library, as the household knows it, with the artist the output names if it
+    /// names one; anything else, as a radio station or an album played as one request, by the title and the artist the
+    /// output says it plays, else by the item's title, and a live stream whose output names no title is a station that
+    /// does not tell. It is said as an announcement, so that what plays goes on as it was after it, and it is no press
+    /// that plays: progress, limits and history do not hear of it. With nothing there the key is marked as refused.
     fn say_now_playing(&mut self, s: usize, surface: SurfaceId, key: usize) -> Vec<Output> {
         let output = self.stations[s].output.clone();
         let Some(session) = self.playback.session(&output) else {
@@ -1966,19 +1967,27 @@ impl Core {
             return vec![Output::Event(Event::SayRefused { surface, output })];
         };
         let text = |text: &str| message::Value::Text(text.into());
+        let item = self.playback.item(session.item());
+        let known = item.map_or(session.title(), |item| item.title.as_str());
+        let track =
+            !session.live() && item.is_some_and(|item| item.item_type == Some(ItemType::Track));
         let told = &session.told;
-        let message = match (&told.title, &told.artist) {
+        let title = match (&told.title, track) {
+            (Some(title), false) => Some(title.as_str()),
+            _ if track || !session.live() => Some(known),
+            _ => None,
+        };
+        let message = match (title, &told.artist) {
             (Some(title), Some(artist)) => message::Message::new(message::NOW_PLAYING_BY)
                 .with("title", text(title))
                 .with("artist", text(artist)),
-            (Some(said), None) | (None, Some(said)) => {
-                message::Message::new(message::NOW_PLAYING).with("title", text(said))
-            }
-            (None, None) if session.live() => message::Message::new(message::STATION_DOES_NOT_SAY),
-            (None, None) => {
-                let title = (self.playback.title(session.item())).unwrap_or(session.title());
+            (Some(title), None) => {
                 message::Message::new(message::NOW_PLAYING).with("title", text(title))
             }
+            (None, Some(artist)) => {
+                message::Message::new(message::NOW_PLAYING_ARTIST).with("artist", text(artist))
+            }
+            (None, None) => message::Message::new(message::STATION_DOES_NOT_SAY),
         };
         vec![self.speak(
             s,
@@ -6921,8 +6930,6 @@ fn by_item(
         .collect()
 }
 
-/// Whether an output of a step says that the step was refused, which refuses its whole list (ADR 0009). A volume key
-/// at the ceiling or at silence changes nothing and is no refusal: the volume is as far as the step could take it.
 /// What a long press does on a key that binds none of its own (`core.gesture.long-press`).
 enum LongPress {
     AsAPress,
@@ -6930,6 +6937,8 @@ enum LongPress {
     SpeakName,
 }
 
+/// Whether an output of a step says that the step was refused, which refuses its whole list (ADR 0009). A volume key
+/// at the ceiling or at silence changes nothing and is no refusal: the volume is as far as the step could take it.
 fn refuses(output: &Output) -> bool {
     match output {
         Output::Event(Event::VolumeRefused { reason, .. }) => {
@@ -6944,6 +6953,7 @@ fn refuses(output: &Output) -> bool {
             | Event::SkipRefused { .. }
             | Event::ProfileSwitchRefused { .. }
             | Event::OopsRefused { .. }
+            | Event::SayRefused { .. }
             | Event::TimerNotStarted { .. }
             | Event::ModeNotStarted { .. }
             | Event::CollectionEmpty { .. },

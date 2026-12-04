@@ -1661,13 +1661,17 @@ speech:
 - What says a message: a press that a rule refuses, with the words of its feedback (row D4), and since D4's second part
   "what's this song?" and "what's this?" (F-ACT-8, F-ACT-9), each in the language and the voice of the station's active
   profile, as an announcement that waits at most 10 s for the output, so that what plays goes on as it was after it:
-  - A key of `say.now-playing` says what the station's output plays or holds paused of Jukelet's (`now-playing`, of
-    the kind `now-playing`): by the title and the artist the output says it plays within the request (`now-playing-by`),
-    as a speaker does of the song a radio station names in its stream, else by the one of them it names, else by the
-    item's title; a live stream whose output names nothing, or names nothing any more, is a station that does not say
-    (`station-does-not-say`). A title or an artist of spaces is none. What the output said of a request is forgotten
-    when another request takes its place. With nothing there the press says nothing and its key is marked as refused.
-    It plays nothing: progress, limits and the session's owner are as they were.
+  - A key of `say.now-playing` says what the station's output plays or holds paused of Jukelet's, of the kind
+    `now-playing`. A track that is not live is said by its title in the library, as the household knows it, whatever
+    the file's tags say, with the artist the output names (`now-playing-by`, else `now-playing`). Anything else, as a
+    radio station or an album played as one request, is said by the title and the artist the output says it plays
+    within the request (`now-playing-by`), as a speaker does of the song a radio station names in its stream, else by
+    the title alone (`now-playing`) or the artist alone (`now-playing-artist`), else by the item's title; a live stream
+    whose output names neither, or names neither any more, is a station that does not say (`station-does-not-say`). A
+    title or an artist of spaces is none. What the output said of a request is forgotten when another request takes its
+    place, also when an announcement had the radio played again. With nothing there the press says nothing and its key
+    is marked as refused, and a list of steps it is in is refused as a whole. It plays nothing: progress, limits and the
+    session's owner are as they were.
   - `say.tile-name`, bound to a placement's gesture or as a placement's action, and a long press under
     `core.gesture.long-press: speak-name`, say the key's name as it is drawn (`tile-name`, of the kind `tile-name`): its
     label, which for an item is its title where the placement gives none. A key drawn without words, as `nav.back`'s

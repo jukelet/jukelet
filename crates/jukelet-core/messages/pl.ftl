@@ -9,6 +9,10 @@ now-playing = Teraz gra: { $title }.
 # $artist (text): the artist.
 now-playing-by = Teraz gra: { $title }. Wykonawca: { $artist }.
 
+# What plays now, by the artist alone, where the output names no title (F-ACT-8).
+# $artist (text): the artist.
+now-playing-artist = Teraz gra utwór, który wykonuje { $artist }.
+
 # A station that does not say what it plays (F-ACT-8).
 station-does-not-say = Ta stacja nie mówi, co gra.
 
