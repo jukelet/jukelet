@@ -9,22 +9,28 @@
 //! A sound is kept under a name derived from what makes it (the voice's command, the language and the text), as a WAV
 //! file with a text file beside it that holds all three, which is compared before a kept sound is used: two texts
 //! that share a name do not share a sound. At most [`KEPT`] sounds are kept; the one used longest ago goes first.
+//!
+//! Sounds may be asked for ahead of time ([`Speech::ahead`]): those of the texts the node says without values, made
+//! when the configuration changes so that they are there when they are said, also offline (ADR 0021, NF-OFF-1). They
+//! are made after every sound asked for to be said, and are kept beside the [`KEPT`] others.
 
 use jukelet_core::message::Language;
 use jukelet_core::speech::{LANGUAGE, OUTPUT, TEXT, Voice};
 use sha2::{Digest, Sha256};
+use std::collections::{BTreeSet, VecDeque};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant, SystemTime};
 
 /// How long an engine may take for one text before it is stopped: long enough for a sentence on a board on which the
 /// engine is slower than real time.
 pub const TIMEOUT: Duration = Duration::from_secs(60);
 
-/// How many sounds are kept at most. A sound of a sentence is some hundred kilobytes.
+/// How many sounds are kept at most, apart from those made ahead of time. A sound of a sentence is some hundred
+/// kilobytes.
 pub const KEPT: usize = 200;
 
 /// How often a running engine is looked at.
@@ -55,6 +61,15 @@ pub struct Made<T> {
     pub skipped: bool,
 }
 
+/// A job for the engines' thread: the folder its sound is kept in, whether the folder may be made, and whether the
+/// sound is made ahead of time, after those asked for to be said.
+struct Sent<T> {
+    folder: PathBuf,
+    create: bool,
+    ahead: bool,
+    job: Job<T>,
+}
+
 /// The engines' thread and the sounds it made that the node has not taken yet.
 pub struct Speech<T> {
     /// Where the sounds are kept; none until the first sound, when a private temporary folder is made if the node was
@@ -66,8 +81,10 @@ pub struct Speech<T> {
     /// a new folder does not start a second engine beside the first.
     /// The private temporary folder is not made again once it was removed, so that it never outlives the node with
     /// the permissions of an ordinary folder.
-    jobs: Option<mpsc::Sender<(PathBuf, bool, Job<T>)>>,
+    jobs: Option<mpsc::Sender<Sent<T>>>,
     made: (mpsc::Sender<Made<T>>, mpsc::Receiver<Made<T>>),
+    /// The names of the sounds of the last jobs asked for ahead of time, which are kept beside the [`KEPT`] others.
+    pinned: Arc<Mutex<BTreeSet<String>>>,
     /// How many jobs were asked for whose sound the node has not taken yet.
     waiting: usize,
 }
@@ -94,6 +111,7 @@ impl<T: Send + 'static> Speech<T> {
             temporary: false,
             jobs: None,
             made: mpsc::channel(),
+            pinned: Arc::default(),
             waiting: 0,
         }
     }
@@ -109,6 +127,26 @@ impl<T: Send + 'static> Speech<T> {
 
     /// Asks for the sound of a job; what came of it is among what [`Speech::take`] gives, now or later.
     pub fn ask(&mut self, job: Job<T>) {
+        self.send(job, false);
+    }
+
+    /// Asks for the sounds of jobs ahead of time, after every job asked for with [`Speech::ask`], even one asked for
+    /// later; what came of them is among what [`Speech::take`] gives. Their sounds, and no longer those of the jobs
+    /// asked for ahead of time before, are kept beside the [`KEPT`] others.
+    pub fn ahead(&mut self, jobs: Vec<Job<T>>) {
+        let names = (jobs.iter())
+            .map(|job| name(&made_of(&job.voice, job.language, &job.text)))
+            .collect();
+        *self
+            .pinned
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = names;
+        for job in jobs {
+            self.send(job, true);
+        }
+    }
+
+    fn send(&mut self, job: Job<T>, ahead: bool) {
         self.waiting += 1;
         let folder = match &self.folder {
             Some(folder) => folder.clone(),
@@ -120,62 +158,33 @@ impl<T: Send + 'static> Speech<T> {
                 Err(reason) => return self.failed(job, reason),
             },
         };
-        let job = match &self.jobs {
-            Some(jobs) => match jobs.send((folder.clone(), !self.temporary, job)) {
+        let sent = Sent {
+            folder,
+            create: !self.temporary,
+            ahead,
+            job,
+        };
+        let sent = match &self.jobs {
+            Some(jobs) => match jobs.send(sent) {
                 Ok(()) => return,
-                Err(mpsc::SendError((_, _, job))) => job,
+                Err(mpsc::SendError(sent)) => sent,
             },
-            None => job,
+            None => sent,
         };
         // The thread is started at the first job, and again if it ended.
-        let (jobs, taken) = mpsc::channel::<(PathBuf, bool, Job<T>)>();
+        let (jobs, taken) = mpsc::channel::<Sent<T>>();
         let made = self.made.0.clone();
+        let pinned = self.pinned.clone();
         let started = std::thread::Builder::new()
             .name("jukelet-speech".into())
-            .spawn(move || {
-                for (folder, create, job) in taken {
-                    let skipped = !job.wanted.load(Ordering::Acquire);
-                    let result = match skipped {
-                        true => Err("it was no longer wanted".into()),
-                        false => {
-                            let making = || {
-                                make_in(
-                                    &folder,
-                                    create,
-                                    &job.voice,
-                                    job.language,
-                                    &job.text,
-                                    TIMEOUT,
-                                )
-                            };
-                            // A job that fails in an unforeseen way is still answered, so that the node is not left
-                            // waiting.
-                            std::panic::catch_unwind(std::panic::AssertUnwindSafe(making))
-                                .unwrap_or_else(|_| {
-                                    Err("making the sound failed unexpectedly".into())
-                                })
-                        }
-                    };
-                    let then = job.then;
-                    if made
-                        .send(Made {
-                            result,
-                            then,
-                            skipped,
-                        })
-                        .is_err()
-                    {
-                        return;
-                    }
-                }
-            });
+            .spawn(move || work(&taken, &made, &pinned));
         match started {
             Ok(_) => {
-                let _ = jobs.send((folder, !self.temporary, job));
+                let _ = jobs.send(sent);
                 self.jobs = Some(jobs);
             }
             Err(error) => self.failed(
-                job,
+                sent.job,
                 format!("the thread of the speech engines did not start: {error}"),
             ),
         }
@@ -211,6 +220,105 @@ impl<T: Send + 'static> Speech<T> {
             }
         }
         made
+    }
+}
+
+/// The path of a recording's `file`, relative to `folder`, the folder of the configuration: a file there, which a
+/// link may lead to only if it stays inside the folder; or why it cannot be played.
+pub fn recording(folder: &Path, file: &str) -> Result<PathBuf, String> {
+    let folder = folder
+        .canonicalize()
+        .map_err(|error| format!("the folder of the configuration cannot be read: {error}"))?;
+    let path = match folder.join(file).canonicalize() {
+        Ok(path) => path,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err("there is no such file".into());
+        }
+        Err(error) => return Err(format!("the file cannot be read: {error}")),
+    };
+    if !path.starts_with(&folder) {
+        return Err(format!(
+            "the file is outside the folder of the configuration ({}), through a link",
+            folder.display()
+        ));
+    }
+    match std::fs::metadata(&path) {
+        Ok(metadata) if metadata.is_file() => Ok(path),
+        Ok(_) => Err("it is not a file".into()),
+        Err(error) => Err(format!("the file cannot be read: {error}")),
+    }
+}
+
+/// The engines' thread: makes the sounds of the jobs one at a time, those asked for to be said first, until the
+/// service is gone.
+fn work<T>(
+    taken: &mpsc::Receiver<Sent<T>>,
+    made: &mpsc::Sender<Made<T>>,
+    pinned: &Mutex<BTreeSet<String>>,
+) {
+    let mut said = VecDeque::new();
+    let mut ahead = VecDeque::new();
+    loop {
+        if said.is_empty() && ahead.is_empty() {
+            match taken.recv() {
+                Ok(sent) => ahead_or_said(sent, &mut said, &mut ahead),
+                Err(_) => return,
+            }
+        }
+        for sent in taken.try_iter() {
+            ahead_or_said(sent, &mut said, &mut ahead);
+        }
+        let Some(Sent {
+            folder,
+            create,
+            job,
+            ..
+        }) = said.pop_front().or_else(|| ahead.pop_front())
+        else {
+            continue;
+        };
+        let skipped = !job.wanted.load(Ordering::Acquire);
+        let result = match skipped {
+            true => Err("it was no longer wanted".into()),
+            false => {
+                let pinned = pinned
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .clone();
+                let making = || {
+                    make_in(
+                        &folder,
+                        create,
+                        &job.voice,
+                        job.language,
+                        &job.text,
+                        TIMEOUT,
+                        &pinned,
+                    )
+                };
+                // A job that fails in an unforeseen way is still answered, so that the node is not left waiting.
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(making))
+                    .unwrap_or_else(|_| Err("making the sound failed unexpectedly".into()))
+            }
+        };
+        let then = job.then;
+        if made
+            .send(Made {
+                result,
+                then,
+                skipped,
+            })
+            .is_err()
+        {
+            return;
+        }
+    }
+}
+
+fn ahead_or_said<T>(sent: Sent<T>, said: &mut VecDeque<Sent<T>>, ahead: &mut VecDeque<Sent<T>>) {
+    match sent.ahead {
+        true => ahead.push_back(sent),
+        false => said.push_back(sent),
     }
 }
 
@@ -254,10 +362,19 @@ pub fn make(
     text: &str,
     timeout: Duration,
 ) -> Result<PathBuf, String> {
-    make_in(folder, true, voice, language, text, timeout)
+    make_in(
+        folder,
+        true,
+        voice,
+        language,
+        text,
+        timeout,
+        &BTreeSet::new(),
+    )
 }
 
-/// As [`make`], making `folder` only where `create` says so; otherwise a folder that is not there is a failure.
+/// As [`make`], making `folder` only where `create` says so, otherwise a folder that is not there is a failure, and
+/// keeping the sounds named in `pinned` beside the [`KEPT`] others.
 fn make_in(
     folder: &Path,
     create: bool,
@@ -265,8 +382,9 @@ fn make_in(
     language: Language,
     text: &str,
     timeout: Duration,
+    pinned: &BTreeSet<String>,
 ) -> Result<PathBuf, String> {
-    let made_of = format!("{}\n{language}\n{text}", voice.command.join("\u{0}"));
+    let made_of = made_of(voice, language, text);
     let name = name(&made_of);
     let sound = folder.join(format!("{name}.wav"));
     let said = folder.join(format!("{name}.txt"));
@@ -305,8 +423,13 @@ fn make_in(
     kept.map_err(|error| format!("the sound cannot be kept in {}: {error}", folder.display()))?;
     let mut partial = partial;
     partial.0 = None;
-    prune(folder, KEPT);
+    prune(folder, KEPT, pinned);
     Ok(sound)
+}
+
+/// What a sound is made of, which names it and is kept beside it: the voice's command, the language and the text.
+fn made_of(voice: &Voice, language: Language, text: &str) -> String {
+    format!("{}\n{language}\n{text}", voice.command.join("\u{0}"))
 }
 
 /// Whether the file at `path` begins as a WAV file does.
@@ -317,9 +440,10 @@ fn is_wav(path: &Path) -> bool {
         .is_ok_and(|()| &header[..4] == b"RIFF" && &header[8..] == b"WAVE")
 }
 
-/// Removes the sounds used longest ago, with their texts, until at most `kept` are left, and what an engine wrote
-/// that was never finished: an engine still running when the node ended finishes by itself and leaves its file.
-fn prune(folder: &Path, kept: usize) {
+/// Removes the sounds used longest ago, with their texts, until at most `kept` are left beside those named in
+/// `pinned`, and what an engine wrote that was never finished: an engine still running when the node ended finishes by
+/// itself and leaves its file.
+fn prune(folder: &Path, kept: usize, pinned: &BTreeSet<String>) {
     let Ok(listed) = std::fs::read_dir(folder) else {
         return;
     };
@@ -340,6 +464,9 @@ fn prune(folder: &Path, kept: usize) {
         .filter(|path| {
             path.extension().is_some_and(|extension| extension == "wav")
                 && !path.to_string_lossy().ends_with(".partial.wav")
+                && !(path.file_stem())
+                    .and_then(|stem| stem.to_str())
+                    .is_some_and(|stem| pinned.contains(stem))
         })
         .filter_map(|path| {
             let modified = std::fs::metadata(&path)
@@ -713,12 +840,32 @@ mod tests {
         let file = std::fs::File::options().append(true).open(&stale).unwrap();
         file.set_modified(SystemTime::now() - TIMEOUT * 3).unwrap();
         std::fs::write(here.join("5.partial.wav"), b"RIFF").unwrap();
-        prune(&here, 2);
-        let mut left: Vec<_> = (std::fs::read_dir(&here).unwrap())
-            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-            .collect();
-        left.sort();
-        assert_eq!(left, ["2.txt", "2.wav", "3.txt", "3.wav", "5.partial.wav"]);
+        let left = || {
+            let mut left: Vec<_> = (std::fs::read_dir(&here).unwrap())
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .collect();
+            left.sort();
+            left
+        };
+        // A sound made ahead of time is kept beside the others, however long ago it was used.
+        prune(&here, 2, &BTreeSet::from(["1".to_owned()]));
+        assert_eq!(
+            left(),
+            [
+                "1.txt",
+                "1.wav",
+                "2.txt",
+                "2.wav",
+                "3.txt",
+                "3.wav",
+                "5.partial.wav"
+            ]
+        );
+        prune(&here, 2, &BTreeSet::new());
+        assert_eq!(
+            left(),
+            ["2.txt", "2.wav", "3.txt", "3.wav", "5.partial.wav"]
+        );
         let _ = std::fs::remove_dir_all(&here);
     }
 
@@ -791,6 +938,7 @@ mod tests {
             Language::Pl,
             "Inny.",
             TIMEOUT,
+            &BTreeSet::new(),
         );
         assert!(said.unwrap_err().ends_with("is gone"));
         assert!(
@@ -828,6 +976,83 @@ mod tests {
         assert!(made[2].skipped && made[2].result.is_err());
         assert_eq!(runs(&here), 2, "the sound no longer wanted is not made");
         assert!(speech.take().is_empty());
+        let _ = std::fs::remove_dir_all(&here);
+    }
+
+    #[test]
+    fn sounds_asked_for_ahead_of_time_are_made_after_those_to_be_said() {
+        let here = scratch("ahead");
+        let mut speech = Speech::new();
+        speech.keep_in(here.join("sounds"));
+        // The first job keeps the thread busy while the others are asked for.
+        let slow = voice(&here, &format!("sleep 1; {WRITES}"));
+        let voice = voice(&here, WRITES);
+        let job = |voice: &Voice, text: &str, then: &'static str| Job {
+            voice: voice.clone(),
+            language: Language::Pl,
+            text: text.into(),
+            then,
+            wanted: Arc::new(AtomicBool::new(true)),
+        };
+        speech.ahead(vec![job(&slow, "Pierwszy.", "ahead 1")]);
+        let until = Instant::now() + Duration::from_secs(10);
+        while runs(&here) == 0 && Instant::now() < until {
+            std::thread::sleep(LOOK);
+        }
+        speech.ahead(vec![
+            job(&voice, "Drugi.", "ahead 2"),
+            job(&voice, "Trzeci.", "ahead 3"),
+        ]);
+        speech.ask(job(&voice, "Teraz.", "said"));
+        let made = speech.wait(Duration::from_secs(10));
+        assert_eq!(
+            made.iter().map(|made| made.then).collect::<Vec<_>>(),
+            ["ahead 1", "said", "ahead 2", "ahead 3"]
+        );
+        assert!(made.iter().all(|made| made.result.is_ok()));
+        // Those asked for ahead last are kept beside the others; the first no longer is.
+        let pinned = speech.pinned.lock().unwrap().clone();
+        let named = |voice: &Voice, text: &str| name(&made_of(voice, Language::Pl, text));
+        assert_eq!(
+            pinned,
+            BTreeSet::from([named(&voice, "Drugi."), named(&voice, "Trzeci.")])
+        );
+        let _ = std::fs::remove_dir_all(&here);
+    }
+
+    #[test]
+    fn a_recording_is_a_file_inside_the_folder_of_the_configuration() {
+        let here = scratch("recording");
+        let folder = here.join("config");
+        std::fs::create_dir_all(folder.join("recordings")).unwrap();
+        std::fs::write(folder.join("recordings/dobranoc.wav"), b"RIFF").unwrap();
+        std::fs::write(here.join("outside.wav"), b"RIFF").unwrap();
+        std::os::unix::fs::symlink(here.join("outside.wav"), folder.join("link.wav")).unwrap();
+        std::os::unix::fs::symlink(
+            folder.join("recordings/dobranoc.wav"),
+            folder.join("inside.wav"),
+        )
+        .unwrap();
+
+        let found = recording(&folder, "recordings/dobranoc.wav").unwrap();
+        assert_eq!(
+            found,
+            folder
+                .canonicalize()
+                .unwrap()
+                .join("recordings/dobranoc.wav")
+        );
+        assert_eq!(recording(&folder, "inside.wav").unwrap(), found);
+        let said = recording(&folder, "link.wav").unwrap_err();
+        assert!(said.contains("outside the folder"), "{said}");
+        assert_eq!(
+            recording(&folder, "missing.wav").unwrap_err(),
+            "there is no such file"
+        );
+        assert_eq!(
+            recording(&folder, "recordings").unwrap_err(),
+            "it is not a file"
+        );
         let _ = std::fs::remove_dir_all(&here);
     }
 }

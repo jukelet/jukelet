@@ -251,7 +251,7 @@ pub enum Input {
     /// station they bind.
     WebhookCalled { hook: Slug },
     /// Say `message` on the output of `station`, in the language and the voice of its active profile (F-ACT-11): the
-    /// core answers with [`Effect::Speak`], or says that it cannot speak there when the profile has no voice. `kind`,
+    /// core answers with [`Effect::Speak`], also for a profile without a voice, whose text may have a recording. `kind`,
     /// `priority` and `within_ms` are those of the announcement it becomes ([`announce::Request`]); `surface` is the
     /// one whose press asked for it.
     Say {
@@ -1019,13 +1019,15 @@ pub enum Effect {
         station: ConfigKey,
         request: ConfigKey,
     },
-    /// Make the sound of `message`, in `language` and with the configuration's voice `voice`, and announce it on
-    /// `output` with [`Input::Announce`]; or say with [`Input::NotSaid`] why it cannot be made (F-ACT-11, ADR 0021).
+    /// Make the sound of `message` in `language`, from the configuration's recording of its text or with the
+    /// configuration's voice `voice`, and announce it on `output` with [`Input::Announce`]; or say with
+    /// [`Input::NotSaid`] why it cannot be made, [`announce::Unspoken::NoVoice`] where its text has no recording and
+    /// there is no voice (F-ACT-11, ADR 0021). Only a host formats a message, so only a host knows its text.
     Speak {
         output: ConfigKey,
         message: message::Message,
         language: message::Language,
-        voice: ConfigKey,
+        voice: Option<ConfigKey>,
         kind: String,
         priority: u8,
         within_ms: u64,
@@ -4973,23 +4975,16 @@ impl Core {
                 let station = &self.stations[s];
                 let output = station.output.clone();
                 let profile = station.active_profile();
-                match &profile.voice {
-                    Some(voice) => vec![Output::Effect(Effect::Speak {
-                        output,
-                        message,
-                        language: message::Language::of(profile.language.as_deref()),
-                        voice: voice.clone(),
-                        kind,
-                        priority,
-                        within_ms,
-                        surface,
-                    })],
-                    None => vec![Output::Event(Event::NotSpoken {
-                        output,
-                        surface,
-                        reason: announce::Unspoken::NoVoice,
-                    })],
-                }
+                vec![Output::Effect(Effect::Speak {
+                    output,
+                    message,
+                    language: message::Language::of(profile.language.as_deref()),
+                    voice: profile.voice.clone(),
+                    kind,
+                    priority,
+                    within_ms,
+                    surface,
+                })]
             }
             Input::NotSaid {
                 output,

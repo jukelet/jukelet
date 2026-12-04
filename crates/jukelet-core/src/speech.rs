@@ -7,12 +7,18 @@
 //! In an argument, [`OUTPUT`] stands for the WAV file the engine writes, [`TEXT`] for the text to say and
 //! [`LANGUAGE`] for the language it is said in, the tag of a catalogue such as `pl`; each may stand inside a longer
 //! argument, as in `--output-filename={output}`. A command without [`TEXT`] is given the text on its standard input.
+//!
+//! A **recording** is a sound file of the configuration that is said instead of a text in a language, in whichever
+//! voice the text would be said, also to a profile without one: the household's own voice, or a sound made
+//! elsewhere. The host matches it to the text it formats, since only a host formats messages (ADR 0034).
 
+use crate::message::Language;
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use jukelet_domain::id::ConfigKey;
+use jukelet_domain::playback::Encoding;
 use serde::Deserialize;
 
 /// What stands in an argument for the file the engine writes.
@@ -29,6 +35,21 @@ pub struct SpeechDocument {
     /// The voices, by their keys, which a profile's and the household's `voice` name.
     #[serde(default)]
     pub voices: BTreeMap<ConfigKey, VoiceDocument>,
+    /// The recordings, each said instead of a text in a language.
+    #[serde(default)]
+    pub recorded: Vec<RecordingDocument>,
+}
+
+/// A recording as written.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct RecordingDocument {
+    /// The language of the text, as a tag of a language the node's messages are written in (`pl`, `pl-PL`, `en`).
+    pub language: String,
+    /// The text the recording says, as the node would say it.
+    pub text: String,
+    /// The sound file, by its path relative to the folder of the configuration.
+    pub file: String,
 }
 
 /// A voice as written.
@@ -51,6 +72,115 @@ impl Voice {
     pub fn takes_text_as_argument(&self) -> bool {
         (self.command.iter().skip(1)).any(|argument| argument.contains(TEXT))
     }
+}
+
+/// A recording: a sound file said instead of a text in a language, checked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Recording {
+    /// The file, by its path relative to the folder of the configuration, without `.` folders.
+    pub file: String,
+    /// How the file is stored, as its extension tells.
+    pub encoding: Encoding,
+}
+
+/// The extensions of the sound files a recording may be, and how each is stored: an Ogg file holds Vorbis or Opus and
+/// a WAV file may hold more than plain samples, so their codec is not named.
+const SOUND_FILES: [(&str, &str, Option<&str>); 6] = [
+    ("aac", "adts", Some("aac")),
+    ("flac", "flac", Some("flac")),
+    ("mp3", "mp3", Some("mp3")),
+    ("ogg", "ogg", None),
+    ("opus", "ogg", Some("opus")),
+    ("wav", "wav", None),
+];
+
+/// The recordings of the section, by the language and the text they are said instead of, the text without the
+/// spaces around it; one with a problem is left out. `file` checks a path as the configuration's files are checked.
+pub fn recordings(
+    written: Option<&SpeechDocument>,
+    file: impl Fn(&str, &str) -> Result<String, String>,
+    problem: &mut impl FnMut(String, String),
+) -> BTreeMap<(Language, String), Recording> {
+    let mut recordings = BTreeMap::new();
+    let Some(written) = written else {
+        return recordings;
+    };
+    for (at, recording) in written.recorded.iter().enumerate() {
+        let at = format!("speech.recorded[{at}]");
+        let tag = recording.language.as_str();
+        if !crate::config::language(&format!("{at}.language"), tag, problem) {
+            continue;
+        }
+        // A tag of another language would be said in English, as a profile of it is spoken to (D119).
+        let language = Language::of(Some(tag));
+        let primary = tag.split('-').next().unwrap_or_default();
+        if !language.tag().eq_ignore_ascii_case(primary) {
+            let tags: Vec<&str> = Language::ALL
+                .iter()
+                .map(|language| language.tag())
+                .collect();
+            problem(
+                format!("{at}.language"),
+                format!(
+                    "a recording is said instead of a text in a language of the node's messages, {}; found '{tag}'",
+                    tags.join(", ")
+                ),
+            );
+            continue;
+        }
+        let text = recording.text.trim();
+        if text.is_empty() {
+            problem(
+                format!("{at}.text"),
+                "a recording names the text it is said instead of".into(),
+            );
+            continue;
+        }
+        let checked = file(&recording.file, "a recording").and_then(|path| {
+            let extension = path
+                .rsplit_once('.')
+                .map(|(_, extension)| extension.to_ascii_lowercase());
+            let stored = SOUND_FILES
+                .iter()
+                .find(|(known, _, _)| Some(*known) == extension.as_deref());
+            match stored {
+                Some((_, container, codec)) => Ok(Recording {
+                    file: path,
+                    encoding: Encoding {
+                        container: container.parse().ok(),
+                        codec: codec.and_then(|codec| codec.parse().ok()),
+                    },
+                }),
+                None => {
+                    let known: Vec<String> = SOUND_FILES
+                        .iter()
+                        .map(|(known, _, _)| format!("`.{known}`"))
+                        .collect();
+                    Err(format!(
+                        "a recording is a sound file named {}",
+                        known.join(", ")
+                    ))
+                }
+            }
+        });
+        let recording = match checked {
+            Ok(recording) => recording,
+            Err(reason) => {
+                problem(format!("{at}.file"), reason);
+                continue;
+            }
+        };
+        let key = (language, String::from(text));
+        if recordings.contains_key(&key) {
+            problem(
+                format!("{at}.text"),
+                format!("'{text}' in '{language}' has a recording already"),
+            );
+            continue;
+        }
+        recordings.insert(key, recording);
+    }
+    recordings
 }
 
 /// The voices of the section, each checked; one with a problem is left out.
@@ -105,6 +235,7 @@ mod tests {
                     command: command.iter().map(|argument| (*argument).into()).collect(),
                 },
             )]),
+            recorded: Vec::new(),
         };
         let mut problems = Vec::new();
         let mut voices = voices(Some(&written), &mut |at, what| problems.push((at, what)));

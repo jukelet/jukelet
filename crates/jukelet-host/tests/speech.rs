@@ -1,7 +1,8 @@
 //! Speech through a node (F-ACT-11, row D3 of the plan for 0.3, D109): a message said on a station is formatted in
 //! the language of its active profile, made by the profile's voice, an engine the configuration names as a command,
 //! kept, and announced on the station's output; one whose sound cannot be made, or said to a profile without a voice,
-//! is said in the log.
+//! is said in the log. A recording of the configuration is said instead of its text, and the texts said without values
+//! are made ahead of time when the configuration changes.
 #![cfg(unix)]
 
 mod common;
@@ -10,6 +11,7 @@ use common::*;
 use jukelet_core::Event;
 use jukelet_core::announce::Unspoken;
 use jukelet_core::message::{Message, Value};
+use jukelet_host::config::parse;
 use jukelet_plugin_api::types::PlayableForm;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -170,4 +172,113 @@ fn the_time_a_sound_takes_to_make_is_time_it_waited_and_a_newer_one_of_its_kind_
         "{events:?}"
     );
     let _ = std::fs::remove_dir_all(&folder);
+}
+
+fn says(home: &mut Household, message: Message) {
+    home.node.say(
+        "demo".parse().unwrap(),
+        message,
+        "said".into(),
+        1,
+        Duration::from_secs(10),
+        None,
+    );
+    home.node.wait_for_speech(Duration::from_secs(10));
+}
+
+#[test]
+fn a_recording_is_said_instead_of_its_text_also_to_a_profile_without_a_voice() {
+    let folder = scratch("recorded");
+    std::fs::create_dir_all(folder.join("recordings")).unwrap();
+    std::fs::write(folder.join("recordings/teraz.wav"), b"RIFF\0\0\0\0WAVE").unwrap();
+    let recorded = |file: &str| {
+        format!(
+            "  recorded:\n    - {{ language: pl, text: 'Teraz gra: Kołysanka. ', file: {file} }}\n"
+        )
+    };
+    let written = document(WRITES, false) + &recorded("recordings/teraz.wav");
+    let mut home = household_in(&written, &folder, Simulators::default());
+    say(&mut home);
+    let (title, path) = sound(&home).expect("the output was handed the recording");
+    assert_eq!(title, "Teraz gra: Kołysanka.");
+    assert_eq!(
+        path,
+        folder.canonicalize().unwrap().join("recordings/teraz.wav")
+    );
+
+    // A recording whose file is not there is said in the log, and the voice says its text instead.
+    let written = document(WRITES, true) + &recorded("recordings/missing.wav");
+    let mut home = household_in(&written, &folder, Simulators::default());
+    home.node.use_speech_folder(folder.join("speech"));
+    home.node.take_log();
+    say(&mut home);
+    let said = home.node.take_log();
+    let missing = "the recording of 'Teraz gra: Kołysanka.' in 'pl', 'recordings/missing.wav', cannot be played: \
+                   there is no such file";
+    assert!(said.iter().any(|line| line == missing), "{said:?}");
+    let (_, path) = sound(&home).expect("the output was handed the voice's sound");
+    assert!(in_folder(&path, &folder.join("speech")), "{path:?}");
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+/// The texts of the sounds kept in `folder`.
+fn kept(folder: &Path) -> Vec<String> {
+    let mut texts: Vec<String> = (std::fs::read_dir(folder).into_iter().flatten())
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            entry
+                .path()
+                .extension()
+                .is_some_and(|extension| extension == "txt")
+        })
+        .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+        .filter_map(|made_of| made_of.rsplit('\n').next().map(str::to_owned))
+        .collect();
+    texts.sort();
+    texts
+}
+
+#[test]
+fn the_texts_said_without_values_are_made_ahead_of_time_when_the_configuration_changes() {
+    let here = scratch("ahead");
+    let sounds = here.join("speech");
+    let runs = here.join("runs");
+    let script = format!("echo >> '{}'; {WRITES}", runs.display());
+    let count = || std::fs::read_to_string(&runs).map_or(0, |runs| runs.lines().count());
+    let mut home = household(&document(&script, true));
+    home.node.use_speech_folder(sounds.clone());
+    home.node.pump();
+    home.node.wait_for_speech(Duration::from_secs(10));
+    assert_eq!(kept(&sounds), ["Ta stacja nie mówi, co gra."]);
+    assert_eq!(count(), 1);
+
+    // Said now, it is not made again.
+    says(&mut home, Message::new("station-does-not-say"));
+    let (title, path) = sound(&home).expect("the output was handed the sound");
+    assert_eq!(title, "Ta stacja nie mówi, co gra.");
+    assert!(in_folder(&path, &sounds), "{path:?}");
+    assert_eq!(count(), 1);
+
+    // A household that speaks English has its English sound made, and one whose text has a recording none.
+    let english = document(&script, true).replace("language: pl", "language: en");
+    let config = parse(&english, "home.yaml").unwrap();
+    home.node.apply(&config, &home.plugins).unwrap();
+    home.node.pump();
+    home.node.wait_for_speech(Duration::from_secs(10));
+    assert_eq!(
+        kept(&sounds),
+        [
+            "Ta stacja nie mówi, co gra.",
+            "This station does not say what it plays."
+        ]
+    );
+    assert_eq!(count(), 2);
+    let recorded = english.replace("language: en", "language: pl")
+        + "  recorded:\n    - { language: pl, text: 'Ta stacja nie mówi, co gra.', file: a.wav }\n";
+    let config = parse(&recorded, "home.yaml").unwrap();
+    home.node.apply(&config, &home.plugins).unwrap();
+    home.node.pump();
+    home.node.wait_for_speech(Duration::from_secs(10));
+    assert_eq!(count(), 2);
+    let _ = std::fs::remove_dir_all(&here);
 }

@@ -1,14 +1,15 @@
 //! Speech (F-ACT-11, row D3 of the plan for 0.3, D109): the configuration's voices, each the command of an engine the
 //! household installs; a profile's voice or the household's; and a message said on a station, which the core asks the
-//! host to make in the language and the voice of the station's active profile, or says it cannot speak there.
+//! host to make in the language and the voice of the station's active profile; and the recordings said instead of
+//! texts, which the host finds by the text it formats.
 
 use jukelet_core::announce::Unspoken;
 use jukelet_core::config::{Config, Problem, validate};
 use jukelet_core::message::{Language, Message, Value};
-use jukelet_core::speech::Voice;
+use jukelet_core::speech::{Recording, Voice};
 use jukelet_core::{Core, Effect, Event, Input, Output, Setup, StationSetup, SurfaceId};
 use jukelet_domain::id::ConfigKey;
-use jukelet_domain::playback::{Accepts, Scheme};
+use jukelet_domain::playback::{Accepts, Encoding, Scheme};
 use serde_json::{Value as Json, json};
 
 const DECK: SurfaceId = SurfaceId(1);
@@ -184,7 +185,7 @@ fn a_message_is_made_in_the_language_and_the_voice_of_the_station_s_active_profi
             output: key("speaker/one"),
             message: now_playing(),
             language: Language::Pl,
-            voice: key("gosia"),
+            voice: Some(key("gosia")),
             kind: "now-playing".into(),
             priority: 2,
             within_ms: 10_000,
@@ -208,25 +209,127 @@ fn a_message_is_made_in_the_language_and_the_voice_of_the_station_s_active_profi
 fn without_a_voice_or_when_its_sound_cannot_be_made_the_node_cannot_speak_now() {
     let config = config(json!({}), json!({}), json!({ "gosia": gosia() }));
     let mut core = start(&config);
+    // Without a voice the host is still asked: the text may have a recording, which only the host can tell.
     assert_eq!(
         say(&mut core),
-        [Output::Event(Event::NotSpoken {
+        [Output::Effect(Effect::Speak {
             output: key("speaker/one"),
+            message: now_playing(),
+            language: Language::En,
+            voice: None,
+            kind: "now-playing".into(),
+            priority: 2,
+            within_ms: 10_000,
             surface: Some(DECK),
-            reason: Unspoken::NoVoice,
         })]
     );
-    let outputs = core.step(Input::NotSaid {
-        output: key("speaker/one"),
-        surface: Some(DECK),
-        reason: Unspoken::NotMade("the voice's engine 'piper' cannot be started".into()),
-    });
+    for reason in [
+        Unspoken::NoVoice,
+        Unspoken::NotMade("the voice's engine 'piper' cannot be started".into()),
+    ] {
+        let outputs = core.step(Input::NotSaid {
+            output: key("speaker/one"),
+            surface: Some(DECK),
+            reason: reason.clone(),
+        });
+        assert_eq!(
+            outputs,
+            [Output::Event(Event::NotSpoken {
+                output: key("speaker/one"),
+                surface: Some(DECK),
+                reason,
+            })]
+        );
+    }
+}
+
+fn recorded(recorded: Json) -> Result<Config, Vec<(String, String)>> {
+    let mut document = document(json!({}), json!({}), json!({}));
+    document["speech"]["recorded"] = recorded;
+    let document = serde_json::from_value(document)
+        .map_err(|error| vec![(String::new(), error.to_string())])?;
+    validate(&document).map_err(|problems| {
+        (problems.into_iter())
+            .map(|Problem { path, message }| (path, message))
+            .collect()
+    })
+}
+
+fn stored(container: &str, codec: Option<&str>) -> Encoding {
+    Encoding {
+        container: container.parse().ok(),
+        codec: codec.and_then(|codec| codec.parse().ok()),
+    }
+}
+
+#[test]
+fn a_recording_is_a_sound_file_of_the_configuration_said_instead_of_a_text_in_a_language() {
+    let config = recorded(json!([
+        { "language": "pl", "text": " Dobranoc. ", "file": "./recordings/dobranoc.wav" },
+        { "language": "en-GB", "text": "Good night.", "file": "recordings/good-night.OPUS" },
+        { "language": "en", "text": "Dobranoc.", "file": "recordings/dobranoc.mp3" },
+    ]))
+    .expect("the recordings are valid");
     assert_eq!(
-        outputs,
-        [Output::Event(Event::NotSpoken {
-            output: key("speaker/one"),
-            surface: Some(DECK),
-            reason: Unspoken::NotMade("the voice's engine 'piper' cannot be started".into()),
-        })]
+        config.recordings.into_iter().collect::<Vec<_>>(),
+        [
+            (
+                (Language::En, "Dobranoc.".to_owned()),
+                Recording {
+                    file: "recordings/dobranoc.mp3".into(),
+                    encoding: stored("mp3", Some("mp3")),
+                }
+            ),
+            (
+                (Language::En, "Good night.".to_owned()),
+                Recording {
+                    file: "recordings/good-night.OPUS".into(),
+                    encoding: stored("ogg", Some("opus")),
+                }
+            ),
+            (
+                (Language::Pl, "Dobranoc.".to_owned()),
+                Recording {
+                    file: "recordings/dobranoc.wav".into(),
+                    encoding: stored("wav", None),
+                }
+            ),
+        ]
     );
+
+    let found = recorded(json!([
+        { "language": "de", "text": "Gute Nacht.", "file": "a.wav" },
+        { "language": "p!", "text": "Dobranoc.", "file": "a.wav" },
+        { "language": "pl", "text": "  ", "file": "a.wav" },
+        { "language": "pl", "text": "Dobranoc.", "file": "/home/a.wav" },
+        { "language": "pl", "text": "Dobranoc.", "file": "../a.wav" },
+        { "language": "pl", "text": "Dobranoc.", "file": "a.txt" },
+        { "language": "pl", "text": "Dobranoc.", "file": "a.wav" },
+        { "language": "pl", "text": "Dobranoc. ", "file": "b.wav" },
+    ]))
+    .unwrap_err();
+    let at: Vec<&str> = found.iter().map(|(at, _)| at.as_str()).collect();
+    assert_eq!(
+        at,
+        [
+            "speech.recorded[0].language",
+            "speech.recorded[1].language",
+            "speech.recorded[2].text",
+            "speech.recorded[3].file",
+            "speech.recorded[4].file",
+            "speech.recorded[5].file",
+            "speech.recorded[7].text",
+        ],
+        "{found:?}"
+    );
+    assert!(found[0].1.contains("en, pl"), "{found:?}");
+    assert!(
+        found[3]
+            .1
+            .contains("relative to the folder of the configuration"),
+        "{found:?}"
+    );
+    assert!(found[4].1.contains("no `..`"), "{found:?}");
+    assert!(found[5].1.contains("`.wav`"), "{found:?}");
+    assert!(found[6].1.contains("has a recording already"), "{found:?}");
 }
