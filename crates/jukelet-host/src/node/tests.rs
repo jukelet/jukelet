@@ -968,11 +968,12 @@ fn the_rule_log_is_kept_and_read_as_the_journal_of_blocked_interactions() {
     assert_eq!(other[0].position, 1002);
 }
 
-/// A rule asked for in `rules.log` gives also the actions of other rules that it held or refused.
+/// A rule asked for in `rules.log` gives also the actions of other rules that it held or refused, and the scenes one
+/// of whose steps it held or refused.
 #[test]
 fn the_rule_log_of_a_rule_has_what_it_held_for_other_rules() {
     use jukelet_api::rules::Log;
-    use jukelet_core::rule_log::{Entry, JOURNAL, Outcome, What};
+    use jukelet_core::rule_log::{Entry, JOURNAL, Outcome, Reason, Step, What};
     let config = parse(HOUSEHOLD, "home.yaml").unwrap();
     let plugins = Simulated::default();
     let mut node = Node::start(&config, &plugins, None).unwrap();
@@ -981,6 +982,8 @@ fn the_rule_log_of_a_rule_has_what_it_held_for_other_rules() {
         station: "home".parse().unwrap(),
         action: "volume.set".into(),
         outcome,
+        scene: None,
+        steps: Vec::new(),
     };
     let batch = [
         acted(Outcome::Done),
@@ -988,6 +991,20 @@ fn the_rule_log_of_a_rule_has_what_it_held_for_other_rules() {
             to: 25,
             rule: Some("quiet".parse().unwrap()),
         }),
+        What::Acted {
+            rule: "evening".parse().unwrap(),
+            station: "home".parse().unwrap(),
+            action: "scene.run".into(),
+            outcome: Outcome::Done,
+            scene: Some("good-night".parse().unwrap()),
+            steps: vec![Step {
+                action: "play".into(),
+                outcome: Outcome::Refused {
+                    reason: Reason::Restricted,
+                    rule: Some("no-songs".parse().unwrap()),
+                },
+            }],
+        },
     ]
     .into_iter()
     .map(|what| jukelet_core::storage::Write::Append {
@@ -1012,6 +1029,7 @@ fn the_rule_log_of_a_rule_has_what_it_held_for_other_rules() {
             .map(|entry| entry.position)
             .collect::<Vec<_>>()
     };
-    assert_eq!(of("evening"), [1, 2]);
+    assert_eq!(of("evening"), [1, 2, 3]);
     assert_eq!(of("quiet"), [2]);
+    assert_eq!(of("no-songs"), [3]);
 }

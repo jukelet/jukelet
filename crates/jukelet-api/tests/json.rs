@@ -539,7 +539,7 @@ fn the_blocked_interactions_of_a_station() {
 fn the_rule_log() {
     use jukelet_api::rules::{
         Confidence, Log, LogEntry, Logged, Outcome, RefusedBecause, RequestOutcome, Restricted,
-        RuleDid, Skipped,
+        RuleDid, SceneStep, Skipped,
     };
     assert_eq!(Log::NAME, "rules.log");
     assert_eq!(Log::KIND, Kind::Query);
@@ -576,6 +576,8 @@ fn the_rule_log() {
                             to: 30,
                             rule: Some(key("quiet")),
                         },
+                        scene: None,
+                        steps: Vec::new(),
                     },
                 },
                 LogEntry {
@@ -590,6 +592,8 @@ fn the_rule_log() {
                             reason: RefusedBecause::NoClock,
                             rule: None,
                         },
+                        scene: None,
+                        steps: Vec::new(),
                     },
                 },
                 LogEntry {
@@ -660,5 +664,41 @@ fn the_rule_log() {
               "what": { "kind": "request-done", "rule": "bell", "station": "hall", "request": "lights-off",
                         "outcome": { "result": "failed", "reason": "io: connection refused" } } }
         ], "more-after": 14 }),
+    );
+    // A scene a rule ran is one entry with its steps (D130).
+    is_written_as(
+        &LogEntry {
+            position: 15,
+            at: None,
+            confidence: None,
+            what: RuleDid::Acted {
+                rule: key("evening"),
+                station: key("hall"),
+                action: "scene.run".into(),
+                outcome: Outcome::Done,
+                scene: Some(key("good-night")),
+                steps: vec![
+                    SceneStep {
+                        action: "volume.set".into(),
+                        outcome: Outcome::Done,
+                    },
+                    SceneStep {
+                        action: "play".into(),
+                        outcome: Outcome::Refused {
+                            reason: RefusedBecause::Restricted,
+                            rule: Some(key("quiet")),
+                        },
+                    },
+                ],
+            },
+        },
+        json!({ "position": 15,
+                "what": { "kind": "acted", "rule": "evening", "station": "hall", "action": "scene.run",
+                          "outcome": { "result": "done" }, "scene": "good-night",
+                          "steps": [
+                              { "action": "volume.set", "outcome": { "result": "done" } },
+                              { "action": "play",
+                                "outcome": { "result": "refused", "reason": "restricted", "rule": "quiet" } }
+                          ] } }),
     );
 }

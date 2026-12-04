@@ -101,6 +101,36 @@ pub enum Target {
     /// Several steps under one press (F-ACT-15, ADR 0009), in the order written, at most [`MOST_STEPS`]. Only a
     /// gesture binds one; the placement or slot keeps its own target, which the step [`Step::Default`] does.
     Steps(Vec<Step>),
+    /// A one-off action that a rule does too (D101, D126): only a gesture binds one, as its action or a step of its
+    /// list, written there or by a scene.
+    Command(Command),
+}
+
+/// A one-off action of a station that a press and a rule both do, and that shows nothing of its own (D101, D126).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Command {
+    /// `playback.stop`: what plays on the station's output stops; with `after`, the station's timer `timer` starts
+    /// and stops it when it runs out, whatever plays then (D127).
+    Stop { after: Option<(Slug, u32)> },
+    /// `timer.start`: the station's timer of this name runs out after this many milliseconds, starting again if it
+    /// runs (D102).
+    StartTimer { timer: Slug, after_ms: u32 },
+    /// `timer.cancel`: the station's timer of this name stops without running out.
+    CancelTimer(Slug),
+    /// `http.request`: the configuration's HTTP request of this name is sent (F-ACT-4).
+    Request(ConfigKey),
+}
+
+impl Command {
+    /// The action as the configuration writes it in `do`.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Command::Stop { .. } => "playback.stop",
+            Command::StartTimer { .. } => "timer.start",
+            Command::CancelTimer(_) => "timer.cancel",
+            Command::Request(_) => "http.request",
+        }
+    }
 }
 
 /// The most steps one press runs (ADR 0009).

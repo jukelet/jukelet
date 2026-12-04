@@ -192,6 +192,14 @@ pub enum Confidence {
 }
 
 /// What a rule did, or what was done to it.
+/// A step of a scene that a rule ran, by its name in the configuration, and what became of it (D130).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct SceneStep {
+    pub action: String,
+    pub outcome: Outcome,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum RuleDid {
@@ -202,7 +210,8 @@ pub enum RuleDid {
         #[schemars(with = "String")]
         station: ConfigKey,
     },
-    /// One action of a rule that fired, by its name in the configuration (`volume.set`), and what became of it.
+    /// One action of a rule that fired, by its name in the configuration (`volume.set`), and what became of it. A
+    /// scene the rule ran (`scene.run`) is one entry, with the scene and what became of each of its steps (D130).
     Acted {
         #[schemars(with = "String")]
         rule: ConfigKey,
@@ -210,6 +219,11 @@ pub enum RuleDid {
         station: ConfigKey,
         action: String,
         outcome: Outcome,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(with = "Option<String>")]
+        scene: Option<ConfigKey>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        steps: Vec<SceneStep>,
     },
     /// A rule's schedule did not fire at the moment, in UTC as RFC 3339 writes it: the time was `uncertain`, or the
     /// moment was longer ago than its `catch-up` (`late`).

@@ -1192,6 +1192,8 @@ fn the_rule_log_keeps_what_the_rules_did_with_the_time_and_its_confidence() {
                         to: 25,
                         rule: Some(key("a-quiet-evening"))
                     },
+                    scene: None,
+                    steps: Vec::new(),
                 }
             ),
             entry(
@@ -1205,6 +1207,8 @@ fn the_rule_log_keeps_what_the_rules_did_with_the_time_and_its_confidence() {
                         reason: Reason::Restricted,
                         rule: Some(key("c-no-episodes-for-mia"))
                     },
+                    scene: None,
+                    steps: Vec::new(),
                 }
             ),
         ]
@@ -1264,6 +1268,8 @@ fn the_rule_log_says_a_timer_that_could_not_start_before_any_clock() {
                     reason: Reason::NoClock,
                     rule: None
                 },
+                scene: None,
+                steps: Vec::new(),
             },
         })
     );

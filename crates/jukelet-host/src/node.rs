@@ -862,13 +862,13 @@ impl Node {
         }
     }
 
-    /// Sends the configuration's HTTP request `request` that the rule `rule` asked for on `station` (F-ACT-4), on a
-    /// thread of its own, with the secrets it names, at most [`SENDING_AT_ONCE`] at a time; the answer is given to the
-    /// core as it comes. A request that cannot be sent is answered at once: a secret that is not set, a URL that is a
+    /// Sends the configuration's HTTP request `request` that the rule `rule`, or a press, asked for on `station`
+    /// (F-ACT-4, D126), on a thread of its own, with the secrets it names, at most [`SENDING_AT_ONCE`] at a time; the
+    /// answer is given to the core as it comes. A request that cannot be sent is answered at once: a secret that is not set, a URL that is a
     /// secret and not one a request may have, or too many on their way. The reason never holds a secret.
     fn send_request(
         &mut self,
-        rule: ConfigKey,
+        rule: Option<ConfigKey>,
         station: ConfigKey,
         request: ConfigKey,
     ) -> Option<Input> {
@@ -2169,16 +2169,22 @@ impl Node {
                             station,
                             request,
                             outcome,
-                        } => self.log.push(match outcome {
-                            RequestOutcome::Answered { status } => format!(
-                                "the request '{request}' of the rule '{rule}' on the station '{station}' was \
-                                 answered with HTTP {status}"
-                            ),
-                            RequestOutcome::Failed { reason } => format!(
-                                "the request '{request}' of the rule '{rule}' on the station '{station}' had no \
-                                 answer: {reason}"
-                            ),
-                        }),
+                        } => {
+                            let of = match rule {
+                                Some(rule) => format!("of the rule '{rule}'"),
+                                None => "of a press".into(),
+                            };
+                            self.log.push(match outcome {
+                                RequestOutcome::Answered { status } => format!(
+                                    "the request '{request}' {of} on the station '{station}' was answered with \
+                                     HTTP {status}"
+                                ),
+                                RequestOutcome::Failed { reason } => format!(
+                                    "the request '{request}' {of} on the station '{station}' had no answer: \
+                                     {reason}"
+                                ),
+                            })
+                        }
                         Event::RuleChainCut { rule, station } => self.log.push(format!(
                             "the rule '{rule}' was set off on the station '{station}' by rules that set one another \
                              off; it did not fire"

@@ -885,7 +885,6 @@ export interface components {
             /** Format: uint8 */
             to?: number | null;
         };
-        /** @description What a rule did, or what was done to it. */
         RuleDid: {
             /** @constant */
             kind: "fired";
@@ -897,7 +896,9 @@ export interface components {
             kind: "acted";
             outcome: components["schemas"]["Outcome"];
             rule: string;
+            scene?: string | null;
             station: string;
+            steps?: components["schemas"]["SceneStep"][];
         } | {
             /** @constant */
             kind: "schedule-skipped";
@@ -999,6 +1000,14 @@ export interface components {
             after?: number | null;
             rule?: string | null;
             station?: string | null;
+        };
+        /**
+         * @description What a rule did, or what was done to it.
+         *     A step of a scene that a rule ran, by its name in the configuration, and what became of it (D130).
+         */
+        SceneStep: {
+            action: string;
+            outcome: components["schemas"]["Outcome"];
         };
         /** @description `surface.screen`: what a surface shows now. */
         Screen: {

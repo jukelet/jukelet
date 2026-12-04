@@ -28,7 +28,7 @@ use jukelet_domain::id::Slug;
 use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::layout::{Cell, Direction, Grid, Page, Turn};
 use jukelet_domain::screen::{
-    Action, Gestures, Placement, Replay, Screen, ScreenId, SlotContent, Step, Target,
+    Action, Command, Gestures, Placement, Replay, Screen, ScreenId, SlotContent, Step, Target,
 };
 use jukelet_domain::tile::{
     Badge, BadgeKind, Corner, Icon, ImageRef, Live, OwnerMark, Tile, Widget,
@@ -211,6 +211,8 @@ pub(crate) enum Pressed {
     Previous,
     /// The key marks what the station's output plays as a favourite of the active profile, or takes the mark away.
     Favourite,
+    /// The key does a one-off action that a rule does too (D126).
+    Command(Command),
     /// The key shows this item, from this placement.
     Item {
         item: ItemId,
@@ -604,6 +606,7 @@ impl Navigation {
             Some(Target::Series(series)) => return Pressed::Series { series, origin },
             Some(Target::Explore(node)) => return Pressed::Explore { node, origin },
             Some(Target::Profile(profile)) => return Pressed::Profile { profile },
+            Some(Target::Command(command)) => return Pressed::Command(command),
             Some(Target::Action(Action::Volume { by })) => return Pressed::Volume { by },
             Some(Target::Action(Action::VolumeSet { percent })) => {
                 return Pressed::VolumeSet { percent };
@@ -1117,7 +1120,7 @@ fn tile(
         },
         // Composed by `shows`; a widget's own label and icon are what it shows while it has nothing to show.
         // Only a gesture binds a list of steps; the key shows what it stands for.
-        Some(Target::Widget(_) | Target::Steps(_)) | None => (None, None),
+        Some(Target::Widget(_) | Target::Steps(_) | Target::Command(_)) | None => (None, None),
     };
     let live = match target {
         _ if refused => Live::Refused,
