@@ -395,8 +395,8 @@ fn what_is_wrong_with_a_rule_is_said_where_it_is() {
         "rules.r.then.0.feedback.badge",
     );
     // A trigger does actions, not restrictions, and an action needs a trigger (F-RULE-7, D100); `tests/triggers.rs`
-    // checks the triggers themselves. What later rows bring is refused until then, rather than ignored: a spoken
-    // message (D4), a template (B4).
+    // checks the triggers themselves. What is written in a shape the rows do not read is refused rather than
+    // ignored: a spoken message that is not words by language (D4), a template beside the rule's own `then` (B4).
     at(
         json!({ "r": { "scope": "household", "when": { "time": "20:00" }, "then": deny } }),
         "rules.r.then.0.restrict",

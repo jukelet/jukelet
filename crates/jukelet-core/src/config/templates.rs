@@ -352,6 +352,10 @@ fn read(at: &str, written: &Value, problem: &mut impl FnMut(String, String)) -> 
             fine = false;
         }
     }
+    // An optional parameter the rule does not use is left out of the template: a household's template that takes the
+    // place of a built-in one need not use what a later release adds to it. A rule that gives it a value is told that
+    // the template has no such parameter.
+    parameters.retain(|name, parameter| used.contains_key(name) || !parameter.optional);
     for name in parameters.keys() {
         if !used.contains_key(name) {
             let message = "the template's rule does not use this parameter".into();

@@ -1467,14 +1467,16 @@ rules:
     `say`). It may have a `default`, or `optional: true`, and a number or a
     duration `min` and `max`. Only the shape of a value is checked against its type; what it means, as whether a
     profile exists, is checked in the rule made, as in any rule.
-  - `rule` is a rule without `scope`. A value of it that is a text `$<parameter>` is a hole, which the parameter's
-    value fills whole; `$rule` is the name of the rule's key, without a pack's namespace, which names a counter
-    that is the rule's own. A hole is a
-    whole value, never part of a text. A hole of an optional parameter that is not given leaves out the field or the
-    entry of a list it stands for. Every hole names a parameter, and every parameter is used.
+  - `rule` is a rule without `scope`. A value of it that is a text `$<parameter>` is a hole, which the parameter's value
+    fills whole; `$rule` is the name of the rule's key, without a pack's namespace, which names a counter that is the
+    rule's own. A hole is a whole value, never part of a text. A hole of an optional parameter that is not given leaves
+    out the field or the entry of a list it stands for. Every hole names a parameter, and every parameter is used, but
+    for an optional one, which the template then does not have: a household's template that takes the place of a
+    built-in one need not use what a later release adds to it, and a rule that gives such a parameter is told the
+    template has none.
   - A template of the household with the name of a built-in one merges with it as any value of a lower layer does
     (ADR 0005): it may change a parameter or the rule, and `$remove: true` takes a parameter away.
-- Not built: the form description that the panel shows (0.5), and a message a template says (`say`, row D4).
+- Not built: the form description that the panel shows (0.5).
 
 ### Messages as built
 
@@ -1581,13 +1583,13 @@ speech:
   `docs/CLI.md`); paths and model names are the household's.
 - **Made ahead of time** (ADR 0021, NF-OFF-1): when the node starts, when its configuration changes and when it is given
   its state folder, it asks its engines for the sound of every core message that takes no values and of the words of
-  every rule's feedback (`say`, "Rules as built"), in each voice and language of the profiles its stations can be
-  switched to, except the texts whose recording can be played then: a recording's file removed later is said by the
-  voice, whose engine makes its sound when it is said. These sounds are made at low priority: a sound to be said goes
-  first, and stops the engine of one made ahead, which is made again after it. A newer batch replaces the one before,
-  whose sounds not yet begun are not made. The sounds of the last batch are kept beside the 200 above and are never the
-  ones that go first. Why a sound made ahead failed is said in the log once in a batch, a recording that cannot be
-  played when it is new, and the node goes on.
+  every rule's feedback (`say`, "Rules as built") for the profiles the rule may bind, in each voice and language of the
+  profiles its stations can be switched to, except the texts whose recording can be played then: a recording's file
+  removed later is said by the voice, whose engine makes its sound when it is said. These sounds are made at low
+  priority: a sound to be said goes first, and stops the engine of one made ahead, which is made again after it. A newer
+  batch replaces the one before, whose sounds not yet begun are not made. The sounds of the last batch are kept beside
+  the 200 above and are never the ones that go first. Why a sound made ahead failed is said in the log once in a batch,
+  a recording that cannot be played when it is new, and the node goes on.
 - What says a message: a press that a rule refuses, with the words of its feedback (row D4). Not built yet: a press of
   "what's this song?" (row D4); `Node::say` says one for now.
 

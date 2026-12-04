@@ -1072,20 +1072,34 @@ impl Node {
             return;
         };
         let profiles = (self.config.stations.iter())
-            .flat_map(|station| station.profiles.selectable())
-            .filter_map(|profile| {
+            .flat_map(|station| {
+                (station.profiles.selectable().iter()).map(move |profile| (station, profile))
+            })
+            .filter_map(|(station, profile)| {
                 let voice = profile.voice.as_ref()?;
                 let voice = self.config.voices.get(voice)?;
-                Some((voice, Language::of(profile.language.as_deref())))
+                Some((
+                    station,
+                    profile,
+                    voice,
+                    Language::of(profile.language.as_deref()),
+                ))
             });
         let mut jobs: Vec<Job<Sound>> = Vec::new();
-        for (voice, language) in profiles {
+        for (station, profile, voice, language) in profiles {
             let fixed = crate::messages::keys(language).unwrap_or_default();
             let fixed = (fixed.into_iter())
                 .filter(|(_, values)| values.is_empty())
                 .map(|(key, _)| Message::new(key));
-            // So are the household's words that its rules say when they refuse a press (F-RULE-5).
+            // So are the household's words that its rules say when they refuse a press (F-RULE-5), to the profiles they
+            // may bind: a rule of an output binds whatever plays there.
             let words = (self.config.rules.iter())
+                .filter(|rule| match &rule.scope {
+                    jukelet_core::rules::Scope::Profile(key) => *key == profile.key,
+                    jukelet_core::rules::Scope::Station(key) => *key == station.key,
+                    jukelet_core::rules::Scope::Household
+                    | jukelet_core::rules::Scope::Output(_) => true,
+                })
                 .flat_map(|rule| rule.restrictions.iter())
                 .filter_map(|restriction| restriction.feedback.say.get(&language))
                 .map(|words| {

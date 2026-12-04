@@ -80,7 +80,7 @@ fn every_built_in_template_makes_a_rule_the_node_reads() {
     assert!(config.is_ok(), "{:?}", config.err());
 
     // `config show` shows the rules the templates make.
-    let layers = Layers::new().with(Layer::Files, "home.yaml", document);
+    let layers = Layers::new().with(Layer::Files, "home.yaml", document.clone());
     let effective = layers.effective().unwrap();
     let rules = &effective.document()["rules"];
     assert_eq!(
@@ -228,7 +228,6 @@ fn a_template_of_the_household_may_take_the_place_of_a_built_in_one() {
     parameters:
       items: { $remove: true }
       types: { $remove: true }
-      say: { $remove: true }
     rule:
       then:
         - restrict: { play: deny }
@@ -240,12 +239,24 @@ rules:
     with: { from: "21:00", until: "06:30" }
 "#,
     );
-    let layers = Layers::new().with(Layer::Files, "home.yaml", document);
+    let layers = Layers::new().with(Layer::Files, "home.yaml", document.clone());
     assert!(layers.config().is_ok(), "{:?}", layers.config().err());
     let effective = layers.effective().unwrap();
     assert_eq!(
         effective.document()["rules"]["night"]["then"],
         json!([ { "restrict": { "play": "deny" }, "feedback": { "badge": "lock" } } ])
+    );
+    // Its rule does not use `say`, which the release's template has: it need not remove it, and a rule that gives it
+    // is told that the template has no such parameter.
+    let said = problems(&document.replace(
+        r#"with: { from: "21:00", until: "06:30" }"#,
+        r#"with: { from: "21:00", until: "06:30", say: { pl: "Dobranoc." } }"#,
+    ));
+    assert!(
+        said.iter()
+            .any(|problem| problem.contains("rules.night.with.say")
+                && problem.contains("the template has no parameter `say`")),
+        "{said:?}"
     );
 }
 
