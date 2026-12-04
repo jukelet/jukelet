@@ -1,6 +1,6 @@
 # 0024. Internationalisation
 
-- Status: accepted (2026-12-03, by the project owner)
+- Status: accepted (2026-12-03, by the project owner); its portable core changed by ADR 0034 (2026-12-04)
 - Date: 2026-11-29
 - Requirements: NF-I18N-1, F-WEB-5, F-ACT-10, F-ACT-11, F-EXP-4, F-PLG-3, F-TILE-2; decision C-17
 

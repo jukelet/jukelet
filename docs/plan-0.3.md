@@ -60,7 +60,8 @@ kept their numbers, which ADRs 0032 and 0033 cite.
 While several sessions work on 0.3 at once (section 3, "Work in parallel"), each takes the numbers of its new
 decisions from a block of its own, so that two sessions do not give one number twice: the track of rules D95 to
 D104, the track of time, counters and voice D105 to D114, the track of exploration D115 to D124. A block that runs
-out is extended past the highest block given.
+out is extended past the highest block given: on 2026-12-04 the track of rules went on with D125 to D134, and the
+track of the devices took D135 to D144.
 
 On 2026-12-01 the owner took the Stream Deck Plus out of 0.3: "nie mam sprzętu więc musi wylecieć" (I do not have
 the hardware, so it has to go). The State of D39 says what that settles.
@@ -99,6 +100,7 @@ On 2026-12-03 the owner took the remaining decisions as recommended and opened 0
 | D106 | Which items a counter counts, whether a repeat counts, whether an automatic start counts, and how a condition names a counter: the draft writes `counts: { category: stories, automatic-starts: false }`, and nothing defines a category | The item filter of D95 (`items`, `types`) in `counts`; every listening counts, a repeat of an item too; items that started by themselves (a queue going on, the next episode) count unless the rule writes `automatic-starts: false`, so that a folder played as a queue does not pass the limit; a counter's name is unique in the household, and a condition `{ counter: <name>, at-least: <n> }` in any rule reads it for the profile that acts | B3 | decided by the owner on 2026-12-04: the D95 filter, unique names, every listening counts (not the PoC's "each other story once"), automatic starts count unless written otherwise |
 | D107 | When an item counts, and what the grace period does: the row says "an increment taken back when the item is replaced in time"; the PoC counts a story only after it played for its grace period (180 s), so that a mistake made while the limit is already almost reached can still be corrected | As the PoC: an item counts once it has been audible for the rule's `grace`, time paused or interrupted not included; one that ends before that, in any way (replaced, stopped, taken over, failed, or ended by itself), does not count. Without `grace` it counts when it becomes audible. | B3 | decided by the owner on 2026-12-04: as the PoC, short items that end within the grace period included |
 | D108 | A counter's window, whose it is, and how it is read and reset | `window: day`, on the household date of the time service (ADR 0018, ADR 0033): under an uncertain time the date does not move, so the count does not reset, and it resets once when a trusted time brings another date (S-27). A counter is the profile's whose session plays the item, also in a rule of the household. `rules.explain` says each counter of the profile with its count today and the `at-least` values the rules compare it with (the PoC's "today 0 of 1"); the API's command `counters.reset` and the CLI set one to 0 for today. The PoC's "no limit" is a rule left out | B3 | decided by the owner on 2026-12-04: as recommended |
+| D125 | Where messages are formatted (D36, ADR 0024): row D3 found on 2026-12-04 that the `fluent` crates need `std`, so no Fluent crate builds for the core's targets; ICU4X's `icu_plurals` 2.4 does | Format on hosts only: the core says a message key and its values, the host formats with the `fluent` crates. The Embedded variant (E1), when it is built, compiles the core's own messages into its firmware and formats them with a small `no_std` formatter on ICU4X's plural rules; messages of the household, of packs and of plugins, and speech, are marked unsupported there. ADR 0034 records it and changes ADR 0024's portable core | D3 | decided by the owner on 2026-12-04: as recommended ("D3 ok"); ADR 0034 accepted with it |
 | D115 | How a placement names a tree written in the section `trees` (F-EXP-3, ADR 0016): the same `explore:` as a source's tree (D49), or a field of its own | `explore: <tree>[/<node key>]`, as for a source: one way to name a tree, one kind of screen (`@tree/<tree>/<node key>`). Against: a source and a tree cannot share a key, which the configuration refuses. For: no second address for the same thing | E2 | decided by the owner on 2026-12-03: as recommended |
 | D116 | What a listing of a configured tree lists besides items: ADR 0016 names a "source query" without its shape; the draft of `config-schema.md` has `query: { tags, language }`, which no contract function takes | The owner wants a listing to join several sources on one screen ("podcasty biznesowe z kilku źródeł, ale łączące się na jednym ekranie"). A listing has `from`, nodes of sources' trees written as in `explore` (`<source>/<node key>`), whose entries it shows together with its `items`; in the order of `from` unless it says `order: newest`, the newest first by the day of release, those without one last. A free query that a source runs needs a function of the contract and waits for a source that needs it | E2 | decided by the owner on 2026-12-03: `from` with the order to choose, as in the first sentence |
 | D117 | How the nodes and entries of trees are cached (F-EXP-9, NF-OFF-3): one rule for every source, or a lifetime per source | As the cache of A3: what a node listed is kept on the card and shown at once, also offline and after a restart, and the source is asked again behind it each time the node is opened, its answer replacing what was kept when it differs; what is not used for 30 days is dropped (D43). Against: a source asked on every opening. For: one rule, and no lifetime to choose for each source | E3 | decided by the owner on 2026-12-04: as recommended |
@@ -122,19 +124,22 @@ Rows that need a device are built without it first, where they can be, and tried
 and D3 of `plan-0.2.md` were: the code and its tests against the simulated output and the simulated speaker in one
 pull request, the run on the device recorded in section 4 afterwards. The column Hardware says "later" for the part
 that waits for the device. On 2026-12-03 the owner put every run on the Sonos speaker and the Stream Deck XL after
-the rest of the work.
+the rest of the work. On 2026-12-04 the owner let the measurements of D1 and the run of D2 on the speaker go ahead
+now ("pomiary na sprzęcie mogą iść teraz", the measurements on the hardware can go now), with the owner beside the
+devices; the run by hand of G2 stays last.
 
 #### Work in parallel
 
-From 2026-12-03 three sessions work on 0.3 at once (the owner's plan), each on a track of rows in its order; one of
-them, the lead, also keeps this plan, answers the others' questions of order and scope, and says when a row that
-another track waits for has landed.
+From 2026-12-03 three sessions work on 0.3 at once, and from 2026-12-04 a fourth beside the devices (the owner's plan),
+each on a track of rows in its order; one of them, the lead, also keeps this plan, answers the others' questions of
+order and scope, and says when a row that another track waits for has landed.
 
 | Track | Rows, in order | Waits for |
 |---|---|---|
 | Rules (the lead) | this plan's corrections, B1, B2, C1, B4, B5, then G3, G1, G4 | B4 for B3 |
 | Time, counters, voice | A4, D2, B3, D3, C2, D4 | B3 for B1's section `rules`; D4 for B4 |
 | Exploration | E1a, E1b, E2, E3, E4, E5, B6 | E5 and B6 for B1 |
+| The devices (from 2026-12-04) | D1, the run of D2 on the Sonos speaker, then G2 with the lead | G2 for the rest of 0.3 |
 
 What the tracks share, and how they keep out of each other's way:
 
