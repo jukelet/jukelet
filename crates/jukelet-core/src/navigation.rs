@@ -1155,7 +1155,6 @@ fn owner(lead: &Lead, playback: OnOutput<'_>) -> Option<Badge> {
     })
 }
 
-/// What a key that stands for `target` looks like now, with the label and the icon its placement gives.
 /// The rule that closes `item` to the active profile with the badge `limit` (D145): one that denies the item itself, as
 /// a press on it would be refused, or, for a collection, every item it lists, or the container it lists the entries of.
 /// A collection of favourites, which changes with every mark, is never closed so. A denial with another badge shows
@@ -1213,6 +1212,7 @@ fn closed_screen(
     first
 }
 
+/// What a key that stands for `target` looks like now, with the label and the icon its placement gives.
 fn tile(
     target: Option<&Target>,
     label: &str,

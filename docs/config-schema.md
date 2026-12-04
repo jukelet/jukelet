@@ -1231,7 +1231,7 @@ rules:
     (they count by default).
   - It counts the items a profile played: each session belongs to the profile that started it. Every listening counts,
     a repeat too (D106).
-  - `grace`, a whole number with `s` or `ms` up to `3600s`, is how long an item must be heard before it counts; time
+  - `grace`, a whole number with `ms`, `s` or `m` up to `3600s`, is how long an item must be heard before it counts; time
     paused or interrupted by an announcement is not heard, and an item that ends before that, replaced, stopped or at
     its end, does not count (D107). Without it, an item counts as soon as it is heard. `grace` without `counter` is an
     error.
@@ -1367,13 +1367,14 @@ rules:
   ```
 
   - `parameters` names each parameter (lower-case letters, digits and hyphens, not `rule`) with its `type`: `number`
-    (a whole number), `boolean`, `duration` (`500ms`, `90s`, `20m`, `2h`, up to a day), `time` (`HH:MM`), `item` (an
+    (a whole number), `boolean`, `duration` (`90s`, `20m`, `2h`, up to a day), `time` (`HH:MM`), `item` (an
     item as a placement's `item` writes it), `items` (a list of them), `types` (a list of item types), `days` (a list
     of `mon` to `sun`), `profile` and `key` (a key). It may have a `default`, or `optional: true`, and a number or a
     duration `min` and `max`. Only the shape of a value is checked against its type; what it means, as whether a
     profile exists, is checked in the rule made, as in any rule.
   - `rule` is a rule without `scope`. A value of it that is a text `$<parameter>` is a hole, which the parameter's
-    value fills whole; `$rule` is the key of the rule made, which names a counter that is the rule's own. A hole is a
+    value fills whole; `$rule` is the name of the rule's key, without a pack's namespace, which names a counter
+    that is the rule's own. A hole is a
     whole value, never part of a text. A hole of an optional parameter that is not given leaves out the field or the
     entry of a list it stands for. Every hole names a parameter, and every parameter is used.
   - A template of the household with the name of a built-in one merges with it as any value of a lower layer does
