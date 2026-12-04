@@ -12,7 +12,8 @@
 //!
 //! Sounds may be asked for ahead of time ([`Speech::ahead`]): those of the texts the node says without values, made
 //! when the configuration changes so that they are there when they are said, also offline (ADR 0021, NF-OFF-1). They
-//! are made after every sound asked for to be said, and are kept beside the [`KEPT`] others.
+//! are made after every sound asked for to be said: one asked for while a sound is made ahead stops its engine, and
+//! that sound is made again after it. They are kept beside the [`KEPT`] others.
 
 use jukelet_core::message::Language;
 use jukelet_core::speech::{LANGUAGE, OUTPUT, TEXT, Voice};
@@ -21,7 +22,7 @@ use std::collections::{BTreeSet, VecDeque};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -32,6 +33,9 @@ pub const TIMEOUT: Duration = Duration::from_secs(60);
 /// How many sounds are kept at most, apart from those made ahead of time. A sound of a sentence is some hundred
 /// kilobytes.
 pub const KEPT: usize = 200;
+
+/// Why a sound made ahead of time was stopped: a sound to be said was asked for, and it is made again after it.
+const GAVE_WAY: &str = "it gave way to a sound to be said";
 
 /// How often a running engine is looked at.
 const LOOK: Duration = Duration::from_millis(20);
@@ -85,6 +89,9 @@ pub struct Speech<T> {
     made: (mpsc::Sender<Made<T>>, mpsc::Receiver<Made<T>>),
     /// The names of the sounds of the last jobs asked for ahead of time, which are kept beside the [`KEPT`] others.
     pinned: Arc<Mutex<BTreeSet<String>>>,
+    /// How many jobs asked for with [`Speech::ask`] the thread has not begun: while there is one, an engine making a
+    /// sound ahead of time is stopped, so that a sound to be said waits for no such sound.
+    to_say: Arc<AtomicUsize>,
     /// How many jobs were asked for whose sound the node has not taken yet.
     waiting: usize,
 }
@@ -112,6 +119,7 @@ impl<T: Send + 'static> Speech<T> {
             jobs: None,
             made: mpsc::channel(),
             pinned: Arc::default(),
+            to_say: Arc::default(),
             waiting: 0,
         }
     }
@@ -131,8 +139,9 @@ impl<T: Send + 'static> Speech<T> {
     }
 
     /// Asks for the sounds of jobs ahead of time, after every job asked for with [`Speech::ask`], even one asked for
-    /// later; what came of them is among what [`Speech::take`] gives. Their sounds, and no longer those of the jobs
-    /// asked for ahead of time before, are kept beside the [`KEPT`] others.
+    /// later, which stops the engine of one being made and has it made again afterwards; what came of them is among
+    /// what [`Speech::take`] gives. Their sounds, and no longer those of the jobs asked for ahead of time before, are
+    /// kept beside the [`KEPT`] others.
     pub fn ahead(&mut self, jobs: Vec<Job<T>>) {
         let names = (jobs.iter())
             .map(|job| name(&made_of(&job.voice, job.language, &job.text)))
@@ -158,6 +167,9 @@ impl<T: Send + 'static> Speech<T> {
                 Err(reason) => return self.failed(job, reason),
             },
         };
+        if !ahead {
+            self.to_say.fetch_add(1, Ordering::AcqRel);
+        }
         let sent = Sent {
             folder,
             create: !self.temporary,
@@ -175,18 +187,24 @@ impl<T: Send + 'static> Speech<T> {
         let (jobs, taken) = mpsc::channel::<Sent<T>>();
         let made = self.made.0.clone();
         let pinned = self.pinned.clone();
+        let to_say = self.to_say.clone();
         let started = std::thread::Builder::new()
             .name("jukelet-speech".into())
-            .spawn(move || work(&taken, &made, &pinned));
+            .spawn(move || work(&taken, &made, &pinned, &to_say));
         match started {
             Ok(_) => {
                 let _ = jobs.send(sent);
                 self.jobs = Some(jobs);
             }
-            Err(error) => self.failed(
-                sent.job,
-                format!("the thread of the speech engines did not start: {error}"),
-            ),
+            Err(error) => {
+                if !sent.ahead {
+                    self.to_say.fetch_sub(1, Ordering::AcqRel);
+                }
+                self.failed(
+                    sent.job,
+                    format!("the thread of the speech engines did not start: {error}"),
+                );
+            }
         }
     }
 
@@ -255,6 +273,7 @@ fn work<T>(
     taken: &mpsc::Receiver<Sent<T>>,
     made: &mpsc::Sender<Made<T>>,
     pinned: &Mutex<BTreeSet<String>>,
+    to_say: &AtomicUsize,
 ) {
     let mut said = VecDeque::new();
     let mut ahead = VecDeque::new();
@@ -268,15 +287,19 @@ fn work<T>(
         for sent in taken.try_iter() {
             ahead_or_said(sent, &mut said, &mut ahead);
         }
-        let Some(Sent {
+        let Some(sent) = said.pop_front().or_else(|| ahead.pop_front()) else {
+            continue;
+        };
+        if !sent.ahead {
+            to_say.fetch_sub(1, Ordering::AcqRel);
+        }
+        let give_way = || sent.ahead && to_say.load(Ordering::Acquire) > 0;
+        let Sent {
             folder,
             create,
             job,
             ..
-        }) = said.pop_front().or_else(|| ahead.pop_front())
-        else {
-            continue;
-        };
+        } = &sent;
         let skipped = !job.wanted.load(Ordering::Acquire);
         let result = match skipped {
             true => Err("it was no longer wanted".into()),
@@ -287,13 +310,14 @@ fn work<T>(
                     .clone();
                 let making = || {
                     make_in(
-                        &folder,
-                        create,
+                        folder,
+                        *create,
                         &job.voice,
                         job.language,
                         &job.text,
                         TIMEOUT,
                         &pinned,
+                        &give_way,
                     )
                 };
                 // A job that fails in an unforeseen way is still answered, so that the node is not left waiting.
@@ -301,7 +325,11 @@ fn work<T>(
                     .unwrap_or_else(|_| Err("making the sound failed unexpectedly".into()))
             }
         };
-        let then = job.then;
+        if result.as_ref().is_err_and(|reason| reason == GAVE_WAY) {
+            ahead.push_front(sent);
+            continue;
+        }
+        let then = sent.job.then;
         if made
             .send(Made {
                 result,
@@ -370,11 +398,14 @@ pub fn make(
         text,
         timeout,
         &BTreeSet::new(),
+        &|| false,
     )
 }
 
-/// As [`make`], making `folder` only where `create` says so, otherwise a folder that is not there is a failure, and
-/// keeping the sounds named in `pinned` beside the [`KEPT`] others.
+/// As [`make`], making `folder` only where `create` says so, otherwise a folder that is not there is a failure,
+/// keeping the sounds named in `pinned` beside the [`KEPT`] others, and stopping the engine with [`GAVE_WAY`] once
+/// `give_way` says so.
+#[allow(clippy::too_many_arguments)]
 fn make_in(
     folder: &Path,
     create: bool,
@@ -383,6 +414,7 @@ fn make_in(
     text: &str,
     timeout: Duration,
     pinned: &BTreeSet<String>,
+    give_way: &dyn Fn() -> bool,
 ) -> Result<PathBuf, String> {
     let made_of = made_of(voice, language, text);
     let name = name(&made_of);
@@ -411,7 +443,7 @@ fn make_in(
     let partial = Partial(Some(folder.join(format!("{name}.partial.wav"))));
     let path = partial.0.as_deref().unwrap_or(folder);
     let _ = std::fs::remove_file(path);
-    run(voice, language, text, path, timeout)?;
+    run(voice, language, text, path, timeout, give_way)?;
     if !is_wav(path) {
         return Err("the voice's engine wrote no WAV file where it was asked to".into());
     }
@@ -527,13 +559,14 @@ fn filled(voice: &Voice, language: Language, text: &str, output: &str) -> Vec<St
         .collect()
 }
 
-/// Runs the voice's engine to write the sound of `text` to `output`.
+/// Runs the voice's engine to write the sound of `text` to `output`, stopping it once `give_way` says so.
 fn run(
     voice: &Voice,
     language: Language,
     text: &str,
     output: &Path,
     timeout: Duration,
+    give_way: &dyn Fn() -> bool,
 ) -> Result<(), String> {
     let filled = filled(voice, language, text, &output.to_string_lossy());
     let Some((program, arguments)) = filled.split_first() else {
@@ -595,6 +628,10 @@ fn run(
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
+            Ok(None) if give_way() => {
+                stop(&mut child);
+                return Err(GAVE_WAY.into());
+            }
             Ok(None) if Instant::now() < until => std::thread::sleep(LOOK),
             Ok(None) => {
                 stop(&mut child);
@@ -939,6 +976,7 @@ mod tests {
             "Inny.",
             TIMEOUT,
             &BTreeSet::new(),
+            &|| false,
         );
         assert!(said.unwrap_err().ends_with("is gone"));
         assert!(
@@ -984,8 +1022,16 @@ mod tests {
         let here = scratch("ahead");
         let mut speech = Speech::new();
         speech.keep_in(here.join("sounds"));
-        // The first job keeps the thread busy while the others are asked for.
-        let slow = voice(&here, &format!("sleep 1; {WRITES}"));
+        // The first job keeps the thread busy, the first time far longer than the test waits, while the others are
+        // asked for: the sound to be said stops it, and it is made again after that sound.
+        let slept = here.join("slept");
+        let slow = voice(
+            &here,
+            &format!(
+                "if [ ! -e '{}' ]; then : > '{0}'; sleep 30; fi; {WRITES}",
+                slept.display()
+            ),
+        );
         let voice = voice(&here, WRITES);
         let job = |voice: &Voice, text: &str, then: &'static str| Job {
             voice: voice.clone(),
@@ -1007,8 +1053,9 @@ mod tests {
         let made = speech.wait(Duration::from_secs(10));
         assert_eq!(
             made.iter().map(|made| made.then).collect::<Vec<_>>(),
-            ["ahead 1", "said", "ahead 2", "ahead 3"]
+            ["said", "ahead 1", "ahead 2", "ahead 3"]
         );
+        assert_eq!(runs(&here), 5, "the first one was made twice");
         assert!(made.iter().all(|made| made.result.is_ok()));
         // Those asked for ahead last are kept beside the others; the first no longer is.
         let pinned = speech.pinned.lock().unwrap().clone();

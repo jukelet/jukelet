@@ -73,13 +73,13 @@ pub fn check(files: &Path, managed: Option<&Path>) -> Said {
                     ))
                 })
                 .collect();
-            // So is a recording that cannot be played: the voice says its text instead (F-ACT-11).
+            // So is a recording that cannot be played: a profile's voice says its text instead (F-ACT-11).
             let unplayed: String = (config.recordings.iter())
                 .filter_map(|((language, text), recording)| {
                     let reason = jukelet_host::speech::recording(&folder, &recording.file).err()?;
                     Some(format!(
-                        "jukelet: the recording of '{text}' in '{language}', '{}', cannot be played, and the voice \
-                         says its text instead: {reason}\n",
+                        "jukelet: the recording of '{text}' in '{language}', '{}', cannot be played, and its text \
+                         is said in the profile's voice instead, if it has one: {reason}\n",
                         recording.file
                     ))
                 })

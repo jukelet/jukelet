@@ -259,7 +259,7 @@ fn the_texts_said_without_values_are_made_ahead_of_time_when_the_configuration_c
     assert!(in_folder(&path, &sounds), "{path:?}");
     assert_eq!(count(), 1);
 
-    // A household that speaks English has its English sound made, and one whose text has a recording none.
+    // A household that speaks English has its English sound made.
     let english = document(&script, true).replace("language: pl", "language: en");
     let config = parse(&english, "home.yaml").unwrap();
     home.node.apply(&config, &home.plugins).unwrap();
@@ -273,12 +273,38 @@ fn the_texts_said_without_values_are_made_ahead_of_time_when_the_configuration_c
         ]
     );
     assert_eq!(count(), 2);
+
+    // A text whose recording cannot be played is said by the voice, so its sound is made ahead as well; the log says
+    // so once, not at each change.
+    std::fs::remove_dir_all(&sounds).unwrap();
     let recorded = english.replace("language: en", "language: pl")
         + "  recorded:\n    - { language: pl, text: 'Ta stacja nie mówi, co gra.', file: a.wav }\n";
     let config = parse(&recorded, "home.yaml").unwrap();
-    home.node.apply(&config, &home.plugins).unwrap();
+    let unplayable = |log: Vec<String>| {
+        (log.iter())
+            .filter(|line| line.contains("cannot be played"))
+            .count()
+    };
+    home.node.take_log();
+    for told in [1, 0] {
+        home.node.apply(&config, &home.plugins).unwrap();
+        home.node.pump();
+        home.node.wait_for_speech(Duration::from_secs(10));
+        assert_eq!(unplayable(home.node.take_log()), told);
+    }
+    assert_eq!(kept(&sounds), ["Ta stacja nie mówi, co gra."]);
+    assert_eq!(count(), 3);
+
+    // One whose recording can be played has none made.
+    let folder = here.join("config");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("a.wav"), b"RIFF\0\0\0\0WAVE").unwrap();
+    let mut home = household_in(&recorded, &folder, Simulators::default());
+    let other = here.join("speech-recorded");
+    home.node.use_speech_folder(other.clone());
     home.node.pump();
     home.node.wait_for_speech(Duration::from_secs(10));
-    assert_eq!(count(), 2);
+    assert_eq!(kept(&other), Vec::<String>::new());
+    assert_eq!(count(), 3);
     let _ = std::fs::remove_dir_all(&here);
 }
