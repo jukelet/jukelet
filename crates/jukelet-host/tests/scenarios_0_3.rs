@@ -122,7 +122,8 @@ fn offline_tile(icon: Option<&str>, label: &str, live: Live) -> Option<Image> {
 
 /// The household of the tests, the stories of Strażak Sam limited to three a day for the family, counted as soon as
 /// they are heard. Strażak Sam is a file on a server of the local network, `files`, as the lullabies are; the radio
-/// station is on the internet, as a Spotify tile is (D38).
+/// station is on the internet, as a Spotify tile is (D38). The album is a service's, which the simulated output does
+/// not play in any case, so it is neither offline nor a stand-in for one.
 fn evening() -> String {
     format!(
         "{HOUSEHOLD}household: {{ timezone: Europe/Warsaw }}\n{}",
@@ -258,7 +259,7 @@ fn s_16_evening_without_internet() {
     );
     assert_eq!(key(&plugins, RADIO), offline("Radio", Live::Idle));
 
-    // Lullabies from files play, and count; the radio gives its feedback at once.
+    // The stories from files play, and count; the radio gives its feedback at once.
     assert!(played(&press(&mut node, &plugins, SAM)));
     assert_eq!(stories_today(&node), 2);
     let radio = press(&mut node, &plugins, RADIO);
@@ -291,12 +292,18 @@ fn half_past_one() -> String {
 }
 
 /// A node over the state database of `folder` with the clock given.
-fn clocked_node(folder: &Path, plugins: &Simulators, clock: &SetClock) -> Node {
+fn clocked_node(
+    folder: &Path,
+    plugins: &Simulators,
+    clock: &SetClock,
+    internet: &Internet,
+) -> Node {
     let config = parse(&half_past_one(), "home.yaml").unwrap();
     let store = Box::new(SqliteStore::open(folder.join("state.db")).unwrap());
     let mut node =
         Node::start_keeping(folder, store, &config, plugins, None).expect("the node starts");
     node.use_clock(Box::new(clock.clone()));
+    node.use_probe(Box::new(internet.clone()));
     node
 }
 
@@ -314,17 +321,21 @@ fn s_27_restart_with_an_unknown_time() {
     let folder = folder("s-27");
     let plugins = Simulators::default();
     let clock = SetClock::new(NOON, true);
-    let mut node = clocked_node(&folder, &plugins, &clock);
+    let internet = Internet::default();
+    internet.set(true);
+    let mut node = clocked_node(&folder, &plugins, &clock, &internet);
     assert!(played(&press(&mut node, &plugins, SAM)));
     assert_eq!(stories_today(&node), 1);
     let kept = node.time().unwrap().unix_ms;
     node.shut_down();
     drop(node);
 
-    // The restart: the clock is a day behind and not synchronised.
+    // The restart: no network, and the clock a day behind and not synchronised.
     let plugins = Simulators::default();
     let clock = SetClock::new(NOON - 24 * HOUR, false);
-    let mut node = clocked_node(&folder, &plugins, &clock);
+    let internet = Internet::default();
+    internet.set(false);
+    let mut node = clocked_node(&folder, &plugins, &clock, &internet);
     let now = node.time().unwrap();
     assert_eq!(now.confidence, Confidence::Uncertain);
     assert!(now.unix_ms >= kept, "{} < {kept}", now.unix_ms);
@@ -335,6 +346,8 @@ fn s_27_restart_with_an_unknown_time() {
     clock.set(NOON + HOUR, false);
     node.advance(READ_CLOCK_EVERY);
     assert!(!fired(&node.take_events()));
+    // The network and with it a time source return.
+    internet.set(true);
     clock.set(NOON + HOUR, true);
     node.advance(READ_CLOCK_EVERY);
     assert_eq!(node.time().unwrap().confidence, Confidence::Trusted);
@@ -350,6 +363,7 @@ fn s_27_restart_with_an_unknown_time() {
     clock.set(NOON + 24 * HOUR + 60_000, true);
     node.advance(READ_CLOCK_EVERY);
     assert_eq!(stories_today(&node), 1, "the limit resets once");
+    assert!(!fired(&node.take_events()), "nothing fires before 13:30");
 
     // At 13:30 of that day, by a trusted clock, the schedule fires as it does every day.
     clock.set(NOON + 24 * HOUR + HOUR / 2, true);

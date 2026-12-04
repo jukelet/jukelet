@@ -563,6 +563,9 @@ fn s_28_unlock_mode_holds_on_every_path() {
         assert_eq!(room.text("Odcinek 9"), "Odcinek 9, locked", "{path:?}");
         assert_eq!(room.text("Odcinek 5"), "Odcinek 5", "{path:?}");
         room.press("Odcinek 9");
+        wait(&mut room);
+        room.speaker.borrow_mut().tick();
+        room.node.pump();
         assert_eq!(
             room.text("Odcinek 9"),
             "Odcinek 9, cannot be played, locked",
