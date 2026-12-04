@@ -52,6 +52,9 @@ libc = "0.2.191"
 # The secret of the names the node serves local files under, drawn from the system once its generator is seeded.
 # Already in the build.
 getrandom = "0.3.4"
+# Hosts format the core's messages with Fluent (ADR 0024, ADR 0034); the syntax crate lets the tests compare the
+# catalogues. Both Apache-2.0 OR MIT; of what they bring, `self_cell` is Apache-2.0 OR GPL-2.0-only, taken under
+# Apache-2.0, and `tinystr` is Unicode-3.0.
 fluent-bundle = "0.16.0"
 fluent-syntax = "0.12.0"
 # The tests of the media listener call its router directly. Already in the build through axum.

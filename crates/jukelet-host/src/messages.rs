@@ -196,6 +196,10 @@ mod tests {
         assert_eq!(said(Language::En, 1), "One story is left for today.");
         assert_eq!(said(Language::En, 2), "2 stories are left for today.");
         assert_eq!(
+            said(Language::Pl, 0),
+            "Na dziś nie zostało już żadnych bajek."
+        );
+        assert_eq!(
             said(Language::Pl, 1),
             "Na dziś została jeszcze jedna bajka."
         );
