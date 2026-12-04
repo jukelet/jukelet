@@ -284,7 +284,7 @@ impl Node {
                 rule: rule.clone(),
                 key: restriction.limit.key().into(),
                 value: match &restriction.limit {
-                    Limit::PlayDeny(_) => "deny".into(),
+                    Limit::PlayDeny(_) | Limit::ExploreDeny(_) => "deny".into(),
                     Limit::VolumeMax(percent) => (*percent).into(),
                 },
                 badge: restriction.feedback.badge.as_str().into(),

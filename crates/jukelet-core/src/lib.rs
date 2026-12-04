@@ -663,6 +663,14 @@ pub enum Event {
         surface: SurfaceId,
         node: NodeAt,
     },
+    /// A press would have opened a node of a tree that a rule does not let the active profile explore (F-EXP-7, D123):
+    /// the key is marked as refused, and the rule and its feedback are named.
+    ExploreRefused {
+        surface: SurfaceId,
+        node: NodeAt,
+        rule: ConfigKey,
+        feedback: rules::Feedback,
+    },
     /// A press searched a node of a tree, or typed a letter of the search, and nothing was found: its trees did not
     /// answer, or nothing has a word that starts with the letters typed.
     NodeNotSearched {
@@ -1102,6 +1110,8 @@ struct Station {
     /// What searches of nodes whose screens of letters or of what was found a surface of the station shows or may come
     /// back to have to narrow (F-EXP-4).
     searched: BTreeMap<NodeAt, Searched>,
+    /// What the rules let the station's active profile explore now (F-EXP-7, D123), settled at the end of every step.
+    exploration: rules::Exploration,
     /// The PIN being entered on the station, if one is: one at a time, whichever surface shows its digits.
     pin: Option<PinEntry>,
     /// Wrong PINs in a row since the last right one or the last lock.
@@ -1172,6 +1182,7 @@ impl Station {
             lists: BTreeMap::new(),
             trees: BTreeMap::new(),
             searched: BTreeMap::new(),
+            exploration: rules::Exploration::default(),
             pin: None,
             failures: 0,
             locked: None,
@@ -1231,6 +1242,8 @@ struct Branch {
     /// The grid of the surface that opened the node: where its screen takes more than one page of it, the screen has
     /// a key that searches it by letters (D122).
     grid: Option<Grid>,
+    /// The nodes it was reached through, the nearest first, as the rules of exploration read them (D123).
+    route: Vec<NodeAt>,
 }
 
 /// What a search of a node by letters narrows (F-EXP-4).
@@ -1269,6 +1282,8 @@ struct Exploring {
     node: NodeAt,
     name: String,
     key: usize,
+    /// The nodes it is reached through, the nearest first.
+    route: Vec<NodeAt>,
     /// The screen and page the surface showed: the node's screen opens, or the key is marked, only while it is the same.
     at: Option<(ScreenId, usize)>,
 }
@@ -1387,6 +1402,45 @@ impl Core {
             })
             .collect();
         self.volumes.set_ceilings(ceilings);
+    }
+
+    /// Settles what each station's active profile may explore now (F-EXP-7, D123): as the ceilings, it follows the time
+    /// of day, the active profile and the configuration. Where it changed, the station's screens of trees are made
+    /// again, and those of nodes the rules no longer let be explored are left for the screen before them, a library
+    /// screen where the whole branch is denied (D124).
+    fn settle_exploration(&mut self) -> Vec<Output> {
+        let mut events = Vec::new();
+        for s in 0..self.stations.len() {
+            let station = &self.stations[s];
+            let now = self.rules.exploration(&self.facts(s, &station.active));
+            if now == station.exploration {
+                continue;
+            }
+            self.stations[s].exploration = now;
+            let station = &self.stations[s];
+            let exploration = &station.exploration;
+            let denied = |node: &NodeAt| {
+                let route = (station.trees.get(node)).map_or(&[][..], |branch| &branch.route[..]);
+                exploration.refusal(node, route).is_some()
+            };
+            let gone: Vec<ScreenId> = (station.navigation.made())
+                .filter(|id| match id {
+                    ScreenId::Tree(node) => denied(node),
+                    ScreenId::Letters(search, _) | ScreenId::Found(search) => denied(&search.node),
+                    _ => false,
+                })
+                .cloned()
+                .collect();
+            let navigation = &mut self.stations[s].navigation;
+            for id in &gone {
+                navigation.remake(id, None);
+            }
+            if !gone.is_empty() {
+                events.extend(navigation.settle());
+            }
+            self.remake_lists(s);
+        }
+        events
     }
 
     /// An announcement that began in the step is heard no louder than the station's ceiling: the volume is asked for
@@ -2203,6 +2257,22 @@ impl Core {
             }
             Pressed::Explore { node, origin } => {
                 let at = self.stations[s].navigation.at(surface);
+                let route = self.route(s, origin.as_ref());
+                // The rules of exploration hold before anything is asked (D123). The top of a tree that a profile may
+                // explore only branches of shows those branches instead, which needs nobody to answer (D124).
+                let exploration = &self.stations[s].exploration;
+                let roots = exploration
+                    .roots(&node.source)
+                    .filter(|_| node.node.is_none());
+                if let Some(denial) = exploration.refusal(&node, &route) {
+                    self.stations[s].navigation.refuse(surface, key);
+                    return vec![Output::Event(Event::ExploreRefused {
+                        surface,
+                        node,
+                        rule: denial.rule,
+                        feedback: denial.feedback,
+                    })];
+                }
                 let name = self.node_name(s, &node, origin.as_ref());
                 self.exploring.insert(
                     surface,
@@ -2210,14 +2280,15 @@ impl Core {
                         node: node.clone(),
                         name,
                         key,
+                        route: route.clone(),
                         at,
                     },
                 );
+                if roots.is_some() {
+                    return self.explored(surface, node, Vec::new(), Vec::new(), &BTreeMap::new());
+                }
                 // A node of a tree of the configuration that lists nothing of a source's needs nobody to answer.
-                let from = match self.trees.get(&node.source) {
-                    Some(tree) => tree.from(node.node.as_deref()),
-                    None => vec![node.clone()],
-                };
+                let from = self.listed_from(s, &node, &route);
                 if from.is_empty() {
                     return self.explored(surface, node, Vec::new(), Vec::new(), &BTreeMap::new());
                 }
@@ -2710,16 +2781,20 @@ impl Core {
         let back = (!back).then(|| placement("back".into(), 0, "", Target::Action(Action::Back)));
         let search =
             searched.then(|| placement("search".into(), 0, "", Target::Action(Action::Search)));
-        let below = (branch.nodes.iter()).map(|child| {
-            Target::Explore(NodeAt {
-                source: node.source.clone(),
-                node: Some(child.key.clone()),
-            })
+        let shown = self.shown_nodes(s, node)?;
+        let entries = match self.stations[s].exploration.roots(&node.source) {
+            Some(_) if node.node.is_none() => Vec::new(),
+            _ => entries,
+        };
+        let nodes = (shown.iter().enumerate()).map(|(index, (child, name))| {
+            placement(
+                format!("node-{index}"),
+                index + 1,
+                name,
+                Target::Explore(child.clone()),
+            )
         });
-        let nodes = (branch.nodes.iter().zip(below).enumerate()).map(|(index, (child, target))| {
-            placement(format!("node-{index}"), index + 1, &child.name, target)
-        });
-        let first = branch.nodes.len() + 1;
+        let first = shown.len() + 1;
         let entries = (entries.into_iter().enumerate()).map(|(index, entry)| {
             placement(
                 format!("entry-{index}"),
@@ -2732,6 +2807,67 @@ impl Core {
         let key = "tree".parse().expect("a valid key");
         let screen = Screen::new(key, branch.name.clone(), placements).ok()?;
         Some(screen.with_slots(slots))
+    }
+
+    /// The child nodes of a node of a tree that the station `s` shows, with their names: those the rules let its active
+    /// profile explore; for the top of a tree that it may explore only branches of, those branches (D124).
+    fn shown_nodes(&self, s: usize, node: &NodeAt) -> Option<Vec<(NodeAt, String)>> {
+        let station = &self.stations[s];
+        let branch = station.trees.get(node)?;
+        let exploration = &station.exploration;
+        if node.node.is_none()
+            && let Some(roots) = exploration.roots(&node.source)
+        {
+            let named = |root: NodeAt| {
+                let name = self.node_name(s, &root, None);
+                (root, name)
+            };
+            return Some(roots.into_iter().map(named).collect());
+        }
+        let mut through = vec![node.clone()];
+        through.extend_from_slice(&branch.route);
+        let below = (branch.nodes.iter()).map(|child| {
+            let at = NodeAt {
+                source: node.source.clone(),
+                node: Some(child.key.clone()),
+            };
+            (at, child.name.clone())
+        });
+        Some(
+            below
+                .filter(|(at, _)| exploration.denial(at, &through).is_none())
+                .collect(),
+        )
+    }
+
+    /// The nodes of sources' trees that the node `node`, reached through `route`, lists: itself, or for a node of a
+    /// tree of the configuration those it names `from` (D116), without those the rules do not let the station's active
+    /// profile explore (D124).
+    fn listed_from(&self, s: usize, node: &NodeAt, route: &[NodeAt]) -> Vec<NodeAt> {
+        let Some(tree) = self.trees.get(&node.source) else {
+            return vec![node.clone()];
+        };
+        let exploration = &self.stations[s].exploration;
+        let mut through = vec![node.clone()];
+        through.extend_from_slice(route);
+        (tree.from(node.node.as_deref()).into_iter())
+            .filter(|from| exploration.denial(from, &through).is_none())
+            .collect()
+    }
+
+    /// The nodes that a press from `origin` reaches a node through, the nearest first: the node whose screen, or whose
+    /// search, the press was on, and those that node was reached through; none from a screen of the library.
+    fn route(&self, s: usize, origin: Option<&Origin>) -> Vec<NodeAt> {
+        let from = match origin.map(|origin| &origin.screen) {
+            Some(ScreenId::Tree(node)) => node,
+            Some(ScreenId::Found(search) | ScreenId::Letters(search, _)) => &search.node,
+            _ => return Vec::new(),
+        };
+        let mut route = vec![from.clone()];
+        if let Some(branch) = self.stations[s].trees.get(from) {
+            route.extend_from_slice(&branch.route);
+        }
+        route
     }
 
     /// The name a node of a tree is known by on the station `s`: as a screen of the station's lists it among the child
@@ -2802,6 +2938,7 @@ impl Core {
             nodes,
             entries,
             grid: self.stations[s].navigation.grid(surface),
+            route: exploring.route,
         };
         self.stations[s].trees.insert(node.clone(), branch);
         // A node of the household's that would show nothing, as one whose items the node does not know or whose
@@ -2844,8 +2981,8 @@ impl Core {
         let Some(s) = self.station_of(surface) else {
             return Vec::new();
         };
-        let Some((name, grid)) =
-            (self.stations[s].trees.get(&node)).map(|branch| (branch.name.clone(), branch.grid))
+        let Some((name, grid, route)) = (self.stations[s].trees.get(&node))
+            .map(|branch| (branch.name.clone(), branch.grid, branch.route.clone()))
         else {
             return Vec::new();
         };
@@ -2865,6 +3002,7 @@ impl Core {
             nodes,
             entries,
             grid,
+            route,
         };
         let before = self.stations[s].trees.insert(node.clone(), branch);
         match self.tree_screen(s, &node) {
@@ -2930,6 +3068,32 @@ impl Core {
     fn search(&mut self, s: usize, surface: SurfaceId, key: usize) -> Vec<Output> {
         let at = self.stations[s].navigation.at(surface);
         match at.as_ref().map(|(id, _)| id) {
+            // The top of a tree that shows the branches the rules let be explored has all it shows (D124).
+            Some(ScreenId::Tree(node))
+                if node.node.is_none()
+                    && self.stations[s].exploration.roots(&node.source).is_some() =>
+            {
+                let nodes = (self.shown_nodes(s, node).unwrap_or_default().into_iter())
+                    .map(|(at, name)| Node {
+                        key: at.node.unwrap_or_default(),
+                        name,
+                    })
+                    .collect();
+                let node = node.clone();
+                let searching = Searching {
+                    search: Search::of(node.clone()),
+                    prefixes: Vec::new(),
+                    key,
+                    at: at.clone(),
+                };
+                self.searching.insert(surface, searching);
+                let all = Candidates {
+                    nodes,
+                    entries: Vec::new(),
+                    whole: true,
+                };
+                self.searched(surface, node, &[], all, &BTreeMap::new())
+            }
             Some(ScreenId::Tree(node)) => {
                 let search = Search::of(node.clone());
                 self.ask_search(surface, key, at.clone(), search, Vec::new())
@@ -2952,9 +3116,14 @@ impl Core {
         prefixes: Vec<String>,
     ) -> Vec<Output> {
         let node = search.node.clone();
-        let from = match self.trees.get(&node.source) {
-            Some(tree) => tree.from(node.node.as_deref()),
-            None => vec![node.clone()],
+        let from = match self.station_of(surface) {
+            Some(s) => {
+                let route = (self.stations[s].trees.get(&node))
+                    .map(|branch| branch.route.clone())
+                    .unwrap_or_default();
+                self.listed_from(s, &node, &route)
+            }
+            None => Vec::new(),
         };
         let searching = Searching {
             search,
@@ -3257,7 +3426,26 @@ impl Core {
             .and_then(|first| searched.first.get(first))
             .unwrap_or(&searched.listing);
         let alphabet = self.alphabet(s);
+        // A child node the rules do not let be explored is not found (D124).
+        let station = &self.stations[s];
+        let mut through = vec![search.node.clone()];
+        if let Some(branch) = station.trees.get(&search.node) {
+            through.extend_from_slice(&branch.route);
+        }
+        let roots =
+            (station.exploration.roots(&search.node.source)).filter(|_| search.node.node.is_none());
+        let open = |node: &Node| {
+            let at = NodeAt {
+                source: search.node.source.clone(),
+                node: Some(node.key.clone()),
+            };
+            match &roots {
+                Some(roots) => roots.contains(&at),
+                None => station.exploration.denial(&at, &through).is_none(),
+            }
+        };
         let nodes = (searched.listing.nodes.iter())
+            .filter(|node| open(node))
             .filter(|node| alphabet.matches(&search.typed, &node.name))
             .collect();
         let entries = (from.entries.iter())
@@ -4914,6 +5102,7 @@ impl Core {
         // configuration may have changed with the step.
         self.settle_ceilings();
         self.settle_announcement_volumes(&mut events, &mut effects);
+        events.extend(self.settle_exploration());
         let mut tiles = Vec::new();
         for station in &mut self.stations {
             let profiles = &station.profiles;
@@ -4927,6 +5116,7 @@ impl Core {
                 &self.favourites,
                 &self.series,
                 self.volumes.at_ceiling(&station.output),
+                &station.exploration,
             ));
         }
         // What the step asked to keep goes last, as one batch, after what anyone sees or hears.
@@ -5622,6 +5812,7 @@ fn refuses(output: &Output) -> bool {
         }
         Output::Event(
             Event::PlayRefused { .. }
+            | Event::ExploreRefused { .. }
             | Event::SeriesRefused { .. }
             | Event::PlayPauseRefused { .. }
             | Event::SkipRefused { .. }

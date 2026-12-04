@@ -18,6 +18,7 @@ use crate::gesture::{Binds, Gesture};
 use crate::playback::{OnOutput, Origin};
 use crate::profile::{Profile, Profiles};
 use crate::progress::{Progress, Progresses};
+use crate::rules::Exploration;
 use crate::series::AllSeries;
 use crate::{Effect, Event, Output, SurfaceId};
 use alloc::collections::BTreeMap;
@@ -434,6 +435,15 @@ impl Navigation {
         }
     }
 
+    /// Settles the surfaces after screens the core made were taken away ([`remake`](Self::remake) with `None`): each
+    /// leaves those for the newest screen of its history that is left, or home, as [`set`](Self::set) says, keeping
+    /// the mark of a refused press.
+    pub(crate) fn settle(&mut self) -> Vec<Output> {
+        let screens = core::mem::take(&mut self.screens.library);
+        let home = self.home.clone();
+        self.set(screens, home, true)
+    }
+
     /// Forgets the screens the core made that no surface shows or may come back to, the surfaces that left included.
     fn forget_unused(&mut self) {
         let (surfaces, departed) = (&self.surfaces, &self.departed);
@@ -754,6 +764,7 @@ impl Navigation {
         favourites: &Favourites,
         series: &AllSeries,
         ceiling: Option<(u8, bool)>,
+        exploration: &Exploration,
     ) -> Vec<Output> {
         let mut effects = Vec::new();
         for (&surface, shown) in &mut self.surfaces {
@@ -771,6 +782,7 @@ impl Navigation {
                         favourites,
                         series,
                         ceiling,
+                        exploration,
                     };
                     let tiles = (page.cells.iter().enumerate())
                         .map(|(key, cell)| {
@@ -861,6 +873,8 @@ struct Lead<'a> {
     /// The ceiling of the station output's volume, and whether the volume is at it or above: the "max" badge of the
     /// volume keys (F-RULE-5). Nothing for an output without a station.
     ceiling: Option<(u8, bool)>,
+    /// What the rules let the active profile explore: the lock of a library key into a tree (D124).
+    exploration: &'a Exploration,
 }
 
 impl Lead<'_> {
@@ -937,7 +951,19 @@ fn compose(
             if let Some(Target::Widget(widget)) = target {
                 return shows(*widget, label, icon, lead, playback);
             }
-            tile(target, label, icon, refused, lead, playback)
+            let mut tile = tile(target, label, icon, refused, lead, playback);
+            // A key of the library into a node of a tree that the rules do not let the active profile explore keeps
+            // its place and says so before it is pressed (D124). The keys of a tree's screens are only those that
+            // may be explored.
+            if let (Some(_), Some(Target::Explore(node))) = (id.library(), target)
+                && lead.exploration.refusal(node, &[]).is_some()
+            {
+                tile.badges.push(Badge {
+                    kind: BadgeKind::Lock,
+                    corner: Corner::TopRight,
+                });
+            }
+            tile
         }
         // A paging key that leads nowhere keeps its place and stays dark.
         Cell::Turn(Turn { to: None, .. }) => Tile::default(),
