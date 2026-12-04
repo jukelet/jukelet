@@ -853,10 +853,10 @@ fn a_speaker_that_stops_short_of_the_ceiling_gets_its_volume_back() {
     );
 }
 
-/// A clip played as a request that the core gave up on keeps the volume down until the output says that it stopped: it
-/// may still start.
+/// A clip played as a request that the core gave up on is stopped before the volume comes back, and the volume comes
+/// back before the story plays again, without waiting for a report that may not come.
 #[test]
-fn a_clip_given_up_keeps_the_volume_down_until_it_stopped() {
+fn a_clip_given_up_is_stopped_before_the_volume_comes_back() {
     let strategies = Strategies {
         pause_resume: true,
         ..Strategies::default()
@@ -864,18 +864,60 @@ fn a_clip_given_up_keeps_the_volume_down_until_it_stopped() {
     let mut core = node_at(strategies, 30);
     volume(&mut core, 60);
     playing(&mut core, STORY, 30_000);
-    let (play, ..) = clip(&announce(&mut core, "now-playing", 1)).unwrap();
+    clip(&announce(&mut core, "now-playing", 1)).unwrap();
     volume(&mut core, 30);
     let outputs = core.step(Input::TimePassed {
         millis: STARTING_TIMEOUT.as_millis() as u32,
     });
-    assert!(
-        effects(&outputs)
-            .iter()
-            .any(|effect| matches!(effect, Effect::Stop { .. })),
-        "the clip is given up"
+    let order: Vec<&str> = effects(&outputs)
+        .into_iter()
+        .filter_map(|effect| match effect {
+            Effect::Stop { .. } => Some("stop"),
+            Effect::SetVolume { .. } => Some("volume"),
+            Effect::Play { .. } => Some("story"),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(order, ["stop", "volume", "story"]);
+    assert_eq!(volumes(&outputs), [60]);
+}
+
+/// A speaker that reports more than once on its way down, or late, still gets its volume back; one set elsewhere
+/// above the volume it had, even before the speaker answered, keeps it.
+#[test]
+fn reports_on_the_way_down_are_no_change_and_others_are() {
+    let mut core = node_at(all(), 30);
+    volume(&mut core, 60);
+    playing(&mut core, STORY, 30_000);
+    let (play, ..) = clip(&announce(&mut core, "now-playing", 1)).unwrap();
+    volume(&mut core, 45);
+    volume(&mut core, 30);
+    volume(&mut core, 60);
+    volume(&mut core, 30);
+    reported(&mut core, play, Transport::Playing);
+    assert_eq!(
+        volumes(&reported(&mut core, play, Transport::Stopped)),
+        [60]
     );
-    assert_eq!(volumes(&outputs), Vec::<u8>::new());
+
+    let (play, ..) = clip(&announce(&mut core, "again", 1)).unwrap();
+    volume(&mut core, 80);
+    reported(&mut core, play, Transport::Playing);
+    assert_eq!(
+        volumes(&reported(&mut core, play, Transport::Stopped)),
+        Vec::<u8>::new()
+    );
+}
+
+/// A volume the output reports only after the announcement began is looked at then.
+#[test]
+fn a_volume_known_only_after_the_announcement_began_is_held_then() {
+    let mut core = node_at(all(), 30);
+    playing(&mut core, STORY, 30_000);
+    let (play, ..) = clip(&announce(&mut core, "now-playing", 1)).unwrap();
+    assert_eq!(volumes(&volume(&mut core, 60)), [30]);
+    volume(&mut core, 30);
+    reported(&mut core, play, Transport::Playing);
     assert_eq!(
         volumes(&reported(&mut core, play, Transport::Stopped)),
         [60]
