@@ -1155,9 +1155,13 @@ impl Node {
         };
         self.listing_nodes
             .retain(|_, (pending, _)| !from_replaced(pending));
-        (self.searching_nodes).retain(|_, (pending, _)| {
-            !(pending.from.iter()).any(|at| new_sources.contains_key(&at.source))
-        });
+        // A search of such a node begins again, of the new plugin, as the core still waits for it.
+        for (pending, _) in self.searching_nodes.values_mut() {
+            if (pending.from.iter()).any(|at| new_sources.contains_key(&at.source)) {
+                let (node, from) = (pending.node.clone(), pending.from.clone());
+                *pending = PendingSearch::new(node, from, pending.prefixes.clone());
+            }
+        }
         self.renewing
             .retain(|_, (pending, _)| !from_replaced(pending));
         self.further
@@ -2820,7 +2824,8 @@ impl Node {
 
     /// Searches a node of a tree by letters for a press on `surface` (F-EXP-4): without prefixes, each node `from` is
     /// listed whole, page by page within its source's budget (D118); with them, each tree is asked what it finds for each
-    /// prefix, and one that does not search is listed whole instead, for the core to narrow. What a tree has not
+    /// prefix, and one that does not search answers that it found nothing and not whole, so that the core narrows what
+    /// it listed before. What a tree has not
     /// answered after [`LISTING_WAIT`] is given up, and what the cache kept of the node is given in its place
     /// (NF-OFF-3); the answer then says that it is not whole.
     fn search_node(&mut self, surface: SurfaceId, mut pending: PendingSearch, waited: Duration) {
