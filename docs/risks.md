@@ -47,13 +47,41 @@ with a visible limitation), low. **Likelihood** – that the risk materialises o
 - Refresh tokens expire 6 months after authorisation; re-login needed –
   developer.spotify.com/blog/2026-06-18-refresh-token-expiration.
 - Extended quota: organisations only, at least 250k monthly active users, since 2025-05-15 –
-  developer.spotify.com/blog/2025-04-15-updating-the-criteria-for-web-api-extended-access.
+  developer.spotify.com/documentation/web-api/concepts/quota-modes (corrected on 2026-12-04: the post
+  developer.spotify.com/blog/2025-04-15-updating-the-criteria-for-web-api-extended-access, named here before, gives
+  the date and "established, scalable, and impactful use cases", and neither of the two criteria).
 - Redirect URIs: HTTPS or loopback IP literal; `localhost` not allowed; flows listed are authorisation code (with
   PKCE) and client credentials; no device authorisation flow documented –
   developer.spotify.com/documentation/web-api/concepts/redirect_uri and `/concepts/authorization`.
 - Rate limits: rolling 30-second window, lower in development mode, no numbers published –
   developer.spotify.com/documentation/web-api/concepts/rate-limits.
 - Playback control requires Premium – developer.spotify.com/documentation/web-api/reference/start-a-users-playback.
+
+**Read again on 2026-12-04** (row A1 of `plan-0.4.md`; every address under developer.spotify.com, checked that day).
+All of the above stands, and nothing was published since 2026-08-13 (`/community`; `/blog` answered 404). Added:
+- Refresh tokens: the six months count "from the moment of the user's original authorization", for apps new from
+  2026-06-18 and existing ones from 2026-07-20; the token does not say when it was issued; when it has run out the
+  token endpoint answers 400 `invalid_grant`; signing in again with the same scopes starts six new months –
+  `/blog/2026-06-18-refresh-token-expiration`, `/documentation/web-api/tutorials/refreshing-tokens`.
+- PKCE needs no client secret; an access token lives one hour; a refresh may return a new refresh token –
+  `/documentation/web-api/tutorials/code-pkce-flow`, `/tutorials/refreshing-tokens`.
+- A loopback redirect address may be registered without a port, the port being added in the request; this is
+  "only supported for loopback IP literals" – `/documentation/web-api/concepts/redirect_uri`.
+- A user who is not on the app's list can sign in, and every request of theirs is then answered 403 –
+  `/documentation/web-api/concepts/quota-modes`.
+- Two limits, told apart by the answer: the rate limit (429, "normally" with `Retry-After` in seconds) and the quota
+  of development mode, counted for the developer account in buckets of endpoints of unpublished size (429 with
+  `"reason": "QUOTA_EXCEEDED"`) – `/concepts/rate-limits`, `/concepts/quota-modes`,
+  `/documentation/web-api/references/changes/july-2026`. No page says when a quota fills again.
+- `GET /me` no longer gives `product`, `country`, `email` or `explicit_content` to a development-mode app, and since
+  May 2026 gives `account_id` – `/references/changes/february-2026`, `/references/changes/may-2026`.
+- Developer Terms, IX.8: access or single permissions that an app "has not used or accessed within a 90-day period"
+  may be ended – `/terms`.
+
+What this adds to the mitigation: the plugin keeps the day of each sign-in beside its tokens, since nothing else
+tells when they run out, and treats `invalid_grant` as "authorisation needed"; it cannot check that an account has
+Premium or is on the app's list before the first refusal, so the guided setup tests with a real request and reads
+the 403; it tells a quota from a rate limit and waits accordingly; it tells two accounts apart by `account_id`.
 
 **Impact** – High. A shared project app is not reachable, so every household registers its own app; the "10
 minutes" goal cannot include Spotify (Q-03). A headless node cannot be a redirect target on the LAN. Sign-in
@@ -87,6 +115,30 @@ only place that knows them.
   wikidata.org/wiki/Wikidata:Licensing; Every Noise at Once is a static snapshot "through 2023-11-19" with no
   licence stated – everynoise.com.
 
+**Read again on 2026-12-04** (every address under developer.spotify.com, checked that day). The above stands.
+Added:
+- The contents of a playlist "are only returned for playlists the user owns or collaborates on"; of any other,
+  only the metadata, and `GET /playlists/{id}/items` answers 403 –
+  `/documentation/web-api/tutorials/february-2026-migration-guide`,
+  `/documentation/web-api/reference/get-playlists-items`. Spotify's own and algorithmic playlists were taken from
+  development-mode apps on 2024-11-27 already (`/blog/2024-11-27-changes-to-the-web-api`).
+- Also removed in February 2026: `GET /users/{id}`, `GET /users/{id}/playlists`, an album's `label` and
+  `album_group`, a track's `linked_from`; the library's "save", "remove" and "contains" endpoints became
+  `/me/library` and `/me/library/contains`, a playlist's `/tracks` became `/items`; `external_ids` came back in March
+  2026 – `/references/changes/february-2026`, `/references/changes/march-2026`.
+- Search gives 5 results when `limit` is not written, 10 at most, up to an `offset` of 1000; an artist's albums
+  come 10 at most a request too, as its reference page says today – `/reference/search`,
+  `/reference/get-an-artists-albums`. Search matches as Spotify chooses; no page promises a match on the start of
+  a word.
+- "Audiobooks are only available within the US, UK, Canada, Ireland, New Zealand and Australia markets" –
+  `/reference/search`.
+- An artist's `genres`, `followers` and `popularity` are marked deprecated on `/reference/get-an-artist`; the date
+  is still unconfirmed.
+
+What this adds to the mitigation: a playlist the account follows but does not own is an item that can be shown
+and, as far as the documents say, started as a whole by its URI, and has no list of entries (to be tried in row
+A2 or C1 of `plan-0.4.md`); an artist with many albums costs a request for every ten.
+
 **Impact** – High for F-EXP-1 and F-EXP-2 as written: a "category → artists" tree cannot be built from the API.
 The PoC's `show_top_tracks` behaviour is also affected once the postponed changes reach older apps.
 
@@ -110,6 +162,36 @@ or overlap any Spotify Content with any other audio content"; no voice control o
 without written approval; no playback without showing cover art and metadata; only "temporary caching" of
 metadata and cover art; streaming applications "for private personal use".
 
+**Read again on 2026-12-04** (developer.spotify.com/policy, `/terms` and `/compliance-tips`, checked that day; the
+clauses were asked for twice, through a tool that retells pages). Both documents still carry the date 2025-05-15,
+the terms the version 10, and the clauses above stand, with their numbers: policy III.8 (children), III.7
+(overlap), III.3 (voice), III.1 (alarms), II.5 (cover art and metadata), terms IV.3.2 (caching), III.1.a (private
+personal use). The first reading left out:
+- Policy III.8 goes on: people known or suspected to be children are to be blocked from the product.
+- Policy III.5: "Do not create any product or service which is integrated with streams or content from another
+  service." III.11: no product that mimics or replaces "a core user experience of Spotify" without written
+  permission. III.9: no transfer of data to another service, but for a user moving their own data.
+- Policy II.4: content shown "must clearly attribute the content as being supplied and made available by Spotify",
+  and metadata and cover art "must be accompanied by a link back". Compliance tips: "do not modify, crop or adjust
+  artwork".
+- Terms II.1 and III.1.a: the licence is for use "on Approved Devices", which "means only desktop computers,
+  laptops, netbook PCs, tablets, mobile, and such other devices that we approve in writing from time to time".
+- Terms IV.3.1: "Do not store Spotify Content indefinitely"; "use reasonable efforts to ensure that any data you
+  display to users is the most up to date data available through the Spotify Platform, and to delete older data".
+  No clause gives a time. Spotify Content includes metadata, cover art, playlists and user data (II.8).
+
+What this means for the project, as technical constraints (section 11 leaves the legal reading out):
+- The cache lifetime of flagged items (decision D90 of `plan-0.4.md`) has no number to take from the terms. They
+  ask for three things: not for ever, refreshed when the service can be reached, older data deleted. The cache
+  of 0.3 asks the source again behind what it shows and drops what was not used for 30 days; a lifetime that the
+  plugin states bounds how long an entry may be shown without having been confirmed.
+- A tile of a Spotify item is its cover with marks drawn over it (badges, the label's bar) and cut to the key:
+  F-TILE-1 and F-TILE-3 meet the tip on artwork, and a key has no link. A flag of the kind "artwork as given" does
+  not exist; whether one is needed is the owner's to decide with Q-01.
+- Policy III.5 and the "Approved Devices" of the terms were not before the owner when Q-01 was decided. They do
+  not change what the plugin can technically do, and the mitigation below is unchanged; they are put to the owner
+  as an input to Q-01 (`open-questions.md`, section 1.1).
+
 **Impact** – High. V-4, F-OUT-7, F-ACT-8, F-RULE-2 (alarm), F-EXP-4 (voice), NF-OFF-3 (persistent cache) and
 screenless surfaces all meet a clause.
 
@@ -126,6 +208,15 @@ service; the project documents the rules it knows and does not help to get aroun
 **Sources** – The `available_markets` field and the `/markets` endpoint were removed for development-mode apps in
 February 2026 (changelog above); single-item requests remain and reflect the signed-in account's market.
 Audiobook availability by market: unconfirmed in this review.
+
+**Read again on 2026-12-04** (developer.spotify.com, checked that day). The removal stands. Audiobooks, unconfirmed
+before: "only available within the US, UK, Canada, Ireland, New Zealand and Australia markets"
+(`/documentation/web-api/reference/search`). The account's own `country` is no longer given by `GET /me`
+(`/documentation/web-api/references/changes/february-2026`), so the plugin cannot name the market it asks for; with
+a user's token "the user's account country takes priority" over a `market` parameter (`/reference/search`). What
+tells that an item does not play is its `restrictions.reason` (`market`, `product`, `explicit`), which an album
+carries only when one applies (`/reference/get-an-artists-albums`); other kinds of item were
+not read for it.
 
 **Impact** – Medium. A pack, series or card made in one country may point at items that do not play in another
 (F-COL-3). Availability can only be learned by asking for each item with the target account, one request each.
@@ -145,6 +236,19 @@ the pack format).
   unconfirmed (it is polled in practice). Spotify Connect playback appears on Sonos with a distinct URI scheme
   (SoCo source), which lets a Sonos output tell service-side from Connect playback.
 - The PoC reads no position at all.
+
+**Read again on 2026-12-04** (developer.spotify.com, checked that day). `GET /me/player` stands as described
+(`progress_ms`, `timestamp` "of when the playback state last changed", `is_playing`, `item`, `context`, `device`),
+needs the scope `user-read-playback-state`, and no push channel is documented for the Web API. Added:
+- A device with `is_restricted` accepts no command of the Web API; "Some device models are not supported and will
+  not be listed"; a device's `id` is "not guaranteed" to stay the same –
+  `/documentation/web-api/reference/get-a-users-available-devices`. Whether the reference speaker is listed and
+  unrestricted is for row A2 of `plan-0.4.md` to see.
+- With the player endpoints "the order of execution is not guaranteed" – `/reference/start-a-users-playback`,
+  `/reference/transfer-a-users-playback`. A start at a position is `position_ms` of the same request.
+- Every reading of the position is a request against the quota of R-01, whose size is not published.
+- Soloist's local API does push: `position_sync` with a position, the wall-clock time it was measured at and the
+  speed, and `playback_state`, `device_changed` – `/documentation/soloist/reference/websocket-api`.
 
 **Impact** – Medium. F-PRG-1, F-PRG-6 and the session model depend on it; accuracy differs per output.
 
@@ -373,6 +477,27 @@ maintained by the community (OSS-7).
 - librespot 0.8.0 (2025-11-10): maintainers report on 2026-11-07 that audio keys are blocked for many accounts,
   with a relayed statement that "these devices are being phased out" – github.com/librespot-org/librespot/issues/1649.
 - cspot (ESP32): no releases; open reports of playback failing since March 2026 – github.com/feelfreelinux/cspot.
+
+**Read again on 2026-12-04** (developer.spotify.com, checked that day; librespot and cspot were not read again).
+The Soloist lines stand, but for its audio back ends, which are on pages not read this time. Added:
+- Builds: Linux aarch64, armv7l and x86_64, macOS on Apple Silicon, Windows x86_64; one stops 90 days "after their
+  build date" with exit code 10, and `--version` gives the build's time –
+  `/documentation/soloist/reference/downloads-and-updates`.
+- The key is made in the dashboard by an account with Premium, one for each user, and given at every start; sign-in
+  is by choosing the device in the Spotify app on the same network, and the session is kept in the data folder
+  (`/documentation/soloist/concepts/authentication`). "A Premium account is needed to set up Spotify Soloist, but
+  once it's running both Free and Premium users can connect" (`/blog/2026-08-13-introducing-spotify-soloist`).
+- The WebSocket API is off unless started with `--ws ADDR:PORT`, and has "no built-in client authentication,
+  authorization, TLS": it is to be bound to the node itself. `play` takes a `uri` (a track, an album, a playlist,
+  an episode), so the node can start an item without the Web API's player; `seek`, `set_volume`, `pause`,
+  `activate` and `deactivate`; events `playback_state`, `position_sync`, `track_changed`, `device_changed`. A
+  `command_result` says a command was taken, not that playback changed. No version or promise of stability is
+  given – `/documentation/soloist/reference/websocket-api`.
+- Using it means accepting "the Spotify Terms and Conditions of Use" (`/documentation/soloist`). No page read says
+  whether the Web API lists a Soloist device.
+
+For row A3 of `plan-0.4.md`: what remains to be tried by hand is whether `play` with a `uri` starts an item on a
+device nobody chose in the app, how long a kept session lasts, and what an expired build does to a running node.
 
 **Impact** – Medium. A Raspberry Pi with only a DAC cannot play Spotify without a receiver (Q-11). The unofficial
 receivers named in F-OUT-4 are failing; the official one may not be bundled and needs updating every 90 days. On
