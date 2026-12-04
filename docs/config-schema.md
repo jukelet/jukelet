@@ -211,8 +211,8 @@ screens:
 
 - An `item` is given as a Jukelet identifier or as a source reference, which is resolved to an identifier when
   the configuration is applied.
-- A placement has either an `item`, a `collection`, a `series`, a `screen` (jump), a node of a tree to `explore` or a
-  bare `action`. The default action for an item comes from the behaviour `core.on-enter`.
+- A placement has either an `item`, a `collection`, a `series`, the `series-entries` of one, a `screen` (jump), a node
+  of a tree to `explore` or a bare `action`. The default action for an item comes from the behaviour `core.on-enter`.
 - `gestures` binds `press`, `long-press`, `double-press`, `turn`, `turn-press` to actions (C-02).
 - A gesture takes one action or an ordered list of steps (F-ACT-15, ADR 0009). The step `tile.default` runs what
   the tile would do without the binding, so the tile keeps its item, artwork and badges:
@@ -465,11 +465,11 @@ and folders are its items (open point 6) |
 | `templates` | `slots`, each with an `anchor` and either an `action` (`nav.back`, `nav.home`, `nav.previous-page`, `nav.next-page` or `profile.switcher`, without `with`, or `volume.step` with `with: { by }`, or `playback.play-pause` with the optional `with: { replay }`, or `playback.next` or `playback.previous`, without `with`, milestone 0.2, row D3, or `favourite.toggle`, without `with`, row G1, or `playback.oops`, without `with`, row E3) or a `widget` (`now-playing`), and `gestures` (`long-press` and `double-press`, each one `{ action, with }` of the slot's actions; milestone 0.2, row E1) |
 | `screens` | `name`, `placements` with `order`, `label`, `icon` (`emoji`, `file`, or both) and at most one of `item`, `collection` (the key of a collection, row G2, as "Collections as built" says), `screen` (the key of a screen a press opens), `explore` (a node of a source's tree, `<source>/<node key>`, or the tree's roots, `<source>`, whose screen a press opens; milestone 0.3, row E1a, as "Trees as built" says), `action` (`nav.back`, `nav.home` or `profile.switcher`, a key that opens the switcher of the station's profiles, milestone 0.2, row A3, without `with`, or `profile.switch` with `with: { profile }`, a key that makes that profile the station's active one, named and drawn as the profile unless the placement gives a `label` or an `icon`, and marked unavailable on a station that does not offer the profile, milestone 0.2, row A2; or `volume.step` with `with: { by }`, from -100 to 100 points and not 0: presses while the output has not answered are summed into one call, and the station's ceiling holds; row C2; or `playback.play-pause`, with the optional `with: { replay: always | after-stop | never }`, row C9 and D19; or `playback.next` or `playback.previous`, without `with`, milestone 0.2, row D3; or `favourite.toggle`, without `with` and without an `icon`, row G1, as "Favourites as built" says; or `playback.oops`, without `with`, row E3, as "Oops as built" says) and `widget` (`now-playing`), and `gestures` (`long-press` and `double-press`, each one `{ action, with }` of a placement's actions; milestone 0.2, row E1), `layout` with `mode` (`automatic`, the default, or `fixed`) and the `variants` of a fixed layout, `template` (a template's key, or `false` for none) and `slots` (the slots of the template the screen drops, each with `false`); `behaviours` on a screen and on a placement (ADR 0010, rungs 6 to 9; milestone 0.2, row C1). Not read: the layout's `sort` and `new-placement` |
 | `behaviours` | Behaviour values for the household and by item type (ADR 0010, rungs 2 and 3; milestone 0.2, row C1), as the bullets on behaviours below say |
-| `series` | Series made from a source's structure (milestone 0.2, row D4): `name`, `recipe` with `from`, `order` and `title-pattern`, and `corrections`, as "Series as built" says; a placement takes one with `series: <key>` |
+| `series` | Series made from a source's structure (milestone 0.2, row D4): `name`, `recipe` with `from`, `order` and `title-pattern`, and `corrections`, as "Series as built" says; a placement takes one with `series: <key>`, and its entries with `series-entries: <key>` (row B6) |
 | `collections` | Static and smart collections (milestone 0.2, row G2): `name`, exactly one of `static` and `smart`, and `behaviours`, as "Collections as built" says; a placement takes one with `collection: <key>` |
 | `trees` | Trees the household writes (milestone 0.3, row E2; F-EXP-3): `roots`, each node with `key`, `name` and at least one of `children`, `items` and `from`, and `order`, as "Trees as built" says; a placement opens one with `explore: <tree>[/<node key>]` (D115) |
 | `items` | Behaviour values for single items, by their identifier, wherever they appear (ADR 0010, rungs 8 and 9; milestone 0.2, row C1): so far the overrides `core.label`, `core.icon` and `core.hidden` (F-SRC-6; row C2), as "Behaviours as built" says |
-| `rules` | Standing restrictions (milestone 0.3, row B1; ADR 0009): `scope`, `if` and `then` with `restrict` and `feedback` (`play`, `volume.max`, and since row E5 `explore`), since row B3 `counter` and `grace`, and since row B2 triggers and actions: `when`, `then` with `do` and `with`, `when-uncertain` and `catch-up`, as "Rules as built" says. Not read: `template` and `say` |
+| `rules` | Standing restrictions (milestone 0.3, row B1; ADR 0009): `scope`, `if` and `then` with `restrict` and `feedback` (`play`, `volume.max`, since row E5 `explore`, and since row B6 `unlock`), since row B3 `counter` and `grace`, and since row B2 triggers and actions: `when`, `then` with `do` and `with`, `when-uncertain` and `catch-up`, as "Rules as built" says. Not read: `template` and `say` |
 
 Everything else in this document, and every unknown key, is refused with an error. A document never means less
 than it says: one that sets a limit must not load without the limit.
@@ -968,20 +968,26 @@ series:
   insert and remove are not built: a hidden entry is removed, and an item that is not at the recipe's source is not an
   entry.
 - A placement with `series: <key>` is "continue series" (F-PRG-3; row D4, 2026-12-03). A press plays the entry that
-  comes next for the station's active profile, as the behaviour `core.series.mode` says there: `next` (the default),
-  the first entry the profile has not finished, from its start; `resume`, the unfinished entry the profile played last,
-  where it left it, or else the first unfinished from its start. Which entry was played last is a count in each
-  progress record (`played`), which the node raises with every record it changes; the core has no clock. `unlock` is
-  milestone 0.3's and is refused. The mode, like `core.next`, is set for everyone or a profile, on the item type
-  `series`, a screen or the placement. After the entry, the series' next entries play, also those finished before,
-  unless `core.next` is `none` there; `playback.previous` goes back through those before it. An entry its source no
-  longer lists, that the station's output cannot play or that the active profile does not see is passed over, by the
-  choice of what plays as by what follows. A press on the key while its entry plays goes on from where it is, in either
-  mode, as a press on an item's key does. Records kept before the count read as 0, and of those the first begun in the
-  series counts as played last. The list kept has each entry's forms, so that after a restart the series plays from it
-  before its source answers (D62). A form that no longer works, such as a URL whose signature expired, fails as a
-  start does until the series is listed again, which happens when the node starts; a source should not put
-  credentials into its forms, which the node's state keeps. `core.series.mode` is not set on items: a series is none.
+  comes next for the station's active profile, as the behaviour `core.series.mode` says there: `next` (the default), the
+  first entry the profile has not finished, from its start; `resume`, the unfinished entry the profile played last,
+  where it left it, or else the first unfinished from its start. Which entry was played last is a count in each progress
+  record (`played`), which the node raises with every record it changes; the core has no clock. `unlock` is not a mode
+  but a rule's restriction (row B6, D155), and as a value of the behaviour it is refused. The mode, like `core.next`, is
+  set for everyone or a profile, on the item type `series`, a screen or the placement. After the entry, the series' next
+  entries play, also those finished before, unless `core.next` is `none` there; `playback.previous` goes back through
+  those before it. An entry its source no longer lists, that the station's output cannot play or that the active profile
+  does not see is passed over, by the choice of what plays as by what follows. A press on the key while its entry plays
+  goes on from where it is, in either mode, as a press on an item's key does. Records kept before the count read as 0,
+  and of those the first begun in the series counts as played last. The list kept has each entry's forms, so that after
+  a restart the series plays from it before its source answers (D62). A form that no longer works, such as a URL whose
+  signature expired, fails as a start does until the series is listed again, which happens when the node starts; a
+  source should not put credentials into its forms, which the node's state keeps. `core.series.mode` is not set on
+  items: a series is none.
+- A placement with `series-entries: <key>` (row B6, D156) opens the screen of the series' entries, `@series/<key>`,
+  which the core makes: a key after "back" for each entry that the station's output plays and the active profile sees,
+  in the series' order, named after the series; under a rule's `unlock`, those up to the first not finished (D155). It
+  is made again when what it lists changes, as when an entry is finished. An entry pressed there plays, and after it the
+  series' next entries, as `core.next` says for the profile: `none` stops, `shuffle` draws them.
 - The key is named after the series unless the placement has a label, shows that it plays while an entry of the series
   plays, and has the badge "12/70" in its top right corner: how many of the entries a press chooses from the active
   profile finished, of how many there are (F-PRG-7); an entry the output cannot play or the profile does not see is not
@@ -1154,9 +1160,12 @@ rules:
     (`<source>`, `<source>/<node key>`, or a node of a tree of the configuration). Without `nodes` it denies every
     node. A node is inside another that is itself, that it was reached through, or of the same source whose key
     continues the other's after `/`, as a folder is in the one above it; `<source>` holds the whole tree. A node of a
-    tree of the configuration is inside its parents there, whose keys do not say so. `nodes: []` is an error.
-- `feedback: { badge }` is `limit`, `lock` or `max`; without it `lock` for `play` and `explore` and `max` for
-  `volume.max` (D97). `explore` does not take `max`.
+    tree of the configuration is inside its parents there, whose keys do not say so. `nodes: []` is an error;
+  - since row B6 (2026-12-04), `unlock`, the keys of series (D155): of each, the entries after the first one the
+    profile has not finished are kept from it, as "Series as built" says. It takes no filter; `unlock: []` and a series
+    the configuration does not have are errors.
+- `feedback: { badge }` is `limit`, `lock` or `max`; without it `lock` for `play`, `explore` and `unlock` and `max` for
+  `volume.max` (D97). `explore` and `unlock` do not take `max`.
 - Since row B4 (D145), a `play: deny` whose feedback is `limit` shows before a press: the key of an item it denies to
   the active profile shows 🌙 (the badge `limit`) while it does, and so does the key of a folder or another container
   it denies, of a collection whose items it all denies (or the container whose entries it lists; never one of
@@ -1164,7 +1173,7 @@ rules:
   at least one. A press does not enter such a container, collection or screen: it is refused with the rule and its
   feedback (`Event::PlayRefused`, `Event::ScreenRefused`), and the rule log keeps it (`command: open` with the screen
   for a screen). The 🌙 follows the rule: it comes when a count reaches the limit or a window opens, and goes with
-  another profile or the next day. `lock` and `max` show only when a press meets them. Where several rules deny an
+  another profile or the next day. `lock` and `max` of a `play: deny` show only when a press meets them. Where several rules deny an
   item, the first by key order gives its badge, as it gives the refusal.
 - Several restrictions on one key: any `play: deny` that selects an item refuses it, and the lowest `volume.max`
   holds; the rule named is the first by key order. A press on a denied item is refused (`Refusal::Restricted` with
@@ -1207,6 +1216,33 @@ rules:
     as through a branch of `except`; a surface that leaves and comes back keeps its way.
   - `explore` keeps nothing from playing; that is `play: deny`. A profile's `exploration` of section 5 is not read: the
     rules govern exploration instead (D123). Exploration behind the PIN and a filter of explicit entries are not built.
+- Series in order (F-PRG-3, C-07, D155, D156). Mia hears "Fireman Sam" episode by episode:
+
+  ```yaml
+  rules:
+    sam-in-order:
+      scope: { profile: mia }
+      then:
+        - restrict: { unlock: [fireman-sam] }
+  screens:
+    home:
+      placements:
+        sam: { order: 1, series: fireman-sam }             # plays the first episode Mia has not finished
+        episodes: { order: 2, series-entries: fireman-sam } # shows episodes up to that one
+  ```
+
+  - Of the series' entries that its source still lists, those after the first one the profile has not finished are
+    locked; when it finished them all, none is. An entry the station's output cannot play or the profile does not see
+    is passed over and holds back nothing, as "continue series" passes it over.
+  - A locked entry is refused wherever a press, a list of steps, `playback.next`, a play again or a queue going on by
+    itself would start it, as `play: deny` refuses (`Refusal::Restricted` with the rule); its key anywhere, in a list,
+    on a tree's screen or a search, or a placement of its own, has the badge of the rule's feedback. `rules.explain`
+    names the rule for such an item and lists the restriction with the series' keys as its value.
+  - Under `unlock`, "continue series" plays the first entry not finished, from its start, also where
+    `core.series.mode` is `resume`: an entry left part-way after it is locked. `core.series.mode: unlock` is no value.
+  - What is locked follows the progress: once an entry is finished, as it ends or by `progress.finish`, the next one
+    plays, and a queue of the series goes on into it. The unlock pace of F-PRG-3 (at most so many new entries a day)
+    is not built.
 - Since row B3 (2026-12-04) a rule may keep a counter, which a condition of any rule reads (F-RULE-1, D105 to D108).
   The PoC's "one story a day, counted after 180 s":
 
