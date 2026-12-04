@@ -1102,8 +1102,10 @@ screens:
     🔤 that opens the letters that narrow it further, then the child nodes and the entries found, in the tree's order.
     A letter that finds nothing is refused.
   - Where the node has more than 500 entries, the first letter asks the tree's `entries-by-prefix` for that letter and
-    each of its variants, and further letters narrow what it found. A tree that does not search, as none of the
-    sources of 0.3 does, is narrowed from what it listed.
+    each of its variants, and finds what it answers and what was listed; further letters narrow that. A tree that
+    does not search, as none of the sources of 0.3 does, is narrowed from what it listed. One that has not answered
+    within 10 s is said in the log, and what it found so far is shown; a letter for which it found nothing asks again
+    when it is pressed again.
 - Not yet: a profile's `exploration` (row E5), the icons of nodes, and sorting a node's entries by title; a key for
   names that start with a digit, and searching by typing on a phone or through MCP (F-EXP-4). A query that a source
   runs, as `query: { tags, language }` in section 5, is not built (D116).

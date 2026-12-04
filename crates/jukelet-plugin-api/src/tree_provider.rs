@@ -48,7 +48,10 @@ pub trait TreeProvider {
     /// The entries of a node, in the provider's order.
     fn entries(&mut self, key: String, page: Page) -> Result<ItemPage, Error>;
     /// The entries of a node with a word of their name starting with `prefix`, ignoring case;
-    /// [`Error::NotSupported`] when the provider cannot search, and the core then filters the entries it has.
+    /// [`Error::NotSupported`] when the provider cannot search, and the core then filters the entries it has. The host
+    /// asks for one letter at a time, a letter and each of its variants (`L`, then `Ł`); a provider finds a word that
+    /// starts with a letter whose canonical decomposition starts with `prefix` too (`Émile` for `E`), as the core does
+    /// where it filters, and the core searches what was listed besides.
     fn entries_by_prefix(
         &mut self,
         key: String,
