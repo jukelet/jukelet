@@ -1153,7 +1153,8 @@ rules:
     denies, and `except`, the only nodes it lets be explored, each written as a placement's `explore` writes it
     (`<source>`, `<source>/<node key>`, or a node of a tree of the configuration). Without `nodes` it denies every
     node. A node is inside another that is itself, that it was reached through, or of the same source whose key
-    continues the other's after `/`, as a folder is in the one above it; `<source>` holds the whole tree.
+    continues the other's after `/`, as a folder is in the one above it; `<source>` holds the whole tree. `nodes: []`
+    is an error.
 - `feedback: { badge }` is `limit`, `lock` or `max`; without it `lock` for `play` and `explore` and `max` for
   `volume.max` (D97).
 - Several restrictions on one key: any `play: deny` that selects an item refuses it, and the lowest `volume.max`
@@ -1187,7 +1188,10 @@ rules:
     found by a search by letters, and not asked for by a tree of the configuration's `from`.
   - Under `except`, the top of a source's tree, `explore: <source>`, shows the allowed branches of that source.
   - What the rules allow is settled again after every step: a surface on the screen of a node that becomes denied, or
-    of a search of it, leaves it for the screen before, a library screen where the whole branch is denied.
+    of a search of it, leaves it for the screen before, a library screen where the whole branch is denied; so does one
+    on the top of a tree whose allowed branches changed, and a node whose tree answers after it became denied does not
+    open. A screen is one for every surface of a station: it stays while one surface reached it by a way that is
+    allowed, as through a branch of `except`.
   - `explore` keeps nothing from playing; that is `play: deny`. A profile's `exploration` of section 5 is not read: the
     rules govern exploration instead (D123). Exploration behind the PIN and a filter of explicit entries are not built.
 - Since row B3 (2026-12-04) a rule may keep a counter, which a condition of any rule reads (F-RULE-1, D105 to D108).

@@ -940,7 +940,7 @@ export interface components {
         RuleRestriction: {
             /** @description The badge of its feedback: `limit`, `lock` or `max`. */
             badge: string;
-            /** @description The restriction key: `play` or `volume.max`. */
+            /** @description The restriction key: `play`, `volume.max` or `explore`. */
             key: string;
             /** @description The rule that sets it. */
             rule: string;
@@ -969,7 +969,8 @@ export interface components {
             profile: string;
             /**
              * @description Every restriction that applies now, in the order of the rules' keys. When several set one key, the strictest
-             *     wins: any `play: deny` that selects an item, the lowest `volume.max`.
+             *     wins: any `play: deny` that selects an item, the lowest `volume.max`, any `explore: deny` that selects a node of a
+             *     tree.
              */
             restrictions: components["schemas"]["RuleRestriction"][];
             station: string;

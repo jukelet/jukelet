@@ -4247,6 +4247,13 @@ fn node_filter(
     restrict: &RestrictDocument,
     problem: &mut impl FnMut(String, String),
 ) -> NodeFilter {
+    // An empty list would read as denying nothing, but a filter without `nodes` denies every node.
+    if restrict.nodes.as_ref().is_some_and(Vec::is_empty) {
+        problem(
+            format!("{at}.nodes"),
+            "nodes names at least one node; without it explore denies every node".into(),
+        );
+    }
     let mut nodes = |field: &str, written: Option<&[String]>| {
         let mut found: Vec<NodeAt> = Vec::new();
         for (index, written) in written.unwrap_or_default().iter().enumerate() {
