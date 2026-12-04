@@ -255,9 +255,8 @@ fn same_plugin(one: &config::SourceInstance, other: &config::SourceInstance) -> 
 
 /// The requests that the calls of exploration may still make of a source (A-6, D118): a bucket that fills at the
 /// source's requests a second, up to one second of them. A page asked of a tree or of a container is one request;
-/// the forms of the entries a page listed are not counted, as the source has them from the page. A listing starts
-/// only while a request is left, and is not cut in the middle when the bucket runs dry: what it took over is paid
-/// before the next one starts, so that the source sees no more than its rate over time.
+/// the forms of the entries a page listed are not counted, as the source has them from the page. A page is asked only
+/// while a request is left; a node's listing that runs out goes on from the page it left off when the bucket fills.
 #[derive(Debug)]
 struct Budget {
     rate: f64,
@@ -345,6 +344,9 @@ pub struct Node {
     /// The nodes of trees whose sources have not answered yet what is below them, by the surface whose press opened
     /// them, with how long the node has waited; they are asked again as time goes by.
     listing_nodes: BTreeMap<SurfaceId, (PendingNode, Duration)>,
+    /// The nodes shown whose trees have more to list, by the surface that opened them: the next page is asked when the
+    /// surface comes near the end of what was listed (E3), and they are forgotten when the core lets the node go.
+    further: BTreeMap<(SurfaceId, NodeAt), Further>,
     /// The series whose source answered `timeout`, with how long they have been waited for.
     listing_series: BTreeMap<ConfigKey, Duration>,
     /// The items whose sources could not reach them, or had not answered yet, when they were last asked for.
@@ -680,6 +682,7 @@ impl Node {
             entries_at: BTreeMap::new(),
             listing: BTreeMap::new(),
             listing_nodes: BTreeMap::new(),
+            further: BTreeMap::new(),
             listing_series: BTreeMap::new(),
             screens: BTreeMap::new(),
             playing: BTreeMap::new(),
@@ -1271,6 +1274,15 @@ impl Node {
             if self.core.awaits_entries(surface, item) {
                 self.list_entries(surface, item, waited + elapsed);
             }
+        }
+        let core = &self.core;
+        (self.further).retain(|(surface, node), _| core.keeps_node(*surface, node));
+        let wanted: Vec<(SurfaceId, NodeAt)> = (self.further.iter())
+            .filter(|(_, further)| further.wanted)
+            .map(|(key, _)| key.clone())
+            .collect();
+        for (surface, node) in wanted {
+            self.list_further(surface, node);
         }
         for (surface, (pending, waited)) in std::mem::take(&mut self.listing_nodes) {
             // A node shown as the cache kept it is still asked of its sources, to be shown as they answer.
@@ -2116,7 +2128,17 @@ impl Node {
                     page,
                     pages,
                     tiles,
-                }) => self.show(surface, &screen, page, pages, tiles),
+                }) => {
+                    // The next page of a node is asked while the surface is one page short of the end of what was
+                    // listed, so that it is there when the surface comes to it (E3).
+                    let near_end = page + 2 >= pages;
+                    self.show(surface, &screen, page, pages, tiles);
+                    if let ScreenId::Tree(node) = screen
+                        && near_end
+                    {
+                        self.list_further(surface, node);
+                    }
+                }
                 CoreOutput::Effect(Effect::Play {
                     output,
                     play,
@@ -2288,58 +2310,54 @@ impl Node {
     /// entries of a container are; all of them are asked again, from the answers their sources keep.
     fn list_node(&mut self, surface: SurfaceId, mut pending: PendingNode, waited: Duration) {
         self.listing_nodes.remove(&surface);
+        self.further.remove(&(surface, pending.node.clone()));
         self.forget_entries();
         let now = SystemTime::now();
-        // Only the sources that have not answered yet are asked, so that one that answered is neither asked nor said
-        // in the log again while another is waited for.
+        // Each node `from` is listed until it has a page to show; one that answered is neither asked nor said in the
+        // log again while another is waited for, and one that answered `timeout` goes on from the page it left off.
         for index in 0..pending.from.len() {
-            if pending.answers[index].is_some() {
+            let asked = pending.from[index].clone();
+            let progress = &mut pending.progress[index];
+            if progress.ready() {
                 continue;
             }
-            let asked = pending.from[index].clone();
-            let source = &asked.source;
             let mut said = Vec::new();
-            let listed = match self.sources.get_mut(source) {
-                Some(instance) => below(instance, asked.node.as_deref(), &mut said),
-                None => Err(Listing::Failed(format!(
-                    "there is no source '{source}' any more"
-                ))),
-            };
-            let listed = match listed {
-                Err(Listing::Wait) => {
-                    if pending.kept[index].is_none() {
-                        pending.kept[index] = self.kept_node(&asked, now);
-                    }
-                    continue;
+            let mut grew = false;
+            while !progress.ready() {
+                let paged = match self.sources.get_mut(&asked.source) {
+                    Some(instance) => page(instance, asked.node.as_deref(), progress, &mut said),
+                    None => Err(Listing::Failed(format!(
+                        "there is no source '{}' any more",
+                        asked.source
+                    ))),
+                };
+                match paged {
+                    Ok(()) => grew = true,
+                    Err(Listing::Wait) => break,
+                    Err(Listing::Failed(reason)) => progress.failed = Some(reason),
                 }
-                Err(Listing::Failed(reason)) => Err(reason),
-                Ok(listed) => {
-                    self.keep_node(&asked, &listed, now);
-                    Ok(listed)
-                }
-            };
+            }
             (self.log).extend(
                 said.into_iter()
-                    .map(|line| format!("source '{source}', {line}")),
+                    .map(|line| format!("source '{}', {line}", asked.source)),
             );
-            pending.answers[index] = Some(listed);
+            if grew {
+                let progress = &pending.progress[index];
+                self.keep_node(&asked, progress, now);
+            }
+            if !pending.progress[index].answered && pending.kept[index].is_none() {
+                pending.kept[index] = self.kept_node(&asked, now);
+            }
         }
-        let waiting = pending.answers.iter().any(Option::is_none);
-        if waiting && waited < LISTING_WAIT {
+        let ready = pending.progress.iter().all(Progress::ready);
+        if !ready && waited < LISTING_WAIT {
             // A node whose sources that have not answered all have a listing in the cache is shown at once as the
             // cache kept it, and again when they answer (F-EXP-9, D117).
-            let whole = (pending.answers.iter().zip(&pending.kept))
-                .all(|(answer, kept)| answer.is_some() || kept.is_some());
+            let whole = (pending.progress.iter().zip(&pending.kept))
+                .all(|(progress, kept)| progress.ready() || kept.is_some());
             if whole && !pending.shown {
                 pending.shown = true;
-                let parts = (pending.answers.iter().zip(&pending.kept))
-                    .map(|(answer, kept)| match answer {
-                        Some(Ok(listed)) => Some(listed.clone()),
-                        Some(Err(_)) => None,
-                        None => kept.clone(),
-                    })
-                    .collect();
-                let (nodes, entries, released) = self.joined(&pending.from, parts);
+                let (nodes, entries, released) = self.joined(&pending.from, pending.shown_parts());
                 self.step(Input::NodeListed {
                     surface,
                     node: pending.node.clone(),
@@ -2351,56 +2369,132 @@ impl Node {
             self.listing_nodes.insert(surface, (pending, waited));
             return;
         }
-        let PendingNode {
-            node,
-            from,
-            answers,
-            kept,
-            shown,
-        } = pending;
-        let mut parts = Vec::with_capacity(from.len());
         let mut fresh = false;
-        for ((asked, answer), kept) in from.iter().zip(answers).zip(kept) {
-            let reason = match answer {
-                Some(Ok(listed)) => {
-                    fresh = true;
-                    parts.push(Some(listed));
-                    continue;
+        for index in 0..pending.from.len() {
+            let asked = &pending.from[index];
+            let progress = &mut pending.progress[index];
+            fresh |= progress.answered;
+            let reason = match (&progress.failed, progress.ready()) {
+                (Some(reason), _) => reason.clone(),
+                (None, true) => continue,
+                (None, false) => {
+                    // What did not come in time is given up, and what came before it is shown.
+                    let reason = format!("it did not answer within {} s", LISTING_WAIT.as_secs());
+                    progress.failed = Some(reason.clone());
+                    reason
                 }
-                Some(Err(reason)) => reason,
-                None => format!("it did not answer within {} s", LISTING_WAIT.as_secs()),
             };
             let what = match &asked.node {
                 Some(key) => format!("the node '{key}'"),
                 None => "the roots".to_owned(),
             };
             // A source out of reach, or one that did not answer in time, is shown as the cache kept it (NF-OFF-3).
-            let kept = kept.or_else(|| self.kept_node(asked, now));
-            let shown_as = match kept {
-                Some(_) => "; it is shown as the cache kept it",
-                None => "",
+            if !progress.answered && pending.kept[index].is_none() {
+                pending.kept[index] = self.kept_node(asked, now);
+            }
+            let shown_as = match (progress.answered, &pending.kept[index]) {
+                (false, Some(_)) => "; it is shown as the cache kept it",
+                _ => "",
             };
             self.log.push(format!(
                 "the tree of source '{}' did not list {what}: {reason}{shown_as}",
                 asked.source
             ));
-            parts.push(kept);
         }
+        let parts = pending.shown_parts();
         let listed_any = parts.iter().any(Option::is_some);
         // A node shown as the cache kept it is shown again only with what its sources answered since.
-        if shown && !fresh {
+        if pending.shown && !fresh {
             return;
         }
-        let (nodes, entries, released) = self.joined(&from, parts);
+        let (nodes, entries, released) = self.joined(&pending.from, parts);
+        let node = pending.node.clone();
         match listed_any {
             true => self.step(Input::NodeListed {
                 surface,
-                node,
+                node: node.clone(),
                 nodes,
                 entries,
                 released,
             }),
-            false => self.step(Input::NodeNotListed { surface, node }),
+            false => self.step(Input::NodeNotListed {
+                surface,
+                node: node.clone(),
+            }),
+        }
+        if listed_any && pending.progress.iter().any(Progress::more) {
+            let further = Further {
+                pending,
+                wanted: false,
+            };
+            self.further.insert((surface, node), further);
+        }
+    }
+
+    /// The next page of a node shown on `surface` whose trees have more to list: asked of each that has, and the node
+    /// shown again with what came (E3). One whose source answers `timeout` is asked again as time goes by.
+    fn list_further(&mut self, surface: SurfaceId, node: NodeAt) {
+        let key = (surface, node);
+        let Some(mut further) = self.further.remove(&key) else {
+            return;
+        };
+        if !self.core.keeps_node(surface, &key.1) {
+            return;
+        }
+        let now = SystemTime::now();
+        let pending = &mut further.pending;
+        let (mut grew, mut waiting) = (false, false);
+        for index in 0..pending.from.len() {
+            let asked = pending.from[index].clone();
+            let progress = &mut pending.progress[index];
+            if !progress.more() {
+                continue;
+            }
+            let mut said = Vec::new();
+            let paged = match self.sources.get_mut(&asked.source) {
+                Some(instance) => page(instance, asked.node.as_deref(), progress, &mut said),
+                None => Err(Listing::Failed(format!(
+                    "there is no source '{}' any more",
+                    asked.source
+                ))),
+            };
+            (self.log).extend(
+                said.into_iter()
+                    .map(|line| format!("source '{}', {line}", asked.source)),
+            );
+            match paged {
+                Ok(()) => {
+                    grew = true;
+                    let progress = &pending.progress[index];
+                    self.keep_node(&asked, progress, now);
+                }
+                Err(Listing::Wait) => waiting = true,
+                Err(Listing::Failed(reason)) => {
+                    let what = match &asked.node {
+                        Some(key) => format!("the node '{key}'"),
+                        None => "the roots".to_owned(),
+                    };
+                    self.log.push(format!(
+                        "the tree of source '{}' did not list more of {what}: {reason}",
+                        asked.source
+                    ));
+                    progress.failed = Some(reason);
+                }
+            }
+        }
+        if grew {
+            let (nodes, entries, released) = self.joined(&pending.from, pending.shown_parts());
+            self.step(Input::NodeListed {
+                surface,
+                node: key.1.clone(),
+                nodes,
+                entries,
+                released,
+            });
+        }
+        if further.pending.progress.iter().any(Progress::more) {
+            further.wanted = waiting;
+            self.further.insert(key, further);
         }
     }
 
@@ -2430,12 +2524,22 @@ impl Node {
         (self.cache.as_ref())?.node(&node.source, node.node.as_deref(), now)
     }
 
-    /// Keeps what a node of a source's tree listed in the node's cache, if it has one; a failure to write is said
-    /// once, as for an item.
-    fn keep_node(&mut self, node: &NodeAt, (nodes, entries): &Below, now: SystemTime) {
-        if let Some(cache) = &self.cache
-            && let Err(error) =
-                cache.keep_node(&node.source, node.node.as_deref(), nodes, entries, now)
+    /// Keeps what a node of a source's tree listed so far in the node's cache, if it has one: all of it, or what is
+    /// not shorter than what the cache holds, so that a first page does not take the place of a longer listing. A
+    /// failure to write is said once, as for an item.
+    fn keep_node(&mut self, node: &NodeAt, progress: &Progress, now: SystemTime) {
+        let Some(cache) = &self.cache else {
+            return;
+        };
+        let (source, key) = (&node.source, node.node.as_deref());
+        let listed = progress.nodes.len() + progress.entries.len();
+        if progress.more()
+            && (cache.node(source, key, now))
+                .is_some_and(|(nodes, entries)| nodes.len() + entries.len() > listed)
+        {
+            return;
+        }
+        if let Err(error) = cache.keep_node(source, key, &progress.nodes, &progress.entries, now)
             && cache.first_failure()
         {
             self.log.push(error);
@@ -3961,13 +4065,12 @@ pub const ENTRIES: usize = 500;
 /// before it gives up and marks the key.
 pub const LISTING_WAIT: Duration = Duration::from_secs(10);
 
-/// A node that a press opened, the nodes of trees it lists `from`, and what each has answered so far: nothing for one
-/// that answered `timeout` or has not been asked yet.
+/// A node that a press opened, the nodes of trees it lists `from`, and how far each has been listed.
 struct PendingNode {
     node: NodeAt,
     from: Vec<NodeAt>,
-    answers: Vec<Option<Result<Below, String>>>,
-    /// What the cache kept of each node `from` that answered `timeout` (D117).
+    progress: Vec<Progress>,
+    /// What the cache kept of each node `from` whose source answered `timeout` to its first page (D117).
     kept: Vec<Option<Below>>,
     /// Whether the node was shown as the cache kept it before every source answered: it is shown again when they do.
     shown: bool,
@@ -3976,12 +4079,90 @@ struct PendingNode {
 impl PendingNode {
     fn new(node: NodeAt, from: Vec<NodeAt>) -> Self {
         Self {
-            answers: from.iter().map(|_| None).collect(),
+            progress: from.iter().map(|_| Progress::default()).collect(),
             kept: from.iter().map(|_| None).collect(),
             node,
             from,
             shown: false,
         }
+    }
+
+    /// What is shown of each node `from`: what its tree listed, followed while it has more to list by what the cache
+    /// kept beyond it, so that a screen shown as the cache kept it does not shrink to the first page; what the cache
+    /// kept of one that has not answered; nothing of one that failed before it listed anything.
+    fn shown_parts(&self) -> Vec<Option<Below>> {
+        (self.progress.iter().zip(&self.kept))
+            .map(|(progress, kept)| {
+                if !progress.answered {
+                    return kept.clone();
+                }
+                let mut nodes = progress.nodes.clone();
+                let mut entries = progress.entries.clone();
+                if let Some((kept_nodes, kept_entries)) = kept.as_ref().filter(|_| progress.more())
+                {
+                    let known: BTreeSet<&str> =
+                        nodes.iter().map(|node| node.key.as_str()).collect();
+                    let tail: Vec<TreeNode> = (kept_nodes.iter())
+                        .filter(|node| !known.contains(node.key.as_str()))
+                        .cloned()
+                        .collect();
+                    nodes.extend(tail);
+                    let known: BTreeSet<ItemId> =
+                        entries.iter().map(|entry| entry.item.id).collect();
+                    let tail: Vec<Listed> = (kept_entries.iter())
+                        .filter(|entry| !known.contains(&entry.item.id))
+                        .cloned()
+                        .collect();
+                    entries.extend(tail);
+                }
+                Some((nodes, entries))
+            })
+            .collect()
+    }
+}
+
+/// A node shown whose trees have more to list (E3).
+struct Further {
+    pending: PendingNode,
+    /// Whether the surface came near the end of what was listed and a source has not answered the next page yet: it
+    /// is asked again as time goes by.
+    wanted: bool,
+}
+
+/// How far a node of a source's tree has been listed: what it listed so far, where it goes on, and why it stopped
+/// when it failed.
+#[derive(Debug, Default)]
+struct Progress {
+    nodes: Vec<TreeNode>,
+    entries: Vec<Listed>,
+    next: Next,
+    /// Whether its tree answered a page.
+    answered: bool,
+    failed: Option<String>,
+}
+
+/// The page of a node that its tree is asked next: the roots, or a node's child nodes and then its entries, each
+/// from where the last page left off.
+#[derive(Debug, Default, Clone, PartialEq)]
+enum Next {
+    #[default]
+    First,
+    Nodes(String),
+    Entries(Option<String>),
+    Done,
+}
+
+impl Progress {
+    /// Whether it has what is shown when a node opens: all of it, a page of it, or a failure.
+    fn ready(&self) -> bool {
+        self.failed.is_some()
+            || self.next == Next::Done
+            || self.nodes.len() + self.entries.len() >= ENTRIES_AT_ONCE as usize
+    }
+
+    /// Whether its tree has more to list.
+    fn more(&self) -> bool {
+        self.failed.is_none() && self.next != Next::Done
     }
 }
 
@@ -4046,47 +4227,56 @@ fn entries(
         ));
     }
     found.truncate(ENTRIES);
-    let mut listed = Vec::with_capacity(found.len());
-    for entry in found {
-        let forms = match entry.playable {
-            // One that answers `timeout` for an entry it has just listed is said and listed as one without forms, so
-            // that the list is shown rather than asked for again from its first page.
-            true => (source.forms(entry.external.clone())).unwrap_or_else(|error| {
-                said.push(format!("entry '{}': {error:?}", entry.external));
-                Vec::new()
-            }),
-            false => Vec::new(),
-        };
-        let forms = (forms.iter()).filter_map(|form| match domain_form(form) {
-            Ok(form) => Some(form),
-            Err(reason) => {
-                said.push(format!("entry '{}': {reason}", entry.external));
-                None
-            }
-        });
-        listed.push(Listed {
-            item: Item {
-                id: ItemId::derive(kind, &entry.external),
-                title: entry.title,
-                forms: forms.collect(),
-                item_type: entry.kind.map(item_type),
-                has_children: entry.has_children,
-                artwork: entry.artwork.is_some(),
-                policy: policy(entry.policy),
-                ancestors: (entry.ancestors.iter())
-                    .map(|ancestor| ItemId::derive(kind, ancestor))
-                    .collect(),
-            },
-            artwork_url: match entry.artwork {
-                Some(PluginArtwork::Url(url)) => Some(url),
-                _ => None,
-            },
-            external: entry.external,
-            number: (entry.number).map(|number| (number.disc, number.track)),
-            released: entry.released,
-        });
-    }
+    let listed = (found.into_iter())
+        .map(|entry| listed_entry(kind, source, entry, said))
+        .collect();
     Ok(listed)
+}
+
+/// An entry of a page that a source listed, with the forms the source gives it.
+fn listed_entry(
+    kind: &Slug,
+    source: &mut dyn Source,
+    entry: jukelet_plugin_api::types::Item,
+    said: &mut Vec<String>,
+) -> Listed {
+    let forms = match entry.playable {
+        // One that answers `timeout` for an entry it has just listed is said and listed as one without forms, so
+        // that the list is shown rather than asked for again from its first page.
+        true => (source.forms(entry.external.clone())).unwrap_or_else(|error| {
+            said.push(format!("entry '{}': {error:?}", entry.external));
+            Vec::new()
+        }),
+        false => Vec::new(),
+    };
+    let forms = (forms.iter()).filter_map(|form| match domain_form(form) {
+        Ok(form) => Some(form),
+        Err(reason) => {
+            said.push(format!("entry '{}': {reason}", entry.external));
+            None
+        }
+    });
+    Listed {
+        item: Item {
+            id: ItemId::derive(kind, &entry.external),
+            title: entry.title,
+            forms: forms.collect(),
+            item_type: entry.kind.map(item_type),
+            has_children: entry.has_children,
+            artwork: entry.artwork.is_some(),
+            policy: policy(entry.policy),
+            ancestors: (entry.ancestors.iter())
+                .map(|ancestor| ItemId::derive(kind, ancestor))
+                .collect(),
+        },
+        artwork_url: match entry.artwork {
+            Some(PluginArtwork::Url(url)) => Some(url),
+            _ => None,
+        },
+        external: entry.external,
+        number: (entry.number).map(|number| (number.disc, number.track)),
+        released: entry.released,
+    }
 }
 
 /// The entries of a container at its source, as [`entries`] lists them.
@@ -4117,18 +4307,21 @@ fn failed(error: PluginError) -> Listing {
 
 /// What the tree of a source has below the node with the key `node`, or the tree's roots for none: at most [`ENTRIES`]
 /// child nodes, then at most as many entries, as [`entries`] lists them.
-fn below(
+fn page(
     instance: &mut SourceInstance,
     node: Option<&str>,
+    progress: &mut Progress,
     said: &mut Vec<String>,
-) -> Result<Below, Listing> {
+) -> Result<(), Listing> {
     // Within the source's budget (D118): nothing is asked while it has no request left, which is as an answer of
     // `timeout`.
     if !instance.budget.open() {
         return Err(Listing::Wait);
     }
-    let budget = &mut instance.budget;
-    let Some(tree) = instance.plugin.tree() else {
+    instance.budget.spend();
+    let kind = instance.instance.plugin.clone();
+    let source = &mut *instance.plugin;
+    let Some(tree) = source.tree() else {
         return Err(Listing::Failed("it offers no tree".into()));
     };
     let named = |node: PluginNode| TreeNode {
@@ -4136,48 +4329,72 @@ fn below(
         name: node.name,
     };
     let Some(key) = node else {
-        budget.spend();
         let mut roots = tree.roots().map_err(failed)?;
         if roots.len() > ENTRIES {
             said.push(format!("the roots: only the first {ENTRIES} are listed"));
             roots.truncate(ENTRIES);
         }
-        return Ok((roots.into_iter().map(named).collect(), Vec::new()));
+        progress.nodes = roots.into_iter().map(named).collect();
+        progress.next = Next::Done;
+        progress.answered = true;
+        return Ok(());
     };
-    let mut nodes = Vec::new();
-    let mut cursor = None;
-    loop {
-        let page = Page {
-            cursor: cursor.take(),
-            limit: ENTRIES_AT_ONCE,
-        };
-        budget.spend();
-        let listed = tree.child_nodes(key.to_owned(), page).map_err(failed)?;
-        let empty = listed.nodes.is_empty();
-        nodes.extend(listed.nodes.into_iter().map(named));
-        match listed.next {
-            Some(next) if !empty && nodes.len() < ENTRIES => cursor = Some(next),
-            Some(_) if !empty => {
-                said.push(format!(
-                    "node '{key}': only its first {ENTRIES} child nodes are listed"
-                ));
-                break;
-            }
-            _ => break,
+    match progress.next.clone() {
+        Next::First | Next::Nodes(_) => {
+            let cursor = match &progress.next {
+                Next::Nodes(cursor) => Some(cursor.clone()),
+                _ => None,
+            };
+            let page = Page {
+                cursor,
+                limit: ENTRIES_AT_ONCE,
+            };
+            let listed = tree.child_nodes(key.to_owned(), page).map_err(failed)?;
+            let empty = listed.nodes.is_empty();
+            progress.nodes.extend(listed.nodes.into_iter().map(named));
+            progress.next = match listed.next {
+                Some(next) if !empty && progress.nodes.len() < ENTRIES => Next::Nodes(next),
+                Some(_) if !empty => {
+                    said.push(format!(
+                        "node '{key}': only its first {ENTRIES} child nodes are listed"
+                    ));
+                    Next::Entries(None)
+                }
+                _ => Next::Entries(None),
+            };
+            progress.nodes.truncate(ENTRIES);
         }
+        Next::Entries(cursor) => {
+            let page = Page {
+                cursor,
+                limit: ENTRIES_AT_ONCE,
+            };
+            let listed = tree.entries(key.to_owned(), page).map_err(failed)?;
+            let empty = listed.items.is_empty();
+            for entry in listed.items {
+                if progress.entries.len() == ENTRIES {
+                    break;
+                }
+                let entry = listed_entry(&kind, source, entry, said);
+                progress.entries.push(entry);
+            }
+            progress.next = match listed.next {
+                Some(next) if !empty && progress.entries.len() < ENTRIES => {
+                    Next::Entries(Some(next))
+                }
+                Some(_) if !empty => {
+                    said.push(format!(
+                        "node '{key}': only its first {ENTRIES} entries are listed"
+                    ));
+                    Next::Done
+                }
+                _ => Next::Done,
+            };
+        }
+        Next::Done => {}
     }
-    nodes.truncate(ENTRIES);
-    let listed = entries(
-        instance,
-        &format!("node '{key}'"),
-        said,
-        true,
-        |source, page| match source.tree() {
-            Some(tree) => tree.entries(key.to_owned(), page),
-            None => Err(PluginError::NotSupported),
-        },
-    )?;
-    Ok((nodes, listed))
+    progress.answered = true;
+    Ok(())
 }
 
 /// An entry and where it is at its source.

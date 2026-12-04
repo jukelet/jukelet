@@ -231,6 +231,7 @@ struct Remote {
     changed: Changed,
     broken: Rc<std::cell::Cell<bool>>,
     waiting: Rc<std::cell::Cell<u32>>,
+    paged: Rc<std::cell::Cell<usize>>,
 }
 
 impl Remote {
@@ -297,6 +298,7 @@ impl TreeProvider for Remote {
         key: String,
         page: jukelet_plugin_api::types::Page,
     ) -> Result<jukelet_plugin_api::tree_provider::NodePage, Error> {
+        self.paged.set(self.paged.get() + 1);
         if self.waiting.get() > 0 {
             self.waiting.set(self.waiting.get() - 1);
             return Err(Error::Timeout);
@@ -308,6 +310,7 @@ impl TreeProvider for Remote {
         key: String,
         page: jukelet_plugin_api::types::Page,
     ) -> Result<jukelet_plugin_api::types::ItemPage, Error> {
+        self.paged.set(self.paged.get() + 1);
         self.reach()?.entries(key, page)
     }
     fn entries_by_prefix(
@@ -335,6 +338,8 @@ pub struct Simulators {
     /// How many more times the sources answer `timeout` when asked for the entries of a container, as a source that
     /// asks on a thread of its own does until its answer comes.
     pub waiting: Rc<std::cell::Cell<u32>>,
+    /// How many pages of child nodes and of entries the sources' trees were asked for.
+    pub paged: Rc<std::cell::Cell<usize>>,
     pub fickle: RefCell<Option<Rc<RefCell<FickleState>>>>,
     pub output: RefCell<Option<Rc<RefCell<SimulatedOutput>>>>,
     pub surface: RefCell<Option<Rc<RefCell<VirtualSurface>>>>,
@@ -354,6 +359,7 @@ impl Plugins for Simulators {
                     changed: self.changed.clone(),
                     broken: self.broken.clone(),
                     waiting: self.waiting.clone(),
+                    paged: self.paged.clone(),
                 }))
             }
             _ => Err("this program has no such source plugin".into()),
