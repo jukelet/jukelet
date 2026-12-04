@@ -27,6 +27,7 @@ use jukelet_api::stream;
 use jukelet_api::surface::Shown;
 use jukelet_core::announce::Unspoken;
 use jukelet_core::config::{self, Config, ItemAtSource, PluginInstance, Shift, Station};
+use jukelet_core::letters;
 use jukelet_core::series::{ListedEntry, ListedSeason};
 use jukelet_core::storage::{MemoryStore, Record, Store, StoreError};
 use jukelet_core::time::Confidence;
@@ -352,6 +353,9 @@ pub struct Node {
     /// The nodes of trees whose sources have not answered yet what is below them, by the surface whose press opened
     /// them, with how long the node has waited; they are asked again as time goes by.
     listing_nodes: BTreeMap<SurfaceId, (PendingNode, Duration)>,
+    /// The searches of nodes of trees by letters whose trees have not answered yet, by the surface whose press began
+    /// them or typed their first letter, with how long the node has waited; they are asked again as time goes by.
+    searching_nodes: BTreeMap<SurfaceId, (PendingSearch, Duration)>,
     /// The nodes shown whose trees have more to list, by the surface that opened them: the next page is asked when the
     /// surface comes near the end of what was listed (E3), and they are forgotten when the core lets the node go.
     further: BTreeMap<(SurfaceId, NodeAt), Further>,
@@ -616,6 +620,7 @@ impl Node {
             cache.as_ref(),
         );
         log.extend(said.into_iter().map(|(_, line)| line));
+        log.extend(unknown_languages(config));
         log.extend(unwritten);
         let artwork_urls = (urls.into_iter())
             .filter_map(|(item, url)| Some((item, url?)))
@@ -699,6 +704,7 @@ impl Node {
             entries_at: BTreeMap::new(),
             listing: BTreeMap::new(),
             listing_nodes: BTreeMap::new(),
+            searching_nodes: BTreeMap::new(),
             further: BTreeMap::new(),
             renewing: BTreeMap::new(),
             ahead: BTreeSet::new(),
@@ -1149,6 +1155,9 @@ impl Node {
         };
         self.listing_nodes
             .retain(|_, (pending, _)| !from_replaced(pending));
+        (self.searching_nodes).retain(|_, (pending, _)| {
+            !(pending.from.iter()).any(|at| new_sources.contains_key(&at.source))
+        });
         self.renewing
             .retain(|_, (pending, _)| !from_replaced(pending));
         self.further
@@ -1173,6 +1182,9 @@ impl Node {
         );
         self.keep_from_before(config, &unreached, &mut items, &mut kept);
         (self.log).extend(said.into_iter().map(|(_, line)| line));
+        if config.stations != self.config.stations {
+            (self.log).extend(unknown_languages(config));
+        }
         (self.log).extend(unwritten);
         self.learn_artwork_urls(urls);
         // An item the configuration no longer has, and no list shows, needs no address.
@@ -1438,6 +1450,11 @@ impl Node {
         for (surface, (pending, waited)) in std::mem::take(&mut self.listing_nodes) {
             if self.core.awaits_node(surface, &pending.node) {
                 self.list_node(surface, pending, waited + elapsed);
+            }
+        }
+        for (surface, (pending, waited)) in std::mem::take(&mut self.searching_nodes) {
+            if self.core.awaits_search(surface, &pending.node) {
+                self.search_node(surface, pending, waited + elapsed);
             }
         }
         for (series, waited) in std::mem::take(&mut self.listing_series) {
@@ -2429,6 +2446,15 @@ impl Node {
                     let pending = PendingNode::new(node, from);
                     self.list_node(surface, pending, Duration::ZERO);
                 }
+                CoreOutput::Effect(Effect::SearchNode {
+                    surface,
+                    node,
+                    from,
+                    prefixes,
+                }) => {
+                    let pending = PendingSearch::new(node, from, prefixes);
+                    self.search_node(surface, pending, Duration::ZERO);
+                }
                 CoreOutput::Effect(Effect::ListSeries { series }) => {
                     self.list_series(series, Duration::ZERO);
                 }
@@ -2789,6 +2815,149 @@ impl Node {
                 entries,
                 released,
             });
+        }
+    }
+
+    /// Searches a node of a tree by letters for a press on `surface` (F-EXP-4): without prefixes, each node `from` is
+    /// listed whole, page by page within its source's budget (D118); with them, each tree is asked what it finds for each
+    /// prefix, and one that does not search is listed whole instead, for the core to narrow. What a tree has not
+    /// answered after [`LISTING_WAIT`] is given up, and what the cache kept of the node is given in its place
+    /// (NF-OFF-3); the answer then says that it is not whole.
+    fn search_node(&mut self, surface: SurfaceId, mut pending: PendingSearch, waited: Duration) {
+        self.searching_nodes.remove(&surface);
+        self.forget_entries();
+        let now = SystemTime::now();
+        for index in 0..pending.from.len() {
+            let asked = pending.from[index].clone();
+            let mut said = Vec::new();
+            if let Some(found) = &mut pending.found[index] {
+                let searched = match self.sources.get_mut(&asked.source) {
+                    Some(instance) => prefixed(
+                        instance,
+                        asked.node.as_deref(),
+                        &pending.prefixes,
+                        found,
+                        &mut said,
+                    ),
+                    None => Err(Listing::Failed(format!(
+                        "there is no source '{}' any more",
+                        asked.source
+                    ))),
+                };
+                match searched {
+                    Ok(true) | Err(Listing::Wait) => {}
+                    // A tree that does not search is listed, and the core narrows what it lists.
+                    Ok(false) => pending.found[index] = None,
+                    Err(Listing::Failed(reason)) => {
+                        pending.found[index] = None;
+                        pending.listings[index].failed = Some(reason);
+                    }
+                }
+            }
+            if pending.found[index].is_none() {
+                let progress = &mut pending.listings[index];
+                let mut grew = false;
+                while progress.more() {
+                    let paged = match self.sources.get_mut(&asked.source) {
+                        Some(instance) => {
+                            page(instance, asked.node.as_deref(), progress, &mut said)
+                        }
+                        None => Err(Listing::Failed(format!(
+                            "there is no source '{}' any more",
+                            asked.source
+                        ))),
+                    };
+                    match paged {
+                        Ok(()) => grew = true,
+                        Err(Listing::Wait) => break,
+                        Err(Listing::Failed(reason)) => progress.failed = Some(reason),
+                    }
+                }
+                if grew {
+                    let progress = &pending.listings[index];
+                    self.keep_node(&asked, progress, now);
+                }
+            }
+            (self.log).extend(
+                said.into_iter()
+                    .map(|line| format!("source '{}', {line}", asked.source)),
+            );
+        }
+        let done = (0..pending.from.len()).all(|index| match &pending.found[index] {
+            Some(found) => found.iter().all(|prefix| prefix.done),
+            None => !pending.listings[index].more(),
+        });
+        if !done && waited < LISTING_WAIT {
+            self.searching_nodes.insert(surface, (pending, waited));
+            return;
+        }
+        let mut whole = true;
+        let mut parts = Vec::new();
+        for index in 0..pending.from.len() {
+            let asked = &pending.from[index];
+            let progress = &pending.listings[index];
+            let part = match &pending.found[index] {
+                Some(found) => {
+                    whole &= found.iter().all(|prefix| prefix.done && !prefix.cut);
+                    let mut entries: Vec<Listed> = Vec::new();
+                    for prefix in found {
+                        let fresh = (prefix.entries.iter()).filter(|entry| {
+                            !entries.iter().any(|taken| taken.item.id == entry.item.id)
+                        });
+                        let fresh: Vec<Listed> = fresh.cloned().collect();
+                        entries.extend(fresh);
+                    }
+                    Some((Vec::new(), entries))
+                }
+                None if progress.whole() => {
+                    whole &= progress.complete();
+                    Some((progress.nodes.clone(), progress.entries.clone()))
+                }
+                None => {
+                    whole = false;
+                    let reason = (progress.failed.clone()).unwrap_or_else(|| {
+                        format!("it did not answer within {} s", LISTING_WAIT.as_secs())
+                    });
+                    let what = match &asked.node {
+                        Some(key) => format!("the node '{key}'"),
+                        None => "the roots".to_owned(),
+                    };
+                    // What the cache kept stands for what the tree did not list, where it holds more.
+                    let kept = self.kept_node(asked, now);
+                    let listed = progress.nodes.len() + progress.entries.len();
+                    let (part, shown_as) = match kept {
+                        Some((nodes, entries)) if nodes.len() + entries.len() > listed => (
+                            Some((nodes, entries)),
+                            "; it is searched as the cache kept it",
+                        ),
+                        _ if progress.answered => {
+                            (Some((progress.nodes.clone(), progress.entries.clone())), "")
+                        }
+                        _ => (None, ""),
+                    };
+                    self.log.push(format!(
+                        "the tree of source '{}' did not list {what} for a search: {reason}{shown_as}",
+                        asked.source
+                    ));
+                    part
+                }
+            };
+            parts.push(part);
+        }
+        let answered = parts.iter().any(Option::is_some);
+        let (nodes, entries, released) = self.joined(&pending.from, parts);
+        let node = pending.node;
+        match answered {
+            true => self.step(Input::NodeSearched {
+                surface,
+                node,
+                prefixes: pending.prefixes,
+                nodes,
+                entries,
+                released,
+                whole,
+            }),
+            false => self.step(Input::NodeNotSearched { surface, node }),
         }
     }
 
@@ -4587,6 +4756,67 @@ pub const ENTRIES: usize = 500;
 /// before it gives up and marks the key.
 pub const LISTING_WAIT: Duration = Duration::from_secs(10);
 
+/// What is said of the languages of the profiles of a configuration that the alphabets do not know: each searches by
+/// letters with the Latin letters of [`letters::DEFAULT_LANGUAGE`] (D120). A profile on several stations is said once.
+fn unknown_languages(config: &Config) -> Vec<String> {
+    let mut said = BTreeSet::new();
+    for station in &config.stations {
+        for profile in station.profiles.selectable() {
+            if let Some(language) =
+                (profile.language.as_deref()).filter(|language| !letters::known(language))
+            {
+                said.insert(format!(
+                    "profile '{}': there is no alphabet of the language '{language}'; it searches by letters with \
+                     those of '{}'",
+                    profile.key,
+                    letters::DEFAULT_LANGUAGE
+                ));
+            }
+        }
+    }
+    said.into_iter().collect()
+}
+
+/// A search of a node of a tree by letters, the nodes of trees it searches `from`, and how far each has been listed or
+/// searched (F-EXP-4).
+struct PendingSearch {
+    node: NodeAt,
+    from: Vec<NodeAt>,
+    prefixes: Vec<String>,
+    /// How far each node `from` has been listed: for a search without prefixes, and for a tree that does not search.
+    listings: Vec<Progress>,
+    /// What the tree of each node `from` found for each prefix; none where it is listed instead.
+    found: Vec<Option<Vec<Prefixed>>>,
+}
+
+impl PendingSearch {
+    fn new(node: NodeAt, from: Vec<NodeAt>, prefixes: Vec<String>) -> Self {
+        let found = (from.iter())
+            .map(|_| {
+                (!prefixes.is_empty())
+                    .then(|| (prefixes.iter()).map(|_| Prefixed::default()).collect())
+            })
+            .collect();
+        Self {
+            listings: from.iter().map(|_| Progress::default()).collect(),
+            found,
+            node,
+            from,
+            prefixes,
+        }
+    }
+}
+
+/// What a tree found below a node for one prefix so far, and where it goes on.
+#[derive(Debug, Default)]
+struct Prefixed {
+    entries: Vec<Listed>,
+    cursor: Option<String>,
+    done: bool,
+    /// Whether it stopped at [`ENTRIES`] while the tree found more.
+    cut: bool,
+}
+
 /// A node that a press opened, the nodes of trees it lists `from`, and how far each has been listed.
 struct PendingNode {
     node: NodeAt,
@@ -4670,6 +4900,8 @@ struct Progress {
     /// Whether its tree answered a page.
     answered: bool,
     failed: Option<String>,
+    /// Whether it stopped at [`ENTRIES`] child nodes or entries while its tree had more.
+    cut: bool,
 }
 
 /// The page of a node that its tree is asked next: the roots, or a node's child nodes and then its entries, each
@@ -4696,9 +4928,14 @@ impl Progress {
         self.failed.is_none() && self.next != Next::Done
     }
 
-    /// Whether its tree listed all of it.
+    /// Whether its tree listed all it lists: all of it, or as much of it as is listed.
     fn whole(&self) -> bool {
         self.failed.is_none() && self.next == Next::Done
+    }
+
+    /// Whether it is all the node has: listed whole, and not cut short at [`ENTRIES`].
+    fn complete(&self) -> bool {
+        self.whole() && !self.cut
     }
 }
 
@@ -4842,6 +5079,63 @@ fn failed(error: PluginError) -> Listing {
     }
 }
 
+/// What the tree of a source finds below the node with the key `node` for each prefix, page after page within the
+/// source's budget (D118), at most [`ENTRIES`] for each, as [`entries`] lists them: true once it has searched, and false
+/// for a tree that does not search, as for the top of a tree, which has no entries.
+fn prefixed(
+    instance: &mut SourceInstance,
+    node: Option<&str>,
+    prefixes: &[String],
+    found: &mut [Prefixed],
+    said: &mut Vec<String>,
+) -> Result<bool, Listing> {
+    let Some(key) = node else {
+        return Ok(false);
+    };
+    let kind = instance.instance.plugin.clone();
+    for (prefix, found) in prefixes.iter().zip(found) {
+        while !found.done {
+            if !instance.budget.open() {
+                return Err(Listing::Wait);
+            }
+            let source = &mut *instance.plugin;
+            let Some(tree) = source.tree() else {
+                return Err(Listing::Failed("it offers no tree".into()));
+            };
+            // A page that is asked costs a request, whatever it answers.
+            instance.budget.spend();
+            let page = Page {
+                cursor: found.cursor.take(),
+                limit: ENTRIES_AT_ONCE,
+            };
+            let listed = match tree.entries_by_prefix(key.to_owned(), prefix.clone(), page) {
+                Ok(listed) => listed,
+                Err(PluginError::NotSupported) => return Ok(false),
+                Err(error) => return Err(failed(error)),
+            };
+            let empty = listed.items.is_empty();
+            for entry in listed.items {
+                if found.entries.len() == ENTRIES {
+                    break;
+                }
+                found.entries.push(listed_entry(&kind, source, entry, said));
+            }
+            match listed.next {
+                Some(next) if !empty && found.entries.len() < ENTRIES => found.cursor = Some(next),
+                Some(_) if !empty => {
+                    said.push(format!(
+                        "node '{key}': only the first {ENTRIES} entries found for '{prefix}' are listed"
+                    ));
+                    found.done = true;
+                    found.cut = true;
+                }
+                _ => found.done = true,
+            }
+        }
+    }
+    Ok(true)
+}
+
 /// What the tree of a source has below the node with the key `node`, or the tree's roots for none: at most [`ENTRIES`]
 /// child nodes, then at most as many entries, as [`entries`] lists them.
 fn page(
@@ -4875,6 +5169,7 @@ fn page(
         if roots.len() > ENTRIES {
             said.push(format!("the roots: only the first {ENTRIES} are listed"));
             roots.truncate(ENTRIES);
+            progress.cut = true;
         }
         progress.nodes = roots.into_iter().map(named).collect();
         progress.next = Next::Done;
@@ -4900,6 +5195,7 @@ fn page(
                     said.push(format!(
                         "node '{key}': only its first {ENTRIES} child nodes are listed"
                     ));
+                    progress.cut = true;
                     Next::Entries(None)
                 }
                 _ => Next::Entries(None),
@@ -4928,6 +5224,7 @@ fn page(
                     said.push(format!(
                         "node '{key}': only its first {ENTRIES} entries are listed"
                     ));
+                    progress.cut = true;
                     Next::Done
                 }
                 _ => Next::Done,

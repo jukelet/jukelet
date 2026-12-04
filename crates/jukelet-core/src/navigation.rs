@@ -198,6 +198,12 @@ pub(crate) enum Pressed {
     Digit {
         digit: u8,
     },
+    /// The key opens the letters that search, or narrow further, what the surface shows (F-EXP-4).
+    Search,
+    /// The key types the letter or group of letters its placement is labelled with, from this placement (F-EXP-4).
+    Letter {
+        origin: Option<Origin>,
+    },
     /// The key undoes what the last press that started something on the station changed (D70 to D73).
     Oops,
     /// The key plays the next item of the station's session, or the one before.
@@ -241,9 +247,12 @@ impl Screens {
     fn get(&self, id: &ScreenId) -> Option<&Screen> {
         match id {
             ScreenId::Library(key) => self.library.get(key),
-            ScreenId::Children(_) | ScreenId::Profiles | ScreenId::Pin(_) | ScreenId::Tree(_) => {
-                self.made.get(id)
-            }
+            ScreenId::Children(_)
+            | ScreenId::Profiles
+            | ScreenId::Pin(_)
+            | ScreenId::Tree(_)
+            | ScreenId::Letters(..)
+            | ScreenId::Found(_) => self.made.get(id),
         }
     }
 }
@@ -604,6 +613,8 @@ impl Navigation {
             }
             Some(Target::Action(Action::Switcher)) => return Pressed::Switcher,
             Some(Target::Action(Action::Digit { digit })) => return Pressed::Digit { digit },
+            Some(Target::Action(Action::Search)) => return Pressed::Search,
+            Some(Target::Action(Action::Letter)) => return Pressed::Letter { origin },
             Some(Target::Action(Action::Next)) => return Pressed::Next,
             Some(Target::Action(Action::Previous)) => return Pressed::Previous,
             Some(Target::Action(Action::Favourite)) => return Pressed::Favourite,
@@ -644,6 +655,11 @@ impl Navigation {
             screen: to.screen,
             page: to.page,
         })])
+    }
+
+    /// The grid of an attached surface.
+    pub(crate) fn grid(&self, surface: SurfaceId) -> Option<Grid> {
+        self.surfaces.get(&surface).map(|shown| shown.grid)
     }
 
     /// The screen and the page a surface shows.
@@ -1079,8 +1095,9 @@ fn tile(
         Some(Target::Action(Action::Back)) => (None, Some("↩")),
         Some(Target::Action(Action::Home)) => (None, Some("🏠")),
         Some(Target::Action(Action::Switcher)) => (None, Some("👥")),
-        // A digit is named by its placement.
-        Some(Target::Action(Action::Digit { .. })) => (None, None),
+        // A digit is named by its placement, and so is a letter.
+        Some(Target::Action(Action::Digit { .. } | Action::Letter)) => (None, None),
+        Some(Target::Action(Action::Search)) => (None, Some("🔍")),
         Some(Target::Action(Action::Volume { by })) if *by < 0 => (None, Some("🔉")),
         Some(Target::Action(Action::Volume { .. })) => (None, Some("🔊")),
         Some(Target::Action(Action::VolumeSet { .. })) => (None, Some("🔈")),

@@ -1,0 +1,15 @@
+# The letters of the screen of a search by letters (F-EXP-4, D120), by language: the language's primary subtag, a
+# colon, then its letters in their order, as capitals. A letter written as `Ą/A` is a variant of the base letter after
+# the slash: a key of the base letter finds words that start with either, a key of the variant only those that start
+# with it. A language is added here without a change to the program. Letters that are two characters, as the Czech
+# and Slovak `CH`, are left out: their words are found by their first character.
+en: A B C D E F G H I J K L M N O P Q R S T U V W X Y Z
+pl: A Ą/A B C Ć/C D E Ę/E F G H I J K L Ł/L M N Ń/N O Ó/O P Q R S Ś/S T U V W X Y Z Ź/Z Ż/Z
+de: A Ä/A B C D E F G H I J K L M N O Ö/O P Q R S T U Ü/U V W X Y Z
+fr: A B C D E F G H I J K L M N O P Q R S T U V W X Y Z
+es: A B C D E F G H I J K L M N Ñ/N O P Q R S T U V W X Y Z
+it: A B C D E F G H I J K L M N O P Q R S T U V W X Y Z
+cs: A Á/A B C Č/C D Ď/D E É/E Ě/E F G H I Í/I J K L M N Ň/N O Ó/O P Q R Ř/R S Š/S T Ť/T U Ú/U Ů/U V W X Y Ý/Y Z Ž/Z
+sk: A Á/A Ä/A B C Č/C D Ď/D E É/E F G H I Í/I J K L Ĺ/L Ľ/L M N Ň/N O Ó/O Ô/O P Q R Ŕ/R S Š/S T Ť/T U Ú/U V W X Y Ý/Y Z Ž/Z
+uk: А Б В Г Ґ/Г Д Е Є Ж З И І Ї/І Й/И К Л М Н О П Р С Т У Ф Х Ц Ч Ш Щ Ь Ю Я
+ru: А Б В Г Д Е Ё/Е Ж З И Й/И К Л М Н О П Р С Т У Ф Х Ц Ч Ш Щ Ъ Ы Ь Э Ю Я

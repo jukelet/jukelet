@@ -6,7 +6,7 @@
 //! placement may lead to another screen of the library, which is how screens form a tree that a surface
 //! navigates (F-ACT-1).
 
-use crate::id::{ConfigKey, ItemId, Slug};
+use crate::id::{ConfigKey, ItemId, ParseKeyError, Slug};
 use crate::layout::{Anchor, Direction, Grid, Page, Pinned, Position, Slots};
 use crate::tile::{Icon, Widget};
 use crate::tree::NodeAt;
@@ -139,6 +139,12 @@ pub enum Action {
     Switcher,
     /// A digit of a PIN, on the screen the core makes to ask for one (F-PRF-10). No configuration writes it.
     Digit { digit: u8 },
+    /// The letters that search, or narrow further, what the screen shows: on the screen of a node of a tree and on what
+    /// a search of one found, where the core puts it (F-EXP-4, D122). No configuration writes it.
+    Search,
+    /// A letter, or a group of letters, of a search, labelled by its placement: on the screens of letters the core makes
+    /// (F-EXP-4, D120, D121). No configuration writes it.
+    Letter,
     /// `playback.next`: the next item of the station's session, as `core.next` says (F-ACT-3; milestone 0.2, row D3).
     Next,
     /// `playback.previous`: the item from its start, after its first seconds; else the item before it in the session
@@ -377,6 +383,39 @@ pub enum ScreenId {
     /// A node of a source's tree, or the top of the tree: its child nodes, each a key that opens it, then its entries
     /// (D49, F-EXP-1).
     Tree(NodeAt),
+    /// The letters that narrow a search of a node of a tree after the keys typed so far (F-EXP-4, D120); with a group,
+    /// the letters of that group, which a key of the group opened (D121).
+    Letters(Search, Option<String>),
+    /// What of a node of a tree has a word that starts with the keys typed (F-EXP-4, C-17, D122).
+    Found(Search),
+}
+
+/// A search of a node of a tree by letters: the node, and the keys typed so far, each as its key is labelled: a letter,
+/// or the letters of a group (F-EXP-4). A label is letters only.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Search {
+    pub node: NodeAt,
+    pub typed: Vec<String>,
+}
+
+impl Search {
+    /// The search of `node` with nothing typed.
+    pub fn of(node: NodeAt) -> Self {
+        Self {
+            node,
+            typed: Vec::new(),
+        }
+    }
+
+    /// The same search after one more key.
+    pub fn then(&self, key: String) -> Self {
+        let mut typed = self.typed.clone();
+        typed.push(key);
+        Self {
+            node: self.node.clone(),
+            typed,
+        }
+    }
 }
 
 impl ScreenId {
@@ -386,9 +425,12 @@ impl ScreenId {
     pub fn library(&self) -> Option<&ConfigKey> {
         match self {
             ScreenId::Library(key) => Some(key),
-            ScreenId::Children(_) | ScreenId::Profiles | ScreenId::Pin(_) | ScreenId::Tree(_) => {
-                None
-            }
+            ScreenId::Children(_)
+            | ScreenId::Profiles
+            | ScreenId::Pin(_)
+            | ScreenId::Tree(_)
+            | ScreenId::Letters(..)
+            | ScreenId::Found(_) => None,
         }
     }
 
@@ -400,7 +442,9 @@ impl ScreenId {
             ScreenId::Library(_)
             | ScreenId::Children(_)
             | ScreenId::Profiles
-            | ScreenId::Tree(_) => false,
+            | ScreenId::Tree(_)
+            | ScreenId::Letters(..)
+            | ScreenId::Found(_) => false,
         }
     }
 }
@@ -411,6 +455,12 @@ const PROFILES: &str = "@profiles";
 const PIN: &str = "@pin/";
 /// How a screen of a tree begins.
 const TREE: &str = "@tree/";
+/// How the letters of a search begin, and what of a node a search found.
+const LETTERS: &str = "@letters/";
+const FOUND: &str = "@found/";
+/// What comes between the keys typed, and before the group of a screen of letters.
+const TYPED: char = '+';
+const GROUP: char = ':';
 
 impl From<ConfigKey> for ScreenId {
     fn from(key: ConfigKey) -> Self {
@@ -426,12 +476,53 @@ impl fmt::Display for ScreenId {
             ScreenId::Profiles => f.write_str(PROFILES),
             ScreenId::Pin(profile) => write!(f, "{PIN}{profile}"),
             ScreenId::Tree(node) => write!(f, "{TREE}{node}"),
+            ScreenId::Letters(search, group) => {
+                write!(f, "{LETTERS}")?;
+                typed(f, &search.typed)?;
+                if let Some(group) = group {
+                    write!(f, "{GROUP}{group}")?;
+                }
+                write!(f, "/{}", search.node)
+            }
+            ScreenId::Found(search) => {
+                write!(f, "{FOUND}")?;
+                typed(f, &search.typed)?;
+                write!(f, "/{}", search.node)
+            }
         }
     }
 }
 
+/// The keys typed, as a screen of a search is written: their labels between `+`.
+fn typed(f: &mut fmt::Formatter<'_>, keys: &[String]) -> fmt::Result {
+    for (index, key) in keys.iter().enumerate() {
+        if index > 0 {
+            write!(f, "{TYPED}")?;
+        }
+        f.write_str(key)?;
+    }
+    Ok(())
+}
+
+/// The keys typed as a screen of a search writes them: none, or labels of letters between `+`.
+fn keys(text: &str) -> Result<Vec<String>, ParseKeyError> {
+    if text.is_empty() {
+        return Ok(Vec::new());
+    }
+    text.split(TYPED).map(label).collect()
+}
+
+/// The label of a key of letters, or of a group: letters only.
+fn label(text: &str) -> Result<String, ParseKeyError> {
+    match text.chars().find(|character| !character.is_alphabetic()) {
+        _ if text.is_empty() => Err(ParseKeyError::Empty),
+        Some(other) => Err(ParseKeyError::InvalidCharacter(other)),
+        None => Ok(text.into()),
+    }
+}
+
 impl core::str::FromStr for ScreenId {
-    type Err = crate::id::ParseKeyError;
+    type Err = ParseKeyError;
 
     /// A list is written as its container's identifier, which no configuration key can be: `_` is not in a key; the
     /// others the core makes start with `@`, which is not in a key either.
@@ -444,6 +535,24 @@ impl core::str::FromStr for ScreenId {
         }
         if let Some(node) = text.strip_prefix(TREE) {
             return node.parse().map(ScreenId::Tree);
+        }
+        if let Some(rest) = text.strip_prefix(LETTERS) {
+            let (keys_typed, node) = rest.split_once('/').ok_or(ParseKeyError::Empty)?;
+            let (typed, group) = match keys_typed.split_once(GROUP) {
+                Some((typed, group)) => (keys(typed)?, Some(label(group)?)),
+                None => (keys(keys_typed)?, None),
+            };
+            let node = node.parse()?;
+            return Ok(ScreenId::Letters(Search { node, typed }, group));
+        }
+        if let Some(rest) = text.strip_prefix(FOUND) {
+            let (typed, node) = rest.split_once('/').ok_or(ParseKeyError::Empty)?;
+            let typed = keys(typed)?;
+            if typed.is_empty() {
+                return Err(ParseKeyError::Empty);
+            }
+            let node = node.parse()?;
+            return Ok(ScreenId::Found(Search { node, typed }));
         }
         match text.parse::<ItemId>() {
             Ok(item) => Ok(ScreenId::Children(item)),
@@ -799,5 +908,40 @@ mod tests {
             assert!(!id.dialogue());
         }
         assert!("@tree/".parse::<ScreenId>().is_err());
+    }
+
+    #[test]
+    fn a_screen_of_a_search_is_written_with_the_keys_typed_before_its_node() {
+        for text in [
+            "@letters//radio/tag/jazz",
+            "@letters/M+O/radio/tag/jazz",
+            "@letters/M:ŁMN/files/Stories",
+            "@found/M/radio/tag/jazz",
+            "@found/ABC+Ł/files",
+        ] {
+            let id: ScreenId = text.parse().unwrap();
+            assert!(
+                matches!(id, ScreenId::Letters(..) | ScreenId::Found(_)),
+                "{text}"
+            );
+            assert_eq!(id.to_string(), text);
+            assert_eq!(id.library(), None);
+            assert!(!id.dialogue());
+        }
+        let id: ScreenId = "@letters/M+O:PQR/radio/tag/jazz".parse().unwrap();
+        let search = Search::of("radio/tag/jazz".parse().unwrap()).then("M".into());
+        assert_eq!(
+            id,
+            ScreenId::Letters(search.then("O".into()), Some("PQR".into()))
+        );
+        for wrong in [
+            "@found//radio",
+            "@found/M",
+            "@letters/M1/radio",
+            "@letters/M:/radio",
+            "@found/M++O/radio",
+        ] {
+            assert!(wrong.parse::<ScreenId>().is_err(), "{wrong}");
+        }
     }
 }
