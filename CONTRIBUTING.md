@@ -168,6 +168,10 @@ is not listed and for a link between pages that leads nowhere.
 - The body explains why the change is made.
 - One commit is one logical change. Pull requests are merged by rebase, so every commit lands on `main` as you
   wrote it, and each one should build and pass the checks.
+- A pull request whose later commits only fix its earlier ones ("address review", "fix typo") may be squashed
+  into one commit instead. Its title then becomes the line of that commit and of the changelog, so the title
+  follows Conventional Commits too, and the commit keeps the `Signed-off-by` lines of the squashed commits. You
+  need not rewrite your commits for this; the maintainer who merges chooses.
 - Do not add tool attribution to commits or pull requests. You answer for what you submit, whichever tools helped
   to write it.
 

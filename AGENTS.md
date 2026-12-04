@@ -39,7 +39,9 @@ rewrites hand-written files (ADR 0005). The API, the WebUI and MCP serve the loc
 ## Repository rules
 
 - Work on a feature branch from `origin/main`; never commit to `main`. Open a pull request against `main`; pull
-  requests are merged by rebase, so every commit lands on `main` as written.
+  requests are merged by rebase, so every commit lands on `main` as written. Only a pull request from outside
+  whose later commits merely fix its earlier ones is squashed instead (the owner's decision of 2026-12-04; see
+  "Commits" in `CONTRIBUTING.md`). An agent's own pull request arrives with its commits in order and is rebased.
 - Commit, push and merge only when the owner asks.
 - Conventional Commits 1.0: `<type>(<scope>): <description>`, English, imperative, no trailing period, at most
   72 characters; the body explains why. One commit is one logical change.

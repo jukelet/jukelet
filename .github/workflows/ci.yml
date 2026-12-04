@@ -4,8 +4,8 @@ name: ci
 
 # Minutes are paid for while the repository is private, and every job is charged in whole minutes. So:
 #
-# - A pull request is the check. Pull requests are merged by rebase after it passed, so `main` holds commits
-#   that were checked already and is not built again.
+# - A pull request is the check. Pull requests are merged (by rebase, or squashed) after it passed, so `main`
+#   holds commits that were checked already and is not built again.
 # - `main` is built only when the dependencies or the toolchain changed. That run fills the caches of compiled
 #   dependencies, which every pull request then starts from: a pull request can read the caches of `main` and
 #   its own, not those of other pull requests.
