@@ -1340,6 +1340,50 @@
           }
         ]
       },
+      "RequestOutcome": {
+        "description": "What came of an HTTP request a rule sent.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "The server answered with this status, whichever it is.",
+            "properties": {
+              "result": {
+                "const": "answered",
+                "type": "string"
+              },
+              "status": {
+                "format": "uint16",
+                "maximum": 65535,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "result",
+              "status"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "There was no answer, or the request could not be sent, for this reason.",
+            "properties": {
+              "reason": {
+                "type": "string"
+              },
+              "result": {
+                "const": "failed",
+                "type": "string"
+              }
+            },
+            "required": [
+              "result",
+              "reason"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "Restart": {
         "additionalProperties": false,
         "description": "`series.restart`: start a series again for a profile (D65): every entry it began starts from its beginning,\nunfinished.",
@@ -1577,6 +1621,36 @@
               "rule",
               "station",
               "command"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "What came of the HTTP request `request` that the rule sent when it fired on the station: the status of the\nanswer, or why there was none, without the secrets the request names.",
+            "properties": {
+              "kind": {
+                "const": "request-done",
+                "type": "string"
+              },
+              "outcome": {
+                "$ref": "#/components/schemas/RequestOutcome"
+              },
+              "request": {
+                "type": "string"
+              },
+              "rule": {
+                "type": "string"
+              },
+              "station": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "rule",
+              "station",
+              "request",
+              "outcome"
             ],
             "type": "object"
           }

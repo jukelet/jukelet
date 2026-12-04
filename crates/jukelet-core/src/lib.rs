@@ -921,8 +921,9 @@ pub enum Effect {
     },
 }
 
-/// What came of an HTTP request a rule sent (F-ACT-4).
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// What came of an HTTP request a rule sent (F-ACT-4), as the rule log keeps it too.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "result", rename_all = "kebab-case")]
 pub enum RequestOutcome {
     /// The server answered with this status, whichever it is.
     Answered { status: u16 },
@@ -3762,12 +3763,20 @@ impl Core {
                 station,
                 request,
                 outcome,
-            } => vec![Output::Event(Event::HttpRequestDone {
-                rule,
-                station,
-                request,
-                outcome,
-            })],
+            } => {
+                self.logged.push(rule_log::What::RequestDone {
+                    rule: rule.clone(),
+                    station: station.clone(),
+                    request: request.clone(),
+                    outcome: outcome.clone(),
+                });
+                vec![Output::Event(Event::HttpRequestDone {
+                    rule,
+                    station,
+                    request,
+                    outcome,
+                })]
+            }
             Input::EntriesListed {
                 surface,
                 item,

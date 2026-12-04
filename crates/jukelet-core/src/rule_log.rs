@@ -4,7 +4,8 @@
 //! It keeps the rules that fired and on which station, each of their actions with what became of it (done, held to a
 //! ceiling, or refused and why), the schedules skipped and why, the chains of rules cut, the timers that ran out, and
 //! the commands of a press that a rule refused or held: a `play` a rule denies and a volume key at a rule's ceiling,
-//! and the queues that went on by themselves into an item a rule denies.
+//! and the queues that went on by themselves into an item a rule denies; and what came of the HTTP requests that rules
+//! sent, the status of the answer or why there was none, without the secrets they name.
 //! The entries are JSON; the host keeps the journal as it keeps that of blocked interactions (D83 of the plan of 0.2)
 //! and serves it.
 
@@ -67,6 +68,13 @@ pub enum What {
         rule: ConfigKey,
         station: ConfigKey,
         command: Command,
+    },
+    /// What came of the HTTP request `request` that the rule sent when it fired on the station (F-ACT-4).
+    RequestDone {
+        rule: ConfigKey,
+        station: ConfigKey,
+        request: ConfigKey,
+        outcome: crate::RequestOutcome,
     },
 }
 

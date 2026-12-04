@@ -5,6 +5,7 @@
 mod common;
 
 use common::*;
+use jukelet_api::rules::{LogEntry, RuleDid};
 use jukelet_core::{Event, RequestOutcome};
 use jukelet_host::identity::Identity;
 use jukelet_host::node::Node;
@@ -198,4 +199,24 @@ fn a_server_that_cannot_be_reached_is_said_without_the_secret() {
     for line in node.take_log() {
         assert!(!line.contains("made-up-token"), "{line}");
     }
+    // The rule log keeps what came of it, without the secret too (F-RULE-6).
+    let logged = node.rules_log(&jukelet_api::rules::Log::default()).unwrap();
+    let done: Vec<_> = (logged.entries.iter())
+        .filter(|entry| matches!(entry.what, RuleDid::RequestDone { .. }))
+        .collect();
+    assert!(
+        matches!(
+            &done[..],
+            [LogEntry {
+                what: RuleDid::RequestDone {
+                    outcome: jukelet_api::rules::RequestOutcome::Failed { .. },
+                    ..
+                },
+                ..
+            }]
+        ),
+        "{done:?}"
+    );
+    let said = serde_json::to_string(&logged).unwrap();
+    assert!(!said.contains("made-up-token"), "{said}");
 }

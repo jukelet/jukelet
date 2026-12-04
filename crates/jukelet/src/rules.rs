@@ -4,7 +4,8 @@
 use crate::Said;
 use crate::status::read;
 use jukelet_api::rules::{
-    Confidence, LogEntry, Logged, Outcome, RefusedBecause, Restricted, RuleDid, Skipped,
+    Confidence, LogEntry, Logged, Outcome, RefusedBecause, RequestOutcome, Restricted, RuleDid,
+    Skipped,
 };
 use std::fmt::Write;
 
@@ -117,6 +118,18 @@ fn what(what: &RuleDid) -> String {
                 format!("{station}: the rule {rule} held the volume at {to} %")
             }
         },
+        RuleDid::RequestDone {
+            rule,
+            station,
+            request,
+            outcome,
+        } => {
+            let outcome = match outcome {
+                RequestOutcome::Answered { status } => format!("answered {status}"),
+                RequestOutcome::Failed { reason } => format!("not answered: {reason}"),
+            };
+            format!("{station}: {rule} http.request {request}, {outcome}")
+        }
     }
 }
 
@@ -178,6 +191,23 @@ mod tests {
         assert_eq!(
             line(&entry),
             "before the clock was read  hall: sleep timer.start, refused: the node has not read a clock"
+        );
+        let entry = LogEntry {
+            position: 5,
+            at: None,
+            confidence: None,
+            what: RuleDid::RequestDone {
+                rule: "bell".parse().unwrap(),
+                station: "hall".parse().unwrap(),
+                request: "lights-off".parse().unwrap(),
+                outcome: RequestOutcome::Failed {
+                    reason: "connection refused".into(),
+                },
+            },
+        };
+        assert_eq!(
+            line(&entry),
+            "before the clock was read  hall: bell http.request lights-off, not answered: connection refused"
         );
     }
 }

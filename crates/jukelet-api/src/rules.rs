@@ -249,6 +249,27 @@ pub enum RuleDid {
         station: ConfigKey,
         command: Restricted,
     },
+    /// What came of the HTTP request `request` that the rule sent when it fired on the station: the status of the
+    /// answer, or why there was none, without the secrets the request names.
+    RequestDone {
+        #[schemars(with = "String")]
+        rule: ConfigKey,
+        #[schemars(with = "String")]
+        station: ConfigKey,
+        #[schemars(with = "String")]
+        request: ConfigKey,
+        outcome: RequestOutcome,
+    },
+}
+
+/// What came of an HTTP request a rule sent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "result", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum RequestOutcome {
+    /// The server answered with this status, whichever it is.
+    Answered { status: u16 },
+    /// There was no answer, or the request could not be sent, for this reason.
+    Failed { reason: String },
 }
 
 /// Why a schedule did not fire.

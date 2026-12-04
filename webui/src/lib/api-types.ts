@@ -855,6 +855,17 @@ export interface components {
         };
         /** @description Why an action was not done. */
         RefusedBecause: "restricted" | "unknown-item" | "output-unavailable" | "not-playable" | "offline" | "at-ceiling" | "silent" | "volume-unknown" | "no-clock" | "not-running" | "unselectable" | "locked";
+        /** @description What came of an HTTP request a rule sent. */
+        RequestOutcome: {
+            /** @constant */
+            result: "answered";
+            /** Format: uint16 */
+            status: number;
+        } | {
+            reason: string;
+            /** @constant */
+            result: "failed";
+        };
         /**
          * @description `series.restart`: start a series again for a profile (D65): every entry it began starts from its beginning,
          *     unfinished.
@@ -913,6 +924,13 @@ export interface components {
             command: components["schemas"]["Restricted"];
             /** @constant */
             kind: "restricted";
+            rule: string;
+            station: string;
+        } | {
+            /** @constant */
+            kind: "request-done";
+            outcome: components["schemas"]["RequestOutcome"];
+            request: string;
             rule: string;
             station: string;
         };
