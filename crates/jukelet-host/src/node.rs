@@ -352,7 +352,7 @@ pub struct Node {
     speech: Speech<(Said, String)>,
     /// The number of the last sound asked for, by the output and the kind of its announcement: a newer one of a kind
     /// takes the place of one still being made, as it does of one that waits for the output.
-    speaking: BTreeMap<(ConfigKey, String), u64>,
+    speaking: BTreeMap<(ConfigKey, String), (u64, Arc<std::sync::atomic::AtomicBool>)>,
     /// How many sounds were asked for.
     asked: u64,
     checking: bool,
@@ -1027,18 +1027,24 @@ impl Node {
             Some(voice) => Ok((voice.clone(), text)),
             None => Err(format!("the configuration has no voice '{voice}' any more")),
         });
+        // A newer one of its kind takes the place of an older one, also when it fails at once: the older is not made if
+        // its turn has not come, and not announced if it has.
+        self.asked += 1;
+        let mut said = said;
+        said.number = self.asked;
+        let wanted = Arc::new(std::sync::atomic::AtomicBool::new(made.is_ok()));
+        let at = (said.output.clone(), said.kind.clone());
+        if let Some((_, older)) = self.speaking.insert(at, (said.number, wanted.clone())) {
+            older.store(false, std::sync::atomic::Ordering::Release);
+        }
         match made {
             Ok((voice, text)) => {
-                // Only one that is being made can take the place of an older one of its kind.
-                self.asked += 1;
-                let mut said = said;
-                said.number = self.asked;
-                (self.speaking).insert((said.output.clone(), said.kind.clone()), said.number);
                 self.speech.ask(Job {
                     voice,
                     language,
                     text: text.clone(),
                     then: (said, text),
+                    wanted,
                 });
                 None
             }
@@ -1062,14 +1068,23 @@ impl Node {
         let at = (said.output.clone(), said.kind.clone());
         // The time its sound took is time it waited.
         let waited = u64::try_from(said.asked.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let newest = self.speaking.get(&at).map(|(number, _)| *number) == Some(said.number);
         let result = match made.result {
-            // A newer one of its kind was asked for while this one was made: that one is said instead.
-            _ if self.speaking.get(&at) != Some(&said.number) => Err(Unspoken::Replaced),
+            // A newer one of its kind was asked for while this one was made: that one is said instead. Why an engine
+            // failed is still worth a line.
+            Err(reason) if !newest && !made.skipped => {
+                self.log.push(format!(
+                    "a sound for the output '{}' that a newer one replaced cannot be made: {reason}",
+                    said.output
+                ));
+                Err(Unspoken::Replaced)
+            }
+            _ if !newest => Err(Unspoken::Replaced),
             Ok(_) if waited > said.within_ms => Err(Unspoken::TooLate),
             Ok(path) => Ok(path),
             Err(reason) => Err(Unspoken::NotMade(reason)),
         };
-        if self.speaking.get(&at) == Some(&said.number) {
+        if newest {
             self.speaking.remove(&at);
         }
         let input = match result {

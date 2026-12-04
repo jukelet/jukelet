@@ -1323,9 +1323,9 @@ speech:
         - "{text}"
     # Piper with a Polish voice, faster on a slow board; its text comes on the standard input.
     gosia:
-      command: [python3, -m, piper_tts, -m, pl_PL-gosia-medium, -f, "{output}"]
+      command: [python3, -m, piper_tts, --data-dir, /opt/piper-voices, -m, pl_PL-gosia-medium, -f, "{output}"]
     lessac:
-      command: [python3, -m, piper_tts, -m, en_US-lessac-medium, -f, "{output}"]
+      command: [python3, -m, piper_tts, --data-dir, /opt/piper-voices, -m, en_US-lessac-medium, -f, "{output}"]
 ```
 
 - A voice is its `command`: the program, then its arguments, run without a shell. In an argument, `{output}` stands
@@ -1341,7 +1341,8 @@ speech:
   with the voice's engine, one engine at a time on a thread of its own, and stops one that has not finished within
   60 s, with every process it started; on a board slower than real time a sentence takes several seconds. The time
   the sound takes is time the announcement waited: one whose sound took longer than it may wait is not spoken, and a
-  newer one of the same kind on the same output, asked for while the sound was made, is said instead. The sound is
+  newer one of the same kind on the same output, asked for while the sound was made or waited to be, is said instead;
+  an older one whose turn had not come is not made at all. The sound is
   announced on the station's output as any announcement is (ADR 0021): the output must play WAV files of the node,
   itself or through the node's file server.
 - A sound is kept in the state folder (`speech/`), named by what makes it (the voice's command, the language and the
@@ -1351,8 +1352,8 @@ speech:
   the sounds are kept in a folder of the system's temporary folder that the node makes at its first sound, under a
   random name, which only its user may enter, and which it removes when it ends.
 - An engine that cannot be started, ends with an error, does not finish in time or writes no WAV file is said in
-  the log with the last line of its error output, and the announcement is not spoken. When an engine ends, what it
-  started and left running is stopped as well.
+  the log with the last line of its error output, and the announcement is not spoken. An engine stopped for its
+  timeout is stopped with every process it started; one that ends by itself is trusted to end what it started.
 - The licences are those of what the household installs, not Jukelet's: sherpa-onnx is Apache-2.0; the weights of
   Supertonic 3 are under Open RAIL-M (the BigScience template of 2022-08-18, read at
   huggingface.co/Supertone/supertonic-3 on 2026-12-04), whose 13 use restrictions bind the household, whose A(e) asks

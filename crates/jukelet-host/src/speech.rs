@@ -16,7 +16,8 @@ use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant, SystemTime};
 
 /// How long an engine may take for one text before it is stopped: long enough for a sentence on a board on which the
@@ -42,12 +43,16 @@ pub struct Job<T> {
     pub language: Language,
     pub text: String,
     pub then: T,
+    /// Whether the sound is still wanted: one that no longer is when its turn comes is not made.
+    pub wanted: Arc<AtomicBool>,
 }
 
 /// What came of a [`Job`]: the WAV file, or why there is none.
 pub struct Made<T> {
     pub result: Result<PathBuf, String>,
     pub then: T,
+    /// Whether it was not made because it was no longer wanted.
+    pub skipped: bool,
 }
 
 /// The engines' thread and the sounds it made that the node has not taken yet.
@@ -59,7 +64,9 @@ pub struct Speech<T> {
     temporary: bool,
     /// The jobs for the thread, each with the folder its sound is kept in: one thread for the service's life, so that
     /// a new folder does not start a second engine beside the first.
-    jobs: Option<mpsc::Sender<(PathBuf, Job<T>)>>,
+    /// The private temporary folder is not made again once it was removed, so that it never outlives the node with
+    /// the permissions of an ordinary folder.
+    jobs: Option<mpsc::Sender<(PathBuf, bool, Job<T>)>>,
     made: (mpsc::Sender<Made<T>>, mpsc::Receiver<Made<T>>),
     /// How many jobs were asked for whose sound the node has not taken yet.
     waiting: usize,
@@ -114,32 +121,57 @@ impl<T: Send + 'static> Speech<T> {
             },
         };
         let job = match &self.jobs {
-            Some(jobs) => match jobs.send((folder.clone(), job)) {
+            Some(jobs) => match jobs.send((folder.clone(), !self.temporary, job)) {
                 Ok(()) => return,
-                Err(mpsc::SendError((_, job))) => job,
+                Err(mpsc::SendError((_, _, job))) => job,
             },
             None => job,
         };
         // The thread is started at the first job, and again if it ended.
-        let (jobs, taken) = mpsc::channel::<(PathBuf, Job<T>)>();
+        let (jobs, taken) = mpsc::channel::<(PathBuf, bool, Job<T>)>();
         let made = self.made.0.clone();
         let started = std::thread::Builder::new()
             .name("jukelet-speech".into())
             .spawn(move || {
-                for (folder, job) in taken {
-                    let making = || make(&folder, &job.voice, job.language, &job.text, TIMEOUT);
-                    // A job that fails in an unforeseen way is still answered, so that the node is not left waiting.
-                    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(making))
-                        .unwrap_or_else(|_| Err("making the sound failed unexpectedly".into()));
+                for (folder, create, job) in taken {
+                    let skipped = !job.wanted.load(Ordering::Acquire);
+                    let result = match skipped {
+                        true => Err("it was no longer wanted".into()),
+                        false => {
+                            let making = || {
+                                make_in(
+                                    &folder,
+                                    create,
+                                    &job.voice,
+                                    job.language,
+                                    &job.text,
+                                    TIMEOUT,
+                                )
+                            };
+                            // A job that fails in an unforeseen way is still answered, so that the node is not left
+                            // waiting.
+                            std::panic::catch_unwind(std::panic::AssertUnwindSafe(making))
+                                .unwrap_or_else(|_| {
+                                    Err("making the sound failed unexpectedly".into())
+                                })
+                        }
+                    };
                     let then = job.then;
-                    if made.send(Made { result, then }).is_err() {
+                    if made
+                        .send(Made {
+                            result,
+                            then,
+                            skipped,
+                        })
+                        .is_err()
+                    {
                         return;
                     }
                 }
             });
         match started {
             Ok(_) => {
-                let _ = jobs.send((folder, job));
+                let _ = jobs.send((folder, !self.temporary, job));
                 self.jobs = Some(jobs);
             }
             Err(error) => self.failed(
@@ -153,6 +185,7 @@ impl<T: Send + 'static> Speech<T> {
         let _ = self.made.0.send(Made {
             result: Err(reason),
             then: job.then,
+            skipped: false,
         });
     }
 
@@ -221,6 +254,18 @@ pub fn make(
     text: &str,
     timeout: Duration,
 ) -> Result<PathBuf, String> {
+    make_in(folder, true, voice, language, text, timeout)
+}
+
+/// As [`make`], making `folder` only where `create` says so; otherwise a folder that is not there is a failure.
+fn make_in(
+    folder: &Path,
+    create: bool,
+    voice: &Voice,
+    language: Language,
+    text: &str,
+    timeout: Duration,
+) -> Result<PathBuf, String> {
     let made_of = format!("{}\n{language}\n{text}", voice.command.join("\u{0}"));
     let name = name(&made_of);
     let sound = folder.join(format!("{name}.wav"));
@@ -232,6 +277,12 @@ pub fn make(
             .open(&sound)
             .and_then(|file| file.set_modified(SystemTime::now()));
         return Ok(sound);
+    }
+    if !create && !folder.is_dir() {
+        return Err(format!(
+            "the folder of the sounds, {}, is gone",
+            folder.display()
+        ));
     }
     std::fs::create_dir_all(folder).map_err(|error| {
         format!(
@@ -401,9 +452,8 @@ fn run(
             }
         }
     };
-    // What the engine left running is its own and is stopped too. While a process of the group runs, the group's
-    // number is not given to another; once none runs, there is nothing to stop.
-    stop(&mut child);
+    // The group is stopped only while its first process is not reaped, so that its number cannot have been given to
+    // another: what an engine leaves running after it ends is left alone.
     if status.success() {
         return Ok(());
     }
@@ -670,6 +720,7 @@ mod tests {
             language: Language::Pl,
             text: "Tekst.".into(),
             then: (),
+            wanted: Arc::new(AtomicBool::new(true)),
         });
         let made = speech
             .wait(Duration::from_secs(10))
@@ -684,6 +735,19 @@ mod tests {
         assert_eq!(mode & 0o777, 0o700);
         drop(speech);
         assert!(!folder.exists(), "the private folder goes with the service");
+        let said = make_in(
+            &folder,
+            false,
+            &voice(&here, WRITES),
+            Language::Pl,
+            "Inny.",
+            TIMEOUT,
+        );
+        assert!(said.unwrap_err().ends_with("is gone"));
+        assert!(
+            !folder.exists(),
+            "a private folder that is gone is not made again"
+        );
         let _ = std::fs::remove_dir_all(&here);
     }
 
@@ -693,20 +757,27 @@ mod tests {
         let mut speech = Speech::new();
         speech.keep_in(here.join("sounds"));
         let voice = voice(&here, WRITES);
-        for (n, text) in ["Jeden.", "Dwa."].into_iter().enumerate() {
+        for (n, text) in ["Jeden.", "Dwa.", "Trzy."].into_iter().enumerate() {
             speech.ask(Job {
                 voice: voice.clone(),
                 language: Language::Pl,
                 text: text.into(),
                 then: n,
+                wanted: Arc::new(AtomicBool::new(n < 2)),
             });
         }
         let made = speech.wait(Duration::from_secs(10));
         assert_eq!(
             made.iter().map(|made| made.then).collect::<Vec<_>>(),
-            [0, 1]
+            [0, 1, 2]
         );
-        assert!(made.iter().all(|made| made.result.is_ok()));
+        assert!(
+            made[..2]
+                .iter()
+                .all(|made| made.result.is_ok() && !made.skipped)
+        );
+        assert!(made[2].skipped && made[2].result.is_err());
+        assert_eq!(runs(&here), 2, "the sound no longer wanted is not made");
         assert!(speech.take().is_empty());
         let _ = std::fs::remove_dir_all(&here);
     }
