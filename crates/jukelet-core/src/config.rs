@@ -4326,7 +4326,11 @@ fn restriction(
             );
             return None;
         }
-        if restrict.items.is_some() || restrict.types.is_some() || restrict.nodes.is_some() {
+        if restrict.items.is_some()
+            || restrict.types.is_some()
+            || restrict.nodes.is_some()
+            || restrict.except.is_some()
+        {
             problem(
                 at_restrict.clone(),
                 "unlock takes the keys of series, and neither items, types, nodes nor except"
