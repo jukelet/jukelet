@@ -13,8 +13,8 @@
 //! ```
 //!
 //! `<folder>` holds `content.mp3`, the recording, and `clip.wav`, the announcement; both are served on port 8765.
-//! `volume` (at most 30, 15 without it) is set before the run; the speaker's volume and state before the run are put
-//! back at its end, and the speaker is left stopped.
+//! `volume` (at most 30, 15 without it) is set before the run; at its end, or when it fails, the speaker is left
+//! stopped at the volume it had before.
 
 use jukelet_core::Event;
 use jukelet_core::announce::{Clip, Request};
@@ -91,19 +91,44 @@ fn answer(mut stream: TcpStream, folder: &std::path::Path) -> std::io::Result<()
         Some("wav") => "audio/wav",
         _ => "audio/mpeg",
     };
-    let (start, end, status) = match range.as_deref().and_then(|r| r.split_once('-')) {
-        Some((from, to)) => {
-            let start: u64 = from.parse().unwrap_or(0);
-            let end: u64 = to.parse().unwrap_or(length - 1).min(length - 1);
-            (start, end, "206 Partial Content")
+    // `a-b`, `a-` and the suffix `-n`; a range outside the file, or any of an empty one, is not satisfiable.
+    let wanted = match range.as_deref().and_then(|r| r.split_once('-')) {
+        Some(("", suffix)) => suffix
+            .parse::<u64>()
+            .ok()
+            .filter(|n| *n > 0 && length > 0)
+            .map(|n| (length.saturating_sub(n), length - 1, true)),
+        Some((from, to)) => from.parse::<u64>().ok().and_then(|start| {
+            let end = match to {
+                "" => length.checked_sub(1)?,
+                to => to.parse::<u64>().ok()?.min(length.checked_sub(1)?),
+            };
+            (start <= end).then_some((start, end, true))
+        }),
+        None if length > 0 => Some((0, length - 1, false)),
+        None => {
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")?;
+            return Ok(());
         }
-        None => (0, length - 1, "200 OK"),
+    };
+    let Some((start, end, partial)) = wanted else {
+        let refused = format!(
+            "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{length}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        );
+        stream.write_all(refused.as_bytes())?;
+        return Ok(());
+    };
+    let status = if partial {
+        "206 Partial Content"
+    } else {
+        "200 OK"
     };
     let mut head = format!(
         "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nAccept-Ranges: bytes\r\nContent-Length: {}\r\nConnection: close\r\n",
         end + 1 - start
     );
-    if status.starts_with("206") {
+    if partial {
         head += &format!("Content-Range: bytes {start}-{end}/{length}\r\n");
     }
     head += "\r\n";
@@ -349,6 +374,15 @@ fn main() {
         .unwrap_or(15);
     assert!(volume <= LOUDEST, "at most {LOUDEST} per cent");
     let radio = rest.get(1).map(String::as_str).unwrap_or(RADIO);
+    let column = match case.as_str() {
+        "file" => Some(0),
+        "radio" => Some(1),
+        "silent" => None,
+        other => {
+            eprintln!("no case {other}: file, radio or silent");
+            std::process::exit(2);
+        }
+    };
 
     let start = Instant::now();
     serve(folder.into(), local.clone());
@@ -358,6 +392,11 @@ fn main() {
     let before_volume = speaker::volume(host).expect("the speaker answers");
     let before_state = speaker::transport_state(host).unwrap_or_default();
     println!("before: volume {before_volume}, state {before_state}");
+    // From here on the speaker is put back however the run ends, a panic included.
+    let _restore = Restore {
+        host: host.clone(),
+        volume: before_volume,
+    };
     speaker::stop(host).ok();
     speaker::set_volume(host, volume).expect("the volume is set");
 
@@ -431,12 +470,10 @@ screens:
 
     let done = Arc::new(AtomicBool::new(false));
     let watched = watch(host.clone(), start, done.clone());
-    let original = match case.as_str() {
-        "file" => Some((0, content.clone())),
-        "radio" => Some((1, radio.to_owned())),
-        "silent" => None,
-        other => panic!("no case {other}"),
-    };
+    let original = column.map(|column| match column {
+        0 => (0, content.clone()),
+        _ => (1, radio.to_owned()),
+    });
     if let Some((column, _)) = &original {
         run.press(*column);
         run.run_for(Duration::from_secs(20));
@@ -498,7 +535,11 @@ screens:
     let clip_left = clip_playing.and_then(|from| {
         after_ask
             .iter()
-            .find(|(at, s)| *at > from && !(is_clip(s) && s.state == "PLAYING"))
+            // A failed reading (`? ...`) or a moment of TRANSITIONING is not the end of the clip.
+            .find(|(at, s)| {
+                *at > from
+                    && (!is_clip(s) || matches!(s.state.as_str(), "STOPPED" | "PAUSED_PLAYBACK"))
+            })
             .map(|(at, _)| *at)
     });
     let back = original.as_ref().and_then(|(_, uri)| {
@@ -564,13 +605,22 @@ screens:
             );
         }
     }
+}
 
-    // The speaker as it was: stopped, at its volume.
-    speaker::stop(host).ok();
-    speaker::set_volume(host, before_volume).ok();
-    println!(
-        "restored: volume {:?}, state {:?}",
-        speaker::volume(host).ok(),
-        speaker::transport_state(host).ok()
-    );
+/// Leaves the speaker stopped at the volume it had before the run, when the run ends however it ends.
+struct Restore {
+    host: String,
+    volume: u8,
+}
+
+impl Drop for Restore {
+    fn drop(&mut self) {
+        speaker::stop(&self.host).ok();
+        speaker::set_volume(&self.host, self.volume).ok();
+        println!(
+            "restored: volume {:?}, state {:?}",
+            speaker::volume(&self.host).ok(),
+            speaker::transport_state(&self.host).ok()
+        );
+    }
 }

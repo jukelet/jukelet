@@ -64,6 +64,11 @@ def send(sock, message):
     print(f">> {json.dumps(message)}")
 
 
+def pong(sock, payload):
+    mask = os.urandom(4)
+    sock.sendall(bytes([0x8A, 0x80 | len(payload)]) + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(payload)))
+
+
 def receive(sock, timeout):
     sock.settimeout(timeout)
 
@@ -76,16 +81,28 @@ def receive(sock, timeout):
             data += chunk
         return data
 
-    first, second = exactly(2)
-    length = second & 0x7F
-    if length == 126:
-        length = struct.unpack(">H", exactly(2))[0]
-    elif length == 127:
-        length = struct.unpack(">Q", exactly(8))[0]
-    payload = exactly(length)
-    if first & 0x0F == 0x8:
-        raise ConnectionError(f"closed by the speaker: {payload!r}")
-    text = payload.decode(errors="replace")
+    # A message may come in several frames, and control frames (ping, pong) may come between them.
+    message = b""
+    while True:
+        first, second = exactly(2)
+        length = second & 0x7F
+        if length == 126:
+            length = struct.unpack(">H", exactly(2))[0]
+        elif length == 127:
+            length = struct.unpack(">Q", exactly(8))[0]
+        payload = exactly(length)
+        opcode = first & 0x0F
+        if opcode == 0x8:
+            raise ConnectionError(f"closed by the speaker: {payload!r}")
+        if opcode == 0x9:
+            pong(sock, payload)
+            continue
+        if opcode == 0xA:
+            continue
+        message += payload
+        if first & 0x80:
+            break
+    text = message.decode(errors="replace")
     print(f"<< {text}")
     return json.loads(text)
 
