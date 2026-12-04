@@ -884,6 +884,10 @@ export interface components {
             command: "volume";
             /** Format: uint8 */
             to?: number | null;
+        } | {
+            /** @constant */
+            command: "explore";
+            node: string;
         };
         /** @description What a rule did, or what was done to it. */
         RuleDid: {

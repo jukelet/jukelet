@@ -1444,6 +1444,24 @@
               "command"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "To explore the node of a tree, `<source>` or `<source>/<node key>`, which the rule denies.",
+            "properties": {
+              "command": {
+                "const": "explore",
+                "type": "string"
+              },
+              "node": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "command",
+              "node"
+            ],
+            "type": "object"
           }
         ]
       },

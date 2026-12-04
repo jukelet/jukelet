@@ -299,6 +299,18 @@ fn cases() -> Vec<(&'static str, Tile, Option<Picture>)> {
         },
         None,
     ));
+    // The same for a rule whose feedback is `limit`: a moon.
+    cases.push((
+        "badge-limit",
+        Tile {
+            badges: vec![Badge {
+                kind: BadgeKind::Limit,
+                corner: Corner::TopRight,
+            }],
+            ..tile(Some("📻"), "Radio")
+        },
+        None,
+    ));
 
     // Progress on an item's tile (F-PRG-7): finished, and begun, in the top left corner, beside a badge of the top
     // right one.

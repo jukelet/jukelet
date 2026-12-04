@@ -23,7 +23,7 @@
 
 use crate::counter::{Counter, Today};
 use alloc::boxed::Box;
-use alloc::collections::BTreeSet;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 use jukelet_domain::id::{ConfigKey, ItemId, Slug};
 use jukelet_domain::item::ItemType;
@@ -588,7 +588,10 @@ impl Rules {
                 _ => None,
             })
             .collect();
-        Exploration { denies }
+        Exploration {
+            denies,
+            parents: BTreeMap::new(),
+        }
     }
 
     /// The lowest `volume.max` that applies in the context, and the first rule that sets it.
@@ -616,9 +619,17 @@ impl Rules {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Exploration {
     denies: Vec<(ConfigKey, Feedback, NodeFilter)>,
+    /// The parent of each node of a tree of the configuration that has one, whose keys say nothing of where they are
+    /// (D115): a node is inside its parents however it is reached.
+    parents: BTreeMap<NodeAt, NodeAt>,
 }
 
 impl Exploration {
+    /// The same, with the parents of the nodes of the trees of the configuration, each child to its parent.
+    pub fn with_parents(self, parents: BTreeMap<NodeAt, NodeAt>) -> Self {
+        Self { parents, ..self }
+    }
+
     /// Whether nothing is denied.
     pub fn is_open(&self) -> bool {
         self.denies.is_empty()
@@ -627,8 +638,16 @@ impl Exploration {
     /// The rule that denies exploring `node`, reached through `route` (the nearest first), if one does: the first that
     /// selects it.
     pub fn denial(&self, node: &NodeAt, route: &[NodeAt]) -> Option<Denial> {
+        let mut through = route.to_vec();
+        let mut at = node;
+        while let Some(parent) = self.parents.get(at)
+            && through.len() <= route.len() + self.parents.len()
+        {
+            through.push(parent.clone());
+            at = parent;
+        }
         (self.denies.iter())
-            .find(|(_, _, filter)| filter.selects(node, route))
+            .find(|(_, _, filter)| filter.selects(node, &through))
             .map(|(rule, feedback, _)| Denial {
                 rule: rule.clone(),
                 feedback: *feedback,
@@ -885,6 +904,7 @@ mod tests {
                     except: vec![at("radio/tag/children")],
                 }),
             ],
+            parents: BTreeMap::new(),
         };
         // Allowlists intersect: rock is denied by the second rule.
         assert_eq!(

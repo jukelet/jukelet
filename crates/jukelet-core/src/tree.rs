@@ -35,6 +35,24 @@ pub struct Defined {
     pub newest: bool,
 }
 
+/// The parent of each node of the trees `trees` that has one, as a node of its tree: a node is inside its parent, whose
+/// key does not say so (D115, D123).
+pub fn parents<'a>(trees: impl IntoIterator<Item = &'a TreeSetup>) -> BTreeMap<NodeAt, NodeAt> {
+    let mut parents = BTreeMap::new();
+    for tree in trees {
+        let at = |key: &str| NodeAt {
+            source: tree.key.clone(),
+            node: Some(key.into()),
+        };
+        for (key, defined) in &tree.nodes {
+            for child in &defined.children {
+                parents.entry(at(child)).or_insert_with(|| at(key));
+            }
+        }
+    }
+    parents
+}
+
 impl TreeSetup {
     /// What is below `node`, or below the top of the tree: its child nodes, and its items as `known` describes them
     /// followed by the entries `listed` from its `from`, each once, the newest first if it says so, by `released`, with
