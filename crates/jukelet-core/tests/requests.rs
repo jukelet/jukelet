@@ -178,7 +178,20 @@ fn a_rule_asks_the_host_to_send_its_request_and_hears_what_came_of_it() {
             outcome: outcome.clone(),
         })
     );
-    // The rule log keeps it too (F-RULE-6).
+    // The rule log keeps it too (F-RULE-6), in the form the API serves it in.
+    assert_eq!(
+        serde_json::to_value(What::RequestDone {
+            rule: key("bell"),
+            station: key("hall"),
+            request: key("lights-off"),
+            outcome: RequestOutcome::Failed {
+                reason: "io: connection refused".into()
+            },
+        })
+        .unwrap(),
+        json!({ "kind": "request-done", "rule": "bell", "station": "hall", "request": "lights-off",
+                "outcome": { "result": "failed", "reason": "io: connection refused" } })
+    );
     let logged: Vec<Entry> = (outputs.iter())
         .filter_map(|output| match output {
             Output::Effect(Effect::Store { batch }) => Some(batch),
