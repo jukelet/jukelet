@@ -208,7 +208,8 @@ interface tree-provider {
     /// The entries of a node, in the provider's order.
     entries: func(key: string, page: page) -> result<item-page, error>;
     /// The entries of a node with a word of their name starting with `prefix`, ignoring case; `not-supported` when the
-    /// provider cannot search, and the core then filters the entries it has.
+    /// provider cannot search, and the core then filters the entries it has. A word that starts with a letter whose
+    /// canonical decomposition starts with `prefix` is found too (`Émile` for `E`), as the core finds it.
     entries-by-prefix: func(key: string, prefix: string, page: page) -> result<item-page, error>;
 }
 
