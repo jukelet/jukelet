@@ -66,7 +66,8 @@ To be merged into the next revision of `requirements.md`.
 3. The Embedded and Lite budgets are proposals without measurements.
 4. Milestone M0: its code is merged and its two technical exit criteria run in CI (S-11 in a browser; flow 1
    with the press-feedback benchmark). Still open:
-   - the repository is private and has no "good first issue" labels (the third exit criterion; the owner's);
+   - the repository is public since 2026-12-04, but no issue carries the "good first issue" label yet (the third
+     exit criterion);
    - the documentation site is built in CI with mdBook and is published nowhere; its Mermaid diagrams show as
      source;
    - the demo plays generated tunes; a demo pack with real public-domain content is not chosen;
