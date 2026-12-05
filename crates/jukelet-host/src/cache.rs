@@ -33,6 +33,12 @@ pub const BOUND: u64 = 256 * 1024 * 1024;
 /// How long a description is kept without its source saying it again (D43).
 pub const LIVES: Duration = Duration::from_secs(30 * 24 * 3600);
 
+/// The generation of the files that keep a listing for an account, part of their names. A plugin that took the
+/// account of a call without heeding it listed its default account's library under every account; the change that
+/// makes such a plugin heed the account raises this, so that no file written before is read as an account's own.
+/// They leave with the files used least.
+const BY_ACCOUNT: u32 = 1;
+
 /// How long a use of a file is not marked again: a file is marked used at most once a day, so that the minute's
 /// sweep does not write to the card even what a file's time of use is, and the bound drops by the day.
 const USED: Duration = Duration::from_secs(24 * 3600);
@@ -121,7 +127,8 @@ impl Cache {
 
     /// Notes how long the source of an item lets it be kept, for the picture that is fetched for it later, on
     /// another thread: none for the cache's own rule. The cache notes it itself for what it keeps and reads; the
-    /// host says it for an item that is listed and not kept.
+    /// host says it for every item a source answers with. A picture kept by the cache's own rule, as before its
+    /// source said a lifetime, is removed when the source says one: when it was had is not known, so it is had again.
     pub fn lifetime(&self, id: ItemId, cache_for: Option<u32>) {
         let mut lifetimes = self
             .lifetimes
@@ -131,6 +138,11 @@ impl Cache {
             Some(seconds) => lifetimes.insert(id, seconds),
             None => lifetimes.remove(&id),
         };
+        drop(lifetimes);
+        let unbounded = self.picture(id);
+        if cache_for.is_some() && unbounded.exists() {
+            self.remove(&unbounded);
+        }
     }
 
     fn lifetime_of(&self, id: ItemId) -> Option<u32> {
@@ -283,6 +295,10 @@ impl Cache {
                 _ => self.remove(&limited),
             }
         }
+        // One kept by the cache's own rule is not that of an item whose source says a lifetime.
+        if self.lifetime_of(id).is_some() {
+            return None;
+        }
         let path = self.picture(id);
         let bytes = fs::read(&path).ok()?;
         touch(&path);
@@ -341,7 +357,8 @@ impl Cache {
 
     /// Whether the cache has the artwork of an item.
     pub fn has_artwork(&self, id: ItemId) -> bool {
-        self.picture(id).is_file() || self.picture_for_a_while(id).is_file()
+        (self.lifetime_of(id).is_none() && self.picture(id).is_file())
+            || self.picture_for_a_while(id).is_file()
     }
 
     /// The file of what a node of a source's tree listed for an account, `None` for the tree's roots and for a source
@@ -351,7 +368,7 @@ impl Cache {
     fn node_file(&self, source: &ConfigKey, node: Option<&str>, account: Option<&str>) -> PathBuf {
         let kind: Slug = "tree-node".parse().expect("a valid slug");
         let of = match account {
-            Some(account) => format!("{source}@{account}"),
+            Some(account) => format!("{source}@{account}#{BY_ACCOUNT}"),
             None => source.to_string(),
         };
         let at = match node {
@@ -396,6 +413,11 @@ impl Cache {
     /// life is not over, as an item's description is kept. A listing lives as long as the entry in it that its source
     /// lets be kept the shortest, and one with an entry that is not to be kept at all is not kept: what the cache
     /// held of the node is removed.
+    ///
+    /// `with_kept` says that part of the listing is what the cache held before and the source has not listed again,
+    /// as the tail of a long listing whose first pages were listed: the listing is then as old as what the cache
+    /// held, so that a part that is never listed again does not live on with every first page.
+    #[allow(clippy::too_many_arguments)]
     pub fn keep_node(
         &self,
         source: &ConfigKey,
@@ -403,6 +425,7 @@ impl Cache {
         account: Option<&str>,
         nodes: &[Node],
         entries: &[Entry],
+        with_kept: bool,
         now: SystemTime,
     ) -> Result<(), String> {
         let path = self.node_file(source, node, account);
@@ -415,16 +438,21 @@ impl Cache {
             self.remove(&path);
             return Ok(());
         }
-        if let Some(kept) =
-            (fs::read(&path).ok()).and_then(|text| serde_json::from_slice::<KeptNode>(&text).ok())
+        let before =
+            (fs::read(&path).ok()).and_then(|text| serde_json::from_slice::<KeptNode>(&text).ok());
+        if let Some(kept) = &before
             && kept.listing == listing
             && (0..=life(lives_s) / 2).contains(&seconds(now).saturating_sub(kept.kept_s))
         {
             touch(&path);
             return Ok(());
         }
+        let since = match (&before, with_kept) {
+            (Some(kept), true) => kept.kept_s.min(seconds(now)),
+            _ => seconds(now),
+        };
         let kept = KeptNode {
-            kept_s: seconds(now),
+            kept_s: since,
             source: source.to_string(),
             node: node.map(str::to_owned),
             account: account.map(str::to_owned),
@@ -432,6 +460,32 @@ impl Cache {
         };
         let text = serde_json::to_vec(&kept).map_err(|error| error.to_string())?;
         self.write(&path, &text, true)
+    }
+
+    /// Forgets what the nodes of a source's tree listed for `account`: the account was signed out, or someone
+    /// signed in for it, who may be another person at the service. The files are named by a digest, so each is read
+    /// for whose it is.
+    pub fn forget_account(&self, source: &ConfigKey, account: &str) {
+        let Ok(entries) = fs::read_dir(&self.items) else {
+            return;
+        };
+        let source = source.to_string();
+        for entry in entries.filter_map(Result::ok) {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if !(name.starts_with("node-") && name.ends_with(".json")) {
+                continue;
+            }
+            let path = entry.path();
+            let of_the_account = (fs::read(&path).ok())
+                .and_then(|text| serde_json::from_slice::<KeptNode>(&text).ok())
+                .is_some_and(|kept| {
+                    kept.source == source && kept.account.as_deref() == Some(account)
+                });
+            if of_the_account {
+                self.remove(&path);
+            }
+        }
     }
 
     /// Why a picture could not be kept, if that was not said yet.
@@ -979,6 +1033,102 @@ mod tests {
         assert!(!cache.picture_for_a_while(item.id).exists());
     }
 
+    /// A picture kept by the cache's own rule, as before its source said a lifetime, is not served once the source
+    /// says one: when it was had is not known.
+    #[test]
+    fn a_picture_kept_before_its_source_said_a_lifetime_is_had_again() {
+        let cache = Cache::open(&folder("picture-before")).unwrap();
+        let item = station("Trójka");
+        cache.keep_artwork(item.id, b"a picture");
+        assert_eq!(cache.artwork(item.id), Some(b"a picture".to_vec()));
+        cache.lifetime(item.id, Some(3600));
+        assert!(!cache.has_artwork(item.id));
+        assert_eq!(cache.artwork(item.id), None);
+        assert!(!cache.picture(item.id).exists());
+    }
+
+    /// What the cache held beyond the pages that were listed again is as old as it was: a first page that is listed
+    /// every day does not make the rest of a long listing live on.
+    #[test]
+    fn the_tail_of_a_listing_that_is_not_listed_again_is_as_old_as_it_was() {
+        let cache = Cache::open(&folder("listing-tail")).unwrap();
+        let now = UNIX_EPOCH + Duration::from_secs(1_796_299_200);
+        let source: ConfigKey = "streaming".parse().unwrap();
+        let entry = |external: &str| Entry {
+            item: Item {
+                id: ItemId::derive(&"simulated-source".parse().unwrap(), external),
+                ..station(external)
+            },
+            external: external.into(),
+            artwork_url: None,
+            number: None,
+            released: None,
+            cache_for: Some(3600),
+        };
+        let hour = Duration::from_secs(3600);
+        let whole = vec![entry("one"), entry("two")];
+        cache
+            .keep_node(&source, Some("shelf"), None, &[], &whole, false, now)
+            .unwrap();
+        // Most of an hour on, the first page is listed again, changed, and the second entry is what the cache held.
+        let again = vec![entry("first"), entry("two")];
+        let later = now + hour * 9 / 10;
+        cache
+            .keep_node(&source, Some("shelf"), None, &[], &again, true, later)
+            .unwrap();
+        assert_eq!(
+            cache.node(&source, Some("shelf"), None, later),
+            Some((Vec::new(), again.clone()))
+        );
+        assert_eq!(
+            cache.node(&source, Some("shelf"), None, now + hour + hour / 60),
+            None,
+            "the listing is over an hour after its oldest part was listed"
+        );
+        // Listed whole again, it lives from then.
+        cache
+            .keep_node(&source, Some("shelf"), None, &[], &again, false, later)
+            .unwrap();
+        assert!(
+            cache
+                .node(&source, Some("shelf"), None, now + hour + hour / 60)
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn the_listings_of_an_account_are_forgotten_and_no_other() {
+        let cache = Cache::open(&folder("forget-account")).unwrap();
+        let now = UNIX_EPOCH + Duration::from_secs(1_796_299_200);
+        let (streaming, other): (ConfigKey, ConfigKey) =
+            ("streaming".parse().unwrap(), "other".parse().unwrap());
+        let nodes = vec![Node {
+            key: "shelf".into(),
+            name: "Shelf".into(),
+        }];
+        for (source, account) in [
+            (&streaming, Some("kids")),
+            (&streaming, Some("family")),
+            (&streaming, None),
+            (&other, Some("kids")),
+        ] {
+            for node in [None, Some("shelf")] {
+                cache
+                    .keep_node(source, node, account, &nodes, &[], false, now)
+                    .unwrap();
+            }
+        }
+        cache.keep(&station("Trójka"), now).unwrap();
+        cache.forget_account(&streaming, "kids");
+        for node in [None, Some("shelf")] {
+            assert_eq!(cache.node(&streaming, node, Some("kids"), now), None);
+            assert!(cache.node(&streaming, node, Some("family"), now).is_some());
+            assert!(cache.node(&streaming, node, None, now).is_some());
+            assert!(cache.node(&other, node, Some("kids"), now).is_some());
+        }
+        assert!(cache.item(station("Trójka").id, now).is_some());
+    }
+
     #[test]
     fn a_listing_lives_as_long_as_the_entry_kept_the_shortest() {
         let cache = Cache::open(&folder("listing-for")).unwrap();
@@ -1001,7 +1151,7 @@ mod tests {
             entry("three", None),
         ];
         cache
-            .keep_node(&source, Some("shelf"), None, &[], &entries, now)
+            .keep_node(&source, Some("shelf"), None, &[], &entries, false, now)
             .unwrap();
         let hour = Duration::from_secs(3600);
         assert_eq!(
@@ -1015,11 +1165,11 @@ mod tests {
 
         // With an entry that is not to be kept, the listing is not kept, and what was kept of the node is removed.
         cache
-            .keep_node(&source, Some("shelf"), None, &[], &entries, now)
+            .keep_node(&source, Some("shelf"), None, &[], &entries, false, now)
             .unwrap();
         let entries = vec![entry("one", Some(7200)), entry("four", Some(0))];
         cache
-            .keep_node(&source, Some("shelf"), None, &[], &entries, now)
+            .keep_node(&source, Some("shelf"), None, &[], &entries, false, now)
             .unwrap();
         assert_eq!(cache.node(&source, Some("shelf"), None, now), None);
         // The picture of an entry is kept by what the listing said of it.
@@ -1046,7 +1196,7 @@ mod tests {
         }];
         assert_eq!(cache.node(&source, Some("tags"), None, now), None);
         cache
-            .keep_node(&source, Some("tags"), None, &nodes, &entries, now)
+            .keep_node(&source, Some("tags"), None, &nodes, &entries, false, now)
             .unwrap();
         assert_eq!(
             cache.node(&source, Some("tags"), None, now + 29 * DAY),
@@ -1060,7 +1210,7 @@ mod tests {
             None
         );
         cache
-            .keep_node(&source, None, None, &nodes, &[], now)
+            .keep_node(&source, None, None, &nodes, &[], false, now)
             .unwrap();
         assert_eq!(
             cache.node(&source, None, None, now),
@@ -1069,7 +1219,15 @@ mod tests {
         // What one account listed is not what another has, nor what was listed for nobody in particular.
         assert_eq!(cache.node(&source, Some("tags"), Some("kids"), now), None);
         cache
-            .keep_node(&source, Some("tags"), Some("kids"), &[], &entries, now)
+            .keep_node(
+                &source,
+                Some("tags"),
+                Some("kids"),
+                &[],
+                &entries,
+                false,
+                now,
+            )
             .unwrap();
         assert_eq!(
             cache.node(&source, Some("tags"), Some("kids"), now),

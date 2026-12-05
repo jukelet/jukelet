@@ -184,3 +184,170 @@ fn the_overview_says_how_many_requests_a_source_made() {
     count.count();
     assert_eq!(requests(&home).requests, 2);
 }
+
+/// The household with a folder that plays when it is pressed and the same folder as a node to explore.
+fn playing_and_exploring() -> String {
+    with_folder()
+        .replace(
+            "      gone:",
+            "      browse: { order: 60, explore: catalogue/sam, label: \"Browse\" }\n      gone:",
+        )
+        .replace("screens:", "behaviours:\n  core.on-enter: play\nscreens:")
+}
+
+fn played(events: &[jukelet_core::Event]) -> bool {
+    (events.iter()).any(|event| matches!(event, jukelet_core::Event::PlayRequested { .. }))
+}
+
+/// A source that holds its exploration back, to keep room for what plays, answers `rate-limited` as one whose
+/// service said so: the node cannot tell the two apart, and waits with what it asks of its own accord and with
+/// browsing. What a press to play needs is asked all the same, and the source answers it (D172, D176).
+#[test]
+fn a_wait_does_not_stand_in_the_way_of_a_press_to_play() {
+    let mut home = household(&playing_and_exploring());
+    home.node.take_log();
+    let throttle = home.plugins.throttle.clone();
+    throttle.wait_to_explore(300);
+
+    // Browsing meets the source's own limit, and the node's wait begins.
+    home.press(1, 2);
+    advance(&mut home, TICK);
+    let log = home.node.take_log();
+    assert_eq!(
+        waits(&log).len(),
+        2,
+        "the wait, and the node not listed: {log:?}"
+    );
+    assert!(requests(&home).wait_s.is_some());
+
+    // What the node asks of its own accord waits, and browsing again does not ask.
+    let asked = throttle.asked();
+    advance(&mut home, DESCRIBE_EVERY);
+    home.press(1, 2);
+    assert_eq!(
+        throttle.asked(),
+        asked,
+        "nothing but a play reaches the source"
+    );
+
+    // A press that plays the folder asks the source, which lets it through, and it plays.
+    let pressed = home.press(1, 1);
+    assert!(played(&pressed), "{pressed:?}");
+    assert!(throttle.asked() > asked);
+    assert!(
+        requests(&home).wait_s.is_some(),
+        "the wait goes on for the rest"
+    );
+}
+
+/// A press to play is refused by the source itself when its service said to wait: the node asks, the source
+/// answers `rate-limited`, and nothing plays.
+#[test]
+fn a_press_to_play_is_refused_by_a_service_that_asks_to_wait() {
+    let mut home = household(&playing_and_exploring());
+    home.node.take_log();
+    let throttle = home.plugins.throttle.clone();
+    throttle.wait(120);
+    let asked = throttle.asked();
+    let pressed = home.press(1, 1);
+    assert!(!played(&pressed), "{pressed:?}");
+    assert_eq!(
+        throttle.asked(),
+        asked + 1,
+        "the source was asked, and refused"
+    );
+    let pressed = home.press(1, 1);
+    assert!(!played(&pressed), "{pressed:?}");
+    assert_eq!(
+        throttle.asked(),
+        asked + 2,
+        "and again: a play is not held back"
+    );
+}
+
+/// A limit that begins in the middle of a page, while the forms of its entries are asked: the page is not listed
+/// with entries that cannot be played, and the cache keeps nothing of it; the listing waits and comes whole when the
+/// wait is over. The log says the wait once, and nothing for each entry.
+#[test]
+fn a_limit_in_the_middle_of_a_page_lists_no_entry_as_one_that_cannot_be_played() {
+    let folder =
+        std::env::temp_dir().join(format!("jukelet-limit-in-a-page-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let written = with_folder().replace(
+        "      gone:",
+        "      browse: { order: 60, explore: catalogue/sam, label: \"Browse\" }\n      gone:",
+    );
+    let mut home = household_in(&written, &folder, Simulators::default());
+    home.node.take_log();
+    // Whether the cache keeps the entry in what a node listed.
+    let kept = || {
+        (std::fs::read_dir(folder.join("cache/items")).unwrap())
+            .filter_map(Result::ok)
+            .filter(|file| file.file_name().to_string_lossy().starts_with("node-"))
+            .any(|file| {
+                std::fs::read_to_string(file.path()).is_ok_and(|text| text.contains("\"sam/1\""))
+            })
+    };
+    let throttle = home.plugins.throttle.clone();
+    let shown = |home: &Household| {
+        let deck = Screen {
+            surface: "deck".parse().unwrap(),
+        };
+        let shown = home.node.screen(&deck).expect("the deck shows a screen");
+        (shown.keys.iter())
+            .map(|key| key.text.clone())
+            .collect::<Vec<String>>()
+    };
+
+    // The node's child nodes and its page of entries are answered; the limit begins with the forms of an entry.
+    throttle.wait_after(2, 3);
+    home.press(1, 2);
+    advance(&mut home, TICK);
+    let waiting = shown(&home);
+    assert!(
+        waiting[1..].iter().all(String::is_empty),
+        "the node is open and its listing waits: {waiting:?}"
+    );
+    assert!(!kept(), "the entry is not kept without its forms");
+    let log = home.node.take_log();
+    assert_eq!(waits(&log).len(), 1, "{log:?}");
+    assert!(!log.iter().any(|line| line.contains("entry '")), "{log:?}");
+
+    // The wait is over: the page comes whole, and no entry says that it cannot be played.
+    throttle.wait(0);
+    advance(&mut home, Duration::from_secs(4));
+    let listed = shown(&home);
+    assert_eq!(listed[1], "Wielki pożar", "{listed:?}");
+    assert!(kept(), "the page is kept once it is whole");
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+/// A change of a source's settings makes its plugin anew, and the service is the same one: the wait it asked for goes
+/// on, and the items of the source are not all asked for at once.
+#[test]
+fn a_wait_goes_on_when_a_change_of_the_configuration_makes_the_source_anew() {
+    let mut home = household(HOUSEHOLD);
+    home.node.take_log();
+    let throttle = home.plugins.throttle.clone();
+    throttle.wait(300);
+    advance(&mut home, DESCRIBE_EVERY);
+    let left = requests(&home).wait_s.expect("the source waits");
+    let asked = throttle.asked();
+
+    let changed = HOUSEHOLD.replace(
+        "catalogue: { plugin: simulated-source }",
+        "catalogue: { plugin: simulated-source, settings: { service: false } }",
+    );
+    assert_ne!(changed, HOUSEHOLD);
+    let config = jukelet_host::config::parse(&changed, "home.yaml").unwrap();
+    assert_eq!(home.node.apply(&config, &home.plugins), Ok(true));
+    assert_eq!(home.plugins.sources.get(), 2, "the source was made anew");
+    assert_eq!(
+        throttle.asked(),
+        asked,
+        "and is not asked while its service waits"
+    );
+    let now = requests(&home).wait_s.expect("the source still waits");
+    assert!(now <= left && now + 2 >= left, "{now} of {left}");
+}
