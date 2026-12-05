@@ -123,6 +123,7 @@
       type="button"
       class="key {key.live}"
       class:waiting={waiting?.key === index}
+      class:given={key["artwork-as-given"]}
       aria-label={key.text || "Empty key"}
       aria-busy={key.live === "starting" ? "true" : undefined}
       onpointerdown={(event) => down(event, index)}
@@ -171,6 +172,16 @@
 
   .key.waiting img {
     filter: brightness(0.5);
+  }
+
+  /* A picture that its source lets be shown only as given is not shaded: the wait shows around the key. */
+  .key.waiting.given img {
+    filter: none;
+  }
+
+  .key.waiting.given {
+    outline: 3px dashed var(--accent);
+    outline-offset: 2px;
   }
 
   .key:active {
