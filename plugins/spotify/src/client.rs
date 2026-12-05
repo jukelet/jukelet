@@ -355,10 +355,14 @@ impl Client {
         true
     }
 
-    /// Why the account's tokens are in the node's memory only, in the store's words, if the store did not take
-    /// them when it was last offered them.
+    /// Why the account's tokens would not outlive the program, in the store's words: the store did not take them
+    /// when it was last offered them, or it keeps nothing beyond the program.
     pub fn not_kept(&self) -> Option<String> {
-        (self.state().unsaved.as_ref()).map(|(_, said)| said.clone())
+        let state = self.state();
+        match &state.unsaved {
+            Some((_, said)) => Some(said.clone()),
+            None => state.store.ends_with_the_program(),
+        }
     }
 
     /// Begins a sign-in at the client's app, with random bytes of the host's for the proof key and the state. It
