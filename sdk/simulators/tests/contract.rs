@@ -86,6 +86,7 @@ fn catalogue() -> Vec<Node> {
             picture: None,
             kind: Some(ItemKind::Album),
             policy: Default::default(),
+            only: None,
         }
         .with_picture(Picture {
             media_type: "image/jpeg".into(),
@@ -168,6 +169,34 @@ fn a_simulated_source_with_accounts_needs_one_of_them_signed_in() {
     // An account that signs in for the first time is one the source has from then on.
     accounts.sign_in("guests");
     assert_eq!(source.accounts().unwrap().len(), 3);
+}
+
+/// An entry that only one account can read is refused for itself while that account is not signed in: the rest of the
+/// catalogue answers, as another account is signed in.
+#[test]
+fn an_entry_of_one_account_is_refused_for_itself() {
+    use jukelet_plugin_api::source::Source;
+    use jukelet_plugin_api::types::Error;
+
+    let accounts = Accounts::signed_in(&["family"]);
+    accounts.run_out("kids");
+    let mut catalogue = catalogue();
+    catalogue.push(
+        Node::track("rhyme", "Rhyme", stream("https://stream.example/rhyme")).only_for("kids"),
+    );
+    let mut source = SimulatedSource::new(catalogue).with_accounts(accounts.clone());
+    assert_eq!(source.get("rhyme".into()), Err(Error::AuthorisationNeeded));
+    assert_eq!(
+        source.forms("rhyme".into()),
+        Err(Error::AuthorisationNeeded)
+    );
+    assert!(source.get("trojka".into()).is_ok());
+    assert!(
+        (Source::roots(&mut source).unwrap().iter()).any(|item| item.external == "rhyme"),
+        "a list names it all the same"
+    );
+    accounts.sign_in("kids");
+    assert_eq!(source.get("rhyme".into()).unwrap().title, "Rhyme");
 }
 
 #[test]

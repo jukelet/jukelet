@@ -268,48 +268,79 @@ impl HostEvents for Sink {
     }
 }
 
+/// What a source's calls said about signing in since the host last asked ([`Watched::take_said`]).
+#[derive(Debug, Default, PartialEq, Eq)]
+struct SignInSaid {
+    /// A call was answered `authorisation-needed`: the source's accounts are worth asking for.
+    refused: bool,
+    /// Whether the source as a whole asks for a sign-in: it does once more than one call was refused with none
+    /// answered meanwhile, and does not any more once a call is answered. Nothing if neither happened.
+    out: Option<bool>,
+}
+
 /// A source's plugin, with what it last answered about signing in: every call of the host passes through here, so
 /// that an answer `authorisation-needed` to any of them is heeded, whatever asked (F-SRC-9).
+///
+/// A refusal is of the call it answers (a call that no signed-in account can answer), not of the source: one item
+/// that only one account can read refuses while the others answer. The source as a whole counts as asking for a
+/// sign-in only when different calls were refused and none was answered since.
 struct Watched {
     inner: Box<dyn Source>,
     /// Whether a call was answered `authorisation-needed` since the host last took this.
     refused: bool,
     /// Whether a call was answered with what it asked for since the host last took this.
     answered: bool,
+    /// The calls refused since a call was last answered, each once, but for those of `own`.
+    streak: BTreeSet<String>,
+    /// The calls that were refused while others were answered: they refuse on their own, and say nothing of the
+    /// source, until they are answered.
+    own: BTreeSet<String>,
 }
 
 impl Watched {
-    fn note<T>(&mut self, answer: Result<T, PluginError>) -> Result<T, PluginError> {
+    fn note<T>(&mut self, call: String, answer: Result<T, PluginError>) -> Result<T, PluginError> {
         match &answer {
-            Ok(_) => self.answered = true,
-            Err(PluginError::AuthorisationNeeded) => self.refused = true,
+            Ok(_) => {
+                self.answered = true;
+                self.own.remove(&call);
+            }
+            Err(PluginError::AuthorisationNeeded) => {
+                self.refused = true;
+                if !self.own.contains(&call) {
+                    self.streak.insert(call);
+                }
+            }
             Err(_) => {}
         }
         answer
     }
 
-    /// Whether the source's service refused a call for want of a sign-in since this was last asked, or else
-    /// answered one; neither, if it was asked nothing or failed otherwise.
-    fn take_said(&mut self) -> Option<bool> {
-        let said = match (self.refused, self.answered) {
-            (true, _) => Some(true),
-            (false, true) => Some(false),
-            (false, false) => None,
+    /// What the calls since this was last asked said about signing in.
+    fn take_said(&mut self) -> SignInSaid {
+        let out = match self.answered {
+            // What was refused beside an answer is refused on its own.
+            true => {
+                self.own.append(&mut self.streak);
+                Some(false)
+            }
+            false if self.streak.len() > 1 => Some(true),
+            false => None,
         };
+        let refused = self.refused;
         (self.refused, self.answered) = (false, false);
-        said
+        SignInSaid { refused, out }
     }
 }
 
 impl Source for Watched {
     fn roots(&mut self) -> Result<Vec<jukelet_plugin_api::types::Item>, PluginError> {
         let answer = self.inner.roots();
-        self.note(answer)
+        self.note("roots".into(), answer)
     }
 
     fn get(&mut self, id: String) -> Result<jukelet_plugin_api::types::Item, PluginError> {
-        let answer = self.inner.get(id);
-        self.note(answer)
+        let answer = self.inner.get(id.clone());
+        self.note(format!("item {id}"), answer)
     }
 
     fn children(
@@ -317,21 +348,22 @@ impl Source for Watched {
         id: String,
         page: jukelet_plugin_api::types::Page,
     ) -> Result<jukelet_plugin_api::types::ItemPage, PluginError> {
-        let answer = self.inner.children(id, page);
-        self.note(answer)
+        let answer = self.inner.children(id.clone(), page);
+        self.note(format!("children {id}"), answer)
     }
 
     fn forms(
         &mut self,
         id: String,
     ) -> Result<Vec<jukelet_plugin_api::types::PlayableForm>, PluginError> {
-        let answer = self.inner.forms(id);
-        self.note(answer)
+        // An item's forms are asked with the item: one call, as far as a sign-in goes.
+        let answer = self.inner.forms(id.clone());
+        self.note(format!("item {id}"), answer)
     }
 
     fn artwork(&mut self, id: String) -> Result<jukelet_plugin_api::types::Picture, PluginError> {
-        let answer = self.inner.artwork(id);
-        self.note(answer)
+        let answer = self.inner.artwork(id.clone());
+        self.note(format!("artwork {id}"), answer)
     }
 
     /// Answered from what the plugin knows, without its service: it says nothing of whether the service answers.
@@ -351,7 +383,7 @@ impl jukelet_plugin_api::tree_provider::TreeProvider for Watched {
     fn roots(&mut self) -> Result<Vec<jukelet_plugin_api::tree_provider::Node>, PluginError> {
         let answer =
             (self.inner.tree()).map_or(Err(PluginError::NotSupported), |tree| tree.roots());
-        self.note(answer)
+        self.note("tree".into(), answer)
     }
 
     fn child_nodes(
@@ -359,10 +391,11 @@ impl jukelet_plugin_api::tree_provider::TreeProvider for Watched {
         key: String,
         page: jukelet_plugin_api::types::Page,
     ) -> Result<jukelet_plugin_api::tree_provider::NodePage, PluginError> {
+        let call = format!("nodes {key}");
         let answer = (self.inner.tree()).map_or(Err(PluginError::NotSupported), |tree| {
             tree.child_nodes(key, page)
         });
-        self.note(answer)
+        self.note(call, answer)
     }
 
     fn entries(
@@ -370,10 +403,11 @@ impl jukelet_plugin_api::tree_provider::TreeProvider for Watched {
         key: String,
         page: jukelet_plugin_api::types::Page,
     ) -> Result<jukelet_plugin_api::types::ItemPage, PluginError> {
+        let call = format!("entries {key}");
         let answer = (self.inner.tree()).map_or(Err(PluginError::NotSupported), |tree| {
             tree.entries(key, page)
         });
-        self.note(answer)
+        self.note(call, answer)
     }
 
     fn entries_by_prefix(
@@ -382,10 +416,11 @@ impl jukelet_plugin_api::tree_provider::TreeProvider for Watched {
         prefix: String,
         page: jukelet_plugin_api::types::Page,
     ) -> Result<jukelet_plugin_api::types::ItemPage, PluginError> {
+        let call = format!("entries {key}");
         let answer = (self.inner.tree()).map_or(Err(PluginError::NotSupported), |tree| {
             tree.entries_by_prefix(key, prefix, page)
         });
-        self.note(answer)
+        self.note(call, answer)
     }
 }
 
@@ -406,6 +441,8 @@ impl SourceInstance {
                 inner: plugin,
                 refused: false,
                 answered: false,
+                streak: BTreeSet::new(),
+                own: BTreeSet::new(),
             },
             budget,
         }
@@ -645,6 +682,8 @@ pub struct Node {
     refusing: BTreeSet<ConfigKey>,
     /// Of those, the ones the log named because none of their accounts explained the refusal.
     refusing_said: BTreeSet<ConfigKey>,
+    /// The items of the configuration that their sources last answered `authorisation-needed` for, each for itself.
+    unsigned_items: BTreeSet<ItemId>,
     /// What the core was last told of the sign-ins of the sources.
     told_accounts: Vec<SourceSignIns>,
     /// What each surface shows, as the API describes it.
@@ -814,12 +853,14 @@ impl Node {
             kept,
             unwritten,
             urls,
+            unsigned,
             ..
         } = describe(
             &mut sources,
             config,
             &BTreeMap::new(),
             None,
+            &BTreeSet::new(),
             &mut said,
             cache.as_ref(),
         );
@@ -926,6 +967,7 @@ impl Node {
             accounts_unknown: BTreeMap::new(),
             refusing: BTreeSet::new(),
             refusing_said: BTreeSet::new(),
+            unsigned_items: unsigned,
             told_accounts: Vec::new(),
             listing: BTreeMap::new(),
             listing_nodes: BTreeMap::new(),
@@ -1675,15 +1717,21 @@ impl Node {
             mut kept,
             unwritten,
             urls,
+            asked,
+            unsigned,
             ..
         } = describe(
             &mut self.sources,
             config,
             &known,
             None,
+            &self.refusing,
             &mut said,
             self.cache.as_ref(),
         );
+        self.note_unsigned(&asked, unsigned);
+        // What the configuration does not name any more waits for nothing.
+        (self.unsigned_items).retain(|id| config.items.iter().any(|item| item.id == *id));
         self.keep_from_before(config, &unreached, &mut items, &mut kept);
         (self.log).extend(said.into_iter().map(|(_, line)| line));
         if config.stations != self.config.stations {
@@ -2096,15 +2144,19 @@ impl Node {
             mut kept,
             unwritten,
             urls,
+            asked,
+            unsigned,
             ..
         } = describe(
             &mut self.sources,
             &config,
             &known,
             Some(&only),
+            &self.refusing,
             &mut said,
             self.cache.as_ref(),
         );
+        self.note_unsigned(&asked, unsigned);
         self.keep_from_before(&config, &unreached, &mut items, &mut kept);
         self.log.extend(unwritten);
         self.learn_artwork_urls(urls);
@@ -2135,6 +2187,15 @@ impl Node {
             ));
         }
         self.hand_items(items);
+    }
+
+    /// Notes which of the items `asked` for their sources answered `authorisation-needed` for, and tells the core at
+    /// the next tick if that changed.
+    fn note_unsigned(&mut self, asked: &BTreeSet<ItemId>, unsigned: BTreeSet<ItemId>) {
+        let before = self.unsigned_items.clone();
+        self.unsigned_items.retain(|id| !asked.contains(id));
+        self.unsigned_items.extend(unsigned);
+        self.accounts_now |= self.unsigned_items != before;
     }
 
     /// Keeps, of the items that came from the cache and that their sources still cannot say, those the cache does not
@@ -2178,14 +2239,18 @@ impl Node {
             kept,
             unwritten,
             urls,
+            asked,
+            unsigned,
         } = describe(
             &mut self.sources,
             &config,
             &BTreeMap::new(),
             Some(batch),
+            &self.refusing,
             &mut said,
             self.cache.as_ref(),
         );
+        self.note_unsigned(&asked, unsigned);
         self.log.extend(unwritten);
         self.learn_artwork_urls(urls);
         // What the cache gives an item the node knows is no newer than what the node knows: the node keeps its own,
@@ -2584,16 +2649,16 @@ impl Node {
         self.carry_out(outputs, true);
     }
 
-    /// Takes what the sources answered about signing in since this was last done (F-SRC-9): a source that answered
-    /// a call with `authorisation-needed` refuses from now on, and the sources are asked for their accounts at the
-    /// next tick; one that refused and has answered a call since does not any more.
+    /// Takes what the sources answered about signing in since this was last done (F-SRC-9). After a call that was
+    /// answered `authorisation-needed` the sources are asked for their accounts at the next tick. A source of which
+    /// more than one call was refused and none answered asks for a sign-in as a whole from now on, until it answers
+    /// a call; a single call that is refused says nothing of the source's other items.
     fn heed_sources(&mut self) {
         for (key, source) in &mut self.sources {
-            match source.plugin.take_said() {
-                Some(true) => {
-                    self.accounts_now = true;
-                    self.refusing.insert(key.clone());
-                }
+            let said = source.plugin.take_said();
+            self.accounts_now |= said.refused;
+            match said.out {
+                Some(true) => self.accounts_now |= self.refusing.insert(key.clone()),
                 Some(false) => self.accounts_now |= self.refusing.remove(key),
                 None => {}
             }
@@ -2724,8 +2789,8 @@ impl Node {
     }
 
     /// Tells the core of every source whose service asks for a sign-in: one that the configuration gives accounts,
-    /// with those that are not signed in, and one that refuses calls for want of a sign-in while no account of it
-    /// says which. Each comes with the items of it that the node knows: those of the configuration, described or
+    /// with those that are not signed in, one that refuses calls for want of a sign-in while no account of it
+    /// says which, and one that refused an item of the configuration, with those items. Each comes with the items of it that the node knows: those of the configuration, described or
     /// not, and the entries the source listed. Nothing when that is what the core was last told.
     fn tell_accounts(&mut self) {
         let sources: Vec<SourceSignIns> = (self.config.sources.iter())
@@ -2735,7 +2800,11 @@ impl Node {
                     .map(|(account, _)| account.clone())
                     .collect();
                 let refuses = self.refusing.contains(source) && unsigned.is_empty();
-                if written.accounts.is_empty() && !refuses {
+                let refused: Vec<ItemId> = (self.config.items.iter())
+                    .filter(|item| item.source == *source && self.unsigned_items.contains(&item.id))
+                    .map(|item| item.id)
+                    .collect();
+                if written.accounts.is_empty() && !refuses && refused.is_empty() {
                     return None;
                 }
                 let named = (self.config.items.iter())
@@ -2749,6 +2818,7 @@ impl Node {
                     source: source.clone(),
                     unsigned,
                     refuses,
+                    refused,
                     items: items.into_iter().collect(),
                 })
             })
@@ -2859,21 +2929,39 @@ impl Node {
                                 ),
                             })
                         }
-                        // What did not play for want of a sign-in says which, whatever asked for it: a press, a
-                        // queue that went on by itself and ends here, or a rule's action (F-SRC-9).
-                        Event::PlayRefused {
+                        // A queue that ended because its next entry waits for a sign-in says so (F-SRC-9): nobody
+                        // pressed, so no key says it. A queue a rule ended is in the rule log.
+                        Event::QueueEnded {
+                            output,
                             item,
                             reason: jukelet_core::Refusal::AuthorisationNeeded { source, account },
-                            ..
+                        } => {
+                            let title = self.titles.get(item).map_or("an item", String::as_str);
+                            let why = match account {
+                                Some(account) => format!(
+                                    "the account '{account}' of the source '{source}' is not signed in"
+                                ),
+                                None => format!("the source '{source}' needs a sign-in"),
+                            };
+                            self.log.push(format!(
+                                "the queue on '{output}' ended before '{title}': {why}"
+                            ))
+                        }
+                        // A rule's action that did not play for want of a sign-in says which.
+                        Event::PlayRefused {
+                            surface: None,
+                            item,
+                            reason: jukelet_core::Refusal::AuthorisationNeeded { source, account },
                         } => {
                             let title = self.titles.get(item).map_or("an item", String::as_str);
                             self.log.push(match account {
                                 Some(account) => format!(
-                                    "'{title}' was not played: the account '{account}' of the source '{source}' is \
-                                     not signed in"
+                                    "a rule's action did not play '{title}': the account '{account}' of the \
+                                     source '{source}' is not signed in"
                                 ),
                                 None => format!(
-                                    "'{title}' was not played: the source '{source}' needs a sign-in"
+                                    "a rule's action did not play '{title}': the source '{source}' needs a \
+                                     sign-in"
                                 ),
                             })
                         }
@@ -5348,6 +5436,7 @@ fn describe(
     config: &Config,
     known: &BTreeMap<ItemId, Item>,
     only: Option<&BTreeSet<ItemId>>,
+    refusing: &BTreeSet<ConfigKey>,
     log: &mut Vec<(ItemId, String)>,
     cache: Option<&Cache>,
 ) -> Described {
@@ -5358,9 +5447,12 @@ fn describe(
     let mut kept = BTreeSet::new();
     let mut unwritten = None;
     let mut urls = BTreeMap::new();
-    // A source that answered that it needs a sign-in is not asked for its other items in the same round: one call
-    // says it for all of them.
+    // A source that asks for a sign-in as a whole (`refusing`) and still does is not asked for each of its items:
+    // once it has refused one in this round, the others count as refused too. Any other source is asked for every
+    // item, as a refusal is of the item it answers.
     let mut refused: BTreeSet<ConfigKey> = BTreeSet::new();
+    let mut asked = BTreeSet::new();
+    let mut unsigned_items = BTreeSet::new();
     let now = SystemTime::now();
     for item in &config.items {
         if let Some(known) = known.get(&item.id) {
@@ -5375,6 +5467,7 @@ fn describe(
             .expect("validation checked that the source exists");
         let kind = instance.instance.plugin.clone();
         let source = &mut instance.plugin;
+        asked.insert(item.id);
         let described = match refused.contains(&item.source) {
             true => Err(PluginError::AuthorisationNeeded),
             false => source.get(item.external.clone()).and_then(|described| {
@@ -5458,7 +5551,10 @@ fn describe(
                 let unsigned = error == PluginError::AuthorisationNeeded;
                 if unsigned {
                     unreached.insert(item.id);
-                    refused.insert(item.source.clone());
+                    unsigned_items.insert(item.id);
+                    if refusing.contains(&item.source) {
+                        refused.insert(item.source.clone());
+                    }
                 }
                 if error == PluginError::NotFound {
                     missing.insert(item.id);
@@ -5501,6 +5597,8 @@ fn describe(
         kept,
         unwritten,
         urls,
+        asked,
+        unsigned: unsigned_items,
     }
 }
 
@@ -5552,6 +5650,10 @@ struct Described {
     /// Of `items`, those the source described now, with where their artwork is on the network, if their sources give
     /// an address.
     urls: BTreeMap<ItemId, Option<String>>,
+    /// The items their sources were asked for, or counted as refused without asking.
+    asked: BTreeSet<ItemId>,
+    /// Of those, the ones answered `authorisation-needed`.
+    unsigned: BTreeSet<ItemId>,
 }
 
 fn unavailable(kind: &str, key: &ConfigKey, plugin: &Slug, reason: &str) -> String {

@@ -177,6 +177,7 @@ fn signed_out(accounts: &[&str]) -> Input {
             source: key("service"),
             unsigned: accounts.iter().map(|account| slug(account)).collect(),
             refuses: false,
+            refused: Vec::new(),
             items: vec![
                 id(LULLABY),
                 id(JAZZ),
@@ -491,6 +492,7 @@ fn a_source_without_accounts_in_the_configuration_waits_for_no_sign_in() {
             source: key("files"),
             unsigned: vec![slug("kids")],
             refuses: false,
+            refused: Vec::new(),
             items: vec![id(STORY)],
         }],
     });
@@ -666,6 +668,21 @@ fn a_queue_does_not_go_on_to_an_entry_that_waits_for_a_sign_in() {
     assert_eq!(refused(&ended), Some(&needs("kids")), "{ended:?}");
     assert!(!played(&ended), "{ended:?}");
     assert!(core.session(&output()).is_none(), "the queue ended");
+    // That it ended there is said apart from the refusal, as nobody pressed.
+    assert!(
+        ended.contains(&Output::Event(Event::QueueEnded {
+            output: output(),
+            item: id(TWO),
+            reason: needs("kids"),
+        })),
+        "{ended:?}"
+    );
+    // A press that is refused ends no queue.
+    let pressed = press(&mut core, LULLABY_KEY);
+    assert!(
+        (pressed.iter()).all(|output| !matches!(output, Output::Event(Event::QueueEnded { .. }))),
+        "{pressed:?}"
+    );
 
     // An entry that is offline ends a queue the same way.
     let (mut core, home) = start_with_folder(with_folder());
@@ -820,6 +837,7 @@ fn a_favourite_keeps_its_source_across_a_restart() {
             source: key("service"),
             unsigned: vec![slug("kids")],
             refuses: false,
+            refused: Vec::new(),
             items: Vec::new(),
         }],
     });
@@ -845,6 +863,7 @@ fn a_source_that_refuses_without_naming_an_account_makes_all_its_items_wait() {
             source: key(source),
             unsigned: Vec::new(),
             refuses: true,
+            refused: Vec::new(),
             items,
         }],
     };
@@ -901,5 +920,54 @@ fn a_mode_can_name_the_account() {
     assert!(
         played(&lullaby) && refused(&lullaby).is_none(),
         "{lullaby:?}"
+    );
+}
+
+/// An item that its source refuses for itself waits for a sign-in, whoever listens, and the source's other items do
+/// not. A listener whose own account is signed out is told that account, as that is what to mend.
+#[test]
+fn an_item_the_source_refuses_for_itself_waits_alone() {
+    let config = config(document());
+    let mut core = start(&config);
+    let said = core.step(Input::Authorisation {
+        sources: vec![SourceSignIns {
+            source: key("service"),
+            unsigned: Vec::new(),
+            refuses: false,
+            refused: vec![id(LULLABY)],
+            items: vec![id(LULLABY), id(JAZZ)],
+        }],
+    });
+    assert_eq!(
+        badges(&said)[..STORY_KEY],
+        [Some(BadgeKind::AuthorisationNeeded), None]
+    );
+    let lullaby = press(&mut core, LULLABY_KEY);
+    assert_eq!(
+        refused(&lullaby),
+        Some(&Refusal::AuthorisationNeeded {
+            source: key("service"),
+            account: None,
+        }),
+        "{lullaby:?}"
+    );
+    assert!(played(&press(&mut core, JAZZ_KEY)));
+
+    // Mia's account is signed out as well: her refusal names it; Dad's names none.
+    core.step(Input::Authorisation {
+        sources: vec![SourceSignIns {
+            source: key("service"),
+            unsigned: vec![slug("kids")],
+            refuses: false,
+            refused: vec![id(LULLABY)],
+            items: vec![id(LULLABY), id(JAZZ)],
+        }],
+    });
+    let lullaby = press(&mut core, LULLABY_KEY);
+    assert_eq!(refused(&lullaby), Some(&needs("kids")), "{lullaby:?}");
+    let dad = press(&mut core, DAD_KEY);
+    assert_eq!(
+        badges(&dad)[..STORY_KEY],
+        [Some(BadgeKind::AuthorisationNeeded), None]
     );
 }

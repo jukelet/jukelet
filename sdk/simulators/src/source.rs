@@ -56,6 +56,10 @@ impl Accounts {
             .collect())
     }
 
+    fn is_signed_in(&self, account: &str) -> bool {
+        self.states.borrow().get(account) == Some(&true)
+    }
+
     /// Whether the source can ask its service: it has no accounts, or one of them is signed in.
     fn any_signed_in(&self) -> bool {
         let accounts = self.states.borrow();
@@ -77,6 +81,8 @@ pub struct Node {
     pub kind: Option<ItemKind>,
     /// What the source asks of how it is played: nothing unless changed.
     pub policy: ContentPolicy,
+    /// The account that alone can read the entry, if only one can ([`Node::only_for`]).
+    pub only: Option<String>,
 }
 
 impl Node {
@@ -90,6 +96,7 @@ impl Node {
             picture: None,
             kind: Some(ItemKind::Folder),
             policy: ContentPolicy::default(),
+            only: None,
         }
     }
 
@@ -103,6 +110,17 @@ impl Node {
             picture: None,
             kind: Some(ItemKind::Track),
             policy: ContentPolicy::default(),
+            only: None,
+        }
+    }
+
+    /// The same entry as one that only `account` can read, as a playlist that is private to one account of a service:
+    /// asked for it while that account is not signed in, the source answers [`Error::AuthorisationNeeded`], whatever
+    /// it answers for its other entries. A list that the entry is in names it all the same.
+    pub fn only_for(self, account: &str) -> Self {
+        Self {
+            only: Some(account.to_owned()),
+            ..self
         }
     }
 
@@ -173,7 +191,8 @@ impl Node {
 ///
 /// It has no accounts unless it is given some ([`with_accounts`](Self::with_accounts)). With accounts, it is a
 /// service that asks for a sign-in: while none of them is signed in, it answers every question about its catalogue
-/// with [`Error::AuthorisationNeeded`]; while one is, it answers as without accounts, whichever the listener's is.
+/// with [`Error::AuthorisationNeeded`]; while one is, it answers as without accounts, whichever the listener's is,
+/// but for an entry that only one account can read ([`Node::only_for`]).
 #[derive(Debug, Clone)]
 pub struct SimulatedSource {
     roots: Vec<Node>,
@@ -202,10 +221,15 @@ impl SimulatedSource {
     /// The entry `id` with the entries it is inside of, the nearest first.
     fn locate(&self, id: &str) -> Result<(&Node, Vec<ExternalId>), Error> {
         self.signed_in()?;
-        self.roots
-            .iter()
+        let found = (self.roots.iter())
             .find_map(|root| root.find(id))
-            .ok_or(Error::NotFound)
+            .ok_or(Error::NotFound)?;
+        match &found.0.only {
+            Some(account) if !self.accounts.is_signed_in(account) => {
+                Err(Error::AuthorisationNeeded)
+            }
+            _ => Ok(found),
+        }
     }
 
     /// Nothing, or that the service needs a sign-in to answer.
