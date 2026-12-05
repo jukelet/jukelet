@@ -708,6 +708,12 @@ export interface components {
             /** @description The attached outputs, in the order of their names. */
             outputs: string[];
             /**
+             * @description What each source of the configuration asked of its service, in the order of their names (D172 of the plan of
+             *     0.4).
+             * @default []
+             */
+            requests: components["schemas"]["SourceRequests"][];
+            /**
              * @description The sources whose services ask for a sign-in, in the order of their names: those that the configuration gives
              *     accounts, each with its accounts and whether they are signed in (F-SRC-9, F-SRC-10), and those that refuse
              *     for want of a sign-in without any, so that a client says which sign-in is missing.
@@ -1469,6 +1475,27 @@ export interface components {
              *     one of which nothing is placed.
              */
             undescribed: number;
+        };
+        /** @description What a source asked of its service, as `node.overview` says it. */
+        SourceRequests: {
+            /**
+             * Format: uint64
+             * @description How many requests the source's plugin sent through the node's HTTPS client since the node made it: at its
+             *     start, or when the configuration last changed its plugin, its settings or its accounts. A request is counted
+             *     when it is sent, whatever was answered. Not counted: an address the client is redirected to; what the node
+             *     fetches itself of what the source named, as artwork at an address; what an output or the stream proxy fetches
+             *     to play; and what a plugin reads without the node's client, as a folder of files. A source that asks no
+             *     service has 0.
+             */
+            requests: number;
+            source: string;
+            /**
+             * Format: uint32
+             * @description The seconds the source's service still asks to be left alone, if it answered that it is asked too much
+             *     (`rate-limited`): until then the node asks the source nothing that would ask the service, and shows what it
+             *     knows of its items.
+             */
+            "wait-s"?: number | null;
         };
         /**
          * @description `station.start-mode`: make a mode the active one of a station, in place of the one active there, as a rule's

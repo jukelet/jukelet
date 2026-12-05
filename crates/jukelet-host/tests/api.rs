@@ -322,6 +322,11 @@ fn a_client_learns_what_the_node_has() {
             }],
             keeps_changes: false,
             sources: Vec::new(),
+            requests: vec![jukelet_api::node::SourceRequests {
+                source: key("catalogue"),
+                requests: 0,
+                wait_s: None,
+            }],
         }
     );
 

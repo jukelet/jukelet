@@ -180,6 +180,25 @@ fn describe(node: &str) -> Result<String, String> {
             Err(problem) => writeln!(out, "  {output}: {problem}"),
         };
     }
+    // What each source asked of its service, from a node that counts it (D172 of the plan of 0.4).
+    if !has.requests.is_empty() {
+        out.push_str("\nSources:\n");
+    }
+    for source in &has.requests {
+        let requests = match source.requests {
+            1 => "1 request".to_owned(),
+            count => format!("{count} requests"),
+        };
+        let _ = match source.wait_s {
+            None => writeln!(out, "  {}: {requests} of its service", source.source),
+            Some(seconds) => writeln!(
+                out,
+                "  {}: {requests} of its service, which asks to wait {seconds} s more; the source is not asked \
+                 until then",
+                source.source
+            ),
+        };
+    }
     let attached = |output| match has.outputs.contains(output) {
         true => "",
         false => ", which is not attached",

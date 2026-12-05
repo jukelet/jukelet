@@ -49,6 +49,30 @@ pub struct Described {
     /// for want of a sign-in without any, so that a client says which sign-in is missing.
     #[serde(default)]
     pub sources: Vec<SourceDetails>,
+    /// What each source of the configuration asked of its service, in the order of their names (D172 of the plan of
+    /// 0.4).
+    #[serde(default)]
+    pub requests: Vec<SourceRequests>,
+}
+
+/// What a source asked of its service, as `node.overview` says it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct SourceRequests {
+    #[schemars(with = "String")]
+    pub source: ConfigKey,
+    /// How many requests the source's plugin sent through the node's HTTPS client since the node made it: at its
+    /// start, or when the configuration last changed its plugin, its settings or its accounts. A request is counted
+    /// when it is sent, whatever was answered. Not counted: an address the client is redirected to; what the node
+    /// fetches itself of what the source named, as artwork at an address; what an output or the stream proxy fetches
+    /// to play; and what a plugin reads without the node's client, as a folder of files. A source that asks no
+    /// service has 0.
+    pub requests: u64,
+    /// The seconds the source's service still asks to be left alone, if it answered that it is asked too much
+    /// (`rate-limited`): until then the node asks the source nothing that would ask the service, and shows what it
+    /// knows of its items.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait_s: Option<u32>,
 }
 
 /// A source whose service asks for a sign-in, as `node.overview` describes it.

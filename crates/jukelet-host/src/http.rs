@@ -9,6 +9,44 @@ use std::sync::OnceLock;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+/// How many requests the plugin of one source made of its service through this client. The node makes one for each
+/// source and hands it to the program that makes the plugin ([`Plugins::source_of`](crate::node::Plugins::source_of)),
+/// which counts in it every request it sends for that plugin: [`Requests::fetch`], [`Requests::fetch_feed`] and
+/// [`Requests::exchange`] do. A request is counted when it is sent, whatever becomes of it; a redirect that the client
+/// follows is not a request of the plugin and is not counted.
+#[derive(Debug, Clone, Default)]
+pub struct Requests(Arc<std::sync::atomic::AtomicU64>);
+
+impl Requests {
+    /// How many were counted so far.
+    pub fn made(&self) -> u64 {
+        self.0.load(Ordering::Relaxed)
+    }
+
+    /// Counts one request that is about to be sent.
+    pub fn count(&self) {
+        self.0.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// [`fetch`], counted.
+    pub fn fetch(&self, url: &str) -> Result<Vec<u8>, String> {
+        self.count();
+        fetch(url)
+    }
+
+    /// [`fetch_feed`], counted.
+    pub fn fetch_feed(&self, url: &str) -> Result<Vec<u8>, String> {
+        self.count();
+        fetch_feed(url)
+    }
+
+    /// [`exchange`], counted.
+    pub fn exchange(&self, request: &Outgoing) -> Result<Answer, Failed> {
+        self.count();
+        exchange(request)
+    }
+}
+
 /// How long the client waits for a connection and for an answer.
 const ANSWER: Duration = Duration::from_secs(15);
 
@@ -358,6 +396,26 @@ pub(crate) fn agent() -> &'static ureq::Agent {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A request is counted when it is asked for, whatever becomes of it: one to this machine, which the client
+    /// refuses, is counted, and so is each kind of request.
+    #[test]
+    fn requests_are_counted_as_they_are_asked_for() {
+        let requests = Requests::default();
+        let other = requests.clone();
+        assert_eq!(requests.made(), 0);
+        assert!(requests.fetch("https://127.0.0.1:9/").is_err());
+        assert!(other.fetch_feed("https://127.0.0.1:9/feed").is_err());
+        let asked = Outgoing {
+            method: Method::Get,
+            url: "https://127.0.0.1:9/me".into(),
+            headers: Vec::new(),
+            body: None,
+        };
+        assert!(requests.exchange(&asked).is_err());
+        assert_eq!((requests.made(), other.made()), (3, 3));
+        assert_eq!(Requests::default().made(), 0);
+    }
 
     #[test]
     fn an_answer_is_shown_without_what_it_holds() {

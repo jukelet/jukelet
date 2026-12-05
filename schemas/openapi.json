@@ -393,6 +393,14 @@
             },
             "type": "array"
           },
+          "requests": {
+            "default": [],
+            "description": "What each source of the configuration asked of its service, in the order of their names (D172 of the plan of\n0.4).",
+            "items": {
+              "$ref": "#/components/schemas/SourceRequests"
+            },
+            "type": "array"
+          },
           "sources": {
             "default": [],
             "description": "The sources whose services ask for a sign-in, in the order of their names: those that the configuration gives\naccounts, each with its accounts and whether they are signed in (F-SRC-9, F-SRC-10), and those that refuse\nfor want of a sign-in without any, so that a client says which sign-in is missing.",
@@ -2624,6 +2632,35 @@
           "items",
           "undescribed",
           "forms"
+        ],
+        "type": "object"
+      },
+      "SourceRequests": {
+        "additionalProperties": false,
+        "description": "What a source asked of its service, as `node.overview` says it.",
+        "properties": {
+          "requests": {
+            "description": "How many requests the source's plugin sent through the node's HTTPS client since the node made it: at its\nstart, or when the configuration last changed its plugin, its settings or its accounts. A request is counted\nwhen it is sent, whatever was answered. Not counted: an address the client is redirected to; what the node\nfetches itself of what the source named, as artwork at an address; what an output or the stream proxy fetches\nto play; and what a plugin reads without the node's client, as a folder of files. A source that asks no\nservice has 0.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "source": {
+            "type": "string"
+          },
+          "wait-s": {
+            "description": "The seconds the source's service still asks to be left alone, if it answered that it is asked too much\n(`rate-limited`): until then the node asks the source nothing that would ask the service, and shows what it\nknows of its items.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "source",
+          "requests"
         ],
         "type": "object"
       },

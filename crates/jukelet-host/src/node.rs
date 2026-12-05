@@ -108,13 +108,16 @@ pub trait Plugins {
     fn source(&self, plugin: &Slug, settings: &Settings) -> Result<Box<dyn Source>, String>;
     /// The source of the instance `key` of the configuration. A plugin whose service has accounts is told here
     /// which the household names and under which key the instance keeps their sign-ins; any other is made by
-    /// [`source`](Self::source), as this does.
+    /// [`source`](Self::source), as this does. A plugin that asks a service through the node's HTTPS client is given
+    /// the client's hand through `requests`, so that the node can say how many requests the source made (D172 of
+    /// `plan-0.4.md`); a program that hands a plugin another way to its service counts in it itself.
     fn source_of(
         &self,
         key: &ConfigKey,
         instance: &config::SourceInstance,
+        requests: &crate::http::Requests,
     ) -> Result<Box<dyn Source>, String> {
-        let _ = key;
+        let _ = (key, requests);
         self.source(&instance.plugin, &instance.settings)
     }
     fn output(
@@ -330,7 +333,17 @@ struct Watched {
     /// The calls that were refused while others were answered: they refuse on their own, and say nothing of the
     /// source, until they are answered.
     own: BTreeSet<String>,
+    /// How much longer the source's service asked to be left alone: a call answered `rate-limited` says for how
+    /// long, and until then no call that would ask the service reaches the plugin (D172 of `plan-0.4.md`). The time
+    /// is the node's ([`Node::advance`]).
+    wait: Duration,
+    /// The seconds of a wait that began since the host last took this, for its log.
+    wait_begun: Option<u32>,
 }
+
+/// The longest a source is left alone for one answer `rate-limited`: a plugin that names a longer wait, or a wrong
+/// one, is asked again after a day at the latest.
+const LONGEST_WAIT: Duration = Duration::from_secs(24 * 60 * 60);
 
 impl Watched {
     fn note<T>(&mut self, call: String, answer: Result<T, PluginError>) -> Result<T, PluginError> {
@@ -345,9 +358,36 @@ impl Watched {
                     self.streak.insert(call);
                 }
             }
+            // The service asks to be left alone: at least a second, so that a plugin that says 0 is not asked in a
+            // loop.
+            Err(PluginError::RateLimited(seconds)) => {
+                let asked = Duration::from_secs(u64::from(*seconds).max(1)).min(LONGEST_WAIT);
+                if self.wait.is_zero() {
+                    self.wait_begun = Some(asked.as_secs() as u32);
+                }
+                self.wait = self.wait.max(asked);
+            }
             Err(_) => {}
         }
         answer
+    }
+
+    /// How many seconds the source's service still asks to be left alone, rounded up, if it does.
+    fn wait_left(&self) -> Option<u32> {
+        (!self.wait.is_zero())
+            .then(|| (self.wait.as_secs() + u64::from(self.wait.subsec_nanos() > 0)) as u32)
+    }
+
+    /// While the source's service asked to be left alone, the answer to a call that would ask it: `rate-limited`
+    /// with the seconds left, without the plugin being asked.
+    fn waiting(&self) -> Result<(), PluginError> {
+        self.wait_left()
+            .map_or(Ok(()), |left| Err(PluginError::RateLimited(left)))
+    }
+
+    /// Time went by: a wait the service asked for gets shorter.
+    fn elapse(&mut self, elapsed: Duration) {
+        self.wait = self.wait.saturating_sub(elapsed);
     }
 
     /// What the calls since this was last asked said about signing in.
@@ -369,11 +409,13 @@ impl Watched {
 
 impl Source for Watched {
     fn roots(&mut self) -> Result<Vec<jukelet_plugin_api::types::Item>, PluginError> {
+        self.waiting()?;
         let answer = self.inner.roots();
         self.note("roots".into(), answer)
     }
 
     fn get(&mut self, id: String) -> Result<jukelet_plugin_api::types::Item, PluginError> {
+        self.waiting()?;
         let answer = self.inner.get(id.clone());
         self.note(format!("item {id}"), answer)
     }
@@ -383,6 +425,7 @@ impl Source for Watched {
         id: String,
         page: jukelet_plugin_api::types::Page,
     ) -> Result<jukelet_plugin_api::types::ItemPage, PluginError> {
+        self.waiting()?;
         let answer = self.inner.children(id.clone(), page);
         self.note(format!("children {id}"), answer)
     }
@@ -391,12 +434,14 @@ impl Source for Watched {
         &mut self,
         id: String,
     ) -> Result<Vec<jukelet_plugin_api::types::PlayableForm>, PluginError> {
+        self.waiting()?;
         // An item's forms are asked with the item: one call, as far as a sign-in goes.
         let answer = self.inner.forms(id.clone());
         self.note(format!("item {id}"), answer)
     }
 
     fn artwork(&mut self, id: String) -> Result<jukelet_plugin_api::types::Picture, PluginError> {
+        self.waiting()?;
         let answer = self.inner.artwork(id.clone());
         self.note(format!("artwork {id}"), answer)
     }
@@ -436,6 +481,7 @@ impl Source for Watched {
 
 impl jukelet_plugin_api::tree_provider::TreeProvider for Watched {
     fn roots(&mut self) -> Result<Vec<jukelet_plugin_api::tree_provider::Node>, PluginError> {
+        self.waiting()?;
         let answer =
             (self.inner.tree()).map_or(Err(PluginError::NotSupported), |tree| tree.roots());
         self.note("tree".into(), answer)
@@ -446,6 +492,7 @@ impl jukelet_plugin_api::tree_provider::TreeProvider for Watched {
         key: String,
         page: jukelet_plugin_api::types::Page,
     ) -> Result<jukelet_plugin_api::tree_provider::NodePage, PluginError> {
+        self.waiting()?;
         let call = format!("nodes {key}");
         let answer = (self.inner.tree()).map_or(Err(PluginError::NotSupported), |tree| {
             tree.child_nodes(key, page)
@@ -458,6 +505,7 @@ impl jukelet_plugin_api::tree_provider::TreeProvider for Watched {
         key: String,
         page: jukelet_plugin_api::types::Page,
     ) -> Result<jukelet_plugin_api::types::ItemPage, PluginError> {
+        self.waiting()?;
         let call = format!("entries {key}");
         let answer = (self.inner.tree()).map_or(Err(PluginError::NotSupported), |tree| {
             tree.entries(key, page)
@@ -471,6 +519,7 @@ impl jukelet_plugin_api::tree_provider::TreeProvider for Watched {
         prefix: String,
         page: jukelet_plugin_api::types::Page,
     ) -> Result<jukelet_plugin_api::types::ItemPage, PluginError> {
+        self.waiting()?;
         let call = format!("entries {key}");
         let answer = (self.inner.tree()).map_or(Err(PluginError::NotSupported), |tree| {
             tree.entries_by_prefix(key, prefix, page)
@@ -485,10 +534,17 @@ struct SourceInstance {
     plugin: Watched,
     /// What exploration may still ask of it (D118).
     budget: Budget,
+    /// The requests its plugin made of its service through the node's HTTPS client, as far as the program counts
+    /// them (D172).
+    requests: crate::http::Requests,
 }
 
 impl SourceInstance {
-    fn new(instance: config::SourceInstance, plugin: Box<dyn Source>) -> Self {
+    fn new(
+        instance: config::SourceInstance,
+        plugin: Box<dyn Source>,
+        requests: crate::http::Requests,
+    ) -> Self {
         let budget = Budget::new(instance.requests_per_second);
         Self {
             instance,
@@ -498,8 +554,11 @@ impl SourceInstance {
                 answered: false,
                 streak: BTreeSet::new(),
                 own: BTreeSet::new(),
+                wait: Duration::ZERO,
+                wait_begun: None,
             },
             budget,
+            requests,
         }
     }
 }
@@ -876,9 +935,10 @@ impl Node {
 
         let mut sources = BTreeMap::new();
         for (key, instance) in &config.sources {
-            match plugins.source_of(key, instance) {
+            let requests = crate::http::Requests::default();
+            match plugins.source_of(key, instance, &requests) {
                 Ok(plugin) => {
-                    let instance = SourceInstance::new(instance.clone(), plugin);
+                    let instance = SourceInstance::new(instance.clone(), plugin, requests);
                     sources.insert(key.clone(), instance);
                 }
                 Err(reason) => problems.push(unavailable("source", key, &instance.plugin, &reason)),
@@ -1680,9 +1740,10 @@ impl Node {
             {
                 continue;
             }
-            match plugins.source_of(key, instance) {
+            let requests = crate::http::Requests::default();
+            match plugins.source_of(key, instance, &requests) {
                 Ok(plugin) => {
-                    let instance = SourceInstance::new(instance.clone(), plugin);
+                    let instance = SourceInstance::new(instance.clone(), plugin, requests);
                     new_sources.insert(key.clone(), instance);
                 }
                 Err(reason) => problems.push(unavailable("source", key, &instance.plugin, &reason)),
@@ -2047,6 +2108,7 @@ impl Node {
         self.pictures.advance(elapsed);
         for source in self.sources.values_mut() {
             source.budget.fill(elapsed);
+            source.plugin.elapse(elapsed);
         }
         self.heed_sources();
         match self.accounts_in.checked_sub(elapsed) {
@@ -2739,6 +2801,13 @@ impl Node {
     /// a call; a single call that is refused says nothing of the source's other items.
     fn heed_sources(&mut self) {
         for (key, source) in &mut self.sources {
+            // Said once for a wait, when it begins: what the source would be asked meanwhile is not asked.
+            if let Some(seconds) = source.plugin.wait_begun.take() {
+                self.log.push(format!(
+                    "source '{key}': its service asks to wait {seconds} s; the source is not asked until then, and \
+                     what is known of its items stays"
+                ));
+            }
             let said = source.plugin.take_said();
             self.accounts_now |= said.refused;
             match said.out {
@@ -4828,7 +4897,12 @@ impl Node {
                             Some(picture.bytes)
                         }
                         // Said when it is not the source being away, whose tiles say so.
-                        Err(PluginError::Unreachable(_) | PluginError::Timeout) => None,
+                        // Nor when its service asks to wait, which the log said when the wait began.
+                        Err(
+                            PluginError::Unreachable(_)
+                            | PluginError::Timeout
+                            | PluginError::RateLimited(_),
+                        ) => None,
                         // Asked again after the image service's wait, as any failure: a source that throttles or wants
                         // to be authorised gives it later (found by the review of A3's artwork).
                         Err(error) => {
@@ -5663,6 +5737,7 @@ fn describe(
                     PluginError::Timeout
                         | PluginError::Unreachable(_)
                         | PluginError::AuthorisationNeeded
+                        | PluginError::RateLimited(_)
                 )
                 .then(|| cache.and_then(|cache| cache.item(item.id, now)))
                 .flatten();
@@ -5673,7 +5748,9 @@ fn describe(
                 }
                 // A source that asks on a thread of its own answers `timeout` until its answer comes: not a
                 // failure to say, only a reason to ask again.
-                if error == PluginError::Timeout {
+                // So does a source whose service asks to wait: the item is asked for again, which costs the service
+                // nothing until the wait is over, and the log said when the wait began.
+                if matches!(error, PluginError::Timeout | PluginError::RateLimited(_)) {
                     unreached.insert(item.id);
                     continue;
                 }
@@ -6246,10 +6323,17 @@ fn children(
     })
 }
 
-/// Why a call that lists failed: a source that answers `timeout` is waited for.
+/// Why a call that lists failed: a source that answers `timeout` is waited for, and so is one whose service asks to
+/// wait no longer than a listing is waited for; a longer wait is said at once, not after the listing gave up.
 fn failed(error: PluginError) -> Listing {
     match error {
         PluginError::Timeout => Listing::Wait,
+        PluginError::RateLimited(seconds) if u64::from(seconds) <= LISTING_WAIT.as_secs() => {
+            Listing::Wait
+        }
+        PluginError::RateLimited(seconds) => {
+            Listing::Failed(format!("its service asks to wait {seconds} s"))
+        }
         error => Listing::Failed(format!("{error:?}")),
     }
 }

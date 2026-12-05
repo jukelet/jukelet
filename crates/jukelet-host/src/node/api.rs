@@ -14,7 +14,7 @@ use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::favourite::{Favourite, FavouriteList, Favourites, SetFavourite};
 use jukelet_api::node::{
     AccountDetails, Cell, Compatible, Described, NotPlayableBecause, OutputAccepts, Plays,
-    SourceDetails, SourceOffers, StationDetails, Unplayable,
+    SourceDetails, SourceOffers, SourceRequests, StationDetails, Unplayable,
 };
 use jukelet_api::playback::{Now, NowPlaying, Playing, State, Stop};
 use jukelet_api::rules::{self, LogEntry, Logged, RuleDid};
@@ -860,6 +860,13 @@ impl Node {
                 .expect("the node runs only a configuration whose outputs are named"),
             station_details,
             keeps_changes: self.configuration.is_some(),
+            requests: (self.sources.iter())
+                .map(|(key, source)| SourceRequests {
+                    source: key.clone(),
+                    requests: source.requests.made(),
+                    wait_s: source.plugin.wait_left(),
+                })
+                .collect(),
             sources: (self.config.sources.iter())
                 .filter(|(key, source)| !source.accounts.is_empty() || self.refusing.contains(*key))
                 .map(|(key, source)| SourceDetails {

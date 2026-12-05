@@ -5,6 +5,7 @@
 
 use jukelet_core::Event;
 use jukelet_core::config::Config;
+use jukelet_domain::id::ConfigKey;
 use jukelet_domain::id::{ItemId, Slug};
 use jukelet_domain::tile::{Badge, BadgeKind, Corner, Icon, Live, Tile};
 use jukelet_host::config::parse;
@@ -18,10 +19,11 @@ use jukelet_plugin_api::surface::{Device as Deck, Image, KeyGrid, Surface};
 use jukelet_plugin_api::tree_provider::TreeProvider;
 use jukelet_plugin_api::types::{Error, HttpStream, PlayableForm, ServiceUri};
 use jukelet_plugin_simulators::{
-    Accounts, Node as Entry, SimulatedOutput, SimulatedSource, VirtualSurface,
+    Accounts, Node as Entry, SimulatedOutput, SimulatedSource, Throttle, VirtualSurface,
 };
 use jukelet_render::{FontSet, Profile, Theme, render};
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 pub const HOUSEHOLD: &str = r#"
@@ -418,6 +420,11 @@ pub struct Simulators {
     pub unsearched: Rc<std::cell::Cell<bool>>,
     /// The accounts of the sources with `settings: { service: true }`, for the test to sign in and to let run out.
     pub accounts: Accounts,
+    /// The limit of the service behind every source of this program, for the test to set (D172 of `plan-0.4.md`).
+    pub throttle: Throttle,
+    /// The counts the node made for the sources of this program, by their keys: a test counts in one as a plugin
+    /// does that sends a request through the node's client.
+    pub requests: RefCell<BTreeMap<ConfigKey, jukelet_host::http::Requests>>,
     pub fickle: RefCell<Option<Rc<RefCell<FickleState>>>>,
     pub output: RefCell<Option<Rc<RefCell<SimulatedOutput>>>>,
     pub surface: RefCell<Option<Rc<RefCell<VirtualSurface>>>>,
@@ -427,6 +434,16 @@ pub struct Simulators {
 
 impl Plugins for Simulators {
     /// `simulated-source`, with `settings: { service: true }` for a service with accounts ([`service`]).
+    fn source_of(
+        &self,
+        key: &ConfigKey,
+        instance: &jukelet_host::config::SourceInstance,
+        requests: &jukelet_host::http::Requests,
+    ) -> Result<Box<dyn Source>, String> {
+        (self.requests.borrow_mut()).insert(key.clone(), requests.clone());
+        self.source(&instance.plugin, &instance.settings)
+    }
+
     fn source(&self, plugin: &Slug, settings: &Settings) -> Result<Box<dyn Source>, String> {
         match plugin.as_str() {
             "simulated-source" => {
@@ -434,7 +451,8 @@ impl Plugins for Simulators {
                 let catalogue = match settings.get("service").and_then(|value| value.as_bool()) {
                     Some(true) => service().with_accounts(self.accounts.clone()),
                     _ => catalogue(),
-                };
+                }
+                .with_throttle(self.throttle.clone());
                 Ok(Box::new(Remote {
                     catalogue,
                     offline: self.offline.clone(),
