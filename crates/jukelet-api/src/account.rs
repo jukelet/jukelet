@@ -57,7 +57,7 @@ pub enum BringBack {
 /// sign-in was begun or the one begun is over (`not-begun`); with `permission` when the service refuses the sign-in
 /// or the account (`refused-by-service`; it is begun again); and with `unavailable` when the service cannot be asked
 /// now (`unreachable`, `rate-limited`; the same answer is sent again later).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct FinishSignIn {
     #[schemars(with = "String")]
@@ -66,6 +66,17 @@ pub struct FinishSignIn {
     /// What the person brought back, as [`SignInBegun::bring_back`] says. It is a secret for a few minutes: the
     /// node keeps it out of its log.
     pub answer: String,
+}
+
+/// What was brought back is not shown: a command that is printed, as in a log or a failed assertion, does not give
+/// it away.
+impl core::fmt::Debug for FinishSignIn {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("FinishSignIn")
+            .field("source", &self.source)
+            .field("account", &self.account)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Operation for FinishSignIn {
@@ -164,4 +175,25 @@ pub enum NoticeKind {
     /// The account's sign-in runs out, and its source cannot say when: no `sign-in-ends-soon` will come before it
     /// does. The message says why and what gives the day.
     SignInEndUnknown,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::format;
+
+    #[test]
+    fn what_was_brought_back_from_a_sign_in_is_not_printed() {
+        let finish = FinishSignIn {
+            source: "music".parse().unwrap(),
+            account: "kids".into(),
+            answer: "http://127.0.0.1:8721/jukelet?code=made-up-code&state=made-up-state".into(),
+        };
+        let printed = format!("{finish:?}");
+        assert!(
+            printed.contains("kids") && printed.contains("music"),
+            "{printed}"
+        );
+        assert!(!printed.contains("made-up"), "{printed}");
+    }
 }
