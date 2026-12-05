@@ -33,6 +33,10 @@ pub struct Kept {
     /// then not known, and none is said.
     #[serde(default, skip_serializing_if = "core::ops::Not::not")]
     pub day_unsure: bool,
+    /// The client ID of the app the listener signed in to: tokens are an app's, and those of another app are not
+    /// a sign-in for this one. None in what was kept before this was recorded, which is taken for the app's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<String>,
 }
 
 /// Tokens are not shown.
@@ -146,6 +150,7 @@ mod tests {
             signed_in: 1_000_000,
             scope: "user-library-read".into(),
             day_unsure: false,
+            app: None,
         }
     }
 

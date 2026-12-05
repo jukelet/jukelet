@@ -244,7 +244,11 @@ impl Source for Accounts {
             return Err(AuthError::Failed(Error::NotFound));
         };
         let mut signing = known.signing();
-        // The account was signed in by the sign-in begun last: that stays the answer, whatever is brought now.
+        // The account was signed in by the sign-in begun last: that stays the answer, whatever is brought now,
+        // for as long as the account stands signed in. A sign-in the service has ended since is not one.
+        if signing.done.is_some() && !matches!(known.client.standing(), Ok(Some(_))) {
+            signing.done = None;
+        }
         if let Some(done) = &signing.done {
             return Ok(done.clone());
         }

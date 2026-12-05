@@ -777,6 +777,17 @@ fn a_simulated_account_is_signed_in_with_what_its_service_sends_back() {
         let again = source.continue_auth(kids(), brought).unwrap();
         assert_eq!(again.who.as_deref(), Some("simulated kids"));
     }
+    // Not after the account's sign-in ran out: then nothing was begun.
+    accounts.run_out("kids");
+    assert_eq!(
+        source.continue_auth(kids(), Accounts::answer("kids")),
+        Err(AuthError::NotBegun)
+    );
+    accounts.sign_in("kids");
+    assert_eq!(
+        source.continue_auth(kids(), Accounts::answer("kids")),
+        Err(AuthError::NotBegun)
+    );
     // A refusal ends the sign-in.
     source.begin_auth(kids()).unwrap();
     assert!(matches!(

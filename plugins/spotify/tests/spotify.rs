@@ -206,6 +206,7 @@ fn a_pasted_address_signs_the_account_in() {
             signed_in: START,
             scope: "user-library-read user-read-playback-state".into(),
             day_unsure: false,
+            app: Some(world.app.client_id.clone()),
         })
     );
     let asked = world.api.seen();
@@ -1061,4 +1062,37 @@ fn a_sign_in_made_while_the_clock_is_not_trusted_has_no_day_it_ends_on() {
         world.client.standing(),
         Ok(Some(Standing::Holds { days: 180 }))
     ));
+}
+
+#[test]
+fn the_tokens_of_another_app_are_not_a_sign_in() {
+    let mut world = world().signed_in();
+    let signed_in_to = world.app.client_id.clone();
+    assert_eq!(world.store.kept().unwrap().app, Some(signed_in_to.clone()));
+    // The source is given another app, as when its `client-id` is changed in the configuration: what is kept is
+    // the first app's. The account is not signed in, the service is asked nothing, and nothing is taken away.
+    world.app.client_id = "fedcba9876543210fedcba9876543210".into();
+    let mut other = world.client_of(ACCOUNT, world.limits.clone());
+    let (accounts, api) = (world.accounts.seen().len(), world.api.seen().len());
+    assert_eq!(other.standing(), Ok(None));
+    assert_eq!(other.ends(), None);
+    world.later(ACCESS_HOLDS);
+    assert_eq!(other.me(), Err(Failure::SignInNeeded(Why::NeverSignedIn)));
+    assert_eq!(
+        (world.accounts.seen().len(), world.api.seen().len()),
+        (accounts, api)
+    );
+    assert_eq!(world.store.kept().unwrap().app, Some(signed_in_to.clone()));
+    // Given the first app again, the account is signed in as it was; a renewal keeps whose tokens they are.
+    world.app.client_id = signed_in_to.clone();
+    let mut first = world.client_of(ACCOUNT, world.limits.clone());
+    world.accounts.will_say(granted(2, true));
+    world.api.will_say(me());
+    assert!(first.me().is_ok());
+    assert_eq!(world.store.kept().unwrap().app, Some(signed_in_to));
+    // What was kept before the app was recorded is taken for the app's own.
+    let mut old = world.store.kept().unwrap();
+    old.app = None;
+    assert!(!old.to_text().contains("\"app\""));
+    assert_eq!(Kept::from_text(&old.to_text()), Ok(old));
 }

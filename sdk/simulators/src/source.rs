@@ -121,7 +121,11 @@ impl Accounts {
         if !self.states.borrow().contains_key(account) {
             return Err(AuthError::Failed(Error::NotFound));
         }
-        // Once the sign-in begun last signed the account in, that is the answer to whatever is brought.
+        // Once the sign-in begun last signed the account in, that is the answer to whatever is brought, while the
+        // account is signed in: not after its sign-in ran out.
+        if self.states.borrow().get(account) != Some(&true) {
+            self.done.borrow_mut().remove(account);
+        }
         if self.done.borrow().contains(account) {
             return Ok(SignedIn {
                 who: Some(format!("simulated {account}")),

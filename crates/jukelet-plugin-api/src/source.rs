@@ -95,9 +95,9 @@ pub trait Source {
         Ok(Vec::new())
     }
     /// Begins a sign-in of the account (contract 0.10), in place of one begun before for it: what is brought back
-    /// for the earlier one signs nobody in from now on, even if the source was asking its service about it. A source without
-    /// sign-ins answers `not-supported`, as this does; an account the source does not have is `not-found`. The
-    /// service is not asked.
+    /// for the earlier one signs nobody in from now on, even if the source was asking its service about it. A
+    /// source without sign-ins answers `not-supported`, as this does; an account the source does not have is
+    /// `not-found`. The service is not asked.
     fn begin_auth(&mut self, account: AccountId) -> Result<AuthBegun, Error> {
         let _ = account;
         Err(Error::NotSupported)
@@ -105,7 +105,8 @@ pub trait Source {
     /// Finishes the sign-in begun for the account with what the person brought back (contract 0.10). A source that
     /// asks its service for this does not make the host wait: it answers `failed(timeout)` until the service has
     /// answered, and the host calls again with the same input. Once the sign-in has signed the account in, that is
-    /// the answer to every further call for the account, whatever its input, until a sign-in is begun for it again:
+    /// the answer to every further call for the account, whatever its input, while the account stays signed in and
+    /// until a sign-in is begun for it again:
     /// an answer that was lost on its way is asked for again, and is not a failure.
     fn continue_auth(&mut self, account: AccountId, input: String) -> Result<SignedIn, AuthError> {
         let _ = (account, input);
