@@ -3,10 +3,11 @@
 
 use jukelet_api::config::{Change, Overridden};
 use jukelet_api::error::Error as Refused;
-use jukelet_domain::id::Slug;
-use jukelet_host::config::Config;
+use jukelet_domain::id::{ConfigKey, Slug};
 use jukelet_host::config::managed::Managed;
 use jukelet_host::config::watch::Watcher;
+use jukelet_host::config::{Config, SourceInstance};
+use jukelet_host::identity::SignIns;
 use jukelet_host::node::{Configuration, LARGEST_KEY, Node, Plugins, Settings};
 use jukelet_host::server::Tick;
 use jukelet_plugin_api::host_events::HostEvents;
@@ -22,14 +23,21 @@ use jukelet_plugin_podcasts::{Feed, Podcasts};
 use jukelet_plugin_radio::{RADIO_BROWSER, Radio, Station};
 use jukelet_plugin_simulators::{SimulatedOutput, VirtualSurface};
 use jukelet_plugin_sonos::Sonos;
+use jukelet_plugin_spotify::accounts::Accounts;
+use jukelet_plugin_spotify::client::Client;
+use jukelet_plugin_spotify::limits::Limits;
+use jukelet_plugin_spotify::sign_in::{App, Hosts, REDIRECT};
 use jukelet_plugin_streamdeck::StreamDeck;
 use jukelet_plugin_streamdeck::hid::System;
 use std::cell::RefCell;
+use std::collections::HashMap;
+use std::path::Path;
 use std::rc::{Rc, Weak};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// The linked plugins: `local-files`, `local-output`, `simulated-output`, `sonos`, `virtual-surface` and
-/// `streamdeck`.
+/// The linked plugins: `local-files`, `radio`, `podcasts`, `spotify`, `local-output`, `simulated-output`, `sonos`,
+/// `virtual-surface` and `streamdeck`.
 ///
 /// The node owns the instances. This list only knows them, so that an instance which a changed configuration
 /// drops is gone, and its device with it.
@@ -44,6 +52,77 @@ pub struct Linked {
     speakers: RefCell<Vec<Weak<RefCell<Sonos>>>>,
     /// The node's own audio outputs, so that what they played reaches the node.
     sound: RefCell<Vec<Weak<RefCell<LocalOutput>>>>,
+    /// Where the sign-ins of the accounts of sources are kept; in the program's memory unless it was given a state
+    /// folder ([`Linked::keeping`]).
+    sign_ins: SignIns,
+    /// The count of requests of each app of the household at Spotify, by its client ID: every source and every
+    /// account of one app counts into one, as the service does.
+    spotify_apps: RefCell<HashMap<String, Limits>>,
+    /// The accounts of the Spotify sources that were made, each with a handle of its client.
+    spotify_accounts: RefCell<Vec<SpotifyAccount>>,
+}
+
+/// An account of a Spotify source, as the program knows it beside the node.
+struct SpotifyAccount {
+    /// The key of the source's instance in the configuration.
+    source: ConfigKey,
+    account: String,
+    client: Client,
+    /// Why its sign-in was last said to be in memory only, if it was said.
+    not_kept: Option<String>,
+}
+
+/// The sign-ins of the accounts of one source, as the Spotify plugin keeps the tokens of an account.
+struct SignInsOf {
+    sign_ins: SignIns,
+    /// The key of the source's instance in the configuration.
+    source: String,
+}
+
+impl jukelet_plugin_spotify::tokens::TokenStore for SignInsOf {
+    fn load(&self, account: &str) -> Result<Option<String>, String> {
+        self.sign_ins.load(&self.source, account)
+    }
+
+    fn save(&mut self, account: &str, text: &str) -> Result<(), String> {
+        self.sign_ins.save(&self.source, account, text)
+    }
+
+    fn clear(&mut self, account: &str) -> Result<(), String> {
+        self.sign_ins.clear(&self.source, account)
+    }
+}
+
+/// The node's HTTPS client as the Spotify plugin asks with it (ADR 0031): the plugin makes no connection of its
+/// own.
+fn spotify_exchange() -> jukelet_plugin_spotify::http::Exchange {
+    use jukelet_plugin_spotify::http::{Method, Request, Response};
+    Arc::new(|request: &Request| {
+        use jukelet_host::http::Method as Sent;
+        let answer = jukelet_host::http::exchange(&jukelet_host::http::Outgoing {
+            method: match request.method {
+                Method::Get => Sent::Get,
+                Method::Post => Sent::Post,
+                Method::Put => Sent::Put,
+                Method::Delete => Sent::Delete,
+            },
+            url: request.url.clone(),
+            headers: request.headers.clone(),
+            body: request.body.clone(),
+        })
+        .map_err(|failed| failed.kind)?;
+        Ok(Response {
+            status: answer.status,
+            headers: answer.headers,
+            body: answer.body,
+        })
+    })
+}
+
+/// The time in seconds since 1970, as the system has it.
+fn seconds_now() -> u64 {
+    (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH))
+        .map_or(0, |since| since.as_secs())
 }
 
 /// A simulated output that the program knows, with the clock of its position if it has one.
@@ -57,6 +136,121 @@ fn alive<T>(list: &RefCell<Vec<Weak<RefCell<T>>>>) -> Vec<Rc<RefCell<T>>> {
 }
 
 impl Linked {
+    /// The plugins of a node that keeps the sign-ins of its sources with the identity data of this state folder
+    /// (F-CFG-10); without a folder they are kept in memory and end with the program.
+    pub fn keeping(state: Option<&Path>) -> Self {
+        Self {
+            sign_ins: state.map(SignIns::in_folder).unwrap_or_default(),
+            ..Self::default()
+        }
+    }
+
+    /// The source `spotify`, with the settings `client-id`, the client ID of the app the household registered with
+    /// the service, and, both optional, `redirect`, the redirect address registered for the app if it is not the
+    /// project's, and `audiobooks`, whether the account's market has audiobooks (D177). It has the accounts the
+    /// configuration gives the instance, at least one.
+    fn spotify(
+        &self,
+        key: &ConfigKey,
+        instance: &SourceInstance,
+    ) -> Result<Box<dyn Source>, String> {
+        let settings = &instance.settings;
+        if let Some(unknown) = (settings.keys())
+            .find(|name| !["client-id", "redirect", "audiobooks"].contains(&name.as_str()))
+        {
+            return Err(format!(
+                "there is no setting '{unknown}': the settings are 'client-id', 'redirect' and 'audiobooks'"
+            ));
+        }
+        let text = |name: &str| match settings.get(name) {
+            None => Ok(None),
+            Some(value) => match value.as_str() {
+                Some(text) => Ok(Some(text.to_owned())),
+                None => Err(format!("'{name}' is a text")),
+            },
+        };
+        let app = App {
+            client_id: text("client-id")?.ok_or(
+                "the setting 'client-id' is missing: the client ID of the app the household registered with \
+                 the service, which `jukelet spotify register` walks through",
+            )?,
+            redirect: text("redirect")?.unwrap_or_else(|| REDIRECT.to_owned()),
+        };
+        app.check()?;
+        let audiobooks = match settings.get("audiobooks") {
+            None => false,
+            Some(value) => value.as_bool().ok_or("'audiobooks' is true or false")?,
+        };
+        let Some(default) = instance.default_account() else {
+            return Err(
+                "the source has no accounts: `accounts` names at least one, as `accounts: { family: {} }`"
+                    .into(),
+            );
+        };
+        let limits = (self.spotify_apps.borrow_mut())
+            .entry(app.client_id.clone())
+            .or_default()
+            .clone();
+        let exchange = spotify_exchange();
+        let clients: Vec<(String, Client)> = (instance.accounts.keys())
+            .map(|account| {
+                let client = Client::new(
+                    app.clone(),
+                    Hosts::default(),
+                    account.as_str(),
+                    exchange.clone(),
+                    Arc::new(seconds_now),
+                    Box::new(SignInsOf {
+                        sign_ins: self.sign_ins.clone(),
+                        source: key.to_string(),
+                    }),
+                    limits.clone(),
+                );
+                (account.to_string(), client)
+            })
+            .collect();
+        let known = clients.iter().map(|(account, client)| SpotifyAccount {
+            source: key.clone(),
+            account: account.clone(),
+            client: client.clone(),
+            not_kept: None,
+        });
+        let source = Accounts::new(clients.clone(), default.as_str())?.with_audiobooks(audiobooks);
+        // The instance of this key that was there before, if any, is the node's to drop.
+        let mut accounts = self.spotify_accounts.borrow_mut();
+        accounts.retain(|account| account.source != *key);
+        accounts.extend(known);
+        Ok(Box::new(source))
+    }
+
+    /// Says, once for each time it begins or ends, that the sign-in of an account is in the program's memory only:
+    /// the identity data could not be written when the service gave or renewed its tokens, and a restart would
+    /// end the sign-in. `runs` says whether the configuration still has a source's instance.
+    fn sign_ins_not_kept(&self, runs: impl Fn(&ConfigKey) -> bool) -> Vec<String> {
+        let mut accounts = self.spotify_accounts.borrow_mut();
+        accounts.retain(|account| runs(&account.source));
+        let mut lines = Vec::new();
+        for known in accounts.iter_mut() {
+            let now = known.client.not_kept();
+            if now == known.not_kept {
+                continue;
+            }
+            let (source, account) = (&known.source, &known.account);
+            lines.push(match &now {
+                Some(reason) => format!(
+                    "source '{source}': the sign-in of the account '{account}' is kept in memory only and ends \
+                     when the node stops: {reason}"
+                ),
+                None => format!(
+                    "source '{source}': the sign-in of the account '{account}' is kept with the identity data \
+                     again"
+                ),
+            });
+            known.not_kept = now;
+        }
+        lines
+    }
+
     /// What the program does each time the node wakes up: every simulated output takes one step of its
     /// transport, the keys of every Stream Deck are read, what Sonos speakers did is handed over, a configuration
     /// that changed on disk is applied, and what the plugins and the node logged is printed.
@@ -103,6 +297,13 @@ impl Linked {
                 for line in changed(node, &self, outcome) {
                     crate::say(&line);
                 }
+            }
+            let spotify = |key: &ConfigKey| {
+                (node.config().sources.get(key))
+                    .is_some_and(|instance| instance.plugin.as_str() == "spotify")
+            };
+            for line in self.sign_ins_not_kept(spotify) {
+                crate::say(&line);
             }
             for line in node.take_log() {
                 crate::say(&line);
@@ -178,8 +379,20 @@ impl Plugins for Linked {
     /// settings `feeds: [{ key, url, name }]`, `name` optional, and the optional `every`, how often a feed is read
     /// again, as `30m` or `2h` (`1h` without it); the feeds are read with the node's HTTPS client too, with the larger
     /// limits of a feed.
+    fn source_of(
+        &self,
+        key: &ConfigKey,
+        instance: &SourceInstance,
+    ) -> Result<Box<dyn Source>, String> {
+        match instance.plugin.as_str() {
+            "spotify" => self.spotify(key, instance),
+            _ => self.source(&instance.plugin, &instance.settings),
+        }
+    }
+
     fn source(&self, plugin: &Slug, settings: &Settings) -> Result<Box<dyn Source>, String> {
         match plugin.as_str() {
+            "spotify" => Err("the source 'spotify' is made with its accounts".into()),
             "radio" => {
                 let stations = radio_stations(settings)?;
                 let directory = match settings.get("directory") {
@@ -703,6 +916,89 @@ mod tests {
             title: "Story".into(),
             start_ms,
         }
+    }
+
+    /// A source instance as a configuration document writes it.
+    fn instance(written: serde_json::Value) -> SourceInstance {
+        serde_json::from_value(written).expect("a source instance")
+    }
+
+    #[test]
+    fn the_spotify_source_has_the_accounts_of_the_configuration_and_their_kept_sign_ins() {
+        use jukelet_plugin_api::source::AccountState;
+        let folder = std::env::temp_dir().join(format!("jukelet-spotify-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let plugins = Linked::keeping(Some(&folder));
+        let key: ConfigKey = "music".parse().unwrap();
+        let written = serde_json::json!({
+            "plugin": "spotify",
+            "settings": { "client-id": "0123456789abcdef0123456789abcdef" },
+            "accounts": { "family": { "label": "Family" }, "kids": {} },
+            "default-account": "family",
+        });
+        let mut source = plugins.source_of(&key, &instance(written.clone())).unwrap();
+        let state = |account: &str, authorised| AccountState {
+            account: account.into(),
+            authorised,
+        };
+        assert_eq!(
+            source.accounts(),
+            Ok(vec![state("family", false), state("kids", false)])
+        );
+        // A sign-in is kept in the identity data of the state folder under the instance's key, and read from
+        // there: the source says the account is signed in without asking the service.
+        let kept = jukelet_plugin_spotify::tokens::Kept {
+            access: "made-up-access".into(),
+            access_until: seconds_now() + 3600,
+            refresh: "made-up-refresh".into(),
+            signed_in: seconds_now(),
+            scope: String::new(),
+        };
+        (SignIns::in_folder(&folder).save("music", "kids", &kept.to_text())).unwrap();
+        assert_eq!(
+            source.accounts(),
+            Ok(vec![state("family", false), state("kids", true)])
+        );
+        let identity = jukelet_host::identity::Identity::open(&folder).unwrap();
+        assert!(identity.sign_in("music", "kids").is_some());
+        // The same instance in another program, as after a restart, finds it.
+        let mut again =
+            (Linked::keeping(Some(&folder)).source_of(&key, &instance(written))).unwrap();
+        assert_eq!(again.accounts().unwrap()[1], state("kids", true));
+        let _ = std::fs::remove_dir_all(&folder);
+
+        // Nothing is said of where sign-ins are kept while the identity data takes them; a source that the
+        // configuration no longer has is forgotten.
+        assert_eq!(plugins.sign_ins_not_kept(|_| true), [] as [String; 0]);
+        assert_eq!(plugins.spotify_accounts.borrow().len(), 2);
+        plugins.sign_ins_not_kept(|_| false);
+        assert_eq!(plugins.spotify_accounts.borrow().len(), 0);
+
+        // What the configuration must say, in words for who wrote it.
+        let refused = |written: serde_json::Value| {
+            (plugins.source_of(&key, &instance(written)).err()).expect("a refusal")
+        };
+        let app = serde_json::json!({ "client-id": "0123456789abcdef0123456789abcdef" });
+        let said =
+            refused(serde_json::json!({ "plugin": "spotify", "accounts": { "family": {} } }));
+        assert!(said.contains("'client-id' is missing"), "{said}");
+        let said = refused(serde_json::json!({ "plugin": "spotify", "settings": app }));
+        assert!(said.contains("no accounts"), "{said}");
+        let said = refused(serde_json::json!({
+            "plugin": "spotify", "accounts": { "family": {} },
+            "settings": { "client-id": "0123456789abcdef", "client-secret": "made-up" },
+        }));
+        assert!(said.contains("no setting 'client-secret'"), "{said}");
+        let said = refused(serde_json::json!({
+            "plugin": "spotify", "accounts": { "family": {} },
+            "settings": { "client-id": "0123456789abcdef", "redirect": "http://example.org/" },
+        }));
+        assert!(said.contains("redirect address"), "{said}");
+        let said = refused(serde_json::json!({
+            "plugin": "spotify", "accounts": { "family": {} },
+            "settings": { "client-id": "0123456789abcdef", "audiobooks": "yes" },
+        }));
+        assert!(said.contains("'audiobooks' is true or false"), "{said}");
     }
 
     /// One wake-up of the program at `ms` after `zero`, as `Linked::ticker` makes it.

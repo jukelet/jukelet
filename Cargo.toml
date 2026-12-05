@@ -26,6 +26,7 @@ jukelet-plugin-podcasts = { path = "plugins/podcasts", version = "0.0.0" }
 jukelet-plugin-radio = { path = "plugins/radio", version = "0.0.0" }
 jukelet-plugin-simulators = { path = "sdk/simulators", version = "0.0.0" }
 jukelet-plugin-sonos = { path = "plugins/sonos", version = "0.0.0" }
+jukelet-plugin-spotify = { path = "plugins/spotify", version = "0.0.0" }
 jukelet-plugin-streamdeck = { path = "plugins/streamdeck", version = "0.0.0" }
 jukelet-plugin-streamdeck-protocol = { path = "plugins/streamdeck-protocol", version = "0.0.0" }
 jukelet-render = { path = "crates/jukelet-render", version = "0.0.0" }

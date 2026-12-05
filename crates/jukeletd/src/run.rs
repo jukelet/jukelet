@@ -121,8 +121,10 @@ pub fn start(
     // The sounds of what the node says, made once and kept, so that they are said again without their engine (F-ACT-11).
     let speech = state.map(|folder| folder.join(SPEECH_FOLDER));
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    // The sign-ins of the sources' accounts are kept with the identity data (F-CFG-10).
+    let sign_ins = state.map(Path::to_owned);
     Server::start_listening(address, pages(), media, hooks, move |media| {
-        let plugins = Rc::new(Linked::default());
+        let plugins = Rc::new(Linked::keeping(sign_ins.as_deref()));
         let store: Box<dyn Store> = match &database {
             Some(path) => Box::new(open_state(path)?),
             None => Box::new(MemoryStore::default()),
