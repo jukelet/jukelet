@@ -651,18 +651,21 @@ fn a_playlist_opens_only_where_the_service_gives_its_entries() {
     );
     assert_eq!(page.next, None);
 
-    // A later page asked for when the pages before it are forgotten costs one request, not one for every fifty
-    // entries before it; a track that was on a forgotten page may then be listed once more.
+    // A later page asked for when the pages before it are forgotten is the same page: the entries before it are
+    // read again, so the track that is there a second time is not listed a second time.
     world.later(REMEMBERED);
     let asked = world.api.asked().len();
     let page = source.children(id(), later("3")).unwrap();
     assert_eq!(
         titles(&page.items),
-        ["Made-up Track 11", "Made-up Episode 1", "Made-up Track 21"]
+        ["Made-up Episode 1", "Made-up Track 21"]
     );
     assert_eq!(
         world.api.asked()[asked..],
-        ["/v1/playlists/madeUpList1/items?additional_types=track,episode&limit=50&offset=3"]
+        [
+            "/v1/playlists/madeUpList1/items?additional_types=track,episode&limit=3&offset=0",
+            "/v1/playlists/madeUpList1/items?additional_types=track,episode&limit=50&offset=3"
+        ]
     );
 
     // A refusal of the entries is a playlist without a list, not a failure.
@@ -1019,28 +1022,62 @@ fn screens_do_not_take_the_requests_of_playback() {
 }
 
 #[test]
-fn a_deep_page_of_a_long_playlist_costs_one_request() {
+fn a_deep_page_of_a_long_playlist_asked_alone_has_no_repeats() {
     let api = service();
+    // Every track is in the playlist twice: the second half repeats the first.
     let entries: Vec<Value> = (0..1200)
-        .map(|number| object!({"is_local": false, "item": whole(track(1000 + number), album(1))}))
+        .map(|number| object!({"is_local": false, "item": whole(track(1000 + number % 600), album(1))}))
+        .chain([object!({"is_local": false, "item": whole(track(5000), album(1))})])
         .collect();
     api.at("/v1/playlists/madeUpList1/items", paged(entries));
     // The plugin's own ceilings: twenty requests of exploration in thirty seconds.
     let world = World::over(api, Budget::default());
     let mut source = world.source();
-    let page = source
-        .children(
+    let mut ask = |cursor: &str| {
+        source.children(
             "spotify:playlist:madeUpList1".into(),
             Page {
-                cursor: Some("1100".into()),
+                cursor: Some(cursor.into()),
                 limit: 50,
             },
         )
-        .unwrap();
+    };
+    // Nothing of the playlist is remembered. The entries before the page are read, a few requests a try, and
+    // the page has not come until they are there; beyond the ceiling the source says how long to wait.
+    let (mut tries, mut waits) = (0, 0);
+    let page = loop {
+        match ask("550") {
+            Ok(page) => break page,
+            Err(Error::Timeout) => tries += 1,
+            Err(Error::RateLimited(seconds)) => {
+                waits += 1;
+                world.later(u64::from(seconds));
+            }
+            Err(error) => panic!("the page: {error:?}"),
+        }
+        assert!(tries + waits < 100);
+    };
+    assert_eq!(
+        world.api.asked().len(),
+        12,
+        "eleven requests before the page"
+    );
+    assert_eq!((tries, waits), (2, 0));
     assert_eq!(page.items.len(), 50);
-    assert_eq!(page.items[0].title, "Made-up Track 2100");
-    assert_eq!(page.next.as_deref(), Some("1150"));
-    assert_eq!(world.api.asked().len(), 1);
+    assert_eq!(page.items[0].title, "Made-up Track 1550");
+    assert_eq!(page.next.as_deref(), Some("600"));
+    // The pages of the second half hold nothing that was not listed, however they are asked for: a try at one
+    // goes through what cannot be shown, and the last one finds the track that is new.
+    let last = loop {
+        match ask("600") {
+            Ok(page) => break page,
+            Err(Error::Timeout) => {}
+            Err(Error::RateLimited(seconds)) => world.later(u64::from(seconds)),
+            Err(error) => panic!("the page: {error:?}"),
+        }
+    };
+    assert_eq!(titles(&last.items), ["Made-up Track 5000"]);
+    assert_eq!(last.next, None);
 }
 
 #[test]

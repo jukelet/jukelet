@@ -18,8 +18,8 @@
 //! refusal (403) of a playlist's entries is an empty list. A track or an episode the service marks as not playable,
 //! or as restricted, is listed and is not playable. An entry without an identifier, as a file of the listener's own
 //! in a playlist, and an entry without a name, as an album that was taken down, are left out. A track a playlist
-//! holds many times is listed where it is first, as far as the source remembers the entries before: a page asked
-//! for when they are forgotten may list such a track once more, which costs less than asking for all of them
+//! holds many times is listed where it is first, whichever page is asked for: when the source does not remember the
+//! entries before a page, it reads them again, a few requests at each try, and answers `timeout` until it has them
 //! (D178).
 //!
 //! One request describes one item: the service has no request for several. A list is asked in pages of at most
@@ -411,13 +411,11 @@ fn unknown(failure: Failure) -> Error {
     }
 }
 
-/// The entries of a playlist as far as they were listed without a gap.
+/// The entries of a playlist from its first, as far as they were read.
 struct Listed {
     /// When they were last used.
     used: u64,
-    /// The place in the service's list of the first that is remembered.
-    from: usize,
-    /// For each entry of the service from there on, the item it gives, or none.
+    /// For each entry of the service, in its order, the item it gives, or none.
     ids: Vec<Option<String>>,
 }
 
@@ -670,8 +668,9 @@ impl Library {
     }
 
     /// A page of a playlist's entries. A playlist may hold a track many times, and a list names an item once: an
-    /// entry is given where the playlist has it first, as far as the entries before the page are remembered, which
-    /// they are while the playlist is read page after page. They are not asked for again when they are forgotten.
+    /// entry is given where the playlist has it first. That needs the entries before the page, which are
+    /// remembered while the playlist is read page after page, and read again when they are forgotten: a try reads
+    /// as many as its requests allow and keeps them, and the page is answered `timeout` until they are all there.
     fn entries(&mut self, key: &str, cursor: Option<&str>, limit: u32) -> Result<ItemPage, Error> {
         let start = usize::try_from(offset_of(cursor)?).map_err(|_| Error::NotFound)?;
         let limit = limit.min(MOST);
@@ -682,29 +681,56 @@ impl Library {
         let now = self.now();
         let page = format!("{uri}#{start}");
         let reached = (self.came_to(&page)).and_then(|reached| reached.parse::<usize>().ok());
-        // What is remembered is used if it reaches the page without a gap.
         let mut listed = (self.listed.remove(&uri))
             .filter(|listed| now.saturating_sub(listed.used) < REMEMBERED)
-            .filter(|listed| listed.from <= start && start <= listed.from + listed.ids.len())
             .unwrap_or(Listed {
                 used: now,
-                from: start,
                 ids: Vec::new(),
             });
         listed.used = now;
-        // The page starts at its cursor, or where an earlier try at it came to.
-        let resumed = reached
-            .filter(|reached| *reached > start && *reached <= listed.from + listed.ids.len())
-            .unwrap_or(start);
-        listed.ids.truncate(resumed - listed.from);
+        let asked = |key: &str, limit: usize, offset: usize| {
+            format!(
+                "/playlists/{key}/items?additional_types=track,episode&limit={limit}&offset={offset}"
+            )
+        };
         let mut items = Vec::new();
         let mut answer = None;
-        for _ in 0..ROUNDS {
-            let offset = listed.from + listed.ids.len();
-            let path = format!(
-                "/playlists/{key}/items?additional_types=track,episode&limit={limit}&offset={offset}"
-            );
-            let value = match self.ask(&path) {
+        let mut rounds = ROUNDS;
+        // The entries before the page say which of its tracks the playlist has had already. Those that are not
+        // remembered are read again, as far as this try's requests go.
+        while answer.is_none() && listed.ids.len() < start && rounds > 0 {
+            rounds -= 1;
+            let most = (start - listed.ids.len()).min(MOST as usize);
+            let value = match self.ask(&asked(key, most, listed.ids.len())) {
+                Ok(value) => value,
+                Err(Failure::NotAllowed(_)) => {
+                    answer = Some(Ok(nothing()));
+                    break;
+                }
+                Err(failure) => {
+                    answer = Some(Err(unknown(failure)));
+                    break;
+                }
+            };
+            let entries =
+                (value.get("items").and_then(Value::as_array)).map_or(&[][..], Vec::as_slice);
+            (listed.ids)
+                .extend((entries.iter()).map(|value| entry(value).map(|item| item.external)));
+            if entries.is_empty() || !value.get("next").is_some_and(Value::is_string) {
+                // The playlist ends before the page begins.
+                answer = Some(Ok(nothing()));
+            }
+        }
+        if answer.is_none() && listed.ids.len() >= start {
+            // The page starts at its cursor, or where an earlier try at it came to.
+            let resumed = reached
+                .filter(|reached| *reached > start && *reached <= listed.ids.len())
+                .unwrap_or(start);
+            listed.ids.truncate(resumed);
+        }
+        while answer.is_none() && listed.ids.len() >= start && rounds > 0 {
+            rounds -= 1;
+            let value = match self.ask(&asked(key, limit as usize, listed.ids.len())) {
                 Ok(value) => value,
                 // The entries of a playlist the account neither owns nor collaborates on are not given.
                 Err(Failure::NotAllowed(_)) => {
@@ -727,16 +753,15 @@ impl Library {
                 items.extend(item.filter(|_| first));
             }
             if !items.is_empty() || !more {
-                let next = more.then(|| (listed.from + listed.ids.len()).to_string());
+                let next = more.then(|| listed.ids.len().to_string());
                 answer = Some(Ok(ItemPage {
                     items: core::mem::take(&mut items),
                     next,
                 }));
-                break;
             }
         }
         // What was learnt is kept whatever the answer is, in place of the playlist used longest ago.
-        let came_to = listed.from + listed.ids.len();
+        let came_to = listed.ids.len();
         if self.listed.len() >= PLAYLISTS_REMEMBERED {
             let oldest = (self.listed.iter())
                 .min_by_key(|(_, listed)| listed.used)
