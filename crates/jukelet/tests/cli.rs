@@ -542,3 +542,54 @@ fn counters_reset_asks_the_node_and_says_what_it_answered() {
         "jukelet: the node refused counters.reset: the household has no counter 'stories-today'\n"
     );
 }
+
+/// `matrix` prints what `node.compatibility` answers: the sources, the outputs, the grid, and why not.
+#[test]
+fn matrix_says_what_each_output_plays_of_each_source() {
+    let node = answering(&[(
+        "/api/v1/queries/node.compatibility",
+        "200 OK",
+        r#"{"sources":[{"source":"files","items":4,"forms":["local-file"]},{"source":"stream","items":3,"forms":["http-stream/https","service-uri/songs"]},{"source":"radio","items":0,"forms":[]}],"outputs":[{"output":"speaker/kitchen","services":[],"schemes":["http"],"local-files":false,"containers":["mp3"],"codecs":["mp3"]},{"output":"local/jack","services":["songs"],"schemes":["http","https"],"local-files":true,"containers":[],"codecs":[]}],"transformers":["file-server","stream-proxy"],"cells":[{"source":"files","output":"speaker/kitchen","plays":"some","playable":3,"through":["file-server"],"unplayable":[{"because":"encoding-not-supported","reason":"the output does not play the container ogg","items":1}]},{"source":"files","output":"local/jack","plays":"all","playable":4,"through":[],"unplayable":[]},{"source":"stream","output":"speaker/kitchen","plays":"none","playable":0,"through":[],"unplayable":[{"because":"service-not-supported","reason":"the output cannot play content of the service 'songs'","items":3}]},{"source":"stream","output":"local/jack","plays":"all","playable":3,"through":[],"unplayable":[]},{"source":"radio","output":"speaker/kitchen","plays":"unknown","playable":0,"through":[],"unplayable":[]},{"source":"radio","output":"local/jack","plays":"unknown","playable":0,"through":[],"unplayable":[]}]}"#,
+    )]);
+    let here = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let (code, out, problems) = jukelet(here, &["matrix", "--node", &node]);
+    assert_eq!((code, problems.as_str()), (Some(0), ""), "{out}");
+    assert_eq!(
+        out,
+        format!(
+            "What the outputs of the node at {node} play of its sources, as their plugins declare.\n\n\
+             Sources:\n  \
+             files: 4 items as local-file\n  \
+             stream: 3 items as http-stream/https, service-uri/songs\n  \
+             radio: the node knows no item of it that can be played\n\n\
+             Outputs:\n  \
+             speaker/kitchen: fetches http; services: none; reads no files of the node; containers: mp3; \
+             codecs: mp3\n  \
+             local/jack: fetches http, https; services: songs; reads files of the node; containers: none named; \
+             codecs: none named\n\n\
+             Transformers: file-server, stream-proxy\n\n\
+             \x20         speaker/kitchen  local/jack\n  \
+             files   3 of 4           all\n  \
+             stream  none             all\n  \
+             radio   ?                ?\n\n  \
+             files on speaker/kitchen: through file-server\n  \
+             files on speaker/kitchen: 1 item not played: the output does not play the container ogg\n  \
+             stream on speaker/kitchen: 3 items not played: the output cannot play content of the service \
+             'songs'\n\n\
+             ?: the node knows no item of the source that can be played, so nothing can be said.\n"
+        )
+    );
+
+    // A node that does not answer is said, and the program ends with 1.
+    let closed = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .to_string();
+    let (code, out, problems) = jukelet(here, &["matrix", "--node", &closed]);
+    assert_eq!((code, out.as_str()), (Some(1), ""));
+    assert!(
+        problems.starts_with("jukelet: no node answers at"),
+        "{problems}"
+    );
+}
