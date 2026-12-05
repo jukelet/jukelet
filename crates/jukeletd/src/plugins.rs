@@ -64,7 +64,8 @@ pub struct Linked {
     /// was made for. A source is made again whenever its part of the configuration changes, while the one before
     /// may still be answering: an account that stays is given to the new source as it is, with its one client,
     /// the tokens its store did not take and a sign-in under way. Two clients of one account would each renew
-    /// with the refresh token the other had just spent.
+    /// with the refresh token the other had just spent. The accounts of a source that the configuration no
+    /// longer has leave the map at the node's next step ([`Linked::ticker`]).
     spotify_accounts: RefCell<HashMap<(String, String), (App, SpotifyAccount)>>,
 }
 
@@ -250,6 +251,24 @@ impl Linked {
         Ok(Box::new(source))
     }
 
+    /// Lets go of the Spotify accounts of sources that this configuration does not have, or has with another
+    /// plugin: a source taken out or given another key, however the configuration came to change. A source
+    /// written again under the key later starts with new accounts. What the store keeps is not touched.
+    fn forget_accounts_but_of<'a>(
+        &self,
+        sources: impl Iterator<Item = (&'a ConfigKey, &'a SourceInstance)> + Clone,
+    ) {
+        let mut known = self.spotify_accounts.borrow_mut();
+        if known.is_empty() {
+            return;
+        }
+        known.retain(|(source, _), _| {
+            (sources.clone()).any(|(key, instance)| {
+                key.to_string() == *source && instance.plugin.as_str() == "spotify"
+            })
+        });
+    }
+
     /// What the program does each time the node wakes up: every simulated output takes one step of its
     /// transport, the keys of every Stream Deck are read, what Sonos speakers did is handed over, a configuration
     /// that changed on disk is applied, and what the plugins and the node logged is printed.
@@ -297,6 +316,7 @@ impl Linked {
                     crate::say(&line);
                 }
             }
+            self.forget_accounts_but_of(node.config().sources.iter());
             for line in node.take_log() {
                 crate::say(&line);
             }
@@ -952,6 +972,7 @@ mod tests {
             signed_in,
             scope: String::new(),
             day_unsure: false,
+            app: None,
         };
         let kids = AccountState {
             expires_at: Some(signed_in + jukelet_plugin_spotify::tokens::SIGN_IN_HOLDS),
@@ -1014,6 +1035,30 @@ mod tests {
         let mut other = plugins.source_of(&key, &instance(other_app)).unwrap();
         assert_eq!(
             other.continue_auth("family".into(), other_state),
+            Err(AuthError::NotBegun)
+        );
+        // A source the configuration no longer has, or has with another plugin, leaves no account behind: written
+        // again under its key, it starts anew, and a sign-in begun before is not its own.
+        let again = instance(written.clone());
+        let mut source = plugins.source_of(&key, &again).unwrap();
+        source.begin_auth("family".into()).unwrap();
+        plugins.forget_accounts_but_of([(&key, &again)].into_iter());
+        let brought = format!("{REDIRECT}?code=made-up&state=x");
+        let mut same = plugins.source_of(&key, &again).unwrap();
+        assert!(matches!(
+            same.continue_auth("family".into(), brought.clone()),
+            Err(AuthError::NotTheAnswer(_))
+        ));
+        let renamed: ConfigKey = "songs".parse().unwrap();
+        plugins.forget_accounts_but_of([(&renamed, &again)].into_iter());
+        assert!(plugins.spotify_accounts.borrow().is_empty());
+        let radio = instance(serde_json::json!({ "plugin": "radio" }));
+        plugins.source_of(&key, &again).unwrap();
+        plugins.forget_accounts_but_of([(&key, &radio)].into_iter());
+        assert!(plugins.spotify_accounts.borrow().is_empty());
+        let mut anew = plugins.source_of(&key, &again).unwrap();
+        assert_eq!(
+            anew.continue_auth("family".into(), brought),
             Err(AuthError::NotBegun)
         );
         let _ = std::fs::remove_dir_all(&folder);

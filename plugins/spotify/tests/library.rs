@@ -358,6 +358,7 @@ impl World {
             signed_in: START,
             scope: "user-library-read".into(),
             day_unsure: false,
+            app: None,
         };
         (world.store.clone())
             .save(ACCOUNT, &kept.to_text())
@@ -1745,6 +1746,21 @@ fn a_sign_in_begun_again_takes_the_place_of_one_that_is_being_checked() {
     // Who signed in was asked once, with the tokens of the second: nothing was done with those of the first.
     let asked = world.api.asked();
     assert_eq!(asked.iter().filter(|path| *path == "/v1/me").count(), 1);
+    // "Signed in" is the answer for as long as the account is: once its sign-in is over, as when the service
+    // refuses its refresh token, what is brought without a new beginning is answered `not-begun`.
+    let again = source.continue_auth(kids(), String::new()).unwrap();
+    assert_eq!(again.who.as_deref(), Some("Made Up"));
+    world.later(2 * 3600);
+    world
+        .api
+        .will_say(common::json(400, "{\"error\":\"invalid_grant\"}"));
+    let mut client = source.client(ACCOUNT).unwrap();
+    assert!(client.me().is_err());
+    assert!(!source.accounts().unwrap()[0].authorised);
+    assert_eq!(
+        source.continue_auth(kids(), back(&second.open, "made-up-two")),
+        Err(AuthError::NotBegun)
+    );
     // What was brought back for the first sign-in is not the answer of the second.
     let third = source.begin_auth(kids()).unwrap();
     assert!(matches!(

@@ -312,7 +312,12 @@ impl Client {
         }
         match state.store.load(&self.account).map_err(Failure::Store)? {
             Some(text) => match Kept::from_text(&text) {
-                Ok(kept) => Ok(Some(kept)),
+                // Tokens of another app, as after the `client-id` of the source was changed, are not a sign-in
+                // here: the account is not signed in, and the service is not asked with them. They stay where
+                // they are until a sign-in replaces them or the account is signed out.
+                Ok(kept) => Ok(Some(kept).filter(|kept| {
+                    (kept.app.as_deref()).is_none_or(|app| app == self.app.client_id)
+                })),
                 Err(_) => Err(Failure::SignInNeeded(Why::Unreadable)),
             },
             None => Ok(None),
@@ -543,6 +548,7 @@ impl Client {
                 signed_in: now,
                 scope: granted.scope.unwrap_or_default(),
                 day_unsure: !(self.sure)(),
+                app: Some(self.app.client_id.clone()),
             },
             Tokens::SignIn(pending.number),
         );
@@ -593,6 +599,7 @@ impl Client {
                     signed_in: kept.signed_in,
                     scope: granted.scope.unwrap_or_else(|| kept.scope.clone()),
                     day_unsure: kept.day_unsure,
+                    app: kept.app.clone(),
                 };
                 match self.keep(&renewed, Tokens::Renewed(generation)) {
                     true => Ok(renewed),

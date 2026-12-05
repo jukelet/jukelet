@@ -249,7 +249,8 @@ interface source {
     /// Finishes the sign-in begun for the account with what the person brought back (0.10). A source that asks its
     /// service for this does not make the host wait: it answers `failed(timeout)` until the service has answered,
     /// and the host calls again with the same input. Once the sign-in has signed the account in, that is the answer
-    /// to every further call for the account, whatever its input, until a sign-in is begun for it again: an answer
+    /// to every further call for the account, whatever its input, while the account stays signed in and until a
+    /// sign-in is begun for it again: an answer
     /// that was lost on its way is asked for again, and is not a failure.
     continue-auth: func(account: account-id, input: string) -> result<signed-in, auth-error>;
     /// Signs the account out on the node (0.10): the source forgets what it keeps of the sign-in, and a sign-in
