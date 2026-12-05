@@ -53,7 +53,11 @@ const TOKEN_BYTES: usize = 32;
 impl Identity {
     /// Reads the identity data in the state folder `folder`; a folder without the file has none yet.
     pub fn open(folder: &Path) -> Result<Self, String> {
-        let path = folder.join(IDENTITY);
+        Self::read(folder.join(IDENTITY))
+    }
+
+    /// Reads the file at `path`.
+    fn read(path: PathBuf) -> Result<Self, String> {
         let cannot = |reason: String| {
             format!(
                 "the identity data '{}' cannot be read: {reason}",
@@ -138,22 +142,13 @@ impl Identity {
         if !valid_secret(kept) {
             return Err("what is kept of a sign-in is one line, and not empty".into());
         }
-        let before = self.sign_ins.insert(name.clone(), kept.to_owned());
-        self.write().inspect_err(|_| match before {
-            Some(before) => drop(self.sign_ins.insert(name, before)),
-            None => drop(self.sign_ins.remove(&name)),
-        })
+        self.change(|now| drop(now.sign_ins.insert(name, kept.to_owned())))
     }
 
     /// Forgets the sign-in of the account of a source and writes the file; says whether one was kept.
     pub fn clear_sign_in(&mut self, source: &str, account: &str) -> Result<bool, String> {
         let name = format!("{source}/{account}");
-        let Some(before) = self.sign_ins.remove(&name) else {
-            return Ok(false);
-        };
-        self.write()
-            .inspect_err(|_| drop(self.sign_ins.insert(name, before)))?;
-        Ok(true)
+        self.change(|now| now.sign_ins.remove(&name).is_some())
     }
 
     /// The name of the webhook whose token this is, if one is. Every token is compared whole, so that how long the
@@ -178,22 +173,13 @@ impl Identity {
         getrandom::fill(&mut bytes)
             .map_err(|error| format!("no random token can be made: {error}"))?;
         let token: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
-        let before = self.hooks.insert(name.to_owned(), token.clone());
-        self.write().inspect_err(|_| match before {
-            Some(before) => drop(self.hooks.insert(name.to_owned(), before)),
-            None => drop(self.hooks.remove(name)),
-        })?;
+        self.change(|now| drop(now.hooks.insert(name.to_owned(), token.clone())))?;
         Ok(token)
     }
 
     /// Takes the webhook of this name away, and writes the file; says whether there was one.
     pub fn clear_webhook(&mut self, name: &str) -> Result<bool, String> {
-        let Some(before) = self.hooks.remove(name) else {
-            return Ok(false);
-        };
-        self.write()
-            .inspect_err(|_| drop(self.hooks.insert(name.to_owned(), before)))?;
-        Ok(true)
+        self.change(|now| now.hooks.remove(name).is_some())
     }
 
     /// The secret of this name, if one is set.
@@ -207,21 +193,12 @@ impl Identity {
         if !valid_secret(value) {
             return Err("a secret is one line, and not empty".into());
         }
-        let before = self.secrets.insert(name.to_owned(), value.to_owned());
-        self.write().inspect_err(|_| match before {
-            Some(before) => drop(self.secrets.insert(name.to_owned(), before)),
-            None => drop(self.secrets.remove(name)),
-        })
+        self.change(|now| drop(now.secrets.insert(name.to_owned(), value.to_owned())))
     }
 
     /// Takes the secret of this name away and writes the file; says whether there was one.
     pub fn clear_secret(&mut self, name: &str) -> Result<bool, String> {
-        let Some(before) = self.secrets.remove(name) else {
-            return Ok(false);
-        };
-        self.write()
-            .inspect_err(|_| drop(self.secrets.insert(name.to_owned(), before)))?;
-        Ok(true)
+        self.change(|now| now.secrets.remove(name).is_some())
     }
 
     /// Whether the profile has a PIN.
@@ -245,21 +222,51 @@ impl Identity {
         let hash = Argon2::default()
             .hash_password(pin.as_bytes())
             .map_err(|error| format!("the PIN cannot be hashed: {error}"))?;
-        let before = self.pins.insert(profile.to_owned(), hash.to_string());
-        self.write().inspect_err(|_| match before {
-            Some(before) => drop(self.pins.insert(profile.to_owned(), before)),
-            None => drop(self.pins.remove(profile)),
-        })
+        // The hash takes long and is made before the file is held.
+        let hash = hash.to_string();
+        self.change(|now| drop(now.pins.insert(profile.to_owned(), hash)))
     }
 
     /// Takes the profile's PIN away and writes the file; says whether it had one.
     pub fn clear_pin(&mut self, profile: &str) -> Result<bool, String> {
-        let Some(before) = self.pins.remove(profile) else {
-            return Ok(false);
+        self.change(|now| now.pins.remove(profile).is_some())
+    }
+
+    /// Changes the identity data and writes the file, so that no change of another program is undone: nobody else
+    /// changes the file meanwhile, and the change is made to what the file has now, not to what this program read
+    /// before. Afterwards these are the data as written; a change that cannot be written is not made.
+    ///
+    /// Programs wait for each other at a file beside the data, which the system locks for one of them at a time and
+    /// which stays. Where the system cannot lock a file the change is made without waiting, as before.
+    fn change<T>(&mut self, change: impl FnOnce(&mut Self) -> T) -> Result<T, String> {
+        let cannot = |error: std::io::Error| {
+            format!(
+                "the identity data '{}' cannot be held for a change: {error}",
+                self.path.display()
+            )
         };
-        self.write()
-            .inspect_err(|_| drop(self.pins.insert(profile.to_owned(), before)))?;
-        Ok(true)
+        if let Some(folder) = self.path.parent() {
+            std::fs::create_dir_all(folder).map_err(cannot)?;
+        }
+        let mut beside = self.path.clone().into_os_string();
+        beside.push(".lock");
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(false);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let held = options.open(PathBuf::from(beside)).map_err(cannot)?;
+        match held.lock() {
+            Err(error) if error.kind() != std::io::ErrorKind::Unsupported => {
+                return Err(cannot(error));
+            }
+            _ => {}
+        }
+        let mut now = Self::read(self.path.clone())?;
+        let out = change(&mut now);
+        now.write()?;
+        *self = now;
+        // The file is let go when `held` is dropped, here.
+        Ok(out)
     }
 
     /// Writes the file whole: beside itself first, readable by its owner only and made durable, and then in its
@@ -327,8 +334,8 @@ fn valid_sign_in_name(name: &str) -> bool {
 ///
 /// The node reads its identity data once, at its start, and `jukeletd pin` and its like write the file while the
 /// node runs. A sign-in is therefore kept by reading the file, changing the one sign-in and writing the file, so
-/// that nothing else in it is put back to what it was. Two changes from one program wait for each other; a change
-/// by another program in the same moment could still be lost, as between two runs of `jukeletd pin`.
+/// that nothing else in it is put back to what it was; every change of the identity data, by this program or
+/// another, waits for the one before.
 #[derive(Debug, Clone)]
 pub struct SignIns(Kept);
 
@@ -337,9 +344,6 @@ enum Kept {
     File(PathBuf),
     Memory(std::sync::Arc<std::sync::Mutex<BTreeMap<String, String>>>),
 }
-
-/// Held while a sign-in is changed in a file.
-static CHANGING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 impl Default for SignIns {
     fn default() -> Self {
@@ -381,12 +385,7 @@ impl SignIns {
     /// Keeps this of the sign-in, in place of what was kept.
     pub fn save(&self, source: &str, account: &str, text: &str) -> Result<(), String> {
         match &self.0 {
-            Kept::File(folder) => {
-                let _changing = CHANGING
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                Identity::open(folder)?.set_sign_in(source, account, text)
-            }
+            Kept::File(folder) => Identity::open(folder)?.set_sign_in(source, account, text),
             Kept::Memory(kept) => {
                 let mut kept = kept
                     .lock()
@@ -400,14 +399,9 @@ impl SignIns {
     /// Forgets the sign-in; none kept is no failure.
     pub fn clear(&self, source: &str, account: &str) -> Result<(), String> {
         match &self.0 {
-            Kept::File(folder) => {
-                let _changing = CHANGING
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                Identity::open(folder)?
-                    .clear_sign_in(source, account)
-                    .map(drop)
-            }
+            Kept::File(folder) => Identity::open(folder)?
+                .clear_sign_in(source, account)
+                .map(drop),
             Kept::Memory(kept) => {
                 let mut kept = kept
                     .lock()
@@ -539,6 +533,46 @@ mod tests {
         kept.clear("spotify", "family").unwrap();
         assert_eq!(copy.load("spotify", "family"), Ok(None));
         assert_eq!(copy.load("spotify", "kids"), Ok(Some("made-up-two".into())));
+    }
+
+    /// Two writers of one file: a node that keeps what its sources renew, and a program that read the file once
+    /// and sets secrets and a PIN one after another, as `jukeletd pin` does while the node runs. Neither undoes
+    /// the other, though each writes the file whole.
+    #[test]
+    fn two_programs_that_change_the_identity_data_do_not_undo_each_other() {
+        let folder = folder("two-writers");
+        let kept = SignIns::in_folder(&folder);
+        let mut other = Identity::open(&folder).unwrap();
+        let renewals = std::thread::spawn(move || {
+            for round in 0..40 {
+                (kept.save("spotify", "family", &format!("made-up-{round}"))).unwrap();
+                (kept.save("spotify", &format!("account-{round}"), "made-up")).unwrap();
+            }
+        });
+        for round in 0..40 {
+            (other.set_secret(&format!("secret-{round}"), "made-up")).unwrap();
+        }
+        other.set_pin("leo", "1234").unwrap();
+        renewals.join().unwrap();
+        let identity = Identity::open(&folder).unwrap();
+        assert_eq!(identity.sign_in("spotify", "family"), Some("made-up-39"));
+        for round in 0..40 {
+            assert!(
+                identity
+                    .sign_in("spotify", &format!("account-{round}"))
+                    .is_some()
+            );
+            assert!(identity.secret(&format!("secret-{round}")).is_some());
+        }
+        assert!(identity.check_pin("leo", "1234"));
+        // The file that programs wait at is the owner's only, as the data are.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let lock = std::fs::metadata(folder.join("identity.json.lock")).unwrap();
+            assert_eq!(lock.permissions().mode() & 0o777, 0o600);
+        }
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]
