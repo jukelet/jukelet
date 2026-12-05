@@ -41,6 +41,7 @@ enum SourceFault {
     SaysADayItDoesNotKnow,
     AnswersForAnyAccount,
     RenamesForAnAccount,
+    ListsForAnyAccount,
 }
 
 /// An item inside something besides what it is inside, which the source does not have.
@@ -68,7 +69,7 @@ fn broken_source(fault: SourceFault) -> BrokenSource {
         Node::folder("album", "Album", tracks).with_picture(cover),
     ]);
     let inner = match fault {
-        SourceFault::RenamesForAnAccount => {
+        SourceFault::RenamesForAnAccount | SourceFault::ListsForAnyAccount => {
             inner.with_accounts(jukelet_plugin_simulators::Accounts::signed_in(&[
                 "family", "kids",
             ]))
@@ -149,7 +150,10 @@ impl Source for BrokenSource {
         page: Page,
         account: Option<jukelet_plugin_api::types::AccountId>,
     ) -> Result<ItemPage, Error> {
-        let account = self.asked_for(account);
+        let account = match self.fault {
+            SourceFault::ListsForAnyAccount => None,
+            _ => self.asked_for(account),
+        };
         let page = match self.fault {
             SourceFault::IgnoresTheCursor => Page {
                 cursor: None,
@@ -869,4 +873,12 @@ fn an_output_that_takes_what_others_play_for_its_request() {
 )]
 fn an_output_that_does_not_say_its_request_was_taken_over() {
     output::check(&mut broken_output(OutputFault::KeepsSilentWhenTakenOver));
+}
+
+#[test]
+#[should_panic(
+    expected = "`children` of 'album' for 'stranger0', which is not signed in, needs a sign-in"
+)]
+fn a_source_that_lists_a_container_whatever_account_a_call_names() {
+    source::check_account_of_a_call(&mut broken_source(SourceFault::ListsForAnyAccount));
 }

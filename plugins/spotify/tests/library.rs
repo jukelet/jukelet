@@ -1864,3 +1864,27 @@ fn a_sign_in_begun_again_takes_the_place_of_one_that_is_being_checked() {
     assert!(world.store.kept().is_none());
     assert!(!source.accounts().unwrap()[0].authorised);
 }
+
+/// What stands until the source heeds the account of a call (contract 0.11): it takes the parameter and answers for
+/// its default account, whatever account is named. This test fails with the change that makes it heed the account,
+/// and is to be replaced by `jukelet_sdk::source::check_account_of_a_call` and
+/// `jukelet_sdk::tree::check_account_of_a_call` for this source, with `BY_ACCOUNT` of the host's cache raised in the
+/// same change, so that listings of the default account that were kept under each account's name are not read as
+/// that account's own.
+#[test]
+fn the_account_of_a_call_is_not_heeded_yet() {
+    let world = World::new();
+    let clients = vec![
+        ("kids".to_owned(), world.client_of("kids")),
+        (ACCOUNT.to_owned(), world.client_of(ACCOUNT)),
+    ];
+    let mut source =
+        Accounts::with(clients, ACCOUNT, random(), Spotify::answering_at_once).expect("the source");
+    let for_nobody = Source::roots(&mut source, None);
+    assert!(for_nobody.is_ok(), "{for_nobody:?}");
+    assert_eq!(
+        Source::roots(&mut source, Some("an-account-it-does-not-have".into())),
+        for_nobody,
+        "the source heeds the account of a call now: run the suites of the account of a call in place of this test"
+    );
+}
