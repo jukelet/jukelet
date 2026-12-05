@@ -1903,6 +1903,20 @@ fn service_of_the_kids() -> Host {
             object!({"items": [], "next": null}),
         )),
     );
+    // Two things the family's account has too, as the service says them to this account: a track it may not
+    // play, and a playlist that is the family's.
+    api.at(
+        "/v1/tracks/madeUpTrack11",
+        Route::One(with(
+            whole(track(11), album(1)),
+            "is_playable",
+            false.into(),
+        )),
+    );
+    api.at(
+        "/v1/playlists/madeUpList1",
+        Route::One(playlist(1, "madeupuser", false)),
+    );
     api
 }
 
@@ -1996,7 +2010,7 @@ fn a_call_is_answered_from_the_library_of_the_account_it_names() {
         Err(Error::NotFound)
     );
     assert_eq!(
-        source.forms("spotify:track:madeUpTrack11".into(), whom("kids")),
+        source.forms("spotify:track:madeUpTrack21".into(), whom("kids")),
         Err(Error::NotFound)
     );
 
@@ -2060,4 +2074,103 @@ fn every_item_of_the_service_says_how_long_it_may_be_kept_and_what_the_terms_ask
         }
     }
     assert!(seen > 10, "the stand-in's library was walked: {seen}");
+}
+
+/// What stands today and breaks D183, which says that what an item is does not depend on the account (found by
+/// the review of 2026-12-05, waiting for the owner): whether a track plays is read from what the service says to
+/// the account that asks, and a playlist opens only for an account that owns it or collaborates on it. The host
+/// keeps one description of an item, so it keeps whichever account's it was told first. This test fails with the
+/// change that settles it.
+#[test]
+fn today_whether_a_track_plays_and_a_playlist_opens_depends_on_the_account_that_asks() {
+    let world = World::new();
+    let kids = service_of_the_kids();
+    let mut source = of_three(&world, &kids);
+    let whom = |account: &str| Some(account.to_owned());
+    let track = "spotify:track:madeUpTrack11";
+    let for_the_family = source.get(track.into(), whom(ACCOUNT)).unwrap();
+    let for_the_kids = source.get(track.into(), whom("kids")).unwrap();
+    assert!(for_the_family.playable && !for_the_kids.playable);
+    assert_eq!(source.forms(track.into(), whom("kids")), Ok(Vec::new()));
+    assert_eq!(source.forms(track.into(), whom(ACCOUNT)).unwrap().len(), 1);
+    let list = "spotify:playlist:madeUpList1";
+    let for_the_family = source.get(list.into(), whom(ACCOUNT)).unwrap();
+    let for_the_kids = source.get(list.into(), whom("kids")).unwrap();
+    assert!(for_the_family.has_children && !for_the_kids.has_children);
+    assert_eq!(
+        Item {
+            has_children: true,
+            ..for_the_kids
+        },
+        for_the_family,
+        "nothing else differs"
+    );
+}
+
+/// A sign-in under a key that was signed in before may be another person's at the service: the library of the
+/// account asks everything again, with the new tokens, and says nothing of what it learnt for the one before.
+#[test]
+fn a_new_sign_in_under_the_same_key_starts_from_nothing_through_the_source() {
+    let world = World::new();
+    let clients = vec![(ACCOUNT.to_owned(), world.client_of(ACCOUNT))];
+    let mut source =
+        Accounts::with(clients, ACCOUNT, random(), Spotify::answering_at_once).expect("the source");
+    let family = || Some(ACCOUNT.to_owned());
+    let own = |source: &mut Accounts| {
+        let lists = source
+            .children("library/playlists".into(), first(50), family())
+            .unwrap();
+        (lists.items.iter())
+            .map(|list| list.has_children)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(own(&mut source), [true, false, true]);
+    let album = "spotify:album:madeUpAlbum1";
+    source.get(album.into(), family()).unwrap();
+
+    // Someone else signs in under the key: the one the second playlist belongs to.
+    world.api.at(
+        "/v1/me",
+        Route::One(object!({"id": "someoneelse", "account_id": "madeUpAccount2"})),
+    );
+    world.api.will_say(common::json(
+        200,
+        "{\"access_token\":\"made-up-access-b\",\"refresh_token\":\"made-up-refresh-b\",\"expires_in\":3600}",
+    ));
+    let begun = source.begin_auth(ACCOUNT.into()).unwrap();
+    // Beginning changes nothing yet: the account stands signed in as it was.
+    assert_eq!(own(&mut source), [true, false, true]);
+    let (_, state) = begun.open.split_once("state=").expect("a state");
+    let state = state.split('&').next().unwrap();
+    let back = format!("{REDIRECT}?code=made-up-code&state={state}");
+    let outcome = until("the sign-in's outcome", || {
+        match source.continue_auth(ACCOUNT.into(), back.clone()) {
+            Err(AuthError::Failed(Error::Timeout)) => None,
+            outcome => Some(outcome),
+        }
+    });
+    assert!(outcome.is_ok(), "{outcome:?}");
+
+    let before = world.api.asked().len();
+    assert_eq!(own(&mut source), [false, true, true]);
+    source.get(album.into(), family()).unwrap();
+    let asked = world.api.asked()[before..].to_vec();
+    assert!(
+        asked.iter().any(|path| path == "/v1/me")
+            && asked
+                .iter()
+                .any(|path| path.starts_with("/v1/me/playlists"))
+            && asked
+                .iter()
+                .any(|path| path.starts_with("/v1/albums/madeUpAlbum1")),
+        "everything is asked again: {asked:?}"
+    );
+    for seen in &world.api.seen()[before..] {
+        assert_eq!(
+            seen.header("authorization"),
+            Some("Bearer made-up-access-b"),
+            "{}",
+            seen.line
+        );
+    }
 }

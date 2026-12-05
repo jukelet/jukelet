@@ -1174,6 +1174,42 @@ mod tests {
         assert!(cache.item(station("Trójka").id, now).is_some());
     }
 
+    /// A listing kept for an account under an earlier generation of these files is one that a plugin may have
+    /// answered for another account than the one named: it is not read as the account's own. A listing kept for
+    /// nobody in particular has no generation and is read as before.
+    #[test]
+    fn a_listing_kept_for_an_account_under_an_earlier_generation_is_not_read() {
+        let cache = Cache::open(&folder("generation")).unwrap();
+        let now = UNIX_EPOCH + Duration::from_secs(1_796_299_200);
+        let source: ConfigKey = "streaming".parse().unwrap();
+        let nodes = vec![Node {
+            key: "shelf".into(),
+            name: "Shelf".into(),
+        }];
+        let kind: Slug = "tree-node".parse().unwrap();
+        for node in [None, Some("shelf")] {
+            cache
+                .keep_node(&source, node, Some("kids"), &nodes, &[], false, now)
+                .unwrap();
+            cache
+                .keep_node(&source, node, None, &nodes, &[], false, now)
+                .unwrap();
+            // The same file under the name that the generation before gave it.
+            let at = match node {
+                Some(key) => format!("{source}@kids#{}/{key}", BY_ACCOUNT - 1),
+                None => format!("{source}@kids#{}", BY_ACCOUNT - 1),
+            };
+            let before = (cache.items).join(format!("node-{}.json", ItemId::derive(&kind, &at)));
+            let kept = cache.node_file(&source, node, Some("kids"));
+            assert_ne!(before, kept);
+            fs::rename(&kept, &before).unwrap();
+            assert_eq!(cache.node(&source, node, Some("kids"), now), None);
+            // It is not removed either: it leaves with the files used least.
+            assert!(before.is_file());
+            assert!(cache.node(&source, node, None, now).is_some());
+        }
+    }
+
     #[test]
     fn a_listing_lives_as_long_as_the_entry_kept_the_shortest() {
         let cache = Cache::open(&folder("listing-for")).unwrap();
