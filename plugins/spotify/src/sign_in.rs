@@ -117,10 +117,19 @@ pub fn redirect_allowed(address: &str) -> Result<(), String> {
     if !port {
         return refused("has a port that is not a number");
     }
-    let named = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '[' | ']' | ':');
+    // A name of letters, digits, dots and hyphens, or an address of the sixth version in its brackets.
+    let named = |host: &str| match host.strip_prefix('[') {
+        Some(inside) => inside.strip_suffix(']').is_some_and(|inside| {
+            !inside.is_empty()
+                && (inside.chars()).all(|c| c.is_ascii_hexdigit() || c == ':' || c == '.')
+        }),
+        None => host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-'),
+    };
     match (scheme, host.as_str()) {
         ("https", "") => refused("names no host"),
-        ("https", host) if host.chars().all(named) => Ok(()),
+        ("https", host) if named(host) => Ok(()),
         ("https", _) => refused("names a host in letters the node does not take"),
         ("http", "127.0.0.1" | "[::1]") => Ok(()),
         ("http", "localhost") => {
@@ -130,21 +139,25 @@ pub fn redirect_allowed(address: &str) -> Result<(), String> {
     }
 }
 
-/// An address as it is compared: a browser writes the scheme and the host in small letters and gives an address
-/// without a path the path `/`, and may show or copy an address without its scheme, which is then taken to be
-/// `scheme`.
+/// An address as it is compared: a browser writes the scheme and the host in small letters, gives an address
+/// without a path the path `/`, leaves out the port that is the scheme's own (443 for `https`, 80 for `http`),
+/// and may show or copy an address without its scheme, which is then taken to be `scheme`.
 fn normal(address: &str, scheme: &str) -> String {
     let (scheme, rest) = address.split_once("://").unwrap_or((scheme, address));
+    let scheme = scheme.to_ascii_lowercase();
     let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
     let path = match path {
         "" => "/",
         path => path,
     };
-    format!(
-        "{}://{}{path}",
-        scheme.to_ascii_lowercase(),
-        authority.to_ascii_lowercase()
-    )
+    let authority = authority.to_ascii_lowercase();
+    let own = match scheme.as_str() {
+        "https" => ":443",
+        "http" => ":80",
+        _ => ":",
+    };
+    let authority = authority.strip_suffix(own).unwrap_or(&authority);
+    format!("{scheme}://{authority}{path}")
 }
 
 /// A sign-in that was started and waits for the listener. It lives in the node's memory only; a node that restarts
@@ -393,6 +406,21 @@ mod tests {
                 "{pasted}"
             );
         }
+        // A registered address that names the port of its scheme, which a browser leaves out.
+        let pending = with("https://example.org:443/sign-in");
+        let state = pending.state().to_owned();
+        assert_eq!(
+            pending.code(&format!(
+                "https://example.org/sign-in?code=made-up&state={state}"
+            )),
+            Ok("made-up".to_owned())
+        );
+        assert_eq!(
+            pending.code(&format!(
+                "https://example.org:8443/sign-in?code=made-up&state={state}"
+            )),
+            Err(NotACode::NotTheRedirect)
+        );
         // The address the project names, copied without its scheme; the path is compared as it is written.
         let pending = with(REDIRECT);
         let state = pending.state().to_owned();
@@ -444,6 +472,9 @@ mod tests {
             "https://example.org/sign-in?from=jukelet",
             "https://example.org/sign in",
             "https://exa_mple.org/",
+            "https://exa[mple.org/",
+            "https://[]/",
+            "https://[example]/",
         ] {
             assert!(redirect_allowed(address).is_err(), "{address}");
         }
