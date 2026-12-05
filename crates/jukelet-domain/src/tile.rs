@@ -126,9 +126,14 @@ pub enum Icon {
     /// A picture that the host reads (ADR 0022: one image service resolves every image reference), and the emoji
     /// to show instead while the picture cannot be had: before it has been read, or when it cannot be read at
     /// all. Without such an emoji a placeholder stands in.
+    ///
+    /// A picture that is to be shown `as_given` is one whose source lets it be shown only as it is (the policy
+    /// `artwork-as-given` of its item): whole, scaled and not cut, and with nothing drawn over it, so that the marks of
+    /// the tile stand beside it.
     Picture {
         image: ImageRef,
         instead: Option<String>,
+        as_given: bool,
     },
 }
 

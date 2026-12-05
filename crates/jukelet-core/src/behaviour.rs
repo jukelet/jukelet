@@ -96,7 +96,7 @@ impl Value {
             Value::Text(value) => Json::String(value.clone()),
             Value::Icon(None) => Json::Null,
             Value::Icon(Some(Icon::Emoji(emoji))) => serde_json::json!({ "emoji": emoji }),
-            Value::Icon(Some(Icon::Picture { image, instead })) => {
+            Value::Icon(Some(Icon::Picture { image, instead, .. })) => {
                 let mut icon = Map::new();
                 if let Some(emoji) = instead {
                     icon.insert("emoji".into(), Json::String(emoji.clone()));
@@ -182,6 +182,7 @@ fn read_icon(key: &BehaviourKey, written: &Map<String, Json>) -> Result<Icon, St
         (instead, Some(file)) => Ok(Icon::Picture {
             image: ImageRef::File(crate::config::picture_file(&file)?),
             instead,
+            as_given: false,
         }),
         (None, None) => Err("an icon has an emoji, a file, or both".into()),
     }

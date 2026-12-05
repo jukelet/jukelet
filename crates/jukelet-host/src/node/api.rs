@@ -1505,6 +1505,7 @@ pub(super) fn key(tile: &Tile, hash: String) -> Key {
         live,
         text,
         double_press: tile.double_press,
+        artwork_as_given: matches!(tile.icon, Some(Icon::Picture { as_given: true, .. })),
     }
 }
 

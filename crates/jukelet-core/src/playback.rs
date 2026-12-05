@@ -1465,6 +1465,11 @@ impl<'a> OnOutput<'a> {
         self.playback.item(item).is_some_and(|item| item.artwork)
     }
 
+    /// Whether the picture of the item is to be shown as its source gave it (the policy `artwork-as-given`).
+    pub(crate) fn artwork_as_given(&self, item: ItemId) -> bool {
+        (self.playback.item(item)).is_some_and(|item| item.policy.artwork_as_given)
+    }
+
     /// The rule of `denials` that refuses to play `item`, as the node knows the item: with the containers its source
     /// keeps it in (D99) and those it was listed through (D95), as the command gate checks it.
     pub(crate) fn denial(

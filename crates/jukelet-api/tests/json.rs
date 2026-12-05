@@ -37,6 +37,7 @@ fn shown() -> Shown {
                 live: Live::Playing,
                 text: "Strażak Sam, playing".into(),
                 double_press: true,
+                artwork_as_given: false,
             },
             Key {
                 tile: "06285bd1355d6429".into(),
@@ -44,6 +45,7 @@ fn shown() -> Shown {
                 live: Live::Idle,
                 text: String::new(),
                 double_press: false,
+                artwork_as_given: false,
             },
         ],
         long_press_ms: 600,

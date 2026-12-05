@@ -560,6 +560,7 @@ fn the_behaviours_of_this_program_are_the_overrides_of_items() {
         Some(&Value::Icon(Some(jukelet_domain::tile::Icon::Picture {
             image: jukelet_domain::tile::ImageRef::File("tiles/one.png".into()),
             instead: Some("1️⃣".into()),
+            as_given: false,
         })))
     );
     assert_eq!(

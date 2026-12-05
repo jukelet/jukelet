@@ -90,10 +90,91 @@ fn cases() -> Vec<(&'static str, Tile, Option<Picture>)> {
         icon: Some(Icon::Picture {
             image: ImageRef::File("tiles/picture.png".into()),
             instead: instead.map(Into::into),
+            as_given: false,
         }),
         label: label.into(),
         ..Tile::default()
     };
+    // A picture that its source lets be shown only as given: whole, with the marks beside it and nothing over it.
+    let given = |label: &str, live: Live, badges: Vec<Badge>| Tile {
+        icon: Some(Icon::Picture {
+            image: ImageRef::File("tiles/picture.png".into()),
+            instead: None,
+            as_given: true,
+        }),
+        label: label.into(),
+        live,
+        badges,
+        ..Tile::default()
+    };
+    let badge = |kind: BadgeKind, corner: Corner| Badge { kind, corner };
+    cases.extend([
+        (
+            "picture-as-given",
+            given("", Live::Idle, Vec::new()),
+            Some(painting()),
+        ),
+        (
+            "picture-as-given-and-label",
+            given("Kind of Blue", Live::Playing, Vec::new()),
+            Some(painting()),
+        ),
+        (
+            "picture-as-given-badge",
+            given(
+                "Kind of Blue",
+                Live::Idle,
+                vec![badge(BadgeKind::Favourite, Corner::TopRight)],
+            ),
+            Some(painting()),
+        ),
+        (
+            "picture-as-given-badges",
+            given(
+                "",
+                Live::Idle,
+                vec![
+                    badge(BadgeKind::InProgress, Corner::TopLeft),
+                    badge(BadgeKind::Favourite, Corner::TopRight),
+                ],
+            ),
+            Some(painting()),
+        ),
+        (
+            "picture-as-given-count",
+            given(
+                "Kind of Blue",
+                Live::Idle,
+                vec![badge(
+                    BadgeKind::Count {
+                        done: 12,
+                        total: 120,
+                    },
+                    Corner::TopRight,
+                )],
+            ),
+            Some(painting()),
+        ),
+        (
+            "picture-as-given-starting",
+            given("", Live::Starting, Vec::new()),
+            Some(painting()),
+        ),
+        (
+            "picture-as-given-pressed",
+            given("Kind of Blue", Live::Pressed, Vec::new()),
+            Some(painting()),
+        ),
+        (
+            "picture-as-given-wide",
+            given(
+                "Kolej",
+                Live::Idle,
+                vec![badge(BadgeKind::AuthorisationNeeded, Corner::TopRight)],
+            ),
+            Some(stripes()),
+        ),
+    ]);
     cases.extend([
         ("picture", picture(None, ""), Some(painting())),
         (
@@ -471,6 +552,7 @@ fn hiding_cases() -> Vec<(&'static str, Tile, Option<Picture>, u8)> {
                 icon: Some(Icon::Picture {
                     image: ImageRef::File("tiles/picture.png".into()),
                     instead: None,
+                    as_given: false,
                 }),
                 ..tile(Live::Playing, "Mól książkowy")
             },

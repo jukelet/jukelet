@@ -351,6 +351,7 @@ fn a_station_lists_the_profiles_that_can_be_chosen_on_it() {
             Some(Icon::Picture {
                 image: ImageRef::File("mia.png".into()),
                 instead: Some("🦄".into()),
+                as_given: false,
             })
         )
     );
@@ -431,6 +432,7 @@ fn a_key_switches_to_a_profile_and_is_named_and_drawn_as_the_profile() {
         Some(Icon::Picture {
             image: ImageRef::File("mia.png".into()),
             instead: Some("🦄".into()),
+            as_given: false,
         })
     );
     // The placement's own label and icon win.
@@ -1295,14 +1297,16 @@ fn an_icon_is_an_emoji_a_picture_file_or_both() {
         icon_of("icon: { file: tiles/Bookworm.JPEG }"),
         Some(Icon::Picture {
             image: ImageRef::File("tiles/Bookworm.JPEG".into()),
-            instead: None
+            instead: None,
+            as_given: false,
         })
     );
     assert_eq!(
         icon_of("icon: { file: bookworm.png, emoji: \"📖\" }"),
         Some(Icon::Picture {
             image: ImageRef::File("bookworm.png".into()),
-            instead: Some("📖".into())
+            instead: Some("📖".into()),
+            as_given: false,
         })
     );
     assert_eq!(
@@ -1315,7 +1319,8 @@ fn an_icon_is_an_emoji_a_picture_file_or_both() {
             icon_of(&format!("icon: {{ file: \"{written}\" }}")),
             Some(Icon::Picture {
                 image: ImageRef::File("tiles/a.png".into()),
-                instead: None
+                instead: None,
+                as_given: false,
             }),
             "{written}"
         );

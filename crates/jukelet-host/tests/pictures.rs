@@ -100,6 +100,7 @@ fn picture_tile(file: &str, instead: Option<&str>, label: &str) -> Tile {
         icon: Some(Icon::Picture {
             image: ImageRef::File(file.into()),
             instead: instead.map(Into::into),
+            as_given: false,
         }),
         label: label.into(),
         ..Tile::default()
