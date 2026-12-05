@@ -1,10 +1,14 @@
 //! The source of a household's app with the accounts its configuration names (F-SRC-10).
 //!
-//! Every account has a client of its own, and the clients share the app's count of requests. The contract's calls
-//! name no account yet (contract 0.10), so the library and the items are those of the default account, whoever
-//! listens: with one account that is the account, and with several nothing is shown as another account's that is
-//! not, since nothing of another account is shown. The other accounts are signed in, kept and said to the host all
-//! the same, so that a call can be answered for them when the contract names the account of a call.
+//! Every account has a client and a library of its own, and the clients share the app's count of requests. A call
+//! names the account it is made for (contract 0.11), and is answered from that account's library, with that
+//! account's tokens: its shelves, and the service's items as the service gives them to it. A call for an account
+//! that is not signed in, or that the source does not have, is answered `authorisation-needed` without asking the
+//! service. A call that names no account is answered for the default account; the host names none only for a
+//! source without accounts, which this one never is.
+//!
+//! What a library remembers of the service's answers is its account's own: nothing learnt with one account's
+//! tokens is said to another. Each library asks on a thread of its own, started with its first question.
 //!
 //! A sign-in goes through the source (contract 0.10). It is begun without the service: the source makes the address
 //! a person opens, with random bytes of the host's. It is finished with what the person brings back, the address
@@ -19,7 +23,7 @@ use crate::client::{Client, Failure};
 use crate::pkce;
 use crate::sign_in::{NotACode, Pending};
 use jukelet_plugin_api::source::{AccountState, AuthBegun, AuthError, BringBack, SignedIn, Source};
-use jukelet_plugin_api::tree_provider::TreeProvider;
+use jukelet_plugin_api::tree_provider::{Node, NodePage, TreeProvider};
 use jukelet_plugin_api::types::{
     AccountId, Error, ExternalId, Item, ItemPage, Page, Picture, PlayableForm,
 };
@@ -105,8 +109,10 @@ impl Drop for Reports {
 pub struct Accounts {
     /// Each account, by the key the configuration gives it, in the order of the keys.
     accounts: Vec<(AccountId, Account)>,
-    /// The library of the default account.
-    library: Spotify,
+    /// The library of each account, in the order of the accounts.
+    libraries: Vec<Spotify>,
+    /// The account of a call that names none.
+    default: AccountId,
     random: Random,
 }
 
@@ -129,13 +135,13 @@ impl Accounts {
         Self::with(accounts, default, random, Spotify::new)
     }
 
-    /// As [`new`](Self::new), with the library made of the default account's client by `library`: for tests, which
+    /// As [`new`](Self::new), with the library of each account made of its client by `library`: for tests, which
     /// ask the service at once.
     pub fn with<A: Into<Account>>(
         accounts: Vec<(AccountId, A)>,
         default: &str,
         random: Random,
-        library: impl FnOnce(Client) -> Spotify,
+        library: impl Fn(Client) -> Spotify,
     ) -> Result<Self, String> {
         let mut accounts: Vec<(AccountId, Account)> = (accounts.into_iter())
             .map(|(key, account)| (key, account.into()))
@@ -144,22 +150,27 @@ impl Accounts {
         if accounts.windows(2).any(|pair| pair[0].0 == pair[1].0) {
             return Err("an account is named twice".into());
         }
-        let Some((_, account)) = accounts.iter().find(|(account, _)| account == default) else {
+        if !accounts.iter().any(|(account, _)| account == default) {
             return Err(format!(
                 "the default account '{default}' is none of the source's accounts"
             ));
-        };
+        }
         Ok(Self {
-            library: library(account.client()),
+            libraries: (accounts.iter())
+                .map(|(_, account)| library(account.client()))
+                .collect(),
             accounts,
+            default: default.to_owned(),
             random,
         })
     }
 
-    /// Shows the shelf of audiobooks among the roots (D177).
+    /// Shows the shelf of audiobooks among the roots of every account (D177).
     #[must_use]
     pub fn with_audiobooks(mut self, audiobooks: bool) -> Self {
-        self.library = self.library.with_audiobooks(audiobooks);
+        self.libraries = (self.libraries.into_iter())
+            .map(|library| library.with_audiobooks(audiobooks))
+            .collect();
         self
     }
 
@@ -179,47 +190,50 @@ impl Accounts {
             .find(|(key, _)| key == account)
             .map(|(_, account)| account)
     }
+
+    /// The library a call is answered from: that of the account it names, or of the default account when it names
+    /// none. An account that the source does not have, or that is not signed in by the tokens that are kept, needs
+    /// a sign-in; the service is not asked.
+    fn library(&mut self, account: Option<AccountId>) -> Result<&mut Spotify, Error> {
+        let account = account.as_deref().unwrap_or(&self.default);
+        let at = (self.accounts.iter())
+            .position(|(key, _)| key == account)
+            .ok_or(Error::AuthorisationNeeded)?;
+        if !matches!(self.accounts[at].1.client.standing(), Ok(Some(_))) {
+            return Err(Error::AuthorisationNeeded);
+        }
+        Ok(&mut self.libraries[at])
+    }
 }
 
 impl Source for Accounts {
-    fn roots(
-        &mut self,
-        _account: Option<jukelet_plugin_api::types::AccountId>,
-    ) -> Result<Vec<Item>, Error> {
-        Source::roots(&mut self.library, None)
+    fn roots(&mut self, account: Option<AccountId>) -> Result<Vec<Item>, Error> {
+        Source::roots(self.library(account)?, None)
     }
 
-    fn get(
-        &mut self,
-        id: ExternalId,
-        _account: Option<jukelet_plugin_api::types::AccountId>,
-    ) -> Result<Item, Error> {
-        self.library.get(id, None)
+    fn get(&mut self, id: ExternalId, account: Option<AccountId>) -> Result<Item, Error> {
+        self.library(account)?.get(id, None)
     }
 
     fn children(
         &mut self,
         id: ExternalId,
         page: Page,
-        _account: Option<jukelet_plugin_api::types::AccountId>,
+        account: Option<AccountId>,
     ) -> Result<ItemPage, Error> {
-        self.library.children(id, page, None)
+        self.library(account)?.children(id, page, None)
     }
 
     fn forms(
         &mut self,
         id: ExternalId,
-        _account: Option<jukelet_plugin_api::types::AccountId>,
+        account: Option<AccountId>,
     ) -> Result<Vec<PlayableForm>, Error> {
-        self.library.forms(id, None)
+        self.library(account)?.forms(id, None)
     }
 
-    fn artwork(
-        &mut self,
-        id: ExternalId,
-        _account: Option<jukelet_plugin_api::types::AccountId>,
-    ) -> Result<Picture, Error> {
-        self.library.artwork(id, None)
+    fn artwork(&mut self, id: ExternalId, account: Option<AccountId>) -> Result<Picture, Error> {
+        self.library(account)?.artwork(id, None)
     }
 
     /// Whether each account is signed in, from the tokens that are kept: the service is not asked. An account whose
@@ -353,7 +367,42 @@ impl Source for Accounts {
     }
 
     fn tree(&mut self) -> Option<&mut dyn TreeProvider> {
-        self.library.tree()
+        Some(self)
+    }
+}
+
+/// The tree of the account a call names: its shelves and what is on them.
+impl TreeProvider for Accounts {
+    fn roots(&mut self, account: Option<AccountId>) -> Result<Vec<Node>, Error> {
+        TreeProvider::roots(self.library(account)?, None)
+    }
+
+    fn child_nodes(
+        &mut self,
+        key: String,
+        page: Page,
+        account: Option<AccountId>,
+    ) -> Result<NodePage, Error> {
+        self.library(account)?.child_nodes(key, page, None)
+    }
+
+    fn entries(
+        &mut self,
+        key: String,
+        page: Page,
+        account: Option<AccountId>,
+    ) -> Result<ItemPage, Error> {
+        self.library(account)?.entries(key, page, None)
+    }
+
+    fn entries_by_prefix(
+        &mut self,
+        key: String,
+        prefix: String,
+        page: Page,
+        account: Option<AccountId>,
+    ) -> Result<ItemPage, Error> {
+        (self.library(account)?).entries_by_prefix(key, prefix, page, None)
     }
 }
 

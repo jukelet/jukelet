@@ -1019,9 +1019,10 @@ profiles:
   listed meanwhile as the bullet above says (D181); with the first `client-id` written back, the account is signed in
   as it was. The accounts of a source that is taken out of the configuration, or given another key or plugin, are let go
   of by the running node at its next step; what is kept in the file is as the bullet above says.
-- The Spotify source does not heed the account of a call yet (contract 0.11): it shows the library of its default
-  account to everyone; the other accounts are signed in, kept and reported, and nothing of them is shown. Its own
-  library for each listener is the next step of row C1.
+- The Spotify source answers a call for the account the call names (contract 0.11): each account has its own
+  shelves, read with its own sign-in, and a profile whose account is not signed in is told that it needs a sign-in
+  and is shown nothing of another account's. What plays an item is another matter: a network speaker plays a
+  service's item with the account the speaker itself holds at the service, whatever account listed it.
 - The sign-in of an account goes through the source's plugin (contract 0.10) and is started through the API or the CLI
   (D87, D180): `account.sign-in.begin` names a source and an account and gives the address to open in a browser and what
   to bring back from there; `account.sign-in.finish` takes what was brought back, answers `pending` while the source

@@ -37,7 +37,7 @@ pub const LIVES: Duration = Duration::from_secs(30 * 24 * 3600);
 /// account of a call without heeding it listed its default account's library under every account; the change that
 /// makes such a plugin heed the account raises this, so that no file written before is read as an account's own.
 /// They leave with the files used least.
-const BY_ACCOUNT: u32 = 1;
+const BY_ACCOUNT: u32 = 2;
 
 /// How long a use of a file is not marked again: a file is marked used at most once a day, so that the minute's
 /// sweep does not write to the card even what a file's time of use is, and the bound drops by the day.
