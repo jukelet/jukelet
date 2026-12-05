@@ -1,0 +1,144 @@
+//! The accounts of sources (F-SRC-10): signing one in, and what the node has to say about them (S-19, D87 of
+//! `plan-0.4.md`).
+//!
+//! A sign-in is the source's own: the node keeps none of what the service gives, and passes on what the source says.
+//! It is begun for one account of one source, a person signs in at the service in a browser, and it is finished with
+//! what the browser was sent back with.
+
+use crate::{Kind, Operation};
+use alloc::string::String;
+use alloc::vec::Vec;
+use jukelet_domain::id::ConfigKey;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+/// `account.sign-in.begin`: begins the sign-in of an account at its source's service, in place of one begun before
+/// for it. Refused with `validation` for a source or an account the configuration does not have (`unknown-source`,
+/// `unknown-account`), and with `unavailable` for a source that has no sign-in (`not-supported`) or cannot begin one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct BeginSignIn {
+    #[schemars(with = "String")]
+    pub source: ConfigKey,
+    /// The account's key in the configuration.
+    pub account: String,
+}
+
+impl Operation for BeginSignIn {
+    const NAME: &'static str = "account.sign-in.begin";
+    const KIND: Kind = Kind::Command;
+    type Output = SignInBegun;
+}
+
+/// A sign-in that was begun.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct SignInBegun {
+    /// The address a person opens in a browser to sign in at the service.
+    pub open: String,
+    /// What the person brings back from there for `account.sign-in.finish`.
+    pub bring_back: BringBack,
+}
+
+/// What a person brings back from a service's pages to finish a sign-in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum BringBack {
+    /// The address the browser was sent to in the end, copied whole from its address bar. The page there need not
+    /// open: the address is what counts.
+    RedirectedAddress,
+}
+
+/// `account.sign-in.finish`: finishes the sign-in begun for an account with what the person brought back.
+///
+/// A source that asks its service answers `pending` first: the same command is sent again, a moment later, until
+/// the answer is another. Refused with `validation` when what was brought back is not what the sign-in waits for
+/// (`not-the-answer`; the sign-in still waits) or the source or the account is not there; with `conflict` when no
+/// sign-in was begun or the one begun is over (`not-begun`); with `permission` when the service refuses the sign-in
+/// or the account (`refused-by-service`; it is begun again); and with `unavailable` when the service cannot be asked
+/// now (`unreachable`, `rate-limited`; the same answer is sent again later).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct FinishSignIn {
+    #[schemars(with = "String")]
+    pub source: ConfigKey,
+    pub account: String,
+    /// What the person brought back, as [`SignInBegun::bring_back`] says. It is a secret for a few minutes: the
+    /// node keeps it out of its log.
+    pub answer: String,
+}
+
+impl Operation for FinishSignIn {
+    const NAME: &'static str = "account.sign-in.finish";
+    const KIND: Kind = Kind::Command;
+    type Output = SignInFinished;
+}
+
+/// What became of a sign-in that was to be finished.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct SignInFinished {
+    pub state: SignInState,
+    /// What the service calls who signed in, if it said and the account is signed in, so that a person sees whether
+    /// it is the account they meant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub who: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum SignInState {
+    /// The source is asking its service: the same command is sent again.
+    Pending,
+    /// The account is signed in.
+    SignedIn,
+}
+
+/// `account.notices`: what the node has to say about the accounts of its sources, for a person to act on.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct Notices {}
+
+impl Operation for Notices {
+    const NAME: &'static str = "account.notices";
+    const KIND: Kind = Kind::Query;
+    type Output = Noticed;
+}
+
+/// The notices about accounts, in the order of their sources and accounts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct Noticed {
+    pub notices: Vec<Notice>,
+}
+
+/// One thing to know about an account of a source.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct Notice {
+    pub kind: NoticeKind,
+    #[schemars(with = "String")]
+    pub source: ConfigKey,
+    /// The account's key in the configuration.
+    pub account: String,
+    /// What people call the account: the configuration's label, or its key.
+    pub label: String,
+    /// For `sign-in-ends-soon`, in how many whole days the sign-in runs out; 0 when the day has come.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub days: Option<u32>,
+    /// The notice in English, with what to do about it. Clients show their own text for the kind.
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum NoticeKind {
+    /// The account is not signed in: its tiles say "authorisation needed" and play nothing until someone signs in
+    /// (S-19).
+    AuthorisationNeeded,
+    /// The account's sign-in runs out soon, as far as its source knows: signing in again before then keeps its
+    /// tiles playing.
+    SignInEndsSoon,
+    /// The source could not keep the account's sign-in: it holds while the node runs and ends when it stops.
+    SignInNotKept,
+}

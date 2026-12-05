@@ -4,6 +4,10 @@
 //! and is tested here.
 
 use super::Node;
+use jukelet_api::account::{
+    BeginSignIn, BringBack, FinishSignIn, Notice, NoticeKind, Noticed, SignInBegun, SignInFinished,
+    SignInState,
+};
 use jukelet_api::behaviour::{Explain, Explained, Found};
 use jukelet_api::config::{Change, Overridden};
 use jukelet_api::error::{Error, ErrorKind};
@@ -879,6 +883,196 @@ impl Node {
         }
     }
 
+    /// The plugin of a source's account that the API names, or why there is none.
+    fn account_of(
+        &mut self,
+        source: &ConfigKey,
+        account: &str,
+    ) -> Result<&mut dyn jukelet_plugin_api::source::Source, Error> {
+        let refused = |reason: &str, message: String| Error {
+            kind: ErrorKind::Validation,
+            message,
+            reason: Some(reason.into()),
+        };
+        let Some(written) = self.config.sources.get(source) else {
+            return Err(refused(
+                "unknown-source",
+                format!("there is no source '{source}'"),
+            ));
+        };
+        if !(written.accounts.keys()).any(|key| key.as_str() == account) {
+            return Err(refused(
+                "unknown-account",
+                format!("the source '{source}' has no account '{account}' in the configuration"),
+            ));
+        }
+        match self.sources.get_mut(source) {
+            Some(instance) => Ok(&mut instance.plugin),
+            None => Err(Error {
+                kind: ErrorKind::Unavailable,
+                message: format!("the source '{source}' is not running"),
+                reason: Some("unavailable".into()),
+            }),
+        }
+    }
+
+    /// `account.sign-in.begin`: begins the sign-in of an account at its source. The node keeps nothing of it: the
+    /// source does.
+    pub fn begin_sign_in(&mut self, begin: &BeginSignIn) -> Result<SignInBegun, Error> {
+        let (source, account) = (&begin.source, &begin.account);
+        let begun = (self
+            .account_of(source, account)?
+            .begin_auth(account.clone()))
+        .map_err(|error| unavailable_for(source, "begin a sign-in", &error))?;
+        (self.log).push(format!(
+            "a sign-in of the account '{account}' of the source '{source}' was begun"
+        ));
+        Ok(SignInBegun {
+            open: begun.open,
+            bring_back: match begun.bring_back {
+                jukelet_plugin_api::source::BringBack::RedirectedAddress => {
+                    BringBack::RedirectedAddress
+                }
+            },
+        })
+    }
+
+    /// `account.sign-in.finish`: hands what the person brought back to the source. What was brought is a secret
+    /// while the sign-in lasts and is not written to the log. Once the account is signed in the node asks its
+    /// sources at its next step, so that the tiles recover at once.
+    pub fn finish_sign_in(&mut self, finish: &FinishSignIn) -> Result<SignInFinished, Error> {
+        use jukelet_plugin_api::source::AuthError;
+        use jukelet_plugin_api::types::Error as PluginError;
+        let (source, account) = (&finish.source, &finish.account);
+        let finished = (self.account_of(source, account)?)
+            .continue_auth(account.clone(), finish.answer.clone());
+        let refused = |kind, reason: &str, message: String| Error {
+            kind,
+            message,
+            reason: Some(reason.into()),
+        };
+        match finished {
+            Ok(signed_in) => {
+                (self.log).push(format!(
+                    "the account '{account}' of the source '{source}' was signed in"
+                ));
+                self.accounts_now = true;
+                Ok(SignInFinished {
+                    state: SignInState::SignedIn,
+                    who: signed_in.who,
+                })
+            }
+            Err(AuthError::Failed(PluginError::Timeout)) => Ok(SignInFinished {
+                state: SignInState::Pending,
+                who: None,
+            }),
+            Err(AuthError::NotBegun) => Err(refused(
+                ErrorKind::Conflict,
+                "not-begun",
+                format!(
+                    "no sign-in of the account '{account}' of the source '{source}' waits for an answer: begin \
+                     one"
+                ),
+            )),
+            Err(AuthError::NotTheAnswer(why)) => Err(refused(
+                ErrorKind::Validation,
+                "not-the-answer",
+                format!("that is not what the sign-in waits for: {why}"),
+            )),
+            Err(AuthError::Refused(why)) => {
+                // A refusal may leave the account signed in or not: the source says which.
+                self.accounts_now = true;
+                (self.log).push(format!(
+                    "the sign-in of the account '{account}' of the source '{source}' was refused: {why}"
+                ));
+                Err(refused(
+                    ErrorKind::Permission,
+                    "refused-by-service",
+                    format!("the sign-in was refused: {why}"),
+                ))
+            }
+            Err(AuthError::Failed(error)) => {
+                Err(unavailable_for(source, "finish the sign-in", &error))
+            }
+        }
+    }
+
+    /// `account.notices`: the accounts that are not signed in, those whose sign-in runs out within three weeks, as
+    /// far as their source knows and a synchronised clock says, and those whose sign-in the source could not keep.
+    pub fn account_notices(&self) -> Noticed {
+        // A clock that is not synchronised says nothing of how long a sign-in has left.
+        let now = (self.clock.as_ref())
+            .map(|clock| clock.read())
+            .filter(|wall| wall.synchronised)
+            .map(|wall| wall.unix_ms / 1000);
+        let mut notices = Vec::new();
+        for (source, written) in &self.config.sources {
+            for (account, document) in &written.accounts {
+                let label = (document.label.clone()).unwrap_or_else(|| account.to_string());
+                let mut notice = |kind, days, message: String| {
+                    notices.push(Notice {
+                        kind,
+                        source: source.clone(),
+                        account: account.to_string(),
+                        label: label.clone(),
+                        days,
+                        message,
+                    });
+                };
+                let signed_in = (self.accounts.get(source))
+                    .and_then(|accounts| accounts.get(account))
+                    .copied();
+                let unknown = (self.accounts_unknown.get(source))
+                    .is_some_and(|unknown| unknown.contains(account));
+                if signed_in == Some(false) && !unknown {
+                    notice(
+                        NoticeKind::AuthorisationNeeded,
+                        None,
+                        format!(
+                            "the account '{account}' of the source '{source}' is not signed in: its tiles play \
+                             nothing until someone signs in again"
+                        ),
+                    );
+                    continue;
+                }
+                let said = (self.accounts_said.get(source)).and_then(|said| said.get(account));
+                let Some((ends, not_kept)) = said else {
+                    continue;
+                };
+                if let (Some(ends), Some(now)) = (*ends, now) {
+                    let left = ends.saturating_sub(now);
+                    if left <= super::SIGN_IN_ENDS_SOON.as_secs() {
+                        let days = u32::try_from(left / (24 * 60 * 60)).unwrap_or(u32::MAX);
+                        let when = match days {
+                            0 => "within a day".to_owned(),
+                            1 => "in 1 day".to_owned(),
+                            days => format!("in {days} days"),
+                        };
+                        notice(
+                            NoticeKind::SignInEndsSoon,
+                            Some(days),
+                            format!(
+                                "the sign-in of the account '{account}' of the source '{source}' runs out \
+                                 {when}: signing in again before then keeps its tiles playing"
+                            ),
+                        );
+                    }
+                }
+                if let Some(why) = not_kept {
+                    notice(
+                        NoticeKind::SignInNotKept,
+                        None,
+                        format!(
+                            "the sign-in of the account '{account}' of the source '{source}' is not kept and \
+                             ends when the node stops: {why}"
+                        ),
+                    );
+                }
+            }
+        }
+        Noticed { notices }
+    }
+
     /// The image of a tile as a PNG file, by the hash a screen names it with. An image never changes, so a
     /// client may keep it for ever; the node serves it while it shows it or keeps it drawn, and forgets it when its
     /// picture changes or its configuration is gone.
@@ -1338,6 +1532,36 @@ mod moments {
 }
 
 /// The error of a series the configuration does not have.
+/// Why a source could not do what the API asked of it, by what its plugin answered.
+fn unavailable_for(
+    source: &ConfigKey,
+    what: &str,
+    error: &jukelet_plugin_api::types::Error,
+) -> Error {
+    use jukelet_plugin_api::types::Error as PluginError;
+    let (reason, why) = match error {
+        PluginError::NotSupported => ("not-supported", "its plugin has no sign-in".to_owned()),
+        PluginError::NotFound => (
+            "unknown-account",
+            "its plugin does not have the account".to_owned(),
+        ),
+        PluginError::Unreachable(said) => (
+            "unreachable",
+            format!("its service cannot be reached: {said}"),
+        ),
+        PluginError::RateLimited(seconds) => (
+            "rate-limited",
+            format!("its service asks to wait {seconds} s"),
+        ),
+        other => ("failed", format!("{other:?}")),
+    };
+    Error {
+        kind: ErrorKind::Unavailable,
+        message: format!("the source '{source}' cannot {what}: {why}"),
+        reason: Some(reason.into()),
+    }
+}
+
 fn no_series(series: &ConfigKey) -> Error {
     Error {
         kind: ErrorKind::Validation,

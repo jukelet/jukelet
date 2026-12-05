@@ -5,6 +5,8 @@
 mod common;
 
 use common::*;
+use jukelet_api::account::{BeginSignIn, FinishSignIn};
+use jukelet_api::error::ErrorKind;
 use jukelet_api::rules::{CounterCount, Explain};
 use jukelet_api::station::SwitchProfile;
 use jukelet_api::surface::Screen;
@@ -14,7 +16,9 @@ use jukelet_host::clock::{Clock, WallClock};
 use jukelet_host::config::parse;
 use jukelet_host::node::{ACCOUNTS_EVERY, Node, READ_CLOCK_EVERY};
 use jukelet_plugin_api::surface::Image;
+use jukelet_plugin_simulators::Accounts;
 use serde_json::json;
+use std::time::Duration;
 
 /// The household of S-19: Strażak Sam from the files, limited to two stories a day for the family, the radio, and a
 /// streaming service with two accounts. The family listens to the service with the account `family`, Mia with
@@ -73,6 +77,18 @@ impl Clock for Noon {
         WallClock {
             unix_ms: 1_796_299_200_000,
             synchronised: true,
+        }
+    }
+}
+
+/// A clock that the system does not say is synchronised, and that is wrong.
+struct Unset;
+
+impl Clock for Unset {
+    fn read(&self) -> WallClock {
+        WallClock {
+            unix_ms: 1_900_000_000_000,
+            synchronised: false,
         }
     }
 }
@@ -178,12 +194,21 @@ fn accounts(node: &Node) -> serde_json::Value {
     serde_json::to_value(node.overview()).unwrap()["sources"].clone()
 }
 
+/// The notices about accounts as the API gives them.
+fn notices(node: &Node) -> serde_json::Value {
+    serde_json::to_value(node.account_notices()).unwrap()["notices"].clone()
+}
+
+/// The time of [`Noon`], in seconds since 1970.
+const NOON: u64 = 1_796_299_200;
+
 /// S-19, "Authorisation expired": the sign-in of the family's account of the streaming service has run out. The
 /// service's tiles show the badge "authorisation needed", and a press on one gives feedback and plays nothing; the
 /// files, the radio and the limit work as before; the API names the account that waits for its sign-in; and once it is
 /// signed in again the tiles recover without a restart. A profile that listens with another account, still signed
-/// in, is not touched. The notice with its action "sign in again", which D91 of `plan-0.4.md` reads as the CLI's and
-/// the API's, comes with the sign-in itself (row B2 of that plan).
+/// in, is not touched. The notice with its action "sign in again" is the API's, as D91 of `plan-0.4.md` reads the
+/// criterion: the node says beforehand that a sign-in runs out and then that the account waits for one, and the
+/// account is signed in again through the API's commands, which ask the source as they ask any (contract 0.10).
 #[test]
 fn s_19_authorisation_expired() {
     let plugins = Simulators::default();
@@ -213,8 +238,34 @@ fn s_19_authorisation_expired() {
         }])
     };
     assert_eq!(accounts(&node), streaming(true, true));
+    assert_eq!(notices(&node), json!([]));
+
+    // The service says when the family's sign-in runs out. A month before, the node says nothing; within three
+    // weeks it gives notice, with the days that are left, and the tiles still play.
+    let day = 24 * 60 * 60;
+    plugins
+        .accounts
+        .runs_out_at("family", Some(NOON + 30 * day));
+    node.advance(ACCOUNTS_EVERY);
+    assert_eq!(notices(&node), json!([]));
+    plugins
+        .accounts
+        .runs_out_at("family", Some(NOON + 9 * day + 60));
+    node.advance(ACCOUNTS_EVERY);
+    assert_eq!(
+        notices(&node),
+        json!([{
+            "kind": "sign-in-ends-soon", "source": "streaming", "account": "family",
+            "label": "The family's plan", "days": 9,
+            "message": "the sign-in of the account 'family' of the source 'streaming' runs out in 9 days: signing \
+                        in again before then keeps its tiles playing",
+        }])
+    );
+    assert_eq!(key(&plugins, SONG), drawn(None, "First song", Live::Idle));
+    assert_eq!(node.take_log(), [] as [&str; 0]);
 
     // The family's sign-in runs out: the node learns it when it next asks its sources, and says it once.
+    plugins.accounts.runs_out_at("family", None);
     plugins.accounts.run_out("family");
     node.advance(ACCOUNTS_EVERY);
     assert_eq!(
@@ -225,6 +276,13 @@ fn s_19_authorisation_expired() {
         ]
     );
     assert_eq!(accounts(&node), streaming(false, true));
+    let waits = json!([{
+        "kind": "authorisation-needed", "source": "streaming", "account": "family",
+        "label": "The family's plan",
+        "message": "the account 'family' of the source 'streaming' is not signed in: its tiles play nothing until \
+                    someone signs in again",
+    }]);
+    assert_eq!(notices(&node), waits);
 
     // The service's tiles show the badge; the others are as they were.
     assert_eq!(
@@ -297,13 +355,102 @@ fn s_19_authorisation_expired() {
     );
     node.take_log();
 
-    // The family signs in again: the tiles recover without a restart, and play.
-    plugins.accounts.sign_in("family");
-    node.advance(ACCOUNTS_EVERY);
+    // "Sign in again", through the API. Only a sign-in that was begun is finished, and only for an account the
+    // household has.
+    let sign_in = |account: &str| BeginSignIn {
+        source: "streaming".parse().unwrap(),
+        account: account.into(),
+    };
+    let finish = |account: &str, answer: &str| FinishSignIn {
+        source: "streaming".parse().unwrap(),
+        account: account.into(),
+        answer: answer.into(),
+    };
+    let refused = |error: jukelet_api::error::Error| (error.kind, error.reason.unwrap());
+    let answer = Accounts::answer("family");
     assert_eq!(
-        node.take_log(),
-        ["the account 'family' of the source 'streaming' is signed in again: its tiles play again"]
+        refused(node.finish_sign_in(&finish("family", &answer)).unwrap_err()),
+        (ErrorKind::Conflict, "not-begun".into())
     );
+    assert_eq!(
+        refused(node.begin_sign_in(&sign_in("guests")).unwrap_err()),
+        (ErrorKind::Validation, "unknown-account".into())
+    );
+    let elsewhere = BeginSignIn {
+        source: "catalogue".parse().unwrap(),
+        account: "family".into(),
+    };
+    assert_eq!(
+        refused(node.begin_sign_in(&elsewhere).unwrap_err()),
+        (ErrorKind::Validation, "unknown-account".into())
+    );
+    // The node hands on the address to open and what to bring back from there.
+    let begun = node.begin_sign_in(&sign_in("family")).unwrap();
+    assert_eq!(
+        serde_json::to_value(&begun).unwrap(),
+        json!({
+            "open": "https://sign-in.example/authorize?account=family",
+            "bring-back": "redirected-address",
+        })
+    );
+    // What is not the answer leaves the sign-in waiting and the account as it was; a refusal of the service ends
+    // the sign-in.
+    assert_eq!(
+        refused(
+            node.finish_sign_in(&finish("family", "something else"))
+                .unwrap_err()
+        ),
+        (ErrorKind::Validation, "not-the-answer".into())
+    );
+    assert_eq!(
+        refused(
+            node.finish_sign_in(&finish("family", Accounts::REFUSAL))
+                .unwrap_err()
+        ),
+        (ErrorKind::Permission, "refused-by-service".into())
+    );
+    assert_eq!(
+        refused(node.finish_sign_in(&finish("family", &answer)).unwrap_err()),
+        (ErrorKind::Conflict, "not-begun".into())
+    );
+    node.advance(Duration::from_millis(100));
+    assert_eq!(notices(&node), waits);
+    assert_eq!(
+        key(&plugins, SONG),
+        needs_sign_in(None, "First song", Live::Idle)
+    );
+    // What was brought back is in no line of the log.
+    let log = node.take_log();
+    assert_eq!(
+        log,
+        [
+            "a sign-in of the account 'family' of the source 'streaming' was begun",
+            "the sign-in of the account 'family' of the source 'streaming' was refused: the sign-in was not agreed \
+             to",
+        ]
+    );
+
+    // Begun again and finished with what the service sent back, the account is signed in: the answer names who
+    // signed in, and the tiles recover at the node's next step, without a restart and without waiting for the
+    // node to ask its sources in its own time.
+    node.begin_sign_in(&sign_in("family")).unwrap();
+    let finished = node.finish_sign_in(&finish("family", &answer)).unwrap();
+    assert_eq!(
+        serde_json::to_value(&finished).unwrap(),
+        json!({ "state": "signed-in", "who": "simulated family" })
+    );
+    node.advance(Duration::from_millis(100));
+    let log = node.take_log();
+    assert_eq!(
+        log,
+        [
+            "a sign-in of the account 'family' of the source 'streaming' was begun",
+            "the account 'family' of the source 'streaming' was signed in",
+            "the account 'family' of the source 'streaming' is signed in again: its tiles play again",
+        ]
+    );
+    assert!(log.iter().all(|line| !line.contains(&answer)));
+    assert_eq!(notices(&node), json!([]));
     assert_eq!(accounts(&node), streaming(true, true));
     assert_eq!(key(&plugins, SONGS), drawn(None, "Songs", Live::Idle));
     assert!(!said(&node, SONG).contains("authorisation needed"));
@@ -325,4 +472,77 @@ fn s_19_authorisation_expired() {
     press(&mut node, &plugins, SONGS);
     assert_eq!(said(&node, (0, 2)), "Second song");
     assert!(played(&press(&mut node, &plugins, (0, 2))));
+}
+
+/// Beside S-19: a source that could not keep an account's sign-in says so, and the node gives notice of it while it
+/// lasts, beside the notice of a sign-in whose day has come. An account that is signed out has its one notice.
+#[test]
+fn a_sign_in_that_is_not_kept_or_is_due_is_given_notice_of() {
+    let plugins = Simulators::default();
+    plugins.accounts.sign_in("family");
+    plugins.accounts.sign_in("kids");
+    let config = parse(STREAMING, "home.yaml").unwrap();
+    let mut node = Node::start(&config, &plugins, None).expect("the node starts");
+    node.use_clock(Box::new(Noon));
+    node.take_log();
+    let why = "the state folder cannot be written";
+    plugins.accounts.not_kept("kids", Some(why));
+    plugins.accounts.runs_out_at("kids", Some(NOON - 60));
+    node.advance(ACCOUNTS_EVERY);
+    // It is said in the log once, and stays a notice while it lasts.
+    let not_kept = "the sign-in of the account 'kids' of the source 'streaming' is not kept and ends when the node \
+                    stops: the state folder cannot be written";
+    assert_eq!(node.take_log(), [not_kept]);
+    node.advance(ACCOUNTS_EVERY);
+    assert_eq!(node.take_log(), [] as [&str; 0]);
+    let kinds = |node: &Node| -> Vec<(String, String)> {
+        (node.account_notices().notices.iter())
+            .map(|notice| {
+                let kind = serde_json::to_value(notice.kind).unwrap();
+                (notice.account.clone(), kind.as_str().unwrap().to_owned())
+            })
+            .collect()
+    };
+    let noticed = node.account_notices().notices;
+    assert_eq!(
+        kinds(&node),
+        [
+            ("kids".to_owned(), "sign-in-ends-soon".to_owned()),
+            ("kids".to_owned(), "sign-in-not-kept".to_owned()),
+        ]
+    );
+    assert_eq!(
+        (noticed[0].days, noticed[0].label.as_str()),
+        (Some(0), "kids")
+    );
+    assert!(noticed[0].message.contains("runs out within a day"));
+    assert_eq!(
+        noticed[1].message,
+        "the sign-in of the account 'kids' of the source 'streaming' is not kept and ends when the node stops: the \
+         state folder cannot be written"
+    );
+    plugins.accounts.run_out("kids");
+    node.advance(ACCOUNTS_EVERY);
+    assert_eq!(
+        kinds(&node),
+        [("kids".to_owned(), "authorisation-needed".to_owned())]
+    );
+    // A clock that is not synchronised says nothing of the days a sign-in has left.
+    plugins.accounts.sign_in("kids");
+    node.use_clock(Box::new(Unset));
+    node.advance(ACCOUNTS_EVERY);
+    assert_eq!(
+        kinds(&node),
+        [("kids".to_owned(), "sign-in-not-kept".to_owned())]
+    );
+    node.use_clock(Box::new(Noon));
+    plugins.accounts.not_kept("kids", None);
+    plugins.accounts.runs_out_at("kids", None);
+    node.take_log();
+    node.advance(ACCOUNTS_EVERY);
+    assert_eq!(kinds(&node), []);
+    assert_eq!(
+        node.take_log(),
+        ["the sign-in of the account 'kids' of the source 'streaming' is kept again"]
+    );
 }

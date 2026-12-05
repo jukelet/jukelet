@@ -59,6 +59,24 @@
         ],
         "type": "object"
       },
+      "BeginSignIn": {
+        "additionalProperties": false,
+        "description": "`account.sign-in.begin`: begins the sign-in of an account at its source's service, in place of one begun before\nfor it. Refused with `validation` for a source or an account the configuration does not have (`unknown-source`,\n`unknown-account`), and with `unavailable` for a source that has no sign-in (`not-supported`) or cannot begin one.",
+        "properties": {
+          "account": {
+            "description": "The account's key in the configuration.",
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "account"
+        ],
+        "type": "object"
+      },
       "Blocked": {
         "additionalProperties": false,
         "description": "`station.blocked`: the interactions a station blocked (S-09, F-RULE-5, D31 of the plan of 0.2): wrong PINs, the\nlocks they set and the presses refused while switching was locked, oldest first, as the node journals them with\nthe time service's time and its confidence (D104 of the plan of 0.3). A node keeps every one of the last 90 days\nand older ones only while it has no more than a thousand in all, and keeps them only with a state folder. `after`\ngives only those after a position an earlier answer gave; at most a hundred come in one answer.",
@@ -156,6 +174,16 @@
               "profile"
             ],
             "type": "object"
+          }
+        ]
+      },
+      "BringBack": {
+        "description": "What a person brings back from a service's pages to finish a sign-in.",
+        "oneOf": [
+          {
+            "const": "redirected-address",
+            "description": "The address the browser was sent to in the end, copied whole from its address bar. The page there need not\nopen: the address is what counts.",
+            "type": "string"
           }
         ]
       },
@@ -835,6 +863,28 @@
         ],
         "type": "object"
       },
+      "FinishSignIn": {
+        "additionalProperties": false,
+        "description": "`account.sign-in.finish`: finishes the sign-in begun for an account with what the person brought back.\n\nA source that asks its service answers `pending` first: the same command is sent again, a moment later, until\nthe answer is another. Refused with `validation` when what was brought back is not what the sign-in waits for\n(`not-the-answer`; the sign-in still waits) or the source or the account is not there; with `conflict` when no\nsign-in was begun or the one begun is over (`not-begun`); with `permission` when the service refuses the sign-in\nor the account (`refused-by-service`; it is begun again); and with `unavailable` when the service cannot be asked\nnow (`unreachable`, `rate-limited`; the same answer is sent again later).",
+        "properties": {
+          "account": {
+            "type": "string"
+          },
+          "answer": {
+            "description": "What the person brought back, as [`SignInBegun::bring_back`] says. It is a secret for a few minutes: the\nnode keeps it out of its log.",
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "account",
+          "answer"
+        ],
+        "type": "object"
+      },
       "Found": {
         "additionalProperties": false,
         "description": "A value of a behaviour at one place of the cascade.",
@@ -1165,6 +1215,87 @@
             "type": "string"
           }
         ]
+      },
+      "Notice": {
+        "additionalProperties": false,
+        "description": "One thing to know about an account of a source.",
+        "properties": {
+          "account": {
+            "description": "The account's key in the configuration.",
+            "type": "string"
+          },
+          "days": {
+            "description": "For `sign-in-ends-soon`, in how many whole days the sign-in runs out; 0 when the day has come.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/NoticeKind"
+          },
+          "label": {
+            "description": "What people call the account: the configuration's label, or its key.",
+            "type": "string"
+          },
+          "message": {
+            "description": "The notice in English, with what to do about it. Clients show their own text for the kind.",
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "source",
+          "account",
+          "label",
+          "message"
+        ],
+        "type": "object"
+      },
+      "NoticeKind": {
+        "oneOf": [
+          {
+            "const": "authorisation-needed",
+            "description": "The account is not signed in: its tiles say \"authorisation needed\" and play nothing until someone signs in\n(S-19).",
+            "type": "string"
+          },
+          {
+            "const": "sign-in-ends-soon",
+            "description": "The account's sign-in runs out soon, as far as its source knows: signing in again before then keeps its\ntiles playing.",
+            "type": "string"
+          },
+          {
+            "const": "sign-in-not-kept",
+            "description": "The source could not keep the account's sign-in: it holds while the node runs and ends when it stops.",
+            "type": "string"
+          }
+        ]
+      },
+      "Noticed": {
+        "additionalProperties": false,
+        "description": "The notices about accounts, in the order of their sources and accounts.",
+        "properties": {
+          "notices": {
+            "items": {
+              "$ref": "#/components/schemas/Notice"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "notices"
+        ],
+        "type": "object"
+      },
+      "Notices": {
+        "additionalProperties": false,
+        "description": "`account.notices`: what the node has to say about the accounts of its sources, for a person to act on.",
+        "type": "object"
       },
       "Now": {
         "additionalProperties": false,
@@ -2346,6 +2477,59 @@
         ],
         "type": "object"
       },
+      "SignInBegun": {
+        "additionalProperties": false,
+        "description": "A sign-in that was begun.",
+        "properties": {
+          "bring-back": {
+            "$ref": "#/components/schemas/BringBack",
+            "description": "What the person brings back from there for `account.sign-in.finish`."
+          },
+          "open": {
+            "description": "The address a person opens in a browser to sign in at the service.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "open",
+          "bring-back"
+        ],
+        "type": "object"
+      },
+      "SignInFinished": {
+        "additionalProperties": false,
+        "description": "What became of a sign-in that was to be finished.",
+        "properties": {
+          "state": {
+            "$ref": "#/components/schemas/SignInState"
+          },
+          "who": {
+            "description": "What the service calls who signed in, if it said and the account is signed in, so that a person sees whether\nit is the account they meant.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "type": "object"
+      },
+      "SignInState": {
+        "oneOf": [
+          {
+            "const": "pending",
+            "description": "The source is asking its service: the same command is sent again.",
+            "type": "string"
+          },
+          {
+            "const": "signed-in",
+            "description": "The account is signed in.",
+            "type": "string"
+          }
+        ]
+      },
       "Skipped": {
         "description": "Why a schedule did not fire.",
         "enum": [
@@ -2701,6 +2885,82 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/commands/account.sign-in.begin": {
+      "post": {
+        "operationId": "account.sign-in.begin",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BeginSignIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignInBegun"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "summary": "`account.sign-in.begin`: begins the sign-in of an account at its source's service, in place of one begun before for it"
+      }
+    },
+    "/api/v1/commands/account.sign-in.finish": {
+      "post": {
+        "operationId": "account.sign-in.finish",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FinishSignIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignInFinished"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "summary": "`account.sign-in.finish`: finishes the sign-in begun for an account with what the person brought back.  A source that asks its service answers `pending` first: the same command is sent again, a moment later, until the answer is another"
+      }
+    },
     "/api/v1/commands/config.change": {
       "post": {
         "operationId": "config.change",
@@ -3155,6 +3415,35 @@
           }
         },
         "summary": "`surface.press`: a key of a surface was pressed"
+      }
+    },
+    "/api/v1/queries/account.notices": {
+      "get": {
+        "operationId": "account.notices",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Noticed"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "summary": "`account.notices`: what the node has to say about the accounts of its sources, for a person to act on"
       }
     },
     "/api/v1/queries/behaviour.explain": {
