@@ -131,6 +131,12 @@ impl Identity {
         (self.sign_ins.get(&format!("{source}/{account}"))).map(String::as_str)
     }
 
+    /// The source and the account of every sign-in something is kept of, in the order of their names.
+    pub fn sign_ins(&self) -> impl Iterator<Item = (&str, &str)> {
+        // An account's key has no `/`, whatever the key of a source has.
+        (self.sign_ins.keys()).filter_map(|name| name.rsplit_once('/'))
+    }
+
     /// Keeps this of the sign-in of the account of a source, one line that is not empty, and writes the file.
     pub fn set_sign_in(&mut self, source: &str, account: &str, kept: &str) -> Result<(), String> {
         let name = format!("{source}/{account}");
@@ -382,6 +388,24 @@ impl SignIns {
         }
     }
 
+    /// The source and the account of every sign-in something is kept of, in the order of their names: those of
+    /// accounts and sources the configuration no longer has among them, which nothing else lists.
+    pub fn kept(&self) -> Result<Vec<(String, String)>, String> {
+        let owned = |(source, account): (&str, &str)| (source.to_owned(), account.to_owned());
+        match &self.0 {
+            Kept::File(folder) => Ok(Identity::open(folder)?.sign_ins().map(owned).collect()),
+            Kept::Memory(kept) => {
+                let kept = kept
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                Ok((kept.keys())
+                    .filter_map(|name| name.rsplit_once('/'))
+                    .map(owned)
+                    .collect())
+            }
+        }
+    }
+
     /// Keeps this of the sign-in, in place of what was kept.
     pub fn save(&self, source: &str, account: &str, text: &str) -> Result<(), String> {
         match &self.0 {
@@ -398,16 +422,18 @@ impl SignIns {
 
     /// Forgets the sign-in; none kept is no failure.
     pub fn clear(&self, source: &str, account: &str) -> Result<(), String> {
+        self.forget(source, account).map(drop)
+    }
+
+    /// Forgets the sign-in, and says whether one was kept.
+    pub fn forget(&self, source: &str, account: &str) -> Result<bool, String> {
         match &self.0 {
-            Kept::File(folder) => Identity::open(folder)?
-                .clear_sign_in(source, account)
-                .map(drop),
+            Kept::File(folder) => Identity::open(folder)?.clear_sign_in(source, account),
             Kept::Memory(kept) => {
                 let mut kept = kept
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                kept.remove(&format!("{source}/{account}"));
-                Ok(())
+                Ok(kept.remove(&format!("{source}/{account}")).is_some())
             }
         }
     }
@@ -530,7 +556,21 @@ mod tests {
             kept.load("spotify", "family"),
             Ok(Some("made-up-four".into()))
         );
-        kept.clear("spotify", "family").unwrap();
+        let named = |source: &str, account: &str| (source.to_owned(), account.to_owned());
+        assert_eq!(
+            kept.kept(),
+            Ok(vec![
+                named("other", "family"),
+                named("spotify", "family"),
+                named("spotify", "kids")
+            ])
+        );
+        assert_eq!(kept.forget("spotify", "family"), Ok(true));
+        assert_eq!(kept.forget("spotify", "family"), Ok(false));
+        assert_eq!(
+            kept.kept(),
+            Ok(vec![named("other", "family"), named("spotify", "kids")])
+        );
         assert_eq!(copy.load("spotify", "family"), Ok(None));
         assert_eq!(copy.load("spotify", "kids"), Ok(Some("made-up-two".into())));
     }

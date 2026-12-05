@@ -898,3 +898,96 @@ fn accounts_are_signed_in_through_a_running_node() {
     );
     drop(server);
 }
+
+/// What a program keeps of sign-ins, in memory; what is kept as `another-app` is of another app than its source's.
+struct Keeping(jukelet_host::identity::SignIns);
+
+impl jukelet_host::node::KeptSignIns for Keeping {
+    fn kept(&self) -> Result<Vec<jukelet_host::node::KeptSignIn>, String> {
+        Ok((self.0.kept()?.into_iter())
+            .map(|(source, account)| jukelet_host::node::KeptSignIn {
+                of_another_app: self.0.load(&source, &account)
+                    == Ok(Some("another-app".to_owned())),
+                source,
+                account,
+            })
+            .collect())
+    }
+
+    fn forget(&self, source: &str, account: &str) -> Result<bool, String> {
+        self.0.forget(source, account)
+    }
+}
+
+/// D181 through the program: the notices list each kept sign-in that nothing uses, with the command that removes
+/// it, and that command removes it.
+#[test]
+fn a_kept_sign_in_that_nothing_uses_is_listed_and_signed_out() {
+    let kept = jukelet_host::identity::SignIns::in_memory();
+    kept.save("streaming", "family", "made-up").unwrap();
+    kept.save("streaming", "kids", "another-app").unwrap();
+    kept.save("streaming", "guests", "made-up").unwrap();
+    kept.save("music", "family", "made-up").unwrap();
+    let at_node = kept.clone();
+    let server = jukelet_host::server::Server::start("127.0.0.1:0".parse().unwrap(), move |_| {
+        let config = jukelet_host::config::parse(STREAMING, "home.yaml").expect("valid");
+        let mut node = jukelet_host::node::Node::start(&config, &Service, None)?;
+        node.use_kept_sign_ins(Box::new(Keeping(at_node)));
+        Ok((
+            node,
+            Box::new(|_: &mut jukelet_host::node::Node| {}) as jukelet_host::server::Tick,
+        ))
+    })
+    .expect("the server starts");
+    let node = server.address().to_string();
+    let here = Path::new(".");
+    let unused = |out: &str| -> Vec<String> {
+        (out.lines())
+            .filter(|line| line.contains("that nothing uses"))
+            .map(str::to_owned)
+            .collect()
+    };
+    let (code, out, problems) = jukelet(here, &["accounts", "notices", "--node", &node]);
+    assert_eq!((code, problems.as_str()), (Some(0), ""), "{out}");
+    assert_eq!(
+        unused(&out),
+        [
+            "the node keeps a sign-in of the account 'family' of the source 'music' that nothing uses: the \
+             configuration has no source 'music'. It stays until it is removed: jukelet accounts sign-out music \
+             family",
+            "the node keeps a sign-in of the account 'guests' of the source 'streaming' that nothing uses: the \
+             source 'streaming' has no account 'guests' in the configuration. It stays until it is removed: \
+             jukelet accounts sign-out streaming guests",
+            "the node keeps a sign-in of the account 'kids' of the source 'streaming' that nothing uses: it is of \
+             another app at the service than the source 'streaming' runs with now, and the account is not signed \
+             in with it. It stays until the account is signed in again or it is removed: jukelet accounts \
+             sign-out streaming kids",
+        ]
+    );
+    // Nothing that is kept is said, and the line of such a notice is followed by no advice to sign in.
+    assert!(
+        !out.contains("made-up") && !out.contains("another-app"),
+        "{out}"
+    );
+    assert!(
+        !out.contains("sign in again: jukelet accounts sign-in music family"),
+        "{out}"
+    );
+
+    // The command of each notice removes what it names: the node itself where no source runs for it.
+    for (source, account) in [("music", "family"), ("streaming", "guests")] {
+        let out = ["accounts", "sign-out", source, account, "--node", &node];
+        let (code, said, problems) = jukelet(here, &out);
+        assert_eq!((code, problems.as_str()), (Some(0), ""), "{said}");
+        assert_eq!(kept.load(source, account), Ok(None));
+        // A second time there is nothing under these keys, and the configuration has no such account.
+        let (code, _, problems) = jukelet(here, &out);
+        assert_eq!(code, Some(1), "{problems}");
+    }
+    // The account the configuration names is signed out through its source.
+    let out = ["accounts", "sign-out", "streaming", "kids", "--node", &node];
+    let (code, said, problems) = jukelet(here, &out);
+    assert_eq!((code, problems.as_str()), (Some(0), ""), "{said}");
+    assert_eq!(kept.load("streaming", "family"), Ok(Some("made-up".into())));
+    drop(server);
+}

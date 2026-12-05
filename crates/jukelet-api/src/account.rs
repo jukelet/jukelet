@@ -107,9 +107,11 @@ pub enum SignInState {
 
 /// `account.sign-out`: signs an account out on the node. Its source forgets what it keeps of the sign-in, a sign-in
 /// under way for the account is over, and its tiles say "authorisation needed" until someone signs in again. An
-/// account that is not signed in is no failure. The service is not asked: what the person agreed to there stays
-/// until they take it back there. Refused as `account.sign-in.begin` is; `unavailable` with `not-forgotten` says
-/// that the account is signed out and that what was kept of it could not be taken away yet.
+/// account that is not signed in is no failure. It also takes a source and an account that the configuration no
+/// longer names, when the node still keeps a sign-in under them (`sign-in-kept-unused` of `account.notices`): what
+/// is kept is then removed. The service is not asked: what the person agreed to there stays until they take it back
+/// there. Refused as `account.sign-in.begin` is; `unavailable` with `not-forgotten` says that the account is signed
+/// out and that what was kept of it could not be taken away yet.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct SignOut {
@@ -175,6 +177,11 @@ pub enum NoticeKind {
     /// The account's sign-in runs out, and its source cannot say when: no `sign-in-ends-soon` will come before it
     /// does. The message says why and what gives the day.
     SignInEndUnknown,
+    /// The node keeps a sign-in under this source and account that nothing uses: the configuration no longer
+    /// names the account or the source, or the source runs with another app at the service than the one the
+    /// sign-in was made with. It is not removed by itself; `account.sign-out` with the same source and account
+    /// removes it. The notice names the keys only, nothing of what is kept.
+    SignInKeptUnused,
 }
 
 #[cfg(test)]

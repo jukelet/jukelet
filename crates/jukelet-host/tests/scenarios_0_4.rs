@@ -612,3 +612,135 @@ fn a_sign_in_that_is_not_kept_or_is_due_is_given_notice_of() {
         ["the sign-in of the account 'kids' of the source 'streaming' is kept again"]
     );
 }
+
+/// What a program keeps of sign-ins, as a test has it: the keys, and whether each is of another app.
+#[derive(Clone, Default)]
+struct Keeping(std::rc::Rc<std::cell::RefCell<Vec<jukelet_host::node::KeptSignIn>>>);
+
+impl Keeping {
+    fn keep(&self, source: &str, account: &str, of_another_app: bool) {
+        self.0.borrow_mut().push(jukelet_host::node::KeptSignIn {
+            source: source.into(),
+            account: account.into(),
+            of_another_app,
+        });
+    }
+
+    fn names(&self) -> Vec<String> {
+        (self.0.borrow().iter())
+            .map(|kept| format!("{}/{}", kept.source, kept.account))
+            .collect()
+    }
+}
+
+impl jukelet_host::node::KeptSignIns for Keeping {
+    fn kept(&self) -> Result<Vec<jukelet_host::node::KeptSignIn>, String> {
+        Ok(self.0.borrow().clone())
+    }
+
+    fn forget(&self, source: &str, account: &str) -> Result<bool, String> {
+        let mut kept = self.0.borrow_mut();
+        let before = kept.len();
+        kept.retain(|kept| kept.source != source || kept.account != account);
+        Ok(kept.len() < before)
+    }
+}
+
+/// D181: a sign-in the node keeps and nothing uses is listed, with the command that removes it, and removed when
+/// someone asks, never by itself. Nothing of what is kept is in the notice.
+#[test]
+fn a_kept_sign_in_that_nothing_uses_is_listed_and_removed_on_request() {
+    let plugins = Simulators::default();
+    plugins.accounts.sign_in("family");
+    plugins.accounts.sign_in("kids");
+    let config = parse(STREAMING, "home.yaml").unwrap();
+    let mut node = Node::start(&config, &plugins, None).expect("the node starts");
+    let keeping = Keeping::default();
+    node.use_kept_sign_ins(Box::new(keeping.clone()));
+    // What the accounts of the configuration use is not listed.
+    keeping.keep("streaming", "family", false);
+    keeping.keep("streaming", "kids", false);
+    assert_eq!(node.account_notices().notices, []);
+
+    // An account that was taken out, a source that was taken out or given another key, and what is kept for an
+    // account of another app than its source runs with now.
+    keeping.keep("streaming", "guests", false);
+    keeping.keep("music", "family", false);
+    keeping.0.borrow_mut()[1].of_another_app = true;
+    let noticed = node.account_notices().notices;
+    let said: Vec<_> = (noticed.iter())
+        .map(|notice| {
+            let kind = serde_json::to_value(notice.kind).unwrap();
+            assert_eq!(kind, "sign-in-kept-unused");
+            assert_eq!(notice.days, None);
+            (
+                format!("{}/{}", notice.source, notice.account),
+                notice.message.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        said,
+        [
+            (
+                "streaming/kids".to_owned(),
+                "the node keeps a sign-in of the account 'kids' of the source 'streaming' that nothing uses: it is \
+                 of another app at the service than the source 'streaming' runs with now, and the account is not \
+                 signed in with it. It stays until the account is signed in again or it is removed: jukelet \
+                 accounts sign-out streaming kids"
+            ),
+            (
+                "streaming/guests".to_owned(),
+                "the node keeps a sign-in of the account 'guests' of the source 'streaming' that nothing uses: the \
+                 source 'streaming' has no account 'guests' in the configuration. It stays until it is removed: \
+                 jukelet accounts sign-out streaming guests"
+            ),
+            (
+                "music/family".to_owned(),
+                "the node keeps a sign-in of the account 'family' of the source 'music' that nothing uses: the \
+                 configuration has no source 'music'. It stays until it is removed: jukelet accounts sign-out \
+                 music family"
+            ),
+        ]
+    );
+    // Nothing is removed by itself, however long the node runs.
+    node.advance(ACCOUNTS_EVERY * 4);
+    assert_eq!(keeping.names().len(), 4);
+    node.take_log();
+
+    // Signed out, each is removed: by the node itself where no source runs for it, and through its source where
+    // one does.
+    let out = |source: &str, account: &str| jukelet_api::account::SignOut {
+        source: source.parse().unwrap(),
+        account: account.into(),
+    };
+    assert_eq!(node.sign_out(&out("streaming", "guests")), Ok(()));
+    assert_eq!(node.sign_out(&out("music", "family")), Ok(()));
+    assert_eq!(keeping.names(), ["streaming/family", "streaming/kids"]);
+    assert_eq!(
+        node.take_log(),
+        [
+            "what was kept of the sign-in of the account 'guests' of the source 'streaming', which the \
+             configuration does not name, was removed",
+            "what was kept of the sign-in of the account 'family' of the source 'music', which the configuration \
+             does not name, was removed",
+        ]
+    );
+    // The account of the configuration is signed out by its source, which forgets what it keeps.
+    assert_eq!(node.sign_out(&out("streaming", "kids")), Ok(()));
+    assert_eq!(
+        node.take_log(),
+        ["the account 'kids' of the source 'streaming' was signed out"]
+    );
+    // Where nothing is kept, the refusal is the one of a source or an account that is not there.
+    for (source, account, reason) in [
+        ("streaming", "guests", "unknown-account"),
+        ("music", "family", "unknown-source"),
+    ] {
+        let refused = node.sign_out(&out(source, account)).unwrap_err();
+        assert_eq!(
+            (refused.kind, refused.reason.as_deref()),
+            (ErrorKind::Validation, Some(reason))
+        );
+    }
+}

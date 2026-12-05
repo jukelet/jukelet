@@ -1005,6 +1005,33 @@ impl Node {
     pub fn sign_out(&mut self, out: &SignOut) -> Result<(), Error> {
         use jukelet_plugin_api::types::Error as PluginError;
         let (source, account) = (&out.source, &out.account);
+        // A sign-in of an account, or of a whole source, that the configuration no longer names: no plugin runs
+        // for it, so what is kept of it is taken away by the node itself (D181).
+        let named = (self.config.sources.get(source))
+            .is_some_and(|written| written.accounts.keys().any(|key| key.as_str() == account));
+        if !named && let Some(kept) = &self.kept_sign_ins {
+            match kept.forget(&source.to_string(), account) {
+                Ok(true) => {
+                    (self.log).push(format!(
+                        "what was kept of the sign-in of the account '{account}' of the source '{source}', \
+                         which the configuration does not name, was removed"
+                    ));
+                    return Ok(());
+                }
+                // Nothing is kept under these keys: the refusal says what the configuration lacks.
+                Ok(false) => {}
+                Err(reason) => {
+                    return Err(Error {
+                        kind: ErrorKind::Unavailable,
+                        message: format!(
+                            "what is kept of the sign-in of the account '{account}' of the source '{source}' \
+                             could not be removed: {reason}"
+                        ),
+                        reason: Some("not-forgotten".into()),
+                    });
+                }
+            }
+        }
         let ended = self.account_of(source, account)?.end_auth(account.clone());
         if let Err(error @ (PluginError::NotSupported | PluginError::NotFound)) = &ended {
             return Err(unavailable_for(source, "sign an account out", error));
@@ -1108,6 +1135,51 @@ impl Node {
                     );
                 }
             }
+        }
+        // What is kept of sign-ins that nothing uses (D181). Nothing removes it by itself; each is listed until
+        // someone signs it out. What cannot be read now is not listed.
+        let kept = (self.kept_sign_ins.as_ref())
+            .and_then(|kept| kept.kept().ok())
+            .unwrap_or_default();
+        for kept in kept {
+            let Ok(source) = kept.source.parse::<ConfigKey>() else {
+                continue;
+            };
+            let written = self.config.sources.get(&source);
+            let named = written.and_then(|written| {
+                (written.accounts.iter()).find(|(key, _)| key.as_str() == kept.account)
+            });
+            let account = &kept.account;
+            let why = match (written, named) {
+                (None, _) => format!("the configuration has no source '{source}'"),
+                (Some(_), None) => {
+                    format!("the source '{source}' has no account '{account}' in the configuration")
+                }
+                (Some(_), Some(_)) if kept.of_another_app => format!(
+                    "it is of another app at the service than the source '{source}' runs with now, and the \
+                     account is not signed in with it"
+                ),
+                (Some(_), Some(_)) => continue,
+            };
+            // A sign-in of an account the configuration names replaces what is kept under its keys.
+            let until = match named {
+                Some(_) => "the account is signed in again or it is removed",
+                None => "it is removed",
+            };
+            let label = named
+                .and_then(|(_, document)| document.label.clone())
+                .unwrap_or_else(|| account.clone());
+            notices.push(Notice {
+                kind: NoticeKind::SignInKeptUnused,
+                source: source.clone(),
+                account: account.clone(),
+                label,
+                days: None,
+                message: format!(
+                    "the node keeps a sign-in of the account '{account}' of the source '{source}' that nothing \
+                     uses: {why}. It stays until {until}: jukelet accounts sign-out {source} {account}"
+                ),
+            });
         }
         Noticed { notices }
     }

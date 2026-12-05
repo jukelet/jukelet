@@ -47,7 +47,12 @@ pub fn notices(node: &str) -> Said {
     let mut out = String::new();
     for notice in &noticed.notices {
         let _ = writeln!(out, "{}", notice.message);
-        if notice.kind != jukelet_api::account::NoticeKind::SignInNotKept {
+        // What is not kept is mended at the node, and a kept sign-in that nothing uses names its own command.
+        use jukelet_api::account::NoticeKind;
+        if !matches!(
+            notice.kind,
+            NoticeKind::SignInNotKept | NoticeKind::SignInKeptUnused
+        ) {
             let _ = writeln!(
                 out,
                 "  sign in again: jukelet accounts sign-in {} {}",

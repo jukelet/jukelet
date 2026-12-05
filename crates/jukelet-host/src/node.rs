@@ -131,6 +131,30 @@ pub trait Plugins {
     ) -> Result<Box<dyn Surface>, String>;
 }
 
+/// A sign-in the program keeps something of (F-CFG-10), as the node is told of it: the keys it was kept under, and
+/// nothing of what is kept.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeptSignIn {
+    /// The key the source had in the configuration when the sign-in was kept.
+    pub source: String,
+    /// The key the account had there.
+    pub account: String,
+    /// Whether what is kept is of another app at the service than the source runs with now, so that the source
+    /// does not take it for a sign-in. Only the program that links the source's plugin can tell.
+    pub of_another_app: bool,
+}
+
+/// What the program keeps of sign-ins, whoever they are of (D181 of the plan of 0.4). The node asks it for the
+/// sign-ins that nothing uses, since no plugin runs for an account or a source that left the configuration, and
+/// has it forget one that a person asks to remove. The program that runs the node gives it one if it keeps
+/// sign-ins.
+pub trait KeptSignIns {
+    /// Every sign-in something is kept of.
+    fn kept(&self) -> Result<Vec<KeptSignIn>, String>;
+    /// Forgets what is kept of a sign-in; says whether something was kept.
+    fn forget(&self, source: &str, account: &str) -> Result<bool, String>;
+}
+
 /// What keeps the node's managed layer and changes it (ADR 0005). The program that runs the node gives it one
 /// if it has a place for the layer: changing the configuration needs the files and the plugins, which are the
 /// program's.
@@ -565,6 +589,8 @@ pub struct Node {
     store: Box<dyn Store>,
     /// The PINs of the profiles, kept in the node's state folder (D26); none without one.
     identity: Option<Arc<Identity>>,
+    /// What the program keeps of sign-ins, if it keeps any.
+    kept_sign_ins: Option<Box<dyn KeptSignIns>>,
     /// The answers of the PIN checks, which run one at a time on a thread of their own; whether one runs, and those
     /// that wait for it, in the order they were asked for: one for each station at most that the core still waits for.
     pins: (mpsc::Sender<Input>, mpsc::Receiver<Input>),
@@ -943,6 +969,7 @@ impl Node {
             core,
             store,
             identity: None,
+            kept_sign_ins: None,
             pins: mpsc::channel(),
             requests: mpsc::channel(),
             sending: Arc::default(),
@@ -1150,6 +1177,13 @@ impl Node {
             internet,
             unreached: self.away.iter().copied().collect(),
         });
+    }
+
+    /// Gives the node a view of the sign-ins the program keeps, so that `account.notices` lists those nothing
+    /// uses and `account.sign-out` removes one (D181). Without it the node knows the sign-ins of the accounts its
+    /// sources name only.
+    pub fn use_kept_sign_ins(&mut self, kept: Box<dyn KeptSignIns>) {
+        self.kept_sign_ins = Some(kept);
     }
 
     /// Gives the node the PINs of the profiles, which it checks when a device switches to a profile with one
