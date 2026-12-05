@@ -45,6 +45,19 @@ pub const SERVICE: &str = "spotify";
 /// is written anywhere; what the host keeps, and for how long, is the host's (D90).
 pub const REMEMBERED: u64 = 15 * 60;
 
+/// For how many seconds the host may keep what the service said of an item, and its picture, where they outlive the
+/// program: a day (D90). The service's terms allow temporary caching only.
+pub const KEPT_FOR: u32 = 24 * 60 * 60;
+
+/// What the service's terms ask of every item of the service (ADR 0021, Q-01; D169): no other sound over it, no
+/// use as an alarm, its title and whose it is shown where it plays, and its picture shown as it is given.
+pub const POLICY: ContentPolicy = ContentPolicy {
+    no_overlap: true,
+    no_alarm: true,
+    metadata_required: true,
+    artwork_as_given: true,
+};
+
 /// The most items the service gives in one request of a list, and of an artist's albums.
 const MOST: u32 = 50;
 const MOST_ALBUMS_OF_AN_ARTIST: u32 = 10;
@@ -253,7 +266,7 @@ fn released(value: &Value) -> Option<i64> {
 /// An item of the service with what every kind has; the kind's own is set by its maker.
 fn item(thing: Thing, value: &Value, kind: ItemKind) -> Option<Item> {
     Some(Item {
-        cache_for: None,
+        cache_for: Some(KEPT_FOR),
         external: thing.uri(key(value)?),
         title: name(value)?.to_owned(),
         subtitle: None,
@@ -264,11 +277,7 @@ fn item(thing: Thing, value: &Value, kind: ItemKind) -> Option<Item> {
         kind: Some(kind),
         number: None,
         released: None,
-        // The service's content is never played with another sound over it (ADR 0021, Q-01).
-        policy: ContentPolicy {
-            no_overlap: true,
-            ..ContentPolicy::default()
-        },
+        policy: POLICY,
         ancestors: Vec::new(),
     })
 }
