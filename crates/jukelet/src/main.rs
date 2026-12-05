@@ -3,7 +3,7 @@
 //! `jukelet config` reads the documents of a configuration from disk, as `jukeletd run` does, and needs no
 //! running node: `check` says whether they would be applied, `show` prints what they merge to, and `diff`
 //! lists what the managed layer overrides (ADR 0005). `jukelet status` asks a running node what it has,
-//! `jukelet matrix` which of its sources' items each of its outputs plays (F-OUT-5),
+//! `jukelet matrix` which of the items it knows of its sources each of its outputs plays (F-OUT-5),
 //! `jukelet counters reset` sets a count of a limit to 0 there (D108), and `jukelet rules log` prints what its rules
 //! did (D104).
 
@@ -33,8 +33,9 @@ Usage: jukelet config check <configuration> [--managed <file>]
                  is YAML too. With --origins, one line per value, with the document and line that says it.
   config diff    List what the managed file overrides in the configuration, value by value.
   status         Ask a running node for its surfaces and outputs and what they do now.
-  matrix         Ask a running node which of its sources' items each of its outputs plays, as their
-                 plugins declare, and why not where it plays none or only some.
+  matrix         Ask a running node which of the items it knows of its sources each of its outputs
+                 plays, and why not where it plays none or only some. The outputs are as their plugins
+                 declare; of a source it shows the items placed and listed, not all the source has.
   counters reset Set a profile's count of a counter to 0 for today on a running node, as when a parent
                  gives one more story.
   rules log      Print what the rules of a running node did, oldest first: what fired, what each action came

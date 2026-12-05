@@ -670,6 +670,29 @@ fn a_client_reads_and_switches_the_profile_of_a_station() {
     );
 }
 
+/// The matrix of sources and outputs over HTTP (F-OUT-5): what a running node answers for the household of these
+/// tests is the file that the command line's test prints from, so the two are tested against each other.
+#[test]
+fn a_client_reads_the_compatibility_matrix() {
+    let server = serve();
+    let at = server.address();
+    let matrix = get(at, "/api/v1/queries/node.compatibility");
+    assert_eq!(matrix.status, 200);
+    let written: Value = serde_json::from_str(include_str!("fixtures/compatibility.json"))
+        .expect("the fixture is JSON");
+    assert_eq!(matrix.json(), written);
+    assert_eq!(
+        get(at, "/api/v1/queries/node.compatibility?output=browser/tab").status,
+        400,
+        "it takes no parameters"
+    );
+    assert_eq!(
+        post(at, "/api/v1/queries/node.compatibility", json!({})).status,
+        405,
+        "a query is read, not sent"
+    );
+}
+
 #[test]
 fn a_client_learns_what_the_node_has_and_where_a_stream_is() {
     let server = serve();

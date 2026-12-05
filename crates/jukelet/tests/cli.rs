@@ -543,25 +543,41 @@ fn counters_reset_asks_the_node_and_says_what_it_answered() {
     );
 }
 
-/// `matrix` prints what `node.compatibility` answers: the sources, the outputs, the grid, and why not.
+/// What a node with two outputs and three sources answers `node.compatibility`.
+const MATRIX: &str = r#"{"sources":[{"source":"files","items":5,"undescribed":0,"forms":["local-file"]},{"source":"stream","items":3,"undescribed":2,"forms":["http-stream/https","service-uri/songs"]},{"source":"radio","items":0,"undescribed":0,"forms":[]},{"source":"shelf","items":0,"undescribed":1,"forms":[]}],"outputs":[{"output":"speaker/kitchen","services":[],"schemes":["http"],"local-files":false,"containers":["mp3"],"codecs":["mp3"]},{"output":"local/jack","services":["songs"],"schemes":["http","https"],"local-files":true,"containers":[],"codecs":[]}],"transformers":["file-server","stream-proxy"],"cells":[{"source":"files","output":"speaker/kitchen","plays":"some","playable":3,"opened":1,"through":["file-server"],"unplayable":[{"because":"encoding-not-supported","reason":"the output does not play the container ogg","items":1}]},{"source":"files","output":"local/jack","plays":"all","playable":5,"opened":0,"through":[],"unplayable":[]},{"source":"stream","output":"speaker/kitchen","plays":"none","playable":0,"opened":0,"through":[],"unplayable":[{"because":"service-not-supported","reason":"the output cannot play content of the service 'songs'","items":3}]},{"source":"stream","output":"local/jack","plays":"all","playable":3,"opened":0,"through":[],"unplayable":[]},{"source":"radio","output":"speaker/kitchen","plays":"unknown","playable":0,"opened":0,"through":[],"unplayable":[]},{"source":"radio","output":"local/jack","plays":"unknown","playable":0,"opened":0,"through":[],"unplayable":[]},{"source":"shelf","output":"speaker/kitchen","plays":"unknown","playable":0,"opened":0,"through":[],"unplayable":[]},{"source":"shelf","output":"local/jack","plays":"unknown","playable":0,"opened":0,"through":[],"unplayable":[]}]}"#;
+
+/// What every printed matrix starts with.
+fn matrix_head(node: &str) -> String {
+    format!(
+        "What the outputs of the node at {node} play of the items it knows of its sources.\n\
+         An output's line is what its plugin declares. A source's line is what the node knows of it now:\n\
+         the items its screens name and those listed lately, not all the source has.\n\n"
+    )
+}
+
+/// `matrix` prints what `node.compatibility` answers: the sources, the outputs, the grid, and why not. The answer
+/// printed here is one the API's types write, field for field.
 #[test]
 fn matrix_says_what_each_output_plays_of_each_source() {
-    let node = answering(&[(
-        "/api/v1/queries/node.compatibility",
-        "200 OK",
-        r#"{"sources":[{"source":"files","items":4,"forms":["local-file"]},{"source":"stream","items":3,"forms":["http-stream/https","service-uri/songs"]},{"source":"radio","items":0,"forms":[]}],"outputs":[{"output":"speaker/kitchen","services":[],"schemes":["http"],"local-files":false,"containers":["mp3"],"codecs":["mp3"]},{"output":"local/jack","services":["songs"],"schemes":["http","https"],"local-files":true,"containers":[],"codecs":[]}],"transformers":["file-server","stream-proxy"],"cells":[{"source":"files","output":"speaker/kitchen","plays":"some","playable":3,"through":["file-server"],"unplayable":[{"because":"encoding-not-supported","reason":"the output does not play the container ogg","items":1}]},{"source":"files","output":"local/jack","plays":"all","playable":4,"through":[],"unplayable":[]},{"source":"stream","output":"speaker/kitchen","plays":"none","playable":0,"through":[],"unplayable":[{"because":"service-not-supported","reason":"the output cannot play content of the service 'songs'","items":3}]},{"source":"stream","output":"local/jack","plays":"all","playable":3,"through":[],"unplayable":[]},{"source":"radio","output":"speaker/kitchen","plays":"unknown","playable":0,"through":[],"unplayable":[]},{"source":"radio","output":"local/jack","plays":"unknown","playable":0,"through":[],"unplayable":[]}]}"#,
-    )]);
+    let read: jukelet_api::node::Compatible = serde_json::from_str(MATRIX).unwrap();
+    assert_eq!(
+        serde_json::to_value(&read).unwrap(),
+        serde_json::from_str::<serde_json::Value>(MATRIX).unwrap(),
+        "the answer of the test is what a node writes"
+    );
+    let node = answering(&[("/api/v1/queries/node.compatibility", "200 OK", MATRIX)]);
     let here = Path::new(env!("CARGO_TARGET_TMPDIR"));
     let (code, out, problems) = jukelet(here, &["matrix", "--node", &node]);
     assert_eq!((code, problems.as_str()), (Some(0), ""), "{out}");
     assert_eq!(
         out,
-        format!(
-            "What the outputs of the node at {node} play of its sources, as their plugins declare.\n\n\
-             Sources:\n  \
-             files: 4 items as local-file\n  \
-             stream: 3 items as http-stream/https, service-uri/songs\n  \
-             radio: the node knows no item of it that can be played\n\n\
+        matrix_head(&node)
+            + "Sources:\n  \
+             files: 5 items known, as local-file\n  \
+             stream: 3 items known, as http-stream/https, service-uri/songs; 2 more placed, which the \
+             source has not described\n  \
+             radio: nothing of it is placed or listed\n  \
+             shelf: 1 item placed, which the source has not described\n\n\
              Outputs:\n  \
              speaker/kitchen: fetches http; services: none; reads no files of the node; containers: mp3; \
              codecs: mp3\n  \
@@ -569,15 +585,41 @@ fn matrix_says_what_each_output_plays_of_each_source() {
              codecs: none named\n\n\
              Transformers: file-server, stream-proxy\n\n\
              \x20         speaker/kitchen  local/jack\n  \
-             files   3 of 4           all\n  \
-             stream  none             all\n  \
-             radio   ?                ?\n\n  \
+             files   3 of 4           all 5\n  \
+             stream  none of 3        all 3\n  \
+             radio   ?                ?\n  \
+             shelf   ?                ?\n\n  \
              files on speaker/kitchen: through file-server\n  \
+             files on speaker/kitchen: 1 item opened and not played whole: a press plays or lists what is in it\n  \
              files on speaker/kitchen: 1 item not played: the output does not play the container ogg\n  \
              stream on speaker/kitchen: 3 items not played: the output cannot play content of the service \
              'songs'\n\n\
-             ?: the node knows no item of the source that can be played, so nothing can be said.\n"
-        )
+             ?: the node knows no item of the source that a press plays or refuses, so nothing can be said.\n"
+    );
+
+    // What a running node answers for the household of the host's tests, which the host's test of the server holds
+    // it to: the command line prints the answer of a real node.
+    let node = answering(&[(
+        "/api/v1/queries/node.compatibility",
+        "200 OK",
+        include_str!("../../jukelet-host/tests/fixtures/compatibility.json"),
+    )]);
+    let (code, out, problems) = jukelet(here, &["matrix", "--node", &node]);
+    assert_eq!((code, problems.as_str()), (Some(0), ""), "{out}");
+    assert_eq!(
+        out,
+        matrix_head(&node)
+            + "Sources:\n  \
+             catalogue: 3 items known, as http-stream/http, http-stream/https, service-uri/spotify; 1 more \
+             placed, which the source has not described\n\n\
+             Outputs:\n  \
+             browser/tab: fetches http, https; services: none; reads no files of the node; containers: none \
+             named; codecs: none named\n\n\
+             Transformers: none\n\n\
+             \x20            browser/tab\n  \
+             catalogue  2 of 3\n\n  \
+             catalogue on browser/tab: 1 item not played: the output cannot play content of the service \
+             'spotify'\n"
     );
 
     // A node that does not answer is said, and the program ends with 1.

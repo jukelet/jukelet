@@ -249,7 +249,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** `node.compatibility`: which of its sources' items each attached output plays (F-OUT-5) */
+        /** `node.compatibility`: which of the items the node knows of its sources each attached output plays (F-OUT-5, ADR 0015) */
         get: operations["node.compatibility"];
         put?: never;
         post?: never;
@@ -530,6 +530,12 @@ export interface components {
         };
         /** @description A source's items on an output. */
         Cell: {
+            /**
+             * Format: uint32
+             * @description How many of them are containers that the output does not play whole: a press on one plays or lists its
+             *     entries, so it is neither played nor refused, and its entries are counted once the node knows them.
+             */
+            opened: number;
             output: string;
             /**
              * Format: uint32
@@ -552,9 +558,12 @@ export interface components {
             edits: components["schemas"]["Edit"][];
         };
         /**
-         * @description `node.compatibility`: which of its sources' items each attached output plays (F-OUT-5). The answer is made from
-         *     what the plugins declare and from nothing else: the forms the sources offer their items in, the forms the outputs
-         *     say they accept, and the transformers the node runs (ADR 0015).
+         * @description `node.compatibility`: which of the items the node knows of its sources each attached output plays (F-OUT-5,
+         *     ADR 0015). An output's side is what it declared that it accepts, and the transformers are those the node runs. A
+         *     source declares nothing of its own: its side is the forms of the items the node knows of it now, those the
+         *     configuration names and those the source listed for a screen that is still kept, so it is a sample that grows and
+         *     shrinks as lists are shown and forgotten, and it says nothing of a source of which the node knows no item. Nothing
+         *     in the answer depends on which connection is away.
          */
         Compatibility: Record<string, never>;
         /** @description The matrix of sources and outputs. */
@@ -897,7 +906,7 @@ export interface components {
             name: string;
         };
         /** @description Why an output does not play an item (ADR 0015). */
-        NotPlayableBecause: "service-not-supported" | "encoding-not-supported" | "no-accepted-form" | "no-forms";
+        NotPlayableBecause: "service-not-supported" | "encoding-not-supported" | "no-accepted-form";
         Now: {
             item: string;
             /** @description The profile that owns the session: the one that was active on the station when it started (F-SES-1). */
@@ -932,11 +941,9 @@ export interface components {
         };
         /** @description What an output declared that it accepts. */
         OutputAccepts: {
+            /** @description The codecs it plays. A stream or a file that names another is not accepted; one that names none is. */
             codecs: string[];
-            /**
-             * @description The containers and the codecs it plays. A stream or a file that names another is not accepted; one that names
-             *     none is.
-             */
+            /** @description The containers it plays. A stream or a file that names another is not accepted; one that names none is. */
             containers: string[];
             /** @description Whether it reads files of the node. */
             "local-files": boolean;
@@ -1288,7 +1295,7 @@ export interface components {
             refuses: boolean;
             source: string;
         };
-        /** @description What a source offers, as far as the node knows its items. */
+        /** @description What a source offers, as far as the node knows its items: a sample, not a declaration of the source. */
         SourceOffers: {
             /**
              * @description The kinds of forms among them, each once, in the order of the words: `http-stream/http`,
@@ -1302,6 +1309,13 @@ export interface components {
              */
             items: number;
             source: string;
+            /**
+             * Format: uint32
+             * @description How many items of it the configuration names that the node knows nothing of: the source does not have them,
+             *     or could not describe them yet. With `items` at 0 it tells a source whose items could not be described from
+             *     one of which nothing is placed.
+             */
+            undescribed: number;
         };
         /**
          * @description `station.start-mode`: make a mode the active one of a station, in place of the one active there, as a rule's
@@ -1385,7 +1399,7 @@ export interface components {
             because: components["schemas"]["NotPlayableBecause"];
             /** Format: uint32 */
             items: number;
-            /** @description The reason in words, as the log says it when a press on such an item is refused. */
+            /** @description The reason in words, as the refusal of a press on such an item says it. */
             reason: string;
         };
         /** @description The profiles that use a screen, in the order of their keys. */

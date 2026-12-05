@@ -1,0 +1,38 @@
+{
+  "sources": [
+    {
+      "source": "catalogue",
+      "items": 3,
+      "undescribed": 1,
+      "forms": ["http-stream/http", "http-stream/https", "service-uri/spotify"]
+    }
+  ],
+  "outputs": [
+    {
+      "output": "browser/tab",
+      "services": [],
+      "schemes": ["http", "https"],
+      "local-files": false,
+      "containers": [],
+      "codecs": []
+    }
+  ],
+  "transformers": [],
+  "cells": [
+    {
+      "source": "catalogue",
+      "output": "browser/tab",
+      "plays": "some",
+      "playable": 2,
+      "opened": 0,
+      "through": [],
+      "unplayable": [
+        {
+          "because": "service-not-supported",
+          "reason": "the output cannot play content of the service 'spotify'",
+          "items": 1
+        }
+      ]
+    }
+  ]
+}

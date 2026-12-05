@@ -1,7 +1,10 @@
 //! The JSON form of the API. These documents are the contract: a change here is a change for every client.
 
 use jukelet_api::error::{Error, ErrorKind};
-use jukelet_api::node::{Described, Overview};
+use jukelet_api::node::{
+    Cell, Compatibility, Compatible, Described, NotPlayableBecause, OutputAccepts, Overview, Plays,
+    SourceOffers, Unplayable,
+};
 use jukelet_api::playback::{Now, NowPlaying, Playing, State, Stop};
 use jukelet_api::stream::{Event, Message, Subscribe, Topic};
 use jukelet_api::surface::{Gesture, Key, Live, Press, Screen, Shown};
@@ -287,6 +290,105 @@ fn stopping_and_the_stream_of_a_browser_output() {
     })
     .unwrap();
     assert!(without.get("stream").is_none(), "{without}");
+}
+
+#[test]
+fn the_compatibility_matrix() {
+    assert_eq!(
+        (Compatibility::NAME, Compatibility::KIND),
+        ("node.compatibility", Kind::Query)
+    );
+    is_written_as(&Compatibility {}, json!({}));
+    assert!(serde_json::from_value::<Compatibility>(json!({ "output": "local/jack" })).is_err());
+    let words = |words: &[&str]| {
+        words
+            .iter()
+            .map(|word| (*word).to_owned())
+            .collect::<Vec<_>>()
+    };
+    let matrix = Compatible {
+        sources: vec![SourceOffers {
+            source: "files".parse().unwrap(),
+            items: 4,
+            undescribed: 1,
+            forms: words(&["local-file", "service-uri/songs"]),
+        }],
+        outputs: vec![OutputAccepts {
+            output: "speaker/kitchen".parse().unwrap(),
+            services: Vec::new(),
+            schemes: words(&["http"]),
+            local_files: false,
+            containers: words(&["mp3"]),
+            codecs: words(&["mp3"]),
+        }],
+        transformers: words(&["file-server"]),
+        cells: vec![Cell {
+            source: "files".parse().unwrap(),
+            output: "speaker/kitchen".parse().unwrap(),
+            plays: Plays::Some,
+            playable: 1,
+            opened: 1,
+            through: words(&["file-server"]),
+            unplayable: vec![
+                Unplayable {
+                    because: NotPlayableBecause::EncodingNotSupported,
+                    reason: "the output does not play the container ogg".into(),
+                    items: 1,
+                },
+                Unplayable {
+                    because: NotPlayableBecause::ServiceNotSupported,
+                    reason: "the output cannot play content of the service 'songs'".into(),
+                    items: 1,
+                },
+            ],
+        }],
+    };
+    is_written_as(
+        &matrix,
+        json!({
+            "sources": [{
+                "source": "files", "items": 4, "undescribed": 1,
+                "forms": ["local-file", "service-uri/songs"],
+            }],
+            "outputs": [{
+                "output": "speaker/kitchen", "services": [], "schemes": ["http"], "local-files": false,
+                "containers": ["mp3"], "codecs": ["mp3"],
+            }],
+            "transformers": ["file-server"],
+            "cells": [{
+                "source": "files", "output": "speaker/kitchen", "plays": "some", "playable": 1, "opened": 1,
+                "through": ["file-server"],
+                "unplayable": [
+                    {
+                        "because": "encoding-not-supported",
+                        "reason": "the output does not play the container ogg", "items": 1,
+                    },
+                    {
+                        "because": "service-not-supported",
+                        "reason": "the output cannot play content of the service 'songs'", "items": 1,
+                    },
+                ],
+            }],
+        }),
+    );
+    for (plays, word) in [
+        (Plays::All, "all"),
+        (Plays::Some, "some"),
+        (Plays::None, "none"),
+        (Plays::Unknown, "unknown"),
+    ] {
+        is_written_as(&plays, json!(word));
+    }
+    is_written_as(
+        &NotPlayableBecause::NoAcceptedForm,
+        json!("no-accepted-form"),
+    );
+    // A reason that no cell can have, and a field the answer does not have, are not read.
+    assert!(serde_json::from_value::<NotPlayableBecause>(json!("no-forms")).is_err());
+    assert!(
+        serde_json::from_value::<Unplayable>(json!({ "because": "no-accepted-form", "items": 1 }))
+            .is_err()
+    );
 }
 
 #[test]
