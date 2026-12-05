@@ -21,6 +21,11 @@ const ZONE_GROUP_TOPOLOGY: Service = Service {
     control: "/ZoneGroupTopology/Control",
 };
 
+const MUSIC_SERVICES: Service = Service {
+    urn: "urn:schemas-upnp-org:service:MusicServices:1",
+    control: "/MusicServices/Control",
+};
+
 struct Service {
     urn: &'static str,
     control: &'static str,
@@ -66,6 +71,9 @@ pub fn transport_state(host: &str) -> Result<String, Failed> {
 pub struct PositionInfo {
     pub elapsed_ms: Option<u64>,
     pub duration_ms: Option<u64>,
+    /// The URI of the track the speaker plays, which for an entry of its queue is the entry's and not the queue's;
+    /// none when the speaker names none.
+    pub track_uri: Option<String>,
 }
 
 pub fn position_info(host: &str) -> Result<PositionInfo, Failed> {
@@ -77,6 +85,7 @@ pub fn position_info(host: &str) -> Result<PositionInfo, Failed> {
             .as_deref()
             .and_then(millis)
             .filter(|duration| *duration > 0),
+        track_uri: field("TrackURI").filter(|uri| !uri.is_empty()),
     })
 }
 
@@ -90,6 +99,145 @@ pub fn play_uri(host: &str, uri: &str, metadata: &str) -> Result<(), Failed> {
         &[("CurrentURI", uri), ("CurrentURIMetaData", metadata)],
     )?;
     action(host, &AV_TRANSPORT, "Play", &[("Speed", "1")]).map(drop)
+}
+
+/// The name of the Spotify service in a service URI (ADR 0015), and as a speaker lists it among its services.
+pub const SPOTIFY: &str = "spotify";
+const SPOTIFY_LISTED: &str = "Spotify";
+
+/// The type a speaker has for the Spotify service where it does not say: that of most regions. A speaker lists the
+/// service with an identifier, and the type is that identifier times 256 plus 7.
+pub const SPOTIFY_TYPE: u32 = 2311;
+
+/// An item of a service as a speaker takes it into its queue.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Queued {
+    /// The URI to enqueue.
+    pub uri: String,
+    /// Its DIDL-Lite metadata, which names the service by its type and no account: the speaker plays the item
+    /// with the account it holds at the service.
+    pub metadata: String,
+    /// What the URI of the track the speaker then plays contains, for an item that is one track; none for an
+    /// item that is many, whose tracks the speaker names itself.
+    pub track: Option<String>,
+}
+
+/// The form a speaker takes a Spotify item in: `uri` is the service's own, as `spotify:track:…`; a track, an
+/// episode, an album, a playlist and a show have one. None for anything else.
+pub fn spotify_item(uri: &str, service_type: u32, title: &str) -> Option<Queued> {
+    let mut parts = uri.split(':');
+    let (Some(SPOTIFY), Some(kind), Some(key), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return None;
+    };
+    if key.is_empty()
+        || !key
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric())
+    {
+        return None;
+    }
+    // What controllers of the speaker send for each kind: a track and an episode as an item, the rest as a
+    // container that the speaker fills its queue from.
+    let (prefix, id, class, one) = match kind {
+        "track" | "episode" => ("", "00032020", "object.item.audioItem.musicTrack", true),
+        "album" => (
+            "x-rincon-cpcontainer:1004206c",
+            "1004206c",
+            "object.container.album.musicAlbum",
+            false,
+        ),
+        "playlist" | "show" => (
+            "x-rincon-cpcontainer:1006206c",
+            "1006206c",
+            "object.container.playlistContainer",
+            false,
+        ),
+        _ => return None,
+    };
+    let encoded = format!("{SPOTIFY}%3a{kind}%3a{key}");
+    let metadata = format!(
+        "<DIDL-Lite xmlns:dc=\"http://purl.org/dc/elements/1.1/\" \
+         xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\" \
+         xmlns:r=\"urn:schemas-rinconnetworks-com:metadata-1-0/\" \
+         xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\">\
+         <item id=\"{id}{encoded}\" parentID=\"-1\" restricted=\"true\"><dc:title>{}</dc:title>\
+         <upnp:class>{class}</upnp:class>\
+         <desc id=\"cdudn\" nameSpace=\"urn:schemas-rinconnetworks-com:metadata-1-0/\">\
+         SA_RINCON{service_type}_X_#Svc{service_type}-0-Token</desc></item></DIDL-Lite>",
+        xml::escape(title)
+    );
+    Some(Queued {
+        uri: format!("{prefix}{encoded}"),
+        metadata,
+        track: one.then(|| encoded.clone()),
+    })
+}
+
+/// The URI of a speaker's own queue, which its transport is pointed at to play what is in it.
+pub fn queue_uri(udn: &str) -> String {
+    format!("x-rincon-queue:{udn}#0")
+}
+
+/// Whether the URI of a track a speaker plays is that of the item handed over as `track`, however the speaker
+/// writes the colons of the service's URI.
+pub fn is_track(track_uri: &str, track: &str) -> bool {
+    let plain = |text: &str| text.replace("%3A", ":").replace("%3a", ":");
+    plain(track_uri).contains(&plain(track))
+}
+
+/// Empties the speaker's queue, puts an item of a service into it and plays the queue from its first entry. `udn`
+/// is the speaker's own. A speaker that does not have the service, or no account at it, refuses the item.
+pub fn play_queue(host: &str, udn: &str, uri: &str, metadata: &str) -> Result<(), Failed> {
+    empty_queue(host)?;
+    action(
+        host,
+        &AV_TRANSPORT,
+        "AddURIToQueue",
+        &[
+            ("EnqueuedURI", uri),
+            ("EnqueuedURIMetaData", metadata),
+            ("DesiredFirstTrackNumberEnqueued", "0"),
+            ("EnqueueAsNext", "0"),
+        ],
+    )?;
+    action(
+        host,
+        &AV_TRANSPORT,
+        "SetAVTransportURI",
+        &[("CurrentURI", &queue_uri(udn)), ("CurrentURIMetaData", "")],
+    )?;
+    action(
+        host,
+        &AV_TRANSPORT,
+        "Seek",
+        &[("Unit", "TRACK_NR"), ("Target", "1")],
+    )?;
+    action(host, &AV_TRANSPORT, "Play", &[("Speed", "1")]).map(drop)
+}
+
+/// Empties the speaker's queue, as a test on a real speaker does when it is done.
+pub fn empty_queue(host: &str) -> Result<(), Failed> {
+    action(host, &AV_TRANSPORT, "RemoveAllTracksFromQueue", &[]).map(drop)
+}
+
+/// The type the speaker has for the Spotify service, from the services it lists; none when it lists no such
+/// service. The list is of what the speaker offers, not of what its household has added.
+pub fn spotify_type(host: &str) -> Result<Option<u32>, Failed> {
+    let reply = action(host, &MUSIC_SERVICES, "ListAvailableServices", &[])?;
+    let listed = xml::find(&reply, "AvailableServiceDescriptorList")
+        .map(|element| element.text())
+        .ok_or_else(|| Failed(format!("{host}: ListAvailableServices lists no services")))?;
+    Ok(spotify_type_of(&listed))
+}
+
+/// The type of the Spotify service in a speaker's list of services.
+pub fn spotify_type_of(listed: &str) -> Option<u32> {
+    xml::elements(listed, "Service")
+        .find(|service| service.attribute("Name").as_deref() == Some(SPOTIFY_LISTED))
+        .and_then(|service| service.attribute("Id")?.parse::<u32>().ok())
+        .and_then(|id| id.checked_mul(256)?.checked_add(7))
 }
 
 /// The URI the speaker was last handed, by anyone. For a radio station it is the URI as handed over, whereas the
@@ -290,6 +438,101 @@ mod tests {
         assert!(didl("Bajka", false).contains("object.item.audioItem.musicTrack"));
         let title = xml::find(&radio, "title").unwrap().text();
         assert_eq!(title, "Rock & Roll <Trójka>");
+    }
+
+    #[test]
+    fn an_item_of_the_service_is_handed_over_as_controllers_do() {
+        let track = spotify_item("spotify:track:madeUpTrack1", 2311, "Rock & Roll").unwrap();
+        assert_eq!(track.uri, "spotify%3atrack%3amadeUpTrack1");
+        assert_eq!(
+            track.track.as_deref(),
+            Some("spotify%3atrack%3amadeUpTrack1")
+        );
+        assert!(
+            track
+                .metadata
+                .contains("<item id=\"00032020spotify%3atrack%3amadeUpTrack1\"")
+        );
+        assert!(
+            track
+                .metadata
+                .contains("<dc:title>Rock &amp; Roll</dc:title>")
+        );
+        assert!(
+            track
+                .metadata
+                .contains(">SA_RINCON2311_X_#Svc2311-0-Token</desc>")
+        );
+        let episode = spotify_item("spotify:episode:madeUpEpisode1", 3079, "").unwrap();
+        assert_eq!(episode.uri, "spotify%3aepisode%3amadeUpEpisode1");
+        assert!(
+            episode
+                .metadata
+                .contains(">SA_RINCON3079_X_#Svc3079-0-Token</desc>")
+        );
+        // What holds many tracks is a container, whose tracks the speaker names itself.
+        let album = spotify_item("spotify:album:madeUpAlbum1", 2311, "").unwrap();
+        assert_eq!(
+            album.uri,
+            "x-rincon-cpcontainer:1004206cspotify%3aalbum%3amadeUpAlbum1"
+        );
+        assert!(album.metadata.contains("object.container.album.musicAlbum"));
+        assert_eq!(album.track, None);
+        for many in ["spotify:playlist:madeUpList1", "spotify:show:madeUpShow1"] {
+            let queued = spotify_item(many, 2311, "").unwrap();
+            assert!(
+                queued
+                    .uri
+                    .starts_with("x-rincon-cpcontainer:1006206cspotify%3a"),
+                "{many}"
+            );
+            assert!(
+                queued
+                    .metadata
+                    .contains("object.container.playlistContainer")
+            );
+        }
+        for not in [
+            "spotify:artist:madeUpArtist1",
+            "spotify:track:",
+            "spotify:track:made up",
+            "spotify:track:madeUp:more",
+            "tidal:track:madeUpTrack1",
+            "spotify:track:made%3aUp",
+            "",
+        ] {
+            assert_eq!(spotify_item(not, 2311, ""), None, "{not}");
+        }
+        assert_eq!(
+            queue_uri("RINCON_000E58A0B1C201400"),
+            "x-rincon-queue:RINCON_000E58A0B1C201400#0"
+        );
+        // The speaker names the track it plays with the service's scheme of its own, and with more after it.
+        let playing = "x-sonos-spotify:spotify%3atrack%3amadeUpTrack1?sid=9&flags=8232&sn=1";
+        assert!(is_track(playing, track.track.as_deref().unwrap()));
+        assert!(is_track(
+            &playing.replace("%3a", "%3A"),
+            "spotify%3atrack%3amadeUpTrack1"
+        ));
+        assert!(!is_track(playing, "spotify%3atrack%3amadeUpTrack2"));
+    }
+
+    #[test]
+    fn the_type_of_the_service_is_read_from_the_speakers_list() {
+        let listed = "<Services SchemaVersion=\"1\">\
+            <Service Id=\"254\" Name=\"TuneIn\" Version=\"1.1\"><Policy Auth=\"Anonymous\"/></Service>\
+            <Service Id=\"9\" Name=\"Spotify\" Version=\"1.1\"><Policy Auth=\"AppLink\"/></Service>\
+            </Services>";
+        assert_eq!(spotify_type_of(listed), Some(2311));
+        assert_eq!(
+            spotify_type_of(&listed.replace("\"9\"", "\"12\"")),
+            Some(3079)
+        );
+        assert_eq!(
+            spotify_type_of(&listed.replace("Spotify", "Spotify Kids")),
+            None
+        );
+        assert_eq!(spotify_type_of(""), None);
     }
 
     #[test]

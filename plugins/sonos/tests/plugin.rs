@@ -2,7 +2,7 @@
 //! asks them.
 
 use jukelet_plugin_api::output::{Device, NowPlaying, Output, PlayRequest, Position, Transport};
-use jukelet_plugin_api::types::{Encoding, Error, HttpStream, LocalFile, PlayableForm};
+use jukelet_plugin_api::types::{Encoding, Error, HttpStream, LocalFile, PlayableForm, ServiceUri};
 use jukelet_plugin_sonos::Sonos;
 use jukelet_plugin_sonos::events::{Granted, Notified, Service};
 use jukelet_plugin_sonos::http::Failed;
@@ -49,6 +49,20 @@ struct Speaker {
     lags: bool,
     /// The state it moves to after its next answer, when it lags.
     pending: Option<String>,
+    /// Its queue: the URI and the metadata of each entry.
+    queue: Vec<(String, String)>,
+    /// How often its queue was emptied.
+    emptied: usize,
+    /// The URI of the track it plays, as it says it; none while it plays a stream.
+    track_uri: Option<String>,
+    /// The identifier it lists the Spotify service with, if it offers the service.
+    spotify: Option<u32>,
+    /// Whether it says which services it offers.
+    lists_services: bool,
+    /// How many items of a service it still refuses to take into its queue.
+    refuses_items: u8,
+    /// How many starts of its queue it still takes and stays stopped after.
+    stays_stopped: u8,
 }
 
 impl Speaker {
@@ -106,6 +120,13 @@ impl Speakers {
             subscribes: true,
             lags: false,
             pending: None,
+            queue: Vec::new(),
+            emptied: 0,
+            track_uri: None,
+            spotify: Some(9),
+            lists_services: true,
+            refuses_items: 0,
+            stays_stopped: 0,
         };
         self.0.lock().unwrap().insert(host.into(), speaker);
     }
@@ -175,8 +196,57 @@ impl Network for Speakers {
             }
             .into();
             speaker.elapsed_ms = 0;
+            speaker.track_uri = None;
         });
         Ok(())
+    }
+
+    /// The queue is emptied first, whatever comes of the item; an item of a container plays as its first track,
+    /// which the speaker names itself.
+    fn play_queue(&self, host: &str, udn: &str, uri: &str, metadata: &str) -> Result<(), Failed> {
+        self.answering(host)?;
+        self.with(host, |speaker| {
+            assert_eq!(
+                udn, speaker.description.udn,
+                "the queue is the speaker's own"
+            );
+            speaker.queue.clear();
+            speaker.emptied += 1;
+            if speaker.refuses_items > 0 {
+                speaker.refuses_items -= 1;
+                return Err(Failed(format!(
+                    "{host}: AddURIToQueue failed with UPnP error 800"
+                )));
+            }
+            speaker.queue.push((uri.into(), metadata.into()));
+            speaker.uri = speaker::queue_uri(udn);
+            speaker.metadata = String::new();
+            speaker.elapsed_ms = 0;
+            if speaker.stays_stopped > 0 {
+                speaker.stays_stopped -= 1;
+                speaker.state = "STOPPED".into();
+                return Ok(());
+            }
+            speaker.track_uri = Some(match uri.strip_prefix("x-rincon-cpcontainer:") {
+                Some(_) => {
+                    "x-sonos-spotify:spotify%3atrack%3amadeUpFirstOfMany?sid=9&flags=8232&sn=1"
+                        .into()
+                }
+                None => format!("x-sonos-spotify:{uri}?sid=9&flags=8232&sn=1"),
+            });
+            speaker.state = "TRANSITIONING".into();
+            Ok(())
+        })
+    }
+
+    fn spotify_type(&self, host: &str) -> Result<Option<u32>, Failed> {
+        let speaker = self.answering(host)?;
+        match speaker.lists_services {
+            true => Ok(speaker.spotify.map(|id| id * 256 + 7)),
+            false => Err(Failed(format!(
+                "{host}: ListAvailableServices failed with status 500"
+            ))),
+        }
     }
 
     fn stop(&self, host: &str) -> Result<(), Failed> {
@@ -326,6 +396,7 @@ impl Network for Speakers {
         Ok(PositionInfo {
             elapsed_ms: Some(speaker.elapsed_ms),
             duration_ms: None,
+            track_uri: speaker.track_uri,
         })
     }
 }
@@ -1530,4 +1601,385 @@ fn a_station_that_does_not_open_again_after_going_on_has_ended() {
         room.tick();
     }
     assert_eq!(states_of(&mut room, 5).last(), Some(&Transport::Stopped));
+}
+
+fn spotify(uri: &str) -> PlayableForm {
+    PlayableForm::ServiceUri(ServiceUri {
+        service: "spotify".into(),
+        uri: uri.into(),
+    })
+}
+
+fn transports(reported: &[Reported]) -> Vec<Transport> {
+    (reported.iter())
+        .filter_map(|report| match report {
+            Reported::TransportChanged { state, .. } => Some(*state),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Every speaker says that it plays the Spotify service's items (row D2 of 0.4, D88): an item is put into the
+/// speaker's queue in the speaker's form, which names the service by the speaker's type of it and no account, and
+/// the queue is played.
+#[test]
+fn an_item_of_the_spotify_service_is_put_into_the_speakers_queue_and_played() {
+    let mut room = room(&[]);
+    for device in room.plugin.devices().unwrap() {
+        assert_eq!(device.accepts.services, ["spotify"], "{}", device.id);
+    }
+    room.host.take();
+    room.plugin
+        .play(
+            "salon".into(),
+            request(7, spotify("spotify:track:madeUpTrack1")),
+        )
+        .unwrap();
+    for _ in 0..3 {
+        room.tick();
+    }
+    room.speakers.with("192.168.1.38", |speaker| {
+        assert_eq!(speaker.uri, "x-rincon-queue:RINCON_192168138#0");
+        let [(uri, metadata)] = &speaker.queue[..] else {
+            panic!("one entry: {:?}", speaker.queue);
+        };
+        assert_eq!(uri, "spotify%3atrack%3amadeUpTrack1");
+        assert!(
+            metadata.contains("<dc:title>Trójka &amp; co</dc:title>"),
+            "{metadata}"
+        );
+        assert!(
+            metadata.contains(">SA_RINCON2311_X_#Svc2311-0-Token<"),
+            "{metadata}"
+        );
+        assert_eq!(speaker.emptied, 1);
+    });
+    let reported = room.host.take();
+    assert_eq!(
+        transports(&reported),
+        [Transport::Transitioning, Transport::Playing]
+    );
+    assert!(
+        reported.contains(&Reported::PositionChanged {
+            device: "salon".into(),
+            play: 7,
+            position: Position {
+                elapsed_ms: 1000,
+                duration_ms: None
+            },
+        }),
+        "{reported:?}"
+    );
+
+    // An episode is an item as a track is; an album, a playlist and a show are containers the speaker fills its
+    // queue from. The speaker's type of the service is the one it lists.
+    room.speakers
+        .with("192.168.1.40", |speaker| speaker.spotify = Some(12));
+    let forms = [
+        (
+            "spotify:episode:madeUpEpisode1",
+            "spotify%3aepisode%3amadeUpEpisode1",
+        ),
+        (
+            "spotify:album:madeUpAlbum1",
+            "x-rincon-cpcontainer:1004206cspotify%3aalbum%3amadeUpAlbum1",
+        ),
+        (
+            "spotify:playlist:madeUpList1",
+            "x-rincon-cpcontainer:1006206cspotify%3aplaylist%3amadeUpList1",
+        ),
+        (
+            "spotify:show:madeUpShow1",
+            "x-rincon-cpcontainer:1006206cspotify%3ashow%3amadeUpShow1",
+        ),
+    ];
+    for (number, (item, queued)) in forms.into_iter().enumerate() {
+        let play = 10 + number as u64;
+        room.plugin
+            .play("pokoj-mii".into(), request(play, spotify(item)))
+            .unwrap();
+        for _ in 0..3 {
+            room.tick();
+        }
+        room.speakers.with("192.168.1.40", |speaker| {
+            assert_eq!(speaker.queue.len(), 1, "{item}");
+            assert_eq!(speaker.queue[0].0, queued);
+            assert!(
+                speaker.queue[0]
+                    .1
+                    .contains(">SA_RINCON3079_X_#Svc3079-0-Token<")
+            );
+        });
+        let reported = room.host.take();
+        assert!(
+            reported.contains(&Reported::TransportChanged {
+                device: "pokoj-mii".into(),
+                play,
+                state: Transport::Playing
+            }),
+            "{item}: {reported:?}"
+        );
+    }
+
+    // What the speaker has no form for is not taken, nor an item of another service.
+    for form in [
+        spotify("spotify:artist:madeUpArtist1"),
+        spotify("spotify:track:"),
+        spotify("https://open.spotify.example/track/madeUpTrack1"),
+        PlayableForm::ServiceUri(ServiceUri {
+            service: "tidal".into(),
+            uri: "spotify:track:madeUpTrack1".into(),
+        }),
+    ] {
+        assert_eq!(
+            room.plugin.play("salon".into(), request(1, form.clone())),
+            Err(Error::NotSupported),
+            "{form:?}"
+        );
+    }
+}
+
+/// An item of the service starts at a position as a stream does: it is played, and moved once it plays (a speaker
+/// that is moved before it is told to play does not start). It is paused and gone on with as the speaker does it.
+#[test]
+fn an_item_of_the_service_starts_where_it_was_left_and_is_paused_and_gone_on_with() {
+    let mut room = room(&[]);
+    room.host.take();
+    let mut later = request(7, spotify("spotify:episode:madeUpEpisode1"));
+    later.start_ms = 600_000;
+    room.plugin.play("salon".into(), later).unwrap();
+    room.speakers.with("192.168.1.38", |speaker| {
+        assert_eq!(speaker.seeks, [] as [u64; 0], "not before it plays");
+    });
+    for _ in 0..4 {
+        room.tick();
+    }
+    room.speakers.with("192.168.1.38", |speaker| {
+        assert_eq!(speaker.seeks, [600_000]);
+    });
+    let positions: Vec<u64> = (room.host.take().into_iter())
+        .filter_map(|report| match report {
+            Reported::PositionChanged { position, .. } => Some(position.elapsed_ms),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        !positions.is_empty() && positions.iter().all(|at| *at >= 600_000),
+        "{positions:?}"
+    );
+
+    room.plugin.pause("salon".into()).unwrap();
+    room.tick();
+    room.tick();
+    assert_eq!(transports(&room.host.take()), [Transport::Paused]);
+    room.speakers.with("192.168.1.38", |speaker| {
+        assert_eq!(speaker.state, "PAUSED_PLAYBACK");
+        assert_eq!(speaker.emptied, 1, "the queue is left as it is");
+    });
+    room.plugin.resume("salon".into()).unwrap();
+    room.tick();
+    room.tick();
+    let reported = room.host.take();
+    assert_eq!(transports(&reported)[0], Transport::Playing, "{reported:?}");
+    room.speakers.with("192.168.1.38", |speaker| {
+        assert_eq!(
+            speaker.seeks,
+            [600_000],
+            "it goes on where the speaker paused"
+        );
+        assert_eq!(speaker.emptied, 1);
+    });
+}
+
+/// A speaker may take the commands of a start and stay stopped. An item of the service that has not begun after
+/// `OPENING` is handed over once more; if it does not begin then either, the request ends.
+#[test]
+fn a_start_of_an_item_of_the_service_that_does_not_begin_is_tried_once_more() {
+    let mut room = room(&[]);
+    room.host.take();
+    room.plugin.take_log();
+    room.speakers
+        .with("192.168.1.38", |speaker| speaker.stays_stopped = 1);
+    room.plugin
+        .play(
+            "salon".into(),
+            request(7, spotify("spotify:track:madeUpTrack1")),
+        )
+        .unwrap();
+    for _ in 0..4 {
+        room.tick();
+    }
+    assert_eq!(transports(&room.host.take()), [Transport::Transitioning]);
+    room.speakers
+        .with("192.168.1.38", |speaker| assert_eq!(speaker.emptied, 1));
+    for _ in 0..4 {
+        room.tick();
+    }
+    room.speakers
+        .with("192.168.1.38", |speaker| assert_eq!(speaker.emptied, 2));
+    let reported = room.host.take();
+    assert_eq!(transports(&reported), [Transport::Playing], "{reported:?}");
+    let log = room.plugin.take_log();
+    assert_eq!(
+        log,
+        ["the speaker 'salon' did not begin within 5 s and was handed the request once more"]
+    );
+
+    // One that stays stopped after the second start too has ended, and is not handed over a third time.
+    let mut stubborn = crate::room(&[]);
+    stubborn.host.take();
+    stubborn
+        .speakers
+        .with("192.168.1.38", |speaker| speaker.stays_stopped = 9);
+    stubborn
+        .plugin
+        .play(
+            "salon".into(),
+            request(8, spotify("spotify:track:madeUpTrack1")),
+        )
+        .unwrap();
+    for _ in 0..14 {
+        stubborn.tick();
+    }
+    let reported = stubborn.host.take();
+    assert_eq!(
+        transports(&reported),
+        [Transport::Transitioning, Transport::Stopped],
+        "{reported:?}"
+    );
+    stubborn
+        .speakers
+        .with("192.168.1.38", |speaker| assert_eq!(speaker.emptied, 2));
+}
+
+/// A speaker that refuses the item is handed it once more at once; one that refuses it again does not play the
+/// service, as one whose household has not added it, and the log says why. A speaker that offers no such service
+/// is not handed anything, and one that does not say what it offers is handed the item with the type of most
+/// regions.
+#[test]
+fn an_item_the_speaker_refuses_is_handed_over_once_more_and_then_ends() {
+    let mut room = room(&[]);
+    room.host.take();
+    room.plugin.take_log();
+    room.speakers
+        .with("192.168.1.38", |speaker| speaker.refuses_items = 1);
+    room.plugin
+        .play(
+            "salon".into(),
+            request(7, spotify("spotify:track:madeUpTrack1")),
+        )
+        .unwrap();
+    for _ in 0..3 {
+        room.tick();
+    }
+    assert_eq!(
+        transports(&room.host.take()),
+        [Transport::Transitioning, Transport::Playing]
+    );
+
+    room.speakers
+        .with("192.168.1.38", |speaker| speaker.refuses_items = 2);
+    room.plugin
+        .play(
+            "salon".into(),
+            request(8, spotify("spotify:track:madeUpTrack2")),
+        )
+        .unwrap();
+    room.tick();
+    let reported = room.host.take();
+    // The request before is over, and so is this one.
+    assert_eq!(
+        transports(&reported),
+        [Transport::Stopped, Transport::Stopped],
+        "{reported:?}"
+    );
+    assert_eq!(
+        room.plugin.take_log(),
+        [
+            "the speaker 'salon' did not take the request: 192.168.1.38: AddURIToQueue failed with UPnP error 800"
+        ]
+    );
+
+    room.speakers
+        .with("192.168.1.40", |speaker| speaker.spotify = None);
+    room.plugin
+        .play(
+            "pokoj-mii".into(),
+            request(9, spotify("spotify:track:madeUpTrack1")),
+        )
+        .unwrap();
+    room.tick();
+    assert_eq!(transports(&room.host.take()), [Transport::Stopped]);
+    assert_eq!(
+        room.plugin.take_log(),
+        [
+            "the speaker 'pokoj-mii' did not take the request: 192.168.1.40: the speaker offers no Spotify service"
+        ]
+    );
+    room.speakers
+        .with("192.168.1.40", |speaker| assert_eq!(speaker.emptied, 0));
+
+    room.speakers
+        .with("192.168.1.40", |speaker| speaker.lists_services = false);
+    room.plugin
+        .play(
+            "pokoj-mii".into(),
+            request(10, spotify("spotify:track:madeUpTrack1")),
+        )
+        .unwrap();
+    room.tick();
+    room.speakers.with("192.168.1.40", |speaker| {
+        assert!(
+            speaker.queue[0]
+                .1
+                .contains(">SA_RINCON2311_X_#Svc2311-0-Token<")
+        );
+    });
+}
+
+/// Someone who fills the speaker's queue with something else has taken the speaker, though its transport still
+/// plays the queue: Jukelet's request is over. So it is when the speaker is handed another URI.
+#[test]
+fn another_track_in_the_queue_or_another_uri_ends_the_request_of_an_item_of_the_service() {
+    let mut room = room(&[]);
+    room.plugin
+        .play(
+            "salon".into(),
+            request(7, spotify("spotify:track:madeUpTrack1")),
+        )
+        .unwrap();
+    for _ in 0..3 {
+        room.tick();
+    }
+    room.host.take();
+    room.speakers.with("192.168.1.38", |speaker| {
+        speaker.track_uri =
+            Some("x-sonos-spotify:spotify%3atrack%3amadeUpElse?sid=9&flags=8232&sn=1".into());
+    });
+    room.tick();
+    assert_eq!(transports(&room.host.take()), [Transport::Stopped]);
+
+    // The tracks of a container are the speaker's to name: whichever plays, the request goes on.
+    room.plugin
+        .play(
+            "salon".into(),
+            request(8, spotify("spotify:album:madeUpAlbum1")),
+        )
+        .unwrap();
+    for _ in 0..3 {
+        room.tick();
+    }
+    room.host.take();
+    room.speakers.with("192.168.1.38", |speaker| {
+        speaker.track_uri = Some(
+            "x-sonos-spotify:spotify%3atrack%3amadeUpSecondOfMany?sid=9&flags=8232&sn=1".into(),
+        );
+    });
+    room.tick();
+    assert_eq!(transports(&room.host.take()), [] as [Transport; 0]);
+    room.speakers.with("192.168.1.38", |speaker| {
+        speaker.uri = "x-sonos-vli:RINCON_192168138:2,spotify:madeupsession".into();
+    });
+    room.tick();
+    assert_eq!(transports(&room.host.take()), [Transport::Stopped]);
 }
