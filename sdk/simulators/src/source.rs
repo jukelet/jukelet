@@ -216,6 +216,36 @@ impl Accounts {
     }
 }
 
+/// How a simulated source's service limits it, for a test to set while the source is in use: a copy is a hand on the
+/// same limit. While a wait is set, the source answers every call that would ask its service `rate-limited` with
+/// that many seconds, as a service that answers "too many requests" does; what it says of its accounts and its
+/// sign-ins it knows without the service, and answers.
+#[derive(Debug, Clone, Default)]
+pub struct Throttle {
+    wait: Rc<Cell<u32>>,
+    asked: Rc<Cell<u64>>,
+}
+
+impl Throttle {
+    /// The service asks to wait `seconds` from now on, at every call; 0 lifts the limit.
+    pub fn wait(&self, seconds: u32) {
+        self.wait.set(seconds);
+    }
+
+    /// How many calls reached the source that would ask its service, limited or not.
+    pub fn asked(&self) -> u64 {
+        self.asked.get()
+    }
+
+    fn pass(&self) -> Result<(), Error> {
+        self.asked.set(self.asked.get() + 1);
+        match self.wait.get() {
+            0 => Ok(()),
+            seconds => Err(Error::RateLimited(seconds)),
+        }
+    }
+}
+
 /// One entry of a simulated catalogue: an item with the forms it can be played in and what is inside it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Node {
@@ -354,6 +384,7 @@ impl Node {
 pub struct SimulatedSource {
     roots: Vec<Node>,
     accounts: Accounts,
+    throttle: Throttle,
 }
 
 impl SimulatedSource {
@@ -363,12 +394,18 @@ impl SimulatedSource {
         Self {
             roots,
             accounts: Accounts::default(),
+            throttle: Throttle::default(),
         }
     }
 
     /// The same source as a service with these accounts, which the caller keeps a hand on.
     pub fn with_accounts(self, accounts: Accounts) -> Self {
         Self { accounts, ..self }
+    }
+
+    /// The same source behind a service that may limit it, which the caller keeps a hand on.
+    pub fn with_throttle(self, throttle: Throttle) -> Self {
+        Self { throttle, ..self }
     }
 
     fn find(&self, id: &str) -> Result<&Node, Error> {
@@ -378,6 +415,11 @@ impl SimulatedSource {
     /// The entry `id` with the entries it is inside of, the nearest first.
     fn locate(&self, id: &str) -> Result<(&Node, Vec<ExternalId>), Error> {
         self.signed_in()?;
+        self.placed(id)
+    }
+
+    /// As [`Self::locate`], for a call that has passed the service's limit and its sign-in.
+    fn placed(&self, id: &str) -> Result<(&Node, Vec<ExternalId>), Error> {
         let found = (self.roots.iter())
             .find_map(|root| root.find(id))
             .ok_or(Error::NotFound)?;
@@ -389,8 +431,10 @@ impl SimulatedSource {
         }
     }
 
-    /// Nothing, or that the service needs a sign-in to answer.
+    /// Nothing, or that the service asks to wait, or needs a sign-in to answer. Every call that would ask the service
+    /// passes here once.
     fn signed_in(&self) -> Result<(), Error> {
+        self.throttle.pass()?;
         match self.accounts.any_signed_in() {
             true => Ok(()),
             false => Err(Error::AuthorisationNeeded),
@@ -400,7 +444,7 @@ impl SimulatedSource {
     /// The entry a node of the tree stands for, with the entries it is inside of.
     fn branch(&self, key: &str) -> Result<(&Node, Vec<ExternalId>), Error> {
         self.signed_in()?;
-        self.locate(key)
+        self.placed(key)
             .ok()
             .filter(|(node, _)| node.is_branch())
             .ok_or(Error::NotFound)
