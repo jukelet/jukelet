@@ -3,11 +3,13 @@
 //! `jukelet config` reads the documents of a configuration from disk, as `jukeletd run` does, and needs no
 //! running node: `check` says whether they would be applied, `show` prints what they merge to, and `diff`
 //! lists what the managed layer overrides (ADR 0005). `jukelet status` asks a running node what it has,
+//! `jukelet matrix` which of its sources' items each of its outputs plays (F-OUT-5),
 //! `jukelet counters reset` sets a count of a limit to 0 there (D108), and `jukelet rules log` prints what its rules
 //! did (D104).
 
 mod config;
 mod counters;
+mod matrix;
 mod rules;
 mod status;
 
@@ -20,6 +22,7 @@ Usage: jukelet config check <configuration> [--managed <file>]
        jukelet config show [--effective] <configuration> [--managed <file>] [--origins]
        jukelet config diff <configuration> --managed <file>
        jukelet status [--node <host:port>]
+       jukelet matrix [--node <host:port>]
        jukelet counters reset <counter> --profile <profile> [--node <host:port>]
        jukelet rules log [--station <station>] [--rule <rule>] [--node <host:port>]
        jukelet --version
@@ -30,6 +33,8 @@ Usage: jukelet config check <configuration> [--managed <file>]
                  is YAML too. With --origins, one line per value, with the document and line that says it.
   config diff    List what the managed file overrides in the configuration, value by value.
   status         Ask a running node for its surfaces and outputs and what they do now.
+  matrix         Ask a running node which of its sources' items each of its outputs plays, as their
+                 plugins declare, and why not where it plays none or only some.
   counters reset Set a profile's count of a counter to 0 for today on a running node, as when a parent
                  gives one more story.
   rules log      Print what the rules of a running node did, oldest first: what fired, what each action came
@@ -58,6 +63,9 @@ enum Command {
         managed: PathBuf,
     },
     Status {
+        node: String,
+    },
+    Matrix {
         node: String,
     },
     RulesLog {
@@ -105,6 +113,16 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
                 }
             }
             Ok(Command::Status { node })
+        }
+        Some("matrix") => {
+            let mut node = "127.0.0.1:7878".to_string();
+            while let Some(argument) = arguments.next() {
+                match argument {
+                    "--node" => node = arguments.next().ok_or("--node needs a value")?.into(),
+                    other => return Err(format!("matrix has no argument '{other}'")),
+                }
+            }
+            Ok(Command::Matrix { node })
         }
         Some("counters") => {
             match arguments.next() {
@@ -236,6 +254,7 @@ fn main() -> ExitCode {
         }) => config::show(&files, managed.as_deref(), origins),
         Ok(Command::Diff { files, managed }) => config::diff(&files, &managed),
         Ok(Command::Status { node }) => status::status(&node),
+        Ok(Command::Matrix { node }) => matrix::matrix(&node),
         Ok(Command::ResetCounter {
             counter,
             profile,
@@ -334,6 +353,16 @@ mod tests {
             Ok(Command::Status {
                 node: "127.0.0.1:7878".into()
             })
+        );
+        assert_eq!(
+            command("matrix --node 127.0.0.1:9000"),
+            Ok(Command::Matrix {
+                node: "127.0.0.1:9000".into()
+            })
+        );
+        assert_eq!(
+            command("matrix all"),
+            Err("matrix has no argument 'all'".into())
         );
         assert_eq!(
             command("status --node 127.0.0.1:9000"),
