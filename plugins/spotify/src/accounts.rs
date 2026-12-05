@@ -156,8 +156,8 @@ impl Accounts {
             ));
         }
         Ok(Self {
-            libraries: (accounts.iter())
-                .map(|(_, account)| library(account.client()))
+            libraries: (accounts.iter().enumerate())
+                .map(|(number, (_, account))| library(account.client()).numbered(number))
                 .collect(),
             accounts,
             default: default.to_owned(),

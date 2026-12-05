@@ -231,6 +231,8 @@ pub struct Spotify {
     dropped: Arc<AtomicBool>,
     /// Whether the shelf of audiobooks is among the roots.
     audiobooks: bool,
+    /// The name of the worker's thread.
+    thread: String,
 }
 
 impl core::fmt::Debug for Spotify {
@@ -263,7 +265,16 @@ impl Spotify {
             worker: None,
             dropped: Arc::default(),
             audiobooks: false,
+            thread: "jukelet-spotify".into(),
         }
+    }
+
+    /// Names the worker's thread with a number, for a source that has a library for each of several accounts: by
+    /// its place among them and not by the account's key, which is the household's own word.
+    #[must_use]
+    pub fn numbered(mut self, number: usize) -> Self {
+        self.thread = format!("jukelet-spotify-{number}");
+        self
     }
 
     /// Shows the shelf of audiobooks among the roots. The service has audiobooks in a few markets only and does
@@ -345,7 +356,7 @@ impl Spotify {
             let shared = self.shared.clone();
             let dropped = self.dropped.clone();
             std::thread::Builder::new()
-                .name("jukelet-spotify".into())
+                .name(self.thread.clone())
                 .spawn(move || {
                     // Ends when the source, which holds the other end, is dropped.
                     for (question, generation) in questions {
