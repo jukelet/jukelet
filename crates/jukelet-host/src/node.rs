@@ -2879,11 +2879,11 @@ impl Node {
             device.map(|(device, (_, keys))| (device.clone(), *keys))
         });
         let Some((device, grid)) = found else { return };
-        let drawn: Vec<(usize, Image, String)> = (keys.iter())
+        let drawn: Vec<(usize, Image, String, bool)> = (keys.iter())
             .map(|&index| {
                 let profile = profile_of(self.station_shown_on(surface), grid.image_width);
                 let (image, hash) = self.draw(&tiles[index], profile);
-                (index, image, hash)
+                (index, image, hash, self.shows_as_given(&tiles[index]))
             })
             .collect();
         let (shift, background) = (self.station_shown_on(surface).shift, self.theme.background);
@@ -2895,7 +2895,7 @@ impl Node {
         let mut log = Vec::new();
         let taken = self.taken.entry(surface).or_default();
         taken.resize(tiles.len(), None);
-        for (index, image, hash) in drawn {
+        for (index, image, hash, given) in drawn {
             let row = (index / usize::from(grid.columns)) as u8;
             let column = (index % usize::from(grid.columns)) as u8;
             let image = for_device(image, shift, background);
@@ -2913,7 +2913,7 @@ impl Node {
                 .get_mut(&surface)
                 .and_then(|shown| shown.keys.get_mut(index))
             {
-                *key = api::key(&tiles[index], hash);
+                *key = api::key(&tiles[index], hash, given);
             }
         }
         self.log.extend(log);
@@ -5040,12 +5040,13 @@ impl Node {
             }
             return;
         }
-        let drawn: Vec<(Image, String)> = (tiles.iter())
+        let drawn: Vec<((Image, String), bool)> = (tiles.iter())
             .map(|tile| {
-                self.draw(
+                let drawn = self.draw(
                     tile,
                     profile_of(self.station_shown_on(surface), keys.image_width),
-                )
+                );
+                (drawn, self.shows_as_given(tile))
             })
             .collect();
         let (shift, background) = (self.station_shown_on(surface).shift, self.theme.background);
@@ -5057,8 +5058,8 @@ impl Node {
         let mut shown = Vec::with_capacity(tiles.len());
         let mut taken = self.taken.remove(&surface).unwrap_or_default();
         taken.resize(tiles.len(), None);
-        for (index, (tile, (image, hash))) in tiles.iter().zip(drawn).enumerate() {
-            shown.push(api::key(tile, hash.clone()));
+        for (index, (tile, ((image, hash), given))) in tiles.iter().zip(drawn).enumerate() {
+            shown.push(api::key(tile, hash.clone(), given));
             let sent = (hash, shift);
             if taken[index].as_ref() == Some(&sent) {
                 continue;
@@ -5206,6 +5207,19 @@ impl Node {
             }
         };
         self.pictures.ask_artwork(item, origin);
+    }
+
+    /// Whether the image of the tile, drawn now, has a picture that is shown as given: the tile's icon is one, and the
+    /// node has the picture. A tile whose picture is not had yet is drawn without it.
+    fn shows_as_given(&mut self, tile: &Tile) -> bool {
+        match &tile.icon {
+            Some(Icon::Picture {
+                image,
+                as_given: true,
+                ..
+            }) => self.pictures.get(image).is_some(),
+            _ => false,
+        }
     }
 
     /// The image of a tile at a size and the hash of its pixels, drawn once and then kept.
@@ -5501,10 +5515,11 @@ impl Node {
     }
 }
 
-/// The render profile of a key of `size` pixels on a surface of `station`: its hidden edge. The station's shift is
-/// not part of it; it moves only what a device is sent (see [`for_device`]).
+/// The render profile of a key of `size` pixels on a surface of `station`: its hidden edge, and its shift. The
+/// shift is not drawn: it moves only what a device is sent (see [`for_device`]), and the renderer knows it so that
+/// a picture shown as given keeps clear of what the device cuts.
 fn profile_of(station: &Station, size: u16) -> Profile {
-    Profile::hiding(size, station.hidden_edge)
+    Profile::hiding(size, station.hidden_edge).moved_by(station.shift.right, station.shift.down)
 }
 
 /// How many HTTP requests of rules may be on their way at once; one more is not sent, and the log says so.

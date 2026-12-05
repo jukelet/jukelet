@@ -100,9 +100,9 @@ pub struct Key {
     /// The key does something of its own for a double press (F-ACT-7). A client sends a single click on such a key as
     /// a press only once the window of a double press has passed without a second one, and two as a double press.
     pub double_press: bool,
-    /// The tile shows a picture that its source lets be shown only as given (the policy `artwork-as-given` of the
-    /// item): the image has it whole with nothing over it, and a client that shows the image lays nothing over it
-    /// either, no shade and no mark.
+    /// The image of the tile has a picture that its source lets be shown only as given (the policy
+    /// `artwork-as-given` of the item): whole, with nothing over it, and a client that shows the image lays nothing
+    /// over it either, no shade and no mark. Not said while the image has no picture, as before the node has it.
     #[serde(default, skip_serializing_if = "core::ops::Not::not")]
     pub artwork_as_given: bool,
 }

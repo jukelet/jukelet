@@ -1448,8 +1448,8 @@ pub(super) fn hash(image: &Image) -> String {
         .collect()
 }
 
-/// A key of a screen as the API describes it.
-pub(super) fn key(tile: &Tile, hash: String) -> Key {
+/// A key of a screen as the API describes it; `given` when its image has a picture that is shown as given.
+pub(super) fn key(tile: &Tile, hash: String, given: bool) -> Key {
     let live = Live::from(tile.live);
     // The tile in words. A tile with an icon only has no words yet; the emoji stands in until tiles carry a
     // name for assistive technology, also the one a picture gives to stand in for it. A picture alone has none.
@@ -1505,7 +1505,7 @@ pub(super) fn key(tile: &Tile, hash: String) -> Key {
         live,
         text,
         double_press: tile.double_press,
-        artwork_as_given: matches!(tile.icon, Some(Icon::Picture { as_given: true, .. })),
+        artwork_as_given: given,
     }
 }
 

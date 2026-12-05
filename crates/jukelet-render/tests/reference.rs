@@ -156,6 +156,49 @@ fn cases() -> Vec<(&'static str, Tile, Option<Picture>)> {
             Some(painting()),
         ),
         (
+            "picture-as-given-badge-alone",
+            given(
+                "",
+                Live::Idle,
+                vec![badge(BadgeKind::Favourite, Corner::TopRight)],
+            ),
+            Some(painting()),
+        ),
+        // A series with a long name and its count: the least room an ordinary tile leaves a picture.
+        (
+            "picture-as-given-count-long-label",
+            given(
+                "Baśnie braci Grimm i inne opowieści",
+                Live::Idle,
+                vec![badge(
+                    BadgeKind::Count {
+                        done: 12,
+                        total: 120,
+                    },
+                    Corner::TopRight,
+                )],
+            ),
+            Some(painting()),
+        ),
+        (
+            "picture-as-given-count-and-badge",
+            given(
+                "Kind of Blue",
+                Live::Idle,
+                vec![
+                    badge(BadgeKind::InProgress, Corner::TopLeft),
+                    badge(
+                        BadgeKind::Count {
+                            done: 12,
+                            total: 120,
+                        },
+                        Corner::TopRight,
+                    ),
+                ],
+            ),
+            Some(painting()),
+        ),
+        (
             "picture-as-given-starting",
             given("", Live::Starting, Vec::new()),
             Some(painting()),

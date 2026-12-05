@@ -938,9 +938,9 @@ export interface components {
         /** @description What one key shows. */
         Key: {
             /**
-             * @description The tile shows a picture that its source lets be shown only as given (the policy `artwork-as-given` of the
-             *     item): the image has it whole with nothing over it, and a client that shows the image lays nothing over it
-             *     either, no shade and no mark.
+             * @description The image of the tile has a picture that its source lets be shown only as given (the policy
+             *     `artwork-as-given` of the item): whole, with nothing over it, and a client that shows the image lays nothing
+             *     over it either, no shade and no mark. Not said while the image has no picture, as before the node has it.
              */
             "artwork-as-given"?: boolean;
             /**

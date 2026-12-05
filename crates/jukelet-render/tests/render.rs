@@ -41,6 +41,9 @@ fn ink(image: &Image) -> Option<(u16, u16, u16, u16)> {
 }
 
 const SIZES: [u16; 3] = [72, 96, 144];
+/// What a crowded tile of 72 pixels leaves of a square picture shown as given, and of one three times as wide.
+const SQUARE_AT_72: u16 = 10;
+const WIDE_AT_72: (u16, u16) = (10, 3);
 
 #[test]
 fn an_empty_tile_is_the_background() {
@@ -498,6 +501,7 @@ fn a_hidden_edge_moves_the_whole_tile_inside() {
     let all = Profile {
         size: 16,
         hidden: 40,
+        moved: (0, 0),
     };
     let drawn = render(&cases[0], None, &all, &theme, &fonts()).unwrap();
     assert_eq!((drawn.width(), drawn.height()), (16, 16));
@@ -641,6 +645,7 @@ fn a_shift_larger_than_the_image_leaves_the_fill() {
         &Profile {
             size: 16,
             hidden: 40,
+            moved: (0, 0),
         },
         &theme,
         &fonts(),
@@ -669,13 +674,54 @@ fn an_image_is_made_from_exactly_its_bytes() {
     );
 }
 
-/// A picture that is shown as given is whole and nothing is drawn over it: whatever marks, live state and label the
-/// tile has, its pixels are a rectangle of the picture's proportions in the picture's own colour, clear of the margin.
+/// A tile with a picture that is shown as given.
+fn given_tile(label: &str, live: Live, badges: Vec<Badge>) -> Tile {
+    Tile {
+        icon: Some(Icon::Picture {
+            image: ImageRef::File("tiles/a.png".into()),
+            instead: None,
+            as_given: true,
+        }),
+        label: label.into(),
+        live,
+        badges,
+        ..Tile::default()
+    }
+}
+
+/// An opaque picture of `width` × `height` pixels in a colour nothing else on a tile has.
+const OWN: Rgb = Rgb(1, 254, 3);
+fn own(width: u16, height: u16) -> Picture {
+    let pixels = usize::from(width) * usize::from(height);
+    Picture::new(width, height, [1, 254, 3, 255].repeat(pixels)).unwrap()
+}
+
+/// Where a tile has the colour of [`own`]: left, top, right and bottom, inclusive, and how many pixels.
+fn own_pixels(image: &Image) -> Option<(u16, u16, u16, u16, usize)> {
+    let at: Vec<(u16, u16)> = (0..image.height())
+        .flat_map(|y| (0..image.width()).map(move |x| (x, y)))
+        .filter(|&(x, y)| image.pixel(x, y) == Some(OWN))
+        .collect();
+    Some((
+        at.iter().map(|at| at.0).min()?,
+        at.iter().map(|at| at.1).min()?,
+        at.iter().map(|at| at.0).max()?,
+        at.iter().map(|at| at.1).max()?,
+        at.len(),
+    ))
+}
+
+/// A picture that is shown as given is whole, and it is drawn over nothing and under nothing: whatever marks, live
+/// state and label the tile has, its pixels are a rectangle of the picture's proportions, clear of the margin, and
+/// the same tile with a picture that cannot be seen has there nothing but its ground, and is the same everywhere
+/// else, marks and label and all.
 #[test]
 fn a_picture_as_given_is_whole_beside_the_marks_and_under_nothing() {
-    // A colour nothing else on a tile has.
-    const OWN: Rgb = Rgb(1, 254, 3);
     let badge = |kind, corner| Badge { kind, corner };
+    let count = || BadgeKind::Count {
+        done: 12,
+        total: 120,
+    };
     let marks = [
         vec![],
         vec![badge(BadgeKind::Favourite, Corner::TopRight)],
@@ -684,13 +730,11 @@ fn a_picture_as_given_is_whole_beside_the_marks_and_under_nothing() {
             badge(BadgeKind::InProgress, Corner::TopLeft),
             badge(BadgeKind::Favourite, Corner::TopRight),
         ],
-        vec![badge(
-            BadgeKind::Count {
-                done: 12,
-                total: 120,
-            },
-            Corner::TopRight,
-        )],
+        vec![badge(count(), Corner::TopRight)],
+        vec![
+            badge(BadgeKind::InProgress, Corner::TopLeft),
+            badge(count(), Corner::TopRight),
+        ],
         vec![badge(BadgeKind::Max, Corner::TopLeft)],
     ];
     let lives = [
@@ -703,37 +747,26 @@ fn a_picture_as_given_is_whole_beside_the_marks_and_under_nothing() {
     ];
     for size in SIZES {
         for (width, height) in [(40, 40), (90, 30), (30, 90)] {
-            let pixels = usize::from(width) * usize::from(height);
-            let picture = Picture::new(width, height, [1, 254, 3, 255].repeat(pixels)).unwrap();
+            let picture = own(width, height);
+            let unseen = Picture::new(
+                width,
+                height,
+                vec![0; usize::from(width) * usize::from(height) * 4],
+            )
+            .unwrap();
             for badges in &marks {
                 for live in lives {
                     for label in ["", "Kind of Blue"] {
-                        let tile = Tile {
-                            icon: Some(Icon::Picture {
-                                image: ImageRef::File("tiles/a.png".into()),
-                                instead: None,
-                                as_given: true,
-                            }),
-                            label: label.into(),
-                            live,
-                            badges: badges.clone(),
-                            ..Tile::default()
-                        };
+                        let tile = given_tile(label, live, badges.clone());
                         let image = with_picture(&tile, &picture, size);
-                        let own: Vec<(u16, u16)> = (0..size)
-                            .flat_map(|y| (0..size).map(move |x| (x, y)))
-                            .filter(|&(x, y)| image.pixel(x, y) == Some(OWN))
-                            .collect();
+                        let without = with_picture(&tile, &unseen, size);
                         let said =
                             format!("{size} px, {width}×{height}, {badges:?}, {live:?}, '{label}'");
-                        assert!(!own.is_empty(), "the picture is drawn: {said}");
-                        let left = own.iter().map(|at| at.0).min().unwrap();
-                        let right = own.iter().map(|at| at.0).max().unwrap();
-                        let top = own.iter().map(|at| at.1).min().unwrap();
-                        let bottom = own.iter().map(|at| at.1).max().unwrap();
+                        let (left, top, right, bottom, pixels) = own_pixels(&image)
+                            .unwrap_or_else(|| panic!("the picture is drawn: {said}"));
                         let (across, down) = (right - left + 1, bottom - top + 1);
                         assert_eq!(
-                            own.len(),
+                            pixels,
                             usize::from(across) * usize::from(down),
                             "nothing is drawn over the picture: {said}"
                         );
@@ -749,9 +782,101 @@ fn a_picture_as_given_is_whole_beside_the_marks_and_under_nothing() {
                             left >= margin && top >= margin && right < size - margin,
                             "the picture keeps clear of the margin and its frame: {said}"
                         );
+                        // Under the picture is the tile's ground alone, and around it the tile is as it is without.
+                        let ground = without.pixel(left, top);
+                        for y in 0..size {
+                            for x in 0..size {
+                                let inside =
+                                    (left..=right).contains(&x) && (top..=bottom).contains(&y);
+                                match inside {
+                                    true => assert_eq!(
+                                        without.pixel(x, y),
+                                        ground,
+                                        "the picture covers no mark and no label at {x}, {y}: {said}"
+                                    ),
+                                    false => assert_eq!(
+                                        image.pixel(x, y),
+                                        without.pixel(x, y),
+                                        "the tile around the picture is as without it at {x}, {y}: {said}"
+                                    ),
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
     }
+}
+
+/// A device that shows its image moved cuts what leaves the key: a picture shown as given keeps clear of that strip,
+/// whichever way and however far a station may move it, so that the device shows it whole.
+#[test]
+fn a_picture_as_given_keeps_clear_of_what_a_moved_device_cuts() {
+    let badge = |kind, corner| Badge { kind, corner };
+    let picture = own(40, 40);
+    for size in SIZES {
+        for hidden in [0, 3] {
+            for (right, down) in [(-8, 0), (8, 0), (0, -8), (0, 8), (-8, 8), (8, -8), (3, 2)] {
+                for badges in [
+                    vec![],
+                    vec![badge(BadgeKind::Favourite, Corner::TopRight)],
+                    vec![badge(BadgeKind::InProgress, Corner::TopLeft)],
+                ] {
+                    for label in ["", "Kind of Blue"] {
+                        let tile = given_tile(label, Live::Idle, badges.clone());
+                        let profile = Profile {
+                            size,
+                            hidden,
+                            moved: (0, 0),
+                        }
+                        .moved_by(right, down);
+                        let centred =
+                            render(&tile, Some(&picture), &profile, &Theme::default(), &fonts())
+                                .unwrap();
+                        let whole = own_pixels(&centred).expect("the picture is drawn");
+                        let sent = centred.shifted(right, down, Theme::default().background);
+                        let shown = own_pixels(&sent).expect("the picture is shown");
+                        assert_eq!(
+                            shown.4, whole.4,
+                            "{size} px, hidden {hidden}, moved {right}, {down}, {badges:?}, '{label}'"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// What a tile with much on it leaves of a picture shown as given, as it is today: nothing bounds how small the
+/// picture gets, and where less than a pixel is left it is not drawn. Whether there is a least size, and what gives
+/// way below it, is not decided (D169 of `plan-0.4.md`); this test says what is, so that a change of it is seen.
+#[test]
+fn a_picture_as_given_gets_as_small_as_the_marks_and_the_label_leave() {
+    let badge = |kind, corner| Badge { kind, corner };
+    let crowded = given_tile(
+        "Baśnie braci Grimm i inne opowieści",
+        Live::Idle,
+        vec![
+            badge(BadgeKind::InProgress, Corner::TopLeft),
+            badge(
+                BadgeKind::Count {
+                    done: 12,
+                    total: 120,
+                },
+                Corner::TopRight,
+            ),
+        ],
+    );
+    let size_of = |picture: &Picture, size: u16| {
+        own_pixels(&with_picture(&crowded, picture, size))
+            .map(|(left, top, right, bottom, _)| (right - left + 1, bottom - top + 1))
+    };
+    assert_eq!(
+        size_of(&own(40, 40), 72),
+        Some((SQUARE_AT_72, SQUARE_AT_72))
+    );
+    assert_eq!(size_of(&own(90, 30), 72), Some(WIDE_AT_72));
+    // On a key too small for anything beside the marks the tile is drawn without its picture.
+    assert_eq!(size_of(&own(40, 40), 16), None);
 }

@@ -163,7 +163,7 @@
         "description": "What one key shows.",
         "properties": {
           "artwork-as-given": {
-            "description": "The tile shows a picture that its source lets be shown only as given (the policy `artwork-as-given` of the\nitem): the image has it whole with nothing over it, and a client that shows the image lays nothing over it\neither, no shade and no mark.",
+            "description": "The image of the tile has a picture that its source lets be shown only as given (the policy\n`artwork-as-given` of the item): whole, with nothing over it, and a client that shows the image lays nothing\nover it either, no shade and no mark. Not said while the image has no picture, as before the node has it.",
             "type": "boolean"
           },
           "double-press": {

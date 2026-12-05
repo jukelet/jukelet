@@ -224,15 +224,27 @@ fn with_cover_as_given() -> SimulatedSource {
 }
 
 /// An item whose source says that its picture is shown as given (contract 0.11, D169) has a tile that says so, to
-/// the renderer and to a client that shows the tile; the other items of the source do not.
+/// the renderer and, once its image has the picture, to a client that shows the tile; the other items of the source
+/// do not.
 #[test]
 fn the_tile_of_an_item_says_that_its_artwork_is_shown_as_given() {
     let folder = folder("as-given");
     let plugins = Simulators::default();
     plugins.changed.set(Some(with_cover_as_given));
     let mut node = cached(&folder, &plugins);
+    let surface: jukelet_domain::id::ConfigKey = "deck".parse().unwrap();
+    // Until the node has the picture the image has none, and the key does not say that it shows one as given.
+    let before = node
+        .screen(&jukelet_api::surface::Screen {
+            surface: surface.clone(),
+        })
+        .unwrap();
+    assert!(
+        before.keys.iter().all(|key| !key.artwork_as_given),
+        "{:?}",
+        before.keys
+    );
     node.wait_for_pictures(PATIENCE);
-    let surface = "deck".parse().unwrap();
     let shown = node
         .screen(&jukelet_api::surface::Screen { surface })
         .unwrap();

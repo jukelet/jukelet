@@ -18,18 +18,39 @@ pub struct Profile {
     /// is drawn whole in the square that is left, frame, badges and all, and the edge is the background colour. At
     /// most so much that one pixel is left.
     pub hidden: u16,
+    /// How many pixels the device shows the image moved by, to the right and down, negative for left and up: what
+    /// moves out of the key is cut there. The tile is not drawn moved; a picture that is shown as given keeps clear
+    /// of the strip that is cut, so that the device shows it whole.
+    pub moved: (i16, i16),
 }
 
 impl Profile {
     /// A key of `size` pixels whose device shows all of it.
     pub fn new(size: u16) -> Self {
-        Self { size, hidden: 0 }
+        Self {
+            size,
+            hidden: 0,
+            moved: (0, 0),
+        }
     }
 
     /// A key of `size` pixels whose device hides `percent` of its side at each edge, rounded to whole pixels.
     pub fn hiding(size: u16, percent: u8) -> Self {
         let hidden = round(f32::from(size) * f32::from(percent) / 100.0) as u16;
-        Self { size, hidden }
+        Self {
+            size,
+            hidden,
+            moved: (0, 0),
+        }
+    }
+
+    /// The same key on a device that shows its image moved by `right` and `down` pixels.
+    #[must_use]
+    pub fn moved_by(self, right: i16, down: i16) -> Self {
+        Self {
+            moved: (right, down),
+            ..self
+        }
     }
 }
 
@@ -121,7 +142,16 @@ pub fn render(
     fonts: &FontSet,
 ) -> Result<Image, RenderError> {
     let hidden = profile.hidden.min(profile.size.saturating_sub(1) / 2);
-    let shown = draw(tile, picture, profile.size - 2 * hidden, theme, fonts)?;
+    // What the device cuts of the square that is drawn, at each of its edges.
+    let cut = |moved: i16| f32::from((moved.max(0) as u16).saturating_sub(hidden));
+    let (right, down) = profile.moved;
+    let cut = Cut {
+        left: cut(right.saturating_neg()),
+        right: cut(right),
+        top: cut(down.saturating_neg()),
+        bottom: cut(down),
+    };
+    let shown = draw(tile, picture, profile.size - 2 * hidden, cut, theme, fonts)?;
     if hidden == 0 {
         return Ok(shown);
     }
@@ -130,11 +160,21 @@ pub fn render(
     Ok(image)
 }
 
-/// Draws a tile on a key of `pixels` a side that the device shows whole.
+/// How many pixels of the square a tile is drawn in the device does not show, at each edge.
+#[derive(Clone, Copy)]
+struct Cut {
+    left: f32,
+    right: f32,
+    top: f32,
+    bottom: f32,
+}
+
+/// Draws a tile on a key of `pixels` a side, of which the device shows all but `cut`.
 fn draw(
     tile: &Tile,
     picture: Option<&Picture>,
     pixels: u16,
+    cut: Cut,
     theme: &Theme,
     fonts: &FontSet,
 ) -> Result<Image, RenderError> {
@@ -223,9 +263,9 @@ fn draw(
     // What the marks cover: how far those of the left corner reach to the right, those of the right corner to the
     // left, and all of them down.
     let mut marked = Marked {
-        left: margin,
-        right: side - margin,
-        bottom: margin,
+        left: margin.max(cut.left),
+        right: side - margin.max(cut.right),
+        bottom: margin.max(cut.top),
     };
     for badge in &tile.badges {
         let index = badge.corner as usize;
@@ -397,20 +437,23 @@ fn draw(
     // keeps clear of, and a pressed key dims what is around the picture.
     if let Some(picture) = given {
         let wanted = round(side * size);
-        let between = wanted
-            .min(marked.right - marked.left)
-            .min(icon_bottom - margin);
-        let below = wanted.min(inner).min(icon_bottom - marked.bottom);
-        let (box_side, left, top) = match below > between {
+        // The room, within the margins and what the device cuts.
+        let (left, right) = (margin.max(cut.left), side - margin.max(cut.right));
+        let top = margin.max(cut.top);
+        let bottom = icon_bottom.min(side - margin.max(cut.bottom));
+        let between = wanted.min(marked.right - marked.left).min(bottom - top);
+        let below = wanted.min(right - left).min(bottom - marked.bottom);
+        // Below the marks the picture is in the middle of the key; between them only if that leaves it larger.
+        let (box_side, left, top) = match below >= between {
             true => (
                 below,
-                round((side - below) / 2.0),
-                round((marked.bottom + icon_bottom - below) / 2.0),
+                round((left + right - below) / 2.0),
+                round((marked.bottom + bottom - below) / 2.0),
             ),
             false => (
                 between,
                 round((marked.left + marked.right - between) / 2.0),
-                round(centre_y - between / 2.0),
+                round((top + bottom - between) / 2.0),
             ),
         };
         if box_side >= 1.0 {
