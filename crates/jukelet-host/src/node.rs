@@ -106,6 +106,17 @@ pub type Settings = serde_json::Map<String, serde_json::Value>;
 /// configuration names; an `Err` says why there is none, in words for the person who wrote the configuration.
 pub trait Plugins {
     fn source(&self, plugin: &Slug, settings: &Settings) -> Result<Box<dyn Source>, String>;
+    /// The source of the instance `key` of the configuration. A plugin whose service has accounts is told here
+    /// which the household names and under which key the instance keeps their sign-ins; any other is made by
+    /// [`source`](Self::source), as this does.
+    fn source_of(
+        &self,
+        key: &ConfigKey,
+        instance: &config::SourceInstance,
+    ) -> Result<Box<dyn Source>, String> {
+        let _ = key;
+        self.source(&instance.plugin, &instance.settings)
+    }
     fn output(
         &self,
         plugin: &Slug,
@@ -452,7 +463,12 @@ impl SourceInstance {
 /// Whether two instances of a source run the same plugin with the same settings: one that differs only in its
 /// requests a second keeps its plugin, and what the plugin holds.
 fn same_plugin(one: &config::SourceInstance, other: &config::SourceInstance) -> bool {
-    one.plugin == other.plugin && one.settings == other.settings
+    // A plugin is made with the keys of its accounts and the default one (`Plugins::source_of`); what people call
+    // an account is the node's own.
+    one.plugin == other.plugin
+        && one.settings == other.settings
+        && one.accounts.keys().eq(other.accounts.keys())
+        && one.default_account() == other.default_account()
 }
 
 /// The requests that the calls of exploration may still make of a source (A-6, D118): a bucket that fills at the
@@ -802,7 +818,7 @@ impl Node {
 
         let mut sources = BTreeMap::new();
         for (key, instance) in &config.sources {
-            match plugins.source(&instance.plugin, &instance.settings) {
+            match plugins.source_of(key, instance) {
                 Ok(plugin) => {
                     let instance = SourceInstance::new(instance.clone(), plugin);
                     sources.insert(key.clone(), instance);
@@ -1596,7 +1612,7 @@ impl Node {
             {
                 continue;
             }
-            match plugins.source(&instance.plugin, &instance.settings) {
+            match plugins.source_of(key, instance) {
                 Ok(plugin) => {
                     let instance = SourceInstance::new(instance.clone(), plugin);
                     new_sources.insert(key.clone(), instance);

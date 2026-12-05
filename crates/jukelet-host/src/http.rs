@@ -61,6 +61,8 @@ fn fetch_within(url: &str, within: Duration, largest: u64) -> Result<Vec<u8>, St
 /// How long the request of an HTTP action may take in all, from the connection to the status of the answer.
 const ACTION: Duration = Duration::from_secs(10);
 
+pub use jukelet_core::request::Method;
+
 /// The request of an HTTP action (F-ACT-4), with its secrets filled in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Outgoing {

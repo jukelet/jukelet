@@ -9,6 +9,7 @@ pub mod managed;
 pub mod watch;
 
 pub use jukelet_core::config::Config;
+pub use jukelet_core::config::SourceInstance;
 pub use jukelet_core::config::layers::{Effect, Layer, Override};
 
 use jukelet_core::config::layers::{Merged, Sheet, merge, overrides};
