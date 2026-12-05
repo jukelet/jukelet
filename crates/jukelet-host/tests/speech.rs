@@ -250,15 +250,21 @@ fn the_texts_said_without_values_are_made_ahead_of_time_when_the_configuration_c
     home.node.use_speech_folder(sounds.clone());
     home.node.pump();
     home.node.wait_for_speech(Duration::from_secs(10));
-    assert_eq!(kept(&sounds), ["Ta stacja nie mówi, co gra."]);
-    assert_eq!(count(), 1);
+    assert_eq!(
+        kept(&sounds),
+        [
+            "Nie wiem, która jest godzina.",
+            "Ta stacja nie mówi, co gra."
+        ]
+    );
+    assert_eq!(count(), 2);
 
     // Said now, it is not made again.
     says(&mut home, Message::new("station-does-not-say"));
     let (title, path) = sound(&home).expect("the output was handed the sound");
     assert_eq!(title, "Ta stacja nie mówi, co gra.");
     assert!(in_folder(&path, &sounds), "{path:?}");
-    assert_eq!(count(), 1);
+    assert_eq!(count(), 2);
 
     // A household that speaks English has its English sound made.
     let english = document(&script, true).replace("language: pl", "language: en");
@@ -269,11 +275,13 @@ fn the_texts_said_without_values_are_made_ahead_of_time_when_the_configuration_c
     assert_eq!(
         kept(&sounds),
         [
+            "I don't know what time it is.",
+            "Nie wiem, która jest godzina.",
             "Ta stacja nie mówi, co gra.",
             "This station does not say what it plays."
         ]
     );
-    assert_eq!(count(), 2);
+    assert_eq!(count(), 4);
 
     // A text whose recording cannot be played is said by the voice, so its sound is made ahead as well; the log says
     // so once, not at each change.
@@ -293,10 +301,16 @@ fn the_texts_said_without_values_are_made_ahead_of_time_when_the_configuration_c
         home.node.wait_for_speech(Duration::from_secs(10));
         assert_eq!(unplayable(home.node.take_log()), told);
     }
-    assert_eq!(kept(&sounds), ["Ta stacja nie mówi, co gra."]);
-    assert_eq!(count(), 3);
+    assert_eq!(
+        kept(&sounds),
+        [
+            "Nie wiem, która jest godzina.",
+            "Ta stacja nie mówi, co gra."
+        ]
+    );
+    assert_eq!(count(), 6);
 
-    // One whose recording can be played has none made.
+    // One whose recording can be played has none made; a text without a recording still has.
     let folder = here.join("config");
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(folder.join("a.wav"), b"RIFF\0\0\0\0WAVE").unwrap();
@@ -305,8 +319,8 @@ fn the_texts_said_without_values_are_made_ahead_of_time_when_the_configuration_c
     home.node.use_speech_folder(other.clone());
     home.node.pump();
     home.node.wait_for_speech(Duration::from_secs(10));
-    assert_eq!(kept(&other), Vec::<String>::new());
-    assert_eq!(count(), 3);
+    assert_eq!(kept(&other), ["Nie wiem, która jest godzina."]);
+    assert_eq!(count(), 7);
     let _ = std::fs::remove_dir_all(&here);
 }
 

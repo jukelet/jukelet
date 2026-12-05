@@ -484,7 +484,7 @@ fn a_gesture_takes_one_action_with_what_that_action_takes() {
             ),
             (
                 "screens.home.placements.story.gestures.long-press.with".into(),
-                "only the actions `volume.step`, `volume.set`, `playback.play-pause` and `profile.switch` take `with`"
+                "only the actions `volume.step`, `volume.set`, `playback.play-pause`, `profile.switch` and `say.left` take `with`"
                     .into()
             ),
             (

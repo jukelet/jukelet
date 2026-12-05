@@ -23,3 +23,20 @@ household-words = { $words }
 # The name of a key, as it is drawn, for "what's this?" (F-ACT-9): said as it is written.
 # $name (text): the name.
 tile-name = { $name }
+
+# The household's time, from a clock it trusts (F-ACT-10).
+# $hour (number): the hour, 0 to 23.
+# $minute (text): the minute, two digits.
+time-now = Jest godzina { $hour }:{ $minute }.
+
+# The household's time, from a clock not synchronised or the last time known moved on by running time (F-ACT-10).
+# $hour (number): the hour, 0 to 23.
+# $minute (text): the minute, two digits.
+time-about = Jest około { $hour }:{ $minute }.
+
+# The node does not know the time: it has not read a clock since it started (F-ACT-10).
+time-unknown = Nie wiem, która jest godzina.
+
+# Who is listening: the station's active profile (F-ACT-10).
+# $name (text): the profile's name.
+listening = Słucha { $name }.

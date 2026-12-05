@@ -220,6 +220,10 @@ pub(crate) enum Pressed {
     SayNowPlaying,
     /// The key says its own name (F-ACT-9).
     SayTileName,
+    /// The key says the household's time (F-ACT-10).
+    SayTime,
+    /// The key says who is listening (F-ACT-10).
+    SayProfile,
     /// The key does a one-off action that a rule does too (D126).
     Command(Command),
     /// The key shows this item, from this placement.
@@ -682,6 +686,8 @@ impl Navigation {
             Some(Target::Action(Action::Favourite)) => return Pressed::Favourite,
             Some(Target::Action(Action::SayNowPlaying)) => return Pressed::SayNowPlaying,
             Some(Target::Action(Action::SayTileName)) => return Pressed::SayTileName,
+            Some(Target::Action(Action::SayTime)) => return Pressed::SayTime,
+            Some(Target::Action(Action::SayProfile)) => return Pressed::SayProfile,
             Some(Target::Action(Action::Oops)) => return Pressed::Oops,
             Some(Target::Screen(to)) if self.closed.contains_key(&to) => {
                 let denial = self.closed[&to].clone();
@@ -1313,6 +1319,8 @@ fn tile(
         Some(Target::Action(Action::Oops)) => (None, Some("⏪")),
         Some(Target::Action(Action::SayNowPlaying)) => (None, Some("🎵")),
         Some(Target::Action(Action::SayTileName)) => (None, Some("❔")),
+        Some(Target::Action(Action::SayTime)) => (None, Some("🕐")),
+        Some(Target::Action(Action::SayProfile)) => (None, Some("🎧")),
         // What a press does: pause while the station's output plays, else play.
         Some(Target::Action(Action::PlayPause { .. })) if playback.plays() => (None, Some("⏸")),
         Some(Target::Action(Action::PlayPause { .. })) => (None, Some("▶️")),
@@ -1328,6 +1336,7 @@ fn tile(
         },
         // Composed by `shows`; a widget's own label and icon are what it shows while it has nothing to show.
         // Only a gesture binds a list of steps; the key shows what it stands for.
+        Some(Target::Command(Command::SayLeft(_))) => (None, Some("⏳")),
         Some(Target::Widget(_) | Target::Steps(_) | Target::Command(_)) | None => (None, None),
     };
     let live = match target {

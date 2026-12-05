@@ -63,7 +63,7 @@ use jukelet_domain::item::{Item, ItemType};
 use jukelet_domain::layout::{Cell, Grid};
 use jukelet_domain::playback::{Accepts, Form, NotPlayable, Plan, Transformer};
 use jukelet_domain::screen::{
-    Action, Command, Placement, Screen, ScreenId, Search, Slot, SlotContent, Target,
+    Action, Command, Left, Placement, Screen, ScreenId, Search, Slot, SlotContent, Target,
 };
 use jukelet_domain::tile::{Icon, Tile};
 use jukelet_domain::tree::{Node, NodeAt};
@@ -1491,6 +1491,15 @@ pub const NOW_PLAYING_KIND: &str = "now-playing";
 /// The kind of the announcement of "what's this?" (F-ACT-9): a newer long press replaces one that waits.
 pub const TILE_NAME_KIND: &str = "tile-name";
 
+/// The kind of the announcement of "what time is it?" (F-ACT-10): a newer press replaces one that waits.
+pub const TIME_KIND: &str = "time";
+
+/// The kind of the announcement of "who is listening?" (F-ACT-10): a newer press replaces one that waits.
+pub const LISTENING_KIND: &str = "listening";
+
+/// The kind of the announcement of "how many are left today?" (F-ACT-10): a newer press replaces one that waits.
+pub const LEFT_KIND: &str = "left";
+
 /// The priority of an answer to a press that asks, "what's this song?" and "what's this?", among the announcements
 /// that wait for an output, and how long it may wait, in milliseconds: later it no longer answers the press.
 pub const ANSWER_PRIORITY: u8 = 2;
@@ -2077,6 +2086,93 @@ impl Core {
             s,
             message,
             NOW_PLAYING_KIND,
+            ANSWER_PRIORITY,
+            ANSWER_WITHIN_MS,
+            Some(surface),
+        )]
+    }
+
+    /// "What time is it?" on the station `s` (F-ACT-10): the household's time, in its time zone, to the minute; said
+    /// "about" while the clock is not trusted (ADR 0018), and that the node does not know it before it read a clock.
+    fn say_time(&self, s: usize, surface: SurfaceId) -> Vec<Output> {
+        let message = match self.clock.now() {
+            Some(now) => {
+                let minutes = rules::minute_of_day(now.unix_ms, now.offset_s);
+                let key = match now.confidence {
+                    time::Confidence::Trusted => message::TIME_NOW,
+                    time::Confidence::Uncertain => message::TIME_ABOUT,
+                };
+                message::Message::new(key)
+                    .with("hour", message::Value::Number(i64::from(minutes / 60)))
+                    .with(
+                        "minute",
+                        message::Value::Text(format!("{:02}", minutes % 60)),
+                    )
+            }
+            None => message::Message::new(message::TIME_UNKNOWN),
+        };
+        vec![self.speak(
+            s,
+            message,
+            TIME_KIND,
+            ANSWER_PRIORITY,
+            ANSWER_WITHIN_MS,
+            Some(surface),
+        )]
+    }
+
+    /// "Who is listening?" on the station `s` (F-ACT-10): the name of its active profile, whose limits, progress and
+    /// language the station goes by.
+    fn say_profile(&self, s: usize, surface: SurfaceId) -> Vec<Output> {
+        let name = self.stations[s].active_profile().name.clone();
+        let message =
+            message::Message::new(message::LISTENING).with("name", message::Value::Text(name));
+        vec![self.speak(
+            s,
+            message,
+            LISTENING_KIND,
+            ANSWER_PRIORITY,
+            ANSWER_WITHIN_MS,
+            Some(surface),
+        )]
+    }
+
+    /// "How many are left today?" on the key `key` of a surface of the station `s` (F-ACT-10, D110, D111): how far the
+    /// count of the rule's counter for the station's active profile is from the least count its condition compares it
+    /// with, none below nothing, in the household's words for the profile's language: `zero` for nothing left if they
+    /// give it, else the form of the number's plural category, else `other`, with `{left}` the number. A rule that does
+    /// not bind the profile, or words not given in its language, say nothing, and the key is marked as refused.
+    fn say_left(&mut self, s: usize, surface: SurfaceId, key: usize, left: &Left) -> Vec<Output> {
+        let profile = self.stations[s].active.clone();
+        let language = message::Language::of(self.stations[s].active_profile().language.as_deref());
+        let today = self.counters.today(self.clock.now().map(|now| now.date));
+        let rule =
+            (self.rules.iter()).find(|rule| rule.key == left.rule && rule.may_bind(&profile));
+        let words = rule.and_then(|rule| {
+            let (counter, least) = rule.threshold()?;
+            let n = least.saturating_sub(today.count(&profile, counter));
+            let forms = left.say.get(language.tag())?;
+            let zero = forms.zero.as_ref().filter(|_| n == 0);
+            let form = match message::plural(language, n) {
+                message::Plural::One => forms.one.as_ref(),
+                message::Plural::Few => forms.few.as_ref(),
+                message::Plural::Many => forms.many.as_ref(),
+                message::Plural::Other => None,
+            };
+            let words = zero.or(form).or(forms.other.as_ref())?;
+            Some(words.replace("{left}", &format!("{n}")))
+        });
+        let Some(words) = words else {
+            self.stations[s].navigation.refuse(surface, key);
+            let output = self.stations[s].output.clone();
+            return vec![Output::Event(Event::SayRefused { surface, output })];
+        };
+        let message = message::Message::new(message::HOUSEHOLD_WORDS)
+            .with("words", message::Value::Text(words));
+        vec![self.speak(
+            s,
+            message,
+            LEFT_KIND,
             ANSWER_PRIORITY,
             ANSWER_WITHIN_MS,
             Some(surface),
@@ -3099,6 +3195,7 @@ impl Core {
             Pressed::Next => self.skip(s, surface, key, 1),
             Pressed::Previous => self.skip(s, surface, key, -1),
             // What a rule does too, for no rule: a timer that cannot start before the node read a clock marks the key.
+            Pressed::Command(Command::SayLeft(left)) => self.say_left(s, surface, key, &left),
             Pressed::Command(command) => {
                 let outputs = self.command(s, None, &command);
                 if outputs.iter().any(refuses) {
@@ -3108,6 +3205,8 @@ impl Core {
             }
             Pressed::SayNowPlaying => self.say_now_playing(s, surface, key),
             Pressed::SayTileName => self.say_tile_name(s, surface, key),
+            Pressed::SayTime => self.say_time(s, surface),
+            Pressed::SayProfile => self.say_profile(s, surface),
             Pressed::Favourite => {
                 // What the station's output plays or holds paused, also while it starts: the item of its session,
                 // which for a queue is the entry, not its container (D66).
@@ -6586,6 +6685,8 @@ impl Core {
             })],
         };
         match command {
+            // Only a press says it, which `press` does: it answers the profile at the surface.
+            Command::SayLeft(_) => Vec::new(),
             Command::Stop {
                 after: None,
                 fade_ms,

@@ -1532,7 +1532,7 @@ templates:
         problems(&wrong),
         [
             "home.yaml:43:9: screens.stories.placements.clock.with: only the actions `volume.step`, \
-             `volume.set`, `playback.play-pause` and `profile.switch` take `with`",
+             `volume.set`, `playback.play-pause`, `profile.switch` and `say.left` take `with`",
             "home.yaml:42:9: screens.stories.placements.clock.icon: the key of `favourite.toggle` shows whether what \
              plays is a favourite, and takes no icon",
         ]
