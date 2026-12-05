@@ -90,6 +90,11 @@ pub trait TokenStore {
     fn save(&mut self, account: &str, text: &str) -> Result<(), String>;
     /// Forgets what is kept for an account; nothing kept is no failure.
     fn clear(&mut self, account: &str) -> Result<(), String>;
+    /// Why what is kept here ends with the program, in words for the household, if it does: a store that takes
+    /// every text and loses all of them at a restart says so, since no failure of `save` would.
+    fn ends_with_the_program(&self) -> Option<String> {
+        None
+    }
 }
 
 /// A store in the memory of the program, for tests and for a node without a state folder, whose sign-ins end with
@@ -110,6 +115,10 @@ impl TokenStore for InMemory {
     fn clear(&mut self, account: &str) -> Result<(), String> {
         self.0.remove(account);
         Ok(())
+    }
+
+    fn ends_with_the_program(&self) -> Option<String> {
+        Some("it is in the program's memory only".into())
     }
 }
 

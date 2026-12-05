@@ -79,6 +79,11 @@ impl jukelet_plugin_spotify::tokens::TokenStore for SignInsOf {
     fn clear(&mut self, account: &str) -> Result<(), String> {
         self.sign_ins.clear(&self.source, account)
     }
+
+    fn ends_with_the_program(&self) -> Option<String> {
+        (!self.sign_ins.lasting())
+            .then(|| "the node has no state folder to keep it in; one is given with --state".into())
+    }
 }
 
 /// The node's HTTPS client as the Spotify plugin asks with it (ADR 0031): the plugin makes no connection of its
@@ -160,7 +165,7 @@ impl Linked {
         let app = App {
             client_id: text("client-id")?.ok_or(
                 "the setting 'client-id' is missing: the client ID of the app the household registered with \
-                 the service, which `jukelet spotify register` walks through",
+                 the service, which `jukelet accounts spotify-app` walks through",
             )?,
             redirect: text("redirect")?.unwrap_or_else(|| REDIRECT.to_owned()),
         };
@@ -916,7 +921,7 @@ mod tests {
         assert!(identity.sign_in("music", "kids").is_some());
         // The same instance in another program, as after a restart, finds it.
         let mut again =
-            (Linked::keeping(Some(&folder)).source_of(&key, &instance(written))).unwrap();
+            (Linked::keeping(Some(&folder)).source_of(&key, &instance(written.clone()))).unwrap();
         assert_eq!(again.accounts().unwrap()[1], kids);
         // A sign-in is begun at the service's address, with random bytes of the system's.
         let begun = again.begin_auth("family".into()).unwrap();
@@ -927,6 +932,20 @@ mod tests {
         );
         assert_ne!(again.begin_auth("family".into()).unwrap().open, begun.open);
         let _ = std::fs::remove_dir_all(&folder);
+
+        // A node without a state folder keeps a sign-in in its memory, and says of every account that is signed
+        // in that its sign-in ends with the node: saving it there never fails, so nothing else would say so.
+        let passing = Linked::default();
+        let mut source = passing.source_of(&key, &instance(written.clone())).unwrap();
+        (passing.sign_ins.save("music", "kids", &kept.to_text())).unwrap();
+        let said = source.accounts().unwrap();
+        assert_eq!(said[0], state("family", false));
+        assert!(said[1].authorised);
+        let why = said[1].not_kept.as_deref().expect("why it is not kept");
+        assert!(
+            why.contains("no state folder") && why.contains("--state"),
+            "{why}"
+        );
 
         // What the configuration must say, in words for who wrote it.
         let refused = |written: serde_json::Value| {
