@@ -2107,6 +2107,42 @@ fn today_whether_a_track_plays_and_a_playlist_opens_depends_on_the_account_that_
     );
 }
 
+/// Where the tokens are kept cannot be asked: that is no reason to sign in again, and is said as what it is, with
+/// the store's words, for a call and for the question which accounts are signed in. Nothing is asked of the
+/// service meanwhile, and the account is signed in as before once the store answers.
+#[test]
+fn a_store_that_cannot_be_read_is_said_so_and_is_not_a_sign_out() {
+    let world = World::new();
+    let kids = service_of_the_kids();
+    let mut source = of_three(&world, &kids);
+    let signed_in = source.accounts().unwrap();
+    world.store.cannot_be_read(true);
+    let said = "what is kept of the sign-in of the account 'family' could not be read: the made-up store cannot \
+                be read";
+    assert_eq!(
+        Source::roots(&mut source, Some(ACCOUNT.into())),
+        Err(Error::Other(said.into()))
+    );
+    assert_eq!(
+        source.get("spotify:album:madeUpAlbum1".into(), None),
+        Err(Error::Other(said.into()))
+    );
+    assert_eq!(
+        (source.tree().unwrap()).entries("library/albums".into(), first(50), Some("kids".into())),
+        Err(Error::Other(said.replace("family", "kids")))
+    );
+    assert_eq!(source.accounts(), Err(Error::Other(said.into())));
+    // An account the source does not have needs a sign-in all the same: no store is asked for it.
+    assert_eq!(
+        Source::roots(&mut source, Some("nobody".into())),
+        Err(Error::AuthorisationNeeded)
+    );
+    assert_eq!(world.api.asked(), [] as [&str; 0]);
+    world.store.cannot_be_read(false);
+    assert_eq!(source.accounts(), Ok(signed_in));
+    assert!(Source::roots(&mut source, Some(ACCOUNT.into())).is_ok());
+}
+
 /// A sign-in under a key that was signed in before may be another person's at the service: the library of the
 /// account asks everything again, with the new tokens, and says nothing of what it learnt for the one before.
 #[test]

@@ -193,16 +193,18 @@ impl Accounts {
 
     /// The library a call is answered from: that of the account it names, or of the default account when it names
     /// none. An account that the source does not have, or that is not signed in by the tokens that are kept, needs
-    /// a sign-in; the service is not asked.
+    /// a sign-in; the service is not asked. Where the tokens are kept could not be asked: that is said as what it
+    /// is, a failure of the node's and no reason to sign in again.
     fn library(&mut self, account: Option<AccountId>) -> Result<&mut Spotify, Error> {
         let account = account.as_deref().unwrap_or(&self.default);
         let at = (self.accounts.iter())
             .position(|(key, _)| key == account)
             .ok_or(Error::AuthorisationNeeded)?;
-        if !matches!(self.accounts[at].1.client.standing(), Ok(Some(_))) {
-            return Err(Error::AuthorisationNeeded);
+        match self.accounts[at].1.client.standing() {
+            Ok(Some(_)) => Ok(&mut self.libraries[at]),
+            Err(Failure::Store(said)) => Err(not_read(account, &said)),
+            Ok(None) | Err(_) => Err(Error::AuthorisationNeeded),
         }
-        Ok(&mut self.libraries[at])
     }
 }
 
@@ -237,21 +239,27 @@ impl Source for Accounts {
     }
 
     /// Whether each account is signed in, from the tokens that are kept: the service is not asked. An account whose
-    /// kept tokens cannot be read is not signed in.
+    /// kept tokens are not tokens is not signed in. Where the tokens are kept could not be asked: then the source
+    /// cannot say, and says why, so that the host goes on with what it was last told and no account is taken for
+    /// signed out.
     fn accounts(&mut self) -> Result<Vec<AccountState>, Error> {
-        Ok((self.accounts.iter())
+        (self.accounts.iter())
             .map(|(account, known)| {
                 let client = &known.client;
-                let authorised = matches!(client.standing(), Ok(Some(_)));
-                AccountState {
+                let authorised = match client.standing() {
+                    Ok(standing) => standing.is_some(),
+                    Err(Failure::Store(said)) => return Err(not_read(account, &said)),
+                    Err(_) => false,
+                };
+                Ok(AccountState {
                     account: account.clone(),
                     authorised,
                     expires_at: client.ends().filter(|_| authorised),
                     expires_unknown: (client.day_unsure().filter(|_| authorised)),
                     not_kept: client.not_kept().filter(|_| authorised),
-                }
+                })
             })
-            .collect())
+            .collect()
     }
 
     fn begin_auth(&mut self, account: AccountId) -> Result<AuthBegun, Error> {
@@ -404,6 +412,13 @@ impl TreeProvider for Accounts {
     ) -> Result<ItemPage, Error> {
         (self.library(account)?).entries_by_prefix(key, prefix, page, None)
     }
+}
+
+/// That the tokens of an account could not be asked for where they are kept, in the store's words.
+fn not_read(account: &str, said: &str) -> Error {
+    Error::Other(format!(
+        "what is kept of the sign-in of the account '{account}' could not be read: {said}"
+    ))
 }
 
 /// Why what was brought back gives no code, as the contract says it.
