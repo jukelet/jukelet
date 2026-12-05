@@ -15,5 +15,5 @@ mod source;
 mod surface;
 
 pub use output::{START_VOLUME, SimulatedOutput};
-pub use source::{Accounts, Node, SimulatedSource};
+pub use source::{Accounts, Node, SimulatedSource, Throttle};
 pub use surface::VirtualSurface;
