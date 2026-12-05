@@ -433,6 +433,9 @@ pub struct SourceSignIns {
     /// the configuration, or it reports signed in an account that its service refuses. Then every item of it waits for
     /// a sign-in, whoever listens.
     pub refuses: bool,
+    /// The items that the source refused to describe for want of a sign-in, each for itself: they wait for one,
+    /// whoever listens, while the source's other items do not.
+    pub refused: Vec<ItemId>,
     /// The items of the source that the host knows: those the screens name, described or not, and the entries the
     /// source listed while the node ran. The core adds what its own state keeps of the source: the entries of a
     /// series whose recipe names it, and the favourites marked while the host named them.
@@ -573,6 +576,13 @@ pub enum Event {
     SessionRestored {
         output: ConfigKey,
         item: ItemId,
+    },
+    /// A queue that went on by itself ended, because its next entry was refused: nobody pressed, so the refusal that
+    /// comes with this is on no key.
+    QueueEnded {
+        output: ConfigKey,
+        item: ItemId,
+        reason: Refusal,
     },
     /// The output did not play again what an announcement interrupted, after [`announce::RESTORE_TRIES`] tries: the
     /// session is left paused where it was, and going on plays it again from there.
@@ -6052,6 +6062,19 @@ impl Core {
             if (played.iter()).any(|output| matches!(output, Output::Effect(Effect::Play { .. }))) {
                 self.playback.started_by_itself(&following.output);
             }
+            let ended: Vec<Output> = (played.iter())
+                .filter_map(|output| match output {
+                    Output::Event(Event::PlayRefused { item, reason, .. }) => {
+                        Some(Output::Event(Event::QueueEnded {
+                            output: following.output.clone(),
+                            item: *item,
+                            reason: reason.clone(),
+                        }))
+                    }
+                    _ => None,
+                })
+                .collect();
+            events.extend(ended);
             // A queue that a rule ends is in the rule log, as no press (D104).
             for output in &played {
                 if let Output::Event(Event::PlayRefused {

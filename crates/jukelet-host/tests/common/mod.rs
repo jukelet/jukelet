@@ -223,7 +223,8 @@ impl Output for Fickle {
 }
 
 /// What a simulated source with `settings: { service: true }` offers: a streaming service that asks for a sign-in,
-/// with the accounts of [`Simulators::accounts`]. Its identifiers are none of the catalogue's.
+/// with the accounts of [`Simulators::accounts`]. Its identifiers are none of the catalogue's. Two of its tracks only
+/// the account `kids` can read.
 pub fn service() -> SimulatedSource {
     SimulatedSource::new(vec![
         Entry::folder(
@@ -239,6 +240,8 @@ pub fn service() -> SimulatedSource {
             ],
         ),
         Entry::track("tune", "Tune", stream("https://service.example/tune")),
+        Entry::track("rhyme", "Rhyme", stream("https://service.example/rhyme")).only_for("kids"),
+        Entry::track("verse", "Verse", stream("https://service.example/verse")).only_for("kids"),
     ])
 }
 

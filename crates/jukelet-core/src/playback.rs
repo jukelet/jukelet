@@ -98,6 +98,8 @@ struct SignIns {
     source: ConfigKey,
     unsigned: BTreeSet<Slug>,
     refuses: bool,
+    /// The items the source refused for themselves.
+    refused: BTreeSet<ItemId>,
     items: BTreeSet<ItemId>,
 }
 
@@ -453,6 +455,7 @@ impl Playback {
                 source: said.source,
                 unsigned: said.unsigned.into_iter().collect(),
                 refuses: said.refuses,
+                refused: said.refused.into_iter().collect(),
                 items: said.items.into_iter().collect(),
             })
             .collect();
@@ -474,7 +477,8 @@ impl Playback {
     }
 
     /// The source of `item` and the account `profile` hears it with there, if that account is not signed in
-    /// (F-SRC-9); the source without an account, if its service refuses whatever account is asked for. The account is
+    /// (F-SRC-9); the source without an account, if its service refuses the item, or every item, while the listener's
+    /// account is signed in or the source has none. The account is
     /// the one the behaviour `core.account.<source>` names for the profile and the item (F-SRC-10), in the station's
     /// active `mode`; a source the configuration gives no accounts has no such behaviour. The type of an item that
     /// its source has not described is not known, so a value set for its type does not count until it is.
@@ -487,25 +491,31 @@ impl Playback {
     ) -> Option<(ConfigKey, Option<Slug>)> {
         let source = self.source_of(item)?;
         let said = (self.sign_ins.iter()).find(|said| said.source == *source)?;
-        if said.refuses {
-            return Some((source.clone(), None));
+        // The listener's account, if it is one that is not signed in: that is what to mend.
+        let account = (!said.unsigned.is_empty())
+            .then(|| {
+                let context = Context {
+                    profile: Some(profile),
+                    mode,
+                    item_type: self.item(item).and_then(|known| known.item_type),
+                    item: Some(item),
+                    ..Context::default()
+                };
+                let key = crate::behaviour::account_key(source.name());
+                match behaviours.value(&key, &context) {
+                    Some(Value::Text(account)) => {
+                        (said.unsigned.iter()).find(|one| one.as_str() == account)
+                    }
+                    _ => None,
+                }
+            })
+            .flatten();
+        match account {
+            Some(account) => Some((source.clone(), Some(account.clone()))),
+            // Otherwise the source refuses the item itself, or everything, whatever the account.
+            None if said.refuses || said.refused.contains(&item) => Some((source.clone(), None)),
+            None => None,
         }
-        if said.unsigned.is_empty() {
-            return None;
-        }
-        let context = Context {
-            profile: Some(profile),
-            mode,
-            item_type: self.item(item).and_then(|known| known.item_type),
-            item: Some(item),
-            ..Context::default()
-        };
-        let key = crate::behaviour::account_key(source.name());
-        let Some(Value::Text(account)) = behaviours.value(&key, &context) else {
-            return None;
-        };
-        let account = (said.unsigned.iter()).find(|one| one.as_str() == account)?;
-        Some((source.clone(), Some(account.clone())))
     }
 
     /// What the host knows of its connections now, in place of what it said before.

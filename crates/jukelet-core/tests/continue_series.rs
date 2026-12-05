@@ -596,6 +596,7 @@ fn after_a_restart_a_kept_entry_waits_for_the_sign_in_of_the_series_source() {
             source: key("files"),
             unsigned,
             refuses: false,
+            refused: Vec::new(),
             items: Vec::new(),
         }],
     };

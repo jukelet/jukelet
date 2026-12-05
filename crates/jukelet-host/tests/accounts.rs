@@ -8,7 +8,7 @@ use jukelet_api::rules::{Log, Outcome, RefusedBecause, RuleDid};
 use jukelet_api::surface::Screen;
 use jukelet_core::Event;
 use jukelet_host::config::parse;
-use jukelet_host::node::{ACCOUNTS_EVERY, DESCRIBE_AGAIN, Node};
+use jukelet_host::node::{ACCOUNTS_EVERY, DESCRIBE_AGAIN, DESCRIBE_EVERY, Node};
 use jukelet_host::storage::SqliteStore;
 use std::time::Duration;
 
@@ -260,11 +260,8 @@ fn a_source_without_accounts_that_needs_a_sign_in_says_so_on_its_tiles_until_it_
     let overview = node.overview();
     assert_eq!(overview.sources.len(), 1);
     assert!(overview.sources[0].refuses && overview.sources[0].accounts.is_empty());
-    let log = node.take_log().join("\n");
-    assert!(
-        log.contains("was not played: the source 'streaming' needs a sign-in"),
-        "{log}"
-    );
+    // The key says that the press was refused; the log is not written for every press of a child.
+    assert_eq!(node.take_log(), [] as [&str; 0]);
 
     // Three items wait. Each time the node asks for items, those out of reach or those whose turn it is to be asked
     // again, the source is asked for one of them, not for each.
@@ -302,7 +299,12 @@ fn a_source_that_refuses_while_its_accounts_are_signed_in_says_so_on_its_tiles()
     // The plugin cannot say its accounts any more, so they count as signed in, and its service refuses.
     plugins.accounts.fail_to_say(true);
     plugins.accounts.run_out("home");
+    // One refused call says nothing of the source; once every item of the screen was asked for again in its turn and
+    // refused, none answered, the source as a whole asks for a sign-in.
     press(&mut node, &plugins, 2);
+    node.advance(MOMENT);
+    assert!(!node.overview().sources[0].refuses);
+    node.advance(DESCRIBE_EVERY);
     node.advance(MOMENT);
     assert!(signed_in(&node), "as the source last said");
     assert!(node.overview().sources[0].refuses);
@@ -386,7 +388,7 @@ fn a_rule_s_action_refused_for_want_of_a_sign_in_is_in_the_rule_log() {
     let log = node.take_log().join("\n");
     assert!(
         log.contains(
-            "'Tune' was not played: the account 'home' of the source 'streaming' is not signed in"
+            "a rule's action did not play 'Tune': the account 'home' of the source 'streaming' is not signed in"
         ),
         "{log}"
     );
@@ -463,4 +465,146 @@ fn after_a_restart_a_series_kept_from_a_service_waits_for_its_sign_in() {
     plugins.accounts.sign_in("home");
     node.advance(ACCOUNTS_EVERY);
     assert!(played(&press(&mut node, &plugins, 0)));
+}
+
+/// The household of the review's case: two accounts, and on the screen an item that only `kids` can read before
+/// others of the same source.
+const TWO_ACCOUNTS: &str = r#"
+schema: 1
+sources:
+  streaming:
+    plugin: simulated-source
+    settings: { service: true }
+    accounts: { family: {}, kids: {} }
+    default-account: family
+outputs:
+  browser: { plugin: simulated-output }
+stations:
+  demo:
+    surfaces:
+      - { plugin: virtual-surface, settings: { rows: 2, columns: 3, size: 72 } }
+    output: browser/tab
+    default-profile: family
+profiles:
+  family: { name: Rodzina, home: music }
+screens:
+  music:
+    name: Music
+    placements:
+      rhyme: { order: 10, item: { source: streaming, path: rhyme }, label: "Rhyme" }
+      tune: { order: 20, item: { source: streaming, path: tune } }
+      song: { order: 30, item: { source: streaming, path: songs/1 } }
+"#;
+
+/// An item that the source refuses for itself does not keep the items after it from being asked for: with `family`
+/// signed in and `kids` not, a node that starts without a cache describes the family's tiles at once, round after
+/// round, and the refused item alone waits.
+#[test]
+fn an_item_refused_for_itself_does_not_starve_the_items_after_it() {
+    let plugins = Simulators::default();
+    plugins.accounts.sign_in("family");
+    plugins.accounts.run_out("kids");
+    let config = parse(TWO_ACCOUNTS, "home.yaml").unwrap();
+    let mut node = Node::start(&config, &plugins, None).expect("the node starts");
+    assert_eq!(said(&node, 0), "Rhyme, authorisation needed");
+    assert_eq!(said(&node, 1), "Tune");
+    assert_eq!(said(&node, 2), "First song");
+    assert!(!node.overview().sources[0].refuses);
+    for _ in 0..3 {
+        node.advance(DESCRIBE_AGAIN);
+    }
+    assert_eq!(said(&node, 1), "Tune");
+    assert!(played(&press(&mut node, &plugins, 1)));
+    assert!(!node.overview().sources[0].refuses);
+
+    // The account that can read it signs in: it is described and plays.
+    plugins.accounts.sign_in("kids");
+    node.advance(ACCOUNTS_EVERY);
+    node.advance(DESCRIBE_AGAIN);
+    node.advance(MOMENT);
+    assert_eq!(said(&node, 0), "Rhyme");
+}
+
+/// Items that refuse on their own, of a source that has no account signed out, wait alone: the source is not taken
+/// to ask for a sign-in as a whole, its other tiles keep playing, and the log says nothing over and over while the
+/// refused items are asked for again and again.
+#[test]
+fn items_refused_for_themselves_do_not_put_their_source_out() {
+    let plugins = Simulators::default();
+    plugins.accounts.sign_in("family");
+    // The household's configuration names no account at all, so no account explains the refusals.
+    let written = TWO_ACCOUNTS
+        .replace("    accounts: { family: {}, kids: {} }\n", "")
+        .replace("    default-account: family\n", "")
+        .replace(
+            "path: songs/1 }",
+            "path: verse }, label: \"Verse\" }\n      first: { order: 40, item: { source: streaming, path: songs/1 }",
+        );
+    let config = parse(&written, "home.yaml").unwrap();
+    let mut node = Node::start(&config, &plugins, None).expect("the node starts");
+    node.advance(MOMENT);
+    let log = node.take_log().join("\n");
+    assert!(!log.contains("answers that it needs a sign-in"), "{log}");
+    assert_eq!(said(&node, 0), "Rhyme, authorisation needed");
+    assert_eq!(said(&node, 2), "Verse, authorisation needed");
+    assert_eq!(said(&node, 1), "Tune");
+    let overview = node.overview();
+    assert!(overview.sources.iter().all(|source| !source.refuses));
+
+    // Round after round only the two refused items are asked for, and both refuse: still theirs alone.
+    for _ in 0..4 {
+        node.advance(DESCRIBE_AGAIN);
+        node.advance(MOMENT);
+        assert_eq!(said(&node, 1), "Tune");
+        assert_eq!(said(&node, 3), "First song");
+    }
+    assert_eq!(node.take_log(), [] as [&str; 0]);
+    assert!(played(&press(&mut node, &plugins, 1)));
+}
+
+/// A queue that ends because its next entry waits for a sign-in says so in the log, as no key can; a press that is
+/// refused for the same reason writes nothing there.
+#[test]
+fn a_queue_that_ends_for_want_of_a_sign_in_is_in_the_log_and_a_press_is_not() {
+    let plugins = Simulators::default();
+    plugins.accounts.sign_in("home");
+    let config = parse(SERVICE, "home.yaml").unwrap();
+    let mut node = Node::start(&config, &plugins, None).expect("the node starts");
+    // The first song of the folder plays, with the second after it.
+    press(&mut node, &plugins, 2);
+    let surface = "deck".parse().unwrap();
+    let shown = node.screen(&Screen { surface }).unwrap();
+    let first = (shown.keys.iter())
+        .position(|key| key.text.starts_with("First song"))
+        .expect("the folder lists its songs");
+    assert!(played(&press(&mut node, &plugins, first as u8)));
+    let output = plugins.output.borrow().clone().unwrap();
+    for _ in 0..2 {
+        output.borrow_mut().tick();
+        node.pump();
+    }
+    plugins.accounts.run_out("home");
+    node.advance(ACCOUNTS_EVERY);
+    node.take_log();
+    node.take_events();
+
+    output
+        .borrow_mut()
+        .report_position("tab", 59_000, Some(60_000));
+    node.pump();
+    output.borrow_mut().finish("tab").unwrap();
+    node.pump();
+    let events = node.take_events();
+    assert!(!played(&events), "{events:?}");
+    let log = node.take_log().join("\n");
+    assert!(
+        log.contains(
+            "ended before 'Second song': the account 'home' of the source 'streaming' is not signed in"
+        ),
+        "{log}"
+    );
+
+    let pressed = press(&mut node, &plugins, 0);
+    assert!(!played(&pressed), "{pressed:?}");
+    assert_eq!(node.take_log(), [] as [&str; 0]);
 }
