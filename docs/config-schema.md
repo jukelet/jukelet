@@ -887,8 +887,8 @@ read at these places:
 ### Accounts as built
 
 Since milestone 0.4 (row B1 of [`plan-0.4.md`](plan-0.4.md), 2026-12-04) a source has accounts (F-SRC-10) and its
-tiles say when one of them needs a sign-in (F-SRC-9). The shape is decision D-new-accounts-config of that plan, built
-as recommended and waiting for the owner.
+tiles say when one of them needs a sign-in (F-SRC-9). The shape is decision D166 of that plan, built as recommended
+ahead of the owner's decision, which may still reverse it.
 
 ```yaml
 sources:
@@ -923,13 +923,26 @@ profiles:
   as it says an unknown `default-account`, a missing one where there are several accounts, and a value of
   `core.account.<source>` that is none of the source's accounts, each with its place. That a pack's profile sets no
   account, as section 3 says, is not checked yet: packs do not define profiles so far.
-- While an account is not signed in, as its source says, the tiles of the source's items show the badge
-  "authorisation needed" for the profiles that hear the source with that account, and a press on one is refused at
-  once and plays nothing; other profiles, other sources, rules and limits are not touched. An item that is also
-  offline says "offline" instead. The account is the one of the session's owner, whoever pressed, and an entry that a
-  queue goes on to by itself is refused in the same way. The node asks its sources every 15 s, so the badge comes and goes
-  within that time, without a restart. The API's `node.overview` lists every source with accounts, and each account
-  with its label, whether it is the default and whether it is signed in.
+- While an account is not signed in, as its source says, the tiles of the source's items show the badge "authorisation
+  needed" for the profiles that hear the source with that account, and a press on one is refused at once and plays
+  nothing; other profiles, other sources, rules and limits are not touched. An item that is also offline says "offline"
+  instead. The account is the one of the session's owner, whoever pressed: a queue that goes on by itself, "next",
+  "oops" and the key of play and pause, for an item played again or a paused session that goes on, are refused in the
+  same way, and a queue ends at such an entry as it does at one that is offline. The account is read in the station's
+  active mode, whose values are above the others. The node asks its sources every 15 s, and at once when a source
+  answers any call that it needs a sign-in, so the badge comes and goes within that time, without a restart.
+- The node knows the source of the items the screens name, of what a source listed while it ran, of the entries a series
+  keeps (the source of its recipe) and of a favourite marked since this was built (its record names the source).
+  Something else that plays after a restart before its source lists it again waits for no sign-in until then.
+- A source that answers that it needs a sign-in while none of its accounts in the configuration is signed out, or that
+  has no accounts there, has the badge on all its items for everyone, until it answers a call again; the log says both
+  once.
+- An account written for a source that does not name it never plays, and no sign-in mends that: the node's log says so
+  once, with the accounts the source does name. It is not a problem of validation, as an account nobody has signed in
+  with yet looks the same when the configuration is read.
+- The API's `node.overview` lists every source with accounts, and each account with its label, whether it is the
+  default, whether it is signed in and whether the source knows it (`known`), and for each source whether it refuses for
+  want of a sign-in (`refuses`); a source without accounts is listed while it refuses.
 - Not built yet: the sign-in itself and the notice of a sign-in that ran out (row B2, D87), a plugin being told
   which account a call or a play is for (rows C1 and D1), and the refusal of a second stream on a busy account
   (row D5).
