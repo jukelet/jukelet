@@ -268,31 +268,38 @@ pub(crate) fn date_of(unix_ms: u64, offset_s: i32) -> Date {
 }
 
 impl Rule {
-    /// The rule's own counter and the least count its condition compares it with (`at-least`), wherever in the
-    /// condition: what "how many are left?" counts down to (D111). None for a rule that keeps no counter or compares it
-    /// with none.
+    /// The counter whose count "how many are left?" counts down for this rule, and the least count the rule's
+    /// condition compares it with (`at-least`): what is left is that count less the counter's (D111). The counter is
+    /// the rule's own if its condition compares it, else the first its condition compares, as a mode's rule compares
+    /// the household's (D157). A comparison under `not` holds until the count is reached, a count still to reach rather
+    /// than one used up, and is passed over. None for a rule whose condition compares no counter so.
     pub fn threshold(&self) -> Option<(&Slug, u32)> {
-        fn walk(condition: &Condition, counter: &Slug, least: &mut Option<u32>) {
+        fn walk<'a>(condition: &'a Condition, negated: bool, found: &mut Vec<(&'a Slug, u32)>) {
             match condition {
                 Condition::All(all) | Condition::Any(all) => all
                     .iter()
-                    .for_each(|condition| walk(condition, counter, least)),
-                Condition::Not(condition) => walk(condition, counter, least),
-                Condition::CounterAtLeast {
-                    counter: named,
-                    at_least,
-                } if named == counter => {
-                    *least = Some(least.map_or(*at_least, |least| least.min(*at_least)));
+                    .for_each(|condition| walk(condition, negated, found)),
+                Condition::Not(condition) => walk(condition, !negated, found),
+                Condition::CounterAtLeast { counter, at_least } if !negated => {
+                    found.push((counter, *at_least))
                 }
                 Condition::CounterAtLeast { .. }
                 | Condition::TimeBetween { .. }
                 | Condition::Mode(_) => {}
             }
         }
-        let counter = &self.counter.as_ref()?.name;
-        let mut least = None;
-        walk(self.condition.as_ref()?, counter, &mut least);
-        Some((counter, least?))
+        let mut found = Vec::new();
+        walk(self.condition.as_ref()?, false, &mut found);
+        let own = (self.counter.as_ref()).map(|counter| &counter.name);
+        let counter = (found.iter())
+            .find(|(counter, _)| Some(*counter) == own)
+            .or(found.first())
+            .map(|(counter, _)| *counter)?;
+        let least = (found.iter())
+            .filter(|(named, _)| *named == counter)
+            .map(|(_, at_least)| *at_least)
+            .min()?;
+        Some((counter, least))
     }
 
     /// Whether the rule may bind `profile`: it binds the household, a station or an output, or that profile.

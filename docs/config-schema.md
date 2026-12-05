@@ -1942,15 +1942,19 @@ speech:
     `listening`), whose limits, progress and language the station goes by.
   - A key of `say.left` says how many are left today of a limit's count for the station's active profile (D111), of the
     kind `left`, in the household's words, since the core's catalogues hold no words of what is played or counted
-    (D110). `rule` names a rule that keeps a counter and compares it with a count (`at-least`, the least where its
-    condition has several); the number is that count less what the profile counted today, never below 0, whether the
-    rest of the rule's condition holds or not. `say` gives the words by the language tag of the node's messages, each a
-    form for every plural category of the language with `{left}` for the number: `one` and `other` in English, `one`,
-    `few` (2 to 4, but not 12 to 14) and `many` in Polish; `other` stands in for the forms not given, and `zero`, the
-    household's own, for nothing left. A form of a category the language does not have, braces other than `{left}`, a
-    rule that is not there or keeps no such count, and a slot of a template, which has no rule of its own, are refused
-    when the configuration is read. A rule that does not bind the active profile, and words not given in its language,
-    say nothing, and the key is marked as refused. Its words are made when they are said.
+    (D110). `rule` names a rule whose condition compares a counter with a count (`at-least`): its own counter if it
+    compares it, else the first it compares, as a mode's rule compares the household's (D157), and the least count
+    where it compares that counter more than once. A comparison under `not` is a count still to reach, not one used up,
+    and is passed over. The number is that count less what the profile counted today, never below 0, whether the rest of
+    the rule's condition holds or not. `say` gives the words by the language tag of the node's messages, each a form for
+    every plural category of the language with `{left}` for the number: `one` and `other` in English, `one`, `few` (2
+    to 4, but not 12 to 14) and `many` in Polish; `other` stands in for the forms not given, and `zero`, the household's
+    own, for nothing left. A form of a category the language does not have, braces other than `{left}`, a rule that is
+    not there or compares no count, and a slot of a template, which has no rule of its own, are refused when the
+    configuration is read, at the `rule` or the form. A rule that does not bind the active profile on the station (its
+    scope, or a mode not active there), words not given in its language, and a node that has not read a clock, whose
+    count of today is not known yet, say nothing, and the key is marked as refused. Its words are made when they are
+    said.
 
     ```yaml
     left:

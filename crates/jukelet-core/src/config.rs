@@ -2259,57 +2259,62 @@ fn say_left(
     })
 }
 
-/// Every `say.left` of the screens names a rule that keeps a counter and compares it with a count (D111); a problem at
-/// its placement says so of one that does not.
-fn check_left(
-    screens: &BTreeMap<ConfigKey, Screen>,
-    rules: &Rules,
-    problem: &mut impl FnMut(String, String),
-) {
-    fn lefts<'a>(target: &'a Target, found: &mut Vec<&'a Left>) {
-        match target {
-            Target::Command(Command::SayLeft(left)) => found.push(left),
-            Target::Steps(steps) => {
-                for step in steps {
-                    if let Step::Do(target) = step {
-                        lefts(target, found);
+/// Every `say.left` of the screens' placements names a rule whose condition compares a counter with a count (D111),
+/// which [`crate::rules::Rule::threshold`] finds; a problem at the `rule` that names it says so of one that does not, and of
+/// one that is not there. A rule left out for a problem of its own has that problem only.
+fn check_left(document: &Document, rules: &Rules, problem: &mut impl FnMut(String, String)) {
+    let written = |key: &ConfigKey| {
+        document.rules.contains_key(key)
+            || (document.modes.values()).any(|mode| mode.rules.contains_key(key))
+    };
+    for (screen, written_screen) in &document.screens {
+        for (key, placement) in &written_screen.placements {
+            let at = format!("screens.{screen}.placements.{key}");
+            let mut found: Vec<(String, Option<&GestureWithDocument>)> = Vec::new();
+            if placement.action == Some(ActionDocument::SayLeft) {
+                found.push((at.clone(), placement.with.as_ref()));
+            }
+            let gestures = placement.gestures.iter().flat_map(|gestures| {
+                [
+                    ("press", &gestures.press),
+                    ("long-press", &gestures.long_press),
+                    ("double-press", &gestures.double_press),
+                ]
+            });
+            for (name, binding) in gestures {
+                let at = format!("{at}.gestures.{name}");
+                match binding {
+                    Some(BindingDocument::One(one)) if one.action == ActionDocument::SayLeft => {
+                        found.push((at, one.with.as_ref()));
                     }
+                    Some(BindingDocument::Steps(steps)) => {
+                        for (index, step) in steps.iter().enumerate() {
+                            if step.action == ActionDocument::SayLeft {
+                                found.push((format!("{at}[{index}]"), step.with.as_ref()));
+                            }
+                        }
+                    }
+                    _ => {}
                 }
             }
-            _ => {}
-        }
-    }
-    for (key, screen) in screens {
-        for placement in screen.placements() {
-            let mut found = Vec::new();
-            let gestures = &placement.gestures;
-            let targets = [
-                &placement.target,
-                &gestures.press,
-                &gestures.long_press,
-                &gestures.double_press,
-            ];
-            for target in targets.into_iter().flatten() {
-                lefts(target, &mut found);
-            }
-            for left in found {
-                let at = format!("screens.{key}.placements.{}", placement.key);
-                match (rules.iter()).find(|rule| rule.key == left.rule) {
-                    None => problem(
+            for (at, with) in found {
+                // Without a rule, `say_left` said so.
+                let Some(named) = with.and_then(|with| with.rule.as_ref()) else {
+                    continue;
+                };
+                let at = format!("{at}.with.rule");
+                match (rules.iter()).find(|rule| rule.key == *named) {
+                    None if !written(named) => problem(
                         at,
-                        format!(
-                            "`say.left` names the rule '{}', which there is not",
-                            left.rule
-                        ),
+                        format!("`say.left` names the rule '{named}', which there is not"),
                     ),
                     Some(rule) if rule.threshold().is_none() => problem(
                         at,
                         format!(
-                            "`say.left` counts down a rule's counter to the count its condition compares it with (`at-least`); the rule '{}' has none",
-                            left.rule
+                            "`say.left` counts down a counter to the count a rule's condition compares it with (`at-least`, not under `not`); the rule '{named}' compares none"
                         ),
                     ),
-                    Some(_) => {}
+                    _ => {}
                 }
             }
         }
@@ -3689,7 +3694,7 @@ pub fn validate_with(
     let collections = collection_setups(document, &mut items, &mut problem);
     let requests = request::requests(&document.http_requests, &mut problem);
     let rules = rule_setups(document, &mut items, &scenes, &mut problem);
-    check_left(&screens, &rules, &mut problem);
+    check_left(document, &rules, &mut problem);
     let trees = tree_setups(document, &mut items, &mut problem);
     let modes = mode_setups(document, &mut problem);
 
