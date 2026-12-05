@@ -408,6 +408,17 @@ impl Client {
         self.read().ok().flatten().and_then(|kept| kept.ends())
     }
 
+    /// Whether what is kept under the account's key is the tokens of another app than the client's, as after the
+    /// `client-id` of the source was changed: they are not a sign-in here, and stay until a sign-in replaces them
+    /// or the account is signed out.
+    pub fn keeps_another_apps(&self) -> bool {
+        let state = self.state();
+        (state.store.load(&self.account).ok().flatten())
+            .and_then(|text| Kept::from_text(&text).ok())
+            .and_then(|kept| kept.app)
+            .is_some_and(|app| app != self.app.client_id)
+    }
+
     /// Why the day the account's sign-in ends is not known, if the account is signed in and it is not.
     pub fn day_unsure(&self) -> Option<String> {
         (self.read().ok().flatten())

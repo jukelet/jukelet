@@ -69,6 +69,32 @@ pub struct Linked {
     spotify_accounts: RefCell<HashMap<(String, String), (App, SpotifyAccount)>>,
 }
 
+/// What the program keeps of sign-ins, for the node's notices and for removing one that nothing uses (D181).
+pub struct SignInsKept(pub Rc<Linked>);
+
+impl jukelet_host::node::KeptSignIns for SignInsKept {
+    fn kept(&self) -> Result<Vec<jukelet_host::node::KeptSignIn>, String> {
+        let accounts = self.0.spotify_accounts.borrow();
+        Ok((self.0.sign_ins.kept()?.into_iter())
+            .map(|(source, account)| {
+                let named = (source, account);
+                // Whose tokens they are is the plugin's to say, for an account one of its sources has.
+                let of_another_app = (accounts.get(&named))
+                    .is_some_and(|(_, account)| account.client().keeps_another_apps());
+                jukelet_host::node::KeptSignIn {
+                    source: named.0,
+                    account: named.1,
+                    of_another_app,
+                }
+            })
+            .collect())
+    }
+
+    fn forget(&self, source: &str, account: &str) -> Result<bool, String> {
+        self.0.sign_ins.forget(source, account)
+    }
+}
+
 /// The sign-ins of the accounts of one source, as the Spotify plugin keeps the tokens of an account.
 struct SignInsOf {
     sign_ins: SignIns,
@@ -935,6 +961,72 @@ mod tests {
     /// A source instance as a configuration document writes it.
     fn instance(written: serde_json::Value) -> SourceInstance {
         serde_json::from_value(written).expect("a source instance")
+    }
+
+    /// D181: the program tells the node every sign-in it keeps, and which is of another app than its source runs
+    /// with; it forgets one when asked, and the source forgets the other app's when the account is signed out.
+    #[test]
+    fn kept_sign_ins_that_nothing_uses_are_told_and_forgotten() {
+        use jukelet_host::node::{KeptSignIn, KeptSignIns as _};
+        let folder =
+            std::env::temp_dir().join(format!("jukelet-kept-sign-ins-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let plugins = Rc::new(Linked::keeping(Some(&folder)));
+        let key: ConfigKey = "music".parse().unwrap();
+        let app = "0123456789abcdef0123456789abcdef";
+        let written = serde_json::json!({
+            "plugin": "spotify",
+            "settings": { "client-id": app },
+            "accounts": { "family": {}, "kids": {} },
+            "default-account": "family",
+        });
+        let mut source = plugins.source_of(&key, &instance(written)).unwrap();
+        let now = seconds_now();
+        let tokens = |app: &str| {
+            jukelet_plugin_spotify::tokens::Kept {
+                access: "made-up-access".into(),
+                access_until: now + 3600,
+                refresh: "made-up-refresh".into(),
+                signed_in: now,
+                scope: String::new(),
+                day_unsure: false,
+                app: Some(app.into()),
+            }
+            .to_text()
+        };
+        let sign_ins = SignIns::in_folder(&folder);
+        // The family's, which is used; the kids', made with another app; that of an account the configuration
+        // no longer has; and that of a source it no longer has.
+        sign_ins.save("music", "family", &tokens(app)).unwrap();
+        (sign_ins.save("music", "kids", &tokens("fedcba9876543210fedcba9876543210"))).unwrap();
+        sign_ins.save("music", "guests", &tokens(app)).unwrap();
+        sign_ins.save("songs", "family", &tokens(app)).unwrap();
+        let kept = |source: &str, account: &str, of_another_app| KeptSignIn {
+            source: source.into(),
+            account: account.into(),
+            of_another_app,
+        };
+        let view = SignInsKept(plugins.clone());
+        assert_eq!(
+            view.kept(),
+            Ok(vec![
+                kept("music", "family", false),
+                kept("music", "guests", false),
+                kept("music", "kids", true),
+                kept("songs", "family", false),
+            ])
+        );
+        let said = source.accounts().unwrap();
+        assert!(said[0].authorised && !said[1].authorised);
+
+        assert_eq!(view.forget("songs", "family"), Ok(true));
+        assert_eq!(view.forget("songs", "family"), Ok(false));
+        assert_eq!(view.forget("music", "guests"), Ok(true));
+        // Signing the account out has its source forget the other app's tokens, kept under the account's key.
+        assert_eq!(source.end_auth("kids".into()), Ok(()));
+        assert_eq!(view.kept(), Ok(vec![kept("music", "family", false)]));
+        assert!(source.accounts().unwrap()[0].authorised);
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]
