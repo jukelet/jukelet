@@ -1137,7 +1137,8 @@ impl Node {
             }
         }
         // What is kept of sign-ins that nothing uses (D181). Nothing removes it by itself; each is listed until
-        // someone signs it out. What cannot be read now is not listed.
+        // someone signs it out. What cannot be read now is not listed; the node's log says so when it next asks
+        // its sources about their accounts.
         let kept = (self.kept_sign_ins.as_ref())
             .and_then(|kept| kept.kept().ok())
             .unwrap_or_default();

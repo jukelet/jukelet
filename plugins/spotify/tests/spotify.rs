@@ -1094,5 +1094,25 @@ fn the_tokens_of_another_app_are_not_a_sign_in() {
     let mut old = world.store.kept().unwrap();
     old.app = None;
     assert!(!old.to_text().contains("\"app\""));
-    assert_eq!(Kept::from_text(&old.to_text()), Ok(old));
+    assert_eq!(Kept::from_text(&old.to_text()), Ok(old.clone()));
+    // Until the service renews them, nothing says whose such tokens are; the renewal that succeeds records the
+    // app it succeeded with, and from then on another app's client does not take them for its own.
+    {
+        use jukelet_plugin_spotify::tokens::TokenStore as _;
+        world.store.clone().save(ACCOUNT, &old.to_text()).unwrap();
+    }
+    let mut first = world.client_of(ACCOUNT, world.limits.clone());
+    assert!(!first.keeps_another_apps());
+    world.later(ACCESS_HOLDS);
+    world.accounts.will_say(granted(3, true));
+    world.api.will_say(me());
+    assert!(first.me().is_ok());
+    assert_eq!(
+        world.store.kept().unwrap().app,
+        Some(world.app.client_id.clone())
+    );
+    world.app.client_id = "fedcba9876543210fedcba9876543210".into();
+    let other = world.client_of(ACCOUNT, world.limits.clone());
+    assert!(other.keeps_another_apps());
+    assert_eq!(other.standing(), Ok(None));
 }

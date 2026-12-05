@@ -610,7 +610,9 @@ impl Client {
                     signed_in: kept.signed_in,
                     scope: granted.scope.unwrap_or_else(|| kept.scope.clone()),
                     day_unsure: kept.day_unsure,
-                    app: kept.app.clone(),
+                    // The service renewed them for this app: tokens kept before the app was recorded are its
+                    // own from here on.
+                    app: Some(self.app.client_id.clone()),
                 };
                 match self.keep(&renewed, Tokens::Renewed(generation)) {
                     true => Ok(renewed),

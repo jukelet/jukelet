@@ -615,7 +615,11 @@ fn a_sign_in_that_is_not_kept_or_is_due_is_given_notice_of() {
 
 /// What a program keeps of sign-ins, as a test has it: the keys, and whether each is of another app.
 #[derive(Clone, Default)]
-struct Keeping(std::rc::Rc<std::cell::RefCell<Vec<jukelet_host::node::KeptSignIn>>>);
+struct Keeping(
+    std::rc::Rc<std::cell::RefCell<Vec<jukelet_host::node::KeptSignIn>>>,
+    /// Why what is kept cannot be read, while it cannot.
+    std::rc::Rc<std::cell::RefCell<Option<String>>>,
+);
 
 impl Keeping {
     fn keep(&self, source: &str, account: &str, of_another_app: bool) {
@@ -635,7 +639,10 @@ impl Keeping {
 
 impl jukelet_host::node::KeptSignIns for Keeping {
     fn kept(&self) -> Result<Vec<jukelet_host::node::KeptSignIn>, String> {
-        Ok(self.0.borrow().clone())
+        match self.1.borrow().clone() {
+            Some(reason) => Err(reason),
+            None => Ok(self.0.borrow().clone()),
+        }
     }
 
     fn forget(&self, source: &str, account: &str) -> Result<bool, String> {
@@ -704,9 +711,29 @@ fn a_kept_sign_in_that_nothing_uses_is_listed_and_removed_on_request() {
         ]
     );
     // Nothing is removed by itself, however long the node runs.
+    node.take_log();
     node.advance(ACCOUNTS_EVERY * 4);
     assert_eq!(keeping.names().len(), 4);
-    node.take_log();
+    assert_eq!(node.take_log(), [] as [&str; 0]);
+
+    // While what is kept cannot be read no such notice is given: the log says so once, and once when it is over.
+    *keeping.1.borrow_mut() = Some("the made-up file is not readable".into());
+    node.advance(ACCOUNTS_EVERY * 3);
+    assert_eq!(node.account_notices().notices, []);
+    assert_eq!(
+        node.take_log(),
+        [
+            "what is kept of sign-ins cannot be read, so the notices do not list a kept sign-in that nothing uses: \
+          the made-up file is not readable"
+        ]
+    );
+    *keeping.1.borrow_mut() = None;
+    node.advance(ACCOUNTS_EVERY * 3);
+    assert_eq!(
+        node.take_log(),
+        ["what is kept of sign-ins can be read again"]
+    );
+    assert_eq!(node.account_notices().notices.len(), 3);
 
     // Signed out, each is removed: by the node itself where no source runs for it, and through its source where
     // one does.
