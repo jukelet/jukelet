@@ -564,9 +564,11 @@ impl Playback {
         }
     }
 
-    /// How `item` would be played on `output`, without playing it (ADR 0015): the plan [`Playback::play`] would make,
-    /// or why the output plays none of the item's forms. Nothing for an item the core does not know and for an output
-    /// that is not attached, of which nothing is declared.
+    /// How `output` plays `item`, of what the two declare alone (ADR 0015): the first of the item's forms that the
+    /// output takes, directly or through a transformer, or why it takes none. Connections are left out, so that the
+    /// answer changes only when a declaration does: a press is refused first while what the item needs is away, and
+    /// prefers a form that needs no connection that is away ([`Playback::play`]). Nothing for an item the core does
+    /// not know and for an output that is not attached, of which nothing is declared.
     pub(crate) fn plan(
         &self,
         output: &ConfigKey,
@@ -574,11 +576,7 @@ impl Playback {
     ) -> Option<Result<Plan, NotPlayable>> {
         let known = self.item(item)?;
         let attached = self.outputs.get(output)?;
-        let near = self.near(&known.forms);
-        Some(
-            resolve(&near, &attached.accepts, &self.transformers)
-                .or_else(|_| resolve(&known.forms, &attached.accepts, &self.transformers)),
-        )
+        Some(resolve(&known.forms, &attached.accepts, &self.transformers))
     }
 
     /// What an attached output declared that it plays.
@@ -586,12 +584,17 @@ impl Playback {
         self.outputs.get(output).map(|attached| &attached.accepts)
     }
 
-    /// Whether the output is attached and plays none of the forms the item is offered in (F-OUT-5): its tile says so
-    /// before a press. An item without forms is not judged: a container is entered, not played, and what its source
-    /// could not describe says that instead.
+    /// Whether a press on the item on `output` can only be refused because the output, which is attached, takes none
+    /// of the forms the item is offered in (F-OUT-5): its tile says so before the press. An item without forms is not
+    /// judged, and neither is one with entries, whatever forms it has itself: a press on a container that the output
+    /// does not play whole plays or lists its entries (D74), which are judged when they are shown.
     pub(crate) fn unplayable(&self, output: &ConfigKey, item: ItemId) -> bool {
-        (self.item(item)).is_some_and(|known| !known.forms.is_empty())
-            && matches!(self.plan(output, item), Some(Err(_)))
+        self.item(item).is_some_and(|known| {
+            !known.forms.is_empty()
+                && !known.has_children
+                && self.attached(output)
+                && !self.playable(output, known)
+        })
     }
 
     /// The items, the outputs of the stations, and the transformers changed. The outputs stay attached and go on
