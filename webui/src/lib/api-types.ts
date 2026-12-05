@@ -242,6 +242,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/queries/node.compatibility": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** `node.compatibility`: which of its sources' items each attached output plays (F-OUT-5) */
+        get: operations["node.compatibility"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/queries/node.overview": {
         parameters: {
             query?: never;
@@ -511,6 +528,21 @@ export interface components {
             profile: string;
             surface?: string | null;
         };
+        /** @description A source's items on an output. */
+        Cell: {
+            output: string;
+            /**
+             * Format: uint32
+             * @description How many of the source's known items the output plays.
+             */
+            playable: number;
+            plays: components["schemas"]["Plays"];
+            source: string;
+            /** @description The transformers that some of those are played through, each once. */
+            through: string[];
+            /** @description The items it does not play, by why not. */
+            unplayable: components["schemas"]["Unplayable"][];
+        };
         /**
          * @description `config.change`: change the managed layer. All edits are made together; the configuration that results is
          *     validated as a whole and applied without a restart, or nothing is changed and the error says what is wrong.
@@ -518,6 +550,26 @@ export interface components {
         Change: {
             /** @description The edits, made in this order. */
             edits: components["schemas"]["Edit"][];
+        };
+        /**
+         * @description `node.compatibility`: which of its sources' items each attached output plays (F-OUT-5). The answer is made from
+         *     what the plugins declare and from nothing else: the forms the sources offer their items in, the forms the outputs
+         *     say they accept, and the transformers the node runs (ADR 0015).
+         */
+        Compatibility: Record<string, never>;
+        /** @description The matrix of sources and outputs. */
+        Compatible: {
+            /** @description A cell for every source and every output, by source and then by output. */
+            cells: components["schemas"]["Cell"][];
+            /** @description The attached outputs, in the order of their names. */
+            outputs: components["schemas"]["OutputAccepts"][];
+            /** @description The sources of the configuration, in the order of their names. */
+            sources: components["schemas"]["SourceOffers"][];
+            /**
+             * @description The transformers the node runs, which stand between a form and an output that does not accept it:
+             *     `file-server` and `stream-proxy`.
+             */
+            transformers: string[];
         };
         /** @description How far a time can be relied on (ADR 0018). */
         Confidence: "trusted" | "uncertain";
@@ -844,6 +896,8 @@ export interface components {
             key: string;
             name: string;
         };
+        /** @description Why an output does not play an item (ADR 0015). */
+        NotPlayableBecause: "service-not-supported" | "encoding-not-supported" | "no-accepted-form" | "no-forms";
         Now: {
             item: string;
             /** @description The profile that owns the session: the one that was active on the station when it started (F-SES-1). */
@@ -875,6 +929,22 @@ export interface components {
             /** @constant */
             result: "refused";
             rule?: string | null;
+        };
+        /** @description What an output declared that it accepts. */
+        OutputAccepts: {
+            codecs: string[];
+            /**
+             * @description The containers and the codecs it plays. A stream or a file that names another is not accepted; one that names
+             *     none is.
+             */
+            containers: string[];
+            /** @description Whether it reads files of the node. */
+            "local-files": boolean;
+            output: string;
+            /** @description The schemes of the streams it fetches itself: `http`, `https`. */
+            schemes: string[];
+            /** @description The services whose content it plays with a client of its own. */
+            services: string[];
         };
         /** @description The overrides of the managed layer. */
         Overridden: {
@@ -919,6 +989,8 @@ export interface components {
             now?: components["schemas"]["Now"] | null;
             output: string;
         };
+        /** @description How much of a source an output plays. */
+        Plays: "all" | "some" | "none" | "unknown";
         /** @description `surface.press`: a key of a surface was pressed. */
         Press: {
             /** @default press */
@@ -1216,6 +1288,21 @@ export interface components {
             refuses: boolean;
             source: string;
         };
+        /** @description What a source offers, as far as the node knows its items. */
+        SourceOffers: {
+            /**
+             * @description The kinds of forms among them, each once, in the order of the words: `http-stream/http`,
+             *     `http-stream/https`, `local-file`, and `service-uri/<service>` for each service.
+             */
+            forms: string[];
+            /**
+             * Format: uint32
+             * @description How many of its items the node knows forms of: those the configuration names and those the source listed for
+             *     a screen that is still kept. A container that is only entered has no forms and is not counted.
+             */
+            items: number;
+            source: string;
+        };
         /**
          * @description `station.start-mode`: make a mode the active one of a station, in place of the one active there, as a rule's
          *     `mode.start` does (D158). It ends `until` the household's time of day, as `HH:MM`, or after the time `for` gives, as
@@ -1292,6 +1379,14 @@ export interface components {
             station: string;
             /** @constant */
             topic: "station";
+        };
+        /** @description Items of a source that an output does not play for one reason. */
+        Unplayable: {
+            because: components["schemas"]["NotPlayableBecause"];
+            /** Format: uint32 */
+            items: number;
+            /** @description The reason in words, as the log says it when a press on such an item is refused. */
+            reason: string;
         };
         /** @description The profiles that use a screen, in the order of their keys. */
         Used: {
@@ -1764,6 +1859,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Overridden"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "node.compatibility": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Compatible"];
                 };
             };
             /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */

@@ -473,12 +473,20 @@ impl Plugins for Simulators {
         // With `local-files: true`, the device plays files of the node itself, as a speaker the node drives does.
         let local_files =
             (settings.get("local-files")).is_some_and(|local| local.as_bool() == Some(true));
+        // With `services: [spotify, …]`, the device has a client of each of these services, as a speaker with the
+        // service's own software has.
+        let services: Vec<String> = (settings.get("services"))
+            .and_then(|services| services.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|word| word.as_str().map(String::from))
+            .collect();
         let accepts = AcceptedForms {
+            services,
             http_schemes: schemes.into_iter().map(Into::into).collect(),
             local_files,
             containers: plays.clone(),
             codecs: plays,
-            ..AcceptedForms::default()
         };
         let device = Speaker {
             id: "tab".into(),

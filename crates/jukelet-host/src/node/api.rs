@@ -8,7 +8,10 @@ use jukelet_api::behaviour::{Explain, Explained, Found};
 use jukelet_api::config::{Change, Overridden};
 use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::favourite::{Favourite, FavouriteList, Favourites, SetFavourite};
-use jukelet_api::node::{AccountDetails, Described, SourceDetails, StationDetails};
+use jukelet_api::node::{
+    AccountDetails, Cell, Compatible, Described, NotPlayableBecause, OutputAccepts, Plays,
+    SourceDetails, SourceOffers, StationDetails, Unplayable,
+};
 use jukelet_api::playback::{Now, NowPlaying, Playing, State, Stop};
 use jukelet_api::rules::{self, LogEntry, Logged, RuleDid};
 use jukelet_api::screen::{Used, Users};
@@ -27,6 +30,7 @@ use jukelet_core::rules::Limit;
 use jukelet_core::{Event, Input, SurfaceId, Transport};
 use jukelet_domain::id::ConfigKey;
 use jukelet_domain::item::ItemType;
+use jukelet_domain::playback::{Form, NotPlayable, Scheme, Transformer};
 use jukelet_domain::tile::{BadgeKind, Icon, Live as TileLive, Tile, Widget};
 use jukelet_plugin_api::surface::{Image, KeyGrid};
 use sha2::{Digest, Sha256};
@@ -663,6 +667,140 @@ impl Node {
         });
         self.pump();
         Ok(())
+    }
+
+    /// `node.compatibility`: the matrix of sources and outputs (F-OUT-5), made by asking the core how each item the
+    /// node knows of a source would be played on each attached output (ADR 0015: "the same function, run without
+    /// playing"). Nothing in it is written by hand: a source's row is what its items' forms say, an output's column
+    /// what it declared.
+    pub fn compatibility(&self) -> Compatible {
+        // An output that is not attached has declared nothing: it has neither a column nor cells.
+        let outputs: Vec<ConfigKey> = (self.playing.keys())
+            .filter(|output| self.core.accepts(output).is_some())
+            .cloned()
+            .collect();
+        let words = |slugs: &[jukelet_domain::id::Slug]| -> Vec<String> {
+            slugs.iter().map(ToString::to_string).collect()
+        };
+        let transformer = |transformer: Transformer| match transformer {
+            Transformer::FileServer => "file-server".to_owned(),
+            Transformer::StreamProxy => "stream-proxy".to_owned(),
+        };
+        let mut sources = Vec::new();
+        let mut cells = Vec::new();
+        for source in self.config.sources.keys() {
+            // The items of the source that the node knows forms of, each once.
+            let named = (self.config.items.iter())
+                .filter(|item| item.source == *source)
+                .map(|item| item.id);
+            let listed = (self.entries_at.iter())
+                .filter(|(_, (at, _))| at == source)
+                .map(|(item, _)| *item);
+            let items: BTreeSet<_> = named
+                .chain(listed)
+                .filter(|item| {
+                    self.core
+                        .forms(*item)
+                        .is_some_and(|forms| !forms.is_empty())
+                })
+                .collect();
+            let kinds: BTreeSet<String> = (items.iter())
+                .filter_map(|item| self.core.forms(*item))
+                .flatten()
+                .map(|form| match form {
+                    Form::ServiceUri { service, .. } => format!("service-uri/{service}"),
+                    Form::HttpStream {
+                        scheme: Scheme::Http,
+                        ..
+                    } => "http-stream/http".to_owned(),
+                    Form::HttpStream {
+                        scheme: Scheme::Https,
+                        ..
+                    } => "http-stream/https".to_owned(),
+                    Form::LocalFile { .. } => "local-file".to_owned(),
+                })
+                .collect();
+            sources.push(SourceOffers {
+                source: source.clone(),
+                items: items.len() as u32,
+                forms: kinds.into_iter().collect(),
+            });
+            for output in &outputs {
+                let mut playable = 0;
+                let mut through = BTreeSet::new();
+                let mut unplayable: Vec<Unplayable> = Vec::new();
+                for item in &items {
+                    match self.core.plan(output, *item) {
+                        Some(Ok(plan)) => {
+                            playable += 1;
+                            through.extend(plan.via.map(transformer));
+                        }
+                        Some(Err(reason)) => {
+                            let because = match reason {
+                                NotPlayable::ServiceNotSupported { .. } => {
+                                    NotPlayableBecause::ServiceNotSupported
+                                }
+                                NotPlayable::EncodingNotSupported { .. } => {
+                                    NotPlayableBecause::EncodingNotSupported
+                                }
+                                NotPlayable::NoAcceptedForm => NotPlayableBecause::NoAcceptedForm,
+                                NotPlayable::NoForms => NotPlayableBecause::NoForms,
+                            };
+                            let reason = reason.to_string();
+                            match unplayable.iter_mut().find(|known| known.reason == reason) {
+                                Some(known) => known.items += 1,
+                                None => unplayable.push(Unplayable {
+                                    because,
+                                    reason,
+                                    items: 1,
+                                }),
+                            }
+                        }
+                        None => {}
+                    }
+                }
+                unplayable.sort_by(|one, other| one.reason.cmp(&other.reason));
+                cells.push(Cell {
+                    source: source.clone(),
+                    output: output.clone(),
+                    plays: match (playable, unplayable.is_empty()) {
+                        (0, true) => Plays::Unknown,
+                        (0, false) => Plays::None,
+                        (_, true) => Plays::All,
+                        (_, false) => Plays::Some,
+                    },
+                    playable,
+                    through: through.into_iter().collect(),
+                    unplayable,
+                });
+            }
+        }
+        let outputs = (outputs.iter())
+            .filter_map(|output| {
+                let accepts = self.core.accepts(output)?;
+                Some(OutputAccepts {
+                    output: output.clone(),
+                    services: words(&accepts.services),
+                    schemes: (accepts.schemes.iter())
+                        .map(|scheme| match scheme {
+                            Scheme::Http => "http".to_owned(),
+                            Scheme::Https => "https".to_owned(),
+                        })
+                        .collect(),
+                    local_files: accepts.local_files,
+                    containers: words(&accepts.containers),
+                    codecs: words(&accepts.codecs),
+                })
+            })
+            .collect();
+        Compatible {
+            sources,
+            outputs,
+            transformers: (self.transformers.iter().copied())
+                .map(transformer)
+                .collect(),
+            cells,
+        }
     }
 
     /// `node.overview`: the surfaces and outputs of the node.
