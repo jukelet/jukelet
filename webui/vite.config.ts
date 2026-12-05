@@ -31,6 +31,8 @@ export default defineConfig({
   },
   test: {
     environment: "jsdom",
+    // The styles of the components are applied, so that a test can ask what a key looks like.
+    css: true,
     include: ["src/**/*.test.ts"],
   },
 });
