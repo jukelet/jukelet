@@ -19,7 +19,8 @@
 //! or as restricted, is listed and is not playable. An entry without an identifier, as a file of the listener's own
 //! in a playlist, and an entry without a name, as an album that was taken down, are left out. A track a playlist
 //! holds many times is listed where it is first, as far as the source remembers the entries before: a page asked
-//! for when they are forgotten may list such a track once more, which costs less than asking for all of them.
+//! for when they are forgotten may list such a track once more, which costs less than asking for all of them
+//! (D178).
 //!
 //! One request describes one item: the service has no request for several. A list is asked in pages of at most
 //! fifty, and an item is described the same from every list it is in, so an album's tracks and a show's episodes,

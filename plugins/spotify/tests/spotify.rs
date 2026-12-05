@@ -348,13 +348,19 @@ fn a_token_the_api_does_not_take_is_renewed_once() {
         401,
         "{\"error\":{\"status\":401,\"message\":\"made up\"}}",
     ));
+    let refused = world.client.me().unwrap_err();
     assert_eq!(
-        world.client.me(),
-        Err(Failure::Unexpected {
-            status: 401,
+        refused,
+        Failure::TokenRefused {
+            seconds: WAIT_UNSAID,
             said: "made up".into(),
-        })
+        }
     );
+    // The host hears it as a service that cannot be asked for now, not as a sign-in that is needed.
+    assert!(matches!(
+        jukelet_plugin_api::types::Error::from(refused),
+        jukelet_plugin_api::types::Error::Unreachable(_)
+    ));
     assert_eq!(world.api.seen().len(), 5);
     assert_eq!(world.store.kept().unwrap().refresh, "made-up-refresh-3");
     assert_eq!(
@@ -364,9 +370,9 @@ fn a_token_the_api_does_not_take_is_renewed_once() {
     // Asked again at once, the Web API is left alone: each try would cost a renewal at the token endpoint.
     world.later(WAIT_UNSAID_SECONDS - 1);
     assert_eq!(
-        world.client.me(),
-        Err(Failure::Unexpected {
-            status: 401,
+        world.client.get(Urgency::Playback, "/me/player"),
+        Err(Failure::TokenRefused {
+            seconds: 1,
             said: "made up".into(),
         })
     );
@@ -951,4 +957,66 @@ fn a_service_that_cannot_be_reached_is_said_without_a_token() {
         jukelet_plugin_api::types::Error::from(Failure::SignInNeeded(Why::RanOut)),
         jukelet_plugin_api::types::Error::AuthorisationNeeded
     );
+}
+
+#[test]
+fn a_renewal_under_way_undoes_neither_a_sign_in_nor_a_sign_out() {
+    // What the token endpoint says to a renewal that was under way while something else happened to the
+    // account.
+    let made = world;
+    for late in [granted(2, true), invalid_grant()] {
+        // A sign-in of another account is finished while the renewal is under way.
+        let mut world = made().signed_in();
+        world.later(ACCESS_HOLDS);
+        let held = world.accounts.hold();
+        world.accounts.will_say(late.clone());
+        let mut renewing = world.client.clone();
+        let renewal = std::thread::spawn(move || renewing.me());
+        common::until("the renewal to be asked for", || {
+            (world.accounts.seen().len() == 2).then_some(())
+        });
+        world.accounts.will_say(granted(7, true));
+        world.api.will_say(me());
+        let pending = world.pending();
+        let pasted = format!("{REDIRECT}?code=made-up-code&state={}", pending.state());
+        world.client.finish(&pending, &pasted).expect("the sign-in");
+        let generation = world.client.generation();
+        // The one that renewed goes on with the tokens of the sign-in.
+        world.api.will_say(me());
+        held.let_go();
+        assert!(renewal.join().unwrap().is_ok());
+        assert_eq!(
+            bearer(world.api.seen().last().unwrap()),
+            "Bearer made-up-access-7"
+        );
+        assert_eq!(world.store.kept().unwrap().refresh, "made-up-refresh-7");
+        assert_eq!(world.client.generation(), generation);
+        assert!(world.client.standing().unwrap().is_some());
+
+        // The account is signed out while the renewal is under way.
+        let mut world = made().signed_in();
+        world.later(ACCESS_HOLDS);
+        let held = world.accounts.hold();
+        world.accounts.will_say(late);
+        let mut renewing = world.client.clone();
+        let renewal = std::thread::spawn(move || renewing.me());
+        common::until("the renewal to be asked for", || {
+            (world.accounts.seen().len() == 2).then_some(())
+        });
+        world.client.forget().unwrap();
+        let generation = world.client.generation();
+        held.let_go();
+        assert_eq!(
+            renewal.join().unwrap(),
+            Err(Failure::SignInNeeded(Why::NeverSignedIn))
+        );
+        assert_eq!(world.store.kept(), None);
+        assert_eq!(world.client.standing(), Ok(None));
+        assert_eq!(world.client.generation(), generation);
+        assert_eq!(
+            world.api.seen().len(),
+            1,
+            "nothing was asked with its tokens"
+        );
+    }
 }

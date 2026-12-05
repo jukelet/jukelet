@@ -53,6 +53,33 @@ pub struct Host {
     seen: Arc<Mutex<Vec<Seen>>>,
     replies: Arc<Mutex<Vec<Reply>>>,
     routes: Arc<Mutex<HashMap<String, Route>>>,
+    held: Arc<Mutex<Vec<Held>>>,
+}
+
+/// An answer the host keeps back until the test lets it go, so that a test decides what happens while a request
+/// is under way, without counting on how long anything takes.
+#[derive(Clone, Default)]
+pub struct Held(Arc<AtomicBool>);
+
+impl Held {
+    pub fn let_go(&self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
+/// Asks until `done` gives something, for a minute at most: for what another thread does in its own time.
+pub fn until<T>(what: &str, mut done: impl FnMut() -> Option<T>) -> T {
+    let began = std::time::Instant::now();
+    loop {
+        if let Some(done) = done() {
+            return done;
+        }
+        assert!(
+            began.elapsed() < std::time::Duration::from_secs(60),
+            "waited a minute for {what}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
 }
 
 /// What a stand-in host answers at a path, whatever is asked and however often.
@@ -67,8 +94,6 @@ pub enum Route {
     Followed(Vec<Value>),
     /// A refusal.
     Refused(u16, Value),
-    /// This object, after so many milliseconds.
-    Slow(u64, Value),
 }
 
 /// The answer of a route to a request with this query.
@@ -90,10 +115,6 @@ fn routed(route: &Route, query: &str) -> Reply {
     };
     match route {
         Route::One(value) => json(200, &value.to_string()),
-        Route::Slow(millis, value) => {
-            std::thread::sleep(std::time::Duration::from_millis(*millis));
-            json(200, &value.to_string())
-        }
         Route::Refused(status, value) => json(*status, &value.to_string()),
         Route::Paged { items, most } => {
             let (Some(limit), Some(offset)) = (number("limit", 20), number("offset", 0)) else {
@@ -150,7 +171,9 @@ impl Host {
             seen: Arc::default(),
             replies: Arc::default(),
             routes: Arc::default(),
+            held: Arc::default(),
         };
+        let held = host.held.clone();
         let (seen, replies) = (host.seen.clone(), host.replies.clone());
         let routes = host.routes.clone();
         std::thread::spawn(move || {
@@ -210,7 +233,25 @@ impl Host {
                 }
                 answer.push_str("\r\n");
                 answer.push_str(&body);
-                let _ = reader.get_mut().write_all(answer.as_bytes());
+                // The answer is decided when the request comes; one the test holds is sent when it lets go,
+                // and the host takes further requests meanwhile.
+                let held = {
+                    let mut held = held.lock().unwrap();
+                    (!held.is_empty()).then(|| held.remove(0))
+                };
+                match held {
+                    Some(held) => {
+                        std::thread::spawn(move || {
+                            until("a held answer to be let go", || {
+                                held.0.load(Ordering::SeqCst).then_some(())
+                            });
+                            let _ = reader.get_mut().write_all(answer.as_bytes());
+                        });
+                    }
+                    None => {
+                        let _ = reader.get_mut().write_all(answer.as_bytes());
+                    }
+                }
             }
         });
         host
@@ -227,6 +268,13 @@ impl Host {
         (self.seen().iter())
             .map(|seen| seen.line.split(' ').nth(1).unwrap_or_default().to_owned())
             .collect()
+    }
+
+    /// Keeps back the answer to the next request that comes, until the test lets it go.
+    pub fn hold(&self) -> Held {
+        let held = Held::default();
+        self.held.lock().unwrap().push(held.clone());
+        held
     }
 
     pub fn will_say(&self, reply: Reply) -> &Self {

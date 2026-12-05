@@ -6,7 +6,7 @@
 
 mod common;
 
-use common::{ACCOUNT, Host, Route, Shared, exchange};
+use common::{ACCOUNT, Host, Route, Shared, exchange, until};
 use jukelet_plugin_api::source::Source;
 use jukelet_plugin_api::types::{
     Artwork, ContentPolicy, Error, Item, ItemKind, ItemNumber, ItemPage, Page, PlayableForm,
@@ -23,7 +23,7 @@ use jukelet_plugin_spotify::tokens::{Kept, TokenStore};
 use jukelet_plugin_spotify::tree_of;
 use serde_json::{Value, json as object};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 /// The time the tests start at.
 const START: u64 = 1_800_000_000;
@@ -336,6 +336,8 @@ struct World {
     now: Arc<AtomicU64>,
     limits: Limits,
     store: Shared,
+    /// Makes the clock panic, as a part the host handed over might.
+    clock_fails: Arc<AtomicBool>,
 }
 
 impl World {
@@ -345,6 +347,7 @@ impl World {
             now: Arc::new(AtomicU64::new(START)),
             limits: Limits::with(budget),
             store: Shared::default(),
+            clock_fails: Arc::default(),
         };
         let kept = Kept {
             access: "made-up-access".into(),
@@ -372,6 +375,7 @@ impl World {
 
     fn client(&self) -> Client {
         let now = self.now.clone();
+        let fails = self.clock_fails.clone();
         Client::new(
             App {
                 client_id: "0123456789abcdef0123456789abcdef".into(),
@@ -384,7 +388,10 @@ impl World {
             },
             ACCOUNT,
             exchange(),
-            Arc::new(move || now.load(Ordering::SeqCst)),
+            Arc::new(move || {
+                assert!(!fails.load(Ordering::SeqCst), "the made-up clock fails");
+                now.load(Ordering::SeqCst)
+            }),
             Box::new(self.store.clone()),
             self.limits.clone(),
         )
@@ -923,7 +930,7 @@ fn the_service_is_asked_on_a_thread_of_the_sources_own() {
             // Not come yet: the host asks again.
             Err(Error::Timeout) => {
                 answers.push(Error::Timeout);
-                assert!(began.elapsed() < std::time::Duration::from_secs(20));
+                assert!(began.elapsed() < std::time::Duration::from_secs(60));
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
             Err(error) => panic!("the albums: {error:?}"),
@@ -1143,13 +1150,24 @@ fn what_was_learnt_of_one_account_is_not_said_of_the_next() {
 
 /// Waits until the stand-in has been asked so many times.
 fn until_asked(api: &Host, times: usize) {
-    let began = std::time::Instant::now();
-    while api.asked().len() < times {
-        assert!(began.elapsed() < std::time::Duration::from_secs(20));
-        std::thread::sleep(std::time::Duration::from_millis(2));
-    }
-    // And until the worker has kept the answer.
-    std::thread::sleep(std::time::Duration::from_millis(50));
+    until("the service to be asked", || {
+        (api.asked().len() >= times).then_some(())
+    });
+}
+
+/// Waits until the worker has dealt with every question the source has asked.
+fn until_answered(source: &Spotify) {
+    until("the worker to answer", || {
+        (source.questions_open() == 0).then_some(())
+    });
+}
+
+/// Asks as the host does, again while the answer has not come.
+fn settled<T>(mut ask: impl FnMut() -> Result<T, Error>) -> Result<T, Error> {
+    until("an answer", || match ask() {
+        Err(Error::Timeout) => None,
+        answer => Some(answer),
+    })
 }
 
 #[test]
@@ -1159,21 +1177,22 @@ fn an_old_failure_is_not_said_in_place_of_an_answer() {
     let mut source = Spotify::new(world.client());
     let albums = |source: &mut Spotify| source.children("library/albums".into(), first(50));
     assert_eq!(albums(&mut source), Err(Error::Timeout));
-    until_asked(&world.api, 1);
+    until_answered(&source);
     // Nobody asked for a long while. The failure of then says nothing of now: the question is asked again.
     world.later(3600);
     world
         .api
         .at("/v1/me/albums", paged(vec![object!({"album": album(1)})]));
     assert_eq!(albums(&mut source), Err(Error::Timeout));
-    until_asked(&world.api, 2);
+    until_answered(&source);
     assert_eq!(albums(&mut source).unwrap().items.len(), 1);
+    assert_eq!(world.api.asked().len(), 2);
 
     // A failure that is asked for soon is said, once.
     world.api.at("/v1/me/shows", refusal(503));
     let shows = |source: &mut Spotify| source.children("library/shows".into(), first(50));
     assert_eq!(shows(&mut source), Err(Error::Timeout));
-    until_asked(&world.api, 3);
+    until_answered(&source);
     assert_eq!(
         shows(&mut source),
         Err(Error::Unreachable("the service answered 503".into()))
@@ -1182,12 +1201,14 @@ fn an_old_failure_is_not_said_in_place_of_an_answer() {
 }
 
 #[test]
-fn a_slow_service_holds_up_neither_a_sign_in_nor_more_than_one_request() {
+fn a_request_under_way_holds_up_neither_a_sign_in_nor_more_than_one_request() {
+    const WAITING: usize = jukelet_plugin_spotify::QUESTIONS_WAITING;
     let world = World::new();
     world.api.at(
         "/v1/me/shows",
-        Route::Slow(600, object!({"items": [], "next": null})),
+        Route::One(object!({"items": [], "next": null})),
     );
+    let held = world.api.hold();
     let mut source = Spotify::new(world.client());
     assert_eq!(
         source.children("library/shows".into(), first(50)),
@@ -1198,11 +1219,11 @@ fn a_slow_service_holds_up_neither_a_sign_in_nor_more_than_one_request() {
     let asked = |source: &mut Spotify, number: usize| {
         source.children(format!("spotify:album:madeUpNowhere{number}"), first(50))
     };
-    for number in 0..2 * jukelet_plugin_spotify::QUESTIONS_WAITING {
+    for number in 0..2 * WAITING {
         assert_eq!(asked(&mut source, number), Err(Error::Timeout));
     }
+    assert_eq!(source.questions_open(), WAITING);
     // The account's client answers meanwhile: nothing of a sign-in waits for the source's requests.
-    let began = std::time::Instant::now();
     assert!(
         source
             .with_client(|client| client.standing())
@@ -1210,19 +1231,59 @@ fn a_slow_service_holds_up_neither_a_sign_in_nor_more_than_one_request() {
             .is_some()
     );
     assert!(source.with_client(|client| client.not_kept()).is_none());
-    assert!(began.elapsed() < std::time::Duration::from_millis(300));
     assert_eq!(world.api.asked().len(), 1, "one request at a time");
     // Only as many as may wait were taken, and they are asked one after another, in their order.
-    until_asked(&world.api, jukelet_plugin_spotify::QUESTIONS_WAITING);
-    std::thread::sleep(std::time::Duration::from_millis(200));
+    held.let_go();
+    until_answered(&source);
     let sent = world.api.asked();
-    assert_eq!(sent.len(), jukelet_plugin_spotify::QUESTIONS_WAITING);
+    assert_eq!(sent.len(), WAITING);
     assert_eq!(sent[1], "/v1/albums/madeUpNowhere0");
     assert_eq!(sent[2], "/v1/albums/madeUpNowhere1");
     // One that found no room is taken when it is asked again.
     assert_eq!(asked(&mut source, 60), Err(Error::Timeout));
-    until_asked(&world.api, jukelet_plugin_spotify::QUESTIONS_WAITING + 1);
-    assert_eq!(asked(&mut source, 60), Err(Error::NotFound));
+    assert_eq!(settled(|| asked(&mut source, 60)), Err(Error::NotFound));
+    assert_eq!(world.api.asked().len(), WAITING + 1);
+}
+
+#[test]
+fn a_source_that_is_dropped_asks_nothing_more() {
+    let world = World::new();
+    let held = world.api.hold();
+    let mut source = Spotify::new(world.client());
+    for shelf in ["library/shows", "library/albums", "library/playlists"] {
+        assert_eq!(
+            source.children(shelf.into(), first(50)),
+            Err(Error::Timeout)
+        );
+    }
+    until_asked(&world.api, 1);
+    drop(source);
+    held.let_go();
+    // The request under way ends; the questions that waited are not asked. Were they, they would be within
+    // this time on a machine that is not busy; on a busy one the check only says less.
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(world.api.asked().len(), 1);
+}
+
+#[test]
+fn a_panic_around_a_request_costs_that_question_only() {
+    let world = World::new();
+    let held = world.api.hold();
+    let mut source = Spotify::new(world.client());
+    let albums = |source: &mut Spotify| source.children("library/albums".into(), first(50));
+    let shows = |source: &mut Spotify| source.children("library/shows".into(), first(50));
+    assert_eq!(albums(&mut source), Err(Error::Timeout));
+    assert_eq!(shows(&mut source), Err(Error::Timeout));
+    until_asked(&world.api, 1);
+    // What the worker calls after the request panics, for this question and for the one that waits.
+    world.clock_fails.store(true, Ordering::SeqCst);
+    held.let_go();
+    // Neither is left as asked for ever: the worker lives, and took the second after the first.
+    until_answered(&source);
+    world.clock_fails.store(false, Ordering::SeqCst);
+    // Both are asked again and answered.
+    assert_eq!(settled(|| albums(&mut source)).unwrap().items.len(), 2);
+    assert!(settled(|| shows(&mut source)).is_ok());
 }
 
 /// A source asked as the host asks it: again when the answer has not come, and after the wait a refusal names.
@@ -1247,7 +1308,7 @@ impl Patient {
                 }
                 answer => return answer,
             }
-            assert!(began.elapsed() < std::time::Duration::from_secs(60));
+            assert!(began.elapsed() < std::time::Duration::from_secs(120));
         }
     }
 }
@@ -1316,26 +1377,26 @@ fn the_suites_pass_on_the_sources_own_thread_within_its_own_ceilings() {
 #[test]
 fn an_answer_that_comes_after_the_account_changed_is_dropped() {
     let world = World::new();
-    world.api.at(
-        "/v1/me/shows",
-        Route::Slow(300, object!({"items": [{"show": show()}], "next": null})),
-    );
+    let shows_are = |shows: Vec<Value>| {
+        world.api.at(
+            "/v1/me/shows",
+            Route::One(object!({"items": shows, "next": null})),
+        );
+    };
+    // The account before has no shows.
+    shows_are(Vec::new());
+    let held = world.api.hold();
     let mut source = Spotify::new(world.client());
     let shows = |source: &mut Spotify| source.children("library/shows".into(), first(50));
     assert_eq!(shows(&mut source), Err(Error::Timeout));
-    // While the request is under way the account is signed out and, as far as the source knows, another signs
-    // in: the answer on its way is of the account before.
-    let began = std::time::Instant::now();
-    while world.api.asked().is_empty() {
-        assert!(began.elapsed() < std::time::Duration::from_secs(20));
-        std::thread::sleep(std::time::Duration::from_millis(2));
-    }
+    until_asked(&world.api, 1);
+    // While the request is under way the source is told that the account may be another, one with a show. The
+    // answer on its way is of the account before.
+    shows_are(vec![object!({"show": show()})]);
     source.forget_answers();
-    std::thread::sleep(std::time::Duration::from_millis(600));
-    assert_eq!(world.api.asked().len(), 1);
-    // It was not kept: the question is asked again.
     assert_eq!(shows(&mut source), Err(Error::Timeout));
-    until_asked(&world.api, 2);
-    std::thread::sleep(std::time::Duration::from_millis(400));
-    assert_eq!(shows(&mut source).unwrap().items.len(), 1);
+    held.let_go();
+    // It was not kept: what is said is the answer to the question asked after.
+    assert_eq!(settled(|| shows(&mut source)).unwrap().items.len(), 1);
+    assert_eq!(world.api.asked().len(), 2);
 }
