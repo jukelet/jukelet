@@ -124,6 +124,14 @@ impl Node {
         }
     }
 
+    /// The same entry as one its source also offers in `form`: for a folder, a container that can be played whole
+    /// where the output takes that form, as an album of a service is by the service's own client, and through its
+    /// entries elsewhere.
+    pub fn offered_as(mut self, form: PlayableForm) -> Self {
+        self.forms.push(form);
+        self
+    }
+
     /// The same entry as another kind of item, or as one whose kind the source does not know.
     pub fn with_kind(self, kind: Option<ItemKind>) -> Self {
         Self { kind, ..self }
