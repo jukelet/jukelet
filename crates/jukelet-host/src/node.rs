@@ -326,8 +326,9 @@ struct SignInSaid {
 /// since.
 ///
 /// A source whose service asked to be left alone is not asked what the host asks of its own accord or for browsing;
-/// what a press to play needs is asked all the same (`through`), since a source may hold its
-/// exploration back to keep playback going, and refuses a play itself when its service really said to wait.
+/// what a press to play needs is asked all the same (`through`), since a source may hold its exploration back to
+/// keep playback going, and refuses a play itself when its service really said to wait. Once it refused such a call
+/// itself, it is not asked for a play either until the seconds it said have passed (`held`).
 struct Watched {
     inner: Box<dyn Source>,
     /// The plugin of the source, by which its items are identified, and the node's cache: what the source says of
@@ -339,6 +340,9 @@ struct Watched {
     signed_in: BTreeSet<String>,
     /// Whether the calls made now are what a press to play needs: they are not held back by a wait.
     through: bool,
+    /// How much longer the source is not asked for a play either: it answered `rate-limited` itself to a call that a
+    /// press to play needed.
+    held: Duration,
     /// Whether a call was answered `authorisation-needed` since the host last took this.
     refused: bool,
     /// Whether a call was answered with what it asked for since the host last took this.
@@ -391,6 +395,9 @@ impl Watched {
                     self.wait_begun = Some(asked.as_secs() as u32);
                 }
                 self.wait = self.wait.max(asked);
+                if self.through {
+                    self.held = self.held.max(asked);
+                }
             }
             Err(_) => {}
         }
@@ -404,10 +411,13 @@ impl Watched {
     }
 
     /// While the source's service asked to be left alone, the answer to a call that would ask it: `rate-limited`
-    /// with the seconds left, without the plugin being asked. What a press to play needs is asked all the same.
+    /// with the seconds left, without the plugin being asked. What a press to play needs is asked all the same,
+    /// unless the source itself refused such a call and the seconds it said have not passed.
     fn waiting(&self) -> Result<(), PluginError> {
         match self.wait_left() {
-            Some(left) if !self.through => Err(PluginError::RateLimited(left)),
+            Some(left) if !self.through || !self.held.is_zero() => {
+                Err(PluginError::RateLimited(left))
+            }
             _ => Ok(()),
         }
     }
@@ -427,6 +437,7 @@ impl Watched {
     /// Time went by: a wait the service asked for gets shorter.
     fn elapse(&mut self, elapsed: Duration) {
         self.wait = self.wait.saturating_sub(elapsed);
+        self.held = self.held.saturating_sub(elapsed);
     }
 
     /// What the calls since this was last asked said about signing in.
@@ -641,6 +652,7 @@ impl SourceInstance {
                 cache,
                 signed_in: BTreeSet::new(),
                 through: false,
+                held: Duration::ZERO,
                 refused: false,
                 answered: false,
                 streak: BTreeSet::new(),
@@ -3801,7 +3813,14 @@ impl Node {
         // The library is that of who pressed (contract 0.11).
         let account = self.account_for(&source, Some(surface), Some(item));
         let listed = match self.sources.get_mut(&source) {
-            Some(instance) => children(instance, &external, account.as_deref(), &mut said, counted),
+            Some(instance) => children(
+                instance,
+                &external,
+                account.as_deref(),
+                &mut said,
+                counted,
+                !counted,
+            ),
             None => Err(Listing::Failed(format!(
                 "there is no source '{source}' any more"
             ))),
@@ -4500,6 +4519,13 @@ impl Node {
             .retain(|_, further| !of_the_account(&further.pending));
         self.renewing
             .retain(|_, (pending, _)| !of_the_account(pending));
+        // A listing under way read what the cache kept before it was forgotten: it goes on without it. A search
+        // by letters reads nothing from the cache.
+        for (pending, _) in self.listing_nodes.values_mut() {
+            if of_the_account(pending) {
+                pending.kept.iter_mut().for_each(|kept| *kept = None);
+            }
+        }
     }
 
     /// Keeps the account an entry was listed for, for what is asked of its source about it later; nothing for one
@@ -6701,7 +6727,8 @@ fn listed_entry(
 }
 
 /// The entries of a container at its source, as [`entries`] lists them. Those that exploration lists, `counted`, are
-/// asked within the source's budget (D118): none while it has no request left, which is as an answer of `timeout`; a
+/// asked within the source's budget (D118), and those that a press to play needs, `for_a_play`, also while the
+/// source's service asked to wait: none while it has no request left, which is as an answer of `timeout`; a
 /// listing begun asks all its pages, as a container is not listed page by page, and what it took over the budget is
 /// paid before the next starts.
 fn children(
@@ -6710,13 +6737,14 @@ fn children(
     account: Option<&str>,
     said: &mut Vec<String>,
     counted: bool,
+    for_a_play: bool,
 ) -> Result<Vec<Listed>, Listing> {
     if counted && !instance.budget.open() {
         return Err(Listing::Wait);
     }
     let what = format!("container '{external}'");
-    // What is not exploration is what a press to play needs: a wait of the service does not hold it back.
-    let before = std::mem::replace(&mut instance.plugin.through, !counted);
+    // What a press to play needs is not held back by a wait of the service; what the host lists by itself is.
+    let before = std::mem::replace(&mut instance.plugin.through, for_a_play);
     let listed = entries(instance, &what, account, said, counted, |source, page| {
         source.children(external.to_owned(), page, account.map(str::to_owned))
     });
@@ -6956,7 +6984,7 @@ fn seasons(
     name: &str,
     said: &mut Vec<String>,
 ) -> Result<(Vec<ListedSeason>, Vec<At>), Listing> {
-    let top = children(instance, &from.external, account, said, false)?;
+    let top = children(instance, &from.external, account, said, false, false)?;
     let mut at = Vec::new();
     let mut seasons = Vec::new();
     let season =
@@ -6984,7 +7012,7 @@ fn seasons(
     }
     for container in containers {
         let (inner, deeper): (Vec<Listed>, Vec<Listed>) =
-            (children(instance, &container.external, account, said, false)?)
+            (children(instance, &container.external, account, said, false, false)?)
                 .into_iter()
                 .partition(|entry| !entry.item.has_children);
         // A container in a season, such as the folder of one disc, is not an episode: it is left out, and said.

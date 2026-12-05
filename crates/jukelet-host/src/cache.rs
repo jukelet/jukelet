@@ -447,8 +447,9 @@ impl Cache {
             touch(&path);
             return Ok(());
         }
+        // Only what a source lets be kept for a time ages so: a listing without a lifetime lives by its use.
         let since = match (&before, with_kept) {
-            (Some(kept), true) => kept.kept_s.min(seconds(now)),
+            (Some(kept), true) if lives_s.is_some() => kept.kept_s.min(seconds(now)),
             _ => seconds(now),
         };
         let kept = KeptNode {
@@ -1045,6 +1046,50 @@ mod tests {
         assert!(!cache.has_artwork(item.id));
         assert_eq!(cache.artwork(item.id), None);
         assert!(!cache.picture(item.id).exists());
+    }
+
+    /// A listing of a source that says no lifetime lives by its use, though part of it is what the cache held: a
+    /// long directory whose first page alone is listed again is as fresh as that.
+    #[test]
+    fn a_listing_without_a_lifetime_lives_from_when_it_was_last_listed_in_part() {
+        let cache = Cache::open(&folder("listing-without-a-lifetime")).unwrap();
+        let now = UNIX_EPOCH + Duration::from_secs(1_796_299_200);
+        let source: ConfigKey = "radio".parse().unwrap();
+        let entry = |external: &str| Entry {
+            item: Item {
+                id: ItemId::derive(&"simulated-source".parse().unwrap(), external),
+                ..station(external)
+            },
+            external: external.into(),
+            artwork_url: None,
+            number: None,
+            released: None,
+            cache_for: None,
+        };
+        let day = Duration::from_secs(24 * 3600);
+        let whole = vec![entry("one"), entry("two")];
+        cache
+            .keep_node(&source, Some("all"), None, &[], &whole, false, now)
+            .unwrap();
+        let again = vec![entry("first"), entry("two")];
+        cache
+            .keep_node(
+                &source,
+                Some("all"),
+                None,
+                &[],
+                &again,
+                true,
+                now + day * 20,
+            )
+            .unwrap();
+        let file = fs::read(cache.node_file(&source, Some("all"), None)).unwrap();
+        let kept: KeptNode = serde_json::from_slice(&file).unwrap();
+        assert_eq!(kept.kept_s, seconds(now + day * 20));
+        assert_eq!(
+            cache.node(&source, Some("all"), None, now + day * 40),
+            Some((Vec::new(), again))
+        );
     }
 
     /// What the cache held beyond the pages that were listed again is as old as it was: a first page that is listed

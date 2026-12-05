@@ -256,13 +256,16 @@ fn a_press_to_play_is_refused_by_a_service_that_asks_to_wait() {
         asked + 1,
         "the source was asked, and refused"
     );
+    // The source said so itself: it is not asked for a play either until the seconds it said have passed.
     let pressed = home.press(1, 1);
     assert!(!played(&pressed), "{pressed:?}");
-    assert_eq!(
-        throttle.asked(),
-        asked + 2,
-        "and again: a play is not held back"
-    );
+    assert_eq!(throttle.asked(), asked + 1, "not asked again meanwhile");
+    throttle.wait(0);
+    home.node.advance(Duration::from_secs(121));
+    let asked = throttle.asked();
+    let pressed = home.press(1, 1);
+    assert!(played(&pressed), "{pressed:?}");
+    assert!(throttle.asked() > asked);
 }
 
 /// A limit that begins in the middle of a page, while the forms of its entries are asked: the page is not listed
@@ -350,4 +353,50 @@ fn a_wait_goes_on_when_a_change_of_the_configuration_makes_the_source_anew() {
     );
     let now = requests(&home).wait_s.expect("the source still waits");
     assert!(now <= left && now + 2 >= left, "{now} of {left}");
+}
+
+/// A press to play that the source answers with a short wait is waited for, and the source is not asked at every
+/// tick meanwhile: once, and again when the seconds it said have passed.
+#[test]
+fn a_play_that_waits_for_a_short_limit_asks_the_source_once_until_it_is_over() {
+    let mut home = household(&playing_and_exploring());
+    home.node.take_log();
+    let throttle = home.plugins.throttle.clone();
+    throttle.wait(5);
+    let asked = throttle.asked();
+    let pressed = home.press(1, 1);
+    assert!(!played(&pressed), "{pressed:?}");
+    assert_eq!(throttle.asked(), asked + 1);
+    advance(&mut home, Duration::from_secs(4));
+    assert_eq!(
+        throttle.asked(),
+        asked + 1,
+        "asked once while the source's seconds go by"
+    );
+    throttle.wait(0);
+    advance(&mut home, Duration::from_secs(2));
+    assert!(played(&home.node.take_events()), "the press is answered");
+}
+
+/// The list of a series is what the node asks for by itself, every hour: it waits as everything of that kind does.
+#[test]
+fn the_list_of_a_series_is_not_asked_for_while_the_service_asks_to_wait() {
+    let written = format!(
+        "{}{}",
+        HOUSEHOLD.replace(
+            "    placements:\n",
+            "    placements:\n      next: { order: 5, series: sam }\n"
+        ),
+        "series:\n  sam:\n    name: Sam\n    recipe: { from: { source: catalogue, path: sam } }\n"
+    );
+    let mut home = household(&written);
+    let throttle = home.plugins.throttle.clone();
+    throttle.wait(2 * 60 * 60);
+    advance(&mut home, DESCRIBE_EVERY);
+    assert!(requests(&home).wait_s.is_some(), "the source waits");
+    let asked = throttle.asked();
+    // Over an hour on the series is due, and the wait is not over.
+    home.node.advance(Duration::from_secs(61 * 60));
+    advance(&mut home, Duration::from_secs(2));
+    assert_eq!(throttle.asked(), asked);
 }
