@@ -546,8 +546,8 @@ and folders are its items (open point 6) |
 | `stations` | One or more (milestone 0.2, row A5), each read and checked on its own; two stations may not share an `output` (D84 of `plan-0.2.md`). Each has `surfaces` (`plugin` and `settings` each; every device the plugin reports is used, and the API names a surface by its device's name, so that a node says in its log, once while it lasts, a name that devices of two surfaces have: each works in its place, but the API reaches only one by it; `virtual-surface` takes `rows`, `columns`, `size` and `id`, the name of its one device, `deck` without it; row A4), `output` (`<output>/<device>`), `default-profile`, `selectable-profiles` (the profiles that can be chosen on the station, in the order it offers them, each once and the default among them; only the default without it; milestone 0.2, row A1), `brightness` (0 to 100 per cent), `dim: { after-inactivity, to }` (a time as `90s`, `2m` or `1h`, and a brightness no higher than the station's), `hidden-edge` (0 to 20 per cent of a key's side that the station's surfaces do not show at each edge, 0 without it; the tiles are drawn inside it; milestone 0.1, row B5; the station as its source decided by the owner on 2026-12-01, `plan-0.1.md`, section 1, D14) and `shift: { right, down }` (whole device pixels, -8 to 8 each, negative for left and up, each 0 without it and overridable alone; the image every device of the station's surfaces is sent for a key, hidden edge included, is moved by it, what moves out of the key is cut and the strip that opens is the tile's background, so a shift larger than the hidden edge cuts the tile on the side it moves towards; the rendered tile and the copy of a surface that the API serves to the browser are not moved; built at the owner's request for the owner's XL and applied on the device only, as the owner decided on 2026-12-01, `plan-0.1.md`, section 1, D14 and D16). `pin-lockout: { failures, for }` locks the switching to profiles with a PIN after that many wrong PINs in a row, for that long (1 to 20, and a time as `5m`; 3 and `5m` without it; milestone 0.2, row A3). Without `brightness` and `dim` a surface is left as bright as it is. The surface plugin `streamdeck` takes no settings and can be a surface once; `match:` of the draft is not built |
 | `household` | `layout-template`: the template of every screen that does not choose its own; `finished-rule` (milestone 0.2, row D2; F-PRG-4): exactly one of `listened-share` (from 0.001 to 1) and `remaining` (a time as `30s`), `{ listened-share: 0.9 }` without it, as "Progress as built" says; `gestures: { long-press-after, double-press-within }` (milestone 0.2, row E1; D59): how long a key is held before its press is a long one, from 300 ms to 2 s, 600 ms without it, and how soon a second press must follow to make a double press, from 150 to 600 ms, 300 ms without it, each written as `600ms` or `1s`; `oops-within` (milestone 0.2, row E3; D71): how long after a press an oops undoes it, from 30 s to 30 min, 5 min without it, written as `90s` or `5m`; `timezone` (milestone 0.3, row A1; ADR 0018): the household's time zone by its name in the IANA time zone database, as `Europe/Warsaw`, whose date and times of day the household's are; the zone of the system the node runs on without it; a name the database of the node's machine does not have is refused; `language` (row E4, D119): a language tag, as `pl` or `en-GB`, the language of each profile that names none, whose letters a search by letters shows, as "Trees as built" says |
 | `profiles` | `name`, `home`, `icon` (`emoji`, `file`, or both, as a placement's; what the active-profile widget shows beside the name; milestone 0.2, row A1), `return: { after-inactivity, stay-while-own-session-plays }` (a time as `30m` or `4h`: how long nobody touches a surface of a station before it goes back to its default profile from this one; the profile stays without it; row A2; and `true` or `false`, `false` without it: whether the time stops while the profile's own session plays; row D1), `volume: { max }` (0 to 100 per cent, the highest volume the volume keys of a station ask for while the profile is active there; 100 without it; a press that would raise a volume at or above it changes nothing, and the key is marked as refused; row C2) and `behaviours` (ADR 0010, rungs 4 and 5; milestone 0.2, row C1), and `switch: { pin: required }` (a device switches to the profile only with its PIN, four digits set with `jukeletd pin <profile> --state <folder>` and kept as an Argon2id hash in `identity.json` in the state folder, never in the configuration; a switch through the API asks for none; a key of the profile opens the screen of its digits, `@pin/<profile>`, which takes the PIN at its fourth digit; F-PRF-4, F-PRF-10, D26), `screens` (the library screens attached to the profile, each a screen's key or `{ screen, hidden-placements }` with keys of the screen's placements the profile does without; a screen that is not attached is hidden for the profile, and so is every placement that opens it; the profile's `home` is among them; without the list the profile has every screen; their order is kept for the panel and not used yet; the API's query `screen.users` names the profiles that have a screen, among those selectable on a station; F-SCR-1, row A4) and `layout-template` (a template's key, or `false` for none: the template of the screens without one of their own and of the screens the node makes while the profile is active, also the digits of another profile's PIN, between the household's and a screen's own; a fixed layout of such a screen is checked against it as against the household's; F-SCR-3, row A4) and `language` (a language tag: the profile's language, the household's without it; milestone 0.3, row E4, D119) |
-| `templates` | `slots`, each with an `anchor` and either an `action` (`nav.back`, `nav.home`, `nav.previous-page`, `nav.next-page` or `profile.switcher`, without `with`, or `volume.step` with `with: { by }`, or `playback.play-pause` with the optional `with: { replay }`, or `playback.next` or `playback.previous`, without `with`, milestone 0.2, row D3, or `favourite.toggle`, without `with`, row G1, or `playback.oops`, without `with`, row E3, or `say.now-playing`, without `with`, milestone 0.3, row D4) or a `widget` (`now-playing`), and `gestures` (`long-press` and `double-press`, each one `{ action, with }` of the slot's actions; milestone 0.2, row E1) |
-| `screens` | `name`, `placements` with `order`, `label`, `icon` (`emoji`, `file`, or both) and at most one of `item`, `collection` (the key of a collection, row G2, as "Collections as built" says), `screen` (the key of a screen a press opens), `explore` (a node of a source's tree, `<source>/<node key>`, or the tree's roots, `<source>`, whose screen a press opens; milestone 0.3, row E1a, as "Trees as built" says), `action` (`nav.back`, `nav.home` or `profile.switcher`, a key that opens the switcher of the station's profiles, milestone 0.2, row A3, without `with`, or `profile.switch` with `with: { profile }`, a key that makes that profile the station's active one, named and drawn as the profile unless the placement gives a `label` or an `icon`, and marked unavailable on a station that does not offer the profile, milestone 0.2, row A2; or `volume.step` with `with: { by }`, from -100 to 100 points and not 0: presses while the output has not answered are summed into one call, and the station's ceiling holds; row C2; or `playback.play-pause`, with the optional `with: { replay: always | after-stop | never }`, row C9 and D19; or `playback.next` or `playback.previous`, without `with`, milestone 0.2, row D3; or `favourite.toggle`, without `with` and without an `icon`, row G1, as "Favourites as built" says; or `playback.oops`, without `with`, row E3, as "Oops as built" says; or `say.now-playing` or `say.tile-name`, without `with`, milestone 0.3, row D4, as "Speech as built" says) and `widget` (`now-playing`), and `gestures` (`long-press` and `double-press`, each one `{ action, with }` of a placement's actions; milestone 0.2, row E1), `layout` with `mode` (`automatic`, the default, or `fixed`) and the `variants` of a fixed layout, `template` (a template's key, or `false` for none) and `slots` (the slots of the template the screen drops, each with `false`); `behaviours` on a screen and on a placement (ADR 0010, rungs 6 to 9; milestone 0.2, row C1). Not read: the layout's `sort` and `new-placement` |
+| `templates` | `slots`, each with an `anchor` and either an `action` (`nav.back`, `nav.home`, `nav.previous-page`, `nav.next-page` or `profile.switcher`, without `with`, or `volume.step` with `with: { by }`, or `playback.play-pause` with the optional `with: { replay }`, or `playback.next` or `playback.previous`, without `with`, milestone 0.2, row D3, or `favourite.toggle`, without `with`, row G1, or `playback.oops`, without `with`, row E3, or `say.now-playing`, `say.time` or `say.profile`, without `with`, milestone 0.3, row D4) or a `widget` (`now-playing`), and `gestures` (`long-press` and `double-press`, each one `{ action, with }` of the slot's actions; milestone 0.2, row E1) |
+| `screens` | `name`, `placements` with `order`, `label`, `icon` (`emoji`, `file`, or both) and at most one of `item`, `collection` (the key of a collection, row G2, as "Collections as built" says), `screen` (the key of a screen a press opens), `explore` (a node of a source's tree, `<source>/<node key>`, or the tree's roots, `<source>`, whose screen a press opens; milestone 0.3, row E1a, as "Trees as built" says), `action` (`nav.back`, `nav.home` or `profile.switcher`, a key that opens the switcher of the station's profiles, milestone 0.2, row A3, without `with`, or `profile.switch` with `with: { profile }`, a key that makes that profile the station's active one, named and drawn as the profile unless the placement gives a `label` or an `icon`, and marked unavailable on a station that does not offer the profile, milestone 0.2, row A2; or `volume.step` with `with: { by }`, from -100 to 100 points and not 0: presses while the output has not answered are summed into one call, and the station's ceiling holds; row C2; or `playback.play-pause`, with the optional `with: { replay: always | after-stop | never }`, row C9 and D19; or `playback.next` or `playback.previous`, without `with`, milestone 0.2, row D3; or `favourite.toggle`, without `with` and without an `icon`, row G1, as "Favourites as built" says; or `playback.oops`, without `with`, row E3, as "Oops as built" says; or `say.now-playing`, `say.tile-name`, `say.time` or `say.profile`, without `with`, or `say.left` with `with: { rule, say }`, milestone 0.3, row D4, as "Speech as built" says) and `widget` (`now-playing`), and `gestures` (`long-press` and `double-press`, each one `{ action, with }` of a placement's actions; milestone 0.2, row E1), `layout` with `mode` (`automatic`, the default, or `fixed`) and the `variants` of a fixed layout, `template` (a template's key, or `false` for none) and `slots` (the slots of the template the screen drops, each with `false`); `behaviours` on a screen and on a placement (ADR 0010, rungs 6 to 9; milestone 0.2, row C1). Not read: the layout's `sort` and `new-placement` |
 | `behaviours` | Behaviour values for the household and by item type (ADR 0010, rungs 2 and 3; milestone 0.2, row C1), as the bullets on behaviours below say |
 | `series` | Series made from a source's structure (milestone 0.2, row D4): `name`, `recipe` with `from`, `order` and `title-pattern`, and `corrections`, as "Series as built" says; a placement takes one with `series: <key>`, and its entries with `series-entries: <key>` (row B6) |
 | `collections` | Static and smart collections (milestone 0.2, row G2): `name`, exactly one of `static` and `smart`, and `behaviours`, as "Collections as built" says; a placement takes one with `collection: <key>` |
@@ -1124,7 +1124,18 @@ screens:
     those it gives no date, in its order; `limit` of them, 10 unless it says, from 1 to 100.
   - `random-of`: `limit` entries of a container, 10 unless it says, drawn at every press, each once. Only the
     container's own entries count, not those of the folders inside it. The core has no source of chance: the draws after
-    each start of the node are the same, as for `core.next: shuffle`.
+    each start of the node are the same, as for `core.next: shuffle`. F-ACT-10's "random story" (row D4 of 0.3) is a
+    key of such a collection with `limit: 1` and `core.on-enter: play`: a press plays one entry drawn from the
+    container, and nothing follows it:
+
+    ```yaml
+    collections:
+      random-story:
+        name: "Losowa bajka"
+        smart: { random-of: { source: files, path: stories }, limit: 1 }
+        behaviours: { core.on-enter: play }
+    ```
+
   - `favourites-of`: the favourites of a profile (F-ACT-14), the one marked last first: `profile` for the active profile
     of the station where it is pressed, or the key of a profile. It takes no `limit`. A profile keyed `profile` cannot
     be named so, and the configuration says it.
@@ -1900,8 +1911,9 @@ speech:
   batch replaces the one before, whose sounds not yet begun are not made. The sounds of the last batch are kept beside
   the 200 above and are never the ones that go first. Why a sound made ahead failed is said in the log once in a batch,
   a recording that cannot be played when it is new, and the node goes on.
-- What says a message: a press that a rule refuses, with the words of its feedback (row D4), and since D4's second part
-  "what's this song?" and "what's this?" (F-ACT-8, F-ACT-9), each in the language and the voice of the station's active
+- What says a message: a press that a rule refuses, with the words of its feedback (row D4), since D4's second part
+  "what's this song?" and "what's this?" (F-ACT-8, F-ACT-9), and since its third part the spoken answers of F-ACT-10,
+  each in the language and the voice of the station's active
   profile, as an announcement that waits at most 10 s for the output, so that what plays goes on as it was after it:
   - A key of `say.now-playing` says what the station's output plays or holds paused of Jukelet's, of the kind
     `now-playing`. One sound of the library that is not live, as a track, a file or an episode, is said by its title in
@@ -1921,6 +1933,40 @@ speech:
     label, which for an item is its title where the placement gives none. A key drawn with an icon alone says nothing
     and is marked as refused, and a long press on a key that shows nothing does nothing, as a press on it does. Tile
     names are made when they are said, not ahead of time.
+  - A key of `say.time` says the household's time, in the time zone of `household.timezone`, to the minute, of the kind
+    `time`: `time-now` with the values `hour` (0 to 23) and `minute` (two digits); `time-about` while the clock is not
+    trusted (a clock not synchronised, or the last time known moved on by the node's running time, ADR 0018);
+    `time-unknown` before the node read a clock, which is an answer, not a refusal, and is made ahead of time as every
+    message without values is.
+  - A key of `say.profile` says who is listening, the name of the station's active profile (`listening`, of the kind
+    `listening`), whose limits, progress and language the station goes by.
+  - A key of `say.left` says how many are left today of a limit's count for the station's active profile (D111), of the
+    kind `left`, in the household's words, since the core's catalogues hold no words of what is played or counted
+    (D110). `rule` names a rule that keeps a counter and compares it with a count (`at-least`, the least where its
+    condition has several); the number is that count less what the profile counted today, never below 0, whether the
+    rest of the rule's condition holds or not. `say` gives the words by the language tag of the node's messages, each a
+    form for every plural category of the language with `{left}` for the number: `one` and `other` in English, `one`,
+    `few` (2 to 4, but not 12 to 14) and `many` in Polish; `other` stands in for the forms not given, and `zero`, the
+    household's own, for nothing left. A form of a category the language does not have, braces other than `{left}`, a
+    rule that is not there or keeps no such count, and a slot of a template, which has no rule of its own, are refused
+    when the configuration is read. A rule that does not bind the active profile, and words not given in its language,
+    say nothing, and the key is marked as refused. Its words are made when they are said.
+
+    ```yaml
+    left:
+      action: say.left
+      label: Ile jeszcze?
+      with:
+        rule: stories-a-day
+        say:
+          pl:
+            zero: Na dziś to już wszystko.
+            one: Została jeszcze jedna bajka.
+            few: Zostały jeszcze {left} bajki.
+            many: Zostało jeszcze {left} bajek.
+          en: { one: One story is left., other: "{left} stories are left." }
+    ```
+
   - `Node::say` says any message, for the API to come.
 
 ### HTTP requests as built
@@ -1996,7 +2042,8 @@ rules:
 ### Scenes as built
 
 Since row C1 of milestone 0.3 (F-ACT-5, D126 to D130, ADR 0009 and ADR 0035), a scene is a named list of steps that a
-press and a rule both run:
+press and a rule both run. The scene below is F-ACT-10's "good night" (row D4): a key, or the evening's rule, dims the
+lights, turns the volume down, plays a song and stops it after 20 minutes:
 
 ```yaml
 scenes:
