@@ -108,7 +108,7 @@ settles and what the rows A1, A2 and A3 still have to show.
 | D85 | The Spotify app and accounts the project develops and tests against. The PoC's app was made before 2026-02-11 and still has endpoints that a new household's app does not | A new app in development mode, so that the plugin meets what a new household gets, with the owner's Premium account as its owner and one further listed user as the test account, which S-21 needs as the second account. The owner makes both; client identifiers and tokens stay outside the repository, and tests use made-up ones | A2, G2 | decided by the owner on 2026-12-04, not as recommended: for now the project develops and tests against the PoC's own app and account, whose credentials are on the reference household's machine ("użyj danych z PoC", use the PoC's data), not against a new app. What follows from it: that app was made before 2026-02-11 and still has endpoints that a new household's app does not get, so what a new app gets is known only from the reading of row A1 until a new app exists, and the plugin is built to that reading, not to what the PoC's app answers; there is no second listed account yet, which the run by hand of S-21 (G2) needs. No credential, account name or address goes into the repository |
 | D86 | Where the relay page of the sign-in is served (Q-03): the redirect address must be HTTPS and is fixed in every household's app | A static page under a domain of the project that the owner names, served from the repository's site; it reads the code from its address and hands it to the node the listener names, and keeps nothing. Until the domain exists, B2 builds the paste fallback alone, which needs no page | B3 | decided by the owner on 2026-12-04: as recommended |
 | D87 | How a household registers its app, signs in and is told that a sign-in ran out, before the panel exists (0.5): the roadmap's "guided app registration" and S-19's notice name the panel | In 0.4 through the CLI and the API: `jukelet` walks through the registration with the values to paste and checks each step, starts the sign-in, and lists the notices; the panel shows the same in 0.5, as D31 settled for 0.2. Tokens are kept with the identity data (F-CFG-10), as the PINs are | B2 | decided by the owner on 2026-12-04: as recommended |
-| D88 | How a Spotify item plays on a Sonos speaker: through the speaker's own Spotify service, started over UPnP, or through Spotify Connect, with the speaker as a Connect device. The roadmap asks for both paths; they differ in what must be set up, in how the position is read, and in what an announcement can restore (R-05, R-06) | A2 tries both on the reference speaker and records start time, position reading, takeover detection and restoring after a pause. The default per output is chosen from that record; the other path stays available by configuration | D2, D3 | decided by the owner on 2026-12-04: as recommended; the default per output is chosen from the record of A2. On 2026-12-04 no evidence for the choice was recorded: the reference speaker was in use all through the night's run, so neither path was played (section 4). There is no recommendation yet; the check is ready to be run again |
+| D88 | How a Spotify item plays on a Sonos speaker: through the speaker's own Spotify service, started over UPnP, or through Spotify Connect, with the speaker as a Connect device. The roadmap asks for both paths; they differ in what must be set up, in how the position is read, and in what an announcement can restore (R-05, R-06) | A2 tries both on the reference speaker and records start time, position reading, takeover detection and restoring after a pause. The default per output is chosen from that record; the other path stays available by configuration | D2, D3 | decided by the owner on 2026-12-04: as recommended; the default per output is chosen from the record of A2. The record is in section 4 (2026-12-05): path S works and is recommended as the default on Sonos; path C cannot be started on the reference speaker, which the Web API refuses as a restricted device, so on Sonos there is no other path to configure. The owner has not yet chosen from the record |
 | D89 | Spotify on the node's own output through the official headless client (Q-11, R-15): a closed program that may not be redistributed, with a key per user and builds that expire after 90 days | A3 evaluates it as a check in `spikes/` and appends the result to R-15. An output plugin that drives it as an external program is built only if the owner then moves it into [1.0]; it is not part of 0.4's exit criteria | A3 | decided by the owner on 2026-12-04: as recommended; whether the plugin is built is asked again with the result of A3. On 2026-12-04 A3 was done as far as reading goes (`risks.md`, R-15); the program was not installed, so the question is not asked yet |
 | D90 | How long Spotify's metadata and artwork stay in the persistent cache: its terms allow "temporary caching" only, and S-16 wants library screens to look the same offline | The plugin states a lifetime with every item, as the content-policy flag asks; its length is proposed in C1 after the terms are read again in A1, and the owner chooses it | C1 | decided by the owner on 2026-12-04: as recommended; the length is the owner's to choose from what C1 proposes (row A1 recommends 24 hours). Contract 0.11 has the lifetime, `item.cache-for`, and the host's cache honours it (D185, 2026-12-05); the owner chose 24 hours on 2026-12-05, as row A1 recommends; the Spotify plugin says it with every item of the service since it heeds the account of a call (`library::KEPT_FOR`), and no other plugin says a lifetime |
 | D91 | The criteria of 0.4's scenarios that name what 0.4 does not have | S-19's notice and "sign in again" through the CLI and the API (D87). S-21's question "this would stop the stream in Mia's room" on the WebUI and the protected session are 0.5; in 0.4 a second stream on a busy account is refused on the device with feedback, and the API says why. S-22's "can still be resumed by its owner" waits for suspended sessions (0.5). The roadmap's exit criteria are reworded so in G3 | G1 | decided by the owner on 2026-12-04: as recommended |
@@ -173,7 +173,7 @@ needs everything the owner marked in D94. G is last.
 | No. | Pull request | Hardware | Done |
 |---|---|---|---|
 | A1 | Spotify's developer documentation, policy and terms read again, with the date: what changed since 2026-11-29 in `open-questions.md` 1.1 and in R-01 to R-05, and what that changes in this plan | no | yes (2026-12-04): read again and recorded in `open-questions.md`, section 1.1 ("Read again on 2026-12-04"), and in `risks.md`, R-01 to R-05 and R-15, each fact with its address and the day. Spotify published nothing since the first reading (the newest post is of 2026-08-13, the newest changelog page July 2026; policy and terms v10 still of 2025-05-15), and every fact recorded on 2026-11-29 stands, but one source: the criteria of extended quota are on the page of quota modes, not in the post R-01 named. What the first reading left out changes these rows. **B2**: PKCE without a client secret; the six months count from the sign-in and the token does not say when it was issued, so the plugin keeps that day with the tokens, and `invalid_grant` (400) at a refresh is "authorisation needed"; a refresh may return a new refresh token to keep; `GET /me` gives neither `product` nor `country` any more, so Premium and a place on the app's list show only as a 403 at the first request, which the guided registration must try; accounts are told apart by `account_id`. A loopback address may be registered without a port, which helps the CLI of D87 on the node's own machine only. **C1**: no batch requests, one request an item; the library's writes and checks are `/me/library` and `/me/library/contains` with URIs; a playlist's entries come only for playlists the account owns or collaborates on (403 otherwise), so a followed playlist of someone else is an item without a list; audiobooks exist in six markets, none of them the reference household's; two limits to obey, the rate limit with `Retry-After` and the developer account's quota (`QUOTA_EXCEEDED`, no size and no time of refilling published); policy II.4 and the compliance tips ask for attribution, a link back and artwork that is not cropped or changed, which a tile cannot give as it is drawn today (put to the owner with Q-01, see R-03). **C2**: search gives at most 10 a request up to an offset of 1000, an artist's albums 10 a request, and nothing promises a match on the start of a word, so letter search over the catalogue asks and then filters; a favourite is written back with `PUT /me/library`; "top tracks" is gone for a new app, so `core.next: artist` has the artist's albums to go on with. **D2**: nothing in Spotify's documents describes the speaker's own service; A2 finds it. **D3**: the reference speaker must be listed by `GET /me/player/devices` and not `is_restricted` for the path to exist, device identifiers may change, the order of player commands is not guaranteed, a start at a position is `position_ms` of the start itself, and each reading of the position is a request against the quota. **D90**: the terms give no time: "temporary", not "indefinitely", the newest data shown and older data deleted. Recommended to the owner: a lifetime of 24 hours stated by the plugin for descriptions and artwork, after which an entry is shown only while the service cannot be reached and for no longer than 30 days in all (D43), and is dropped when the account is removed. **A3**: Soloist's local API starts a URI and pushes the position, and has no authentication of its own. Not read: the older posts of the news list, Soloist's command-line, features and licences pages, the branding guidelines, the library's reference pages one by one; the pages were read through a tool that retells them |
-| A2 | A check in `spikes/` on the reference speaker with the accounts of D85: a Spotify item started through the speaker's own service and through Connect; how the position is read on each and how exact it is; what the speaker and the Web API report when someone starts playback from the Spotify app; whether a paused item comes back at its position. Recorded in section 4; decides D88 | yes | partly (2026-12-04): the check is `spikes/spotify-on-sonos`; what it could see without playing anything is in section 4. Nothing was played, since the speaker was in use: every measurement the row asks for remains, and so does a start from the Spotify app on a phone |
+| A2 | A check in `spikes/` on the reference speaker with the accounts of D85: a Spotify item started through the speaker's own service and through Connect; how the position is read on each and how exact it is; what the speaker and the Web API report when someone starts playback from the Spotify app; whether a paused item comes back at its position. Recorded in section 4; decides D88 | yes | yes (2026-12-05): the check is `spikes/spotify-on-sonos`; both entries are in section 4. Path S measured in full; path C cannot be started, since the Web API refuses the speaker as a restricted device; a session from the Spotify app read and controlled over UPnP. Not run: pauses longer than a minute, a new development-mode app |
 | A3 | The official headless client evaluated (Q-11, R-15): installed by hand on a Linux machine, its local interface driven for play, pause, seek, volume and state; what its licence and its expiry mean for an image. The result appended to R-15; decides D89 | yes | partly (2026-12-04): read from Spotify's pages and appended to R-15, with what the licence and the expiry mean for an image. Remains: the owner makes a key in the dashboard and accepts its terms, the program is installed on a Linux machine and its local interface driven; R-15 lists what to try |
 
 ### B. Accounts and authorisation (F-SRC-9, F-SRC-10; S-19)
@@ -296,6 +296,92 @@ one written and none run on a speaker; only its reckoning of drift was tried, on
 
 D88 is chosen from those numbers. Tonight's reading gives one fact towards it and no recommendation: path C could
 not have been started at all while the speaker was busy with another source, since the speaker was not a device.
+
+### A2: Spotify on the reference speaker, with playback (2026-12-05)
+
+The owner allowed the run for the evening of 2026-12-05 and was by the speaker: at most 5 % at first, then at most
+30 %; every run of the check played at 3 % for seconds. The speaker, its software, the account, the app and the
+MacBook were those of the entry above. The speaker was found paused on a broadcaster's stream at 22 %, with an empty
+queue, and was left stopped on that stream's address at 22 %, with an empty queue; the place in the stream (0:02:51)
+was not put back. The owner started one session from the Spotify app; everything below is what the check read,
+and nothing is recorded of what was heard. The renewal of the access token was again answered without a new refresh
+token, so the PoC's token stayed valid.
+
+**Path S: the speaker's own service, over UPnP.**
+
+- **Set-up**: nothing beyond the service that the household had added to the speaker. The descriptor names the
+  service type (2311) and no account, so the speaker plays with the account it holds: path S cannot choose an
+  account (C1 and D2 must say so).
+- **Start**: clearing the queue, `AddURIToQueue`, `SetAVTransportURI` to the queue, `Seek` to track 1 and `Play`
+  took 0.92 s together on the first run; `PLAYING` came 2.67 s after the first command and the position began to
+  move after 4.53 s. Four later starts reached `PLAYING` 1.0 to 1.2 s after the first command. One start, sent
+  straight after a `SetAVTransportURI` that the speaker had refused with fault 402, did not reach `PLAYING` in 20 s;
+  the same order of commands without the refused one started three times in a row. D2 needs a deadline for a start
+  and one retry.
+- **Position**: `GetPositionInfo` gives `RelTime` in whole seconds. 239 readings in 25 s, a round trip of 14 ms in
+  the median (107 ms at most): the position ran at 1.00036 of the clock (9 ms in 24 s), and the moment a second
+  changes was known to about 55 ms. Read once, a position is exact to a second; read at a change of the second, to a
+  twentieth of one. The position is not in an event.
+- **Seek** while playing: the call returned in 14 ms, `RelTime` had the new place after 111 ms, and the speaker went
+  through `TRANSITIONING` back to `PLAYING` in about 2 s.
+- **Start at a position**: `Seek` before `Play` is accepted and then the speaker does not start (still `STOPPED`
+  after 20 s). `Play` and then `Seek` works: `PLAYING` at the place 1.97 s after the first command; the track's
+  beginning plays for the moment between the two. Whether muting covers that moment was not tried.
+- **Pause and resume**: paused at 1:38, still 1:38 after 60 s; `Play` brought `PLAYING` after 1.48 s at 1:38, moving
+  after 3.41 s. Longer pauses (5 minutes and more) were not tried, to keep the runs short.
+- **After something else played**: a track paused at 0:42, an album of the same service played in between, then the
+  track enqueued again, played and sought: back at 0:42 and `PLAYING` 3.67 s after the first command. The speaker
+  keeps no place of an item that left its queue; the host must keep the position itself (it has it to a second).
+- **Forms**: a track (136 ms to enqueue), an album (275 ms, 17 tracks, `PLAYING` after 2.61 s, with duration, title
+  and art), a playlist (1286 ms, 207 tracks, 2.88 s) and a podcast episode (224 ms, 3.4 s, duration known, `Seek` to
+  10 minutes taken) all played from the queue. A track as the transport's URI without the queue played too, with
+  and without metadata (0.6 to 0.96 s).
+- **The Web API during path S**: `GET /me/player` answered 204 and the speaker was not among the devices, idle,
+  paused or playing. What path S plays is invisible to the Web API, and it costs no request.
+
+**Path C: the speaker as a Connect device through the Web API. It cannot be started, and cannot be controlled.**
+
+- The speaker is not in `GET /me/player/devices` when idle, when paused, when playing through path S, nor while a
+  Connect session plays on it: the list held only computers and a phone each time.
+- While the app's session played, `GET /me/player` named the speaker as the active device with `"id": null` and
+  `"is_restricted": true`. `PUT` to `/me/player/seek`, `/volume`, `/play` and `/pause` were each answered 403
+  "Restricted device" in 72 to 80 ms, and nothing changed on the speaker.
+- The speaker gives a Connect identifier of its own on the local network. With that identifier, on the idle
+  speaker, `PUT /me/player/play` and a transfer (`PUT /me/player`) were answered 403 "Restricted device" as well.
+- Spotify's reference says of `is_restricted`: "At present if this is "true" then no Web API commands will be
+  accepted by this device", and marks a device's `id` as nullable (read on 2026-12-05). So this is the service's
+  rule for this kind of device, not a fault of the run. Start time, start position and the cost in requests of
+  path C therefore have no numbers. It was tried with the PoC's app only; a new development-mode app (D85) was not
+  tried, and nothing suggests it is answered differently.
+
+**A session started from the Spotify app (D4, R-05).**
+
+- **The speaker**: `PLAYING`; the transport's URI is `x-sonos-vli:<the speaker's identifier>:2,spotify:<a session>`,
+  not the queue; the track's URI in the event is the service's form of the track; duration, title and `RelTime` are
+  there (unlike the AirPlay session of 2026-12-04, which had no position); the actions include `Pause`, `Play`,
+  `Next` and seeking. The transport URI's prefix tells a foreign session, and the part after the comma tells whose.
+- **The Web API**: 200, `is_playing`, the track's URI, no context, `progress_ms`, the device as above. `timestamp`
+  was 45 to 72 s old while `progress_ms` moved with each reading, so `timestamp` is no clock for the position.
+  22 readings in 30 s: `progress_ms` was 0.05 to 1.05 s ahead of `RelTime`, which is `RelTime`'s whole seconds and
+  an offset below 0.1 s. A reading took one request; none was answered 429.
+- **Volume**: the owner set the volume in the app; the speaker reported 12 over UPnP and in its event, the Web API
+  11. A change made in the app shows on both sides, a step apart.
+- **Control over UPnP works**: `Pause` (26 ms) showed in the Web API as `is_playing: false` at the same place within
+  3 s; `Play` resumed it; `Seek` to 60 s moved `progress_ms` to match. So Jukelet can pause, resume and read a
+  session the app started without the Web API.
+- **It cannot be brought back**: once path S played over the paused session, the Web API answered 204, and
+  `SetAVTransportURI` with the session's URI was refused (fault 402). After an announcement or a tile over a session
+  from the app, only the app can start that session again; Jukelet could at most start the same track through path S
+  at the place it read.
+- Not read: the `DirectControl…` fields of the transport's event during the session; what the app shows when path S
+  takes the speaker; a session started from the app while path S plays (the opposite order was run).
+
+**Recommendation for D88.** On a Sonos speaker the default is path S, and it is the only path: it needs no set-up,
+starts in 1 to 3 s, takes every form, costs no request, and gives a position good to a second. Path C does not
+exist for this speaker through the Web API, so "the other path stays available by configuration" has nothing to
+configure on Sonos: D3 is for outputs that the Web API does control (a device that is not restricted), and on Sonos
+a Connect session is a foreign session that D4 reads, pauses and resumes over UPnP and cannot restart. What path S
+costs is the choice of account (the speaker's, not the profile's) and the host keeping positions itself.
 
 ## 5. What the PoC does and Jukelet does not
 
