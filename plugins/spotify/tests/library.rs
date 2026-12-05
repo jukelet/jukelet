@@ -454,12 +454,16 @@ fn cover(name: &str) -> Option<Artwork> {
     )))
 }
 
-const NO_OVERLAP: ContentPolicy = ContentPolicy {
+/// What the service's terms ask of every item of the service.
+const ASKED: ContentPolicy = ContentPolicy {
     no_overlap: true,
-    no_alarm: false,
-    metadata_required: false,
-    artwork_as_given: false,
+    no_alarm: true,
+    metadata_required: true,
+    artwork_as_given: true,
 };
+
+/// For how long the host may keep an item of the service: a day (D90).
+const A_DAY: Option<u32> = Some(24 * 60 * 60);
 
 #[test]
 fn the_source_passes_the_source_suite_and_the_tree_suite() {
@@ -547,8 +551,8 @@ fn an_album_and_its_tracks_are_described_with_what_plays_and_what_does_not() {
             kind: Some(ItemKind::Album),
             number: None,
             released: Some(1_558_051_200),
-            policy: NO_OVERLAP,
-            cache_for: None,
+            policy: ASKED,
+            cache_for: A_DAY,
             ancestors: Vec::new(),
         }
     );
@@ -571,8 +575,8 @@ fn an_album_and_its_tracks_are_described_with_what_plays_and_what_does_not() {
                 track: 1
             }),
             released: None,
-            policy: NO_OVERLAP,
-            cache_for: None,
+            policy: ASKED,
+            cache_for: A_DAY,
             ancestors: vec!["spotify:album:madeUpAlbum1".into()],
         }
     );
@@ -637,8 +641,8 @@ fn a_playlist_opens_only_where_the_service_gives_its_entries() {
             kind: Some(ItemKind::Playlist),
             number: None,
             released: None,
-            policy: NO_OVERLAP,
-            cache_for: None,
+            policy: ASKED,
+            cache_for: A_DAY,
             ancestors: Vec::new(),
         }
     );
@@ -748,8 +752,8 @@ fn episodes_and_chapters_are_inside_what_they_belong_to() {
             number: None,
             // 2026-11-01.
             released: Some(1_793_491_200),
-            policy: NO_OVERLAP,
-            cache_for: None,
+            policy: ASKED,
+            cache_for: A_DAY,
             ancestors: vec!["spotify:show:madeUpShow1".into()],
         }
     );
@@ -786,8 +790,8 @@ fn episodes_and_chapters_are_inside_what_they_belong_to() {
             }),
             // 2021-01-01.
             released: Some(1_609_459_200),
-            policy: NO_OVERLAP,
-            cache_for: None,
+            policy: ASKED,
+            cache_for: A_DAY,
             ancestors: vec!["spotify:audiobook:madeUpBook1".into()],
         }
     );
@@ -2032,4 +2036,28 @@ fn a_call_is_answered_from_the_library_of_the_account_it_names() {
         albums(&mut source, whom("kids")),
         Ok(vec![third.to_owned()])
     );
+}
+
+#[test]
+fn every_item_of_the_service_says_how_long_it_may_be_kept_and_what_the_terms_ask() {
+    let world = World::new();
+    let mut source = world.source();
+    let mut seen = 0;
+    for shelf in Source::roots(&mut source, None).unwrap() {
+        // A shelf is the plugin's own: nothing is asked of it, and the host keeps it by its own rule.
+        assert_eq!(shelf.policy, ContentPolicy::default(), "{}", shelf.external);
+        assert_eq!(shelf.cache_for, None, "{}", shelf.external);
+        for item in listed(&mut source, &shelf.external) {
+            let inside = match item.has_children {
+                true => listed(&mut source, &item.external),
+                false => Vec::new(),
+            };
+            for item in inside.into_iter().chain([item]) {
+                assert_eq!(item.policy, ASKED, "{}", item.external);
+                assert_eq!(item.cache_for, A_DAY, "{}", item.external);
+                seen += 1;
+            }
+        }
+    }
+    assert!(seen > 10, "the stand-in's library was walked: {seen}");
 }
