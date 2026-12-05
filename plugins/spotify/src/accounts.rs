@@ -81,7 +81,7 @@ struct Signing {
 /// What was brought back for a sign-in, on its way to the service and back.
 struct Check {
     /// The number of the sign-in it was brought back for.
-    number: u64,
+    number: Option<u64>,
     input: String,
     outcome: Outcome,
 }
@@ -315,6 +315,16 @@ impl Source for Accounts {
             outcome,
         });
         Err(AuthError::Failed(Error::Timeout))
+    }
+
+    /// The tokens are forgotten and a sign-in under way is over. The service keeps the listener's agreement, which
+    /// is taken back in the account's settings there.
+    fn end_auth(&mut self, account: AccountId) -> Result<(), Error> {
+        let known = self.account(&account).ok_or(Error::NotFound)?;
+        let mut signing = known.signing();
+        signing.pending = None;
+        signing.done = None;
+        known.client().forget().map_err(Error::from)
     }
 
     fn tree(&mut self) -> Option<&mut dyn TreeProvider> {

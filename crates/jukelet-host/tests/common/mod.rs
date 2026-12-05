@@ -330,6 +330,9 @@ impl Source for Remote {
     ) -> Result<jukelet_plugin_api::source::SignedIn, jukelet_plugin_api::source::AuthError> {
         self.catalogue.continue_auth(account, input)
     }
+    fn end_auth(&mut self, account: String) -> Result<(), Error> {
+        self.catalogue.end_auth(account)
+    }
     fn tree(&mut self) -> Option<&mut dyn TreeProvider> {
         Some(self)
     }

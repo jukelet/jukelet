@@ -2530,6 +2530,24 @@
           }
         ]
       },
+      "SignOut": {
+        "additionalProperties": false,
+        "description": "`account.sign-out`: signs an account out on the node. Its source forgets what it keeps of the sign-in, a sign-in\nunder way for the account is over, and its tiles say \"authorisation needed\" until someone signs in again. An\naccount that is not signed in is no failure. The service is not asked: what the person agreed to there stays\nuntil they take it back there. Refused as `account.sign-in.begin` is; `unavailable` with `not-forgotten` says\nthat the account is signed out and that what was kept of it could not be taken away yet.",
+        "properties": {
+          "account": {
+            "description": "The account's key in the configuration.",
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "account"
+        ],
+        "type": "object"
+      },
       "Skipped": {
         "description": "Why a schedule did not fire.",
         "enum": [
@@ -2959,6 +2977,44 @@
           }
         },
         "summary": "`account.sign-in.finish`: finishes the sign-in begun for an account with what the person brought back.  A source that asks its service answers `pending` first: the same command is sent again, a moment later, until the answer is another"
+      }
+    },
+    "/api/v1/commands/account.sign-out": {
+      "post": {
+        "operationId": "account.sign-out",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignOut"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "null"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "summary": "`account.sign-out`: signs an account out on the node"
       }
     },
     "/api/v1/commands/config.change": {

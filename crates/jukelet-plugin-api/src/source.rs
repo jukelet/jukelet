@@ -107,6 +107,15 @@ pub trait Source {
         let _ = (account, input);
         Err(AuthError::Failed(Error::NotSupported))
     }
+    /// Signs the account out on the node (contract 0.10): the source forgets what it keeps of the sign-in, and a
+    /// sign-in under way for the account is over. An account that is not signed in is no failure. A source without
+    /// sign-ins answers `not-supported`, as this does; an account the source does not have is `not-found`. The
+    /// service is not asked: what the person agreed to there stays until they take it back there. If the source
+    /// cannot forget what it keeps, that is the error, and the account is signed out all the same.
+    fn end_auth(&mut self, account: AccountId) -> Result<(), Error> {
+        let _ = account;
+        Err(Error::NotSupported)
+    }
     /// The category tree the source offers, if it offers one (ADR 0032); none by default. This is not a function of
     /// the WIT interface: a sandboxed source offers a tree by being built for the world `tree-source-plugin`.
     fn tree(&mut self) -> Option<&mut dyn TreeProvider> {

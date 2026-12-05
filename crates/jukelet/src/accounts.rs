@@ -2,7 +2,8 @@
 //! operations `account.*` of its API.
 //!
 //! `notices` lists what the node has to say about them. `sign-in` signs one in: it asks the node to begin, shows the
-//! address to open, takes what the person brings back and hands it to the node. `spotify-app` walks through the
+//! address to open, takes what the person brings back and hands it to the node. `sign-out` has the node forget a
+//! sign-in. `spotify-app` walks through the
 //! registration of the app a household needs for Spotify, and checks what it can.
 //!
 //! What a person brings back from a sign-in is read from standard input and not taken as an argument, so that it
@@ -135,6 +136,23 @@ pub fn sign_in(
     problem(format!(
         "the sign-in was not finished after {TRIES} tries; the account is as it was"
     ))
+}
+
+/// `jukelet accounts sign-out`: signs an account of a source out on the node.
+pub fn sign_out(node: &str, source: &str, account: &str) -> Said {
+    let named = json!({ "source": source, "account": account });
+    match command_or_reason(node, "account.sign-out", &named) {
+        Ok(_) => Said {
+            out: format!(
+                "The account '{account}' of the source '{source}' is signed out on this node: its tiles play \
+                 nothing until someone signs in again.\n\
+                 The service still has the agreement the account gave the household's app; it is taken back in \
+                 the account's settings at the service.\n"
+            ),
+            ..Said::default()
+        },
+        Err(refused) => problem(refused.said),
+    }
 }
 
 /// Hands the answer of a sign-in to the node until the source has asked its service; who signed in, if the

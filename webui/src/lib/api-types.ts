@@ -38,6 +38,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/commands/account.sign-out": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** `account.sign-out`: signs an account out on the node */
+        post: operations["account.sign-out"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/commands/config.change": {
         parameters: {
             query?: never;
@@ -1401,6 +1418,18 @@ export interface components {
         };
         SignInState: "pending" | "signed-in";
         /**
+         * @description `account.sign-out`: signs an account out on the node. Its source forgets what it keeps of the sign-in, a sign-in
+         *     under way for the account is over, and its tiles say "authorisation needed" until someone signs in again. An
+         *     account that is not signed in is no failure. The service is not asked: what the person agreed to there stays
+         *     until they take it back there. Refused as `account.sign-in.begin` is; `unavailable` with `not-forgotten` says
+         *     that the account is signed out and that what was kept of it could not be taken away yet.
+         */
+        SignOut: {
+            /** @description The account's key in the configuration. */
+            account: string;
+            source: string;
+        };
+        /**
          * @description Why a schedule did not fire.
          * @enum {string}
          */
@@ -1599,6 +1628,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SignInFinished"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "account.sign-out": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SignOut"];
+            };
+        };
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": null;
                 };
             };
             /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */

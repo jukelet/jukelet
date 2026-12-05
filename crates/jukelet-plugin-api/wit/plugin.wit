@@ -167,7 +167,8 @@ interface types {
 /// `authorisation-needed`.
 ///
 /// A sign-in is begun and finished through the source (0.10): `begin-auth` gives the address a person opens in a
-/// browser and says what they bring back from there, and `continue-auth` takes what they brought. The source keeps
+/// browser and says what they bring back from there, `continue-auth` takes what they brought, and `end-auth` signs
+/// the account out. The source keeps
 /// what the service gives; the host keeps none of it.
 interface source {
     use types.{item, item-page, page, external-id, playable-form, picture, account-id, error};
@@ -247,6 +248,12 @@ interface source {
     /// to every further call for the account, whatever its input, until a sign-in is begun for it again: an answer
     /// that was lost on its way is asked for again, and is not a failure.
     continue-auth: func(account: account-id, input: string) -> result<signed-in, auth-error>;
+    /// Signs the account out on the node (0.10): the source forgets what it keeps of the sign-in, and a sign-in
+    /// under way for the account is over. An account that is not signed in is no failure. A source without sign-ins
+    /// answers `not-supported`; an account the source does not have is `not-found`. The service is not asked: what
+    /// the person agreed to there stays until they take it back there. If the source cannot forget what it keeps,
+    /// that is the error, and the account is signed out all the same.
+    end-auth: func(account: account-id) -> result<_, error>;
 }
 
 /// A category tree of a source's items (ADR 0016, ADR 0032), which exploration screens are made from.

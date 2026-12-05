@@ -152,6 +152,19 @@ impl Accounts {
         })
     }
 
+    fn end(&self, account: &str) -> Result<(), Error> {
+        if self.states.borrow().is_empty() {
+            return Err(Error::NotSupported);
+        }
+        if !self.states.borrow().contains_key(account) {
+            return Err(Error::NotFound);
+        }
+        self.begun.borrow_mut().remove(account);
+        self.done.borrow_mut().remove(account);
+        self.run_out(account);
+        Ok(())
+    }
+
     /// Whether the source fails to say its accounts from now on, as a plugin whose own store cannot be read: it
     /// answers [`Error::Other`] to the question while `unsaid`, and everything else as before.
     pub fn fail_to_say(&self, unsaid: bool) {
@@ -527,6 +540,10 @@ impl Source for SimulatedSource {
 
     fn continue_auth(&mut self, account: String, input: String) -> Result<SignedIn, AuthError> {
         self.accounts.finish(&account, &input)
+    }
+
+    fn end_auth(&mut self, account: String) -> Result<(), Error> {
+        self.accounts.end(&account)
     }
 
     fn tree(&mut self) -> Option<&mut dyn TreeProvider> {

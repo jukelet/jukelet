@@ -773,6 +773,43 @@ fn accounts_are_signed_in_through_a_running_node() {
     let (_, out, _) = jukelet(here, &["accounts", "notices", "--node", &node]);
     assert!(!out.contains("'family'") && out.contains("'kids'"), "{out}");
 
+    // Signed out, the account waits for a sign-in again; signing out an account that is not signed in is no
+    // failure, and one the household does not have is.
+    let out = [
+        "accounts",
+        "sign-out",
+        "streaming",
+        "family",
+        "--node",
+        &node,
+    ];
+    for _ in 0..2 {
+        let (code, said, problems) = jukelet(here, &out);
+        assert_eq!((code, problems.as_str()), (Some(0), ""), "{said}");
+        assert!(
+            said.starts_with(
+                "The account 'family' of the source 'streaming' is signed out on this node"
+            ),
+            "{said}"
+        );
+    }
+    let (_, said, _) = jukelet(here, &["accounts", "notices", "--node", &node]);
+    assert!(
+        said.contains("'family'") && said.contains("'kids'"),
+        "{said}"
+    );
+    let guests = [
+        "accounts",
+        "sign-out",
+        "streaming",
+        "guests",
+        "--node",
+        &node,
+    ];
+    let (code, _, problems) = jukelet(here, &guests);
+    assert_eq!(code, Some(1));
+    assert!(problems.contains("has no account 'guests'"), "{problems}");
+
     // An empty line gives up, and the service's refusal is said; either leaves the account as it was.
     let kids = ["accounts", "sign-in", "streaming", "kids", "--node", &node];
     let (code, _, problems) = jukelet_typing(&kids, "\n");

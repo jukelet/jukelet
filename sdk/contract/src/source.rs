@@ -24,7 +24,7 @@ const VISIT_LIMIT: usize = 200;
 /// - Name as an item's ancestors items it has that can be opened, each once, never the item itself (contract 0.8).
 /// - Name each of its accounts once, by a lower-case word, and say the same of them twice (contract 0.9).
 /// - Begin a sign-in for an account it names, or for none of them, at an absolute `https` address; refuse to begin
-///   or to finish one for an account it does not name; and take something that is not the answer of a sign-in for
+///   or to finish one, or to sign out, for an account it does not name; and take something that is not the answer of a sign-in for
 ///   that, leaving every account as it was. A source that answers `timeout` while it asks its service answers
 ///   otherwise when the same is brought again, after a while (contract 0.10).
 pub fn check(source: &mut dyn Source, unknown: &str) {
@@ -185,6 +185,11 @@ fn check_sign_in(source: &mut dyn Source, accounts: &[AccountState]) {
             Err(AuthError::Failed(Error::NotFound | Error::NotSupported))
         ),
         "a sign-in of an account the source does not name is not finished: {finished:?}"
+    );
+    let ended = source.end_auth(stranger.clone());
+    assert!(
+        matches!(ended, Err(Error::NotFound | Error::NotSupported)),
+        "an account the source does not name is not signed out: {ended:?}"
     );
     let mut begins = None;
     for state in accounts {
