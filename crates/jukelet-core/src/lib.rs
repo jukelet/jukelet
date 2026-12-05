@@ -61,7 +61,7 @@ use gesture::{Formed, Keys};
 use jukelet_domain::id::{ConfigKey, ItemId, Slug};
 use jukelet_domain::item::{Item, ItemType};
 use jukelet_domain::layout::{Cell, Grid};
-use jukelet_domain::playback::{Accepts, NotPlayable, Plan, Transformer};
+use jukelet_domain::playback::{Accepts, Form, NotPlayable, Plan, Transformer};
 use jukelet_domain::screen::{
     Action, Command, Placement, Screen, ScreenId, Search, Slot, SlotContent, Target,
 };
@@ -2127,6 +2127,25 @@ impl Core {
     pub fn screen_name(&self, surface: SurfaceId, screen: &ScreenId) -> Option<&str> {
         let station = &self.stations[self.station_of(surface)?];
         station.navigation.screen(screen).map(Screen::name)
+    }
+
+    /// How `item` would be played on `output`, without playing it (ADR 0015): the plan a press would make now, or why
+    /// the output plays none of the forms the item is offered in. The source × output matrix of F-OUT-5 is made of
+    /// these answers. Nothing for an item the core does not know and for an output that is not attached, which has
+    /// declared nothing.
+    pub fn plan(&self, output: &ConfigKey, item: ItemId) -> Option<Result<Plan, NotPlayable>> {
+        self.playback.plan(output, item)
+    }
+
+    /// The forms the source of `item` offers it in, in the source's order; nothing for an item the core does not
+    /// know. A container that is entered and not played has none.
+    pub fn forms(&self, item: ItemId) -> Option<&[Form]> {
+        self.playback.item(item).map(|known| &known.forms[..])
+    }
+
+    /// What an attached output declared that it plays.
+    pub fn accepts(&self, output: &ConfigKey) -> Option<&Accepts> {
+        self.playback.accepts(output)
     }
 
     /// Whether the core knows an item: one of the configuration's, or an entry of a list that a surface shows or may

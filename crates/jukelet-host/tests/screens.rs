@@ -89,7 +89,7 @@ fn in_music() -> Household {
 fn assert_shows_music(home: &Household) {
     assert_eq!(screen_of(home), ("music".into(), "Muzyka".into(), 0));
     assert_eq!(home.key(0, 0), drawn(Some("↩"), "", Live::Idle));
-    assert_eq!(home.key(0, 1), drawn(None, "Kind of Blue", Live::Idle));
+    assert_eq!(home.key(0, 1), unavailable("Kind of Blue", Live::Idle));
     assert_eq!(home.key(0, 2), drawn(None, "Radio", Live::Idle));
 }
 
@@ -529,7 +529,10 @@ fn a_managed_layer_changes_a_template_of_a_file_with_one_value() {
     home.node.take_events();
     assert_eq!(home.press(0, 1), shown_event(1, "music"));
     // The music screen as the file has it: its placements, and "back" from the template at the bottom left.
-    assert_eq!(labels(&home), ["↩", "Kind of Blue", "Radio", "↩", "", ""]);
+    assert_eq!(
+        labels(&home),
+        ["↩", "Kind of Blue, unavailable", "Radio", "↩", "", ""]
+    );
 
     let apply = |home: &mut Household, managed: Option<&str>| {
         let config = layers(managed).config().expect("the layers are valid");
@@ -540,29 +543,29 @@ fn a_managed_layer_changes_a_template_of_a_file_with_one_value() {
         // "home" again on the music screen, which the file drops it from.
         (
             "schema: 1\nscreens:\n  music:\n    slots: { home: true }\n",
-            ["↩", "Kind of Blue", "Radio", "↩", "", "🏠"],
+            ["↩", "Kind of Blue, unavailable", "Radio", "↩", "", "🏠"],
         ),
         // No template on the music screen, although the file drops a slot of it there.
         (
             "schema: 1\nscreens:\n  music:\n    template: false\n",
-            ["↩", "Kind of Blue", "Radio", "", "", ""],
+            ["↩", "Kind of Blue, unavailable", "Radio", "", "", ""],
         ),
         // "back" moved to the top right, for every screen.
         (
             "schema: 1\ntemplates:\n  navigation:\n    slots:\n      back: { anchor: top-right }\n",
-            ["↩", "Kind of Blue", "↩", "Radio", "", ""],
+            ["↩", "Kind of Blue, unavailable", "↩", "Radio", "", ""],
         ),
         // "back" dropped on the music screen.
         (
             "schema: 1\nscreens:\n  music:\n    slots: { back: false }\n",
-            ["↩", "Kind of Blue", "Radio", "", "", ""],
+            ["↩", "Kind of Blue, unavailable", "Radio", "", "", ""],
         ),
     ] {
         assert_eq!(apply(&mut home, Some(managed)), expected, "{managed}");
     }
     assert_eq!(
         apply(&mut home, None),
-        ["↩", "Kind of Blue", "Radio", "↩", "", ""]
+        ["↩", "Kind of Blue, unavailable", "Radio", "↩", "", ""]
     );
 
     // Taking "home" out of the template alone is refused at the file's line that drops it on the music screen;
@@ -576,7 +579,7 @@ fn a_managed_layer_changes_a_template_of_a_file_with_one_value() {
     let both = format!("{alone}screens:\n  music:\n    slots: {{ home: {{ $remove: true }} }}\n");
     assert_eq!(
         apply(&mut home, Some(&both)),
-        ["↩", "Kind of Blue", "Radio", "↩", "", ""]
+        ["↩", "Kind of Blue, unavailable", "Radio", "↩", "", ""]
     );
 }
 

@@ -34,7 +34,7 @@ use alloc::vec::Vec;
 use core::time::Duration;
 use jukelet_domain::id::{ConfigKey, ItemId, Slug};
 use jukelet_domain::item::Item;
-use jukelet_domain::playback::{Accepts, Form, Transformer, resolve};
+use jukelet_domain::playback::{Accepts, Form, NotPlayable, Plan, Transformer, resolve};
 use jukelet_domain::screen::{Replay, ScreenId};
 use jukelet_domain::tile::Live;
 
@@ -562,6 +562,36 @@ impl Playback {
             Err(_) => true,
             Ok(plan) => self.network_away && plan.via.is_some(),
         }
+    }
+
+    /// How `item` would be played on `output`, without playing it (ADR 0015): the plan [`Playback::play`] would make,
+    /// or why the output plays none of the item's forms. Nothing for an item the core does not know and for an output
+    /// that is not attached, of which nothing is declared.
+    pub(crate) fn plan(
+        &self,
+        output: &ConfigKey,
+        item: ItemId,
+    ) -> Option<Result<Plan, NotPlayable>> {
+        let known = self.item(item)?;
+        let attached = self.outputs.get(output)?;
+        let near = self.near(&known.forms);
+        Some(
+            resolve(&near, &attached.accepts, &self.transformers)
+                .or_else(|_| resolve(&known.forms, &attached.accepts, &self.transformers)),
+        )
+    }
+
+    /// What an attached output declared that it plays.
+    pub(crate) fn accepts(&self, output: &ConfigKey) -> Option<&Accepts> {
+        self.outputs.get(output).map(|attached| &attached.accepts)
+    }
+
+    /// Whether the output is attached and plays none of the forms the item is offered in (F-OUT-5): its tile says so
+    /// before a press. An item without forms is not judged: a container is entered, not played, and what its source
+    /// could not describe says that instead.
+    pub(crate) fn unplayable(&self, output: &ConfigKey, item: ItemId) -> bool {
+        (self.item(item)).is_some_and(|known| !known.forms.is_empty())
+            && matches!(self.plan(output, item), Some(Err(_)))
     }
 
     /// The items, the outputs of the stations, and the transformers changed. The outputs stay attached and go on
@@ -1465,6 +1495,11 @@ impl<'a> OnOutput<'a> {
         mode: Option<&ConfigKey>,
     ) -> bool {
         (self.playback.unauthorised(item, behaviours, profile, mode)).is_some()
+    }
+
+    /// Whether the output plays none of the forms the item is offered in (F-OUT-5).
+    pub(crate) fn unplayable(&self, item: ItemId) -> bool {
+        self.playback.unplayable(self.output, item)
     }
 
     /// What the output plays of Jukelet's and how, or the start that timed out on it.

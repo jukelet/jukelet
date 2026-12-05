@@ -1379,14 +1379,17 @@ fn tile(
             });
             // What needs a connection that is away is offline, whether the node knows it or not (ADR 0018); what the
             // active profile hears with an account that is not signed in needs the sign-in, whether the node knows it
-            // or not (F-SRC-9), and says so only while its connection is there, as nobody signs in without one. Each
-            // says why a press does nothing, and goes before the mark of a favourite in their corner (D67).
+            // or not (F-SRC-9), and says so only while its connection is there, as nobody signs in without one. What
+            // the source does not have, and what the station's output plays in none of its forms (F-OUT-5,
+            // ADR 0015), is unavailable. Each says why a press does nothing, and goes before the mark of a favourite
+            // in their corner (D67).
             let unavailable = if playback.offline(*item) {
                 Some(BadgeKind::Offline)
             } else if playback.unauthorised(*item, lead.behaviours, &lead.profile.key, lead.mode) {
                 Some(BadgeKind::AuthorisationNeeded)
             } else {
-                (playback.title(*item).is_none()).then_some(BadgeKind::Unavailable)
+                (playback.title(*item).is_none() || playback.unplayable(*item))
+                    .then_some(BadgeKind::Unavailable)
             };
             // An entry of a series that `unlock` keeps from the profile says so wherever it is (D155, S-28).
             let locked = (lead.locked.locked.get(item)).map(|badge| match badge {
