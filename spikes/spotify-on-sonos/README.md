@@ -6,10 +6,11 @@ device of the account, started through the Web API ("path C"); how the position 
 reports when the other takes the speaker over; whether a paused item comes back at its position. It is not built
 on. What it found is in section 4 of the plan.
 
-**State on 2026-12-04**: `state.py` and `readonly.py` were run against the reference speaker and the account.
-`measure.py` has not been run against a speaker: the speaker was in use that night, and the check does not touch a
-speaker that plays something else. Expect to correct its phases when they first run; start with `s-start` and
-`c-start`, read their output, and only then go on.
+**State on 2026-12-05**: the phases of path S (`s-start`, `s-seek`, `s-pause`, `s-forms`) were run against the
+reference speaker, and `observe.py` read a session that the Spotify app had started. The phases of path C
+(`c-start`, `c-pause`, `c-volume`, `takeover-c`, `takeover-s`, `cross`) have never run: the Web API refuses every
+command for this speaker ("Restricted device"), so they have nothing to start. They stay for a speaker that the
+Web API does control.
 
 Only the standard library of Python is used. Nothing secret is in these files, and everything they print is
 redacted: addresses, the speaker's identifier, the account's devices and the identifiers of items do not appear in
@@ -34,6 +35,7 @@ a log.
   name of the credentials file.
 - `JUKELET_SPIKE_VOLUME` (optional, default 2): the volume of the run. The check never goes above 5 and sets the
   volume back if anything raises it.
+- `JUKELET_SPIKE_SAMPLE` (optional, default 62): for how many seconds a phase samples the position.
 - `JUKELET_SPIKE_SERVICE_TYPE` (optional, default 2311): the speaker's type of the Spotify service, which
   `readonly.py speaker` prints.
 
@@ -45,6 +47,7 @@ python3 readonly.py speaker            # what the speaker knows of the Spotify s
 python3 readonly.py api                # status codes of read-only endpoints for this app
 python3 readonly.py search "<words>" [track|album|playlist|episode]
 python3 measure.py <phase>             # see the top of measure.py for the phases
+python3 observe.py SECONDS             # reads both sides once a second, sends the speaker no command
 ```
 
 Every phase of `measure.py` **makes sound and replaces the speaker's queue**: ask the owner of the speaker first,

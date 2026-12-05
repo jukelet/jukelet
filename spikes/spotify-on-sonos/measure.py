@@ -5,6 +5,7 @@
 
 Phases (each leaves the speaker paused or stopped, at the volume it set, never above lib.MAX_VOLUME):
     s-start      path S: a track through the speaker's own service; start time, position for 60 s, seek
+    s-seek       path S: start a track, then Seek to 90 s while it plays
     s-pause N    path S: pause what s-start left, wait N seconds, resume, compare the position
     s-forms      path S: which forms the speaker takes (track, album, playlist, episode; queue and direct URI)
     c-start      path C: the same track through the Web API on the speaker as a Connect device
@@ -30,6 +31,8 @@ from lib import Events, SoapFault, Spotify, brief_player, brief_speaker, find_sp
 
 VOLUME = min(int(os.environ.get("JUKELET_SPIKE_VOLUME", "2")), lib.MAX_VOLUME)
 SERVICE_TYPE = int(os.environ.get("JUKELET_SPIKE_SERVICE_TYPE", "2311"))
+# How long the position is sampled for its drift, in seconds: short where someone is by the speaker.
+LONG = int(os.environ.get("JUKELET_SPIKE_SAMPLE", "62"))
 
 
 def items():
@@ -270,7 +273,7 @@ def s_start():
         run.both("S playing")
         log("the speaker among the Connect devices while S plays:", run.device() is not None)
         log("transport actions:", run.speaker.actions())
-        sample(run, 62, api_every=2.0, label="S 60s")
+        sample(run, LONG, api_every=2.0, label="S 60s")
 
         log("--- seek to 150 s while playing")
         before = time.monotonic()
@@ -298,7 +301,10 @@ def s_start():
             time.sleep(0.1)
         log(f"S START AT 90: PLAYING {None if playing is None else round(commands + playing, 2)} s after the first "
             f"command; first RelTime {first}; RelTime over the next 4 s: {sorted(set(trace))}")
-        run.speaker.pause()
+        try:
+            run.speaker.pause()
+        except SoapFault as fault:
+            log(f"Pause after the start at a position: fault {fault.code} (the speaker did not play)")
         time.sleep(1)
 
         log("--- start again at a position: Play first, then Seek to 90 s")
@@ -315,6 +321,29 @@ def s_start():
             time.sleep(0.1)
         log(f"S PLAY THEN SEEK: RelTime over the next 4 s: {sorted(set(trace))}; seek sent "
             f"{time.monotonic() - started - 4:.2f} s after the first command")
+    finally:
+        run.finish()
+
+
+def s_seek():
+    """Path S: Play first, then Seek to 90 s, the way a start at a position works if a seek before Play does not."""
+    run = Run()
+    try:
+        started, commands = queue_start(run, run.items["track"])
+        playing, seen = wait_state(run.speaker, ("PLAYING",))
+        sought = time.monotonic()
+        try:
+            run.speaker.seek(90)
+        except SoapFault as fault:
+            log(f"Seek right after Play: fault {fault.code}")
+        trace = []
+        while time.monotonic() - sought < 5:
+            trace.append((round(time.monotonic() - sought, 2), run.speaker.transport(), run.speaker.position()["rel"]))
+            time.sleep(0.1)
+        changes = [trace[0]] + [now for before, now in zip(trace, trace[1:]) if now[1:] != before[1:]]
+        log(f"S PLAY THEN SEEK: PLAYING {None if playing is None else round(commands + playing, 2)} s after the first "
+            f"command, seek sent {sought - started:.2f} s after it; state and RelTime after the seek: {changes}")
+        run.speaker.pause()
     finally:
         run.finish()
 
@@ -468,7 +497,7 @@ def c_start():
         log("C: UPnP metadata has title:", "<dc:title>" in position["meta"], "album art:",
             "albumArtURI" in position["meta"], "duration:", position["duration"], "| actions:", run.speaker.actions())
         log("C: queue of the speaker holds", run.speaker.queue(0, 1)[0], "item(s)")
-        sample(run, 62, api_every=1.0, label="C 60s")
+        sample(run, LONG, api_every=1.0, label="C 60s")
 
         log("--- seek through the Web API to 150 s")
         before = time.monotonic()
@@ -714,6 +743,8 @@ if __name__ == "__main__":
     phase = sys.argv[1] if len(sys.argv) > 1 else ""
     if phase == "s-start":
         s_start()
+    elif phase == "s-seek":
+        s_seek()
     elif phase == "s-pause":
         s_pause(int(sys.argv[2]))
     elif phase == "s-forms":
