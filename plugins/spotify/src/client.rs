@@ -4,8 +4,9 @@
 //! What the service's answers mean here:
 //!
 //! - 401 from the Web API: the access token is not taken. The client renews it once and asks again. A second 401
-//!   is said as it is and ends nothing: the token endpoint has just taken the refresh token, so the sign-in holds.
-//!   The Web API is then not asked for the account for a minute, since each try would cost a renewal.
+//!   ends nothing: the token endpoint has just taken the refresh token, so the sign-in holds. The Web API is then
+//!   not asked for the account for a minute, for playback neither, since each try would cost a renewal; this has
+//!   a failure of its own ([`Failure::TokenRefused`]), which a host hears as a service that cannot be reached.
 //! - 400 `invalid_grant` from the token endpoint: the refresh token has ended, six months after the sign-in, or was
 //!   taken back. Only this ends a sign-in: the tokens are forgotten, and the account needs a new one.
 //! - 429, from the Web API or the token endpoint: too many requests. With `"reason": "QUOTA_EXCEEDED"` in its body
@@ -74,6 +75,10 @@ pub enum Failure {
     QuotaExceeded { seconds: u32 },
     /// The service could not be reached, in the host's words, or answered that it is not well (5xx).
     Unreachable(String),
+    /// The Web API refuses (401) an access token the token endpoint has just given, in its words. The sign-in
+    /// holds, since the refresh token was taken, and a new one would not help; nothing is asked of the Web API
+    /// for the account for this many seconds, playback neither, since each try would cost a renewal.
+    TokenRefused { seconds: u32, said: String },
     /// An answer the client does not know, by its status and the service's word for it, if it gave one.
     Unexpected { status: u16, said: String },
     /// The store of the tokens could not be asked, in its words.
@@ -102,6 +107,11 @@ impl From<Failure> for jukelet_plugin_api::types::Error {
                 Error::RateLimited(seconds)
             }
             Failure::Unreachable(said) => Error::Unreachable(said),
+            // The service does not serve the account for now, and nothing the household does would change
+            // that: the host tries again later, as when the service is not well, and asks for no sign-in.
+            Failure::TokenRefused { said, .. } => Error::Unreachable(format!(
+                "the service refuses a token it has just given: {said}"
+            )),
             Failure::NotAllowed(said) => {
                 Error::Other(format!("the service refuses the account: {said}"))
             }
@@ -180,6 +190,15 @@ impl Granted {
             scope: text("scope"),
         })
     }
+}
+
+/// What tokens that are kept are of.
+#[derive(Debug, Clone, Copy)]
+enum Tokens {
+    /// A sign-in that was just finished.
+    SignIn,
+    /// A renewal that began under this generation.
+    Renewed(u64),
 }
 
 /// What the handles of one client share.
@@ -304,14 +323,28 @@ impl Client {
 
     /// Gives the tokens to the store. If it does not take them they stay in the client's memory, so that tokens
     /// the service gave, a refresh token that replaced the one before among them, are not lost with the failure.
-    fn keep(&mut self, kept: &Kept) {
+    ///
+    /// `of` says what the tokens are of: a sign-in, after which the account may be another, or a renewal begun
+    /// under a generation. Renewed tokens are dropped, and false is the answer, if the generation is another
+    /// by now: someone signed in or out while the token endpoint was asked, and that is not undone.
+    fn keep(&mut self, kept: &Kept, of: Tokens) -> bool {
         let mut state = self.state();
+        // The generation changes and is compared with the state held, so that who reads the generation and
+        // then the tokens never has the tokens of the account before under the new number.
+        match of {
+            Tokens::SignIn => {
+                self.generation.fetch_add(1, Ordering::SeqCst);
+            }
+            Tokens::Renewed(generation) if generation != self.generation() => return false,
+            Tokens::Renewed(_) => {}
+        }
         state.ended = false;
         state.refused = None;
         state.unsaved = match state.store.save(&self.account, &kept.to_text()) {
             Ok(()) => None,
             Err(said) => Some((kept.clone(), said)),
         };
+        true
     }
 
     /// Why the account's tokens are in the node's memory only, in the store's words, if the store did not take
@@ -331,13 +364,21 @@ impl Client {
     /// If the store cannot forget them, that is the failure, and the tokens are forgotten all the same: the
     /// client takes them as gone, and asks the store again whenever it is asked something.
     pub fn forget(&mut self) -> Result<(), Failure> {
-        self.generation.fetch_add(1, Ordering::SeqCst);
+        self.forget_of(None).unwrap_or(Ok(()))
+    }
+
+    /// Forgets the tokens; with a generation, only if it is still that one, and none is the answer if it is not.
+    fn forget_of(&mut self, generation: Option<u64>) -> Option<Result<(), Failure>> {
         let mut state = self.state();
+        if generation.is_some_and(|generation| generation != self.generation()) {
+            return None;
+        }
+        self.generation.fetch_add(1, Ordering::SeqCst);
         state.unsaved = None;
         state.refused = None;
         let cleared = state.store.clear(&self.account);
         state.ended = cleared.is_err();
-        cleared.map_err(Failure::Store)
+        Some(cleared.map_err(Failure::Store))
     }
 
     fn send(&self, request: &Request) -> Result<Response, Failure> {
@@ -429,14 +470,16 @@ impl Client {
             });
         };
         // The account may be another than the one that was signed in before.
-        self.generation.fetch_add(1, Ordering::SeqCst);
-        self.keep(&Kept {
-            access: granted.access,
-            access_until: now.saturating_add(granted.holds),
-            refresh,
-            signed_in: now,
-            scope: granted.scope.unwrap_or_default(),
-        });
+        self.keep(
+            &Kept {
+                access: granted.access,
+                access_until: now.saturating_add(granted.holds),
+                refresh,
+                signed_in: now,
+                scope: granted.scope.unwrap_or_default(),
+            },
+            Tokens::SignIn,
+        );
         let who = match self.me() {
             Err(failure @ (Failure::NotAllowed(_) | Failure::SignInNeeded(_))) => {
                 return Err(failure);
@@ -459,6 +502,13 @@ impl Client {
             Some(_) => {}
             None => return Err(Failure::SignInNeeded(Why::NeverSignedIn)),
         }
+        // A sign-in or a sign-out does not wait for a renewal. If one happens while the token endpoint is
+        // asked, what comes back is of the sign-in before, and is neither kept nor taken as its end.
+        let generation = self.generation();
+        let instead = |client: &Self| match client.read()? {
+            Some(kept) => Ok(kept),
+            None => Err(Failure::SignInNeeded(Why::NeverSignedIn)),
+        };
         let now = self.now();
         let granted = self.token(&[
             ("grant_type", "refresh_token"),
@@ -474,8 +524,10 @@ impl Client {
                     signed_in: kept.signed_in,
                     scope: granted.scope.unwrap_or_else(|| kept.scope.clone()),
                 };
-                self.keep(&renewed);
-                Ok(renewed)
+                match self.keep(&renewed, Tokens::Renewed(generation)) {
+                    true => Ok(renewed),
+                    false => instead(self),
+                }
             }
             Err(refused) if refused == "invalid_grant" => {
                 let why = match kept.standing(now) {
@@ -484,8 +536,10 @@ impl Client {
                 };
                 // The sign-in ended whether or not the store can forget its tokens: the client takes them as
                 // gone and asks the store again later, so the dead refresh token is not sent a second time.
-                let _ = self.forget();
-                Err(Failure::SignInNeeded(why))
+                match self.forget_of(Some(generation)) {
+                    Some(_) => Err(Failure::SignInNeeded(why)),
+                    None => instead(self),
+                }
             }
             Err(refused) => Err(Failure::Unexpected {
                 status: 400,
@@ -523,8 +577,8 @@ impl Client {
         if let Some(wait) = self.limits.waiting(self.now()) {
             return Err(wait.into());
         }
-        if let Some(said) = self.refused() {
-            return Err(Failure::Unexpected { status: 401, said });
+        if let Some(refused) = self.refused() {
+            return Err(refused);
         }
         if self.now().saturating_add(RENEW_BEFORE) >= kept.access_until {
             kept = self.renew(&kept)?;
@@ -549,7 +603,10 @@ impl Client {
                 let said = said(&response).message;
                 let until = self.now().saturating_add(u64::from(WAIT_UNSAID));
                 self.state().refused = Some((until, said.clone()));
-                Err(Failure::Unexpected { status: 401, said })
+                Err(Failure::TokenRefused {
+                    seconds: WAIT_UNSAID,
+                    said,
+                })
             }
             429 => Err(self.limited(&response)),
             403 => Err(Failure::NotAllowed(said(&response).message)),
@@ -562,13 +619,16 @@ impl Client {
     }
 
     /// What the Web API said when it refused a token just given, while it is left alone for that.
-    fn refused(&self) -> Option<String> {
+    fn refused(&self) -> Option<Failure> {
         let now = self.now();
         let mut state = self.state();
         match &state.refused {
             // A clock that was set back does not lengthen it.
             Some((until, said)) if *until > now && *until - now <= u64::from(WAIT_UNSAID) => {
-                Some(said.clone())
+                Some(Failure::TokenRefused {
+                    seconds: u32::try_from(*until - now).unwrap_or(WAIT_UNSAID),
+                    said: said.clone(),
+                })
             }
             _ => {
                 state.refused = None;

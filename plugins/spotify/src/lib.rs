@@ -16,7 +16,7 @@
 //! The source asks the service on a thread of its own (ADR 0031), so that the node never waits for it: a question
 //! whose answer has not come yet is answered `timeout`, and asked again by the host a moment later, when the answer
 //! is there. One worker asks the questions in the order they came, so the service is asked one thing at a time for
-//! an account, and the worker ends with the source. A sign-in does not wait for the worker: it has a handle of the
+//! an account, and the worker ends with the source, after the request that is under way. A sign-in does not wait for the worker: it has a handle of the
 //! client of its own ([`Spotify::with_client`]). What the service said of an item is remembered in memory for
 //! [`library::REMEMBERED`] seconds, so that a list and the items in it are asked for once and described alike, and
 //! is dropped when the account may have changed: at a sign-in, and when tokens are forgotten.
@@ -40,7 +40,7 @@ use jukelet_plugin_api::types::{
 };
 use library::{Library, REMEMBERED, Shelf};
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -192,8 +192,7 @@ impl Shared {
         if self.generation() != generation {
             return;
         }
-        // Where panics unwind, a request that panics is a failed one, so that the worker lives on and the
-        // question is not left asked for ever. A build that aborts on a panic ends with it.
+        // Where panics unwind, a request that panics is a failed one, which is said to who asked.
         let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let mut library = self.library.lock().unwrap_or_else(PoisonError::into_inner);
             library.of(generation);
@@ -222,8 +221,11 @@ impl Shared {
 pub struct Spotify {
     shared: Shared,
     asking: Asking,
-    /// The way to the worker, once there is one. The worker ends when the source is dropped.
+    /// The way to the worker, once there is one.
     worker: Option<mpsc::Sender<(Question, u64)>>,
+    /// Set when the source is dropped: the worker ends after the request under way, and asks none of the
+    /// questions that still wait.
+    dropped: Arc<AtomicBool>,
     /// Whether the shelf of audiobooks is among the roots.
     audiobooks: bool,
 }
@@ -256,6 +258,7 @@ impl Spotify {
             },
             asking,
             worker: None,
+            dropped: Arc::default(),
             audiobooks: false,
         }
     }
@@ -278,6 +281,11 @@ impl Spotify {
     /// themselves.
     pub fn forget_answers(&mut self) {
         self.shared.resets.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// How many questions wait for the service's answer or are being asked.
+    pub fn questions_open(&self) -> usize {
+        self.shared.answers().asked.len()
     }
 
     fn shelves(&self) -> impl Iterator<Item = Shelf> + '_ {
@@ -332,12 +340,24 @@ impl Spotify {
         if self.worker.is_none() {
             let (sender, questions) = mpsc::channel::<(Question, u64)>();
             let shared = self.shared.clone();
+            let dropped = self.dropped.clone();
             std::thread::Builder::new()
                 .name("jukelet-spotify".into())
                 .spawn(move || {
                     // Ends when the source, which holds the other end, is dropped.
                     for (question, generation) in questions {
-                        shared.work(question, generation);
+                        if dropped.load(Ordering::SeqCst) {
+                            return;
+                        }
+                        // Where panics unwind, whatever panics around a request costs that question only: it
+                        // is no longer taken as asked, so it is asked again, and the worker goes on with the
+                        // questions that wait. A build that aborts on a panic ends with it.
+                        let worked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            shared.work(question.clone(), generation);
+                        }));
+                        if worked.is_err() {
+                            shared.answers().asked.remove(&question);
+                        }
                     }
                 })
                 .map_err(|_| ())?;
@@ -357,6 +377,12 @@ impl Spotify {
             Answer::Item(item) => Ok(item),
             Answer::Page(_) => Err(Error::Other("an item was asked for".into())),
         }
+    }
+}
+
+impl Drop for Spotify {
+    fn drop(&mut self) {
+        self.dropped.store(true, Ordering::SeqCst);
     }
 }
 
