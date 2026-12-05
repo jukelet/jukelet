@@ -1927,9 +1927,10 @@ impl Core {
 
     /// The refusal of a play of `item` on `output` for `owner`, when the account the owner hears it with at its source
     /// is not signed in (F-SRC-9): the session would be the owner's, so the account is theirs, whoever pressed, as the
-    /// mode says that is active on the station of the surface pressed, or on the output's first station without one. An item that is offline is refused for that instead, as its
-    /// tile says ([`Playback::play`]). Everything that plays an item passes here first: [`Core::play`], the key of
-    /// play and pause, and a queue that goes on on an output without a station.
+    /// mode says that is active on the station of the surface pressed, or on the output's first station without one.
+    /// An item that is offline is refused for that instead, as its tile says ([`Playback::play`]). Everything that
+    /// plays an item passes here first: [`Core::play`], the key of play and pause, and a queue that goes on on an
+    /// output without a station.
     fn unauthorised(
         &self,
         output: &ConfigKey,
