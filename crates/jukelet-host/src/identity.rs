@@ -308,6 +308,12 @@ impl Identity {
     }
 }
 
+/// Fills `bytes` with random bytes of the system's, as the secrets of the identity data are made of; for a plugin
+/// that needs some for a sign-in, since a plugin has no way to the system of its own.
+pub fn random(bytes: &mut [u8]) -> Result<(), String> {
+    getrandom::fill(bytes).map_err(|error| format!("the system gave no random bytes: {error}"))
+}
+
 /// Whether `name` can name a sign-in: `<source>/<account>`, each a key as the configuration writes one.
 fn valid_sign_in_name(name: &str) -> bool {
     name.split_once('/').is_some_and(|(source, account)| {

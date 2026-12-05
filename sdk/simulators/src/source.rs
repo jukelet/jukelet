@@ -1,4 +1,4 @@
-use jukelet_plugin_api::source::{AccountState, Source};
+use jukelet_plugin_api::source::{AccountState, AuthBegun, AuthError, BringBack, SignedIn, Source};
 use jukelet_plugin_api::tree_provider::{Node as TreeNode, NodeKind, NodePage, TreeProvider};
 use jukelet_plugin_api::types::{
     Artwork, ContentPolicy, Error, ExternalId, Item, ItemKind, ItemPage, Page, Picture,
@@ -8,6 +8,9 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+/// When an account's sign-in runs out, and why it is not kept.
+type Said = (Option<u64>, Option<String>);
+
 /// The accounts of a simulated source and whether each is signed in (F-SRC-9, F-SRC-10). A copy is a hand on the
 /// same accounts: a test keeps one, and lets a sign-in run out or signs in again while the source is in use.
 #[derive(Debug, Clone, Default)]
@@ -15,6 +18,11 @@ pub struct Accounts {
     states: Rc<RefCell<BTreeMap<String, bool>>>,
     /// Whether the source cannot say its accounts now.
     unsaid: Rc<Cell<bool>>,
+    /// What the source says of an account beside whether it is signed in: when its sign-in runs out, and why it
+    /// is not kept.
+    said: Rc<RefCell<BTreeMap<String, Said>>>,
+    /// The accounts a sign-in was begun for and not finished.
+    begun: Rc<RefCell<std::collections::BTreeSet<String>>>,
 }
 
 impl Accounts {
@@ -23,7 +31,7 @@ impl Accounts {
         let accounts = accounts.iter().map(|account| ((*account).to_owned(), true));
         Self {
             states: Rc::new(RefCell::new(accounts.collect())),
-            unsaid: Rc::default(),
+            ..Self::default()
         }
     }
 
@@ -38,6 +46,75 @@ impl Accounts {
         self.states.borrow_mut().insert(account.to_owned(), true);
     }
 
+    /// The source says from now on that the sign-in of `account` runs out at this time, in seconds since 1970, or
+    /// that it does not know when.
+    pub fn runs_out_at(&self, account: &str, at: Option<u64>) {
+        self.said
+            .borrow_mut()
+            .entry(account.to_owned())
+            .or_default()
+            .0 = at;
+    }
+
+    /// The source says from now on that it could not keep the sign-in of `account`, for this reason, or that it
+    /// keeps it.
+    pub fn not_kept(&self, account: &str, reason: Option<&str>) {
+        self.said
+            .borrow_mut()
+            .entry(account.to_owned())
+            .or_default()
+            .1 = reason.map(str::to_owned);
+    }
+
+    /// What a person brings back from the simulated service's page to finish the sign-in of `account`: the address
+    /// its browser ends at. Anything else is not the answer, but for [`Accounts::REFUSAL`].
+    pub fn answer(account: &str) -> String {
+        format!("https://sign-in.example/back?signed-in={account}")
+    }
+
+    /// What a person brings back when the simulated service refuses the sign-in.
+    pub const REFUSAL: &'static str = "https://sign-in.example/back?error=access_denied";
+
+    fn begin(&self, account: &str) -> Result<AuthBegun, Error> {
+        if self.states.borrow().is_empty() {
+            return Err(Error::NotSupported);
+        }
+        if !self.states.borrow().contains_key(account) {
+            return Err(Error::NotFound);
+        }
+        self.begun.borrow_mut().insert(account.to_owned());
+        Ok(AuthBegun {
+            open: format!("https://sign-in.example/authorize?account={account}"),
+            bring_back: BringBack::RedirectedAddress,
+        })
+    }
+
+    fn finish(&self, account: &str, input: &str) -> Result<SignedIn, AuthError> {
+        if self.states.borrow().is_empty() {
+            return Err(AuthError::Failed(Error::NotSupported));
+        }
+        if !self.states.borrow().contains_key(account) {
+            return Err(AuthError::Failed(Error::NotFound));
+        }
+        if !self.begun.borrow().contains(account) {
+            return Err(AuthError::NotBegun);
+        }
+        if input == Self::REFUSAL {
+            self.begun.borrow_mut().remove(account);
+            return Err(AuthError::Refused("the sign-in was not agreed to".into()));
+        }
+        if input != Self::answer(account) {
+            return Err(AuthError::NotTheAnswer(
+                "it is not the address the simulated service sends a browser to".into(),
+            ));
+        }
+        self.begun.borrow_mut().remove(account);
+        self.sign_in(account);
+        Ok(SignedIn {
+            who: Some(format!("simulated {account}")),
+        })
+    }
+
     /// Whether the source fails to say its accounts from now on, as a plugin whose own store cannot be read: it
     /// answers [`Error::Other`] to the question while `unsaid`, and everything else as before.
     pub fn fail_to_say(&self, unsaid: bool) {
@@ -49,9 +126,15 @@ impl Accounts {
             return Err(Error::Other("the accounts cannot be read".into()));
         }
         Ok((self.states.borrow().iter())
-            .map(|(account, authorised)| AccountState {
-                account: account.clone(),
-                authorised: *authorised,
+            .map(|(account, authorised)| {
+                let (expires_at, not_kept) =
+                    (self.said.borrow().get(account).cloned()).unwrap_or_default();
+                AccountState {
+                    account: account.clone(),
+                    authorised: *authorised,
+                    expires_at,
+                    not_kept,
+                }
             })
             .collect())
     }
@@ -399,6 +482,14 @@ impl Source for SimulatedSource {
 
     fn accounts(&mut self) -> Result<Vec<AccountState>, Error> {
         self.accounts.states()
+    }
+
+    fn begin_auth(&mut self, account: String) -> Result<AuthBegun, Error> {
+        self.accounts.begin(&account)
+    }
+
+    fn continue_auth(&mut self, account: String, input: String) -> Result<SignedIn, AuthError> {
+        self.accounts.finish(&account, &input)
     }
 
     fn tree(&mut self) -> Option<&mut dyn TreeProvider> {

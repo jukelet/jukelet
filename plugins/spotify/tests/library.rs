@@ -7,14 +7,14 @@
 mod common;
 
 use common::{ACCOUNT, Host, Route, Shared, exchange, until};
-use jukelet_plugin_api::source::AccountState;
 use jukelet_plugin_api::source::Source;
+use jukelet_plugin_api::source::{AccountState, AuthError, BringBack};
 use jukelet_plugin_api::types::{
     Artwork, ContentPolicy, Error, Item, ItemKind, ItemNumber, ItemPage, Page, PlayableForm,
     ServiceUri,
 };
 use jukelet_plugin_spotify::Spotify;
-use jukelet_plugin_spotify::accounts::Accounts;
+use jukelet_plugin_spotify::accounts::{Accounts, Random};
 use jukelet_plugin_spotify::client::Client;
 use jukelet_plugin_spotify::library::REMEMBERED;
 use jukelet_plugin_spotify::limits::{Budget, Limits, WINDOW};
@@ -1453,18 +1453,20 @@ fn a_source_of_several_accounts_says_which_are_signed_in_and_shows_the_default_o
             (ACCOUNT.to_owned(), world.client_of(ACCOUNT)),
         ]
     };
-    let mut source =
-        Accounts::with(clients(), ACCOUNT, Spotify::answering_at_once).expect("the source");
+    let mut source = Accounts::with(clients(), ACCOUNT, random(), Spotify::answering_at_once)
+        .expect("the source");
     assert_eq!(source.keys().collect::<Vec<_>>(), [ACCOUNT, "kids"]);
     // Who is signed in is read from the tokens that are kept: the service is not asked.
     let state = |account: &str, authorised| AccountState {
         account: account.into(),
         authorised,
+        expires_at: None,
+        not_kept: None,
     };
-    assert_eq!(
-        source.accounts(),
-        Ok(vec![state(ACCOUNT, true), state("kids", false)])
-    );
+    // An account that is signed in is said with the day its sign-in is taken to end (D175).
+    let mut family = state(ACCOUNT, true);
+    family.expires_at = Some(START + 180 * 24 * 60 * 60);
+    assert_eq!(source.accounts(), Ok(vec![family, state("kids", false)]));
     assert_eq!(world.api.asked(), [] as [&str; 0]);
     // The library is the default account's, asked with its token.
     let albums = source.children("library/albums".into(), first(50)).unwrap();
@@ -1488,7 +1490,141 @@ fn a_source_of_several_accounts_says_which_are_signed_in_and_shows_the_default_o
     assert!(source.client("someone").is_none());
 
     // The default account is one of the accounts, and an account is there once.
-    assert!(Accounts::new(clients(), "someone").is_err());
+    assert!(Accounts::new(clients(), "someone", random()).is_err());
     let twice = clients().into_iter().chain(clients()).collect();
-    assert!(Accounts::new(twice, ACCOUNT).is_err());
+    assert!(Accounts::new(twice, ACCOUNT, random()).is_err());
+}
+
+/// Bytes that are not random, for sign-ins whose addresses a test reads.
+fn random() -> Random {
+    Arc::new(|bytes: &mut [u8]| {
+        bytes.fill(7);
+        Ok(())
+    })
+}
+
+/// What the stand-in's token endpoint says to a code it takes.
+fn tokens_given() -> common::Reply {
+    common::json(
+        200,
+        "{\"access_token\":\"made-up-access-k\",\"refresh_token\":\"made-up-refresh-k\",\"expires_in\":3600}",
+    )
+}
+
+#[test]
+fn an_account_is_signed_in_through_the_source() {
+    let world = World::new();
+    let clients = vec![
+        ("kids".to_owned(), world.client_of("kids")),
+        (ACCOUNT.to_owned(), world.client_of(ACCOUNT)),
+    ];
+    let mut source =
+        Accounts::with(clients, ACCOUNT, random(), Spotify::answering_at_once).expect("the source");
+    let kids = || "kids".to_owned();
+    assert_eq!(
+        source.continue_auth(kids(), "anything".into()),
+        Err(AuthError::NotBegun)
+    );
+    // The suites hold for the source of several accounts, the rules of a sign-in among them.
+    jukelet_sdk::source::check(&mut source, "spotify:track:made-up");
+
+    // Beginning asks the service nothing: the address is made here.
+    let asked = world.api.asked().len();
+    let begun = source.begin_auth(kids()).unwrap();
+    assert_eq!(begun.bring_back, BringBack::RedirectedAddress);
+    assert!(
+        begun.open.contains("code_challenge_method=S256"),
+        "{}",
+        begun.open
+    );
+    assert_eq!(world.api.asked().len(), asked);
+    let state = |open: &str| {
+        let (_, state) = open.split_once("state=").expect("a state");
+        state.split('&').next().unwrap().to_owned()
+    };
+    let back = |open: &str| format!("{REDIRECT}?code=made-up-code&state={}", state(open));
+
+    // What is not the answer is said at once, and the sign-in still waits.
+    for wrong in [
+        "",
+        "https://example.org/?code=made-up",
+        &format!("{REDIRECT}?code=made-up&state=other"),
+    ] {
+        assert!(
+            matches!(
+                source.continue_auth(kids(), wrong.to_owned()),
+                Err(AuthError::NotTheAnswer(_))
+            ),
+            "{wrong}"
+        );
+    }
+    assert_eq!(world.api.asked().len(), asked);
+
+    // A service that is not well leaves the sign-in waiting: the same answer is brought again.
+    let finish = |source: &mut Accounts, input: &str| {
+        assert_eq!(
+            source.continue_auth(kids(), input.to_owned()),
+            Err(AuthError::Failed(Error::Timeout)),
+            "the first answer does not wait for the service"
+        );
+        until("the sign-in's outcome", || {
+            match source.continue_auth(kids(), input.to_owned()) {
+                Err(AuthError::Failed(Error::Timeout)) => None,
+                outcome => Some(outcome),
+            }
+        })
+    };
+    world.api.will_say(common::json(503, "{}"));
+    assert!(matches!(
+        finish(&mut source, &back(&begun.open)),
+        Err(AuthError::Failed(Error::Unreachable(_)))
+    ));
+    world.api.will_say(tokens_given());
+    let signed_in = finish(&mut source, &back(&begun.open)).unwrap();
+    assert_eq!(signed_in.who.as_deref(), Some("Made Up"));
+    let said = source.accounts().unwrap();
+    assert_eq!(said[1].account, "kids");
+    assert!(said[1].authorised);
+    assert_eq!(said[1].expires_at, Some(START + 180 * 24 * 60 * 60));
+    assert_eq!(said[1].not_kept, None);
+    // The token was asked for with the proof key, without a secret, and the outcome is given once.
+    let token = (world.api.seen().into_iter())
+        .rfind(|seen| seen.line.contains("/api/token"))
+        .unwrap();
+    assert!(token.field("code_verifier").is_some());
+    assert_eq!(token.field("client_secret"), None);
+    assert_eq!(
+        source.continue_auth(kids(), back(&begun.open)),
+        Err(AuthError::NotBegun)
+    );
+
+    // A sign-in the listener did not agree to, and a code the service does not take, end the sign-in.
+    let begun = source.begin_auth(kids()).unwrap();
+    let denied = format!(
+        "{REDIRECT}?error=access_denied&state={}",
+        state(&begun.open)
+    );
+    assert!(matches!(
+        source.continue_auth(kids(), denied),
+        Err(AuthError::Refused(_))
+    ));
+    assert_eq!(
+        source.continue_auth(kids(), back(&begun.open)),
+        Err(AuthError::NotBegun)
+    );
+    let begun = source.begin_auth(kids()).unwrap();
+    world
+        .api
+        .will_say(common::json(400, "{\"error\":\"invalid_grant\"}"));
+    assert!(matches!(
+        finish(&mut source, &back(&begun.open)),
+        Err(AuthError::Refused(_))
+    ));
+    assert_eq!(
+        source.continue_auth(kids(), back(&begun.open)),
+        Err(AuthError::NotBegun)
+    );
+    // The account stays signed in as it was.
+    assert!(source.accounts().unwrap()[1].authorised);
+    assert_eq!(source.begin_auth("nobody".into()), Err(Error::NotFound));
 }

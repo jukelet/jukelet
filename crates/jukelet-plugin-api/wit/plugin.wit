@@ -4,14 +4,14 @@
 /// implement the Rust traits of the crate `jukelet-plugin-api`, which a test keeps in step with this file
 /// (ADR 0027).
 ///
-/// Version 0.9 holds what milestones 0.3 and 0.4 use so far: a source that lists and offers items with their type,
-/// artwork, content policy and the containers it keeps them in, may offer a category tree of them (ADR 0032), and says
-/// which of its accounts are signed in (F-SRC-9); an output
+/// Version 0.10 holds what milestones 0.3 and 0.4 use so far: a source that lists and offers items with their type,
+/// artwork, content policy and the containers it keeps them in, may offer a category tree of them (ADR 0032), says
+/// which of its accounts are signed in (F-SRC-9) and signs one in; an output
 /// that plays one item, pauses and goes on, reports its position, what it plays and its volume, and declares how it
 /// makes an announcement heard (ADR 0021); a control surface with a key grid; and the events a plugin reports to the
 /// host. It is a subset of the draft in
 /// `docs/plugin-api.md` and grows towards it; section 14 there says what each version changed.
-package jukelet:plugin@0.9.0;
+package jukelet:plugin@0.10.0;
 
 interface types {
     /// Identifier at the provider, opaque to the core.
@@ -165,6 +165,10 @@ interface types {
 /// A source whose service asks for a sign-in has accounts (F-SRC-10). What its items are does not depend on the
 /// account so far: the calls name none, and one that no signed-in account can answer is answered with
 /// `authorisation-needed`.
+///
+/// A sign-in is begun and finished through the source (0.10): `begin-auth` gives the address a person opens in a
+/// browser and says what they bring back from there, and `continue-auth` takes what they brought. The source keeps
+/// what the service gives; the host keeps none of it.
 interface source {
     use types.{item, item-page, page, external-id, playable-form, picture, account-id, error};
 
@@ -175,6 +179,49 @@ interface source {
         /// of the source's items get the badge for the profiles that listen with it, and a press on one plays
         /// nothing, until the source says that it is signed in again.
         authorised: bool,
+        /// When the sign-in runs out, in seconds since 1970 in UTC, if the source knows (0.10): the host tells the
+        /// household beforehand. A sign-in may end sooner, and is then not `authorised`.
+        expires-at: option<u64>,
+        /// Why the sign-in would not outlive the node, in words for the household, if it would not (0.10): the
+        /// source could not keep what the service gave it.
+        not-kept: option<string>,
+    }
+
+    /// A sign-in that was begun (0.10).
+    record auth-begun {
+        /// The address a person opens in a browser to sign in at the service, absolute and `https`.
+        open: string,
+        /// What the person brings back from there for `continue-auth`.
+        bring-back: bring-back,
+    }
+
+    /// What a person brings back from the service's pages to finish a sign-in (0.10).
+    enum bring-back {
+        /// The address the browser was sent to in the end, copied whole from its address bar. The page there need
+        /// not open: the address is what counts.
+        redirected-address,
+    }
+
+    /// A sign-in that was finished: the account is signed in (0.10).
+    record signed-in {
+        /// What the service calls who signed in, if it said, so that a person sees whether it is the account they
+        /// meant.
+        who: option<string>,
+    }
+
+    /// Why a sign-in was not finished (0.10).
+    variant auth-error {
+        /// No sign-in was begun for the account, or the one begun is over: it is begun again.
+        not-begun,
+        /// What was brought back is not what the sign-in waits for, with the reason in words: the sign-in still
+        /// waits.
+        not-the-answer(string),
+        /// The service refuses the sign-in or the account, in words: it was not agreed to, the answer was used
+        /// before or is too old, or the account may not use the household's app.
+        refused(string),
+        /// Anything else, as for any call. `timeout` says that the source is still asking its service: the host
+        /// asks again with the same input.
+        failed(error),
     }
 
     /// The top of what the source offers.
@@ -189,6 +236,13 @@ interface source {
     /// knows, without asking its service, as the host asks often. A source without accounts answers an empty list.
     /// An account of the configuration that the source does not name is taken for one that is not signed in.
     accounts: func() -> result<list<account-state>, error>;
+    /// Begins a sign-in of the account (0.10), in place of one begun before for it. A source without sign-ins answers
+    /// `not-supported`; an account the source does not have is `not-found`. The service is not asked.
+    begin-auth: func(account: account-id) -> result<auth-begun, error>;
+    /// Finishes the sign-in begun for the account with what the person brought back (0.10). A source that asks its
+    /// service for this does not make the host wait: it answers `failed(timeout)` until the service has answered,
+    /// and the host calls again with the same input. An outcome is given once.
+    continue-auth: func(account: account-id, input: string) -> result<signed-in, auth-error>;
 }
 
 /// A category tree of a source's items (ADR 0016, ADR 0032), which exploration screens are made from.
