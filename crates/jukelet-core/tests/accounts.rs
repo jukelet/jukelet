@@ -1040,3 +1040,70 @@ fn the_core_says_the_account_a_source_is_asked_for() {
     assert_eq!(core.account(&key("files"), Some(DECK), None), None);
     assert_eq!(core.account(&service, Some(SurfaceId(9)), None), None);
 }
+
+/// Two stations share a speaker, and a mode is active at one of them only: a press is refused, or not, by the account
+/// that the mode of the station pressed names, which is the account its tiles show and the one its source is asked
+/// for, not by the mode of whichever station the output has first. A configuration gives an output to one station
+/// only, so this is the core's own rule, kept the same in both places.
+#[test]
+fn a_press_asks_for_the_account_of_the_station_it_is_made_at() {
+    const DEN: SurfaceId = SurfaceId(2);
+    let mut document = document();
+    document["modes"] = json!({ "evening": {
+        "name": "Evening",
+        "behaviours": { "core.account.service": "family" }
+    } });
+    let config = config(document);
+    // The configuration gives an output to one station; the core takes a setup with two all the same.
+    let mut setup = setup(&config);
+    let den = StationSetup {
+        key: key("den"),
+        profiles: setup.stations[0].profiles.clone(),
+        output: output(),
+        light: None,
+    };
+    setup.stations.push(den);
+    let (mut core, _) = start_on(setup, 1);
+    core.step(Input::SurfaceAttached {
+        surface: DEN,
+        grid: Grid::new(1, 5).unwrap(),
+        name: "den".into(),
+        station: key("den"),
+    });
+    core.step(signed_out(&["kids"]));
+    // The mode is active at the station that the output does not have first.
+    {
+        let (with_mode, surface, other) = ("den", DEN, DECK);
+        core.step(Input::StartMode {
+            station: key(with_mode),
+            mode: key("evening"),
+            end: jukelet_core::rules::ModeEnd::Never,
+        });
+        let service = key("service");
+        assert_eq!(
+            core.account(&service, Some(surface), None),
+            Some(slug("family"))
+        );
+        assert_eq!(
+            core.account(&service, Some(other), None),
+            Some(slug("kids"))
+        );
+        let there = core.step(Input::KeyPressed {
+            surface: other,
+            key: LULLABY_KEY,
+        });
+        assert_eq!(
+            refused(&there),
+            Some(&needs("kids")),
+            "{with_mode}: {there:?}"
+        );
+        let here = core.step(Input::KeyPressed {
+            surface,
+            key: LULLABY_KEY,
+        });
+        assert!(
+            played(&here) && refused(&here).is_none(),
+            "{with_mode}: {here:?}"
+        );
+    }
+}

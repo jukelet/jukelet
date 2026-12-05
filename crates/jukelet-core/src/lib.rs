@@ -1927,7 +1927,7 @@ impl Core {
 
     /// The refusal of a play of `item` on `output` for `owner`, when the account the owner hears it with at its source
     /// is not signed in (F-SRC-9): the session would be the owner's, so the account is theirs, whoever pressed, as the
-    /// mode that is active on the output's station says. An item that is offline is refused for that instead, as its
+    /// mode says that is active on the station of the surface pressed, or on the output's first station without one. An item that is offline is refused for that instead, as its
     /// tile says ([`Playback::play`]). Everything that plays an item passes here first: [`Core::play`], the key of
     /// play and pause, and a queue that goes on on an output without a station.
     fn unauthorised(
@@ -1940,8 +1940,12 @@ impl Core {
         if self.playback.offline(output, item) {
             return None;
         }
-        let mode = (self.stations_on(output).first())
-            .and_then(|s| self.modes.active(&self.stations[*s].key));
+        // The mode is that of the station whose surface was pressed, as its tiles are drawn and as the host asks the
+        // source ([`Core::account`]); of the first station on the output for what no surface asked.
+        let pressed = surface.and_then(|surface| self.station_of(surface));
+        let mode = pressed
+            .or_else(|| self.stations_on(output).first().copied())
+            .and_then(|s| self.modes.active(&self.stations[s].key));
         let (source, account) =
             (self.playback).unauthorised(item, &self.behaviours, owner, mode)?;
         Some(vec![Output::Event(Event::PlayRefused {
