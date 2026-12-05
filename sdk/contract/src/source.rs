@@ -1,6 +1,6 @@
 //! The contract suite for sources.
 
-use jukelet_plugin_api::source::Source;
+use jukelet_plugin_api::source::{AccountState, AuthError, Source};
 use jukelet_plugin_api::types::{Artwork, Error, Item, Page, PlayableForm};
 use std::collections::BTreeSet;
 
@@ -23,6 +23,9 @@ const VISIT_LIMIT: usize = 200;
 /// - Answer `not-found` for an identifier it does not have.
 /// - Name as an item's ancestors items it has that can be opened, each once, never the item itself (contract 0.8).
 /// - Name each of its accounts once, by a lower-case word, and say the same of them twice (contract 0.9).
+/// - Begin a sign-in for an account it names, or for none of them, with an address a browser opens; refuse to begin
+///   or to finish one for an account it does not name; and take something that is not the answer of a sign-in for
+///   that, leaving every account as it was (contract 0.10).
 pub fn check(source: &mut dyn Source, unknown: &str) {
     let roots = source.roots().expect("roots succeeds");
     assert_eq!(
@@ -140,6 +143,70 @@ fn check_accounts(source: &mut dyn Source) {
             "the account '{account}' is named once"
         );
     }
+    check_sign_in(source, &accounts);
+}
+
+/// A sign-in is begun for the source's own accounts only, and what is not its answer signs nobody in.
+fn check_sign_in(source: &mut dyn Source, accounts: &[AccountState]) {
+    let stranger = (0..)
+        .map(|number| format!("no-such-account-{number}"))
+        .find(|name| !accounts.iter().any(|state| state.account == *name))
+        .expect("a name that no account has");
+    let begun = source.begin_auth(stranger.clone());
+    assert!(
+        matches!(begun, Err(Error::NotFound | Error::NotSupported)),
+        "a sign-in of an account the source does not name is not begun: {begun:?}"
+    );
+    let finished = source.continue_auth(stranger, "anything".into());
+    assert!(
+        matches!(
+            finished,
+            Err(AuthError::Failed(Error::NotFound | Error::NotSupported))
+        ),
+        "a sign-in of an account the source does not name is not finished: {finished:?}"
+    );
+    let mut begins = None;
+    for state in accounts {
+        let account = &state.account;
+        let begun = match source.begin_auth(account.clone()) {
+            Ok(begun) => begun,
+            Err(Error::NotSupported) => {
+                assert_ne!(
+                    begins,
+                    Some(true),
+                    "a source begins a sign-in for each of its accounts or for none: not for '{account}'"
+                );
+                begins = Some(false);
+                continue;
+            }
+            Err(error) => panic!("begin a sign-in of '{account}': {error:?}"),
+        };
+        assert_ne!(
+            begins,
+            Some(false),
+            "a source begins a sign-in for each of its accounts or for none: for '{account}'"
+        );
+        begins = Some(true);
+        assert!(
+            ["https://", "http://"].iter().any(|scheme| begun
+                .open
+                .strip_prefix(scheme)
+                .is_some_and(|rest| !rest.is_empty()))
+                && !begun.open.contains(char::is_whitespace),
+            "the sign-in of '{account}' is begun at an address a browser opens, not '{}'",
+            begun.open
+        );
+        let finished = source.continue_auth(account.clone(), String::new());
+        assert!(
+            matches!(finished, Err(AuthError::NotTheAnswer(_))),
+            "nothing brought back is not the answer of the sign-in of '{account}': {finished:?}"
+        );
+    }
+    assert_eq!(
+        source.accounts().as_deref(),
+        Ok(accounts),
+        "a sign-in that was not finished leaves every account as it was"
+    );
 }
 
 /// The containers the item is inside are items of the source that can be opened.

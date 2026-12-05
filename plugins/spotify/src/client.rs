@@ -353,6 +353,22 @@ impl Client {
         (self.state().unsaved.as_ref()).map(|(_, said)| said.clone())
     }
 
+    /// Begins a sign-in at the client's app, with random bytes of the host's for the proof key and the state. It
+    /// is finished with [`finish`](Self::finish).
+    pub fn begin(
+        &self,
+        verifier: &[u8; crate::pkce::VERIFIER_BYTES],
+        state: &[u8; crate::pkce::STATE_BYTES],
+    ) -> Pending {
+        crate::sign_in::begin(&self.app, &self.hosts, verifier, state)
+    }
+
+    /// When the account's sign-in is taken to end, in seconds since 1970; none when it is not signed in or what is
+    /// kept cannot be read.
+    pub fn ends(&self) -> Option<u64> {
+        self.read().ok().flatten().map(|kept| kept.ends())
+    }
+
     /// How the account's sign-in stands now; none when it is not signed in.
     pub fn standing(&self) -> Result<Option<Standing>, Failure> {
         Ok(self.read()?.map(|kept| kept.standing(self.now())))

@@ -35,6 +35,7 @@ enum SourceFault {
     ShoutsItsCodec,
     PutsItemsInAnUnknownFolder,
     NamesAnAccountTwice,
+    SignsInWithNothing,
 }
 
 /// An item inside something besides what it is inside, which the source does not have.
@@ -142,12 +143,52 @@ impl Source for BrokenSource {
         let kids = |authorised| AccountState {
             account: "kids".into(),
             authorised,
+            expires_at: None,
+            not_kept: None,
         };
         match self.fault {
             SourceFault::NamesAnAccountTwice => Ok(vec![kids(true), kids(false)]),
+            SourceFault::SignsInWithNothing => Ok(vec![kids(false)]),
             _ => self.inner.accounts(),
         }
     }
+
+    fn begin_auth(
+        &mut self,
+        account: String,
+    ) -> Result<jukelet_plugin_api::source::AuthBegun, Error> {
+        match self.fault {
+            SourceFault::SignsInWithNothing if account == "kids" => {
+                Ok(jukelet_plugin_api::source::AuthBegun {
+                    open: "https://sign-in.example/".into(),
+                    bring_back: jukelet_plugin_api::source::BringBack::RedirectedAddress,
+                })
+            }
+            _ => self.inner.begin_auth(account),
+        }
+    }
+
+    fn continue_auth(
+        &mut self,
+        account: String,
+        input: String,
+    ) -> Result<jukelet_plugin_api::source::SignedIn, jukelet_plugin_api::source::AuthError> {
+        match self.fault {
+            SourceFault::SignsInWithNothing if account == "kids" => {
+                Ok(jukelet_plugin_api::source::SignedIn { who: None })
+            }
+            _ => self.inner.continue_auth(account, input),
+        }
+    }
+}
+
+#[test]
+#[should_panic(expected = "nothing brought back is not the answer of the sign-in of 'kids'")]
+fn a_source_that_signs_in_with_nothing() {
+    source::check(
+        &mut broken_source(SourceFault::SignsInWithNothing),
+        "nothing",
+    );
 }
 
 #[test]

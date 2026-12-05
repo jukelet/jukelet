@@ -215,7 +215,11 @@ impl Linked {
             client: client.clone(),
             not_kept: None,
         });
-        let source = Accounts::new(clients.clone(), default.as_str())?.with_audiobooks(audiobooks);
+        // The random bytes of a sign-in's proof key and state are the system's.
+        let random: jukelet_plugin_spotify::accounts::Random =
+            Arc::new(|bytes: &mut [u8]| jukelet_host::identity::random(bytes));
+        let source =
+            Accounts::new(clients.clone(), default.as_str(), random)?.with_audiobooks(audiobooks);
         // The instance of this key that was there before, if any, is the node's to drop.
         let mut accounts = self.spotify_accounts.borrow_mut();
         accounts.retain(|account| account.source != *key);
@@ -940,6 +944,8 @@ mod tests {
         let state = |account: &str, authorised| AccountState {
             account: account.into(),
             authorised,
+            expires_at: None,
+            not_kept: None,
         };
         assert_eq!(
             source.accounts(),
@@ -947,24 +953,37 @@ mod tests {
         );
         // A sign-in is kept in the identity data of the state folder under the instance's key, and read from
         // there: the source says the account is signed in without asking the service.
+        let signed_in = seconds_now();
         let kept = jukelet_plugin_spotify::tokens::Kept {
             access: "made-up-access".into(),
-            access_until: seconds_now() + 3600,
+            access_until: signed_in + 3600,
             refresh: "made-up-refresh".into(),
-            signed_in: seconds_now(),
+            signed_in,
             scope: String::new(),
+        };
+        let kids = AccountState {
+            expires_at: Some(signed_in + jukelet_plugin_spotify::tokens::SIGN_IN_HOLDS),
+            ..state("kids", true)
         };
         (SignIns::in_folder(&folder).save("music", "kids", &kept.to_text())).unwrap();
         assert_eq!(
             source.accounts(),
-            Ok(vec![state("family", false), state("kids", true)])
+            Ok(vec![state("family", false), kids.clone()])
         );
         let identity = jukelet_host::identity::Identity::open(&folder).unwrap();
         assert!(identity.sign_in("music", "kids").is_some());
         // The same instance in another program, as after a restart, finds it.
         let mut again =
             (Linked::keeping(Some(&folder)).source_of(&key, &instance(written))).unwrap();
-        assert_eq!(again.accounts().unwrap()[1], state("kids", true));
+        assert_eq!(again.accounts().unwrap()[1], kids);
+        // A sign-in is begun at the service's address, with random bytes of the system's.
+        let begun = again.begin_auth("family".into()).unwrap();
+        assert!(
+            begun
+                .open
+                .starts_with("https://accounts.spotify.com/authorize?")
+        );
+        assert_ne!(again.begin_auth("family".into()).unwrap().open, begun.open);
         let _ = std::fs::remove_dir_all(&folder);
 
         // Nothing is said of where sign-ins are kept while the identity data takes them; a source that the

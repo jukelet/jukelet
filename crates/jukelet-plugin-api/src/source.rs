@@ -8,9 +8,14 @@
 //! A source whose service asks for a sign-in has accounts (F-SRC-10). What its items are does not depend on the
 //! account so far: the calls name none, and one that no signed-in account can answer is answered with
 //! [`Error::AuthorisationNeeded`].
+//!
+//! A sign-in is begun and finished through the source (contract 0.10): `begin_auth` gives the address a person opens
+//! in a browser and says what they bring back from there, and `continue_auth` takes what they brought. The source
+//! keeps what the service gives; the host keeps none of it.
 
 use crate::tree_provider::TreeProvider;
 use crate::types::{AccountId, Error, ExternalId, Item, ItemPage, Page, Picture, PlayableForm};
+use alloc::string::String;
 use alloc::vec::Vec;
 
 /// An account as the source knows it (contract 0.9).
@@ -21,6 +26,51 @@ pub struct AccountState {
     /// the source's items get the badge for the profiles that listen with it, and a press on one plays nothing,
     /// until the source says that it is signed in again.
     pub authorised: bool,
+    /// When the sign-in runs out, in seconds since 1970 in UTC, if the source knows (contract 0.10): the host tells
+    /// the household beforehand. A sign-in may end sooner, and is then not `authorised`.
+    pub expires_at: Option<u64>,
+    /// Why the sign-in would not outlive the node, in words for the household, if it would not (contract 0.10): the
+    /// source could not keep what the service gave it.
+    pub not_kept: Option<String>,
+}
+
+/// A sign-in that was begun (contract 0.10).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuthBegun {
+    /// The address a person opens in a browser to sign in at the service, absolute and `https`.
+    pub open: String,
+    /// What the person brings back from there for `continue_auth`.
+    pub bring_back: BringBack,
+}
+
+/// What a person brings back from the service's pages to finish a sign-in (contract 0.10).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BringBack {
+    /// The address the browser was sent to in the end, copied whole from its address bar. The page there need not
+    /// open: the address is what counts.
+    RedirectedAddress,
+}
+
+/// A sign-in that was finished: the account is signed in (contract 0.10).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignedIn {
+    /// What the service calls who signed in, if it said, so that a person sees whether it is the account they meant.
+    pub who: Option<String>,
+}
+
+/// Why a sign-in was not finished (contract 0.10).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AuthError {
+    /// No sign-in was begun for the account, or the one begun is over: it is begun again.
+    NotBegun,
+    /// What was brought back is not what the sign-in waits for, with the reason in words: the sign-in still waits.
+    NotTheAnswer(String),
+    /// The service refuses the sign-in or the account, in words: it was not agreed to, the answer was used before or
+    /// is too old, or the account may not use the household's app.
+    Refused(String),
+    /// Anything else, as for any call. `timeout` says that the source is still asking its service: the host asks
+    /// again with the same input.
+    Failed(Error),
 }
 
 pub trait Source {
@@ -39,6 +89,20 @@ pub trait Source {
     /// that is not signed in.
     fn accounts(&mut self) -> Result<Vec<AccountState>, Error> {
         Ok(Vec::new())
+    }
+    /// Begins a sign-in of the account (contract 0.10), in place of one begun before for it. A source without
+    /// sign-ins answers `not-supported`, as this does; an account the source does not have is `not-found`. The
+    /// service is not asked.
+    fn begin_auth(&mut self, account: AccountId) -> Result<AuthBegun, Error> {
+        let _ = account;
+        Err(Error::NotSupported)
+    }
+    /// Finishes the sign-in begun for the account with what the person brought back (contract 0.10). A source that
+    /// asks its service for this does not make the host wait: it answers `failed(timeout)` until the service has
+    /// answered, and the host calls again with the same input. An outcome is given once.
+    fn continue_auth(&mut self, account: AccountId, input: String) -> Result<SignedIn, AuthError> {
+        let _ = (account, input);
+        Err(AuthError::Failed(Error::NotSupported))
     }
     /// The category tree the source offers, if it offers one (ADR 0032); none by default. This is not a function of
     /// the WIT interface: a sandboxed source offers a tree by being built for the world `tree-source-plugin`.

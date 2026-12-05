@@ -117,6 +117,8 @@ fn a_simulated_source_with_accounts_needs_one_of_them_signed_in() {
     let state = |account: &str, authorised| AccountState {
         account: account.into(),
         authorised,
+        expires_at: None,
+        not_kept: None,
     };
     let accounts = Accounts::signed_in(&["family", "kids"]);
     let mut source = SimulatedSource::new(catalogue()).with_accounts(accounts.clone());
@@ -712,4 +714,68 @@ fn a_simulated_device_says_which_request_it_has_and_whether_it_plays() {
     output.stop("jack".into()).unwrap();
     assert_eq!(output.current("jack"), None, "stopped");
     assert_eq!(output.current("attic"), None, "no such device");
+}
+
+/// An account of a simulated source is signed in through the source, as a person does at a service.
+#[test]
+fn a_simulated_account_is_signed_in_with_what_its_service_sends_back() {
+    use jukelet_plugin_api::source::{AccountState, AuthError, BringBack, Source};
+    use jukelet_plugin_api::types::Error;
+
+    let accounts = Accounts::signed_in(&["family", "kids"]);
+    let mut source = SimulatedSource::new(catalogue()).with_accounts(accounts.clone());
+    accounts.run_out("kids");
+    accounts.runs_out_at("family", Some(1_800_000_000));
+    accounts.not_kept("family", Some("made up"));
+    let family = AccountState {
+        account: "family".into(),
+        authorised: true,
+        expires_at: Some(1_800_000_000),
+        not_kept: Some("made up".into()),
+    };
+    let kids_are = |authorised| AccountState {
+        account: "kids".into(),
+        authorised,
+        expires_at: None,
+        not_kept: None,
+    };
+    assert_eq!(source.accounts(), Ok(vec![family.clone(), kids_are(false)]));
+
+    let kids = || "kids".to_owned();
+    assert_eq!(
+        source.continue_auth(kids(), Accounts::answer("kids")),
+        Err(AuthError::NotBegun)
+    );
+    let begun = source.begin_auth(kids()).unwrap();
+    assert!(begun.open.starts_with("https://"));
+    assert_eq!(begun.bring_back, BringBack::RedirectedAddress);
+    // The answer of another account's sign-in is not this one's, and the sign-in still waits.
+    assert!(matches!(
+        source.continue_auth(kids(), Accounts::answer("family")),
+        Err(AuthError::NotTheAnswer(_))
+    ));
+    let signed_in = source
+        .continue_auth(kids(), Accounts::answer("kids"))
+        .unwrap();
+    assert_eq!(signed_in.who.as_deref(), Some("simulated kids"));
+    assert_eq!(source.accounts(), Ok(vec![family, kids_are(true)]));
+    // An outcome is given once, and a refusal ends the sign-in.
+    assert_eq!(
+        source.continue_auth(kids(), Accounts::answer("kids")),
+        Err(AuthError::NotBegun)
+    );
+    source.begin_auth(kids()).unwrap();
+    assert!(matches!(
+        source.continue_auth(kids(), Accounts::REFUSAL.into()),
+        Err(AuthError::Refused(_))
+    ));
+    assert_eq!(
+        source.continue_auth(kids(), Accounts::answer("kids")),
+        Err(AuthError::NotBegun)
+    );
+    assert_eq!(source.begin_auth("nobody".into()), Err(Error::NotFound));
+    // A source without accounts has no sign-in.
+    let mut plain = SimulatedSource::new(catalogue());
+    assert_eq!(plain.begin_auth(kids()), Err(Error::NotSupported));
+    source::check(&mut source, "no-such-item");
 }
