@@ -84,6 +84,121 @@ pub struct AccountDetails {
     pub known: bool,
 }
 
+/// `node.compatibility`: which of its sources' items each attached output plays (F-OUT-5). The answer is made from
+/// what the plugins declare and from nothing else: the forms the sources offer their items in, the forms the outputs
+/// say they accept, and the transformers the node runs (ADR 0015).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct Compatibility {}
+
+impl Operation for Compatibility {
+    const NAME: &'static str = "node.compatibility";
+    const KIND: Kind = Kind::Query;
+    type Output = Compatible;
+}
+
+/// The matrix of sources and outputs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct Compatible {
+    /// The sources of the configuration, in the order of their names.
+    pub sources: Vec<SourceOffers>,
+    /// The attached outputs, in the order of their names.
+    pub outputs: Vec<OutputAccepts>,
+    /// The transformers the node runs, which stand between a form and an output that does not accept it:
+    /// `file-server` and `stream-proxy`.
+    pub transformers: Vec<String>,
+    /// A cell for every source and every output, by source and then by output.
+    pub cells: Vec<Cell>,
+}
+
+/// What a source offers, as far as the node knows its items.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct SourceOffers {
+    #[schemars(with = "String")]
+    pub source: ConfigKey,
+    /// How many of its items the node knows forms of: those the configuration names and those the source listed for
+    /// a screen that is still kept. A container that is only entered has no forms and is not counted.
+    pub items: u32,
+    /// The kinds of forms among them, each once, in the order of the words: `http-stream/http`,
+    /// `http-stream/https`, `local-file`, and `service-uri/<service>` for each service.
+    pub forms: Vec<String>,
+}
+
+/// What an output declared that it accepts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct OutputAccepts {
+    #[schemars(with = "String")]
+    pub output: ConfigKey,
+    /// The services whose content it plays with a client of its own.
+    pub services: Vec<String>,
+    /// The schemes of the streams it fetches itself: `http`, `https`.
+    pub schemes: Vec<String>,
+    /// Whether it reads files of the node.
+    pub local_files: bool,
+    /// The containers and the codecs it plays. A stream or a file that names another is not accepted; one that names
+    /// none is.
+    pub containers: Vec<String>,
+    pub codecs: Vec<String>,
+}
+
+/// A source's items on an output.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct Cell {
+    #[schemars(with = "String")]
+    pub source: ConfigKey,
+    #[schemars(with = "String")]
+    pub output: ConfigKey,
+    pub plays: Plays,
+    /// How many of the source's known items the output plays.
+    pub playable: u32,
+    /// The transformers that some of those are played through, each once.
+    pub through: Vec<String>,
+    /// The items it does not play, by why not.
+    pub unplayable: Vec<Unplayable>,
+}
+
+/// How much of a source an output plays.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum Plays {
+    /// Every item the node knows of the source.
+    All,
+    /// Some of them.
+    Some,
+    /// None of them.
+    None,
+    /// The node knows no item of the source with a form, so nothing can be said.
+    Unknown,
+}
+
+/// Items of a source that an output does not play for one reason.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct Unplayable {
+    pub because: NotPlayableBecause,
+    /// The reason in words, as the log says it when a press on such an item is refused.
+    pub reason: String,
+    pub items: u32,
+}
+
+/// Why an output does not play an item (ADR 0015).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum NotPlayableBecause {
+    /// The item exists only at a service whose client the output does not have.
+    ServiceNotSupported,
+    /// The output would fetch the stream or read the file, but does not play the way its sound is stored.
+    EncodingNotSupported,
+    /// The output accepts none of the item's forms, also not through a transformer.
+    NoAcceptedForm,
+    /// The source offers the item in no form.
+    NoForms,
+}
+
 /// A station of the node, as `node.overview` describes it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]

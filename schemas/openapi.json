@@ -159,6 +159,50 @@
           }
         ]
       },
+      "Cell": {
+        "additionalProperties": false,
+        "description": "A source's items on an output.",
+        "properties": {
+          "output": {
+            "type": "string"
+          },
+          "playable": {
+            "description": "How many of the source's known items the output plays.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "plays": {
+            "$ref": "#/components/schemas/Plays"
+          },
+          "source": {
+            "type": "string"
+          },
+          "through": {
+            "description": "The transformers that some of those are played through, each once.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "unplayable": {
+            "description": "The items it does not play, by why not.",
+            "items": {
+              "$ref": "#/components/schemas/Unplayable"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "source",
+          "output",
+          "plays",
+          "playable",
+          "through",
+          "unplayable"
+        ],
+        "type": "object"
+      },
       "Change": {
         "additionalProperties": false,
         "description": "`config.change`: change the managed layer. All edits are made together; the configuration that results is\nvalidated as a whole and applied without a restart, or nothing is changed and the error says what is wrong.",
@@ -173,6 +217,52 @@
         },
         "required": [
           "edits"
+        ],
+        "type": "object"
+      },
+      "Compatibility": {
+        "additionalProperties": false,
+        "description": "`node.compatibility`: which of its sources' items each attached output plays (F-OUT-5). The answer is made from\nwhat the plugins declare and from nothing else: the forms the sources offer their items in, the forms the outputs\nsay they accept, and the transformers the node runs (ADR 0015).",
+        "type": "object"
+      },
+      "Compatible": {
+        "additionalProperties": false,
+        "description": "The matrix of sources and outputs.",
+        "properties": {
+          "cells": {
+            "description": "A cell for every source and every output, by source and then by output.",
+            "items": {
+              "$ref": "#/components/schemas/Cell"
+            },
+            "type": "array"
+          },
+          "outputs": {
+            "description": "The attached outputs, in the order of their names.",
+            "items": {
+              "$ref": "#/components/schemas/OutputAccepts"
+            },
+            "type": "array"
+          },
+          "sources": {
+            "description": "The sources of the configuration, in the order of their names.",
+            "items": {
+              "$ref": "#/components/schemas/SourceOffers"
+            },
+            "type": "array"
+          },
+          "transformers": {
+            "description": "The transformers the node runs, which stand between a form and an output that does not accept it:\n`file-server` and `stream-proxy`.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "sources",
+          "outputs",
+          "transformers",
+          "cells"
         ],
         "type": "object"
       },
@@ -1049,6 +1139,31 @@
         ],
         "type": "object"
       },
+      "NotPlayableBecause": {
+        "description": "Why an output does not play an item (ADR 0015).",
+        "oneOf": [
+          {
+            "const": "service-not-supported",
+            "description": "The item exists only at a service whose client the output does not have.",
+            "type": "string"
+          },
+          {
+            "const": "encoding-not-supported",
+            "description": "The output would fetch the stream or read the file, but does not play the way its sound is stored.",
+            "type": "string"
+          },
+          {
+            "const": "no-accepted-form",
+            "description": "The output accepts none of the item's forms, also not through a transformer.",
+            "type": "string"
+          },
+          {
+            "const": "no-forms",
+            "description": "The source offers the item in no form.",
+            "type": "string"
+          }
+        ]
+      },
       "Now": {
         "additionalProperties": false,
         "properties": {
@@ -1165,6 +1280,55 @@
             "type": "object"
           }
         ]
+      },
+      "OutputAccepts": {
+        "additionalProperties": false,
+        "description": "What an output declared that it accepts.",
+        "properties": {
+          "codecs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "containers": {
+            "description": "The containers and the codecs it plays. A stream or a file that names another is not accepted; one that names\nnone is.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "local-files": {
+            "description": "Whether it reads files of the node.",
+            "type": "boolean"
+          },
+          "output": {
+            "type": "string"
+          },
+          "schemes": {
+            "description": "The schemes of the streams it fetches itself: `http`, `https`.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "services": {
+            "description": "The services whose content it plays with a client of its own.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "output",
+          "services",
+          "schemes",
+          "local-files",
+          "containers",
+          "codecs"
+        ],
+        "type": "object"
       },
       "Overridden": {
         "additionalProperties": false,
@@ -1289,6 +1453,31 @@
           "output"
         ],
         "type": "object"
+      },
+      "Plays": {
+        "description": "How much of a source an output plays.",
+        "oneOf": [
+          {
+            "const": "all",
+            "description": "Every item the node knows of the source.",
+            "type": "string"
+          },
+          {
+            "const": "some",
+            "description": "Some of them.",
+            "type": "string"
+          },
+          {
+            "const": "none",
+            "description": "None of them.",
+            "type": "string"
+          },
+          {
+            "const": "unknown",
+            "description": "The node knows no item of the source with a form, so nothing can be said.",
+            "type": "string"
+          }
+        ]
       },
       "Press": {
         "additionalProperties": false,
@@ -2188,6 +2377,34 @@
         ],
         "type": "object"
       },
+      "SourceOffers": {
+        "additionalProperties": false,
+        "description": "What a source offers, as far as the node knows its items.",
+        "properties": {
+          "forms": {
+            "description": "The kinds of forms among them, each once, in the order of the words: `http-stream/http`,\n`http-stream/https`, `local-file`, and `service-uri/<service>` for each service.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "items": {
+            "description": "How many of its items the node knows forms of: those the configuration names and those the source listed for\na screen that is still kept. A container that is only entered has no forms and is not counted.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "items",
+          "forms"
+        ],
+        "type": "object"
+      },
       "StartMode": {
         "additionalProperties": false,
         "description": "`station.start-mode`: make a mode the active one of a station, in place of the one active there, as a rule's\n`mode.start` does (D158). It ends `until` the household's time of day, as `HH:MM`, or after the time `for` gives, as\n`2h`, or else only when it is stopped. Every surface of the station goes to the first page of the mode's first\nscreen, unless the mode was active already: then it only takes the new end. A mode the configuration does not have\nis refused with `no-such-mode`, `until` and `for` together with `malformed`, and a mode with an end before the node\nhas read a clock with `no-clock`.",
@@ -2403,6 +2620,30 @@
             "type": "object"
           }
         ]
+      },
+      "Unplayable": {
+        "additionalProperties": false,
+        "description": "Items of a source that an output does not play for one reason.",
+        "properties": {
+          "because": {
+            "$ref": "#/components/schemas/NotPlayableBecause"
+          },
+          "items": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "reason": {
+            "description": "The reason in words, as the log says it when a press on such an item is refused.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "because",
+          "reason",
+          "items"
+        ],
+        "type": "object"
       },
       "Used": {
         "additionalProperties": false,
@@ -3044,6 +3285,35 @@
           }
         },
         "summary": "`config.overrides`: what the managed layer overrides in the layers below it, value by value"
+      }
+    },
+    "/api/v1/queries/node.compatibility": {
+      "get": {
+        "operationId": "node.compatibility",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Compatible"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "summary": "`node.compatibility`: which of its sources' items each attached output plays (F-OUT-5)"
       }
     },
     "/api/v1/queries/node.overview": {

@@ -45,7 +45,7 @@ use jukelet_api::behaviour::Explain;
 use jukelet_api::config::{Change, Overrides};
 use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::favourite::{Favourites, SetFavourite};
-use jukelet_api::node::Overview;
+use jukelet_api::node::{Compatibility, Overview};
 use jukelet_api::playback::{NowPlaying, Stop};
 use jukelet_api::screen::Users;
 use jukelet_api::series::{Entries, Finish, Refresh, Restart, StepBack};
@@ -114,6 +114,7 @@ enum Ask {
     Blocked(Blocked, oneshot::Sender<Result<serde_json::Value, Error>>),
     Users(Users, oneshot::Sender<Result<serde_json::Value, Error>>),
     Overview(oneshot::Sender<Result<serde_json::Value, Error>>),
+    Compatibility(oneshot::Sender<Result<serde_json::Value, Error>>),
     ConfigChange(Change, oneshot::Sender<Result<(), Error>>),
     ConfigOverrides(oneshot::Sender<Result<serde_json::Value, Error>>),
     Explain(Explain, oneshot::Sender<Result<serde_json::Value, Error>>),
@@ -450,6 +451,7 @@ fn run(
             }
             Ok(Ask::Users(query, answer)) => drop(answer.send(node.screen_users(&query).map(json))),
             Ok(Ask::Overview(answer)) => drop(answer.send(Ok(json(node.overview())))),
+            Ok(Ask::Compatibility(answer)) => drop(answer.send(Ok(json(node.compatibility())))),
             Ok(Ask::ConfigChange(change, answer)) => {
                 drop(answer.send(node.change_configuration(&change)))
             }
@@ -821,6 +823,10 @@ async fn query(State(api): State<Api>, Path(name): Path<String>, uri: Uri) -> Re
         },
         jukelet_api::rules::Log::NAME => match read::<jukelet_api::rules::Log>(&uri) {
             Ok(query) => answer(&api, |reply| Ask::RulesLog(query, reply)).await,
+            Err(error) => Err(error),
+        },
+        Compatibility::NAME => match read::<Compatibility>(&uri) {
+            Ok(Compatibility {}) => answer(&api, Ask::Compatibility).await,
             Err(error) => Err(error),
         },
         Overview::NAME => match read::<Overview>(&uri) {
