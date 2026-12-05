@@ -122,23 +122,27 @@ impl jukelet_plugin_spotify::tokens::TokenStore for SignInsOf {
 }
 
 /// The node's HTTPS client as the Spotify plugin asks with it (ADR 0031): the plugin makes no connection of its
-/// own.
-fn spotify_exchange() -> jukelet_plugin_spotify::http::Exchange {
+/// own. Every request it sends is counted in `requests`, the count of its source.
+fn spotify_exchange(
+    requests: &jukelet_host::http::Requests,
+) -> jukelet_plugin_spotify::http::Exchange {
     use jukelet_plugin_spotify::http::{Method, Request, Response};
-    Arc::new(|request: &Request| {
+    let requests = requests.clone();
+    Arc::new(move |request: &Request| {
         use jukelet_host::http::Method as Sent;
-        let answer = jukelet_host::http::exchange(&jukelet_host::http::Outgoing {
-            method: match request.method {
-                Method::Get => Sent::Get,
-                Method::Post => Sent::Post,
-                Method::Put => Sent::Put,
-                Method::Delete => Sent::Delete,
-            },
-            url: request.url.clone(),
-            headers: request.headers.clone(),
-            body: request.body.clone(),
-        })
-        .map_err(|failed| failed.kind)?;
+        let answer = requests
+            .exchange(&jukelet_host::http::Outgoing {
+                method: match request.method {
+                    Method::Get => Sent::Get,
+                    Method::Post => Sent::Post,
+                    Method::Put => Sent::Put,
+                    Method::Delete => Sent::Delete,
+                },
+                url: request.url.clone(),
+                headers: request.headers.clone(),
+                body: request.body.clone(),
+            })
+            .map_err(|failed| failed.kind)?;
         Ok(Response {
             status: answer.status,
             headers: answer.headers,
@@ -189,6 +193,7 @@ impl Linked {
         &self,
         key: &ConfigKey,
         instance: &SourceInstance,
+        requests: &jukelet_host::http::Requests,
     ) -> Result<Box<dyn Source>, String> {
         let settings = &instance.settings;
         if let Some(unknown) = (settings.keys())
@@ -227,7 +232,7 @@ impl Linked {
             .entry(app.client_id.clone())
             .or_default()
             .clone();
-        let exchange = spotify_exchange();
+        let exchange = spotify_exchange(requests);
         // The time of a sign-in is trusted when the system says its clock is synchronised, as the node's is.
         let clock = match self.untrusted_clock {
             true => jukelet_host::clock::SystemClock::untrusted(),
@@ -410,27 +415,20 @@ fn changed(
     }
 }
 
-impl Plugins for Linked {
-    /// The source of an instance: `spotify`, which has the accounts of its instance and keeps their sign-ins
-    /// under its key ([`Linked::spotify`]), or one of the sources that are made of their settings alone.
-    fn source_of(
-        &self,
-        key: &ConfigKey,
-        instance: &SourceInstance,
-    ) -> Result<Box<dyn Source>, String> {
-        match instance.plugin.as_str() {
-            "spotify" => self.spotify(key, instance),
-            _ => self.source(&instance.plugin, &instance.settings),
-        }
-    }
-
+impl Linked {
     /// `local-files` with `settings: { roots: [<folder>] }`. One folder for now. `radio`, with the optional settings
     /// `stations: [{ key, name, url }]` and `directory`: `true` (without it), `false`, or the address of a
     /// radio-browser server; the directory is read with the node's HTTPS client (ADR 0031). `podcasts`, with the
     /// settings `feeds: [{ key, url, name }]`, `name` optional, and the optional `every`, how often a feed is read
     /// again, as `30m` or `2h` (`1h` without it); the feeds are read with the node's HTTPS client too, with the larger
     /// limits of a feed.
-    fn source(&self, plugin: &Slug, settings: &Settings) -> Result<Box<dyn Source>, String> {
+    /// The requests a plugin sends through the node's client are counted in `requests`.
+    fn counted_source(
+        &self,
+        plugin: &Slug,
+        settings: &Settings,
+        requests: &jukelet_host::http::Requests,
+    ) -> Result<Box<dyn Source>, String> {
         match plugin.as_str() {
             "spotify" => Err("the source 'spotify' is made with its accounts".into()),
             "radio" => {
@@ -454,8 +452,9 @@ impl Plugins for Linked {
                         }
                     },
                 };
+                let counted = requests.clone();
                 let fetch: jukelet_plugin_radio::Fetch =
-                    std::sync::Arc::new(jukelet_host::http::fetch);
+                    std::sync::Arc::new(move |url: &str| counted.fetch(url));
                 Ok(Box::new(Radio::new(
                     stations,
                     directory.map(|base| (base, fetch)),
@@ -473,8 +472,9 @@ impl Plugins for Linked {
                             .map_err(|reason| format!("'every': {reason}"))?
                     }
                 };
+                let counted = requests.clone();
                 let fetch: jukelet_plugin_podcasts::Fetch =
-                    std::sync::Arc::new(jukelet_host::http::fetch_feed);
+                    std::sync::Arc::new(move |url: &str| counted.fetch_feed(url));
                 Ok(Box::new(Podcasts::new(feeds, fetch, every)))
             }
             "local-files" => {
@@ -492,6 +492,27 @@ impl Plugins for Linked {
             }
             _ => Err("this program has no such source plugin".into()),
         }
+    }
+}
+
+impl Plugins for Linked {
+    /// The source of an instance: `spotify`, which has the accounts of its instance and keeps their sign-ins
+    /// under its key ([`Linked::spotify`]), or one of the sources that are made of their settings alone.
+    fn source_of(
+        &self,
+        key: &ConfigKey,
+        instance: &SourceInstance,
+        requests: &jukelet_host::http::Requests,
+    ) -> Result<Box<dyn Source>, String> {
+        match instance.plugin.as_str() {
+            "spotify" => self.spotify(key, instance, requests),
+            _ => self.counted_source(&instance.plugin, &instance.settings, requests),
+        }
+    }
+
+    /// A source made without its key in the configuration: its requests are counted where nothing reads them.
+    fn source(&self, plugin: &Slug, settings: &Settings) -> Result<Box<dyn Source>, String> {
+        self.counted_source(plugin, settings, &jukelet_host::http::Requests::default())
     }
 
     /// `simulated-output`: one device, `browser`, that takes any HTTP stream in an encoding that current browsers
@@ -980,7 +1001,9 @@ mod tests {
             "accounts": { "family": {}, "kids": {} },
             "default-account": "family",
         });
-        let mut source = plugins.source_of(&key, &instance(written)).unwrap();
+        let mut source = plugins
+            .source_of(&key, &instance(written), &Default::default())
+            .unwrap();
         let now = seconds_now();
         let tokens = |app: &str| {
             jukelet_plugin_spotify::tokens::Kept {
@@ -1029,6 +1052,33 @@ mod tests {
         let _ = std::fs::remove_dir_all(&folder);
     }
 
+    /// The requests a source sends through the node's client are counted in the count the node made for it (D172):
+    /// a feed asked for at an address of this machine, which the client refuses before it connects, is counted as
+    /// asked all the same. A source made without a count of the node's keeps a count that nothing reads.
+    #[test]
+    fn the_requests_of_a_source_are_counted_for_its_instance() {
+        let plugins = Linked::default();
+        let key: ConfigKey = "pods".parse().unwrap();
+        let written = serde_json::json!({
+            "plugin": "podcasts",
+            "settings": { "feeds": [{ "key": "stories", "url": "https://127.0.0.1:9/feed.xml" }] },
+        });
+        let requests = jukelet_host::http::Requests::default();
+        let mut source = plugins
+            .source_of(&key, &instance(written), &requests)
+            .unwrap();
+        assert_eq!(requests.made(), 0, "nothing is asked before the source is");
+        for _ in 0..500 {
+            let _ = source.roots();
+            let _ = source.get("feed/stories".into());
+            if requests.made() > 0 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(requests.made(), 1, "the feed was asked for once");
+    }
+
     #[test]
     fn the_spotify_source_has_the_accounts_of_the_configuration_and_their_kept_sign_ins() {
         use jukelet_plugin_api::source::{AccountState, AuthError};
@@ -1042,7 +1092,9 @@ mod tests {
             "accounts": { "family": { "label": "Family" }, "kids": {} },
             "default-account": "family",
         });
-        let mut source = plugins.source_of(&key, &instance(written.clone())).unwrap();
+        let mut source = plugins
+            .source_of(&key, &instance(written.clone()), &Default::default())
+            .unwrap();
         let state = |account: &str, authorised| AccountState {
             account: account.into(),
             authorised,
@@ -1078,8 +1130,12 @@ mod tests {
         let identity = jukelet_host::identity::Identity::open(&folder).unwrap();
         assert!(identity.sign_in("music", "kids").is_some());
         // The same instance in another program, as after a restart, finds it.
-        let mut again =
-            (Linked::keeping(Some(&folder)).source_of(&key, &instance(written.clone()))).unwrap();
+        let mut again = (Linked::keeping(Some(&folder)).source_of(
+            &key,
+            &instance(written.clone()),
+            &Default::default(),
+        ))
+        .unwrap();
         assert_eq!(again.accounts().unwrap()[1], kids);
         // A sign-in is begun at the service's address, with random bytes of the system's.
         let begun = again.begin_auth("family".into()).unwrap();
@@ -1095,11 +1151,15 @@ mod tests {
         // same account to both: a sign-in begun with the earlier source is finished with the later one, and one
         // begun with the later takes the place of it for the earlier, which may still be answering.
         let plugins = Linked::keeping(Some(&folder));
-        let mut before = plugins.source_of(&key, &instance(written.clone())).unwrap();
+        let mut before = plugins
+            .source_of(&key, &instance(written.clone()), &Default::default())
+            .unwrap();
         let begun = before.begin_auth("family".into()).unwrap();
         let mut more = written.clone();
         more["accounts"]["guests"] = serde_json::json!({});
-        let mut after = plugins.source_of(&key, &instance(more)).unwrap();
+        let mut after = plugins
+            .source_of(&key, &instance(more), &Default::default())
+            .unwrap();
         assert_eq!(after.accounts().unwrap().len(), 3);
         let nonce = (begun.open.split_once("state=").unwrap().1)
             .split('&')
@@ -1124,7 +1184,9 @@ mod tests {
         assert!(!before.accounts().unwrap()[1].authorised);
         let mut other_app = written.clone();
         other_app["settings"]["client-id"] = "fedcba9876543210fedcba9876543210".into();
-        let mut other = plugins.source_of(&key, &instance(other_app)).unwrap();
+        let mut other = plugins
+            .source_of(&key, &instance(other_app), &Default::default())
+            .unwrap();
         assert_eq!(
             other.continue_auth("family".into(), other_state),
             Err(AuthError::NotBegun)
@@ -1132,11 +1194,15 @@ mod tests {
         // A source the configuration no longer has, or has with another plugin, leaves no account behind: written
         // again under its key, it starts anew, and a sign-in begun before is not its own.
         let again = instance(written.clone());
-        let mut source = plugins.source_of(&key, &again).unwrap();
+        let mut source = plugins
+            .source_of(&key, &again, &Default::default())
+            .unwrap();
         source.begin_auth("family".into()).unwrap();
         plugins.forget_accounts_but_of([(&key, &again)].into_iter());
         let brought = format!("{REDIRECT}?code=made-up&state=x");
-        let mut same = plugins.source_of(&key, &again).unwrap();
+        let mut same = plugins
+            .source_of(&key, &again, &Default::default())
+            .unwrap();
         assert!(matches!(
             same.continue_auth("family".into(), brought.clone()),
             Err(AuthError::NotTheAnswer(_))
@@ -1145,10 +1211,14 @@ mod tests {
         plugins.forget_accounts_but_of([(&renamed, &again)].into_iter());
         assert!(plugins.spotify_accounts.borrow().is_empty());
         let radio = instance(serde_json::json!({ "plugin": "radio" }));
-        plugins.source_of(&key, &again).unwrap();
+        plugins
+            .source_of(&key, &again, &Default::default())
+            .unwrap();
         plugins.forget_accounts_but_of([(&key, &radio)].into_iter());
         assert!(plugins.spotify_accounts.borrow().is_empty());
-        let mut anew = plugins.source_of(&key, &again).unwrap();
+        let mut anew = plugins
+            .source_of(&key, &again, &Default::default())
+            .unwrap();
         assert_eq!(
             anew.continue_auth("family".into(), brought),
             Err(AuthError::NotBegun)
@@ -1158,7 +1228,9 @@ mod tests {
         // A node without a state folder keeps a sign-in in its memory, and says of every account that is signed
         // in that its sign-in ends with the node: saving it there never fails, so nothing else would say so.
         let passing = Linked::default();
-        let mut source = passing.source_of(&key, &instance(written.clone())).unwrap();
+        let mut source = passing
+            .source_of(&key, &instance(written.clone()), &Default::default())
+            .unwrap();
         (passing.sign_ins.save("music", "kids", &kept.to_text())).unwrap();
         let said = source.accounts().unwrap();
         assert_eq!(said[0], state("family", false));
@@ -1171,7 +1243,10 @@ mod tests {
 
         // What the configuration must say, in words for who wrote it.
         let refused = |written: serde_json::Value| {
-            (plugins.source_of(&key, &instance(written)).err()).expect("a refusal")
+            (plugins
+                .source_of(&key, &instance(written), &Default::default())
+                .err())
+            .expect("a refusal")
         };
         let app = serde_json::json!({ "client-id": "0123456789abcdef0123456789abcdef" });
         let said =

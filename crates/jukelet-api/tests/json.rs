@@ -421,6 +421,18 @@ fn the_overview_of_a_node() {
             }],
             refuses: false,
         }],
+        requests: vec![
+            jukelet_api::node::SourceRequests {
+                source: "files".parse().unwrap(),
+                requests: 0,
+                wait_s: None,
+            },
+            jukelet_api::node::SourceRequests {
+                source: "stream".parse().unwrap(),
+                requests: 1204,
+                wait_s: Some(30),
+            },
+        ],
     };
     is_written_as(
         &described,
@@ -440,6 +452,10 @@ fn the_overview_of_a_node() {
                 ],
                 "refuses": false,
             }],
+            "requests": [
+                { "source": "files", "requests": 0 },
+                { "source": "stream", "requests": 1204, "wait-s": 30 },
+            ],
         }),
     );
     // A node of before the fields were there keeps none and names no station.
@@ -449,6 +465,7 @@ fn the_overview_of_a_node() {
     assert!(older.stations.is_empty());
     assert!(older.station_details.is_empty());
     assert!(older.sources.is_empty());
+    assert!(older.requests.is_empty());
 }
 
 #[test]
