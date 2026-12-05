@@ -35,6 +35,10 @@ struct Kept {
     /// The item as the node knew it when it was marked; a record without it, as the first ones were written, has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     item: Option<KeptItem>,
+    /// The source of the item, when its service asks for a sign-in (F-SRC-9), so that after a restart the favourite
+    /// still says which account it needs. A record written before, and one of any other source, has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source: Option<ConfigKey>,
 }
 
 /// What an item is and how it plays, as its source last described it.
@@ -94,6 +98,7 @@ pub(crate) struct Favourites {
 struct Mark {
     marked: u64,
     item: Option<Item>,
+    source: Option<ConfigKey>,
 }
 
 impl Default for Favourites {
@@ -131,28 +136,45 @@ impl Favourites {
             .map(|(_, known)| known)
     }
 
-    /// Marks `item` as a favourite of `profile`, as `described`, or takes the mark away. Returns the write that keeps
-    /// the change, or nothing if it was so already.
+    /// The source of each favourite whose record names one.
+    pub(crate) fn sources(&self) -> impl Iterator<Item = (ItemId, &ConfigKey)> {
+        (self.records.iter()).filter_map(|((_, item), mark)| Some((*item, mark.source.as_ref()?)))
+    }
+
+    /// Marks `item` as a favourite of `profile`, as `described` and at `source`, if its service asks for a sign-in, or
+    /// takes the mark away. Returns the write that keeps the change, or nothing if it was so already.
     pub(crate) fn set(
         &mut self,
         profile: &ConfigKey,
         item: ItemId,
         favourite: bool,
         described: Option<&Item>,
+        source: Option<&ConfigKey>,
     ) -> Option<Write> {
         let at = (profile.clone(), item);
         let mark = match (favourite, self.records.get_mut(&at)) {
             // A favourite marked again is kept again with the item as the node knows it now, if its record keeps
             // another or none, as the first records did; it stays where it was in the order.
+            // A source that is known now is kept too; one that is not known now leaves the one kept.
             (true, Some(mark)) => {
-                let described = described.filter(|known| mark.item.as_ref() != Some(*known))?;
-                mark.item = Some(described.clone());
+                let described = described.filter(|known| mark.item.as_ref() != Some(*known));
+                let source = source.filter(|known| mark.source.as_ref() != Some(*known));
+                if described.is_none() && source.is_none() {
+                    return None;
+                }
+                if let Some(described) = described {
+                    mark.item = Some(described.clone());
+                }
+                if let Some(source) = source {
+                    mark.source = Some(source.clone());
+                }
                 mark.clone()
             }
             (true, None) => {
                 let mark = Mark {
                     marked: self.next,
                     item: described.cloned(),
+                    source: source.cloned(),
                 };
                 self.next += 1;
                 self.records.insert(at, mark.clone());
@@ -168,6 +190,7 @@ impl Favourites {
         let kept = Kept {
             marked: mark.marked,
             item: mark.item.as_ref().map(KeptItem::of),
+            source: mark.source,
         };
         Some(Write::Put {
             collection: COLLECTION.into(),
@@ -187,8 +210,13 @@ impl Favourites {
                 Some((at, kept)) => {
                     self.next = self.next.max(kept.marked.saturating_add(1));
                     let item = kept.item.map(|described| described.item(at.1));
-                    let marked = kept.marked;
-                    self.records.insert(at, Mark { marked, item });
+                    let (marked, source) = (kept.marked, kept.source);
+                    let mark = Mark {
+                        marked,
+                        item,
+                        source,
+                    };
+                    self.records.insert(at, mark);
                 }
                 None => unread.push(record.key),
             }
@@ -247,12 +275,12 @@ mod tests {
         assert_eq!(favourites.of(&profile("mia")), vec![item(1)]);
         assert_eq!(favourites.described(item(1)), None);
         // Marked again once the item is known, it is kept with it, where it was in the order.
-        let write = favourites.set(&profile("mia"), item(1), true, Some(&described(1)));
+        let write = favourites.set(&profile("mia"), item(1), true, Some(&described(1)), None);
         assert!(matches!(write, Some(Write::Put { .. })));
         assert_eq!(favourites.described(item(1)), Some(&described(1)));
         assert!(
             favourites
-                .set(&profile("mia"), item(1), true, Some(&described(1)))
+                .set(&profile("mia"), item(1), true, Some(&described(1)), None)
                 .is_none()
         );
         // Another profile's record of the item does not stand for this one's.
@@ -262,10 +290,10 @@ mod tests {
             value: br#"{"marked":7}"#.to_vec(),
         }];
         others.restore(records);
-        others.set(&profile("leo"), item(1), true, Some(&described(1)));
+        others.set(&profile("leo"), item(1), true, Some(&described(1)), None);
         assert!(
             others
-                .set(&profile("mia"), item(1), true, Some(&described(1)))
+                .set(&profile("mia"), item(1), true, Some(&described(1)), None)
                 .is_some()
         );
         let Some(Write::Put { value, .. }) = write else {
@@ -278,7 +306,7 @@ mod tests {
         moved.title = "Story 1, read again".into();
         assert!(
             favourites
-                .set(&profile("mia"), item(1), true, Some(&moved))
+                .set(&profile("mia"), item(1), true, Some(&moved), None)
                 .is_some()
         );
         assert_eq!(favourites.described(item(1)), Some(&moved));
@@ -288,15 +316,15 @@ mod tests {
     fn a_favourite_is_marked_once_and_taken_away_once() {
         let mut favourites = Favourites::default();
         let mia = profile("mia");
-        assert!(favourites.set(&mia, item(1), true, None).is_some());
-        assert!(favourites.set(&mia, item(1), true, None).is_none());
+        assert!(favourites.set(&mia, item(1), true, None, None).is_some());
+        assert!(favourites.set(&mia, item(1), true, None, None).is_none());
         assert!(favourites.is(&mia, item(1)));
         assert!(!favourites.is(&profile("leo"), item(1)));
         assert!(matches!(
-            favourites.set(&mia, item(1), false, None),
+            favourites.set(&mia, item(1), false, None, None),
             Some(Write::Delete { .. })
         ));
-        assert!(favourites.set(&mia, item(1), false, None).is_none());
+        assert!(favourites.set(&mia, item(1), false, None, None).is_none());
         assert!(!favourites.is(&mia, item(1)));
     }
 
@@ -306,7 +334,7 @@ mod tests {
         let (mia, leo) = (profile("mia"), profile("leo"));
         let mut writes = Vec::new();
         for (who, n) in [(&mia, 1), (&leo, 2), (&mia, 3), (&mia, 1)] {
-            writes.extend(favourites.set(who, item(n), true, Some(&described(n))));
+            writes.extend(favourites.set(who, item(n), true, Some(&described(n)), None));
         }
         assert_eq!(favourites.of(&mia), vec![item(3), item(1)]);
         assert_eq!(favourites.of(&leo), vec![item(2)]);
@@ -331,7 +359,7 @@ mod tests {
         assert_eq!(restored.described(item(3)), Some(&described(3)));
         assert_eq!(restored.described(item(2)), Some(&described(2)));
         // One marked after the restore is the newest.
-        restored.set(&mia, item(4), true, None);
+        restored.set(&mia, item(4), true, None, None);
         assert_eq!(restored.of(&mia)[0], item(4));
     }
 }

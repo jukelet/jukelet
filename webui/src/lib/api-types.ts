@@ -459,6 +459,11 @@ export interface components {
             account: string;
             /** @description Whether it is the account of those for whom nothing names another. */
             default: boolean;
+            /**
+             * @description Whether the source names the account. One it does not name is not signed in and no sign-in mends it: the
+             *     configuration names an account the source does not have, or a source that has no accounts at all.
+             */
+            known: boolean;
             /** @description What people call it: the configuration's label, or its key. */
             label: string;
             /**
@@ -562,8 +567,9 @@ export interface components {
             /** @description The attached outputs, in the order of their names. */
             outputs: string[];
             /**
-             * @description The sources that the configuration gives accounts, in the order of their names, each with its accounts and
-             *     whether they are signed in (F-SRC-9, F-SRC-10), so that a client says which sign-in is missing.
+             * @description The sources whose services ask for a sign-in, in the order of their names: those that the configuration gives
+             *     accounts, each with its accounts and whether they are signed in (F-SRC-9, F-SRC-10), and those that refuse
+             *     for want of a sign-in without any, so that a client says which sign-in is missing.
              * @default []
              */
             sources: components["schemas"]["SourceDetails"][];
@@ -1198,10 +1204,16 @@ export interface components {
          * @enum {string}
          */
         Skipped: "uncertain" | "late";
-        /** @description A source with accounts, as `node.overview` describes it. */
+        /** @description A source whose service asks for a sign-in, as `node.overview` describes it. */
         SourceDetails: {
             /** @description Its accounts, in the order of their keys. */
             accounts: components["schemas"]["AccountDetails"][];
+            /**
+             * @description Whether the source last answered a call that it needs a sign-in. While it does and none of `accounts` is
+             *     signed out, the tiles of all its items show "authorisation needed", whoever listens: the source has no
+             *     accounts in the configuration, or reports as signed in an account that its service refuses.
+             */
+            refuses: boolean;
             source: string;
         };
         /**

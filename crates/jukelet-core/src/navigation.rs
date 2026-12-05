@@ -1383,7 +1383,7 @@ fn tile(
             // says why a press does nothing, and goes before the mark of a favourite in their corner (D67).
             let unavailable = if playback.offline(*item) {
                 Some(BadgeKind::Offline)
-            } else if playback.unauthorised(*item, lead.behaviours, &lead.profile.key) {
+            } else if playback.unauthorised(*item, lead.behaviours, &lead.profile.key, lead.mode) {
                 Some(BadgeKind::AuthorisationNeeded)
             } else {
                 (playback.title(*item).is_none()).then_some(BadgeKind::Unavailable)

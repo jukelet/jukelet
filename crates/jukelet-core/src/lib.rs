@@ -415,21 +415,27 @@ pub enum Input {
         unreached: Vec<ItemId>,
     },
     /// What the host knows of the sign-ins of its sources now (F-SRC-9), in place of what it said before: every source
-    /// with an account that is not signed in. A tile of an item of such a source shows the badge "authorisation
-    /// needed" for a profile that hears the source with such an account (`core.account.<source>`, F-SRC-10), and a
-    /// press on it is refused at once; everything else is as before, and when the account is signed in again the
-    /// tiles are made again. Until the host says otherwise, no account waits for a sign-in.
-    Authorisation { needed: Vec<NeedsSignIn> },
+    /// whose service asks for a sign-in, signed in or not. A tile of an item of such a source shows the badge
+    /// "authorisation needed" for a profile that hears the source with an account that is not signed in
+    /// (`core.account.<source>`, F-SRC-10), and nothing plays it, whatever asks: a press, a key of play and pause, a
+    /// queue that goes on, a rule. Everything else is as before, and when the account is signed in again the tiles are
+    /// made again. Until the host says otherwise, no account waits for a sign-in.
+    Authorisation { sources: Vec<SourceSignIns> },
 }
 
-/// A source with accounts that are not signed in, as [`Input::Authorisation`] names it.
+/// A source whose service asks for a sign-in, as [`Input::Authorisation`] describes it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NeedsSignIn {
+pub struct SourceSignIns {
     pub source: ConfigKey,
-    /// Its accounts that are not signed in, by their keys in the configuration.
-    pub accounts: Vec<Slug>,
+    /// Its accounts that are not signed in, by their keys in the configuration; none while all are signed in.
+    pub unsigned: Vec<Slug>,
+    /// Whether the source answers that it needs a sign-in while none of `unsigned` says which: it has no accounts in
+    /// the configuration, or it reports signed in an account that its service refuses. Then every item of it waits for
+    /// a sign-in, whoever listens.
+    pub refuses: bool,
     /// The items of the source that the host knows: those the screens name, described or not, and the entries the
-    /// source listed.
+    /// source listed while the node ran. The core adds what its own state keeps of the source: the entries of a
+    /// series whose recipe names it, and the favourites marked while the host named them.
     pub items: Vec<ItemId>,
 }
 
@@ -989,8 +995,11 @@ pub enum Refusal {
     /// The item needs a connection that is away: the internet, or the service of its source (ADR 0018, NF-OFF-2).
     Offline,
     /// The account the session's owner hears the item with at its source is not signed in (F-SRC-9): the source,
-    /// and the account.
-    AuthorisationNeeded { source: ConfigKey, account: Slug },
+    /// and the account; no account when the source's service refuses whichever is asked for.
+    AuthorisationNeeded {
+        source: ConfigKey,
+        account: Option<Slug>,
+    },
     /// A rule denies the item to whoever acts (ADR 0009, D95): the rule, and the feedback it names.
     Restricted {
         rule: ConfigKey,
@@ -1898,8 +1907,10 @@ impl Core {
     }
 
     /// The refusal of a play of `item` on `output` for `owner`, when the account the owner hears it with at its source
-    /// is not signed in (F-SRC-9): the session would be the owner's, so the account is theirs, whoever pressed. An
-    /// item that is offline is refused for that instead, as its tile says ([`Playback::play`]).
+    /// is not signed in (F-SRC-9): the session would be the owner's, so the account is theirs, whoever pressed, as the
+    /// mode that is active on the output's station says. An item that is offline is refused for that instead, as its
+    /// tile says ([`Playback::play`]). Everything that plays an item passes here first: [`Core::play`], the key of
+    /// play and pause, and a queue that goes on on an output without a station.
     fn unauthorised(
         &self,
         output: &ConfigKey,
@@ -1910,12 +1921,26 @@ impl Core {
         if self.playback.offline(output, item) {
             return None;
         }
-        let (source, account) = (self.playback).unauthorised(item, &self.behaviours, owner)?;
+        let mode = (self.stations_on(output).first())
+            .and_then(|s| self.modes.active(&self.stations[*s].key));
+        let (source, account) =
+            (self.playback).unauthorised(item, &self.behaviours, owner, mode)?;
         Some(vec![Output::Event(Event::PlayRefused {
             surface,
             item,
             reason: Refusal::AuthorisationNeeded { source, account },
         })])
+    }
+
+    /// Tells the playback the sources of the items that the node's own state keeps: the entries of the lists of
+    /// series, at the source their recipe names, and the favourites whose records name one. After a restart the host
+    /// knows the source of neither, and both play (D62, F-COL-1), so the core says which account they wait for.
+    fn keep_sources(&mut self) {
+        let mut kept: BTreeMap<ItemId, ConfigKey> = (self.favourites.sources())
+            .map(|(item, source)| (item, source.clone()))
+            .collect();
+        kept.extend((self.series.kept_at()).map(|(item, source)| (item, source.clone())));
+        self.playback.keep_at(kept);
     }
 
     /// The index of a station by its key.
@@ -2699,13 +2724,24 @@ impl Core {
                 let station = &self.stations[s];
                 // The item resumed or played again passes the gate as any press that plays (D19, ADR 0009): a rule
                 // may deny it since it was paused, or deny the profile acting now.
-                let denied = (self.playback.would_play(&output, replay))
-                    .and_then(|item| Some((item, self.denial(s, &station.active, item)?)));
+                let would = self.playback.would_play(&output, replay);
+                let denied =
+                    would.and_then(|item| Some((item, self.denial(s, &station.active, item)?)));
+                // So does the sign-in (F-SRC-9): a session that goes on is its owner's, and an item played again is
+                // the active profile's, each with their account.
+                let unsigned = would.and_then(|item| {
+                    let paused = (self.playback.session(&output))
+                        .filter(|session| session.item() == item)
+                        .map(|session| &session.owner);
+                    let owner = paused.unwrap_or(&station.active);
+                    self.unauthorised(&output, Some(surface), item, owner)
+                });
                 let outputs = match station.toggled {
                     Some(_) => vec![Output::Event(Event::PlayPauseRefused {
                         surface,
                         output: output.clone(),
                     })],
+                    None if denied.is_none() && unsigned.is_some() => unsigned.unwrap_or_default(),
                     None if let Some((item, denial)) = denied => {
                         vec![Output::Event(Event::PlayRefused {
                             surface: Some(surface),
@@ -3054,9 +3090,14 @@ impl Core {
     /// Marks `item` as a favourite of `profile`, or takes the mark away, and says so if that changed anything.
     fn set_favourite(&mut self, profile: ConfigKey, item: ItemId, favourite: bool) -> Vec<Output> {
         let described = self.playback.item(item);
-        match self.favourites.set(&profile, item, favourite, described) {
+        let source = self.playback.source_of(item);
+        match self
+            .favourites
+            .set(&profile, item, favourite, described, source)
+        {
             Some(write) => {
                 self.keep(write);
+                self.keep_sources();
                 vec![Output::Event(Event::FavouriteChanged {
                     profile,
                     item,
@@ -5297,6 +5338,11 @@ impl Core {
     /// Takes one input and returns what follows from it: first the events, then the tiles that changed, then
     /// the other effects. Tiles come before the rest because they are the feedback for a press.
     pub fn step(&mut self, input: Input) -> Vec<Output> {
+        // What the node's state keeps of sources that ask for a sign-in changes with these.
+        let kept_changes = matches!(
+            input,
+            Input::Restored { .. } | Input::SeriesListed { .. } | Input::SetupChanged { .. }
+        );
         let outputs = match input {
             Input::SurfaceAttached {
                 surface,
@@ -5685,9 +5731,10 @@ impl Core {
                     .collect();
                 self.corrected(profile, writes)
             }
-            Input::Authorisation { needed } => {
+            Input::Authorisation { sources } => {
                 // The tiles are made again at the end of every step; nothing else depends on the change.
-                self.playback.sign(needed);
+                self.playback.sign(sources);
+                self.keep_sources();
                 Vec::new()
             }
             Input::Connectivity {
@@ -5947,6 +5994,9 @@ impl Core {
                 outputs
             }
         };
+        if kept_changes {
+            self.keep_sources();
+        }
         let (events, effects): (Vec<Output>, Vec<Output>) = outputs
             .into_iter()
             .partition(|output| matches!(output, Output::Event(_)));
@@ -5985,6 +6035,7 @@ impl Core {
                         item,
                         &following.owner,
                     );
+                    // On an output that no station plays on any more, the sign-in is all there is to ask.
                     refused.unwrap_or_else(|| {
                         (self.playback).play(
                             &following.output,

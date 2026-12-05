@@ -85,16 +85,19 @@ pub(crate) struct Playback {
     network_away: bool,
     internet_away: bool,
     unreached: BTreeSet<ItemId>,
-    /// The sources with accounts that are not signed in, each with those accounts and the items the host knows of the
-    /// source (F-SRC-9); none until the host says otherwise.
-    unsigned: Vec<Unsigned>,
+    /// The sources whose services ask for a sign-in, as the host last described them (F-SRC-9); none until it does.
+    sign_ins: Vec<SignIns>,
+    /// The sources of the items that the node's own state keeps, which the host may not know after a restart.
+    kept_at: BTreeMap<ItemId, ConfigKey>,
 }
 
-/// A source with accounts that are not signed in: the accounts, and the items of the source.
+/// A source whose service asks for a sign-in, as the host last described it: its accounts that are not signed in,
+/// whether it refuses whatever account is asked for, and the items of it that the host knows.
 #[derive(Debug, Clone)]
-struct Unsigned {
+struct SignIns {
     source: ConfigKey,
-    accounts: BTreeSet<Slug>,
+    unsigned: BTreeSet<Slug>,
+    refuses: bool,
     items: BTreeSet<ItemId>,
 }
 
@@ -438,47 +441,71 @@ impl Playback {
             network_away: false,
             internet_away: false,
             unreached: BTreeSet::new(),
-            unsigned: Vec::new(),
+            sign_ins: Vec::new(),
+            kept_at: BTreeMap::new(),
         }
     }
 
-    /// The accounts that are not signed in now, in place of what the host said before.
-    pub(crate) fn sign(&mut self, needed: Vec<crate::NeedsSignIn>) {
-        self.unsigned = (needed.into_iter())
-            .map(|needed| Unsigned {
-                source: needed.source,
-                accounts: needed.accounts.into_iter().collect(),
-                items: needed.items.into_iter().collect(),
+    /// What the host knows of the sign-ins of its sources now, in place of what it said before.
+    pub(crate) fn sign(&mut self, sources: Vec<crate::SourceSignIns>) {
+        self.sign_ins = (sources.into_iter())
+            .map(|said| SignIns {
+                source: said.source,
+                unsigned: said.unsigned.into_iter().collect(),
+                refuses: said.refuses,
+                items: said.items.into_iter().collect(),
             })
             .collect();
     }
 
+    /// The sources of the items that the node's own state keeps, in place of those it had: the entries of the lists
+    /// of series and the favourites, which play after a restart before any source lists them again.
+    pub(crate) fn keep_at(&mut self, kept: BTreeMap<ItemId, ConfigKey>) {
+        self.kept_at = kept;
+    }
+
+    /// The source of an item, among the sources whose services ask for a sign-in: as the host names it, or else as
+    /// the node's state keeps it.
+    pub(crate) fn source_of(&self, item: ItemId) -> Option<&ConfigKey> {
+        (self.sign_ins.iter())
+            .find(|said| said.items.contains(&item))
+            .map(|said| &said.source)
+            .or_else(|| self.kept_at.get(&item))
+    }
+
     /// The source of `item` and the account `profile` hears it with there, if that account is not signed in
-    /// (F-SRC-9). The account is the one the behaviour `core.account.<source>` names for the profile and the item
-    /// (F-SRC-10); a source the configuration gives no accounts has no such behaviour, and none of its items waits for
-    /// a sign-in.
+    /// (F-SRC-9); the source without an account, if its service refuses whatever account is asked for. The account is
+    /// the one the behaviour `core.account.<source>` names for the profile and the item (F-SRC-10), in the station's
+    /// active `mode`; a source the configuration gives no accounts has no such behaviour. The type of an item that
+    /// its source has not described is not known, so a value set for its type does not count until it is.
     pub(crate) fn unauthorised(
         &self,
         item: ItemId,
         behaviours: &Behaviours,
         profile: &ConfigKey,
-    ) -> Option<(ConfigKey, Slug)> {
+        mode: Option<&ConfigKey>,
+    ) -> Option<(ConfigKey, Option<Slug>)> {
+        let source = self.source_of(item)?;
+        let said = (self.sign_ins.iter()).find(|said| said.source == *source)?;
+        if said.refuses {
+            return Some((source.clone(), None));
+        }
+        if said.unsigned.is_empty() {
+            return None;
+        }
         let context = Context {
             profile: Some(profile),
+            mode,
             item_type: self.item(item).and_then(|known| known.item_type),
             item: Some(item),
             ..Context::default()
         };
-        (self.unsigned.iter())
-            .filter(|unsigned| unsigned.items.contains(&item))
-            .find_map(|unsigned| {
-                let key = crate::behaviour::account_key(unsigned.source.name());
-                let Some(Value::Text(account)) = behaviours.value(&key, &context) else {
-                    return None;
-                };
-                let account = (unsigned.accounts.iter()).find(|one| one.as_str() == account)?;
-                Some((unsigned.source.clone(), account.clone()))
-            })
+        let key = crate::behaviour::account_key(source.name());
+        let Some(Value::Text(account)) = behaviours.value(&key, &context) else {
+            return None;
+        };
+        let account = (said.unsigned.iter()).find(|one| one.as_str() == account)?;
+        Some((source.clone(), Some(account.clone())))
     }
 
     /// What the host knows of its connections now, in place of what it said before.
@@ -1425,8 +1452,9 @@ impl<'a> OnOutput<'a> {
         item: ItemId,
         behaviours: &Behaviours,
         profile: &ConfigKey,
+        mode: Option<&ConfigKey>,
     ) -> bool {
-        (self.playback.unauthorised(item, behaviours, profile)).is_some()
+        (self.playback.unauthorised(item, behaviours, profile, mode)).is_some()
     }
 
     /// What the output plays of Jukelet's and how, or the start that timed out on it.

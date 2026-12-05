@@ -444,6 +444,15 @@ impl AllSeries {
         })
     }
 
+    /// The source of every entry the lists keep: that of the container the series' recipe names, which is where the
+    /// host lists the series from.
+    pub(crate) fn kept_at(&self) -> impl Iterator<Item = (ItemId, &ConfigKey)> {
+        (self.kept.iter()).flat_map(|(key, kept)| {
+            let source = self.setups.get(key).map(|setup| &setup.from.source);
+            (kept.entries.iter()).filter_map(move |entry| Some((entry.item, source?)))
+        })
+    }
+
     /// The entries the lists kept that their sources still list, as the items that play them: what the node knows of
     /// them after a restart, before their sources are asked.
     pub(crate) fn kept_items(&self) -> Vec<(Vec<ItemId>, Vec<Item>)> {

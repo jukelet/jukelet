@@ -710,9 +710,10 @@ impl Node {
             station_details,
             keeps_changes: self.configuration.is_some(),
             sources: (self.config.sources.iter())
-                .filter(|(_, source)| !source.accounts.is_empty())
+                .filter(|(key, source)| !source.accounts.is_empty() || self.refusing.contains(*key))
                 .map(|(key, source)| SourceDetails {
                     source: key.clone(),
+                    refuses: self.refusing.contains(key),
                     accounts: (source.accounts.iter())
                         .map(|(account, written)| AccountDetails {
                             account: account.to_string(),
@@ -722,6 +723,8 @@ impl Node {
                                 .and_then(|accounts| accounts.get(account))
                                 .copied()
                                 .unwrap_or(true),
+                            known: !(self.accounts_unknown.get(key))
+                                .is_some_and(|unknown| unknown.contains(account)),
                         })
                         .collect(),
                 })

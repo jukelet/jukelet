@@ -4,10 +4,12 @@
 mod common;
 
 use common::*;
+use jukelet_api::rules::{Log, Outcome, RefusedBecause, RuleDid};
 use jukelet_api::surface::Screen;
 use jukelet_core::Event;
 use jukelet_host::config::parse;
-use jukelet_host::node::{ACCOUNTS_EVERY, Node};
+use jukelet_host::node::{ACCOUNTS_EVERY, DESCRIBE_AGAIN, Node};
+use jukelet_host::storage::SqliteStore;
 use std::time::Duration;
 
 /// A service with one account, which is then the account of everyone, and two of its items.
@@ -34,7 +36,11 @@ screens:
     placements:
       tune: { order: 10, item: { source: streaming, path: tune } }
       song: { order: 20, item: { source: streaming, path: songs/1 }, label: "Song" }
+      songs: { order: 30, item: { source: streaming, path: songs }, label: "Songs" }
 "#;
+
+/// A moment: long enough for the node to take a tick, far short of any of its intervals.
+const MOMENT: Duration = Duration::from_millis(1);
 
 fn said(node: &Node, column: usize) -> String {
     let surface = "deck".parse().unwrap();
@@ -70,9 +76,7 @@ fn a_node_that_starts_without_the_sign_in_recovers_when_it_is_made() {
 
     let log = node.take_log().join("\n");
     assert!(
-        log.contains(
-            "'tune': it needs a sign-in; it is asked again when an account of it is signed in"
-        ),
+        log.contains("'tune': it needs a sign-in; the source is asked again every 30 s"),
         "{log}"
     );
     assert!(
@@ -156,4 +160,307 @@ fn accounts_that_a_change_of_the_configuration_adds_are_asked_for_at_once() {
     assert_eq!(node.apply(&with, &plugins), Ok(true));
     assert!(!signed_in(&node));
     assert_eq!(said(&node, 0), "Tune, authorisation needed");
+}
+
+/// Whatever the source is asked, an answer that it needs a sign-in has its accounts asked for at the next tick, as
+/// the contract says: here a folder that a press opens, long before the sources are next asked by the clock.
+#[test]
+fn a_listing_that_needs_a_sign_in_has_the_accounts_asked_for_at_once() {
+    let plugins = Simulators::default();
+    plugins.accounts.sign_in("home");
+    let config = parse(SERVICE, "home.yaml").unwrap();
+    let mut node = Node::start(&config, &plugins, None).expect("the node starts");
+    node.take_log();
+
+    plugins.accounts.run_out("home");
+    node.advance(MOMENT);
+    assert!(signed_in(&node), "nothing asked the source yet");
+    press(&mut node, &plugins, 2);
+    node.advance(MOMENT);
+    assert!(!signed_in(&node));
+    let log = node.take_log().join("\n");
+    assert!(
+        log.contains("the account 'home' of the source 'streaming' is not signed in"),
+        "{log}"
+    );
+    let surface = "deck".parse().unwrap();
+    let shown = node.screen(&Screen { surface }).unwrap();
+    assert!(
+        (shown.keys.iter()).all(|key| key.text.is_empty()
+            || !key.text.contains("ong")
+            || key.text.ends_with("authorisation needed")),
+        "{:?}",
+        shown.keys.iter().map(|key| &key.text).collect::<Vec<_>>()
+    );
+}
+
+/// Accounts written for a source that knows none of them wait for a sign-in that cannot come: the log says so once,
+/// with what to correct, and the API marks the account as one the source does not know.
+#[test]
+fn accounts_that_the_source_does_not_know_are_said_once_and_marked() {
+    let plugins = Simulators::default();
+    let written = SERVICE.replace("    settings: { service: true }\n", "");
+    let written = written.replace("path: tune", "path: trojka");
+    let written = written.replace("path: songs/1", "path: sam/1");
+    let written = written.replace("path: songs }", "path: sam }");
+    let config = parse(&written, "home.yaml").unwrap();
+    let mut node = Node::start(&config, &plugins, None).expect("the node starts");
+    let said_so = |log: &[String]| {
+        (log.iter())
+            .filter(|line| {
+                line.starts_with(
+                    "the source 'streaming' does not know these accounts of the configuration: home; it names: \
+                     none.",
+                )
+            })
+            .count()
+    };
+    let log = node.take_log();
+    assert_eq!(said_so(&log), 1, "{log:?}");
+    assert!(
+        !log.iter().any(|line| line.contains("is not signed in")),
+        "no sign-in ran out: {log:?}"
+    );
+    let account = &node.overview().sources[0].accounts[0];
+    assert!(!account.known && !account.signed_in);
+    assert_eq!(said(&node, 1), "Song, authorisation needed");
+    node.advance(ACCOUNTS_EVERY);
+    node.advance(ACCOUNTS_EVERY);
+    assert_eq!(node.take_log(), [] as [&str; 0], "said once");
+
+    // An account the source knows, signed in or not, is marked as known.
+    let plugins = Simulators::default();
+    plugins.accounts.run_out("home");
+    let config = parse(SERVICE, "home.yaml").unwrap();
+    let node = Node::start(&config, &plugins, None).expect("the node starts");
+    assert!(node.overview().sources[0].accounts[0].known);
+}
+
+/// A source that the configuration gives no accounts and whose service asks for a sign-in all the same: all its tiles
+/// say so, the API names the source, and it is asked again with one call a round, however many items wait, until it
+/// answers.
+#[test]
+fn a_source_without_accounts_that_needs_a_sign_in_says_so_on_its_tiles_until_it_answers() {
+    let plugins = Simulators::default();
+    plugins.accounts.run_out("guests");
+    let without = SERVICE.replace("    accounts: { home: {} }\n", "");
+    let config = parse(&without, "home.yaml").unwrap();
+    let mut node = Node::start(&config, &plugins, None).expect("the node starts");
+    let log = node.take_log().join("\n");
+    assert!(
+        log.contains(
+            "the source 'streaming' answers that it needs a sign-in, and no account of it in the configuration \
+             is signed out: all its tiles say so until it answers again"
+        ),
+        "{log}"
+    );
+    assert_eq!(said(&node, 1), "Song, authorisation needed");
+    let song = press(&mut node, &plugins, 1);
+    assert!(!played(&song), "{song:?}");
+    let overview = node.overview();
+    assert_eq!(overview.sources.len(), 1);
+    assert!(overview.sources[0].refuses && overview.sources[0].accounts.is_empty());
+    let log = node.take_log().join("\n");
+    assert!(
+        log.contains("was not played: the source 'streaming' needs a sign-in"),
+        "{log}"
+    );
+
+    // Three items wait. Each time the node asks for items, those out of reach or those whose turn it is to be asked
+    // again, the source is asked for one of them, not for each.
+    node.advance(DESCRIBE_AGAIN);
+    let before = plugins.asked.get();
+    node.advance(DESCRIBE_AGAIN);
+    let asked = plugins.asked.get() - before;
+    assert!((1..3).contains(&asked), "asked {asked} times");
+    assert_eq!(node.take_log(), [] as [&str; 0], "nothing is said again");
+
+    // Someone signs in: the next round describes the items, and the tiles play.
+    plugins.accounts.sign_in("guests");
+    node.advance(DESCRIBE_AGAIN);
+    node.advance(MOMENT);
+    let log = node.take_log().join("\n");
+    assert!(
+        log.contains(
+            "the source 'streaming' answers again without asking for a sign-in: its tiles play again"
+        ),
+        "{log}"
+    );
+    assert!(node.overview().sources.is_empty());
+    assert_eq!(said(&node, 0), "Tune");
+    assert!(played(&press(&mut node, &plugins, 0)));
+}
+
+/// A source that says its account is signed in while its service refuses is not believed: its tiles wait too.
+#[test]
+fn a_source_that_refuses_while_its_accounts_are_signed_in_says_so_on_its_tiles() {
+    let plugins = Simulators::default();
+    plugins.accounts.sign_in("home");
+    let config = parse(SERVICE, "home.yaml").unwrap();
+    let mut node = Node::start(&config, &plugins, None).expect("the node starts");
+    assert_eq!(said(&node, 1), "Song");
+    // The plugin cannot say its accounts any more, so they count as signed in, and its service refuses.
+    plugins.accounts.fail_to_say(true);
+    plugins.accounts.run_out("home");
+    press(&mut node, &plugins, 2);
+    node.advance(MOMENT);
+    assert!(signed_in(&node), "as the source last said");
+    assert!(node.overview().sources[0].refuses);
+    assert_eq!(said(&node, 1), "Song, authorisation needed");
+}
+
+/// A source that fails to say its accounts keeps what it last said, and the log says so once for each reason.
+#[test]
+fn a_source_that_does_not_say_its_accounts_keeps_what_it_last_said() {
+    let plugins = Simulators::default();
+    plugins.accounts.sign_in("home");
+    let config = parse(SERVICE, "home.yaml").unwrap();
+    let mut node = Node::start(&config, &plugins, None).expect("the node starts");
+    node.take_log();
+
+    plugins.accounts.fail_to_say(true);
+    node.advance(ACCOUNTS_EVERY);
+    assert_eq!(
+        node.take_log(),
+        [
+            "source 'streaming' did not say which of its accounts are signed in (Other(\"the accounts cannot be \
+             read\")); they count as it last said"
+        ]
+    );
+    assert!(signed_in(&node));
+    assert_eq!(said(&node, 0), "Tune");
+    node.advance(ACCOUNTS_EVERY);
+    assert_eq!(node.take_log(), [] as [&str; 0], "said once");
+
+    // It says them again: what changed meanwhile is learnt.
+    plugins.accounts.run_out("home");
+    plugins.accounts.fail_to_say(false);
+    node.advance(ACCOUNTS_EVERY);
+    assert!(!signed_in(&node));
+}
+
+/// A rule's action that plays an item whose account is not signed in is refused as a press is: the rule log keeps the
+/// reason, the API gives it, and the node's log names the account.
+#[test]
+fn a_rule_s_action_refused_for_want_of_a_sign_in_is_in_the_rule_log() {
+    let plugins = Simulators::default();
+    plugins.accounts.sign_in("home");
+    let written = format!(
+        "{}{}",
+        SERVICE
+            .replace(
+                "sources:\n",
+                "sources:\n  catalogue: { plugin: simulated-source }\n"
+            )
+            .replace(
+                "    placements:\n",
+                "    placements:\n      radio: { order: 5, item: { source: catalogue, path: trojka } }\n"
+            ),
+        r#"rules:
+  tune-after-radio:
+    scope: household
+    when: { press: music/radio }
+    then:
+      - do: play
+        with: { item: { source: streaming, path: tune } }
+"#
+    );
+    let config = parse(&written, "home.yaml").unwrap();
+    let mut node = Node::start(&config, &plugins, None).expect("the node starts");
+    plugins.accounts.run_out("home");
+    node.advance(ACCOUNTS_EVERY);
+    node.take_log();
+
+    let pressed = press(&mut node, &plugins, 0);
+    assert!(
+        pressed.iter().any(|event| matches!(
+            event,
+            Event::PlayRefused {
+                surface: None,
+                reason: jukelet_core::Refusal::AuthorisationNeeded { .. },
+                ..
+            }
+        )),
+        "{pressed:?}"
+    );
+    let log = node.take_log().join("\n");
+    assert!(
+        log.contains(
+            "'Tune' was not played: the account 'home' of the source 'streaming' is not signed in"
+        ),
+        "{log}"
+    );
+    let logged = node.rules_log(&Log::default()).unwrap();
+    assert!(
+        logged.entries.iter().any(|entry| matches!(
+            &entry.what,
+            RuleDid::Acted {
+                action,
+                outcome: Outcome::Refused { reason: RefusedBecause::AuthorisationNeeded, rule: None },
+                ..
+            } if action == "play"
+        )),
+        "{:?}",
+        logged.entries
+    );
+}
+
+/// The restart case: a series of the service was listed and kept while its account was signed in. The node starts
+/// again with the account signed out, so its source lists nothing in this run, and the series still has its kept
+/// list to play from. The entry waits for the sign-in all the same, and plays once it is made.
+#[test]
+fn after_a_restart_a_series_kept_from_a_service_waits_for_its_sign_in() {
+    let folder = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("accounts-restart");
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let written = format!(
+        "{}{}",
+        // No key names an entry of the series: the screen's own items the host knows in any run.
+        SERVICE
+            .replace(
+                "    placements:\n",
+                "    placements:\n      next: { order: 5, series: songs }\n"
+            )
+            .replace("path: songs/1", "path: tune"),
+        "series:\n  songs:\n    name: Songs\n    recipe: { from: { source: streaming, path: songs } }\n"
+    );
+    let config = parse(&written, "home.yaml").unwrap();
+    let start = |plugins: &Simulators| {
+        let store = Box::new(SqliteStore::open(folder.join("state.db")).unwrap());
+        Node::start_keeping(&folder, store, &config, plugins, None).expect("the node starts")
+    };
+
+    let plugins = Simulators::default();
+    plugins.accounts.sign_in("home");
+    let mut first = start(&plugins);
+    first.advance(Duration::from_millis(100));
+    let listed = first.take_events();
+    assert!(
+        (listed.iter()).any(|event| matches!(event, Event::SeriesRefreshed { entries: 2, .. })),
+        "{listed:?}"
+    );
+    first.shut_down();
+    drop(first);
+
+    let plugins = Simulators::default();
+    plugins.accounts.run_out("home");
+    let mut node = start(&plugins);
+    node.advance(Duration::from_millis(100));
+    node.take_events();
+    let pressed = press(&mut node, &plugins, 0);
+    assert!(!played(&pressed), "{pressed:?}");
+    assert!(
+        pressed.iter().any(|event| matches!(
+            event,
+            Event::PlayRefused {
+                reason: jukelet_core::Refusal::AuthorisationNeeded { account: Some(account), .. },
+                ..
+            } if account.as_str() == "home"
+        )),
+        "{pressed:?}"
+    );
+
+    plugins.accounts.sign_in("home");
+    node.advance(ACCOUNTS_EVERY);
+    assert!(played(&press(&mut node, &plugins, 0)));
 }

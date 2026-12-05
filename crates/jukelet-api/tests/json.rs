@@ -315,7 +315,9 @@ fn the_overview_of_a_node() {
                 label: "The children's".into(),
                 default: true,
                 signed_in: false,
+                known: true,
             }],
+            refuses: false,
         }],
     };
     is_written_as(
@@ -329,8 +331,12 @@ fn the_overview_of_a_node() {
             "sources": [{
                 "source": "stream",
                 "accounts": [
-                    { "account": "kids", "label": "The children's", "default": true, "signed-in": false },
+                    {
+                        "account": "kids", "label": "The children's", "default": true, "signed-in": false,
+                        "known": true,
+                    },
                 ],
+                "refuses": false,
             }],
         }),
     );
