@@ -41,6 +41,7 @@ use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, post};
+use jukelet_api::account::{BeginSignIn, FinishSignIn, Notices};
 use jukelet_api::behaviour::Explain;
 use jukelet_api::config::{Change, Overrides};
 use jukelet_api::error::{Error, ErrorKind};
@@ -115,6 +116,15 @@ enum Ask {
     Users(Users, oneshot::Sender<Result<serde_json::Value, Error>>),
     Overview(oneshot::Sender<Result<serde_json::Value, Error>>),
     Compatibility(oneshot::Sender<Result<serde_json::Value, Error>>),
+    BeginSignIn(
+        BeginSignIn,
+        oneshot::Sender<Result<serde_json::Value, Error>>,
+    ),
+    FinishSignIn(
+        FinishSignIn,
+        oneshot::Sender<Result<serde_json::Value, Error>>,
+    ),
+    AccountNotices(oneshot::Sender<Result<serde_json::Value, Error>>),
     ConfigChange(Change, oneshot::Sender<Result<(), Error>>),
     ConfigOverrides(oneshot::Sender<Result<serde_json::Value, Error>>),
     Explain(Explain, oneshot::Sender<Result<serde_json::Value, Error>>),
@@ -452,6 +462,13 @@ fn run(
             Ok(Ask::Users(query, answer)) => drop(answer.send(node.screen_users(&query).map(json))),
             Ok(Ask::Overview(answer)) => drop(answer.send(Ok(json(node.overview())))),
             Ok(Ask::Compatibility(answer)) => drop(answer.send(Ok(json(node.compatibility())))),
+            Ok(Ask::BeginSignIn(begin, answer)) => {
+                drop(answer.send(node.begin_sign_in(&begin).map(json)))
+            }
+            Ok(Ask::FinishSignIn(finish, answer)) => {
+                drop(answer.send(node.finish_sign_in(&finish).map(json)))
+            }
+            Ok(Ask::AccountNotices(answer)) => drop(answer.send(Ok(json(node.account_notices())))),
             Ok(Ask::ConfigChange(change, answer)) => {
                 drop(answer.send(node.change_configuration(&change)))
             }
@@ -758,6 +775,23 @@ async fn command(State(api): State<Api>, Path(name): Path<String>, body: Bytes) 
                 .into_response_or_error(),
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
+        BeginSignIn::NAME => match serde_json::from_slice::<BeginSignIn>(&body) {
+            Ok(begin) => answer(&api, |reply| Ask::BeginSignIn(begin, reply))
+                .await
+                .into_response_or_error(),
+            Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
+        },
+        // What a body that cannot be read says is not passed on: it may hold what a person brought back.
+        FinishSignIn::NAME => match serde_json::from_slice::<FinishSignIn>(&body) {
+            Ok(finish) => answer(&api, |reply| Ask::FinishSignIn(finish, reply))
+                .await
+                .into_response_or_error(),
+            Err(_) => failure(
+                ErrorKind::Validation,
+                "malformed",
+                "the command takes `source`, `account` and `answer`, each a text",
+            ),
+        },
         _ => failure(
             ErrorKind::Validation,
             "no-such-operation",
@@ -831,6 +865,10 @@ async fn query(State(api): State<Api>, Path(name): Path<String>, uri: Uri) -> Re
         },
         Overview::NAME => match read::<Overview>(&uri) {
             Ok(Overview {}) => answer(&api, Ask::Overview).await,
+            Err(error) => Err(error),
+        },
+        Notices::NAME => match read::<Notices>(&uri) {
+            Ok(Notices {}) => answer(&api, Ask::AccountNotices).await,
             Err(error) => Err(error),
         },
         _ => Err(Error {

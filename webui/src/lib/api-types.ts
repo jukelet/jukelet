@@ -4,6 +4,40 @@
  */
 
 export interface paths {
+    "/api/v1/commands/account.sign-in.begin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** `account.sign-in.begin`: begins the sign-in of an account at its source's service, in place of one begun before for it */
+        post: operations["account.sign-in.begin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/commands/account.sign-in.finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** `account.sign-in.finish`: finishes the sign-in begun for an account with what the person brought back.  A source that asks its service answers `pending` first: the same command is sent again, a moment later, until the answer is another */
+        post: operations["account.sign-in.finish"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/commands/config.change": {
         parameters: {
             query?: never;
@@ -202,6 +236,23 @@ export interface paths {
         put?: never;
         /** `surface.press`: a key of a surface was pressed */
         post: operations["surface.press"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/queries/account.notices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** `account.notices`: what the node has to say about the accounts of its sources, for a person to act on */
+        get: operations["account.notices"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -498,6 +549,16 @@ export interface components {
             until?: string | null;
         };
         /**
+         * @description `account.sign-in.begin`: begins the sign-in of an account at its source's service, in place of one begun before
+         *     for it. Refused with `validation` for a source or an account the configuration does not have (`unknown-source`,
+         *     `unknown-account`), and with `unavailable` for a source that has no sign-in (`not-supported`) or cannot begin one.
+         */
+        BeginSignIn: {
+            /** @description The account's key in the configuration. */
+            account: string;
+            source: string;
+        };
+        /**
          * @description `station.blocked`: the interactions a station blocked (S-09, F-RULE-5, D31 of the plan of 0.2): wrong PINs, the
          *     locks they set and the presses refused while switching was locked, oldest first, as the node journals them with
          *     the time service's time and its confidence (D104 of the plan of 0.3). A node keeps every one of the last 90 days
@@ -528,6 +589,8 @@ export interface components {
             profile: string;
             surface?: string | null;
         };
+        /** @description What a person brings back from a service's pages to finish a sign-in. */
+        BringBack: "redirected-address";
         /** @description A source's items on an output. */
         Cell: {
             /**
@@ -780,6 +843,25 @@ export interface components {
             item: string;
             profile: string;
         };
+        /**
+         * @description `account.sign-in.finish`: finishes the sign-in begun for an account with what the person brought back.
+         *
+         *     A source that asks its service answers `pending` first: the same command is sent again, a moment later, until
+         *     the answer is another. Refused with `validation` when what was brought back is not what the sign-in waits for
+         *     (`not-the-answer`; the sign-in still waits) or the source or the account is not there; with `conflict` when no
+         *     sign-in was begun or the one begun is over (`not-begun`); with `permission` when the service refuses the sign-in
+         *     or the account (`refused-by-service`; it is begun again); and with `unavailable` when the service cannot be asked
+         *     now (`unreachable`, `rate-limited`; the same answer is sent again later).
+         */
+        FinishSignIn: {
+            account: string;
+            /**
+             * @description What the person brought back, as [`SignInBegun::bring_back`] says. It is a secret for a few minutes: the
+             *     node keeps it out of its log.
+             */
+            answer: string;
+            source: string;
+        };
         /** @description A value of a behaviour at one place of the cascade. */
         Found: {
             /**
@@ -907,6 +989,29 @@ export interface components {
         };
         /** @description Why an output does not play an item (ADR 0015). */
         NotPlayableBecause: "service-not-supported" | "encoding-not-supported" | "no-accepted-form";
+        /** @description One thing to know about an account of a source. */
+        Notice: {
+            /** @description The account's key in the configuration. */
+            account: string;
+            /**
+             * Format: uint32
+             * @description For `sign-in-ends-soon`, in how many whole days the sign-in runs out; 0 when the day has come.
+             */
+            days?: number | null;
+            kind: components["schemas"]["NoticeKind"];
+            /** @description What people call the account: the configuration's label, or its key. */
+            label: string;
+            /** @description The notice in English, with what to do about it. Clients show their own text for the kind. */
+            message: string;
+            source: string;
+        };
+        NoticeKind: "authorisation-needed" | "sign-in-ends-soon" | "sign-in-not-kept";
+        /** @description The notices about accounts, in the order of their sources and accounts. */
+        Noticed: {
+            notices: components["schemas"]["Notice"][];
+        };
+        /** @description `account.notices`: what the node has to say about the accounts of its sources, for a person to act on. */
+        Notices: Record<string, never>;
         Now: {
             item: string;
             /** @description The profile that owns the session: the one that was active on the station when it started (F-SES-1). */
@@ -1278,6 +1383,23 @@ export interface components {
              */
             screen: string;
         };
+        /** @description A sign-in that was begun. */
+        SignInBegun: {
+            /** @description What the person brings back from there for `account.sign-in.finish`. */
+            "bring-back": components["schemas"]["BringBack"];
+            /** @description The address a person opens in a browser to sign in at the service. */
+            open: string;
+        };
+        /** @description What became of a sign-in that was to be finished. */
+        SignInFinished: {
+            state: components["schemas"]["SignInState"];
+            /**
+             * @description What the service calls who signed in, if it said and the account is signed in, so that a person sees whether
+             *     it is the account they meant.
+             */
+            who?: string | null;
+        };
+        SignInState: "pending" | "signed-in";
         /**
          * @description Why a schedule did not fire.
          * @enum {string}
@@ -1424,6 +1546,72 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    "account.sign-in.begin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BeginSignIn"];
+            };
+        };
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignInBegun"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "account.sign-in.finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FinishSignIn"];
+            };
+        };
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignInFinished"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     "config.change": {
         parameters: {
             query?: never;
@@ -1807,6 +1995,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": null;
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "account.notices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Noticed"];
                 };
             };
             /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */

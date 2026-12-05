@@ -382,6 +382,22 @@ impl Source for Watched {
         self.inner.accounts()
     }
 
+    /// A sign-in says nothing of whether the source's calls are answered.
+    fn begin_auth(
+        &mut self,
+        account: String,
+    ) -> Result<jukelet_plugin_api::source::AuthBegun, PluginError> {
+        self.inner.begin_auth(account)
+    }
+
+    fn continue_auth(
+        &mut self,
+        account: String,
+        input: String,
+    ) -> Result<jukelet_plugin_api::source::SignedIn, jukelet_plugin_api::source::AuthError> {
+        self.inner.continue_auth(account, input)
+    }
+
     fn tree(&mut self) -> Option<&mut dyn jukelet_plugin_api::tree_provider::TreeProvider> {
         match self.inner.tree() {
             Some(_) => Some(self),
@@ -459,6 +475,13 @@ impl SourceInstance {
         }
     }
 }
+
+/// What a source said of an account beside whether it is signed in: when its sign-in runs out, and why it is not
+/// kept.
+type AccountSaid = (Option<u64>, Option<String>);
+
+/// How long before a sign-in runs out the node says so (S-19, D175 of `plan-0.4.md`).
+const SIGN_IN_ENDS_SOON: Duration = Duration::from_secs(21 * 24 * 60 * 60);
 
 /// Whether two instances of a source run the same plugin with the same settings: one that differs only in its
 /// requests a second keeps its plugin, and what the plugin holds.
@@ -684,6 +707,9 @@ pub struct Node {
     /// (F-SRC-9); an account the source does not name is not. A source that has not said is not here, and none of
     /// its accounts waits for a sign-in.
     accounts: BTreeMap<ConfigKey, BTreeMap<Slug, bool>>,
+    /// What each source last said of an account beside whether it is signed in: when its sign-in runs out, in
+    /// seconds since 1970, and why it is not kept (contract 0.10). Only what a notice is made of is kept.
+    accounts_said: BTreeMap<ConfigKey, BTreeMap<Slug, AccountSaid>>,
     /// How long until the sources are asked for their accounts again.
     accounts_in: Duration,
     /// Whether a source answered that it needs a sign-in since the sources were asked for their accounts: they are
@@ -977,6 +1003,7 @@ impl Node {
             titles,
             entries_at: BTreeMap::new(),
             accounts: BTreeMap::new(),
+            accounts_said: BTreeMap::new(),
             accounts_in: ACCOUNTS_EVERY,
             accounts_now: false,
             accounts_unsaid: BTreeMap::new(),
@@ -2697,6 +2724,7 @@ impl Node {
         self.accounts_unknown.retain(|key, _| configured(key));
         self.refusing.retain(|key| configured(key));
         let mut now = BTreeMap::new();
+        let mut said_now = BTreeMap::new();
         let mut back = false;
         for (key, written) in &self.config.sources {
             if written.accounts.is_empty() {
@@ -2721,6 +2749,9 @@ impl Node {
                     }
                     if let Some(before) = before {
                         now.insert(key.clone(), before.clone());
+                    }
+                    if let Some(before) = self.accounts_said.get(key) {
+                        said_now.insert(key.clone(), before.clone());
                     }
                     continue;
                 }
@@ -2771,8 +2802,40 @@ impl Node {
                 false => self.accounts_unknown.insert(key.clone(), unknown),
             };
             now.insert(key.clone(), signed);
+            let said: BTreeMap<Slug, AccountSaid> = (written.accounts.keys())
+                .filter_map(|account| {
+                    let state = states
+                        .iter()
+                        .find(|state| state.account == account.as_str())?;
+                    let said = (state.expires_at, state.not_kept.clone());
+                    (said != (None, None)).then(|| (account.clone(), said))
+                })
+                .collect();
+            // That a sign-in would not outlive the node is said once when it begins and once when it is over.
+            let signed_in = |account: &Slug| {
+                (now.get(key)).and_then(|signed| signed.get(account)) == Some(&true)
+            };
+            for account in written.accounts.keys() {
+                let not_kept = |said: Option<&BTreeMap<Slug, AccountSaid>>| {
+                    said.and_then(|said| said.get(account))
+                        .and_then(|(_, not_kept)| not_kept.clone())
+                };
+                let (was, now) = (not_kept(self.accounts_said.get(key)), not_kept(Some(&said)));
+                match (was, now) {
+                    (None, Some(why)) => self.log.push(format!(
+                        "the sign-in of the account '{account}' of the source '{key}' is not kept and ends when \
+                         the node stops: {why}"
+                    )),
+                    (Some(_), None) if signed_in(account) => self.log.push(format!(
+                        "the sign-in of the account '{account}' of the source '{key}' is kept again"
+                    )),
+                    _ => {}
+                }
+            }
+            said_now.insert(key.clone(), said);
         }
         self.accounts = now;
+        self.accounts_said = said_now;
         if back && !self.unreached.is_empty() {
             self.describe_unreached();
             // What the sources answered just now counts at once: a source that answers again does not refuse.

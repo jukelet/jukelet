@@ -58,18 +58,6 @@ pub struct Linked {
     /// The count of requests of each app of the household at Spotify, by its client ID: every source and every
     /// account of one app counts into one, as the service does.
     spotify_apps: RefCell<HashMap<String, Limits>>,
-    /// The accounts of the Spotify sources that were made, each with a handle of its client.
-    spotify_accounts: RefCell<Vec<SpotifyAccount>>,
-}
-
-/// An account of a Spotify source, as the program knows it beside the node.
-struct SpotifyAccount {
-    /// The key of the source's instance in the configuration.
-    source: ConfigKey,
-    account: String,
-    client: Client,
-    /// Why its sign-in was last said to be in memory only, if it was said.
-    not_kept: Option<String>,
 }
 
 /// The sign-ins of the accounts of one source, as the Spotify plugin keeps the tokens of an account.
@@ -209,50 +197,11 @@ impl Linked {
                 (account.to_string(), client)
             })
             .collect();
-        let known = clients.iter().map(|(account, client)| SpotifyAccount {
-            source: key.clone(),
-            account: account.clone(),
-            client: client.clone(),
-            not_kept: None,
-        });
         // The random bytes of a sign-in's proof key and state are the system's.
         let random: jukelet_plugin_spotify::accounts::Random =
             Arc::new(|bytes: &mut [u8]| jukelet_host::identity::random(bytes));
-        let source =
-            Accounts::new(clients.clone(), default.as_str(), random)?.with_audiobooks(audiobooks);
-        // The instance of this key that was there before, if any, is the node's to drop.
-        let mut accounts = self.spotify_accounts.borrow_mut();
-        accounts.retain(|account| account.source != *key);
-        accounts.extend(known);
+        let source = Accounts::new(clients, default.as_str(), random)?.with_audiobooks(audiobooks);
         Ok(Box::new(source))
-    }
-
-    /// Says, once for each time it begins or ends, that the sign-in of an account is in the program's memory only:
-    /// the identity data could not be written when the service gave or renewed its tokens, and a restart would
-    /// end the sign-in. `runs` says whether the configuration still has a source's instance.
-    fn sign_ins_not_kept(&self, runs: impl Fn(&ConfigKey) -> bool) -> Vec<String> {
-        let mut accounts = self.spotify_accounts.borrow_mut();
-        accounts.retain(|account| runs(&account.source));
-        let mut lines = Vec::new();
-        for known in accounts.iter_mut() {
-            let now = known.client.not_kept();
-            if now == known.not_kept {
-                continue;
-            }
-            let (source, account) = (&known.source, &known.account);
-            lines.push(match &now {
-                Some(reason) => format!(
-                    "source '{source}': the sign-in of the account '{account}' is kept in memory only and ends \
-                     when the node stops: {reason}"
-                ),
-                None => format!(
-                    "source '{source}': the sign-in of the account '{account}' is kept with the identity data \
-                     again"
-                ),
-            });
-            known.not_kept = now;
-        }
-        lines
     }
 
     /// What the program does each time the node wakes up: every simulated output takes one step of its
@@ -301,13 +250,6 @@ impl Linked {
                 for line in changed(node, &self, outcome) {
                     crate::say(&line);
                 }
-            }
-            let spotify = |key: &ConfigKey| {
-                (node.config().sources.get(key))
-                    .is_some_and(|instance| instance.plugin.as_str() == "spotify")
-            };
-            for line in self.sign_ins_not_kept(spotify) {
-                crate::say(&line);
             }
             for line in node.take_log() {
                 crate::say(&line);
@@ -985,13 +927,6 @@ mod tests {
         );
         assert_ne!(again.begin_auth("family".into()).unwrap().open, begun.open);
         let _ = std::fs::remove_dir_all(&folder);
-
-        // Nothing is said of where sign-ins are kept while the identity data takes them; a source that the
-        // configuration no longer has is forgotten.
-        assert_eq!(plugins.sign_ins_not_kept(|_| true), [] as [String; 0]);
-        assert_eq!(plugins.spotify_accounts.borrow().len(), 2);
-        plugins.sign_ins_not_kept(|_| false);
-        assert_eq!(plugins.spotify_accounts.borrow().len(), 0);
 
         // What the configuration must say, in words for who wrote it.
         let refused = |written: serde_json::Value| {

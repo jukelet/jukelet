@@ -316,6 +316,20 @@ impl Source for Remote {
     fn accounts(&mut self) -> Result<Vec<jukelet_plugin_api::source::AccountState>, Error> {
         self.catalogue.accounts()
     }
+    /// A sign-in is the service's own page: the catalogue being out of reach says nothing of it.
+    fn begin_auth(
+        &mut self,
+        account: String,
+    ) -> Result<jukelet_plugin_api::source::AuthBegun, Error> {
+        self.catalogue.begin_auth(account)
+    }
+    fn continue_auth(
+        &mut self,
+        account: String,
+        input: String,
+    ) -> Result<jukelet_plugin_api::source::SignedIn, jukelet_plugin_api::source::AuthError> {
+        self.catalogue.continue_auth(account, input)
+    }
     fn tree(&mut self) -> Option<&mut dyn TreeProvider> {
         Some(self)
     }

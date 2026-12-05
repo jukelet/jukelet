@@ -747,6 +747,44 @@ fn a_client_learns_what_the_node_has_and_where_a_stream_is() {
 }
 
 #[test]
+fn the_server_serves_the_sign_in_of_an_account_and_the_notices() {
+    let server = serve();
+    let at = server.address();
+    let notices = get(at, "/api/v1/queries/account.notices");
+    assert_eq!(
+        (notices.status, notices.json()),
+        (200, json!({ "notices": [] }))
+    );
+    let begin = post(
+        at,
+        "/api/v1/commands/account.sign-in.begin",
+        json!({ "source": "nowhere", "account": "family" }),
+    );
+    assert_eq!(
+        (begin.status, begin.json()["reason"].as_str()),
+        (400, Some("unknown-source"))
+    );
+    // A source without accounts has none to sign in.
+    let finish = post(
+        at,
+        "/api/v1/commands/account.sign-in.finish",
+        json!({ "source": "catalogue", "account": "family", "answer": "made-up-answer" }),
+    );
+    assert_eq!(
+        (finish.status, finish.json()["reason"].as_str()),
+        (400, Some("unknown-account"))
+    );
+    // A body that cannot be read is not said back: it may hold what a person brought from a sign-in.
+    let malformed = post(
+        at,
+        "/api/v1/commands/account.sign-in.finish",
+        json!({ "source": "catalogue", "answer": "made-up-answer", "more": 1 }),
+    );
+    assert_eq!(malformed.status, 400);
+    assert!(!String::from_utf8_lossy(&malformed.body).contains("made-up"));
+}
+
+#[test]
 fn the_server_serves_every_operation_of_the_api() {
     // The list in `jukelet-api` is what the published documents are generated from. An operation that is in the
     // list and not served, or served under the other method, would make the documents promise what the node
