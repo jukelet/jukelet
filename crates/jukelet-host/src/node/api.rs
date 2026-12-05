@@ -938,8 +938,9 @@ impl Node {
     }
 
     /// `account.sign-in.finish`: hands what the person brought back to the source. What was brought is a secret
-    /// while the sign-in lasts and is not written to the log. Once the account is signed in the node asks its
-    /// sources at its next step, so that the tiles recover at once.
+    /// while the sign-in lasts and is not written to the log. Whatever the sign-in came to, the node asks its
+    /// sources at its next step: the tiles recover at once, and an account that an earlier try signed in, whose
+    /// answer was lost, is found signed in.
     pub fn finish_sign_in(&mut self, finish: &FinishSignIn) -> Result<SignInFinished, Error> {
         use jukelet_plugin_api::source::AuthError;
         use jukelet_plugin_api::types::Error as PluginError;
@@ -951,12 +952,14 @@ impl Node {
             message,
             reason: Some(reason.into()),
         };
+        if !matches!(finished, Err(AuthError::Failed(PluginError::Timeout))) {
+            self.accounts_now = true;
+        }
         match finished {
             Ok(signed_in) => {
                 (self.log).push(format!(
                     "the account '{account}' of the source '{source}' was signed in"
                 ));
-                self.accounts_now = true;
                 Ok(SignInFinished {
                     state: SignInState::SignedIn,
                     who: signed_in.who,
@@ -981,7 +984,6 @@ impl Node {
             )),
             Err(AuthError::Refused(why)) => {
                 // A refusal may leave the account signed in or not: the source says which.
-                self.accounts_now = true;
                 (self.log).push(format!(
                     "the sign-in of the account '{account}' of the source '{source}' was refused: {why}"
                 ));

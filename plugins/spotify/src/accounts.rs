@@ -9,7 +9,10 @@
 //! A sign-in goes through the source (contract 0.10). It is begun without the service: the source makes the address
 //! a person opens, with random bytes of the host's. It is finished with what the person brings back, the address
 //! their browser was sent to or the code in it. What is brought back is read at once; the service is then asked on a
-//! thread of its own, and the call is answered `timeout` until it has answered.
+//! thread of its own, and the call is answered `timeout` until it has answered. There is one such thread for an
+//! account at a time. A sign-in begun again takes the place of the one before: what the service gives for the earlier
+//! one is not kept, even if it was being asked. Once an account is signed in, that is the answer to whatever is
+//! brought back for it, until a sign-in is begun again, so that an answer lost on its way is not a failure.
 
 use crate::Spotify;
 use crate::client::{Client, Failure};
@@ -20,7 +23,6 @@ use jukelet_plugin_api::tree_provider::TreeProvider;
 use jukelet_plugin_api::types::{
     AccountId, Error, ExternalId, Item, ItemPage, Page, Picture, PlayableForm,
 };
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// Random bytes of the host's, for the proof key and the state of a sign-in: it fills what it is given, or says
@@ -30,22 +32,82 @@ pub type Random = Arc<dyn Fn(&mut [u8]) -> Result<(), String> + Send + Sync>;
 /// What the service's answer to a sign-in came to, once it has come.
 type Outcome = Arc<Mutex<Option<Result<SignedIn, AuthError>>>>;
 
+/// An account of the source: its client, and how its sign-in stands. A clone is another hand on the same account,
+/// so that the account's client and a sign-in under way outlive the source they were made for when the
+/// configuration changes and the source is made again.
+#[derive(Clone)]
+pub struct Account {
+    client: Client,
+    signing: Arc<Mutex<Signing>>,
+}
+
+impl Account {
+    /// The account of this client. There is one for a client, as there is one client for an account.
+    pub fn new(client: Client) -> Self {
+        Self {
+            client,
+            signing: Arc::default(),
+        }
+    }
+
+    /// A handle of the account's client.
+    pub fn client(&self) -> Client {
+        self.client.clone()
+    }
+
+    fn signing(&self) -> std::sync::MutexGuard<'_, Signing> {
+        self.signing.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl From<Client> for Account {
+    fn from(client: Client) -> Self {
+        Self::new(client)
+    }
+}
+
 /// The sign-in of one account, from its beginning to its outcome.
+#[derive(Default)]
 struct Signing {
-    pending: Pending,
-    /// What was brought back and is being checked with the service, with where the outcome comes.
-    asked: Option<(String, Outcome)>,
+    /// The sign-in that was begun and waits for what the person brings back.
+    pending: Option<Pending>,
+    /// What was brought back and is being checked with the service, or was and has not been told yet. While
+    /// there is one, no other is started for the account.
+    check: Option<Check>,
+    /// Who signed in, once the sign-in begun last was finished.
+    done: Option<SignedIn>,
+}
+
+/// What was brought back for a sign-in, on its way to the service and back.
+struct Check {
+    /// The number of the sign-in it was brought back for.
+    number: u64,
+    input: String,
+    outcome: Outcome,
+}
+
+/// Says that a check ended without an outcome, as when its thread stops half-way, so that the account does not
+/// wait for ever.
+struct Reports(Outcome);
+
+impl Drop for Reports {
+    fn drop(&mut self) {
+        let mut outcome = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if outcome.is_none() {
+            *outcome = Some(Err(AuthError::Failed(Error::Other(
+                "the sign-in stopped before the service answered".into(),
+            ))));
+        }
+    }
 }
 
 /// The source of a household's app and its accounts.
 pub struct Accounts {
-    /// The client of each account, by the key the configuration gives the account, in the order of the keys.
-    clients: Vec<(AccountId, Client)>,
+    /// Each account, by the key the configuration gives it, in the order of the keys.
+    accounts: Vec<(AccountId, Account)>,
     /// The library of the default account.
     library: Spotify,
     random: Random,
-    /// The sign-ins that were begun and not finished, by the account.
-    signing: HashMap<AccountId, Signing>,
 }
 
 impl core::fmt::Debug for Accounts {
@@ -56,38 +118,41 @@ impl core::fmt::Debug for Accounts {
 }
 
 impl Accounts {
-    /// The source of these accounts, each with its client, of which `default` is the account of those whom nothing
-    /// names one for. The service is asked on a thread of the source's own.
-    pub fn new(
-        clients: Vec<(AccountId, Client)>,
+    /// The source of these accounts, each a [`Client`] or an [`Account`] that was made of one before, of which
+    /// `default` is the account of those whom nothing names one for. The service is asked on a thread of the
+    /// source's own.
+    pub fn new<A: Into<Account>>(
+        accounts: Vec<(AccountId, A)>,
         default: &str,
         random: Random,
     ) -> Result<Self, String> {
-        Self::with(clients, default, random, Spotify::new)
+        Self::with(accounts, default, random, Spotify::new)
     }
 
     /// As [`new`](Self::new), with the library made of the default account's client by `library`: for tests, which
     /// ask the service at once.
-    pub fn with(
-        mut clients: Vec<(AccountId, Client)>,
+    pub fn with<A: Into<Account>>(
+        accounts: Vec<(AccountId, A)>,
         default: &str,
         random: Random,
         library: impl FnOnce(Client) -> Spotify,
     ) -> Result<Self, String> {
-        clients.sort_by(|(one, _), (other, _)| one.cmp(other));
-        if clients.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+        let mut accounts: Vec<(AccountId, Account)> = (accounts.into_iter())
+            .map(|(key, account)| (key, account.into()))
+            .collect();
+        accounts.sort_by(|(one, _), (other, _)| one.cmp(other));
+        if accounts.windows(2).any(|pair| pair[0].0 == pair[1].0) {
             return Err("an account is named twice".into());
         }
-        let Some((_, client)) = clients.iter().find(|(account, _)| account == default) else {
+        let Some((_, account)) = accounts.iter().find(|(account, _)| account == default) else {
             return Err(format!(
                 "the default account '{default}' is none of the source's accounts"
             ));
         };
         Ok(Self {
-            library: library(client.clone()),
-            clients,
+            library: library(account.client()),
+            accounts,
             random,
-            signing: HashMap::new(),
         })
     }
 
@@ -100,14 +165,19 @@ impl Accounts {
 
     /// The keys of the accounts, in their order.
     pub fn keys(&self) -> impl Iterator<Item = &str> {
-        self.clients.iter().map(|(account, _)| account.as_str())
+        self.accounts.iter().map(|(account, _)| account.as_str())
     }
 
-    /// A handle of the client of an account, as for a sign-in; none for a key the source does not have.
+    /// A handle of the client of an account; none for a key the source does not have.
     pub fn client(&self, account: &str) -> Option<Client> {
-        (self.clients.iter())
+        self.account(account).map(|account| account.client())
+    }
+
+    /// An account by its key; none for a key the source does not have.
+    fn account(&self, account: &str) -> Option<&Account> {
+        (self.accounts.iter())
             .find(|(key, _)| key == account)
-            .map(|(_, client)| client.clone())
+            .map(|(_, account)| account)
     }
 }
 
@@ -135,8 +205,9 @@ impl Source for Accounts {
     /// Whether each account is signed in, from the tokens that are kept: the service is not asked. An account whose
     /// kept tokens cannot be read is not signed in.
     fn accounts(&mut self) -> Result<Vec<AccountState>, Error> {
-        Ok((self.clients.iter())
-            .map(|(account, client)| {
+        Ok((self.accounts.iter())
+            .map(|(account, known)| {
+                let client = &known.client;
                 let authorised = matches!(client.standing(), Ok(Some(_)));
                 AccountState {
                     account: account.clone(),
@@ -149,17 +220,18 @@ impl Source for Accounts {
     }
 
     fn begin_auth(&mut self, account: AccountId) -> Result<AuthBegun, Error> {
-        let client = self.client(&account).ok_or(Error::NotFound)?;
+        let known = self.account(&account).ok_or(Error::NotFound)?;
         let mut verifier = [0; pkce::VERIFIER_BYTES];
         let mut state = [0; pkce::STATE_BYTES];
         (self.random)(&mut verifier)
             .and_then(|()| (self.random)(&mut state))
             .map_err(|reason| Error::Other(format!("no random bytes for a sign-in: {reason}")))?;
-        let pending = client.begin(&verifier, &state);
+        let mut signing = known.signing();
+        // From here the client keeps nothing of a sign-in begun before, whether or not it is being checked.
+        let pending = known.client.begin(&verifier, &state);
         let open = pending.address.clone();
-        // A sign-in begun before for the account is over: its answer is not this one's.
-        let asked = None;
-        self.signing.insert(account, Signing { pending, asked });
+        signing.pending = Some(pending);
+        signing.done = None;
         Ok(AuthBegun {
             open,
             bring_back: BringBack::RedirectedAddress,
@@ -167,55 +239,60 @@ impl Source for Accounts {
     }
 
     fn continue_auth(&mut self, account: AccountId, input: String) -> Result<SignedIn, AuthError> {
-        let Some(mut client) = self.client(&account) else {
+        let Some(known) = self.account(&account) else {
             return Err(AuthError::Failed(Error::NotFound));
         };
-        let Some(signing) = self.signing.get_mut(&account) else {
-            return Err(AuthError::NotBegun);
-        };
-        if let Some((asked, outcome)) = &signing.asked {
-            let came = outcome
-                .lock()
+        let mut signing = known.signing();
+        // The account was signed in by the sign-in begun last: that stays the answer, whatever is brought now.
+        if let Some(done) = &signing.done {
+            return Ok(done.clone());
+        }
+        if let Some(check) = &signing.check {
+            let came = (check.outcome.lock())
                 .unwrap_or_else(PoisonError::into_inner)
                 .take();
-            match came {
-                // The service has not answered: the same answer waits, and another one waits for it.
-                None if *asked == input => return Err(AuthError::Failed(Error::Timeout)),
-                None => {
-                    return Err(AuthError::Failed(Error::Other(
-                        "what was brought back before is still being checked".into(),
-                    )));
-                }
-                Some(outcome) => {
-                    let same = *asked == input;
-                    signing.asked = None;
-                    // With the account signed in, or the service's refusal, the sign-in is over. After any other
-                    // failure it still waits: the service may not have seen the code.
-                    if matches!(outcome, Ok(_) | Err(AuthError::Refused(_))) {
-                        self.signing.remove(&account);
+            // The service has not answered. Whatever is brought waits for that, so that one thread asks for an
+            // account at a time: it is brought again, as the same input is.
+            let Some(outcome) = came else {
+                return Err(AuthError::Failed(Error::Timeout));
+            };
+            let check = signing.check.take().expect("it was there");
+            let current =
+                (signing.pending.as_ref()).is_some_and(|pending| pending.number == check.number);
+            // The outcome of a sign-in that was begun again since is nobody's: the client kept nothing of it.
+            if current {
+                match outcome {
+                    Ok(signed_in) => {
+                        signing.pending = None;
+                        signing.done = Some(signed_in.clone());
+                        return Ok(signed_in);
                     }
-                    if same {
-                        return outcome;
+                    // The service ended the sign-in, whatever is brought now.
+                    Err(refused @ AuthError::Refused(_)) => {
+                        signing.pending = None;
+                        return Err(refused);
                     }
-                    if !self.signing.contains_key(&account) {
-                        return Err(AuthError::NotBegun);
-                    }
+                    // After any other failure the sign-in still waits: the service may not have seen the code.
+                    Err(failed) if check.input == input => return Err(failed),
+                    Err(_) => {}
                 }
             }
         }
-        let signing = (self.signing.get_mut(&account)).ok_or(AuthError::NotBegun)?;
+        let Some(pending) = signing.pending.clone() else {
+            return Err(AuthError::NotBegun);
+        };
         // What was brought back is read first, which asks nobody.
-        if let Err(not) = signing.pending.code(&input) {
-            let refused = matches!(not, NotACode::Refused(_));
+        if let Err(not) = pending.code(&input) {
             let error = not_a_code(not);
-            if refused {
-                self.signing.remove(&account);
+            if matches!(error, AuthError::Refused(_)) {
+                signing.pending = None;
             }
             return Err(error);
         }
         let outcome = Outcome::default();
-        let (pending, came) = (signing.pending.clone(), outcome.clone());
-        let pasted = input.clone();
+        let came = Reports(outcome.clone());
+        let (mut client, pasted) = (known.client(), input.clone());
+        let number = pending.number;
         let started = std::thread::Builder::new()
             .name("jukelet-spotify-sign-in".into())
             .spawn(move || {
@@ -225,14 +302,18 @@ impl Source for Accounts {
                     }),
                     Err(failure) => Err(failed(failure)),
                 };
-                *came.lock().unwrap_or_else(PoisonError::into_inner) = Some(finished);
+                *came.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(finished);
             });
         if started.is_err() {
             return Err(AuthError::Failed(Error::Other(
                 "no thread to ask the service".into(),
             )));
         }
-        signing.asked = Some((input, outcome));
+        signing.check = Some(Check {
+            number,
+            input,
+            outcome,
+        });
         Err(AuthError::Failed(Error::Timeout))
     }
 

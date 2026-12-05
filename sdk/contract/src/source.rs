@@ -1,6 +1,6 @@
 //! The contract suite for sources.
 
-use jukelet_plugin_api::source::{AccountState, AuthError, Source};
+use jukelet_plugin_api::source::{AccountState, AuthError, SignedIn, Source};
 use jukelet_plugin_api::types::{Artwork, Error, Item, Page, PlayableForm};
 use std::collections::BTreeSet;
 
@@ -23,9 +23,10 @@ const VISIT_LIMIT: usize = 200;
 /// - Answer `not-found` for an identifier it does not have.
 /// - Name as an item's ancestors items it has that can be opened, each once, never the item itself (contract 0.8).
 /// - Name each of its accounts once, by a lower-case word, and say the same of them twice (contract 0.9).
-/// - Begin a sign-in for an account it names, or for none of them, with an address a browser opens; refuse to begin
+/// - Begin a sign-in for an account it names, or for none of them, at an absolute `https` address; refuse to begin
 ///   or to finish one for an account it does not name; and take something that is not the answer of a sign-in for
-///   that, leaving every account as it was (contract 0.10).
+///   that, leaving every account as it was. A source that answers `timeout` while it asks its service answers
+///   otherwise when the same is brought again, after a while (contract 0.10).
 pub fn check(source: &mut dyn Source, unknown: &str) {
     let roots = source.roots().expect("roots succeeds");
     assert_eq!(
@@ -146,6 +147,26 @@ fn check_accounts(source: &mut dyn Source) {
     check_sign_in(source, &accounts);
 }
 
+/// How many times the same is brought back to a source that answers `timeout`, and how long is waited between
+/// two: longer than this no source lets a person wait for "that is not the answer".
+const TRIES: u32 = 300;
+const BETWEEN: std::time::Duration = std::time::Duration::from_millis(10);
+
+/// What the source answers to what is brought back for a sign-in, once it answers: while it says `timeout`, that
+/// it is asking its service, the same is brought again, as the host does.
+fn settled(source: &mut dyn Source, account: &str, input: &str) -> Result<SignedIn, AuthError> {
+    for _ in 0..TRIES {
+        match source.continue_auth(account.to_owned(), input.to_owned()) {
+            Err(AuthError::Failed(Error::Timeout)) => std::thread::sleep(BETWEEN),
+            answer => return answer,
+        }
+    }
+    panic!(
+        "the sign-in of '{account}' is still answered `timeout` after the same was brought back {TRIES} times: a \
+         source answers once its service has, or says that it cannot be reached"
+    );
+}
+
 /// A sign-in is begun for the source's own accounts only, and what is not its answer signs nobody in.
 fn check_sign_in(source: &mut dyn Source, accounts: &[AccountState]) {
     let stranger = (0..)
@@ -157,7 +178,7 @@ fn check_sign_in(source: &mut dyn Source, accounts: &[AccountState]) {
         matches!(begun, Err(Error::NotFound | Error::NotSupported)),
         "a sign-in of an account the source does not name is not begun: {begun:?}"
     );
-    let finished = source.continue_auth(stranger, "anything".into());
+    let finished = settled(source, &stranger, "anything");
     assert!(
         matches!(
             finished,
@@ -187,16 +208,15 @@ fn check_sign_in(source: &mut dyn Source, accounts: &[AccountState]) {
             "a source begins a sign-in for each of its accounts or for none: for '{account}'"
         );
         begins = Some(true);
+        // What a person signs in at is reached over `https` only: whoever listens on the way would see the sign-in.
         assert!(
-            ["https://", "http://"].iter().any(|scheme| begun
-                .open
-                .strip_prefix(scheme)
-                .is_some_and(|rest| !rest.is_empty()))
+            (begun.open.strip_prefix("https://"))
+                .is_some_and(|rest| !rest.is_empty() && !rest.starts_with('/'))
                 && !begun.open.contains(char::is_whitespace),
-            "the sign-in of '{account}' is begun at an address a browser opens, not '{}'",
+            "the sign-in of '{account}' is begun at an absolute `https` address, not '{}'",
             begun.open
         );
-        let finished = source.continue_auth(account.clone(), String::new());
+        let finished = settled(source, account, "");
         assert!(
             matches!(finished, Err(AuthError::NotTheAnswer(_))),
             "nothing brought back is not the answer of the sign-in of '{account}': {finished:?}"

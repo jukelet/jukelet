@@ -36,6 +36,8 @@ enum SourceFault {
     PutsItemsInAnUnknownFolder,
     NamesAnAccountTwice,
     SignsInWithNothing,
+    SignsInOverHttp,
+    NeverAnswersASignIn,
 }
 
 /// An item inside something besides what it is inside, which the source does not have.
@@ -148,7 +150,9 @@ impl Source for BrokenSource {
         };
         match self.fault {
             SourceFault::NamesAnAccountTwice => Ok(vec![kids(true), kids(false)]),
-            SourceFault::SignsInWithNothing => Ok(vec![kids(false)]),
+            SourceFault::SignsInWithNothing
+            | SourceFault::SignsInOverHttp
+            | SourceFault::NeverAnswersASignIn => Ok(vec![kids(false)]),
             _ => self.inner.accounts(),
         }
     }
@@ -158,9 +162,17 @@ impl Source for BrokenSource {
         account: String,
     ) -> Result<jukelet_plugin_api::source::AuthBegun, Error> {
         match self.fault {
-            SourceFault::SignsInWithNothing if account == "kids" => {
+            SourceFault::SignsInWithNothing
+            | SourceFault::SignsInOverHttp
+            | SourceFault::NeverAnswersASignIn
+                if account == "kids" =>
+            {
+                let scheme = match self.fault {
+                    SourceFault::SignsInOverHttp => "http",
+                    _ => "https",
+                };
                 Ok(jukelet_plugin_api::source::AuthBegun {
-                    open: "https://sign-in.example/".into(),
+                    open: format!("{scheme}://sign-in.example/"),
                     bring_back: jukelet_plugin_api::source::BringBack::RedirectedAddress,
                 })
             }
@@ -177,6 +189,9 @@ impl Source for BrokenSource {
             SourceFault::SignsInWithNothing if account == "kids" => {
                 Ok(jukelet_plugin_api::source::SignedIn { who: None })
             }
+            SourceFault::NeverAnswersASignIn if account == "kids" => Err(
+                jukelet_plugin_api::source::AuthError::Failed(Error::Timeout),
+            ),
             _ => self.inner.continue_auth(account, input),
         }
     }
@@ -187,6 +202,21 @@ impl Source for BrokenSource {
 fn a_source_that_signs_in_with_nothing() {
     source::check(
         &mut broken_source(SourceFault::SignsInWithNothing),
+        "nothing",
+    );
+}
+
+#[test]
+#[should_panic(expected = "is begun at an absolute `https` address, not 'http://sign-in.example/'")]
+fn a_source_that_signs_in_over_http() {
+    source::check(&mut broken_source(SourceFault::SignsInOverHttp), "nothing");
+}
+
+#[test]
+#[should_panic(expected = "is still answered `timeout` after the same was brought back")]
+fn a_source_that_never_answers_a_sign_in() {
+    source::check(
+        &mut broken_source(SourceFault::NeverAnswersASignIn),
         "nothing",
     );
 }

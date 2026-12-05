@@ -83,6 +83,9 @@ pub enum Failure {
     Unexpected { status: u16, said: String },
     /// The store of the tokens could not be asked, in its words.
     Store(String),
+    /// Another sign-in was begun for the account, or it was signed out, while the service was asked: the tokens
+    /// this sign-in got are not kept.
+    Superseded,
 }
 
 impl From<Wait> for Failure {
@@ -115,7 +118,7 @@ impl From<Failure> for jukelet_plugin_api::types::Error {
             Failure::NotAllowed(said) => {
                 Error::Other(format!("the service refuses the account: {said}"))
             }
-            Failure::NotACode(_) | Failure::CodeRefused => {
+            Failure::NotACode(_) | Failure::CodeRefused | Failure::Superseded => {
                 Error::Other("the sign-in was not finished".into())
             }
             Failure::Unexpected { status, said } => {
@@ -195,8 +198,8 @@ impl Granted {
 /// What tokens that are kept are of.
 #[derive(Debug, Clone, Copy)]
 enum Tokens {
-    /// A sign-in that was just finished.
-    SignIn,
+    /// A sign-in of this number that was just finished.
+    SignIn(u64),
     /// A renewal that began under this generation.
     Renewed(u64),
 }
@@ -212,6 +215,8 @@ struct State {
     /// Until when the Web API is not asked for this account, and what it said: it refused a token the token
     /// endpoint had just given, and asking again would cost a renewal each time.
     refused: Option<(u64, String)>,
+    /// The number of the sign-in begun last with [`Client::begin`]; 0 before any.
+    sign_in: u64,
 }
 
 /// The client of one account. A clone is another handle of the same client: the source's worker asks with one
@@ -265,6 +270,7 @@ impl Client {
                 unsaved: None,
                 ended: false,
                 refused: None,
+                sign_in: 0,
             })),
             renewing: Arc::default(),
             generation: Arc::default(),
@@ -326,13 +332,15 @@ impl Client {
     ///
     /// `of` says what the tokens are of: a sign-in, after which the account may be another, or a renewal begun
     /// under a generation. Renewed tokens are dropped, and false is the answer, if the generation is another
-    /// by now: someone signed in or out while the token endpoint was asked, and that is not undone.
+    /// by now: someone signed in or out while the token endpoint was asked, and that is not undone. The tokens
+    /// of a sign-in are dropped likewise if another was begun since.
     fn keep(&mut self, kept: &Kept, of: Tokens) -> bool {
         let mut state = self.state();
         // The generation changes and is compared with the state held, so that who reads the generation and
         // then the tokens never has the tokens of the account before under the new number.
         match of {
-            Tokens::SignIn => {
+            Tokens::SignIn(number) if number != state.sign_in => return false,
+            Tokens::SignIn(_) => {
                 self.generation.fetch_add(1, Ordering::SeqCst);
             }
             Tokens::Renewed(generation) if generation != self.generation() => return false,
@@ -354,13 +362,18 @@ impl Client {
     }
 
     /// Begins a sign-in at the client's app, with random bytes of the host's for the proof key and the state. It
-    /// is finished with [`finish`](Self::finish).
+    /// is finished with [`finish`](Self::finish), and takes the place of one begun before: what the service gives
+    /// for an earlier one from now on is not kept, even if it was being asked already.
     pub fn begin(
         &self,
         verifier: &[u8; crate::pkce::VERIFIER_BYTES],
         state: &[u8; crate::pkce::STATE_BYTES],
     ) -> Pending {
-        crate::sign_in::begin(&self.app, &self.hosts, verifier, state)
+        let mut pending = crate::sign_in::begin(&self.app, &self.hosts, verifier, state);
+        let mut state = self.state();
+        state.sign_in += 1;
+        pending.number = state.sign_in;
+        pending
     }
 
     /// When the account's sign-in is taken to end, in seconds since 1970; none when it is not signed in or what is
@@ -486,7 +499,7 @@ impl Client {
             });
         };
         // The account may be another than the one that was signed in before.
-        self.keep(
+        let kept = self.keep(
             &Kept {
                 access: granted.access,
                 access_until: now.saturating_add(granted.holds),
@@ -494,8 +507,11 @@ impl Client {
                 signed_in: now,
                 scope: granted.scope.unwrap_or_default(),
             },
-            Tokens::SignIn,
+            Tokens::SignIn(pending.number),
         );
+        if !kept {
+            return Err(Failure::Superseded);
+        }
         let who = match self.me() {
             Err(failure @ (Failure::NotAllowed(_) | Failure::SignInNeeded(_))) => {
                 return Err(failure);
