@@ -1256,6 +1256,7 @@ dependencies = [
  "jukelet-plugin-radio",
  "jukelet-plugin-simulators",
  "jukelet-plugin-sonos",
+ "jukelet-plugin-spotify",
  "jukelet-plugin-streamdeck",
  "jukelet-sdk",
  "rpassword",
