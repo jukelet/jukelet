@@ -191,6 +191,32 @@ describe("a control surface in the browser", () => {
     }
   });
 
+  it("marks a key whose picture is shown as given, so that a wait does not shade it", async () => {
+    vi.useFakeTimers();
+    try {
+      const given: Shown = {
+        ...shown,
+        keys: shown.keys.map((key, index) => ({
+          ...key,
+          "double-press": true,
+          "artwork-as-given": index === 1,
+        })),
+      };
+      render(Surface, { shown: given, onpress: vi.fn() });
+      const key = screen.getByRole("button", { name: "Scale" });
+      const other = screen.getByRole("button", {
+        name: "Twinkle, Twinkle, playing",
+      });
+      expect(key.classList.contains("given")).toBe(true);
+      expect(other.classList.contains("given")).toBe(false);
+      await fireEvent.click(key);
+      expect(key.classList.contains("waiting")).toBe(true);
+      expect(key.classList.contains("given")).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("waits on a key with a double press for a second click, and sends one click as a press after the wait", async () => {
     vi.useFakeTimers();
     try {
