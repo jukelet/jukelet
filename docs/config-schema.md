@@ -990,8 +990,12 @@ profiles:
   hand. What should happen by itself is the owner's to choose (D181 of `plan-0.4.md`).
 - A change of a Spotify source in the configuration makes its instance again, as above. An account that stays, with
   the same app, stays signed in as it is: a sign-in under way is finished with the new instance, and tokens that could
-  not be written yet are not lost. An account whose app (`client-id` or `redirect`) changed starts anew, and what is
-  kept of it is the old app's: the service refuses it at the first renewal, and the account then needs a sign-in.
+  not be written yet are not lost. An account whose app (`client-id` or `redirect`) changed starts anew. The client
+  ID is kept with an account's tokens: under another `client-id` they are not a sign-in, the account is not signed in
+  and the service is not asked with them, and they stay in `identity.json` until someone signs the account in or out;
+  with the first `client-id` written back, the account is signed in as it was. Whether they should stay is part of
+  D181. The accounts of a source that is taken out of the configuration, or given another key or plugin, are let go
+  of by the running node at its next step; what is kept in the file is as the bullet above says.
 - The contract's calls name no account yet, so the Spotify source shows the library of its default account to
   everyone; the other accounts are signed in, kept and reported, and nothing of them is shown. The account's own
   library for each listener comes with the account of a call (row C1).
@@ -1004,10 +1008,10 @@ profiles:
   command line, so that it stays out of the shell's history.
 - Beginning a sign-in ends the one begun before for the account: what was brought back for the earlier one is refused
   from then on, even if the service was being asked about it, and its tokens are not kept. Once an account is signed
-  in, `account.sign-in.finish` answers `signed-in` for it whatever is sent, until a sign-in is begun again, so a
-  client whose answer was lost asks again and is told. When the service cannot be asked, `jukelet accounts sign-in`
-  sends the same again after ten seconds, six times at most, and does not begin again; where it gives up it says that
-  the next run gives a new address.
+  in, `account.sign-in.finish` answers `signed-in` for it whatever is sent, while it stays signed in and until a
+  sign-in is begun again, so a client whose answer was lost asks again and is told. When the service cannot be asked,
+  `jukelet accounts sign-in` sends the same again after ten seconds, six times at most, and does not begin again;
+  where it gives up it says that the next run gives a new address.
 - `account.notices`, and `jukelet accounts notices`, list what a household should know about its accounts: an account
   that is not signed in (`authorisation-needed`, S-19), a sign-in that runs out within 21 days as far as the source
   knows (`sign-in-ends-soon`, with the days left; for Spotify 180 days after the sign-in, D175), a sign-in that the
