@@ -577,6 +577,13 @@ pub fn household_of(config: &Config) -> Household {
     household_with_node(node, plugins)
 }
 
+/// A household with the simulators given, as when a test set what they answer before the node starts.
+pub fn household_with(document: &str, plugins: Simulators) -> Household {
+    let config = parse(document, "home.yaml").expect("the document is valid");
+    let node = Node::start(&config, &plugins, None).expect("the node starts");
+    household_with_node(node, plugins)
+}
+
 /// A household whose node keeps its state and its cache in `folder`, with the simulators given.
 pub fn household_in(document: &str, folder: &std::path::Path, plugins: Simulators) -> Household {
     let config = parse(document, "home.yaml").expect("the document is valid");
