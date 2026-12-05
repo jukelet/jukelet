@@ -13,10 +13,13 @@
 //! - [`client`]: the client of one account, which renews its tokens and reads the service's refusals.
 //! - [`library`]: the account's library and the service's items, as the contract describes items.
 //!
-//! The source asks the service on threads of its own (ADR 0031), so that the node never waits for it: a question
+//! The source asks the service on a thread of its own (ADR 0031), so that the node never waits for it: a question
 //! whose answer has not come yet is answered `timeout`, and asked again by the host a moment later, when the answer
-//! is there. What the service said of an item is remembered in memory for [`library::REMEMBERED`] seconds, so that
-//! a list and the items in it are asked for once and described alike.
+//! is there. One worker asks the questions in the order they came, so the service is asked one thing at a time for
+//! an account, and the worker ends with the source. A sign-in does not wait for the worker: it has a handle of the
+//! client of its own ([`Spotify::with_client`]). What the service said of an item is remembered in memory for
+//! [`library::REMEMBERED`] seconds, so that a list and the items in it are asked for once and described alike, and
+//! is dropped when the account may have changed: at a sign-in, and when tokens are forgotten.
 //!
 //! The source offers its library as a tree too (ADR 0032): a node for each shelf, whose entries are the shelf's
 //! items. It does not search yet.
@@ -37,12 +40,23 @@ use jukelet_plugin_api::types::{
 };
 use library::{Library, REMEMBERED, Shelf};
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// How many items and how many pages the source remembers at most; beyond that what is no longer fresh is
 /// dropped, and then all of it.
 const ITEMS_REMEMBERED: usize = 4000;
 const PAGES_REMEMBERED: usize = 400;
+
+/// For how many seconds a failure is kept for who asks next, and how many are kept. A failure is said once: it is
+/// kept only so that the question that waited for the answer hears it, and an old one says nothing of now.
+const FAILURE_KEPT: u64 = 60;
+const FAILURES_KEPT: usize = 200;
+
+/// How many questions wait for the worker at most. One more is answered `timeout` without being taken, and is
+/// taken when the host asks it again and there is room.
+pub const QUESTIONS_WAITING: usize = 32;
 
 /// How the service is asked.
 #[derive(Debug, Clone, Copy)]
@@ -58,13 +72,19 @@ enum Question {
     Children(ExternalId, Option<String>, u32),
 }
 
-/// What was asked and what came of it.
+enum Answer {
+    Item(Item),
+    Page(ItemPage),
+}
+
+/// What was asked and what came of it, for the account as it is under one generation of its client.
 #[derive(Default)]
 struct Answers {
-    /// The questions that are being asked.
+    generation: u64,
+    /// The questions that wait for the worker or are being asked.
     asked: HashSet<Question>,
-    /// The questions that failed, each said once to who asks next; the question is then asked again.
-    failed: HashMap<Question, Error>,
+    /// The questions that failed, with the time: each is said once to who asks next, and asked again then.
+    failed: HashMap<Question, (u64, Error)>,
     /// The items the service described, with the time it did.
     items: HashMap<ExternalId, (u64, Item)>,
     /// The pages it listed, with the time it did.
@@ -72,6 +92,41 @@ struct Answers {
 }
 
 impl Answers {
+    /// Drops everything if the account may have changed since it was learnt.
+    fn of(&mut self, generation: u64) {
+        if self.generation != generation {
+            *self = Self {
+                generation,
+                ..Self::default()
+            };
+        }
+    }
+
+    /// What is remembered for a question, if it is fresh, or the failure it met a moment ago.
+    fn known(&mut self, now: u64, question: &Question) -> Option<Result<Answer, Error>> {
+        let fresh = |asked: u64| now.saturating_sub(asked) < REMEMBERED;
+        let known = match question {
+            Question::Item(id) => (self.items.get(id))
+                .filter(|(asked, _)| fresh(*asked))
+                .map(|(_, item)| Answer::Item(item.clone())),
+            question => (self.pages.get(question))
+                .filter(|(asked, _)| fresh(*asked))
+                .map(|(_, page)| Answer::Page(page.clone())),
+        };
+        known.map(Ok).or_else(|| {
+            let (failed, error) = self.failed.remove(question)?;
+            (now.saturating_sub(failed) < FAILURE_KEPT).then_some(Err(error))
+        })
+    }
+
+    fn fail(&mut self, now: u64, question: Question, error: Error) {
+        (self.failed).retain(|_, (failed, _)| now.saturating_sub(*failed) < FAILURE_KEPT);
+        if self.failed.len() >= FAILURES_KEPT {
+            self.failed.clear();
+        }
+        self.failed.insert(question, (now, error));
+    }
+
     fn remember(&mut self, now: u64, question: Question, answer: Answer) {
         let fresh = |asked: u64| now.saturating_sub(asked) < REMEMBERED;
         if self.items.len() >= ITEMS_REMEMBERED {
@@ -107,17 +162,68 @@ impl Answers {
     }
 }
 
-enum Answer {
-    Item(Item),
-    Page(ItemPage),
+/// What the source and its worker share.
+#[derive(Clone)]
+struct Shared {
+    /// The reader of the library. Only the one that asks locks it, the worker or, at once, the caller: nothing
+    /// else waits for it, a sign-in least of all.
+    library: Arc<Mutex<Library>>,
+    answers: Arc<Mutex<Answers>>,
+    clock: Clock,
+    /// A handle of the account's client, for its generation.
+    client: Client,
+    /// The times the source was told to forget what it knows.
+    resets: Arc<AtomicU64>,
+}
+
+impl Shared {
+    fn answers(&self) -> MutexGuard<'_, Answers> {
+        self.answers.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// A number that changes whenever what the source knows may no longer be true of the account.
+    fn generation(&self) -> u64 {
+        (self.client.generation()).wrapping_add(self.resets.load(Ordering::SeqCst))
+    }
+
+    /// Asks the service a question and keeps what came of it, unless the account may have changed meanwhile:
+    /// then the answer is of another account, and is dropped.
+    fn work(&self, question: Question, generation: u64) {
+        if self.generation() != generation {
+            return;
+        }
+        // Where panics unwind, a request that panics is a failed one, so that the worker lives on and the
+        // question is not left asked for ever. A build that aborts on a panic ends with it.
+        let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut library = self.library.lock().unwrap_or_else(PoisonError::into_inner);
+            library.of(generation);
+            match &question {
+                Question::Item(id) => library.item(id).map(Answer::Item),
+                Question::Children(id, cursor, limit) => library
+                    .children(id, cursor.as_deref(), *limit)
+                    .map(Answer::Page),
+            }
+        }))
+        .unwrap_or_else(|_| Err(Error::Other("a request of the service failed".into())));
+        let now = (self.clock)();
+        let mut answers = self.answers();
+        if answers.generation != generation || self.generation() != generation {
+            return;
+        }
+        answers.asked.remove(&question);
+        match answer {
+            Ok(answer) => answers.remember(now, question, answer),
+            Err(error) => answers.fail(now, question, error),
+        }
+    }
 }
 
 /// The source of one account.
 pub struct Spotify {
-    library: Arc<Mutex<Library>>,
-    answers: Arc<Mutex<Answers>>,
-    clock: Clock,
+    shared: Shared,
     asking: Asking,
+    /// The way to the worker, once there is one. The worker ends when the source is dropped.
+    worker: Option<mpsc::Sender<(Question, u64)>>,
     /// Whether the shelf of audiobooks is among the roots.
     audiobooks: bool,
 }
@@ -129,7 +235,7 @@ impl core::fmt::Debug for Spotify {
 }
 
 impl Spotify {
-    /// The source of the account `client` is for. The service is asked on threads of the source's own.
+    /// The source of the account `client` is for. The service is asked on a thread of the source's own.
     pub fn new(client: Client) -> Self {
         Self::asking(client, Asking::Background)
     }
@@ -141,36 +247,37 @@ impl Spotify {
 
     fn asking(client: Client, asking: Asking) -> Self {
         Self {
-            clock: client.clock(),
-            library: Arc::new(Mutex::new(Library::new(client))),
-            answers: Arc::default(),
+            shared: Shared {
+                clock: client.clock(),
+                library: Arc::new(Mutex::new(Library::new(client.clone()))),
+                answers: Arc::default(),
+                client,
+                resets: Arc::default(),
+            },
             asking,
+            worker: None,
             audiobooks: false,
         }
     }
 
     /// Shows the shelf of audiobooks among the roots. The service has audiobooks in a few markets only and does
-    /// not tell an app which market an account is in, so the household says whether its account has them.
+    /// not tell an app which market an account is in, so the household says whether its account has them (D177).
     #[must_use]
     pub fn with_audiobooks(mut self, audiobooks: bool) -> Self {
         self.audiobooks = audiobooks;
         self
     }
 
-    /// Does something with the account's client while no question is being asked with it, as finishing a
-    /// sign-in. It waits for a request that is under way.
+    /// Does something with the account's client, as finishing a sign-in or reading how it stands. It waits for
+    /// nothing the source asks: the client it is given is a handle of its own.
     pub fn with_client<T>(&mut self, act: impl FnOnce(&mut Client) -> T) -> T {
-        let mut library = self.library.lock().unwrap_or_else(PoisonError::into_inner);
-        act(library.client())
+        act(&mut self.shared.client)
     }
 
-    /// Forgets what the service said, so that everything is asked for again: after a sign-in, which may be of
-    /// another account.
+    /// Forgets what the service said, so that everything is asked for again. A sign-in and a sign-out do this by
+    /// themselves.
     pub fn forget_answers(&mut self) {
-        let mut answers = self.answers.lock().unwrap_or_else(PoisonError::into_inner);
-        answers.failed.clear();
-        answers.items.clear();
-        answers.pages.clear();
+        self.shared.resets.fetch_add(1, Ordering::SeqCst);
     }
 
     fn shelves(&self) -> impl Iterator<Item = Shelf> + '_ {
@@ -181,85 +288,62 @@ impl Spotify {
         Shelf::of(id).filter(|shelf| self.shelves().any(|shown| shown == *shelf))
     }
 
-    /// What is remembered for a question, if it is fresh, or the failure it met last.
-    fn remembered(&self, question: &Question) -> Option<Result<Answer, Error>> {
-        let now = (self.clock)();
-        let fresh = |asked: u64| now.saturating_sub(asked) < REMEMBERED;
-        let mut answers = self.answers.lock().unwrap_or_else(PoisonError::into_inner);
-        let known = match question {
-            Question::Item(id) => (answers.items.get(id))
-                .filter(|(asked, _)| fresh(*asked))
-                .map(|(_, item)| Answer::Item(item.clone())),
-            question => (answers.pages.get(question))
-                .filter(|(asked, _)| fresh(*asked))
-                .map(|(_, page)| Answer::Page(page.clone())),
-        };
-        known
-            .map(Ok)
-            .or_else(|| answers.failed.remove(question).map(Err))
-    }
-
     /// The answer to a question, if it has come; else the question is asked, once, and the answer is `timeout`
     /// until it comes.
     fn answer(&mut self, question: Question) -> Result<Answer, Error> {
-        if let Some(answer) = self.remembered(&question) {
-            return answer;
+        let generation = self.shared.generation();
+        let now = (self.shared.clock)();
+        {
+            // One look decides whether the question is known, waits already, or is to be asked.
+            let mut answers = self.shared.answers();
+            answers.of(generation);
+            if let Some(answer) = answers.known(now, &question) {
+                return answer;
+            }
+            if answers.asked.contains(&question) || answers.asked.len() >= QUESTIONS_WAITING {
+                // Not come yet, or no room to wait: the host asks again in a moment.
+                return Err(Error::Timeout);
+            }
+            answers.asked.insert(question.clone());
         }
-        self.ask(question.clone())?;
-        // Not come yet: the host asks again in a moment, without taking it for a failure.
-        self.remembered(&question).unwrap_or(Err(Error::Timeout))
+        match self.asking {
+            Asking::AtOnce => {
+                self.shared.work(question.clone(), generation);
+                let known = self.shared.answers().known(now, &question);
+                known.unwrap_or(Err(Error::Timeout))
+            }
+            Asking::Background => {
+                let sent = self.worker().and_then(|worker| {
+                    (worker.send((question.clone(), generation))).map_err(|_| ())
+                });
+                if sent.is_err() {
+                    // No worker: the question is not left waiting, and the next one tries for a worker again.
+                    self.worker = None;
+                    self.shared.answers().asked.remove(&question);
+                    return Err(Error::Other("no thread to ask the service".into()));
+                }
+                Err(Error::Timeout)
+            }
+        }
     }
 
-    /// Asks a question, unless it is being asked already, on a thread of its own or at once.
-    fn ask(&mut self, question: Question) -> Result<(), Error> {
-        let mut answers = self.answers.lock().unwrap_or_else(PoisonError::into_inner);
-        if !answers.asked.insert(question.clone()) {
-            return Ok(());
+    /// The way to the worker, which is started with the first question.
+    fn worker(&mut self) -> Result<&mpsc::Sender<(Question, u64)>, ()> {
+        if self.worker.is_none() {
+            let (sender, questions) = mpsc::channel::<(Question, u64)>();
+            let shared = self.shared.clone();
+            std::thread::Builder::new()
+                .name("jukelet-spotify".into())
+                .spawn(move || {
+                    // Ends when the source, which holds the other end, is dropped.
+                    for (question, generation) in questions {
+                        shared.work(question, generation);
+                    }
+                })
+                .map_err(|_| ())?;
+            self.worker = Some(sender);
         }
-        drop(answers);
-        let (library, answers, clock) = (
-            self.library.clone(),
-            self.answers.clone(),
-            self.clock.clone(),
-        );
-        let asked = question.clone();
-        let job = move || {
-            // A request that panics is a failed one, so that the question is not left asked for ever.
-            let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let mut library = library.lock().unwrap_or_else(PoisonError::into_inner);
-                match &question {
-                    Question::Item(id) => library.item(id).map(Answer::Item),
-                    Question::Children(id, cursor, limit) => library
-                        .children(id, cursor.as_deref(), *limit)
-                        .map(Answer::Page),
-                }
-            }))
-            .unwrap_or_else(|_| Err(Error::Other("a request of the service failed".into())));
-            let mut answers = answers.lock().unwrap_or_else(PoisonError::into_inner);
-            answers.asked.remove(&question);
-            match answer {
-                Ok(answer) => answers.remember(clock(), question, answer),
-                Err(error) => {
-                    answers.failed.insert(question, error);
-                }
-            }
-        };
-        match self.asking {
-            Asking::AtOnce => job(),
-            Asking::Background => {
-                let spawned = std::thread::Builder::new()
-                    .name("jukelet-spotify".into())
-                    .spawn(job);
-                if let Err(error) = spawned {
-                    let mut answers = self.answers.lock().unwrap_or_else(PoisonError::into_inner);
-                    answers.asked.remove(&asked);
-                    return Err(Error::Other(format!(
-                        "no thread to ask the service: {error}"
-                    )));
-                }
-            }
-        }
-        Ok(())
+        self.worker.as_ref().ok_or(())
     }
 
     fn item(&mut self, id: ExternalId) -> Result<Item, Error> {
@@ -274,6 +358,11 @@ impl Spotify {
             Answer::Page(_) => Err(Error::Other("an item was asked for".into())),
         }
     }
+}
+
+/// The tree of a source of this crate, which always offers one.
+pub fn tree_of(source: &mut Spotify) -> &mut dyn TreeProvider {
+    source
 }
 
 impl Source for Spotify {

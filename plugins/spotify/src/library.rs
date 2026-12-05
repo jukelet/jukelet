@@ -17,13 +17,15 @@
 //! playlist the account owns or collaborates on, so any other playlist is an item that cannot be opened, and a
 //! refusal (403) of a playlist's entries is an empty list. A track or an episode the service marks as not playable,
 //! or as restricted, is listed and is not playable. An entry without an identifier, as a file of the listener's own
-//! in a playlist, and an entry without a name, as an album that was taken down, are left out, and a track a
-//! playlist holds many times is listed where it is first.
+//! in a playlist, and an entry without a name, as an album that was taken down, are left out. A track a playlist
+//! holds many times is listed where it is first, as far as the source remembers the entries before: a page asked
+//! for when they are forgotten may list such a track once more, which costs less than asking for all of them.
 //!
 //! One request describes one item: the service has no request for several. A list is asked in pages of at most
 //! fifty, and an item is described the same from every list it is in, so an album's tracks and a show's episodes,
 //! which the service lists without their album or show, are described with a request for that album or show, kept
-//! for [`REMEMBERED`] seconds. Every request here is one of exploration ([`Urgency::Exploration`]).
+//! for [`REMEMBERED`] seconds. Every request here is one of exploration ([`Urgency::Exploration`]), the question
+//! who the account is among them.
 
 use crate::client::{Client, Failure};
 use crate::http::encoded;
@@ -46,11 +48,13 @@ pub const REMEMBERED: u64 = 15 * 60;
 const MOST: u32 = 50;
 const MOST_ALBUMS_OF_AN_ARTIST: u32 = 10;
 
-/// How many requests one page may take when the service's pages hold nothing that can be shown.
-const ROUNDS: usize = 20;
+/// How many requests one try at a page may take when the service's pages hold nothing that can be shown. A page
+/// that is not found within them is answered `timeout`, and the next try goes on where this one came to.
+const ROUNDS: usize = 5;
 
-/// Of how many playlists the entries are remembered at once.
+/// Of how many playlists the entries are remembered at once, and of how many pages how far a try came.
 const PLAYLISTS_REMEMBERED: usize = 50;
+const TRIES_REMEMBERED: usize = 200;
 
 /// A shelf of the account's library.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -406,30 +410,71 @@ fn unknown(failure: Failure) -> Error {
     }
 }
 
-/// The reader of one account's library.
+/// The entries of a playlist as far as they were listed without a gap.
+struct Listed {
+    /// When they were last used.
+    used: u64,
+    /// The place in the service's list of the first that is remembered.
+    from: usize,
+    /// For each entry of the service from there on, the item it gives, or none.
+    ids: Vec<Option<String>>,
+}
+
+/// The reader of one account's library. What it remembers is of that account, and is dropped when the account
+/// may have changed ([`Library::of`]).
 pub(crate) struct Library {
     client: Client,
+    /// The generation of the client what is remembered was learnt under.
+    generation: u64,
     /// The account's user as the service names an owner, once asked: none if the service did not say.
     user: Option<Option<String>>,
-    /// The containers asked for, by URI, with the time they were asked at.
+    /// The albums, shows and audiobooks asked for, by URI, with the time they were asked at.
     parents: HashMap<String, (u64, Parent)>,
-    /// The entries of playlists as far as they were listed, by the playlist's URI, with the time the first of
-    /// them was asked at: for each entry of the service the item it gives, or none.
-    listed: HashMap<String, (u64, Vec<Option<String>>)>,
+    /// The entries of playlists, by the playlist's URI.
+    listed: HashMap<String, Listed>,
+    /// How far a try at a page came that did not find it, by the list and the page's cursor, with the time.
+    tries: HashMap<String, (u64, String)>,
 }
 
 impl Library {
     pub(crate) fn new(client: Client) -> Self {
         Self {
+            generation: client.generation(),
             client,
             user: None,
             parents: HashMap::new(),
             listed: HashMap::new(),
+            tries: HashMap::new(),
         }
     }
 
-    pub(crate) fn client(&mut self) -> &mut Client {
-        &mut self.client
+    /// Makes the library that of the account as it is under `generation`: what was learnt under another, of an
+    /// account that may have been another, is dropped.
+    pub(crate) fn of(&mut self, generation: u64) {
+        if self.generation != generation {
+            self.generation = generation;
+            self.user = None;
+            self.parents.clear();
+            self.listed.clear();
+            self.tries.clear();
+        }
+    }
+
+    /// Where the next try at a page goes on, if an earlier one came somewhere.
+    fn came_to(&mut self, page: &str) -> Option<String> {
+        let now = self.now();
+        (self.tries).retain(|_, (tried, _)| now.saturating_sub(*tried) < REMEMBERED);
+        self.tries.get(page).map(|(_, reached)| reached.clone())
+    }
+
+    /// Remembers how far a try at a page came, and gives the answer for it: not come yet.
+    fn not_yet(&mut self, page: String, reached: String) -> Error {
+        if self.tries.len() >= TRIES_REMEMBERED {
+            self.tries.clear();
+        }
+        let now = self.now();
+        self.tries.insert(page, (now, reached));
+        Error::Timeout
     }
 
     fn ask(&mut self, path: &str) -> Result<Value, Failure> {
@@ -443,7 +488,7 @@ impl Library {
     /// The account's user, asked once.
     fn user(&mut self) -> Result<Option<String>, Error> {
         if self.user.is_none() {
-            self.user = Some(self.client.me()?.user);
+            self.user = Some(self.client.who(Urgency::Exploration)?.user);
         }
         Ok(self.user.clone().flatten())
     }
@@ -458,7 +503,8 @@ impl Library {
             thing => format!("/{}s/{key}", thing.word()),
         };
         let value = self.ask(&path).map_err(unknown)?;
-        if let Some(parent) = Parent::of(thing, &value) {
+        let holds = matches!(thing, Thing::Album | Thing::Show | Thing::Audiobook);
+        if let Some(parent) = Parent::of(thing, &value).filter(|_| holds) {
             let now = self.now();
             (self.parents).retain(|_, (asked, _)| now.saturating_sub(*asked) < REMEMBERED);
             self.parents.insert(parent.uri.clone(), (now, parent));
@@ -573,10 +619,7 @@ impl Library {
             }
             Thing::Playlist => self.entries(key, cursor, limit),
             // What is played holds nothing, and is asked for so that one the service does not have is said so.
-            Thing::Track | Thing::Episode => self.item(id).map(|_| ItemPage {
-                items: Vec::new(),
-                next: None,
-            }),
+            Thing::Track | Thing::Episode => self.item(id).map(|_| nothing()),
         }
     }
 
@@ -593,18 +636,16 @@ impl Library {
         named: bool,
         make: &dyn Fn(&Value) -> Option<Item>,
     ) -> Result<ItemPage, Error> {
-        let mut offset = match cursor {
-            None => 0,
-            Some(cursor) if cursor.chars().all(|c| c.is_ascii_digit()) => {
-                cursor.parse::<u64>().map_err(|_| Error::NotFound)?
-            }
-            Some(_) => return Err(Error::NotFound),
-        };
+        let start = offset_of(cursor)?;
         let limit = limit.min(most);
+        if limit == 0 {
+            return Ok(nothing());
+        }
+        let page = format!("{path}{start}");
+        let mut offset = (self.came_to(&page))
+            .and_then(|reached| reached.parse::<u64>().ok())
+            .map_or(start, |reached| reached.max(start));
         for _ in 0..ROUNDS {
-            if limit == 0 {
-                break;
-            }
             let answer = match self.ask(&format!("{path}limit={limit}&offset={offset}")) {
                 Ok(answer) => answer,
                 Err(failure) if named => return Err(unknown(failure)),
@@ -616,95 +657,119 @@ impl Library {
             offset = offset.saturating_add(listed.len() as u64);
             let items: Vec<Item> = listed.iter().filter_map(make).collect();
             if !items.is_empty() || !more {
+                self.tries.remove(&page);
                 return Ok(ItemPage {
                     items,
                     next: more.then(|| offset.to_string()),
                 });
             }
         }
-        Ok(ItemPage {
-            items: Vec::new(),
-            next: None,
-        })
+        // Nothing to show yet and more to ask: the list is not cut short here, the next try goes on.
+        Err(self.not_yet(page, offset.to_string()))
     }
 
     /// A page of a playlist's entries. A playlist may hold a track many times, and a list names an item once: an
-    /// entry is given where the playlist has it first. To know that on a later page the source remembers what the
-    /// entries before it were, and asks for them when it does not, as after [`REMEMBERED`] seconds, which costs a
-    /// request for every fifty entries before the page.
+    /// entry is given where the playlist has it first, as far as the entries before the page are remembered, which
+    /// they are while the playlist is read page after page. They are not asked for again when they are forgotten.
     fn entries(&mut self, key: &str, cursor: Option<&str>, limit: u32) -> Result<ItemPage, Error> {
-        let start = match cursor {
-            None => 0,
-            Some(cursor) if cursor.chars().all(|c| c.is_ascii_digit()) => {
-                cursor.parse::<usize>().map_err(|_| Error::NotFound)?
-            }
-            Some(_) => return Err(Error::NotFound),
-        };
-        let nothing = ItemPage {
-            items: Vec::new(),
-            next: None,
-        };
+        let start = usize::try_from(offset_of(cursor)?).map_err(|_| Error::NotFound)?;
         let limit = limit.min(MOST);
         if limit == 0 {
-            return Ok(nothing);
+            return Ok(nothing());
         }
         let uri = Thing::Playlist.uri(key);
         let now = self.now();
-        (self.listed).retain(|_, (asked, _)| now.saturating_sub(*asked) < REMEMBERED);
-        // What the service's entries before the page are, each by the item it gives or none.
-        let (asked, mut before) = self.listed.remove(&uri).unwrap_or((now, Vec::new()));
-        before.truncate(start);
+        let page = format!("{uri}#{start}");
+        let reached = (self.came_to(&page)).and_then(|reached| reached.parse::<usize>().ok());
+        // What is remembered is used if it reaches the page without a gap.
+        let mut listed = (self.listed.remove(&uri))
+            .filter(|listed| now.saturating_sub(listed.used) < REMEMBERED)
+            .filter(|listed| listed.from <= start && start <= listed.from + listed.ids.len())
+            .unwrap_or(Listed {
+                used: now,
+                from: start,
+                ids: Vec::new(),
+            });
+        listed.used = now;
+        // The page starts at its cursor, or where an earlier try at it came to.
+        let resumed = reached
+            .filter(|reached| *reached > start && *reached <= listed.from + listed.ids.len())
+            .unwrap_or(start);
+        listed.ids.truncate(resumed - listed.from);
         let mut items = Vec::new();
-        let mut next = None;
-        for _ in 0..ROUNDS.max(start / MOST as usize + ROUNDS) {
-            let offset = before.len();
-            let wanted = match start.checked_sub(offset) {
-                Some(missing) if missing > 0 => missing.min(MOST as usize),
-                _ => limit as usize,
-            };
+        let mut answer = None;
+        for _ in 0..ROUNDS {
+            let offset = listed.from + listed.ids.len();
             let path = format!(
-                "/playlists/{key}/items?additional_types=track,episode&limit={wanted}&offset={offset}"
+                "/playlists/{key}/items?additional_types=track,episode&limit={limit}&offset={offset}"
             );
-            let answer = match self.ask(&path) {
-                Ok(answer) => answer,
+            let value = match self.ask(&path) {
+                Ok(value) => value,
                 // The entries of a playlist the account neither owns nor collaborates on are not given.
-                Err(Failure::NotAllowed(_)) => return Ok(nothing),
-                Err(failure) => return Err(unknown(failure)),
+                Err(Failure::NotAllowed(_)) => {
+                    answer = Some(Ok(nothing()));
+                    break;
+                }
+                Err(failure) => {
+                    answer = Some(Err(unknown(failure)));
+                    break;
+                }
             };
-            let listed =
-                (answer.get("items").and_then(Value::as_array)).map_or(&[][..], Vec::as_slice);
-            let more = !listed.is_empty() && answer.get("next").is_some_and(Value::is_string);
-            for value in listed {
+            let entries =
+                (value.get("items").and_then(Value::as_array)).map_or(&[][..], Vec::as_slice);
+            let more = !entries.is_empty() && value.get("next").is_some_and(Value::is_string);
+            for value in entries {
                 let item = entry(value);
                 let id = item.as_ref().map(|item| item.external.clone());
-                let first = id.is_some() && !before.contains(&id);
-                before.push(id);
-                if let (Some(item), true) = (item, first && before.len() > start) {
-                    items.push(item);
-                }
+                let first = !listed.ids.contains(&id);
+                listed.ids.push(id);
+                items.extend(item.filter(|_| first));
             }
-            if before.len() > start && (!items.is_empty() || !more) || !more {
-                next = (more && before.len() > start).then(|| before.len().to_string());
+            if !items.is_empty() || !more {
+                let next = more.then(|| (listed.from + listed.ids.len()).to_string());
+                answer = Some(Ok(ItemPage {
+                    items: core::mem::take(&mut items),
+                    next,
+                }));
                 break;
             }
         }
-        if self.listed.len() < PLAYLISTS_REMEMBERED {
-            self.listed.insert(uri, (asked, before));
+        // What was learnt is kept whatever the answer is, in place of the playlist used longest ago.
+        let came_to = listed.from + listed.ids.len();
+        if self.listed.len() >= PLAYLISTS_REMEMBERED {
+            let oldest = (self.listed.iter())
+                .min_by_key(|(_, listed)| listed.used)
+                .map(|(uri, _)| uri.clone());
+            if let Some(oldest) = oldest {
+                self.listed.remove(&oldest);
+            }
         }
-        Ok(ItemPage { items, next })
+        self.listed.insert(uri, listed);
+        match answer {
+            Some(answer) => {
+                if answer.is_ok() {
+                    self.tries.remove(&page);
+                }
+                answer
+            }
+            None => Err(self.not_yet(page, came_to.to_string())),
+        }
     }
 
     /// A page of the artists the account follows, which the service pages by the last artist of the page before.
     fn followed(&mut self, cursor: Option<&str>, limit: u32) -> Result<ItemPage, Error> {
-        let mut after = match cursor {
-            Some(cursor) if !is_key(cursor) => return Err(Error::NotFound),
-            cursor => cursor.map(str::to_owned),
-        };
+        if cursor.is_some_and(|cursor| !is_key(cursor)) {
+            return Err(Error::NotFound);
+        }
         let limit = limit.min(MOST);
+        if limit == 0 {
+            return Ok(nothing());
+        }
+        let page = format!("following#{}", cursor.unwrap_or_default());
+        let mut after = (self.came_to(&page))
+            .filter(|reached| is_key(reached))
+            .or_else(|| cursor.map(str::to_owned));
         for _ in 0..ROUNDS {
-            if limit == 0 {
-                break;
-            }
             let from = (after.as_deref())
                 .map_or(String::new(), |after| format!("&after={}", encoded(after)));
             let path = format!("/me/following?type=artist&limit={limit}{from}");
@@ -718,15 +783,31 @@ impl Library {
                 .filter(|_| !listed.is_empty() && artists.get("next").is_some_and(Value::is_string))
                 .map(str::to_owned);
             let items: Vec<Item> = listed.iter().filter_map(artist).collect();
-            if !items.is_empty() || next.is_none() {
+            let Some(further) = next.clone().filter(|_| items.is_empty()) else {
+                self.tries.remove(&page);
                 return Ok(ItemPage { items, next });
-            }
-            after = next;
+            };
+            after = Some(further);
         }
-        Ok(ItemPage {
-            items: Vec::new(),
-            next: None,
-        })
+        Err(self.not_yet(page, after.unwrap_or_default()))
+    }
+}
+
+/// The place in a list a cursor names: none is the start, and anything but a number is no cursor of the source.
+fn offset_of(cursor: Option<&str>) -> Result<u64, Error> {
+    match cursor {
+        None => Ok(0),
+        Some(cursor) if !cursor.is_empty() && cursor.chars().all(|c| c.is_ascii_digit()) => {
+            cursor.parse().map_err(|_| Error::NotFound)
+        }
+        Some(_) => Err(Error::NotFound),
+    }
+}
+
+fn nothing() -> ItemPage {
+    ItemPage {
+        items: Vec::new(),
+        next: None,
     }
 }
 

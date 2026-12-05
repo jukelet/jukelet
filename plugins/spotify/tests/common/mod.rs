@@ -67,6 +67,8 @@ pub enum Route {
     Followed(Vec<Value>),
     /// A refusal.
     Refused(u16, Value),
+    /// This object, after so many milliseconds.
+    Slow(u64, Value),
 }
 
 /// The answer of a route to a request with this query.
@@ -88,6 +90,10 @@ fn routed(route: &Route, query: &str) -> Reply {
     };
     match route {
         Route::One(value) => json(200, &value.to_string()),
+        Route::Slow(millis, value) => {
+            std::thread::sleep(std::time::Duration::from_millis(*millis));
+            json(200, &value.to_string())
+        }
         Route::Refused(status, value) => json(*status, &value.to_string()),
         Route::Paged { items, most } => {
             let (Some(limit), Some(offset)) = (number("limit", 20), number("offset", 0)) else {
@@ -176,18 +182,24 @@ impl Host {
                 // and when there are none, as a thing the service does not have if the host has routes.
                 let asked = line.split(' ').nth(1).unwrap_or_default().to_owned();
                 let (path, query) = asked.split_once('?').unwrap_or((&asked, ""));
-                let routes = routes.lock().unwrap();
+                let (route, routes) = {
+                    let routes = routes.lock().unwrap();
+                    (routes.get(path).cloned(), !routes.is_empty())
+                };
                 let mut replies = replies.lock().unwrap();
-                let (status, lines, body) = match routes.get(path) {
-                    Some(route) => routed(route, query),
+                let (status, lines, body) = match route {
+                    Some(route) => {
+                        drop(replies);
+                        routed(&route, query)
+                    }
                     None if !replies.is_empty() => replies.remove(0),
-                    None if !routes.is_empty() => json(
+                    None if routes => json(
                         404,
                         "{\"error\":{\"status\":404,\"message\":\"made up: no such thing\"}}",
                     ),
                     None => json(500, "{\"error\":\"the test told the host no answer\"}"),
                 };
-                drop((routes, replies));
+
                 let mut answer = format!(
                     "HTTP/1.1 {status} Said\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n",
                     body.len()
