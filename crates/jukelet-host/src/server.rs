@@ -41,7 +41,7 @@ use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, post};
-use jukelet_api::account::{BeginSignIn, FinishSignIn, Notices};
+use jukelet_api::account::{BeginSignIn, FinishSignIn, Notices, SignOut};
 use jukelet_api::behaviour::Explain;
 use jukelet_api::config::{Change, Overrides};
 use jukelet_api::error::{Error, ErrorKind};
@@ -124,6 +124,7 @@ enum Ask {
         FinishSignIn,
         oneshot::Sender<Result<serde_json::Value, Error>>,
     ),
+    SignOut(SignOut, oneshot::Sender<Result<serde_json::Value, Error>>),
     AccountNotices(oneshot::Sender<Result<serde_json::Value, Error>>),
     ConfigChange(Change, oneshot::Sender<Result<(), Error>>),
     ConfigOverrides(oneshot::Sender<Result<serde_json::Value, Error>>),
@@ -465,6 +466,7 @@ fn run(
             Ok(Ask::BeginSignIn(begin, answer)) => {
                 drop(answer.send(node.begin_sign_in(&begin).map(json)))
             }
+            Ok(Ask::SignOut(out, answer)) => drop(answer.send(node.sign_out(&out).map(json))),
             Ok(Ask::FinishSignIn(finish, answer)) => {
                 drop(answer.send(node.finish_sign_in(&finish).map(json)))
             }
@@ -777,6 +779,12 @@ async fn command(State(api): State<Api>, Path(name): Path<String>, body: Bytes) 
         },
         BeginSignIn::NAME => match serde_json::from_slice::<BeginSignIn>(&body) {
             Ok(begin) => answer(&api, |reply| Ask::BeginSignIn(begin, reply))
+                .await
+                .into_response_or_error(),
+            Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
+        },
+        SignOut::NAME => match serde_json::from_slice::<SignOut>(&body) {
+            Ok(out) => answer(&api, |reply| Ask::SignOut(out, reply))
                 .await
                 .into_response_or_error(),
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),

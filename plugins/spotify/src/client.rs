@@ -198,8 +198,8 @@ impl Granted {
 /// What tokens that are kept are of.
 #[derive(Debug, Clone, Copy)]
 enum Tokens {
-    /// A sign-in of this number that was just finished.
-    SignIn(u64),
+    /// A sign-in that was just finished, with the number the client began it under, if it began it.
+    SignIn(Option<u64>),
     /// A renewal that began under this generation.
     Renewed(u64),
 }
@@ -339,7 +339,7 @@ impl Client {
         // The generation changes and is compared with the state held, so that who reads the generation and
         // then the tokens never has the tokens of the account before under the new number.
         match of {
-            Tokens::SignIn(number) if number != state.sign_in => return false,
+            Tokens::SignIn(Some(number)) if number != state.sign_in => return false,
             Tokens::SignIn(_) => {
                 self.generation.fetch_add(1, Ordering::SeqCst);
             }
@@ -372,7 +372,7 @@ impl Client {
         let mut pending = crate::sign_in::begin(&self.app, &self.hosts, verifier, state);
         let mut state = self.state();
         state.sign_in += 1;
-        pending.number = state.sign_in;
+        pending.number = Some(state.sign_in);
         pending
     }
 
@@ -403,6 +403,10 @@ impl Client {
             return None;
         }
         self.generation.fetch_add(1, Ordering::SeqCst);
+        // A sign-out ends a sign-in that is under way as well: what the service gives for it is not kept.
+        if generation.is_none() {
+            state.sign_in += 1;
+        }
         state.unsaved = None;
         state.refused = None;
         let cleared = state.store.clear(&self.account);

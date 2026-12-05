@@ -29,6 +29,7 @@ Usage: jukelet config check <configuration> [--managed <file>]
        jukelet rules log [--station <station>] [--rule <rule>] [--node <host:port>]
        jukelet accounts notices [--node <host:port>]
        jukelet accounts sign-in <source> <account> [--node <host:port>]
+       jukelet accounts sign-out <source> <account> [--node <host:port>]
        jukelet accounts spotify-app [--source <source>] [--node <host:port>]
        jukelet --version
 
@@ -52,6 +53,9 @@ Usage: jukelet config check <configuration> [--managed <file>]
                  Sign an account of a source in: prints the address to open in a browser and asks for the
                  address the browser is sent back to, which is read from the terminal and not from the
                  command line.
+  accounts sign-out
+                 Sign an account of a source out on the node: what the node keeps of its sign-in is taken
+                 away. Do this before an account or its source is taken out of the configuration.
   accounts spotify-app
                  Walk through the registration of the household's app at Spotify, with the values to paste,
                  and check that the node runs the source (default key: spotify) with it.
@@ -98,6 +102,11 @@ enum Command {
         node: String,
     },
     SignIn {
+        source: String,
+        account: String,
+        node: String,
+    },
+    SignOut {
         source: String,
         account: String,
         node: String,
@@ -185,8 +194,8 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
         Some("accounts") => {
             let action = arguments
                 .next()
-                .ok_or("accounts needs one of: notices, sign-in, spotify-app")?;
-            if !["notices", "sign-in", "spotify-app"].contains(&action) {
+                .ok_or("accounts needs one of: notices, sign-in, sign-out, spotify-app")?;
+            if !["notices", "sign-in", "sign-out", "spotify-app"].contains(&action) {
                 return Err(format!("there is no command 'accounts {action}'"));
             }
             let (mut names, mut source, mut node) =
@@ -209,20 +218,26 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
                 }
             }
             let takes = match action {
-                "sign-in" => 2,
+                "sign-in" | "sign-out" => 2,
                 _ => 0,
             };
             if names.len() != takes {
                 return Err(match action {
-                    "sign-in" => "accounts sign-in takes a source and an account, as: jukelet accounts sign-in \
-                                  spotify family"
-                        .into(),
+                    "sign-in" | "sign-out" => format!(
+                        "accounts {action} takes a source and an account, as: jukelet accounts {action} spotify \
+                         family"
+                    ),
                     _ => format!("accounts {action} has no argument '{}'", names[0]),
                 });
             }
             let mut names = names.into_iter();
             Ok(match (action, names.next(), names.next()) {
                 ("sign-in", Some(source), Some(account)) => Command::SignIn {
+                    source,
+                    account,
+                    node,
+                },
+                ("sign-out", Some(source), Some(account)) => Command::SignOut {
                     source,
                     account,
                     node,
@@ -357,6 +372,11 @@ fn main() -> ExitCode {
             &mut std::io::stdin().lock(),
             &mut std::io::stdout(),
         ),
+        Ok(Command::SignOut {
+            source,
+            account,
+            node,
+        }) => accounts::sign_out(&node, &source, &account),
         Ok(Command::SpotifyApp { source, node }) => accounts::spotify_app(
             &node,
             &source,
@@ -417,12 +437,27 @@ mod tests {
                 node: "127.0.0.1:7878".into()
             })
         );
+        assert_eq!(
+            command("accounts sign-out spotify kids"),
+            Ok(Command::SignOut {
+                source: "spotify".into(),
+                account: "kids".into(),
+                node: "127.0.0.1:7878".into()
+            })
+        );
+        assert_eq!(
+            command("accounts sign-out spotify"),
+            Err(
+                "accounts sign-out takes a source and an account, as: jukelet accounts sign-out spotify family"
+                    .into()
+            )
+        );
         assert!(command("accounts sign-in spotify").is_err());
         assert!(command("accounts notices spotify").is_err());
         assert!(command("accounts sign-in spotify family --source x").is_err());
         assert_eq!(
-            command("accounts sign-out"),
-            Err("there is no command 'accounts sign-out'".into())
+            command("accounts forget"),
+            Err("there is no command 'accounts forget'".into())
         );
         assert_eq!(
             command("config check home.d"),

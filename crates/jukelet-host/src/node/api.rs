@@ -6,7 +6,7 @@
 use super::Node;
 use jukelet_api::account::{
     BeginSignIn, BringBack, FinishSignIn, Notice, NoticeKind, Noticed, SignInBegun, SignInFinished,
-    SignInState,
+    SignInState, SignOut,
 };
 use jukelet_api::behaviour::{Explain, Explained, Found};
 use jukelet_api::config::{Change, Overridden};
@@ -999,6 +999,31 @@ impl Node {
         }
     }
 
+    /// `account.sign-out`: has the source forget the sign-in of an account. The account is signed out even when
+    /// the source could not take away what it kept, which is then the refusal; the node asks its sources at its
+    /// next step either way.
+    pub fn sign_out(&mut self, out: &SignOut) -> Result<(), Error> {
+        use jukelet_plugin_api::types::Error as PluginError;
+        let (source, account) = (&out.source, &out.account);
+        let ended = self.account_of(source, account)?.end_auth(account.clone());
+        if let Err(error @ (PluginError::NotSupported | PluginError::NotFound)) = &ended {
+            return Err(unavailable_for(source, "sign an account out", error));
+        }
+        self.accounts_now = true;
+        (self.log).push(format!(
+            "the account '{account}' of the source '{source}' was signed out"
+        ));
+        ended.map_err(|error| Error {
+            kind: ErrorKind::Unavailable,
+            message: format!(
+                "the account '{account}' of the source '{source}' is signed out, and what was kept of its \
+                 sign-in could not be taken away yet: {}",
+                said_of(&error)
+            ),
+            reason: Some("not-forgotten".into()),
+        })
+    }
+
     /// `account.notices`: the accounts that are not signed in, those whose sign-in runs out within three weeks, as
     /// far as their source knows and a synchronised clock says, and those whose sign-in the source could not keep.
     pub fn account_notices(&self) -> Noticed {
@@ -1533,37 +1558,55 @@ mod moments {
     }
 }
 
-/// The error of a series the configuration does not have.
-/// Why a source could not do what the API asked of it, by what its plugin answered.
+/// What a plugin's error says, in words for a person.
+fn said_of(error: &jukelet_plugin_api::types::Error) -> String {
+    use jukelet_plugin_api::types::Error as PluginError;
+    match error {
+        PluginError::Unreachable(said) => format!("its service cannot be reached: {said}"),
+        PluginError::AuthorisationNeeded => "its account is not signed in".into(),
+        PluginError::RateLimited(seconds) => format!("its service asks to wait {seconds} s"),
+        PluginError::NotFound => "it does not have that".into(),
+        PluginError::NotSupported => "it cannot do that".into(),
+        PluginError::NotPlayable(said)
+        | PluginError::InvalidConfiguration(said)
+        | PluginError::Other(said) => said.clone(),
+        PluginError::DeviceGone => "its device is gone".into(),
+        PluginError::Timeout => "it did not answer in time".into(),
+    }
+}
+
+/// Why a source could not do what the API asked of it for an account, by what its plugin answered. An account
+/// the plugin does not have is a mistake of the request, as one the configuration does not have is; the rest is
+/// the source being unable now.
 fn unavailable_for(
     source: &ConfigKey,
     what: &str,
     error: &jukelet_plugin_api::types::Error,
 ) -> Error {
     use jukelet_plugin_api::types::Error as PluginError;
-    let (reason, why) = match error {
-        PluginError::NotSupported => ("not-supported", "its plugin has no sign-in".to_owned()),
+    let (kind, reason, why) = match error {
+        PluginError::NotSupported => (
+            ErrorKind::Unavailable,
+            "not-supported",
+            "its plugin has no sign-in".to_owned(),
+        ),
         PluginError::NotFound => (
+            ErrorKind::Validation,
             "unknown-account",
             "its plugin does not have the account".to_owned(),
         ),
-        PluginError::Unreachable(said) => (
-            "unreachable",
-            format!("its service cannot be reached: {said}"),
-        ),
-        PluginError::RateLimited(seconds) => (
-            "rate-limited",
-            format!("its service asks to wait {seconds} s"),
-        ),
-        other => ("failed", format!("{other:?}")),
+        PluginError::Unreachable(_) => (ErrorKind::Unavailable, "unreachable", said_of(error)),
+        PluginError::RateLimited(_) => (ErrorKind::Unavailable, "rate-limited", said_of(error)),
+        other => (ErrorKind::Unavailable, "failed", said_of(other)),
     };
     Error {
-        kind: ErrorKind::Unavailable,
+        kind,
         message: format!("the source '{source}' cannot {what}: {why}"),
         reason: Some(reason.into()),
     }
 }
 
+/// The error of a series the configuration does not have.
 fn no_series(series: &ConfigKey) -> Error {
     Error {
         kind: ErrorKind::Validation,

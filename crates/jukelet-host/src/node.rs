@@ -398,6 +398,10 @@ impl Source for Watched {
         self.inner.continue_auth(account, input)
     }
 
+    fn end_auth(&mut self, account: String) -> Result<(), PluginError> {
+        self.inner.end_auth(account)
+    }
+
     fn tree(&mut self) -> Option<&mut dyn jukelet_plugin_api::tree_provider::TreeProvider> {
         match self.inner.tree() {
             Some(_) => Some(self),

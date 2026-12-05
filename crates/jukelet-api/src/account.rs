@@ -94,6 +94,26 @@ pub enum SignInState {
     SignedIn,
 }
 
+/// `account.sign-out`: signs an account out on the node. Its source forgets what it keeps of the sign-in, a sign-in
+/// under way for the account is over, and its tiles say "authorisation needed" until someone signs in again. An
+/// account that is not signed in is no failure. The service is not asked: what the person agreed to there stays
+/// until they take it back there. Refused as `account.sign-in.begin` is; `unavailable` with `not-forgotten` says
+/// that the account is signed out and that what was kept of it could not be taken away yet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct SignOut {
+    #[schemars(with = "String")]
+    pub source: ConfigKey,
+    /// The account's key in the configuration.
+    pub account: String,
+}
+
+impl Operation for SignOut {
+    const NAME: &'static str = "account.sign-out";
+    const KIND: Kind = Kind::Command;
+    type Output = ();
+}
+
 /// `account.notices`: what the node has to say about the accounts of its sources, for a person to act on.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]

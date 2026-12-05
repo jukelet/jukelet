@@ -527,6 +527,51 @@ fn a_sign_in_that_is_not_kept_or_is_due_is_given_notice_of() {
         kinds(&node),
         [("kids".to_owned(), "authorisation-needed".to_owned())]
     );
+    // Signed out through the API, an account waits for a sign-in as one whose sign-in ran out does, and a sign-in
+    // that was begun for it is over. An account that is not signed in is signed out without a failure.
+    let out = |account: &str| jukelet_api::account::SignOut {
+        source: "streaming".parse().unwrap(),
+        account: account.into(),
+    };
+    plugins.accounts.sign_in("kids");
+    node.advance(ACCOUNTS_EVERY);
+    node.take_log();
+    let begin = BeginSignIn {
+        source: "streaming".parse().unwrap(),
+        account: "kids".into(),
+    };
+    node.begin_sign_in(&begin).unwrap();
+    for _ in 0..2 {
+        assert_eq!(node.sign_out(&out("kids")), Ok(()));
+    }
+    node.advance(Duration::from_millis(100));
+    assert_eq!(
+        node.take_log(),
+        [
+            "a sign-in of the account 'kids' of the source 'streaming' was begun",
+            "the account 'kids' of the source 'streaming' was signed out",
+            "the account 'kids' of the source 'streaming' was signed out",
+            "the account 'kids' of the source 'streaming' is not signed in: its tiles say so, and play again once \
+             it is",
+        ]
+    );
+    assert_eq!(
+        kinds(&node),
+        [("kids".to_owned(), "authorisation-needed".to_owned())]
+    );
+    let finish = FinishSignIn {
+        source: "streaming".parse().unwrap(),
+        account: "kids".into(),
+        answer: Accounts::answer("kids"),
+    };
+    let refused = node.finish_sign_in(&finish).unwrap_err();
+    assert_eq!(refused.reason.as_deref(), Some("not-begun"));
+    let guests = node.sign_out(&out("guests")).unwrap_err();
+    assert_eq!(
+        (guests.kind, guests.reason.as_deref()),
+        (ErrorKind::Validation, Some("unknown-account"))
+    );
+
     // A clock that is not synchronised says nothing of the days a sign-in has left.
     plugins.accounts.sign_in("kids");
     node.use_clock(Box::new(Unset));

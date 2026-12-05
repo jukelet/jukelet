@@ -1750,4 +1750,40 @@ fn a_sign_in_begun_again_takes_the_place_of_one_that_is_being_checked() {
         Err(AuthError::NotTheAnswer(_))
     ));
     drop(third);
+
+    // Signed out, the account's tokens are forgotten and it waits for a sign-in; what was begun is over. A second
+    // sign-out is no failure, and an account the source does not have is not signed out.
+    for _ in 0..2 {
+        assert_eq!(source.end_auth(kids()), Ok(()));
+    }
+    assert!(world.store.kept().is_none());
+    assert!(!source.accounts().unwrap()[0].authorised);
+    assert_eq!(
+        source.continue_auth(kids(), back(&second.open, "made-up-two")),
+        Err(AuthError::NotBegun)
+    );
+    assert_eq!(source.end_auth("nobody".into()), Err(Error::NotFound));
+
+    // A sign-out while the service is asked about a sign-in ends that sign-in too: its tokens are not kept.
+    let begun = source.begin_auth(kids()).unwrap();
+    let held = world.api.hold();
+    world.api.will_say(tokens_of('c'));
+    assert_eq!(
+        source.continue_auth(kids(), back(&begun.open, "made-up-three")),
+        Err(AuthError::Failed(Error::Timeout))
+    );
+    until("the token endpoint to be asked", || {
+        (token_requests() == 3).then_some(())
+    });
+    assert_eq!(source.end_auth(kids()), Ok(()));
+    held.let_go();
+    let after = until("the check to end", || {
+        match source.continue_auth(kids(), back(&begun.open, "made-up-three")) {
+            Err(AuthError::Failed(Error::Timeout)) => None,
+            outcome => Some(outcome),
+        }
+    });
+    assert_eq!(after, Err(AuthError::NotBegun));
+    assert!(world.store.kept().is_none());
+    assert!(!source.accounts().unwrap()[0].authorised);
 }

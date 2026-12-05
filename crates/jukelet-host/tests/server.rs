@@ -774,6 +774,15 @@ fn the_server_serves_the_sign_in_of_an_account_and_the_notices() {
         (finish.status, finish.json()["reason"].as_str()),
         (400, Some("unknown-account"))
     );
+    let out = post(
+        at,
+        "/api/v1/commands/account.sign-out",
+        json!({ "source": "catalogue", "account": "family" }),
+    );
+    assert_eq!(
+        (out.status, out.json()["reason"].as_str()),
+        (400, Some("unknown-account"))
+    );
     // A body that cannot be read is not said back: it may hold what a person brought from a sign-in.
     let malformed = post(
         at,
