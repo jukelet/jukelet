@@ -963,8 +963,9 @@ profiles:
 - The source `spotify` (row B2 of `plan-0.4.md`, 2026-12-05) is the first with accounts at a service. Its settings
   are `client-id`, the client ID of the app the household registered with the service; `redirect`, the redirect
   address registered for that app, `http://127.0.0.1:8721/jukelet` without it (D173); and `audiobooks`, `true` where
-  the account's market has audiobooks, `false` without it (D177). Any other setting is refused, a client secret among
-  them: the sign-in needs none. The source needs at least one account. Its instance is made again when its plugin,
+  the account's market has audiobooks, `false` without it (D177); it is one setting for every account of the source,
+  so a household whose accounts differ in that sees an empty shelf for some. Any other setting is refused, a client
+  secret among them: the sign-in needs none. The source needs at least one account. Its instance is made again when its plugin,
   its settings, the keys of its accounts or its default account change, not when a label does.
 
   ```yaml
