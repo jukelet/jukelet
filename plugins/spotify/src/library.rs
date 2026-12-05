@@ -120,6 +120,7 @@ impl Shelf {
             released: None,
             // A shelf is the plugin's own and is never played.
             policy: ContentPolicy::default(),
+            cache_for: None,
             ancestors: Vec::new(),
         }
     }
@@ -252,6 +253,7 @@ fn released(value: &Value) -> Option<i64> {
 /// An item of the service with what every kind has; the kind's own is set by its maker.
 fn item(thing: Thing, value: &Value, kind: ItemKind) -> Option<Item> {
     Some(Item {
+        cache_for: None,
         external: thing.uri(key(value)?),
         title: name(value)?.to_owned(),
         subtitle: None,
@@ -263,7 +265,10 @@ fn item(thing: Thing, value: &Value, kind: ItemKind) -> Option<Item> {
         number: None,
         released: None,
         // The service's content is never played with another sound over it (ADR 0021, Q-01).
-        policy: ContentPolicy { no_overlap: true },
+        policy: ContentPolicy {
+            no_overlap: true,
+            ..ContentPolicy::default()
+        },
         ancestors: Vec::new(),
     })
 }

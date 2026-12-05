@@ -3759,6 +3759,10 @@ impl Node {
         let mut released = BTreeMap::new();
         for entry in listed {
             self.titles.insert(entry.item.id, entry.item.title.clone());
+            // Its picture is fetched later and kept for as long as its source lets the entry be kept.
+            if let Some(cache) = &self.cache {
+                cache.lifetime(entry.item.id, entry.cache_for);
+            }
             let url = BTreeMap::from([(entry.item.id, entry.artwork_url)]);
             self.learn_artwork_urls(url);
             self.entries_at
@@ -5880,6 +5884,7 @@ fn describe(
         match described {
             Ok((described, forms)) => {
                 let described_artwork = described.artwork.clone();
+                let cache_for = described.cache_for;
                 let forms = forms.iter().filter_map(|form| match domain_form(form) {
                     Ok(form) => Some(form),
                     Err(reason) => {
@@ -5913,7 +5918,7 @@ fn describe(
                     },
                 );
                 if let Some(cache) = cache
-                    && let Err(error) = cache.keep(&described, now)
+                    && let Err(error) = cache.keep_for(&described, cache_for, now)
                     && cache.first_failure()
                 {
                     unwritten = Some(error);
@@ -6508,6 +6513,7 @@ fn listed_entry(
         external: entry.external,
         number: (entry.number).map(|number| (number.disc, number.track)),
         released: entry.released,
+        cache_for: entry.cache_for,
     }
 }
 
@@ -6805,9 +6811,12 @@ fn span(ms: u64) -> String {
     }
 }
 
-/// What a source asks of how an item is played, as the core takes it.
+/// What a source asks of how an item is played and shown, as the core takes it.
 fn policy(policy: jukelet_plugin_api::types::ContentPolicy) -> jukelet_domain::item::Policy {
     jukelet_domain::item::Policy {
         no_overlap: policy.no_overlap,
+        no_alarm: policy.no_alarm,
+        metadata_required: policy.metadata_required,
+        artwork_as_given: policy.artwork_as_given,
     }
 }

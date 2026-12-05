@@ -30,20 +30,33 @@ pub struct Item {
     /// When the item was released, in seconds since 1970 in UTC, as an episode's feed says: a series orders by it
     /// (F-PRG-8).
     pub released: Option<i64>,
-    /// What the source asks of how the item is played (contract 0.7).
+    /// What the source asks of how the item is played and shown (contract 0.7, 0.11).
     pub policy: ContentPolicy,
+    /// How long the host may keep what the source said of the item, and its picture, where they outlive the program,
+    /// in seconds (contract 0.11): none for as long as the host keeps anything, and zero for not at all. A service
+    /// whose terms allow temporary caching only says how long that is. The host may keep it for less.
+    pub cache_for: Option<u32>,
     /// The containers the source keeps the item in, the nearest first, as the folders above a file are: the same
     /// wherever the item is listed, and empty for an item that is in none, as a radio station that many categories
     /// list is (contract 0.8).
     pub ancestors: Vec<ExternalId>,
 }
 
-/// What a source asks of how its content is played, as its service's terms require (ADR 0021, Q-01).
+/// What a source asks of how its content is played and shown, as its service's terms require (ADR 0021, Q-01). A
+/// source that asks for nothing leaves every one false, as the default does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ContentPolicy {
     /// No other sound may be heard over the content, as the Spotify Developer Policy asks: an announcement over it
     /// ends it, plays alone, and plays it again from where it was, never mixed with it or over it lowered.
     pub no_overlap: bool,
+    /// The content may not be used as an alarm: nothing plays it by itself at a set time (contract 0.11).
+    pub no_alarm: bool,
+    /// What plays must be named where it is shown, with what the source says of it: its title and whose it is
+    /// (contract 0.11).
+    pub metadata_required: bool,
+    /// The item's picture is shown as the source gives it: whole, not cut to a shape and with nothing drawn over it,
+    /// so that marks of state go beside it (contract 0.11).
+    pub artwork_as_given: bool,
 }
 
 /// The disc and the track of an item in its album. An item without a disc is on the first: one whose album has a

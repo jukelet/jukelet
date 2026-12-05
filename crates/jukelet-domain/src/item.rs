@@ -29,12 +29,20 @@ pub struct Item {
     pub ancestors: Vec<ItemId>,
 }
 
-/// What a source asks of how its content is played, as its service's terms require (ADR 0021, Q-01).
+/// What a source asks of how its content is played and shown, as its service's terms require (ADR 0021, Q-01).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Policy {
     /// No other sound may be heard over it: an announcement over it ends it, plays alone, and plays it again from
     /// where it was, never mixed with it or over it lowered.
     pub no_overlap: bool,
+    /// It may not be used as an alarm: nothing plays it by itself at a set time. Carried for the rule that refuses
+    /// such a play; nothing reads it yet.
+    pub no_alarm: bool,
+    /// What plays must be named where it is shown, with its title and whose it is. Carried; nothing reads it yet.
+    pub metadata_required: bool,
+    /// Its picture is shown as the source gives it: whole, not cut to a shape and with nothing drawn over it. Carried
+    /// for the tile that draws it so; nothing reads it yet.
+    pub artwork_as_given: bool,
 }
 
 /// What kind of thing an item is (`docs/domain-model.md`, section 2). Behaviours are set by item type (ADR 0010,

@@ -103,6 +103,56 @@ fn s16_a_restart_without_the_sources_shows_the_tiles_as_the_cache_kept_them() {
     assert_eq!(key(0, 1), drawn(None, "Radio", Live::Idle));
 }
 
+/// The catalogue of a service whose terms allow temporary caching only: an episode that may be kept for an hour, and
+/// an album that may not be kept at all.
+fn kept_for_a_while() -> SimulatedSource {
+    SimulatedSource::new(vec![
+        Entry::folder(
+            "sam",
+            "Strażak Sam",
+            vec![
+                Entry::track("sam/1", "Wielki pożar", stream("http://files/sam-1.mp3"))
+                    .kept_for(3600),
+            ],
+        ),
+        Entry::track(
+            "trojka",
+            "Trójka",
+            stream("https://stream.example/trojka.aac"),
+        ),
+        Entry::track("album", "Kind of Blue", stream("http://files/album.flac")).kept_for(0),
+    ])
+}
+
+/// What a source says may not be kept is not in the cache after a restart, and what the cache held of it before is
+/// removed; what may be kept for a while is there within that while (D90, `cache-for` of contract 0.11).
+#[test]
+fn what_a_source_lets_be_kept_for_no_time_is_not_kept() {
+    let folder = folder("cache-for");
+    // Kept once by the cache's own rule, as before the service's terms were known.
+    let first = Simulators::default();
+    drop(node(&folder, &first));
+    let files = || {
+        std::fs::read_dir(folder.join("cache/items"))
+            .unwrap()
+            .count()
+    };
+    assert_eq!(files(), 3);
+    let second = Simulators::default();
+    second.changed.set(Some(kept_for_a_while));
+    drop(node(&folder, &second));
+    assert_eq!(files(), 2, "the album's file is removed");
+
+    let plugins = Simulators::default();
+    plugins.offline.set(true);
+    let _node = node(&folder, &plugins);
+    let surface = plugins.surface.borrow().clone().unwrap();
+    let key = |row, column| surface.borrow().image("deck", row, column).cloned();
+    assert_eq!(key(0, 0), offline_with(Some("🚒"), "Wielki pożar"));
+    // The album has no title of its source's: its placement gives none, and the cache kept none.
+    assert_ne!(key(0, 2), offline_with(None, "Kind of Blue"));
+}
+
 /// An item that came from the cache stays offline, and asked for again, while its source is away, even when its file
 /// is gone meanwhile (found by the second review of A3).
 #[test]

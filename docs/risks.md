@@ -186,8 +186,8 @@ What this means for the project, as technical constraints (section 11 leaves the
   of 0.3 asks the source again behind what it shows and drops what was not used for 30 days; a lifetime that the
   plugin states bounds how long an entry may be shown without having been confirmed.
 - A tile of a Spotify item is its cover with marks drawn over it (badges, the label's bar) and cut to the key:
-  F-TILE-1 and F-TILE-3 meet the tip on artwork, and a key has no link. A flag of the kind "artwork as given" does
-  not exist; whether one is needed is the owner's to decide with Q-01.
+  F-TILE-1 and F-TILE-3 meet the tip on artwork, and a key has no link. The flag "artwork as given" is in the plugin
+  contract since 0.11 (D169 of `plan-0.4.md`); the tile that draws a picture so is not built.
 - Policy III.5 and the "Approved Devices" of the terms were not before the owner when Q-01 was decided. They do
   not change what the plugin can technically do, and the mitigation below is unchanged; they are put to the owner
   as an input to Q-01 (`open-questions.md`, section 1.1).

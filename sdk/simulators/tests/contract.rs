@@ -76,6 +76,7 @@ fn catalogue() -> Vec<Node> {
         ),
         // An album that can be played as a whole and opened.
         Node {
+            cache_for: None,
             id: "album".into(),
             title: "Kind of Blue".into(),
             forms: vec![
@@ -939,4 +940,36 @@ fn a_simulated_source_has_a_library_for_each_account() {
         roots(&mut source, "family"),
         Ok(vec!["Mixes".into(), "News".into()])
     );
+}
+
+/// What a service's terms ask of an item is said with the item wherever it is described (contract 0.11): how it is
+/// played and shown, and for how long a host may keep it.
+#[test]
+fn a_simulated_source_says_what_the_terms_of_its_service_ask() {
+    use jukelet_plugin_api::source::Source as _;
+    let terms = jukelet_plugin_api::types::ContentPolicy {
+        no_overlap: true,
+        no_alarm: true,
+        metadata_required: true,
+        artwork_as_given: true,
+    };
+    let mut source = SimulatedSource::new(vec![Node::folder(
+        "album",
+        "An album",
+        vec![
+            Node::track("album/1", "First", stream("http://files/1.mp3"))
+                .with_policy(terms)
+                .kept_for(24 * 3600),
+            Node::track("album/2", "Second", stream("http://files/2.mp3")).kept_for(0),
+        ],
+    )]);
+    source::check(&mut source, "no-such-item");
+    let first = source.get("album/1".into(), None).unwrap();
+    assert_eq!((first.policy, first.cache_for), (terms, Some(24 * 3600)));
+    let second = source.get("album/2".into(), None).unwrap();
+    assert_eq!(second.policy, Default::default());
+    assert_eq!(second.cache_for, Some(0));
+    // An item that says nothing asks for nothing, and is kept by the host's own rule.
+    let album = source.get("album".into(), None).unwrap();
+    assert_eq!((album.policy, album.cache_for), (Default::default(), None));
 }
