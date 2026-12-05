@@ -16,8 +16,11 @@ use jukelet_plugin_spotify::Spotify;
 use jukelet_plugin_spotify::client::Client;
 use jukelet_plugin_spotify::library::REMEMBERED;
 use jukelet_plugin_spotify::limits::{Budget, Limits, WINDOW};
+use jukelet_plugin_spotify::pkce;
+use jukelet_plugin_spotify::sign_in::begin;
 use jukelet_plugin_spotify::sign_in::{App, Hosts, REDIRECT};
 use jukelet_plugin_spotify::tokens::{Kept, TokenStore};
+use jukelet_plugin_spotify::tree_of;
 use serde_json::{Value, json as object};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -624,28 +627,35 @@ fn a_playlist_opens_only_where_the_service_gives_its_entries() {
     assert_eq!(titles(&page.items), ["Made-up Track 11"]);
     assert_eq!(page.next.as_deref(), Some("4"));
 
-    // A later page asked for when the pages before it are no longer remembered: the entries before it are asked
-    // for first, so that a track the playlist holds twice is still given once, where it is first.
-    world.later(REMEMBERED);
-    let asked = world.api.asked().len();
-    let later = Page {
-        cursor: Some("1".into()),
+    // Read page after page, a track the playlist holds twice is given once, where it is first.
+    let later = |cursor: &str| Page {
+        cursor: Some(cursor.into()),
         limit: 50,
     };
-    let page = source
-        .children("spotify:playlist:madeUpList1".into(), later)
-        .unwrap();
+    let id = || "spotify:playlist:madeUpList1".to_owned();
+    assert_eq!(
+        titles(&source.children(id(), first(1)).unwrap().items),
+        ["Made-up Track 11"]
+    );
+    let page = source.children(id(), later("1")).unwrap();
     assert_eq!(
         titles(&page.items),
         ["Made-up Episode 1", "Made-up Track 21"]
     );
     assert_eq!(page.next, None);
+
+    // A later page asked for when the pages before it are forgotten costs one request, not one for every fifty
+    // entries before it; a track that was on a forgotten page may then be listed once more.
+    world.later(REMEMBERED);
+    let asked = world.api.asked().len();
+    let page = source.children(id(), later("3")).unwrap();
+    assert_eq!(
+        titles(&page.items),
+        ["Made-up Track 11", "Made-up Episode 1", "Made-up Track 21"]
+    );
     assert_eq!(
         world.api.asked()[asked..],
-        [
-            "/v1/playlists/madeUpList1/items?additional_types=track,episode&limit=1&offset=0",
-            "/v1/playlists/madeUpList1/items?additional_types=track,episode&limit=50&offset=1",
-        ]
+        ["/v1/playlists/madeUpList1/items?additional_types=track,episode&limit=50&offset=3"]
     );
 
     // A refusal of the entries is a playlist without a list, not a failure.
@@ -895,10 +905,10 @@ fn what_the_service_said_is_remembered_for_a_while_and_then_asked_again() {
         "Made-up Track, renamed"
     );
 
-    // After a sign-in, which may be of another account, nothing that was said before is given.
+    // Told to forget, the source gives nothing that was said before, and asks for the album too.
     source.forget_answers();
     listed(&mut source, "spotify:album:madeUpAlbum1");
-    assert_eq!(world.api.asked().len(), 5);
+    assert_eq!(world.api.asked().len(), 6);
 }
 
 #[test]
@@ -999,4 +1009,333 @@ fn screens_do_not_take_the_requests_of_playback() {
     // When the window has passed the shelf is listed.
     world.later(WINDOW);
     assert_eq!(listed(&mut source, "library/shows").len(), 1);
+}
+
+#[test]
+fn a_deep_page_of_a_long_playlist_costs_one_request() {
+    let api = service();
+    let entries: Vec<Value> = (0..1200)
+        .map(|number| object!({"is_local": false, "item": whole(track(1000 + number), album(1))}))
+        .collect();
+    api.at("/v1/playlists/madeUpList1/items", paged(entries));
+    // The plugin's own ceilings: twenty requests of exploration in thirty seconds.
+    let world = World::over(api, Budget::default());
+    let mut source = world.source();
+    let page = source
+        .children(
+            "spotify:playlist:madeUpList1".into(),
+            Page {
+                cursor: Some("1100".into()),
+                limit: 50,
+            },
+        )
+        .unwrap();
+    assert_eq!(page.items.len(), 50);
+    assert_eq!(page.items[0].title, "Made-up Track 2100");
+    assert_eq!(page.next.as_deref(), Some("1150"));
+    assert_eq!(world.api.asked().len(), 1);
+}
+
+#[test]
+fn a_list_with_much_that_cannot_be_shown_is_not_cut_short() {
+    let api = service();
+    // Three hundred albums that were taken down, and one that is there after them.
+    let mut albums: Vec<Value> = (0..300)
+        .map(|number| object!({"album": with(album(500 + number), "name", "".into())}))
+        .collect();
+    albums.push(object!({"album": album(7)}));
+    api.at("/v1/me/albums", paged(albums));
+    let entries: Vec<Value> = (0..300)
+        .map(|_| object!({"is_local": false, "item": null}))
+        .chain([object!({"is_local": false, "item": whole(track(11), album(1))})])
+        .collect();
+    api.at("/v1/playlists/madeUpList1/items", paged(entries));
+    let world = World::over(
+        api,
+        Budget {
+            all: 1000,
+            exploration: 1000,
+        },
+    );
+    let mut source = world.source();
+
+    for id in ["library/albums", "spotify:playlist:madeUpList1"] {
+        let before = world.api.asked().len();
+        // One try asks a few pages and says that the answer has not come; it does not say the list has ended.
+        assert_eq!(
+            source.children(id.into(), first(50)),
+            Err(Error::Timeout),
+            "{id}"
+        );
+        assert_eq!(world.api.asked().len() - before, 5, "{id}");
+        // The next try goes on where the first came to, and finds what is there.
+        let page = source.children(id.into(), first(50)).unwrap();
+        assert_eq!(page.items.len(), 1, "{id}");
+        assert_eq!(page.next, None);
+        assert_eq!(world.api.asked().len() - before, 7, "{id}");
+        assert!(
+            (world.api.asked().last().unwrap()).ends_with("limit=50&offset=300"),
+            "{id}"
+        );
+    }
+}
+
+#[test]
+fn what_was_learnt_of_one_account_is_not_said_of_the_next() {
+    let world = World::new();
+    let mut source = world.source();
+    let own = |source: &mut Spotify| {
+        (listed(source, "library/playlists").iter())
+            .map(|list| list.has_children)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(own(&mut source), [true, false, true]);
+    listed(&mut source, "spotify:album:madeUpAlbum1");
+
+    // Signed out, the source gives nothing of what it knew.
+    source.with_client(|client| client.forget()).unwrap();
+    assert_eq!(
+        source.children("library/playlists".into(), first(50)),
+        Err(Error::AuthorisationNeeded)
+    );
+    assert_eq!(
+        source.get("spotify:track:madeUpTrack11".into()),
+        Err(Error::AuthorisationNeeded)
+    );
+
+    // Another account signs in: the one the second playlist belongs to. The source asks who it is again, and
+    // judges the playlists by it.
+    world.api.at(
+        "/v1/me",
+        Route::One(object!({"id": "someoneelse", "account_id": "madeUpAccount2"})),
+    );
+    world.api.will_say(common::json(
+        200,
+        "{\"access_token\":\"made-up-access-b\",\"refresh_token\":\"made-up-refresh-b\",\"expires_in\":3600}",
+    ));
+    let app = App {
+        client_id: "0123456789abcdef0123456789abcdef".into(),
+        redirect: REDIRECT.into(),
+    };
+    let pending = begin(
+        &app,
+        &Hosts::default(),
+        &[1; pkce::VERIFIER_BYTES],
+        &[2; pkce::STATE_BYTES],
+    );
+    let signed_in = source
+        .with_client(|client| client.finish(&pending, "made-up-code"))
+        .unwrap();
+    assert_eq!(signed_in.who.unwrap().account, "madeUpAccount2");
+    assert_eq!(own(&mut source), [false, true, true]);
+    let asked = world.api.asked();
+    // Once for the first account, once at the sign-in, once for the second.
+    assert_eq!(asked.iter().filter(|path| *path == "/v1/me").count(), 3);
+    assert_eq!(
+        world.api.seen().last().unwrap().header("authorization"),
+        Some("Bearer made-up-access-b")
+    );
+    // The album is asked for again too.
+    let before = world.api.asked().len();
+    listed(&mut source, "spotify:album:madeUpAlbum1");
+    assert_eq!(world.api.asked().len(), before + 2);
+}
+
+/// Waits until the stand-in has been asked so many times.
+fn until_asked(api: &Host, times: usize) {
+    let began = std::time::Instant::now();
+    while api.asked().len() < times {
+        assert!(began.elapsed() < std::time::Duration::from_secs(20));
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    // And until the worker has kept the answer.
+    std::thread::sleep(std::time::Duration::from_millis(50));
+}
+
+#[test]
+fn an_old_failure_is_not_said_in_place_of_an_answer() {
+    let world = World::new();
+    world.api.at("/v1/me/albums", refusal(503));
+    let mut source = Spotify::new(world.client());
+    let albums = |source: &mut Spotify| source.children("library/albums".into(), first(50));
+    assert_eq!(albums(&mut source), Err(Error::Timeout));
+    until_asked(&world.api, 1);
+    // Nobody asked for a long while. The failure of then says nothing of now: the question is asked again.
+    world.later(3600);
+    world
+        .api
+        .at("/v1/me/albums", paged(vec![object!({"album": album(1)})]));
+    assert_eq!(albums(&mut source), Err(Error::Timeout));
+    until_asked(&world.api, 2);
+    assert_eq!(albums(&mut source).unwrap().items.len(), 1);
+
+    // A failure that is asked for soon is said, once.
+    world.api.at("/v1/me/shows", refusal(503));
+    let shows = |source: &mut Spotify| source.children("library/shows".into(), first(50));
+    assert_eq!(shows(&mut source), Err(Error::Timeout));
+    until_asked(&world.api, 3);
+    assert_eq!(
+        shows(&mut source),
+        Err(Error::Unreachable("the service answered 503".into()))
+    );
+    assert_eq!(shows(&mut source), Err(Error::Timeout));
+}
+
+#[test]
+fn a_slow_service_holds_up_neither_a_sign_in_nor_more_than_one_request() {
+    let world = World::new();
+    world.api.at(
+        "/v1/me/shows",
+        Route::Slow(600, object!({"items": [], "next": null})),
+    );
+    let mut source = Spotify::new(world.client());
+    assert_eq!(
+        source.children("library/shows".into(), first(50)),
+        Err(Error::Timeout)
+    );
+    until_asked(&world.api, 1);
+    // While that request is under way, more questions than may wait are asked.
+    let asked = |source: &mut Spotify, number: usize| {
+        source.children(format!("spotify:album:madeUpNowhere{number}"), first(50))
+    };
+    for number in 0..2 * jukelet_plugin_spotify::QUESTIONS_WAITING {
+        assert_eq!(asked(&mut source, number), Err(Error::Timeout));
+    }
+    // The account's client answers meanwhile: nothing of a sign-in waits for the source's requests.
+    let began = std::time::Instant::now();
+    assert!(
+        source
+            .with_client(|client| client.standing())
+            .unwrap()
+            .is_some()
+    );
+    assert!(source.with_client(|client| client.not_kept()).is_none());
+    assert!(began.elapsed() < std::time::Duration::from_millis(300));
+    assert_eq!(world.api.asked().len(), 1, "one request at a time");
+    // Only as many as may wait were taken, and they are asked one after another, in their order.
+    until_asked(&world.api, jukelet_plugin_spotify::QUESTIONS_WAITING);
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    let sent = world.api.asked();
+    assert_eq!(sent.len(), jukelet_plugin_spotify::QUESTIONS_WAITING);
+    assert_eq!(sent[1], "/v1/albums/madeUpNowhere0");
+    assert_eq!(sent[2], "/v1/albums/madeUpNowhere1");
+    // One that found no room is taken when it is asked again.
+    assert_eq!(asked(&mut source, 60), Err(Error::Timeout));
+    until_asked(&world.api, jukelet_plugin_spotify::QUESTIONS_WAITING + 1);
+    assert_eq!(asked(&mut source, 60), Err(Error::NotFound));
+}
+
+/// A source asked as the host asks it: again when the answer has not come, and after the wait a refusal names.
+struct Patient {
+    source: Spotify,
+    now: Arc<AtomicU64>,
+    waited: u32,
+}
+
+impl Patient {
+    fn ask<T>(
+        &mut self,
+        mut ask: impl FnMut(&mut Spotify) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        let began = std::time::Instant::now();
+        loop {
+            match ask(&mut self.source) {
+                Err(Error::Timeout) => std::thread::sleep(std::time::Duration::from_millis(1)),
+                Err(Error::RateLimited(seconds)) => {
+                    self.waited += 1;
+                    self.now.fetch_add(u64::from(seconds), Ordering::SeqCst);
+                }
+                answer => return answer,
+            }
+            assert!(began.elapsed() < std::time::Duration::from_secs(60));
+        }
+    }
+}
+
+impl Source for Patient {
+    fn roots(&mut self) -> Result<Vec<Item>, Error> {
+        self.ask(Source::roots)
+    }
+    fn get(&mut self, id: String) -> Result<Item, Error> {
+        self.ask(|source| source.get(id.clone()))
+    }
+    fn children(&mut self, id: String, page: Page) -> Result<ItemPage, Error> {
+        self.ask(|source| source.children(id.clone(), page.clone()))
+    }
+    fn forms(&mut self, id: String) -> Result<Vec<PlayableForm>, Error> {
+        self.ask(|source| source.forms(id.clone()))
+    }
+    fn artwork(&mut self, id: String) -> Result<jukelet_plugin_api::types::Picture, Error> {
+        self.ask(|source| source.artwork(id.clone()))
+    }
+    fn tree(&mut self) -> Option<&mut dyn jukelet_plugin_api::tree_provider::TreeProvider> {
+        Some(self)
+    }
+}
+
+impl jukelet_plugin_api::tree_provider::TreeProvider for Patient {
+    fn roots(&mut self) -> Result<Vec<jukelet_plugin_api::tree_provider::Node>, Error> {
+        self.ask(|source| tree_of(source).roots())
+    }
+    fn child_nodes(
+        &mut self,
+        key: String,
+        page: Page,
+    ) -> Result<jukelet_plugin_api::tree_provider::NodePage, Error> {
+        self.ask(|source| tree_of(source).child_nodes(key.clone(), page.clone()))
+    }
+    fn entries(&mut self, key: String, page: Page) -> Result<ItemPage, Error> {
+        self.ask(|source| tree_of(source).entries(key.clone(), page.clone()))
+    }
+    fn entries_by_prefix(
+        &mut self,
+        key: String,
+        prefix: String,
+        page: Page,
+    ) -> Result<ItemPage, Error> {
+        self.ask(|source| {
+            tree_of(source).entries_by_prefix(key.clone(), prefix.clone(), page.clone())
+        })
+    }
+}
+
+#[test]
+fn the_suites_pass_on_the_sources_own_thread_within_its_own_ceilings() {
+    // The source as the node has it: asked on its worker, with the ceilings of requests the plugin sets itself.
+    let world = World::over(service(), Budget::default());
+    let mut patient = Patient {
+        source: Spotify::new(world.client()).with_audiobooks(true),
+        now: world.now.clone(),
+        waited: 0,
+    };
+    jukelet_sdk::source::check(&mut patient, "spotify:track:made-up");
+    jukelet_sdk::tree::check(&mut patient, "library/else");
+    assert!(patient.waited > 0, "the ceilings were met and waited out");
+}
+
+#[test]
+fn an_answer_that_comes_after_the_account_changed_is_dropped() {
+    let world = World::new();
+    world.api.at(
+        "/v1/me/shows",
+        Route::Slow(300, object!({"items": [{"show": show()}], "next": null})),
+    );
+    let mut source = Spotify::new(world.client());
+    let shows = |source: &mut Spotify| source.children("library/shows".into(), first(50));
+    assert_eq!(shows(&mut source), Err(Error::Timeout));
+    // While the request is under way the account is signed out and, as far as the source knows, another signs
+    // in: the answer on its way is of the account before.
+    let began = std::time::Instant::now();
+    while world.api.asked().is_empty() {
+        assert!(began.elapsed() < std::time::Duration::from_secs(20));
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    source.forget_answers();
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    assert_eq!(world.api.asked().len(), 1);
+    // It was not kept: the question is asked again.
+    assert_eq!(shows(&mut source), Err(Error::Timeout));
+    until_asked(&world.api, 2);
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    assert_eq!(shows(&mut source).unwrap().items.len(), 1);
 }
