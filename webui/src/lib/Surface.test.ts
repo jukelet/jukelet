@@ -209,9 +209,18 @@ describe("a control surface in the browser", () => {
       });
       expect(key.classList.contains("given")).toBe(true);
       expect(other.classList.contains("given")).toBe(false);
+      await fireEvent.click(other);
+      expect(other.classList.contains("waiting")).toBe(true);
+      // A key that waits is shaded, as its image is.
+      const shade = (button: HTMLElement) =>
+        getComputedStyle(button.querySelector("img")!).filter;
+      expect(shade(other)).toBe("brightness(0.5)");
+      await fireEvent.click(other);
       await fireEvent.click(key);
       expect(key.classList.contains("waiting")).toBe(true);
-      expect(key.classList.contains("given")).toBe(true);
+      // The image of a key whose picture is shown as given is not: the key is outlined.
+      expect(shade(key)).toBe("none");
+      expect(getComputedStyle(key).outlineWidth).toBe("3px");
     } finally {
       vi.useRealTimers();
     }
