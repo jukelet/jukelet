@@ -234,12 +234,13 @@ by its address), on which date, and what was heard or seen.
 ### A2: Spotify on the reference speaker, without playback (2026-12-04)
 
 The owner allowed the run for the night of 2026-12-04, with nobody by the speaker, at a volume of at most 5 %, and
-only if the speaker was not in use. **It was in use**: from the first reading at 23:26 to the last at 00:10 the
-speaker played a session that somebody had sent to it over AirPlay, at 12 %, with a title. The check waited 44
-minutes, reading the state once a minute for the last 40, and then stopped. **Nothing was played and no command was
-sent to the speaker**: its volume, its transport and its queue (which was empty) are as they were found. So no
-measurement that row A2 asks for exists yet: not the start time, not the position, not pause and resume, not the
-takeover. What follows is what could be read without sound. Nobody listened, and nothing was heard.
+only if the speaker was not in use. **It was in use**: from the first reading at 23:26 to the last at 05:31 the
+speaker played a session that somebody had sent to it over AirPlay, at 12 %, with a title. The check read the state
+once a minute until 05:30, the hour set for giving up, waiting for 15 minutes without playback; the state never
+changed. **Nothing was played and no command was sent to the speaker**: its volume, its transport and its queue
+(which was empty) are as they were found. So no measurement that row A2 asks for exists yet: not the start time, not
+the position, not pause and resume, not the takeover. What follows is what could be read without sound. Nobody
+listened, and nothing was heard.
 
 The speaker was the project's Sonos speaker, a SYMFONISK Bookshelf, software 98.0-82170, local API 1.55.0, alone in
 its group. The account and the app were those of D85: the owner's Premium account and the PoC's app, made before
@@ -247,10 +248,10 @@ its group. The account and the app were those of D85: the owner's Premium accoun
 library; the credentials were in a file outside the repository.
 
 - **The sign-in of D85.** The PoC keeps a token of the authorisation code flow with the app's secret. Renewing the
-  access token with it once was answered without a new refresh token, so the token the PoC holds stayed valid and
-  its file was not changed.
-- **The speaker is not a Connect device while it plays something else.** `GET /me/player/devices` was read six
-  times over the 44 minutes, each answered 200 with the same two devices (computers, not active); the speaker was
+  access token with it, twice in the night, was answered without a new refresh token, so the token the PoC holds
+  stayed valid and its file was not changed.
+- **The speaker is not a Connect device while it plays something else.** `GET /me/player/devices` was read eight
+  times between 23:26 and 05:31, each answered 200 with the same two devices (computers, not active); the speaker was
   never among them, and `GET /me/player` was 204 each time. Path C cannot name the speaker in that state: the Web API
   takes a `device_id`, and no identifier of the speaker was to be had. Whether an idle speaker is listed, and whether
   an identifier seen once keeps working when the speaker has left the list, is the first thing the next run reads
@@ -272,8 +273,8 @@ library; the credentials were in a file outside the repository.
   `DirectControlClientID` and `DirectControlIsSuspended`, which the next run reads while Connect plays. For D4 this is
   a foreign session of a kind the Sonos plugin meets whatever D88 becomes.
 - **Round trips.** A SOAP call to the speaker took about 15 to 35 ms, by the spacing of the log. A `GET` of the Web
-  API's player took 71 to 264 ms (6 readings), other read-only requests 71 to 569 ms. 43 requests in all, none
-  answered 429 and none with `Retry-After`.
+  API's player took 71 to 264 ms (the first 6 readings), other read-only requests 71 to 569 ms. 47 requests in all,
+  none answered 429 and none with `Retry-After`.
 - **What the PoC's app is answered** (a pointer for A1 and D94, not a base for conclusions; D85 says the plugin is
   built to what a new app gets). 200: an artist's top tracks, several artists, albums or tracks in one request, new
   releases, browse categories, a search with `limit=50` (50 results), the fields `popularity` and
