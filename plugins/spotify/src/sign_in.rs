@@ -169,6 +169,9 @@ pub struct Pending {
     pub(crate) state: String,
     pub(crate) verifier: String,
     pub(crate) redirect: String,
+    /// Which sign-in of its client this is: a client finishes only the one it began last, so that tokens of a
+    /// sign-in that was begun again are not kept ([`crate::client::Client::begin`]). 0 without a client.
+    pub(crate) number: u64,
 }
 
 /// The verifier is the secret of the sign-in and is not shown.
@@ -202,6 +205,7 @@ pub fn begin(
         state,
         verifier,
         redirect: app.redirect.clone(),
+        number: 0,
     }
 }
 

@@ -380,6 +380,12 @@ impl World {
     }
 
     fn client_of(&self, account: &str) -> Client {
+        // No test here but those of a sign-in needs the token endpoint: the access token holds throughout.
+        self.client_at(account, &self.api.url)
+    }
+
+    /// The client of an account whose listener signs in at `accounts`.
+    fn client_at(&self, account: &str, accounts: &str) -> Client {
         let now = self.now.clone();
         let fails = self.clock_fails.clone();
         Client::new(
@@ -388,8 +394,7 @@ impl World {
                 redirect: REDIRECT.into(),
             },
             Hosts {
-                // No test here needs the token endpoint: the access token holds throughout.
-                accounts: self.api.url.clone(),
+                accounts: accounts.to_owned(),
                 api: self.api.url.clone(),
             },
             account,
@@ -1503,6 +1508,15 @@ fn random() -> Random {
     })
 }
 
+/// Bytes that differ from one sign-in to the next, as random bytes do.
+fn counting() -> Random {
+    let count = std::sync::atomic::AtomicU8::new(0);
+    Arc::new(move |bytes: &mut [u8]| {
+        bytes.fill(count.fetch_add(1, Ordering::SeqCst));
+        Ok(())
+    })
+}
+
 /// What the stand-in's token endpoint says to a code it takes.
 fn tokens_given() -> common::Reply {
     common::json(
@@ -1525,8 +1539,20 @@ fn an_account_is_signed_in_through_the_source() {
         source.continue_auth(kids(), "anything".into()),
         Err(AuthError::NotBegun)
     );
-    // The suites hold for the source of several accounts, the rules of a sign-in among them.
-    jukelet_sdk::source::check(&mut source, "spotify:track:made-up");
+    // The suites hold for the source of several accounts, the rules of a sign-in among them: as the service is, a
+    // listener signs in over `https`.
+    let over_https = |account: &str| {
+        let client = world.client_at(account, "https://accounts.example");
+        (account.to_owned(), client)
+    };
+    let mut as_the_service = Accounts::with(
+        vec![over_https("kids"), over_https(ACCOUNT)],
+        ACCOUNT,
+        random(),
+        Spotify::answering_at_once,
+    )
+    .expect("the source");
+    jukelet_sdk::source::check(&mut as_the_service, "spotify:track:made-up");
 
     // Beginning asks the service nothing: the address is made here.
     let asked = world.api.asked().len();
@@ -1587,16 +1613,24 @@ fn an_account_is_signed_in_through_the_source() {
     assert!(said[1].authorised);
     assert_eq!(said[1].expires_at, Some(START + 180 * 24 * 60 * 60));
     assert_eq!(said[1].not_kept, None);
-    // The token was asked for with the proof key, without a secret, and the outcome is given once.
+    // The token was asked for with the proof key, without a secret.
     let token = (world.api.seen().into_iter())
         .rfind(|seen| seen.line.contains("/api/token"))
         .unwrap();
     assert!(token.field("code_verifier").is_some());
     assert_eq!(token.field("client_secret"), None);
-    assert_eq!(
-        source.continue_auth(kids(), back(&begun.open)),
-        Err(AuthError::NotBegun)
-    );
+    // That the account is signed in stays the answer to whatever is brought for it, as when the first answer was
+    // lost on its way or the address is pasted a second time with a space after it; the service is not asked again.
+    let asked = world.api.asked().len();
+    for brought in [
+        back(&begun.open),
+        format!("{} x", back(&begun.open)),
+        String::new(),
+    ] {
+        let again = source.continue_auth(kids(), brought).unwrap();
+        assert_eq!(again.who.as_deref(), Some("Made Up"));
+    }
+    assert_eq!(world.api.asked().len(), asked);
 
     // A sign-in the listener did not agree to, and a code the service does not take, end the sign-in.
     let begun = source.begin_auth(kids()).unwrap();
@@ -1627,4 +1661,93 @@ fn an_account_is_signed_in_through_the_source() {
     // The account stays signed in as it was.
     assert!(source.accounts().unwrap()[1].authorised);
     assert_eq!(source.begin_auth("nobody".into()), Err(Error::NotFound));
+}
+
+/// Whether the tokens of the stand-in's first answer or of its second are kept for an account.
+fn tokens_of(letter: char) -> common::Reply {
+    let body = format!(
+        "{{\"access_token\":\"made-up-access-{letter}\",\"refresh_token\":\"made-up-refresh-{letter}\",\
+         \"expires_in\":3600}}"
+    );
+    (200, vec!["Content-Type: application/json"], body)
+}
+
+#[test]
+fn a_sign_in_begun_again_takes_the_place_of_one_that_is_being_checked() {
+    let world = World::new();
+    let mut source = Accounts::with(
+        vec![(ACCOUNT.to_owned(), world.client())],
+        ACCOUNT,
+        counting(),
+        Spotify::answering_at_once,
+    )
+    .expect("the source");
+    let kids = || ACCOUNT.to_owned();
+    let back = |open: &str, code: &str| {
+        let (_, state) = open.split_once("state=").expect("a state");
+        let state = state.split('&').next().unwrap();
+        format!("{REDIRECT}?code={code}&state={state}")
+    };
+    let token_requests = || {
+        (world.api.seen().iter())
+            .filter(|seen| seen.line.contains("/api/token"))
+            .count()
+    };
+
+    // What was brought back for the first sign-in is on its way to the service, which is slow to answer.
+    let first = source.begin_auth(kids()).unwrap();
+    let held = world.api.hold();
+    world.api.will_say(tokens_of('a'));
+    assert_eq!(
+        source.continue_auth(kids(), back(&first.open, "made-up-one")),
+        Err(AuthError::Failed(Error::Timeout))
+    );
+    until("the token endpoint to be asked", || {
+        (token_requests() == 1).then_some(())
+    });
+
+    // The sign-in is begun again meanwhile, as by someone who lost the address. What is brought back for the new
+    // one waits for the request under way: one thread asks for an account at a time.
+    let second = source.begin_auth(kids()).unwrap();
+    assert_ne!(first.open, second.open);
+    for _ in 0..3 {
+        assert_eq!(
+            source.continue_auth(kids(), back(&second.open, "made-up-two")),
+            Err(AuthError::Failed(Error::Timeout))
+        );
+    }
+    assert_eq!(token_requests(), 1);
+
+    // The service answers the first with tokens: they are not kept, and the account is not signed in by them.
+    held.let_go();
+    world.api.will_say(tokens_of('b'));
+    let signed_in = until("the second sign-in's outcome", || {
+        match source.continue_auth(kids(), back(&second.open, "made-up-two")) {
+            Err(AuthError::Failed(Error::Timeout)) => None,
+            outcome => Some(outcome),
+        }
+    })
+    .unwrap();
+    assert_eq!(signed_in.who.as_deref(), Some("Made Up"));
+    assert_eq!(token_requests(), 2);
+    let codes: Vec<_> = (world.api.seen().iter())
+        .filter(|seen| seen.line.contains("/api/token"))
+        .filter_map(|seen| seen.field("code"))
+        .collect();
+    assert_eq!(codes, ["made-up-one", "made-up-two"]);
+    let kept = world
+        .store
+        .kept()
+        .expect("the tokens of the second sign-in");
+    assert_eq!(kept.refresh, "made-up-refresh-b");
+    // Who signed in was asked once, with the tokens of the second: nothing was done with those of the first.
+    let asked = world.api.asked();
+    assert_eq!(asked.iter().filter(|path| *path == "/v1/me").count(), 1);
+    // What was brought back for the first sign-in is not the answer of the second.
+    let third = source.begin_auth(kids()).unwrap();
+    assert!(matches!(
+        source.continue_auth(kids(), back(&first.open, "made-up-one")),
+        Err(AuthError::NotTheAnswer(_))
+    ));
+    drop(third);
 }

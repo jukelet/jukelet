@@ -759,11 +759,12 @@ fn a_simulated_account_is_signed_in_with_what_its_service_sends_back() {
         .unwrap();
     assert_eq!(signed_in.who.as_deref(), Some("simulated kids"));
     assert_eq!(source.accounts(), Ok(vec![family, kids_are(true)]));
-    // An outcome is given once, and a refusal ends the sign-in.
-    assert_eq!(
-        source.continue_auth(kids(), Accounts::answer("kids")),
-        Err(AuthError::NotBegun)
-    );
+    // That the account is signed in stays the answer, whatever is brought, until a sign-in is begun again.
+    for brought in [Accounts::answer("kids"), "something else".to_owned()] {
+        let again = source.continue_auth(kids(), brought).unwrap();
+        assert_eq!(again.who.as_deref(), Some("simulated kids"));
+    }
+    // A refusal ends the sign-in.
     source.begin_auth(kids()).unwrap();
     assert!(matches!(
         source.continue_auth(kids(), Accounts::REFUSAL.into()),
@@ -777,5 +778,22 @@ fn a_simulated_account_is_signed_in_with_what_its_service_sends_back() {
     // A source without accounts has no sign-in.
     let mut plain = SimulatedSource::new(catalogue());
     assert_eq!(plain.begin_auth(kids()), Err(Error::NotSupported));
+    source::check(&mut source, "no-such-item");
+
+    // A source that asks its service says `timeout` meanwhile, and answers when the same is brought again; the
+    // suite brings it again.
+    accounts.answer_after(2);
+    source.begin_auth(kids()).unwrap();
+    for _ in 0..2 {
+        assert_eq!(
+            source.continue_auth(kids(), Accounts::answer("kids")),
+            Err(AuthError::Failed(Error::Timeout))
+        );
+    }
+    assert!(
+        source
+            .continue_auth(kids(), Accounts::answer("kids"))
+            .is_ok()
+    );
     source::check(&mut source, "no-such-item");
 }

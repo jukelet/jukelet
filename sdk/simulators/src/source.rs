@@ -23,6 +23,13 @@ pub struct Accounts {
     said: Rc<RefCell<BTreeMap<String, Said>>>,
     /// The accounts a sign-in was begun for and not finished.
     begun: Rc<RefCell<std::collections::BTreeSet<String>>>,
+    /// The accounts that the sign-in begun last for them signed in.
+    done: Rc<RefCell<std::collections::BTreeSet<String>>>,
+    /// How many times the source answers `timeout` to what is brought back before it answers, as a source that
+    /// asks its service does.
+    slow: Rc<Cell<u32>>,
+    /// What is being brought back, for which account, and how many more times it is answered `timeout`.
+    asking: Rc<RefCell<Option<(String, String, u32)>>>,
 }
 
 impl Accounts {
@@ -72,6 +79,12 @@ impl Accounts {
         format!("https://sign-in.example/back?signed-in={account}")
     }
 
+    /// The source answers `timeout` this many times to what is brought back for a sign-in before it answers, from
+    /// now on: the host brings the same again meanwhile.
+    pub fn answer_after(&self, timeouts: u32) {
+        self.slow.set(timeouts);
+    }
+
     /// What a person brings back when the simulated service refuses the sign-in.
     pub const REFUSAL: &'static str = "https://sign-in.example/back?error=access_denied";
 
@@ -83,6 +96,7 @@ impl Accounts {
             return Err(Error::NotFound);
         }
         self.begun.borrow_mut().insert(account.to_owned());
+        self.done.borrow_mut().remove(account);
         Ok(AuthBegun {
             open: format!("https://sign-in.example/authorize?account={account}"),
             bring_back: BringBack::RedirectedAddress,
@@ -96,8 +110,30 @@ impl Accounts {
         if !self.states.borrow().contains_key(account) {
             return Err(AuthError::Failed(Error::NotFound));
         }
+        // Once the sign-in begun last signed the account in, that is the answer to whatever is brought.
+        if self.done.borrow().contains(account) {
+            return Ok(SignedIn {
+                who: Some(format!("simulated {account}")),
+            });
+        }
         if !self.begun.borrow().contains(account) {
             return Err(AuthError::NotBegun);
+        }
+        if self.slow.get() > 0 {
+            let mut asking = self.asking.borrow_mut();
+            match asking.as_mut() {
+                Some((of, brought, left)) if of == account && brought == input => {
+                    if *left > 0 {
+                        *left -= 1;
+                        return Err(AuthError::Failed(Error::Timeout));
+                    }
+                    *asking = None;
+                }
+                _ => {
+                    *asking = Some((account.to_owned(), input.to_owned(), self.slow.get() - 1));
+                    return Err(AuthError::Failed(Error::Timeout));
+                }
+            }
         }
         if input == Self::REFUSAL {
             self.begun.borrow_mut().remove(account);
@@ -109,6 +145,7 @@ impl Accounts {
             ));
         }
         self.begun.borrow_mut().remove(account);
+        self.done.borrow_mut().insert(account.to_owned());
         self.sign_in(account);
         Ok(SignedIn {
             who: Some(format!("simulated {account}")),
