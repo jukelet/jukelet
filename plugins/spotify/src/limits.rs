@@ -106,15 +106,26 @@ impl Limits {
         Err(u32::try_from(seconds).unwrap_or(1))
     }
 
+    /// Counts a request that is sent whatever the count is, as one to the token endpoint.
+    pub fn count(&self, now: u64) {
+        let mut counted = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        counted
+            .sent
+            .retain(|sent| *sent <= now && now - *sent < WINDOW);
+        counted.sent.push_back(now);
+    }
+
     /// The wait that holds at `now`, in seconds since 1970, if any.
     pub fn waiting(&self, now: u64) -> Option<Wait> {
         let mut counted = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let until = &mut counted.until;
         let (end, quota) = (*until)?;
         match end.checked_sub(now) {
-            Some(left) if left > 0 => Some(Wait {
-                // A clock that was set back does not lengthen a wait beyond the longest one.
-                seconds: u32::try_from(left).unwrap_or(u32::MAX).min(WAIT_LONGEST),
+            // More than the longest wait is left only when the clock was set back since the wait was taken.
+            // Nothing is asked within a wait, so no answer would ever replace it: it is dropped, and the
+            // service says again if it must.
+            Some(left) if left > 0 && left <= u64::from(WAIT_LONGEST) => Some(Wait {
+                seconds: u32::try_from(left).unwrap_or(WAIT_LONGEST),
                 quota,
             }),
             _ => {
@@ -233,6 +244,18 @@ mod tests {
             limits.wait(0, Some("99999999999999999999"), false).seconds,
             WAIT_UNSAID
         );
+
+        // A clock that was set back does not keep the app silent: a wait with more left than the longest one
+        // is dropped.
+        let limits = Limits::default();
+        let month = 30 * u64::from(WAIT_LONGEST);
+        limits.wait(month, Some("86400"), false);
+        assert_eq!(
+            limits.waiting(month).map(|wait| wait.seconds),
+            Some(WAIT_LONGEST)
+        );
+        assert_eq!(limits.waiting(1000), None);
+        assert_eq!(limits.waiting(month), None, "it is gone, not hidden");
 
         // A shorter wait does not end a longer one; a longer one replaces a shorter.
         let limits = Limits::default();

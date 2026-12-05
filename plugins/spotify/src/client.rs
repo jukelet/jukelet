@@ -5,6 +5,7 @@
 //!
 //! - 401 from the Web API: the access token is not taken. The client renews it once and asks again. A second 401
 //!   is said as it is and ends nothing: the token endpoint has just taken the refresh token, so the sign-in holds.
+//!   The Web API is then not asked for the account for a minute, since each try would cost a renewal.
 //! - 400 `invalid_grant` from the token endpoint: the refresh token has ended, six months after the sign-in, or was
 //!   taken back. Only this ends a sign-in: the tokens are forgotten, and the account needs a new one.
 //! - 429, from the Web API or the token endpoint: too many requests. With `"reason": "QUOTA_EXCEEDED"` in its body
@@ -19,10 +20,11 @@
 //! with them, and tries the store again each time it is asked something ([`Client::not_kept`]).
 
 use crate::http::{Exchange, Method, Request, Response, form, sentence, word};
-use crate::limits::{Limits, Urgency, Wait};
+use crate::limits::{Limits, Urgency, WAIT_UNSAID, Wait};
 use crate::sign_in::{App, Hosts, NotACode, Pending};
 use crate::tokens::{Kept, Standing, TokenStore};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// The time, in seconds since 1970, as the host's time service has it.
 pub type Clock = Arc<dyn Fn() -> u64 + Send + Sync>;
@@ -180,7 +182,22 @@ impl Granted {
     }
 }
 
-/// The client of one account.
+/// What the handles of one client share.
+struct State {
+    store: Box<dyn TokenStore + Send>,
+    /// Tokens the store did not take, with its words: they are used from here and offered to the store again.
+    unsaved: Option<(Kept, String)>,
+    /// The sign-in ended and the store could not forget its tokens: they are taken as forgotten, and the store
+    /// is asked to forget them again each time the client is asked something.
+    ended: bool,
+    /// Until when the Web API is not asked for this account, and what it said: it refused a token the token
+    /// endpoint had just given, and asking again would cost a renewal each time.
+    refused: Option<(u64, String)>,
+}
+
+/// The client of one account. A clone is another handle of the same client: the source's worker asks with one
+/// while a sign-in is finished with another, and neither waits for a request of the other.
+#[derive(Clone)]
 pub struct Client {
     app: App,
     hosts: Hosts,
@@ -188,11 +205,13 @@ pub struct Client {
     account: String,
     exchange: Exchange,
     clock: Clock,
-    store: Box<dyn TokenStore + Send>,
     /// What the clients of the app's accounts share.
     limits: Limits,
-    /// Tokens the store did not take, with its words: they are used from here and offered to the store again.
-    unsaved: Option<(Kept, String)>,
+    state: Arc<Mutex<State>>,
+    /// Held while a token is renewed, so that two handles do not spend the same refresh token.
+    renewing: Arc<Mutex<()>>,
+    /// Counts the times the account behind the client may have changed: a sign-in, and tokens forgotten.
+    generation: Arc<AtomicU64>,
 }
 
 impl core::fmt::Debug for Client {
@@ -203,6 +222,9 @@ impl core::fmt::Debug for Client {
 
 impl Client {
     /// The client of the account kept under `account`. Every client of one app is given the same `limits`.
+    ///
+    /// There is one client for an account, and further handles of it are its clones: two clients made for the
+    /// same account would each renew with the refresh token the other has just spent.
     pub fn new(
         app: App,
         hosts: Hosts,
@@ -218,9 +240,15 @@ impl Client {
             account: account.to_owned(),
             exchange,
             clock,
-            store,
             limits,
-            unsaved: None,
+            state: Arc::new(Mutex::new(State {
+                store,
+                unsaved: None,
+                ended: false,
+                refused: None,
+            })),
+            renewing: Arc::default(),
+            generation: Arc::default(),
         }
     }
 
@@ -228,12 +256,27 @@ impl Client {
         (self.clock)()
     }
 
+    /// The client's state, which is never held while a request is under way.
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// A number that changes whenever the account behind the client may have: with a sign-in, and when its tokens
+    /// are forgotten. What was learnt of the account under another number is not true of it any more.
+    pub fn generation(&self) -> u64 {
+        self.generation.load(Ordering::SeqCst)
+    }
+
     /// The tokens of the account: those the store did not take yet, or those it holds.
     fn read(&self) -> Result<Option<Kept>, Failure> {
-        if let Some((kept, _)) = &self.unsaved {
+        let state = self.state();
+        if state.ended {
+            return Ok(None);
+        }
+        if let Some((kept, _)) = &state.unsaved {
             return Ok(Some(kept.clone()));
         }
-        match self.store.load(&self.account).map_err(Failure::Store)? {
+        match state.store.load(&self.account).map_err(Failure::Store)? {
             Some(text) => match Kept::from_text(&text) {
                 Ok(kept) => Ok(Some(kept)),
                 Err(_) => Err(Failure::SignInNeeded(Why::Unreadable)),
@@ -242,18 +285,30 @@ impl Client {
         }
     }
 
-    /// The tokens of the account, after offering the store those it did not take.
+    /// The tokens of the account, after offering the store what it did not take: tokens to keep, or the
+    /// forgetting of tokens that ended.
     fn kept(&mut self) -> Result<Option<Kept>, Failure> {
-        if let Some((kept, _)) = self.unsaved.clone() {
-            self.keep(&kept);
+        let mut state = self.state();
+        if state.ended && state.store.clear(&self.account).is_ok() {
+            state.ended = false;
         }
+        if let Some((kept, _)) = state.unsaved.clone() {
+            state.unsaved = match state.store.save(&self.account, &kept.to_text()) {
+                Ok(()) => None,
+                Err(said) => Some((kept, said)),
+            };
+        }
+        drop(state);
         self.read()
     }
 
     /// Gives the tokens to the store. If it does not take them they stay in the client's memory, so that tokens
     /// the service gave, a refresh token that replaced the one before among them, are not lost with the failure.
     fn keep(&mut self, kept: &Kept) {
-        self.unsaved = match self.store.save(&self.account, &kept.to_text()) {
+        let mut state = self.state();
+        state.ended = false;
+        state.refused = None;
+        state.unsaved = match state.store.save(&self.account, &kept.to_text()) {
             Ok(()) => None,
             Err(said) => Some((kept.clone(), said)),
         };
@@ -261,8 +316,8 @@ impl Client {
 
     /// Why the account's tokens are in the node's memory only, in the store's words, if the store did not take
     /// them when it was last offered them.
-    pub fn not_kept(&self) -> Option<&str> {
-        self.unsaved.as_ref().map(|(_, said)| said.as_str())
+    pub fn not_kept(&self) -> Option<String> {
+        (self.state().unsaved.as_ref()).map(|(_, said)| said.clone())
     }
 
     /// How the account's sign-in stands now; none when it is not signed in.
@@ -272,9 +327,17 @@ impl Client {
 
     /// Signs the account out on the node: its tokens are forgotten. The service keeps the listener's agreement,
     /// which the listener takes back in their account's settings.
+    ///
+    /// If the store cannot forget them, that is the failure, and the tokens are forgotten all the same: the
+    /// client takes them as gone, and asks the store again whenever it is asked something.
     pub fn forget(&mut self) -> Result<(), Failure> {
-        self.unsaved = None;
-        self.store.clear(&self.account).map_err(Failure::Store)
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        let mut state = self.state();
+        state.unsaved = None;
+        state.refused = None;
+        let cleared = state.store.clear(&self.account);
+        state.ended = cleared.is_err();
+        cleared.map_err(Failure::Store)
     }
 
     fn send(&self, request: &Request) -> Result<Response, Failure> {
@@ -289,8 +352,11 @@ impl Client {
             .into()
     }
 
-    /// Asks the token endpoint. `Ok(Err(word))` is its refusal by the word it gave (`invalid_grant`).
+    /// Asks the token endpoint. `Ok(Err(word))` is its refusal by the word it gave (`invalid_grant`). The request
+    /// is counted with the app's, and never held back by the count: a code holds for minutes, and a token that
+    /// ended is of no use.
     fn token(&self, fields: &[(&str, &str)]) -> Result<Result<Granted, String>, Failure> {
+        self.limits.count(self.now());
         let response = self.send(&Request {
             method: Method::Post,
             url: format!("{}/api/token", self.hosts.accounts),
@@ -362,6 +428,8 @@ impl Client {
                 said: "without a refresh token".into(),
             });
         };
+        // The account may be another than the one that was signed in before.
+        self.generation.fetch_add(1, Ordering::SeqCst);
         self.keep(&Kept {
             access: granted.access,
             access_until: now.saturating_add(granted.holds),
@@ -377,12 +445,20 @@ impl Client {
         };
         Ok(SignedIn {
             who,
-            not_kept: self.not_kept().map(str::to_owned),
+            not_kept: self.not_kept(),
         })
     }
 
     /// Gets a new access token with the refresh token, and keeps the new refresh token if the service gives one.
+    /// One handle renews at a time; one that waited takes the tokens the other got.
     fn renew(&mut self, kept: &Kept) -> Result<Kept, Failure> {
+        let renewing = self.renewing.clone();
+        let _renewing = renewing.lock().unwrap_or_else(PoisonError::into_inner);
+        match self.read()? {
+            Some(now_kept) if now_kept.access != kept.access => return Ok(now_kept),
+            Some(_) => {}
+            None => return Err(Failure::SignInNeeded(Why::NeverSignedIn)),
+        }
         let now = self.now();
         let granted = self.token(&[
             ("grant_type", "refresh_token"),
@@ -406,7 +482,9 @@ impl Client {
                     Standing::Due => Why::RanOut,
                     Standing::Holds { .. } | Standing::EndsSoon { .. } => Why::TakenBack,
                 };
-                self.forget()?;
+                // The sign-in ended whether or not the store can forget its tokens: the client takes them as
+                // gone and asks the store again later, so the dead refresh token is not sent a second time.
+                let _ = self.forget();
                 Err(Failure::SignInNeeded(why))
             }
             Err(refused) => Err(Failure::Unexpected {
@@ -445,6 +523,9 @@ impl Client {
         if let Some(wait) = self.limits.waiting(self.now()) {
             return Err(wait.into());
         }
+        if let Some(said) = self.refused() {
+            return Err(Failure::Unexpected { status: 401, said });
+        }
         if self.now().saturating_add(RENEW_BEFORE) >= kept.access_until {
             kept = self.renew(&kept)?;
         }
@@ -462,11 +543,14 @@ impl Client {
         match response.status {
             200..=299 => Ok(response),
             // After a renewal too: the token endpoint took the refresh token a moment ago, so this is no end of
-            // the sign-in, and asking a third time would not end.
-            401 => Err(Failure::Unexpected {
-                status: 401,
-                said: said(&response).message,
-            }),
+            // the sign-in, and asking a third time would not end. The Web API is left alone for a while, since
+            // each further try would cost a renewal.
+            401 => {
+                let said = said(&response).message;
+                let until = self.now().saturating_add(u64::from(WAIT_UNSAID));
+                self.state().refused = Some((until, said.clone()));
+                Err(Failure::Unexpected { status: 401, said })
+            }
             429 => Err(self.limited(&response)),
             403 => Err(Failure::NotAllowed(said(&response).message)),
             status @ 500..=599 => Err(unwell(status)),
@@ -474,6 +558,22 @@ impl Client {
                 status,
                 said: said(&response).message,
             }),
+        }
+    }
+
+    /// What the Web API said when it refused a token just given, while it is left alone for that.
+    fn refused(&self) -> Option<String> {
+        let now = self.now();
+        let mut state = self.state();
+        match &state.refused {
+            // A clock that was set back does not lengthen it.
+            Some((until, said)) if *until > now && *until - now <= u64::from(WAIT_UNSAID) => {
+                Some(said.clone())
+            }
+            _ => {
+                state.refused = None;
+                None
+            }
         }
     }
 
@@ -497,9 +597,14 @@ impl Client {
     }
 
     /// Who is signed in: the first question after a sign-in, which every account that may use the app is answered.
+    /// It is asked as playback is, since someone waits for a sign-in.
     pub fn me(&mut self) -> Result<Me, Failure> {
-        // Asked at a sign-in, which someone waits for.
-        let answer = self.get(Urgency::Playback, "/me")?;
+        self.who(Urgency::Playback)
+    }
+
+    /// Who is signed in, asked with the urgency of what it is asked for.
+    pub fn who(&mut self, urgency: Urgency) -> Result<Me, Failure> {
+        let answer = self.get(urgency, "/me")?;
         let text = |name: &str| answer.get(name).and_then(|value| value.as_str());
         match text("account_id").or(text("id")) {
             Some(account) => Ok(Me {
