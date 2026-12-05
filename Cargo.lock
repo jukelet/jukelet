@@ -1022,7 +1022,11 @@ name = "jukelet"
 version = "0.0.0"
 dependencies = [
  "jukelet-api",
+ "jukelet-domain",
  "jukelet-host",
+ "jukelet-plugin-api",
+ "jukelet-plugin-simulators",
+ "jukelet-plugin-spotify",
  "serde",
  "serde_json",
 ]

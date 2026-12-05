@@ -56,6 +56,28 @@ fn folder(name: &str, household: &str, managed: Option<&str>) -> (PathBuf, PathB
     (folder, file)
 }
 
+/// As [`jukelet`], with what a person types.
+fn jukelet_typing(arguments: &[&str], typed: &str) -> (Option<i32>, String, String) {
+    let mut program = Command::new(env!("CARGO_BIN_EXE_jukelet"))
+        .args(arguments)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("the program starts");
+    let mut stdin = program.stdin.take().unwrap();
+    // The program may stop before it has read all that was typed.
+    let _ = stdin.write_all(typed.as_bytes());
+    drop(stdin);
+    let output = program.wait_with_output().unwrap();
+    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+    (
+        output.status.code(),
+        text(&output.stdout),
+        text(&output.stderr),
+    )
+}
+
 /// Runs the program in a folder; returns its exit code, standard output and standard error.
 fn jukelet(folder: &Path, arguments: &[&str]) -> (Option<i32>, String, String) {
     let output = Command::new(env!("CARGO_BIN_EXE_jukelet"))
@@ -634,4 +656,188 @@ fn matrix_says_what_each_output_plays_of_each_source() {
         problems.starts_with("jukelet: no node answers at"),
         "{problems}"
     );
+}
+
+/// A household with a streaming service of two accounts, as a simulated source that asks for sign-ins.
+const STREAMING: &str = "\
+schema: 1
+sources:
+  streaming:
+    plugin: simulated-source
+    accounts:
+      family: { label: \"The family's plan\" }
+      kids: {}
+    default-account: family
+outputs:
+  browser: { plugin: simulated-output }
+stations:
+  demo: { output: browser/tab, default-profile: family }
+profiles:
+  family: { name: Family, home: stories }
+screens:
+  stories: { name: Stories }
+";
+
+/// The plugins of a node whose one source is a simulated service; none of its accounts is signed in.
+struct Service;
+
+impl jukelet_host::node::Plugins for Service {
+    fn source(
+        &self,
+        _: &jukelet_domain::id::Slug,
+        _: &jukelet_host::node::Settings,
+    ) -> Result<Box<dyn jukelet_plugin_api::source::Source>, String> {
+        let accounts = jukelet_plugin_simulators::Accounts::signed_in(&["family", "kids"]);
+        accounts.run_out("family");
+        accounts.run_out("kids");
+        Ok(Box::new(
+            jukelet_plugin_simulators::SimulatedSource::new(Vec::new()).with_accounts(accounts),
+        ))
+    }
+    fn output(
+        &self,
+        _: &jukelet_domain::id::Slug,
+        _: &jukelet_host::node::Settings,
+        host: Box<dyn jukelet_plugin_api::host_events::HostEvents>,
+    ) -> Result<Box<dyn jukelet_plugin_api::output::Output>, String> {
+        Ok(Box::new(jukelet_plugin_simulators::SimulatedOutput::new(
+            Vec::new(),
+            host,
+        )))
+    }
+    fn surface(
+        &self,
+        _: &jukelet_domain::id::Slug,
+        _: &jukelet_host::node::Settings,
+        _: Box<dyn jukelet_plugin_api::host_events::HostEvents>,
+    ) -> Result<Box<dyn jukelet_plugin_api::surface::Surface>, String> {
+        Err("this node has no surfaces".into())
+    }
+}
+
+/// The program against a node: an account is signed in with what a person brings back from the service, typed and
+/// not given on the command line, and the notices say what is left to do.
+#[test]
+fn accounts_are_signed_in_through_a_running_node() {
+    let server = jukelet_host::server::Server::start("127.0.0.1:0".parse().unwrap(), |_| {
+        let config = jukelet_host::config::parse(STREAMING, "home.yaml").expect("valid");
+        let node = jukelet_host::node::Node::start(&config, &Service, None)?;
+        Ok((
+            node,
+            Box::new(|_: &mut jukelet_host::node::Node| {}) as jukelet_host::server::Tick,
+        ))
+    })
+    .expect("the server starts");
+    let node = server.address().to_string();
+    let here = Path::new(env!("CARGO_TARGET_TMPDIR"));
+
+    let (code, out, problems) = jukelet(here, &["accounts", "notices", "--node", &node]);
+    assert_eq!((code, problems.as_str()), (Some(0), ""), "{out}");
+    assert_eq!(
+        out,
+        "the account 'family' of the source 'streaming' is not signed in: its tiles play nothing until someone \
+         signs in again\n  \
+         sign in again: jukelet accounts sign-in streaming family\n\
+         the account 'kids' of the source 'streaming' is not signed in: its tiles play nothing until someone signs \
+         in again\n  \
+         sign in again: jukelet accounts sign-in streaming kids\n"
+    );
+
+    // What is not the answer is said, and asked for again; the answer signs the account in.
+    let answer = jukelet_plugin_simulators::Accounts::answer("family");
+    let arguments = [
+        "accounts",
+        "sign-in",
+        "streaming",
+        "family",
+        "--node",
+        &node,
+    ];
+    let (code, out, problems) =
+        jukelet_typing(&arguments, &format!("something else\n  {answer}  \n"));
+    assert_eq!((code, problems.as_str()), (Some(0), ""), "{out}");
+    assert!(
+        out.contains("\nhttps://sign-in.example/authorize?account=family\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains("The address: that is not what the sign-in waits for: it is not the address"),
+        "{out}"
+    );
+    assert!(
+        out.contains(
+            "The account 'family' of the source 'streaming' is signed in as simulated family.\n"
+        ),
+        "{out}"
+    );
+    let (_, out, _) = jukelet(here, &["accounts", "notices", "--node", &node]);
+    assert!(!out.contains("'family'") && out.contains("'kids'"), "{out}");
+
+    // An empty line gives up, and the service's refusal is said; either leaves the account as it was.
+    let kids = ["accounts", "sign-in", "streaming", "kids", "--node", &node];
+    let (code, _, problems) = jukelet_typing(&kids, "\n");
+    assert_eq!(code, Some(1));
+    assert!(
+        problems.contains("the sign-in was not finished"),
+        "{problems}"
+    );
+    let refusal = format!("{}\n", jukelet_plugin_simulators::Accounts::REFUSAL);
+    let (code, _, problems) = jukelet_typing(&kids, &refusal);
+    assert_eq!(code, Some(1));
+    assert_eq!(
+        problems,
+        "jukelet: the node refused account.sign-in.finish: the sign-in was refused: the sign-in was not agreed to\n"
+    );
+    let unknown = [
+        "accounts",
+        "sign-in",
+        "streaming",
+        "guests",
+        "--node",
+        &node,
+    ];
+    let (code, out, problems) = jukelet_typing(&unknown, "");
+    assert_eq!((code, out.as_str()), (Some(1), ""));
+    assert_eq!(
+        problems,
+        "jukelet: the node refused account.sign-in.begin: the source 'streaming' has no account 'guests' in the \
+         configuration\n"
+    );
+
+    // The walk through the registration of a Spotify app checks the client ID as it is typed, and then that the
+    // node runs the source with that app: this source is not one of Spotify.
+    let walk = [
+        "accounts",
+        "spotify-app",
+        "--source",
+        "streaming",
+        "--node",
+        &node,
+    ];
+    let (code, out, problems) =
+        jukelet_typing(&walk, "not an id!\n0123456789abcdef0123456789abcdef\n\n");
+    assert_eq!(code, Some(1), "{out}");
+    assert!(
+        out.contains("Redirect URI      http://127.0.0.1:8721/jukelet\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains("Client ID: That is not a client ID: "),
+        "{out}"
+    );
+    assert!(
+        out.contains("      client-id: 0123456789abcdef0123456789abcdef\n"),
+        "{out}"
+    );
+    assert!(
+        problems.contains("does not run with the client ID given here"),
+        "{problems}"
+    );
+    let (code, _, problems) = jukelet_typing(&walk[..2], "\n");
+    assert_eq!(code, Some(1));
+    assert_eq!(
+        problems,
+        "jukelet: stopped before the app's client ID was given; nothing was changed\n"
+    );
+    drop(server);
 }

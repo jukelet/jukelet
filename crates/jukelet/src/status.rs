@@ -20,11 +20,17 @@ const PATIENCE: Duration = Duration::from_secs(5);
 fn query(node: &str, name: &str, argument: &str) -> Result<Value, String> {
     let path = format!("/api/v1/queries/{name}{argument}");
     let request = format!("GET {path} HTTP/1.1\r\nHost: {node}\r\nConnection: close\r\n\r\n");
-    exchange(node, name, &request)
+    exchange(node, name, &request).map_err(|problem| problem.said)
 }
 
 /// One command of the application API, with its body; the answer as data, or why the node refused it.
 pub(crate) fn command(node: &str, name: &str, body: &Value) -> Result<Value, String> {
+    command_or_reason(node, name, body).map_err(|problem| problem.said)
+}
+
+/// As [`command`], with the reason of a refusal as the API names it, for a command whose refusals a program acts
+/// on.
+pub(crate) fn command_or_reason(node: &str, name: &str, body: &Value) -> Result<Value, Problem> {
     let body = body.to_string();
     let request = format!(
         "POST /api/v1/commands/{name} HTTP/1.1\r\nHost: {node}\r\nContent-Type: application/json\r\n\
@@ -34,9 +40,30 @@ pub(crate) fn command(node: &str, name: &str, body: &Value) -> Result<Value, Str
     exchange(node, name, &request)
 }
 
+/// Why an operation has no answer.
+#[derive(Debug)]
+pub(crate) struct Problem {
+    /// The reason the node gave with its refusal; none when the node did not answer.
+    pub reason: Option<String>,
+    /// The node's own words when it refused.
+    pub message: Option<String>,
+    /// The problem in a sentence.
+    pub said: String,
+}
+
+impl From<String> for Problem {
+    fn from(said: String) -> Self {
+        Self {
+            reason: None,
+            message: None,
+            said,
+        }
+    }
+}
+
 /// Sends a whole request of the operation `name` and reads the answer. The whole of it, from the connection to the
 /// last byte of the answer, takes no longer than [`PATIENCE`].
-fn exchange(node: &str, name: &str, request: &str) -> Result<Value, String> {
+fn exchange(node: &str, name: &str, request: &str) -> Result<Value, Problem> {
     let until = Instant::now() + PATIENCE;
     let unreachable = |error: std::io::Error| format!("no node answers at {node}: {error}");
     let slow = || format!("the node at {node} did not answer {name} within {PATIENCE:?}");
@@ -53,16 +80,16 @@ fn exchange(node: &str, name: &str, request: &str) -> Result<Value, String> {
         // A timeout holds for one read, so each read is given what is left of the whole.
         let left = until.saturating_duration_since(Instant::now());
         if left.is_zero() {
-            return Err(slow());
+            return Err(slow().into());
         }
         stream.set_read_timeout(Some(left)).map_err(unreachable)?;
         match stream.read(&mut piece) {
             Ok(0) => break,
             Ok(count) => answer.extend_from_slice(&piece[..count]),
             Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
-                return Err(slow());
+                return Err(slow().into());
             }
-            Err(error) => return Err(unreachable(error)),
+            Err(error) => return Err(unreachable(error).into()),
         }
     }
     let answer = String::from_utf8_lossy(&answer);
@@ -75,10 +102,14 @@ fn exchange(node: &str, name: &str, request: &str) -> Result<Value, String> {
     } else {
         // An error of the API says what is wrong in `message`.
         let message = body["message"].as_str().map(str::to_owned);
-        Err(format!(
-            "the node refused {name}: {}",
-            message.unwrap_or(format!("status {status}"))
-        ))
+        Err(Problem {
+            reason: body["reason"].as_str().map(str::to_owned),
+            said: format!(
+                "the node refused {name}: {}",
+                message.clone().unwrap_or(format!("status {status}"))
+            ),
+            message,
+        })
     }
 }
 
