@@ -25,7 +25,7 @@ use crate::collection::{self, CollectionSetup, Rule, Whose};
 use crate::counter::Counter;
 use crate::gesture::{self, Timings};
 use crate::light::{Dim, Light};
-use crate::message::Language;
+use crate::message::{self, Language};
 use crate::mode::Mode;
 use crate::profile::{Lockout, Profile, ProfileScreens, Profiles};
 use crate::progress::FinishedRule;
@@ -49,8 +49,8 @@ use jukelet_domain::id::{ConfigKey, ItemId, Slug};
 use jukelet_domain::item::ItemType;
 use jukelet_domain::layout::{self, Anchor, Direction, Grid, Position, Slots};
 use jukelet_domain::screen::{
-    Action, Command, Gestures, Layout, MOST_STEPS, Placement, Replay, Screen, Slot, SlotContent,
-    Step, Target, Variant,
+    Action, Command, Forms, Gestures, Layout, Left, MOST_STEPS, Placement, Replay, Screen, Slot,
+    SlotContent, Step, Target, Variant,
 };
 use jukelet_domain::tile::{Icon, ImageRef, Widget};
 use jukelet_domain::tree::NodeAt;
@@ -694,6 +694,29 @@ pub struct GestureWithDocument {
     pub fade: Option<String>,
     #[serde(default)]
     pub from: Option<String>,
+    /// The limit's rule `say.left` counts down (D111).
+    #[serde(default)]
+    pub rule: Option<ConfigKey>,
+    /// The household's words of `say.left`, by language tag, a form for each plural category (D111).
+    #[serde(default)]
+    pub say: Option<BTreeMap<String, FormsDocument>>,
+}
+
+/// The household's words for a number, as written: a form for each plural category of the language, with `{left}` for
+/// the number (D111).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct FormsDocument {
+    #[serde(default)]
+    pub zero: Option<String>,
+    #[serde(default)]
+    pub one: Option<String>,
+    #[serde(default)]
+    pub few: Option<String>,
+    #[serde(default)]
+    pub many: Option<String>,
+    #[serde(default)]
+    pub other: Option<String>,
 }
 
 impl GestureWithDocument {
@@ -708,6 +731,8 @@ impl GestureWithDocument {
             ("scene", self.scene.is_some()),
             ("fade", self.fade.is_some()),
             ("from", self.from.is_some()),
+            ("rule", self.rule.is_some()),
+            ("say", self.say.is_some()),
         ];
         let own = WithDocument {
             by: self.by,
@@ -900,7 +925,7 @@ const SLOT_GESTURES_WITH: &str = "`volume.step`, `volume.set` and `playback.play
 
 /// The actions of a placement that take `with`, as a problem names them.
 const PLACEMENT_ACTIONS_WITH: &str =
-    "`volume.step`, `volume.set`, `playback.play-pause` and `profile.switch`";
+    "`volume.step`, `volume.set`, `playback.play-pause`, `profile.switch` and `say.left`";
 
 /// How far one press on a volume key goes at most, in points either way.
 pub const VOLUME_STEP: i64 = 100;
@@ -1055,6 +1080,10 @@ pub enum SlotActionDocument {
     Oops,
     #[serde(rename = "say.now-playing")]
     SayNowPlaying,
+    #[serde(rename = "say.time")]
+    SayTime,
+    #[serde(rename = "say.profile")]
+    SayProfile,
 }
 
 /// The template a screen chooses: a template's key, or `false` for none at all.
@@ -1469,6 +1498,15 @@ pub enum ActionDocument {
     /// Says the name of the key, as it is drawn (F-ACT-9).
     #[serde(rename = "say.tile-name")]
     SayTileName,
+    /// Says the household's time (F-ACT-10).
+    #[serde(rename = "say.time")]
+    SayTime,
+    /// Says who is listening: the station's active profile (F-ACT-10).
+    #[serde(rename = "say.profile")]
+    SayProfile,
+    /// Says how many are left of a limit's count today, in the household's words (F-ACT-10, D111).
+    #[serde(rename = "say.left")]
+    SayLeft,
     /// The actions that a rule does too (D126), read as a rule's are.
     #[serde(rename = "playback.stop")]
     Stop,
@@ -1919,7 +1957,30 @@ fn step(
     problem: &mut impl FnMut(String, String),
 ) -> Option<Vec<Step>> {
     let slot = named.is_none();
+    if action == ActionDocument::SayLeft {
+        if slot {
+            problem(
+                format!("{at}.{field}"),
+                "a slot of a template does not say what is left of a limit; a placement does"
+                    .into(),
+            );
+            return None;
+        }
+        let left = say_left(with, at, problem)?;
+        return Some(vec![Step::Do(Target::Command(Command::SayLeft(left)))]);
+    }
     if let Some(name) = action.of_rules() {
+        if let Some(other) = with.and_then(|with| match (&with.rule, &with.say) {
+            (Some(_), _) => Some("rule"),
+            (_, Some(_)) => Some("say"),
+            _ => None,
+        }) {
+            problem(
+                format!("{at}.with.{other}"),
+                format!("`{name}` takes no `{other}`"),
+            );
+            return None;
+        }
         let Some(named) = named else {
             problem(
                 format!("{at}.{field}"),
@@ -2005,6 +2066,8 @@ fn own_step(
         ActionDocument::Oops => Action::Oops,
         ActionDocument::SayNowPlaying => Action::SayNowPlaying,
         ActionDocument::SayTileName => Action::SayTileName,
+        ActionDocument::SayTime => Action::SayTime,
+        ActionDocument::SayProfile => Action::SayProfile,
         ActionDocument::ProfileSwitcher => Action::Switcher,
         ActionDocument::VolumeStep => {
             return volume_step(true, taking, with, at, problem)
@@ -2046,8 +2109,9 @@ fn own_step(
             switches.push((format!("{at}.with.profile"), profile.clone()));
             return Some(Step::Do(Target::Profile(profile)));
         }
-        // What a rule does too is read by `step`.
-        ActionDocument::Stop
+        // What a rule does too, and `say.left`, are read by `step`.
+        ActionDocument::SayLeft
+        | ActionDocument::Stop
         | ActionDocument::Play
         | ActionDocument::TimerStart
         | ActionDocument::TimerCancel
@@ -2061,6 +2125,194 @@ fn own_step(
             None
         }
         None => Some(Step::Do(Target::Action(plain))),
+    }
+}
+
+/// What `say.left` says, from its `with` (D111): the rule whose count it counts down, and the household's words by the
+/// language of the node's messages their tags name, each with a form for every plural category of the language or
+/// `other` in the place of those it does not give, and `{left}` for the number. Whether the rule keeps a counter that its
+/// condition compares is checked with the rules ([`check_left`]).
+fn say_left(
+    with: Option<&GestureWithDocument>,
+    at: &str,
+    problem: &mut impl FnMut(String, String),
+) -> Option<Left> {
+    const SHAPE: &str = "`say.left` names a limit's rule and the words that say what is left of it, as `with: { rule: stories-a-day, say: { pl: { one: …, few: …, many: … } } }`";
+    let Some(with) = with else {
+        problem(format!("{at}.with"), SHAPE.into());
+        return None;
+    };
+    let others = [
+        ("by", with.by.is_some()),
+        ("replay", with.replay.is_some()),
+        ("profile", with.profile.is_some()),
+        ("percent", with.percent.is_some()),
+        ("item", with.item.is_some()),
+        ("timer", with.timer.is_some()),
+        ("after", with.after.is_some()),
+        ("request", with.request.is_some()),
+        ("scene", with.scene.is_some()),
+        ("fade", with.fade.is_some()),
+        ("from", with.from.is_some()),
+    ];
+    if let Some((other, _)) = others.into_iter().find(|(_, given)| *given) {
+        problem(
+            format!("{at}.with.{other}"),
+            format!("`say.left` takes `rule` and `say` in `with`, not `{other}`"),
+        );
+        return None;
+    }
+    let (Some(rule), Some(written)) = (&with.rule, &with.say) else {
+        let missing = if with.rule.is_none() { "rule" } else { "say" };
+        problem(format!("{at}.with.{missing}"), SHAPE.into());
+        return None;
+    };
+    let mut say = BTreeMap::new();
+    let mut wrong = false;
+    for (tag, forms) in written {
+        let at = format!("{at}.with.say.{tag}");
+        let Some(language) = speech::spoken_language(&at, tag, "words are said", problem) else {
+            wrong = true;
+            continue;
+        };
+        let mut bad = false;
+        let mut form = |name: &str, written: &Option<String>| -> Option<String> {
+            let text = written.as_deref()?.trim();
+            let at = format!("{at}.{name}");
+            if text.is_empty() {
+                problem(at, "the words said are not empty".into());
+                bad = true;
+                return None;
+            }
+            let rest = text.replace("{left}", "");
+            if rest.contains(['{', '}']) {
+                problem(
+                    at,
+                    "the number is written `{left}`; no other braces are said".into(),
+                );
+                bad = true;
+                return None;
+            }
+            Some(String::from(text))
+        };
+        let read = Forms {
+            zero: form("zero", &forms.zero),
+            one: form("one", &forms.one),
+            few: form("few", &forms.few),
+            many: form("many", &forms.many),
+            other: form("other", &forms.other),
+        };
+        if bad {
+            wrong = true;
+            continue;
+        }
+        let given = |plural: message::Plural| match plural {
+            message::Plural::One => read.one.is_some(),
+            message::Plural::Few => read.few.is_some(),
+            message::Plural::Many => read.many.is_some(),
+            message::Plural::Other => read.other.is_some(),
+        };
+        let needed = message::Plural::of(language);
+        let missing: Vec<&str> = (needed.iter())
+            .filter(|plural| !given(**plural))
+            .map(|plural| plural.name())
+            .collect();
+        if read.other.is_none() && !missing.is_empty() {
+            let all: Vec<&str> = needed.iter().map(|plural| plural.name()).collect();
+            let instead = match needed.contains(&message::Plural::Other) {
+                true => "",
+                false => ", or `other` for those they do not give",
+            };
+            problem(
+                at.clone(),
+                format!(
+                    "the words in '{language}' give the forms {} of a number{instead}; missing: {}",
+                    all.join(", "),
+                    missing.join(", ")
+                ),
+            );
+            wrong = true;
+            continue;
+        }
+        let unused = [("few", read.few.is_some()), ("many", read.many.is_some())]
+            .into_iter()
+            .find(|(name, given)| *given && !needed.iter().any(|plural| plural.name() == *name));
+        if let Some((name, _)) = unused {
+            problem(
+                format!("{at}.{name}"),
+                format!("a number in '{language}' has no form `{name}`"),
+            );
+            wrong = true;
+            continue;
+        }
+        if say.insert(String::from(language.tag()), read).is_some() {
+            problem(at, format!("the words in '{language}' are given twice"));
+            wrong = true;
+        }
+    }
+    if say.is_empty() && !wrong {
+        problem(format!("{at}.with.say"), SHAPE.into());
+    }
+    (!wrong && !say.is_empty()).then(|| Left {
+        rule: rule.clone(),
+        say,
+    })
+}
+
+/// Every `say.left` of the screens names a rule that keeps a counter and compares it with a count (D111); a problem at
+/// its placement says so of one that does not.
+fn check_left(
+    screens: &BTreeMap<ConfigKey, Screen>,
+    rules: &Rules,
+    problem: &mut impl FnMut(String, String),
+) {
+    fn lefts<'a>(target: &'a Target, found: &mut Vec<&'a Left>) {
+        match target {
+            Target::Command(Command::SayLeft(left)) => found.push(left),
+            Target::Steps(steps) => {
+                for step in steps {
+                    if let Step::Do(target) = step {
+                        lefts(target, found);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    for (key, screen) in screens {
+        for placement in screen.placements() {
+            let mut found = Vec::new();
+            let gestures = &placement.gestures;
+            let targets = [
+                &placement.target,
+                &gestures.press,
+                &gestures.long_press,
+                &gestures.double_press,
+            ];
+            for target in targets.into_iter().flatten() {
+                lefts(target, &mut found);
+            }
+            for left in found {
+                let at = format!("screens.{key}.placements.{}", placement.key);
+                match (rules.iter()).find(|rule| rule.key == left.rule) {
+                    None => problem(
+                        at,
+                        format!(
+                            "`say.left` names the rule '{}', which there is not",
+                            left.rule
+                        ),
+                    ),
+                    Some(rule) if rule.threshold().is_none() => problem(
+                        at,
+                        format!(
+                            "`say.left` counts down a rule's counter to the count its condition compares it with (`at-least`); the rule '{}' has none",
+                            left.rule
+                        ),
+                    ),
+                    Some(_) => {}
+                }
+            }
+        }
     }
 }
 
@@ -2525,6 +2777,8 @@ fn template(at: &str, written: &TemplateDocument) -> Result<Vec<Slot>, Vec<Probl
             (Some(SlotActionDocument::SayNowPlaying), None) => {
                 SlotContent::Action(Action::SayNowPlaying)
             }
+            (Some(SlotActionDocument::SayTime), None) => SlotContent::Action(Action::SayTime),
+            (Some(SlotActionDocument::SayProfile), None) => SlotContent::Action(Action::SayProfile),
             (Some(SlotActionDocument::FavouriteToggle), None) => {
                 SlotContent::Action(Action::Favourite)
             }
@@ -2885,8 +3139,10 @@ pub fn validate_with(
                 .action
                 .and_then(ActionDocument::of_rules)
                 .is_some();
+            let left = placement.action == Some(ActionDocument::SayLeft);
             if let Some((_, Some(other))) = &written
                 && !of_rules
+                && !left
             {
                 problem(
                     format!("{at}.with.{other}"),
@@ -2897,6 +3153,8 @@ pub fn validate_with(
             let (stepped, switched) = match placement.action {
                 Some(ActionDocument::PlayPause) => (play_pause(with, &at, &mut problem), None),
                 Some(ActionDocument::VolumeSet) => (volume_set(with, &at, &mut problem), None),
+                // Its `with` is read with the target.
+                Some(ActionDocument::SayLeft) => (None, None),
                 Some(ActionDocument::TileDefault) => {
                     problem(
                         format!("{at}.action"),
@@ -2942,6 +3200,10 @@ pub fn validate_with(
                 (None, Some(ActionDocument::SayTileName), _) => {
                     Some(Target::Action(Action::SayTileName))
                 }
+                (None, Some(ActionDocument::SayTime), _) => Some(Target::Action(Action::SayTime)),
+                (None, Some(ActionDocument::SayProfile), _) => {
+                    Some(Target::Action(Action::SayProfile))
+                }
                 (None, Some(ActionDocument::FavouriteToggle), _) => {
                     Some(Target::Action(Action::Favourite))
                 }
@@ -2950,6 +3212,10 @@ pub fn validate_with(
                     stepped.map(Target::Action)
                 }
                 (None, Some(ActionDocument::TileDefault), _) => None,
+                (None, Some(ActionDocument::SayLeft), _) => {
+                    say_left(placement.with.as_ref(), &at, &mut problem)
+                        .map(|left| Target::Command(Command::SayLeft(left)))
+                }
                 // What a rule does too is bound to a gesture, so that the key keeps its own look (D126).
                 (None, Some(action), _) => {
                     let name = action.of_rules().unwrap_or_default();
@@ -3423,6 +3689,7 @@ pub fn validate_with(
     let collections = collection_setups(document, &mut items, &mut problem);
     let requests = request::requests(&document.http_requests, &mut problem);
     let rules = rule_setups(document, &mut items, &scenes, &mut problem);
+    check_left(&screens, &rules, &mut problem);
     let trees = tree_setups(document, &mut items, &mut problem);
     let modes = mode_setups(document, &mut problem);
 

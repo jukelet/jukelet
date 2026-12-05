@@ -268,6 +268,33 @@ pub(crate) fn date_of(unix_ms: u64, offset_s: i32) -> Date {
 }
 
 impl Rule {
+    /// The rule's own counter and the least count its condition compares it with (`at-least`), wherever in the
+    /// condition: what "how many are left?" counts down to (D111). None for a rule that keeps no counter or compares it
+    /// with none.
+    pub fn threshold(&self) -> Option<(&Slug, u32)> {
+        fn walk(condition: &Condition, counter: &Slug, least: &mut Option<u32>) {
+            match condition {
+                Condition::All(all) | Condition::Any(all) => all
+                    .iter()
+                    .for_each(|condition| walk(condition, counter, least)),
+                Condition::Not(condition) => walk(condition, counter, least),
+                Condition::CounterAtLeast {
+                    counter: named,
+                    at_least,
+                } if named == counter => {
+                    *least = Some(least.map_or(*at_least, |least| least.min(*at_least)));
+                }
+                Condition::CounterAtLeast { .. }
+                | Condition::TimeBetween { .. }
+                | Condition::Mode(_) => {}
+            }
+        }
+        let counter = &self.counter.as_ref()?.name;
+        let mut least = None;
+        walk(self.condition.as_ref()?, counter, &mut least);
+        Some((counter, least?))
+    }
+
     /// Whether the rule may bind `profile`: it binds the household, a station or an output, or that profile.
     pub fn may_bind(&self, profile: &ConfigKey) -> bool {
         !matches!(&self.scope, Scope::Profile(bound) if bound != profile)

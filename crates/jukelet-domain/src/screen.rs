@@ -105,11 +105,12 @@ pub enum Target {
     /// gesture binds one; the placement or slot keeps its own target, which the step [`Step::Default`] does.
     Steps(Vec<Step>),
     /// A one-off action that a rule does too (D101, D126): only a gesture binds one, as its action or a step of its
-    /// list, written there or by a scene.
+    /// list, written there or by a scene. [`Command::SayLeft`], which no rule does, a placement binds too (D111).
     Command(Command),
 }
 
-/// A one-off action of a station that a press and a rule both do, and that shows nothing of its own (D101, D126).
+/// A one-off action of a station that a press and a rule both do, and that shows nothing of its own (D101, D126);
+/// [`Command::SayLeft`] only a press does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     /// `playback.stop`: what plays on the station's output stops; with `after`, the station's timer `timer` starts
@@ -127,6 +128,29 @@ pub enum Command {
     CancelTimer(Slug),
     /// `http.request`: the configuration's HTTP request of this name is sent (F-ACT-4).
     Request(ConfigKey),
+    /// `say.left`: "how many are left today?", what is left of a limit's count for the station's active profile, said
+    /// in the household's words (F-ACT-10, D110, D111).
+    SayLeft(Left),
+}
+
+/// What `say.left` says: how far the counter of the rule `rule` is from the least count its condition compares it with,
+/// in the words of `say`, by the language tag of the node's messages (`en`, `pl`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Left {
+    pub rule: ConfigKey,
+    pub say: BTreeMap<String, Forms>,
+}
+
+/// The household's words for a number, one for each plural category of its language that it gives (D111), in which
+/// `{left}` stands for the number. `zero` is the household's own, for nothing left, and `other` stands in for any
+/// category it does not give.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Forms {
+    pub zero: Option<String>,
+    pub one: Option<String>,
+    pub few: Option<String>,
+    pub many: Option<String>,
+    pub other: Option<String>,
 }
 
 impl Command {
@@ -137,6 +161,7 @@ impl Command {
             Command::StartTimer { .. } => "timer.start",
             Command::CancelTimer(_) => "timer.cancel",
             Command::Request(_) => "http.request",
+            Command::SayLeft(_) => "say.left",
         }
     }
 }
@@ -196,6 +221,10 @@ pub enum Action {
     SayNowPlaying,
     /// `say.tile-name`: "what's this?", the name of the key as it is drawn, said on the station's output (F-ACT-9).
     SayTileName,
+    /// `say.time`: "what time is it?", the household's time, said on the station's output (F-ACT-10).
+    SayTime,
+    /// `say.profile`: "who is listening?", the station's active profile, said on its output (F-ACT-10).
+    SayProfile,
 }
 
 /// Which item the key of play and pause plays again when nothing of Jukelet's plays or is paused (D19).

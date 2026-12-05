@@ -77,8 +77,67 @@ pub const NOW_PLAYING_ARTIST: &str = "now-playing-artist";
 /// That a station does not say what it plays (F-ACT-8).
 pub const STATION_DOES_NOT_SAY: &str = "station-does-not-say";
 
+/// The household's time, from a clock it trusts (F-ACT-10): its values `hour` (a number, 0 to 23) and `minute` (text,
+/// two digits).
+pub const TIME_NOW: &str = "time-now";
+
+/// The household's time, from a clock not synchronised or the last time known moved on by running time (F-ACT-10): its
+/// values as [`TIME_NOW`]'s.
+pub const TIME_ABOUT: &str = "time-about";
+
+/// That the node does not know the time: it has not read a clock since it started (F-ACT-10).
+pub const TIME_UNKNOWN: &str = "time-unknown";
+
+/// Who is listening: the station's active profile (F-ACT-10): its value `name`, the profile's name.
+pub const LISTENING: &str = "listening";
+
 /// The name of a key, as it is drawn (F-ACT-9): its value `name`.
 pub const TILE_NAME: &str = "tile-name";
+
+/// The plural category of a whole number in a language of the node's messages, as CLDR gives it for integers: in
+/// English `one` for 1 and `other` else; in Polish `one` for 1, `few` for 2 to 4 but 12 to 14 after the tens, and
+/// `many` else. What the household's words for a number say is chosen by it (D111).
+pub fn plural(language: Language, n: u32) -> Plural {
+    match language {
+        Language::En if n == 1 => Plural::One,
+        Language::En => Plural::Other,
+        Language::Pl if n == 1 => Plural::One,
+        Language::Pl if (2..=4).contains(&(n % 10)) && !(12..=14).contains(&(n % 100)) => {
+            Plural::Few
+        }
+        Language::Pl => Plural::Many,
+    }
+}
+
+/// A plural category (CLDR).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Plural {
+    One,
+    Few,
+    Many,
+    Other,
+}
+
+impl Plural {
+    /// The categories a whole number takes in `language`: the forms the household's words for a number must give,
+    /// or else give `other` (D111).
+    pub fn of(language: Language) -> &'static [Plural] {
+        match language {
+            Language::En => &[Plural::One, Plural::Other],
+            Language::Pl => &[Plural::One, Plural::Few, Plural::Many],
+        }
+    }
+
+    /// The category's name, as the household writes it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Plural::One => "one",
+            Plural::Few => "few",
+            Plural::Many => "many",
+            Plural::Other => "other",
+        }
+    }
+}
 
 /// A message of the core's catalogues and the values it is said with.
 #[derive(Debug, Clone, PartialEq, Eq)]
