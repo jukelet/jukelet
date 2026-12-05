@@ -59,6 +59,7 @@ fn all(source: &mut LocalFiles, id: &str) -> Vec<Item> {
                 cursor: None,
                 limit: 100,
             },
+            None,
         )
         .unwrap()
         .items
@@ -76,7 +77,7 @@ fn folders_open_and_audio_files_play() {
     let root = library("listing");
     let mut source = LocalFiles::new(&root);
 
-    let roots = source.roots().unwrap();
+    let roots = source.roots(None).unwrap();
     assert_eq!(titles(&roots), ["Empty", "kołysanka", "Music", "Stories"]);
     assert_eq!(
         roots[3],
@@ -130,7 +131,10 @@ fn folders_open_and_audio_files_play() {
     // The folders above a file, the nearest first, wherever it is listed or asked for (contract 0.8).
     assert_eq!(episodes[0].ancestors, ["Stories/Strażak Sam", "Stories"]);
     assert_eq!(
-        source.get("Stories/Strażak Sam".into()).unwrap().ancestors,
+        source
+            .get("Stories/Strażak Sam".into(), None)
+            .unwrap()
+            .ancestors,
         ["Stories"]
     );
     assert_eq!(
@@ -149,7 +153,9 @@ fn folders_open_and_audio_files_play() {
 fn a_file_is_offered_as_a_local_file_with_its_full_path() {
     let root = library("forms");
     let mut source = LocalFiles::new(&root);
-    let forms = source.forms("Stories/Mól książkowy.m4a".into()).unwrap();
+    let forms = source
+        .forms("Stories/Mól książkowy.m4a".into(), None)
+        .unwrap();
     let [PlayableForm::LocalFile(LocalFile { path, encoding })] = forms.as_slice() else {
         panic!("one local file: {forms:?}")
     };
@@ -167,7 +173,7 @@ fn a_file_is_offered_as_a_local_file_with_its_full_path() {
         fs::canonicalize(root.join("Stories/Mól książkowy.m4a")).unwrap()
     );
     assert_eq!(
-        source.forms("Stories".into()),
+        source.forms("Stories".into(), None),
         Ok(vec![]),
         "a folder is opened, not played"
     );
@@ -177,10 +183,10 @@ fn a_file_is_offered_as_a_local_file_with_its_full_path() {
 fn what_is_added_later_appears() {
     let root = library("changes");
     let mut source = LocalFiles::new(&root);
-    assert_eq!(source.get("nowa.mp3".into()), Err(Error::NotFound));
+    assert_eq!(source.get("nowa.mp3".into(), None), Err(Error::NotFound));
     touch(&root, &["nowa.mp3", "Empty/pierwsza.mp3"]);
-    assert_eq!(source.get("nowa.mp3".into()).unwrap().title, "nowa");
-    assert!(source.get("Empty".into()).unwrap().has_children);
+    assert_eq!(source.get("nowa.mp3".into(), None).unwrap().title, "nowa");
+    assert!(source.get("Empty".into(), None).unwrap().has_children);
 }
 
 #[test]
@@ -213,9 +219,13 @@ fn nothing_outside_the_folder_has_an_identifier() {
         absolute.as_str(),
     ];
     for id in attempts {
-        assert_eq!(source.get(id.into()), Err(Error::NotFound), "get {id:?}");
         assert_eq!(
-            source.forms(id.into()),
+            source.get(id.into(), None),
+            Err(Error::NotFound),
+            "get {id:?}"
+        );
+        assert_eq!(
+            source.forms(id.into(), None),
             Err(Error::NotFound),
             "forms {id:?}"
         );
@@ -224,7 +234,7 @@ fn nothing_outside_the_folder_has_an_identifier() {
             limit: 10,
         };
         assert_eq!(
-            source.children(id.into(), page),
+            source.children(id.into(), page, None),
             Err(Error::NotFound),
             "children {id:?}"
         );
@@ -247,13 +257,13 @@ fn a_link_that_leaves_the_folder_is_not_followed() {
     .unwrap();
 
     let mut source = LocalFiles::new(&root);
-    assert_eq!(source.forms("link.mp3".into()), Err(Error::NotFound));
-    assert_eq!(source.get("Albums".into()), Err(Error::NotFound));
+    assert_eq!(source.forms("link.mp3".into(), None), Err(Error::NotFound));
+    assert_eq!(source.get("Albums".into(), None), Err(Error::NotFound));
     assert_eq!(
-        source.forms("Albums/track.mp3".into()),
+        source.forms("Albums/track.mp3".into(), None),
         Err(Error::NotFound)
     );
-    assert!(source.forms("Stories/kołysanka.ogg".into()).is_ok());
+    assert!(source.forms("Stories/kołysanka.ogg".into(), None).is_ok());
 }
 
 /// A media folder that is not there, as a drive that is not mounted, is out of reach: the node asks again and keeps
@@ -261,9 +271,9 @@ fn a_link_that_leaves_the_folder_is_not_followed() {
 #[test]
 fn a_folder_that_is_missing_is_reported_not_guessed() {
     let mut source = LocalFiles::new(folder("missing").join("not-there"));
-    assert!(matches!(source.roots(), Err(Error::Unreachable(_))));
+    assert!(matches!(source.roots(None), Err(Error::Unreachable(_))));
     assert!(matches!(
-        source.get("story.mp3".into()),
+        source.get("story.mp3".into(), None),
         Err(Error::Unreachable(_))
     ));
 }
@@ -277,15 +287,15 @@ fn a_name_stored_with_its_accents_apart_is_found_by_its_composed_form() {
     touch(&root, &[&format!("Bajki z\u{307}aby/{stored}")]);
     let mut source = LocalFiles::new(&root);
 
-    let roots = source.roots().unwrap();
+    let roots = source.roots(None).unwrap();
     assert_eq!(roots[0].external, "Bajki żaby");
     let composed = "Bajki żaby/Żółw i łąka.mp3";
-    let item = source.get(composed.into()).unwrap();
+    let item = source.get(composed.into(), None).unwrap();
     assert_eq!(
         (item.external.as_str(), item.title.as_str()),
         (composed, "Żółw i łąka")
     );
-    let forms = source.forms(composed.into()).unwrap();
+    let forms = source.forms(composed.into(), None).unwrap();
     let Some(PlayableForm::LocalFile(file)) = forms.first() else {
         panic!("{forms:?}");
     };
@@ -296,10 +306,10 @@ fn a_name_stored_with_its_accents_apart_is_found_by_its_composed_form() {
     );
     // The form a Mac stores is taken too, and described by the composed identifier.
     let apart = format!("Bajki z\u{307}aby/{stored}");
-    assert_eq!(source.get(apart).unwrap().external, composed);
+    assert_eq!(source.get(apart, None).unwrap().external, composed);
     assert_eq!(
         source
-            .get("Bajki żaby//Żółw i łąka.mp3".into())
+            .get("Bajki żaby//Żółw i łąka.mp3".into(), None)
             .unwrap()
             .external,
         composed
@@ -317,10 +327,10 @@ fn twins_in_composed_form_are_one_item_and_the_same_file() {
     fs::write(root.join(apart), b"apart").unwrap();
     fs::write(root.join("Mól.mp3"), b"composed").unwrap();
     let mut source = LocalFiles::new(&root);
-    let roots = source.roots().unwrap();
+    let roots = source.roots(None).unwrap();
     assert_eq!(roots.len(), 1, "{roots:?}");
     assert_eq!(roots[0].external, "Mól.mp3");
-    let forms = source.forms("Mól.mp3".into()).unwrap();
+    let forms = source.forms("Mól.mp3".into(), None).unwrap();
     let Some(PlayableForm::LocalFile(file)) = forms.first() else {
         panic!("{forms:?}");
     };
@@ -339,7 +349,7 @@ fn a_folder_that_cannot_be_read_says_why() {
     touch(&root, &["Locked/story.mp3"]);
     let locked = root.join("Locked");
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
-    let answer = LocalFiles::new(&root).get("Locked/story.mp3".into());
+    let answer = LocalFiles::new(&root).get("Locked/story.mp3".into(), None);
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
     // A user that reads every folder, as root does, finds it.
     if answer.is_ok() {
@@ -361,13 +371,13 @@ fn links_are_described_as_listed() {
     fs::create_dir(root.join("Shared")).unwrap();
     std::os::unix::fs::symlink(outside.join("far.mp3"), root.join("Shared/far.mp3")).unwrap();
     let mut source = LocalFiles::new(&root);
-    let roots = source.roots().unwrap();
+    let roots = source.roots(None).unwrap();
     let listed = roots
         .iter()
         .find(|item| item.external == "Favourite.mp3")
         .unwrap();
     assert_eq!(listed.title, "Favourite");
-    assert_eq!(&source.get("Favourite.mp3".into()).unwrap(), listed);
+    assert_eq!(&source.get("Favourite.mp3".into(), None).unwrap(), listed);
     let shared = roots.iter().find(|item| item.external == "Shared").unwrap();
     assert!(!shared.has_children, "{shared:?}");
     jukelet_sdk::source::check(&mut source, "nowhere.mp3");
@@ -400,7 +410,7 @@ fn folders_are_nodes_and_audio_files_their_entries() {
     let tree = tree_of(&mut source);
 
     // The files at the top have a node of their own, named after the media folder, after the folders.
-    let roots = tree.roots().unwrap();
+    let roots = tree.roots(None).unwrap();
     let named: Vec<(&str, &str, NodeKind)> = (roots.iter())
         .map(|node| (node.key.as_str(), node.name.as_str(), node.kind))
         .collect();
@@ -414,22 +424,25 @@ fn folders_are_nodes_and_audio_files_their_entries() {
         ]
     );
     assert_eq!(
-        titles(&tree.entries(".".into(), page()).unwrap().items),
+        titles(&tree.entries(".".into(), page(), None).unwrap().items),
         ["kołysanka"]
     );
-    assert_eq!(tree.child_nodes(".".into(), page()).unwrap().nodes, []);
+    assert_eq!(
+        tree.child_nodes(".".into(), page(), None).unwrap().nodes,
+        []
+    );
 
-    let stories = tree.child_nodes("Stories".into(), page()).unwrap();
+    let stories = tree.child_nodes("Stories".into(), page(), None).unwrap();
     assert_eq!(stories.nodes.len(), 1);
     assert_eq!(stories.nodes[0].key, "Stories/Strażak Sam");
     assert_eq!(stories.nodes[0].name, "Strażak Sam");
     assert_eq!(
-        titles(&tree.entries("Stories".into(), page()).unwrap().items),
+        titles(&tree.entries("Stories".into(), page(), None).unwrap().items),
         ["Mól książkowy"],
         "a folder's entries are its audio files, without its folders"
     );
     let episodes = tree
-        .entries("Stories/Strażak Sam".into(), page())
+        .entries("Stories/Strażak Sam".into(), page(), None)
         .unwrap()
         .items;
     assert_eq!(
@@ -438,7 +451,7 @@ fn folders_are_nodes_and_audio_files_their_entries() {
     );
     assert_eq!(
         episodes[0],
-        source.get(episodes[0].external.clone()).unwrap()
+        source.get(episodes[0].external.clone(), None).unwrap()
     );
 }
 
@@ -449,18 +462,19 @@ fn a_tree_has_no_node_for_a_file_or_for_what_is_outside() {
     let tree = tree_of(&mut source);
     for key in ["kołysanka.ogg", "", "..", ".hidden", "Stories/..", "/"] {
         assert_eq!(
-            tree.entries(key.into(), page()),
+            tree.entries(key.into(), page(), None),
             Err(Error::NotFound),
             "'{key}' is no node"
         );
         assert_eq!(
-            tree.child_nodes(key.into(), page()).map(|page| page.nodes),
+            tree.child_nodes(key.into(), page(), None)
+                .map(|page| page.nodes),
             Err(Error::NotFound),
             "'{key}' is no node"
         );
     }
     assert_eq!(
-        tree.entries_by_prefix("Stories".into(), "m".into(), page()),
+        tree.entries_by_prefix("Stories".into(), "m".into(), page(), None),
         Err(Error::NotSupported),
         "the core filters the entries itself"
     );
@@ -470,9 +484,9 @@ fn a_tree_has_no_node_for_a_file_or_for_what_is_outside() {
 fn a_tree_without_its_media_folder_is_out_of_reach() {
     let mut source = LocalFiles::new(folder("tree-gone").join("not there"));
     let tree = tree_of(&mut source);
-    assert!(matches!(tree.roots(), Err(Error::Unreachable(_))));
+    assert!(matches!(tree.roots(None), Err(Error::Unreachable(_))));
     assert!(matches!(
-        tree.entries(".".into(), page()),
+        tree.entries(".".into(), page(), None),
         Err(Error::Unreachable(_))
     ));
 }

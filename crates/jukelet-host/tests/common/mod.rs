@@ -226,9 +226,32 @@ impl Output for Fickle {
 
 /// What a simulated source with `settings: { service: true }` offers: a streaming service that asks for a sign-in,
 /// with the accounts of [`Simulators::accounts`]. Its identifiers are none of the catalogue's. Two of its tracks only
-/// the account `kids` can read.
+/// the account `kids` has, and its library holds a track for everyone, one of `kids` and one of `family`.
 pub fn service() -> SimulatedSource {
     SimulatedSource::new(vec![
+        Entry::folder(
+            "library",
+            "Library",
+            vec![
+                Entry::track(
+                    "library/anthem",
+                    "Anthem",
+                    stream("https://service.example/anthem"),
+                ),
+                Entry::track(
+                    "library/lullaby",
+                    "Lullaby",
+                    stream("https://service.example/lullaby"),
+                )
+                .only_for("kids"),
+                Entry::track(
+                    "library/news",
+                    "News",
+                    stream("https://service.example/news"),
+                )
+                .only_for("family"),
+            ],
+        ),
         Entry::folder(
             "songs",
             "Songs",
@@ -281,38 +304,45 @@ impl Remote {
 }
 
 impl Source for Remote {
-    fn roots(&mut self) -> Result<Vec<jukelet_plugin_api::types::Item>, Error> {
-        Source::roots(self.reach()?)
+    fn roots(
+        &mut self,
+        account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<Vec<jukelet_plugin_api::types::Item>, Error> {
+        Source::roots(self.reach()?, account)
     }
     fn get(
         &mut self,
         id: jukelet_plugin_api::types::ExternalId,
+        account: Option<jukelet_plugin_api::types::AccountId>,
     ) -> Result<jukelet_plugin_api::types::Item, Error> {
         self.asked.set(self.asked.get() + 1);
-        self.reach()?.get(id)
+        self.reach()?.get(id, account)
     }
     fn children(
         &mut self,
         id: jukelet_plugin_api::types::ExternalId,
         page: jukelet_plugin_api::types::Page,
+        account: Option<jukelet_plugin_api::types::AccountId>,
     ) -> Result<jukelet_plugin_api::types::ItemPage, Error> {
         if self.waiting.get() > 0 {
             self.waiting.set(self.waiting.get() - 1);
             return Err(Error::Timeout);
         }
-        self.reach()?.children(id, page)
+        self.reach()?.children(id, page, account)
     }
     fn forms(
         &mut self,
         id: jukelet_plugin_api::types::ExternalId,
+        account: Option<jukelet_plugin_api::types::AccountId>,
     ) -> Result<Vec<PlayableForm>, Error> {
-        self.reach()?.forms(id)
+        self.reach()?.forms(id, account)
     }
     fn artwork(
         &mut self,
         id: jukelet_plugin_api::types::ExternalId,
+        account: Option<jukelet_plugin_api::types::AccountId>,
     ) -> Result<jukelet_plugin_api::types::Picture, Error> {
-        self.reach()?.artwork(id)
+        self.reach()?.artwork(id, account)
     }
     /// A source knows its accounts without asking its service.
     fn accounts(&mut self) -> Result<Vec<jukelet_plugin_api::source::AccountState>, Error> {
@@ -342,25 +372,30 @@ impl Source for Remote {
 
 /// The catalogue's tree, out of reach and slow to answer as the catalogue is.
 impl TreeProvider for Remote {
-    fn roots(&mut self) -> Result<Vec<jukelet_plugin_api::tree_provider::Node>, Error> {
-        TreeProvider::roots(self.reach()?)
+    fn roots(
+        &mut self,
+        account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<Vec<jukelet_plugin_api::tree_provider::Node>, Error> {
+        TreeProvider::roots(self.reach()?, account)
     }
     fn child_nodes(
         &mut self,
         key: String,
         page: jukelet_plugin_api::types::Page,
+        account: Option<jukelet_plugin_api::types::AccountId>,
     ) -> Result<jukelet_plugin_api::tree_provider::NodePage, Error> {
         self.paged.set(self.paged.get() + 1);
         if self.waiting.get() > 0 {
             self.waiting.set(self.waiting.get() - 1);
             return Err(Error::Timeout);
         }
-        self.reach()?.child_nodes(key, page)
+        self.reach()?.child_nodes(key, page, account)
     }
     fn entries(
         &mut self,
         key: String,
         page: jukelet_plugin_api::types::Page,
+        account: Option<jukelet_plugin_api::types::AccountId>,
     ) -> Result<jukelet_plugin_api::types::ItemPage, Error> {
         self.paged.set(self.paged.get() + 1);
         if self.entries_away.get() {
@@ -370,13 +405,14 @@ impl TreeProvider for Remote {
         if self.short.get() {
             page.limit -= 1;
         }
-        self.reach()?.entries(key, page)
+        self.reach()?.entries(key, page, account)
     }
     fn entries_by_prefix(
         &mut self,
         key: String,
         prefix: String,
         page: jukelet_plugin_api::types::Page,
+        account: Option<jukelet_plugin_api::types::AccountId>,
     ) -> Result<jukelet_plugin_api::types::ItemPage, Error> {
         self.paged.set(self.paged.get() + 1);
         if self.unsearched.get() {
@@ -386,7 +422,7 @@ impl TreeProvider for Remote {
             self.searching.set(self.searching.get() - 1);
             return Err(Error::Timeout);
         }
-        self.reach()?.entries_by_prefix(key, prefix, page)
+        self.reach()?.entries_by_prefix(key, prefix, page, account)
     }
 }
 

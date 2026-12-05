@@ -182,24 +182,44 @@ impl Accounts {
 }
 
 impl Source for Accounts {
-    fn roots(&mut self) -> Result<Vec<Item>, Error> {
-        Source::roots(&mut self.library)
+    fn roots(
+        &mut self,
+        _account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<Vec<Item>, Error> {
+        Source::roots(&mut self.library, None)
     }
 
-    fn get(&mut self, id: ExternalId) -> Result<Item, Error> {
-        self.library.get(id)
+    fn get(
+        &mut self,
+        id: ExternalId,
+        _account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<Item, Error> {
+        self.library.get(id, None)
     }
 
-    fn children(&mut self, id: ExternalId, page: Page) -> Result<ItemPage, Error> {
-        self.library.children(id, page)
+    fn children(
+        &mut self,
+        id: ExternalId,
+        page: Page,
+        _account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<ItemPage, Error> {
+        self.library.children(id, page, None)
     }
 
-    fn forms(&mut self, id: ExternalId) -> Result<Vec<PlayableForm>, Error> {
-        self.library.forms(id)
+    fn forms(
+        &mut self,
+        id: ExternalId,
+        _account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<Vec<PlayableForm>, Error> {
+        self.library.forms(id, None)
     }
 
-    fn artwork(&mut self, id: ExternalId) -> Result<Picture, Error> {
-        self.library.artwork(id)
+    fn artwork(
+        &mut self,
+        id: ExternalId,
+        _account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<Picture, Error> {
+        self.library.artwork(id, None)
     }
 
     /// Whether each account is signed in, from the tokens that are kept: the service is not asked. An account whose

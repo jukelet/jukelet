@@ -972,6 +972,39 @@ fn an_item_the_source_refuses_for_itself_waits_alone() {
     );
 }
 
+/// A folder of the service is listed for the account of whoever opens it (plugin contract 0.11): while that account
+/// is not signed in, a press on the folder is refused as a press that plays is, and the source is not asked; another
+/// profile, whose account is signed in, opens it.
+#[test]
+fn a_folder_is_not_entered_for_an_account_that_is_not_signed_in() {
+    let (mut core, home) = start_with_folder(with_folder());
+    let folder = key_of(&home, "Songs");
+    core.step(signed_out(&["kids"]));
+
+    let pressed = press(&mut core, folder);
+    assert_eq!(refused(&pressed), Some(&needs("kids")), "{pressed:?}");
+    assert!(
+        !(pressed.iter())
+            .any(|output| matches!(output, Output::Effect(Effect::ListEntries { .. }))),
+        "{pressed:?}"
+    );
+    assert_eq!(
+        tiles(&pressed)[folder].live,
+        jukelet_domain::tile::Live::Refused
+    );
+
+    // Dad hears the service with the account `family`, which is signed in.
+    switch(&mut core, "dad");
+    let pressed = press(&mut core, folder);
+    assert_eq!(
+        pressed,
+        [Output::Effect(Effect::ListEntries {
+            surface: DECK,
+            item: id(FOLDER),
+        })]
+    );
+}
+
 /// The host asks a source for the account of whoever the call is made for (plugin contract 0.11): the active
 /// profile of the surface's station, in its active mode, or nobody in particular; and for the item, when the
 /// configuration names an account for one.

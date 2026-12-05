@@ -934,6 +934,16 @@ profiles:
 - The node knows the source of the items the screens name, of what a source listed while it ran, of the entries a series
   keeps (the source of its recipe) and of a favourite marked since this was built (its record names the source).
   Something else that plays after a restart before its source lists it again waits for no sign-in until then.
+- A source is asked for the account of whoever the call is made for (contract 0.11, row C1 of `plan-0.4.md`). What a
+  folder or a node of the source's tree lists is what the account of the profile that opened it has there, and what
+  the cache keeps of a node's listing is kept for that account. A press on a folder whose account is not signed in is
+  refused as a press that plays is, and the source is not asked. What an item is does not depend on the account, so
+  an item that a screen names is described once: with the account the configuration gives it for nobody in particular
+  (the default account, or what `core.account.<source>` says for the household or under `items`), and while that
+  account is not signed in, with another account of the source that is, so that the profiles whose account is signed
+  in have their tiles (D182). A series is listed with the account of its container for nobody in particular. An item
+  that no account could be asked for yet has no title of its source's until one is signed in; a node with a cache
+  shows what it kept.
 - An item that its source refuses to describe for want of a sign-in, while the listener's account is signed in or the
   source has none, has the badge for everyone, and the source's other items do not. A source of which more than one call
   was refused and none answered, while none of its accounts in the configuration is signed out or it has none there, has
@@ -1006,9 +1016,9 @@ profiles:
   listed meanwhile as the bullet above says (D181); with the first `client-id` written back, the account is signed in
   as it was. The accounts of a source that is taken out of the configuration, or given another key or plugin, are let go
   of by the running node at its next step; what is kept in the file is as the bullet above says.
-- The contract's calls name no account yet, so the Spotify source shows the library of its default account to
-  everyone; the other accounts are signed in, kept and reported, and nothing of them is shown. The account's own
-  library for each listener comes with the account of a call (row C1).
+- The Spotify source does not heed the account of a call yet (contract 0.11): it shows the library of its default
+  account to everyone; the other accounts are signed in, kept and reported, and nothing of them is shown. Its own
+  library for each listener is the next step of row C1.
 - The sign-in of an account goes through the source's plugin (contract 0.10) and is started through the API or the CLI
   (D87, D180): `account.sign-in.begin` names a source and an account and gives the address to open in a browser and what
   to bring back from there; `account.sign-in.finish` takes what was brought back, answers `pending` while the source

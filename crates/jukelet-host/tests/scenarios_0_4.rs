@@ -333,21 +333,23 @@ fn s_19_authorisation_expired() {
     );
     assert!(played(&press(&mut node, &plugins, RADIO)));
 
-    // What the service lists meanwhile says the same from its first image on: the entries are the family's to hear
-    // with the account that is not signed in.
-    press(&mut node, &plugins, SONGS);
-    assert_eq!(said(&node, (0, 1)), "First song, authorisation needed");
-    assert_eq!(said(&node, (0, 2)), "Second song, authorisation needed");
-    let second = press(&mut node, &plugins, (0, 2));
+    // A folder of the service is the family's to open with the account that is not signed in: a press on it is
+    // refused as one that plays is, and the service is not asked for what it could not list.
+    assert_eq!(said(&node, SONGS), "Songs, authorisation needed");
+    let songs = press(&mut node, &plugins, SONGS);
     assert!(
-        refused_for(&second, "family") && !played(&second),
-        "{second:?}"
+        refused_for(&songs, "family") && !played(&songs),
+        "{songs:?}"
     );
 
-    // Mia listens with the account `kids`, which is signed in: her tiles have no badge, and play.
+    // Mia listens with the account `kids`, which is signed in: her tiles have no badge, and play, and the
+    // folder opens with what her account has there.
     switch_to(&mut node, "mia");
     assert_eq!(key(&plugins, TUNE), drawn(None, "Tune", Live::Idle));
     assert!(played(&press(&mut node, &plugins, TUNE)));
+    press(&mut node, &plugins, SONGS);
+    assert_eq!(said(&node, (0, 1)), "First song");
+    assert_eq!(said(&node, (0, 2)), "Second song");
     switch_to(&mut node, "family");
     assert_eq!(
         key(&plugins, SONG),
@@ -770,4 +772,132 @@ fn a_kept_sign_in_that_nothing_uses_is_listed_and_removed_on_request() {
             (ErrorKind::Validation, Some(reason))
         );
     }
+}
+
+/// The household of S-19 with the service's library in place of its folder of songs: as a folder to enter, or as a
+/// node of the service's tree to explore.
+fn with_library(placement: &str) -> String {
+    let songs = "      songs: { order: 50, item: { source: streaming, path: songs } }\n";
+    assert!(STREAMING.contains(songs));
+    STREAMING.replace(
+        songs,
+        &format!("      library: {{ order: 50, {placement} }}\n"),
+    )
+}
+
+/// What the keys of the first row after the first say, up to the first that says nothing.
+fn listed(node: &Node) -> Vec<String> {
+    (1..3)
+        .map(|column| said(node, (0, column)))
+        .take_while(|said| !said.is_empty())
+        .collect()
+}
+
+/// Beside S-19, contract 0.11: a source is asked for the account of who listens, so a folder lists what that account
+/// has at the service, and a profile whose account is signed in is not held up by another's that is not.
+#[test]
+fn a_folder_lists_what_the_account_of_the_listener_has() {
+    let plugins = Simulators::default();
+    plugins.accounts.sign_in("family");
+    plugins.accounts.sign_in("kids");
+    let written = with_library("item: { source: streaming, path: library }");
+    let config = parse(&written, "home.yaml").unwrap();
+    let mut node = Node::start(&config, &plugins, None).expect("the node starts");
+    node.take_log();
+
+    press(&mut node, &plugins, SONGS);
+    assert_eq!(listed(&node), ["Anthem", "News"]);
+    switch_to(&mut node, "mia");
+    press(&mut node, &plugins, SONGS);
+    assert_eq!(listed(&node), ["Anthem", "Lullaby"]);
+    assert!(played(&press(&mut node, &plugins, (0, 2))));
+    // Nothing was refused or failed on the way: the log has the changes of the listener only.
+    let log = node.take_log();
+    assert!(
+        log.iter()
+            .all(|line| line.starts_with("the station 'demo' listens as")),
+        "{log:?}"
+    );
+
+    // The family's sign-in runs out: Mia's folder still opens and plays, and the family's is refused.
+    plugins.accounts.run_out("family");
+    node.advance(ACCOUNTS_EVERY);
+    node.take_log();
+    switch_to(&mut node, "family");
+    switch_to(&mut node, "mia");
+    assert_eq!(key(&plugins, TUNE), drawn(None, "Tune", Live::Idle));
+    press(&mut node, &plugins, SONGS);
+    assert_eq!(listed(&node), ["Anthem", "Lullaby, playing"]);
+    assert!(played(&press(&mut node, &plugins, (0, 1))));
+    switch_to(&mut node, "family");
+    let library = press(&mut node, &plugins, SONGS);
+    assert!(refused_for(&library, "family"), "{library:?}");
+    // Nothing was refused or failed on the way: the log has the changes of the listener only.
+    let log = node.take_log();
+    assert!(
+        log.iter()
+            .all(|line| line.starts_with("the station 'demo' listens as")),
+        "{log:?}"
+    );
+}
+
+/// A node that starts while the default account is not signed in describes the items of the screens with an account
+/// that is, so that the profiles that listen with that one have their tiles; the others say what they need.
+#[test]
+fn a_node_that_starts_while_the_default_account_is_out_has_the_tiles_of_the_others() {
+    let plugins = Simulators::default();
+    plugins.accounts.run_out("family");
+    plugins.accounts.sign_in("kids");
+    let config = parse(STREAMING, "home.yaml").unwrap();
+    let mut node = Node::start(&config, &plugins, None).expect("the node starts");
+    assert_eq!(said(&node, TUNE), "Tune, authorisation needed");
+    let tune = press(&mut node, &plugins, TUNE);
+    assert!(refused_for(&tune, "family") && !played(&tune), "{tune:?}");
+    switch_to(&mut node, "mia");
+    assert_eq!(key(&plugins, TUNE), drawn(None, "Tune", Live::Idle));
+    assert!(played(&press(&mut node, &plugins, TUNE)));
+}
+
+/// What a node of a service's tree listed for one account is not shown to another, from the service or from the
+/// cache: each account has its own listing there, shown while the service cannot be reached.
+#[test]
+fn the_cache_keeps_a_listing_for_the_account_it_was_made_for() {
+    let folder =
+        std::env::temp_dir().join(format!("jukelet-account-of-a-call-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let plugins = Simulators::default();
+    plugins.accounts.sign_in("family");
+    plugins.accounts.sign_in("kids");
+    let written = with_library("explore: streaming/library, label: \"Library\"");
+    let config = parse(&written, "home.yaml").unwrap();
+    let store =
+        Box::new(jukelet_host::storage::SqliteStore::open(folder.join("state.db")).unwrap());
+    let cache = jukelet_host::cache::Cache::open(&folder.join("cache")).unwrap();
+    let mut node = Node::start_cached(&folder, store, cache, &config, &plugins, None)
+        .expect("the node starts");
+
+    // Mia opens the library: the service lists what `kids` has, and the cache keeps it.
+    switch_to(&mut node, "mia");
+    press(&mut node, &plugins, SONGS);
+    assert_eq!(listed(&node), ["Anthem", "Lullaby"]);
+
+    // The service cannot be reached. The family has listed nothing yet, and is not shown what Mia's account has.
+    plugins.offline.set(true);
+    switch_to(&mut node, "family");
+    press(&mut node, &plugins, SONGS);
+    assert_eq!(said(&node, SONGS), "Library, cannot be played");
+
+    // It answers again: the family's listing is its own, and is kept beside Mia's.
+    plugins.offline.set(false);
+    press(&mut node, &plugins, SONGS);
+    assert_eq!(listed(&node), ["Anthem", "News"]);
+    plugins.offline.set(true);
+    switch_to(&mut node, "mia");
+    press(&mut node, &plugins, SONGS);
+    assert_eq!(listed(&node), ["Anthem", "Lullaby"]);
+    switch_to(&mut node, "family");
+    press(&mut node, &plugins, SONGS);
+    assert_eq!(listed(&node), ["Anthem", "News"]);
+    let _ = std::fs::remove_dir_all(&folder);
 }

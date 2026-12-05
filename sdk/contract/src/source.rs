@@ -27,10 +27,13 @@ const VISIT_LIMIT: usize = 200;
 ///   or to finish one, or to sign out, for an account it does not name; and take something that is not the answer of a sign-in for
 ///   that, leaving every account as it was. A source that answers `timeout` while it asks its service answers
 ///   otherwise when the same is brought again, after a while (contract 0.10).
+/// - Without accounts, answer the same whatever account a call names (contract 0.11). This suite asks a source
+///   with accounts for nobody in particular; what such a source does with the account of a call is
+///   [`check_account_of_a_call`], which the tests of a source with accounts run beside this.
 pub fn check(source: &mut dyn Source, unknown: &str) {
-    let roots = source.roots().expect("roots succeeds");
+    let roots = source.roots(None).expect("roots succeeds");
     assert_eq!(
-        source.roots().expect("roots succeeds twice"),
+        source.roots(None).expect("roots succeeds twice"),
         roots,
         "roots is stable"
     );
@@ -44,16 +47,16 @@ pub fn check(source: &mut dyn Source, unknown: &str) {
         }
         let id = &item.external;
         assert_eq!(
-            source.get(id.clone()).as_ref(),
+            source.get(id.clone(), None).as_ref(),
             Ok(&item),
             "`get` describes '{id}' as its listing did"
         );
 
         let forms = source
-            .forms(id.clone())
+            .forms(id.clone(), None)
             .unwrap_or_else(|error| panic!("forms of '{id}': {error:?}"));
         assert_eq!(
-            source.forms(id.clone()),
+            source.forms(id.clone(), None),
             Ok(forms.clone()),
             "the forms of '{id}' are stable"
         );
@@ -98,17 +101,17 @@ pub fn check(source: &mut dyn Source, unknown: &str) {
     }
 
     assert_eq!(
-        source.get(unknown.into()),
+        source.get(unknown.into(), None),
         Err(Error::NotFound),
         "`get` of an unknown identifier"
     );
     assert_eq!(
-        source.forms(unknown.into()),
+        source.forms(unknown.into(), None),
         Err(Error::NotFound),
         "`forms` of an unknown identifier"
     );
     assert_eq!(
-        source.artwork(unknown.into()),
+        source.artwork(unknown.into(), None),
         Err(Error::NotFound),
         "`artwork` of an unknown identifier"
     );
@@ -117,7 +120,7 @@ pub fn check(source: &mut dyn Source, unknown: &str) {
         limit: 10,
     };
     assert_eq!(
-        source.children(unknown.into(), page),
+        source.children(unknown.into(), page, None),
         Err(Error::NotFound),
         "`children` of an unknown identifier"
     );
@@ -149,6 +152,90 @@ fn check_accounts(source: &mut dyn Source) {
         );
     }
     check_sign_in(source, &accounts);
+    if accounts.is_empty() {
+        check_account_of_a_call(source);
+    }
+}
+
+/// Takes a source through what the contract says of the account of a call (contract 0.11).
+///
+/// What a source must do:
+///
+/// - Without accounts, answer the same whatever account a call names.
+/// - With accounts, answer `authorisation-needed` to a call for an account that is not signed in or that it does not
+///   name, and list its roots for one that is, the same twice.
+/// - Describe an item the same way for every account that can read it: with `get` as the account's roots listed it,
+///   and for another account that is signed in as that item or as `not-found`.
+pub fn check_account_of_a_call(source: &mut dyn Source) {
+    let accounts = &source.accounts().expect("accounts succeeds")[..];
+    let stranger = (0..)
+        .map(|n| format!("stranger{n}"))
+        .find(|stranger| accounts.iter().all(|state| state.account != *stranger))
+        .expect("some name is not an account's");
+    if accounts.is_empty() {
+        assert_eq!(
+            source.roots(Some(stranger)),
+            source.roots(None),
+            "a source without accounts ignores the account of a call"
+        );
+        return;
+    }
+    assert_eq!(
+        source.roots(Some(stranger)),
+        Err(Error::AuthorisationNeeded),
+        "an account the source does not name is not signed in"
+    );
+    // What each account that is signed in has at the top, as the first of them to list it described it.
+    let mut seen: Vec<(String, Item)> = Vec::new();
+    for state in accounts {
+        let account = &state.account;
+        let roots = source.roots(Some(account.clone()));
+        if !state.authorised {
+            assert_eq!(
+                roots,
+                Err(Error::AuthorisationNeeded),
+                "the account '{account}' is not signed in: a call for it needs a sign-in"
+            );
+            continue;
+        }
+        let roots = roots.unwrap_or_else(|error| {
+            panic!("the account '{account}' is signed in: its roots are listed, not {error:?}")
+        });
+        assert_eq!(
+            source.roots(Some(account.clone())).as_ref(),
+            Ok(&roots),
+            "the roots of '{account}' are stable"
+        );
+        for item in roots {
+            let id = &item.external;
+            assert_eq!(
+                source.get(id.clone(), Some(account.clone())).as_ref(),
+                Ok(&item),
+                "`get` describes '{id}' for '{account}' as its roots did"
+            );
+            match seen.iter().find(|(_, known)| known.external == *id) {
+                Some((other, known)) => assert_eq!(
+                    &item, known,
+                    "'{id}' is the same for '{account}' as for '{other}'"
+                ),
+                None => seen.push((account.clone(), item)),
+            }
+        }
+    }
+    for state in accounts.iter().filter(|state| state.authorised) {
+        let account = &state.account;
+        for (other, item) in &seen {
+            let id = &item.external;
+            match source.get(id.clone(), Some(account.clone())) {
+                Err(Error::NotFound) => {}
+                described => assert_eq!(
+                    described.as_ref(),
+                    Ok(item),
+                    "'{id}' of '{other}' is for '{account}' the same item or `not-found`"
+                ),
+            }
+        }
+    }
 }
 
 /// How many times the same is brought back to a source that answers `timeout`, and how long is waited between
@@ -248,7 +335,7 @@ fn check_ancestors(source: &mut dyn Source, item: &Item) {
             named.insert(ancestor),
             "'{id}' names '{ancestor}' once among its ancestors"
         );
-        let container = source.get(ancestor.clone()).unwrap_or_else(|error| {
+        let container = source.get(ancestor.clone(), None).unwrap_or_else(|error| {
             panic!("'{id}' is inside '{ancestor}', which `get` describes: {error:?}")
         });
         assert!(
@@ -261,7 +348,7 @@ fn check_ancestors(source: &mut dyn Source, item: &Item) {
 /// The item's artwork is where it says.
 fn check_artwork(source: &mut dyn Source, item: &Item) {
     let id = &item.external;
-    let picture = source.artwork(id.clone());
+    let picture = source.artwork(id.clone(), None);
     match &item.artwork {
         Some(Artwork::FromSource) => {
             let picture = picture.unwrap_or_else(|error| {
@@ -274,7 +361,7 @@ fn check_artwork(source: &mut dyn Source, item: &Item) {
             );
             assert!(!picture.bytes.is_empty(), "the artwork of '{id}' is empty");
             assert_eq!(
-                source.artwork(id.clone()),
+                source.artwork(id.clone(), None),
                 Ok(picture),
                 "the artwork of '{id}' is stable"
             );
@@ -312,7 +399,7 @@ fn all_children(source: &mut dyn Source, id: &str, limit: u32) -> Vec<Item> {
             limit,
         };
         let answer = source
-            .children(id.into(), page)
+            .children(id.into(), page, None)
             .unwrap_or_else(|error| panic!("children of '{id}' at {cursor:?}: {error:?}"));
         assert!(
             answer.items.len() <= limit as usize,

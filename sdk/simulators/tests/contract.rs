@@ -142,23 +142,32 @@ fn a_simulated_source_with_accounts_needs_one_of_them_signed_in() {
         limit: 10,
     };
     let root = catalogue()[0].id.clone();
-    assert_eq!(Source::roots(&mut source), Err(Error::AuthorisationNeeded));
-    assert_eq!(source.get(root.clone()), Err(Error::AuthorisationNeeded));
     assert_eq!(
-        source.children(root.clone(), page()),
-        Err(Error::AuthorisationNeeded)
-    );
-    assert_eq!(source.forms(root.clone()), Err(Error::AuthorisationNeeded));
-    assert_eq!(
-        source.artwork(root.clone()),
+        Source::roots(&mut source, None),
         Err(Error::AuthorisationNeeded)
     );
     assert_eq!(
-        TreeProvider::roots(&mut source),
+        source.get(root.clone(), None),
         Err(Error::AuthorisationNeeded)
     );
     assert_eq!(
-        source.entries(root.clone(), page()),
+        source.children(root.clone(), page(), None),
+        Err(Error::AuthorisationNeeded)
+    );
+    assert_eq!(
+        source.forms(root.clone(), None),
+        Err(Error::AuthorisationNeeded)
+    );
+    assert_eq!(
+        source.artwork(root.clone(), None),
+        Err(Error::AuthorisationNeeded)
+    );
+    assert_eq!(
+        TreeProvider::roots(&mut source, None),
+        Err(Error::AuthorisationNeeded)
+    );
+    assert_eq!(
+        source.entries(root.clone(), page(), None),
         Err(Error::AuthorisationNeeded)
     );
     assert_eq!(
@@ -167,7 +176,7 @@ fn a_simulated_source_with_accounts_needs_one_of_them_signed_in() {
     );
 
     accounts.sign_in("kids");
-    assert!(source.get(root).is_ok());
+    assert!(source.get(root, None).is_ok());
     source::check(&mut source, "no-such-item");
     // An account that signs in for the first time is one the source has from then on.
     accounts.sign_in("guests");
@@ -188,18 +197,21 @@ fn an_entry_of_one_account_is_refused_for_itself() {
         Node::track("rhyme", "Rhyme", stream("https://stream.example/rhyme")).only_for("kids"),
     );
     let mut source = SimulatedSource::new(catalogue).with_accounts(accounts.clone());
-    assert_eq!(source.get("rhyme".into()), Err(Error::AuthorisationNeeded));
     assert_eq!(
-        source.forms("rhyme".into()),
+        source.get("rhyme".into(), None),
         Err(Error::AuthorisationNeeded)
     );
-    assert!(source.get("trojka".into()).is_ok());
+    assert_eq!(
+        source.forms("rhyme".into(), None),
+        Err(Error::AuthorisationNeeded)
+    );
+    assert!(source.get("trojka".into(), None).is_ok());
     assert!(
-        (Source::roots(&mut source).unwrap().iter()).any(|item| item.external == "rhyme"),
+        (Source::roots(&mut source, None).unwrap().iter()).any(|item| item.external == "rhyme"),
         "a list names it all the same"
     );
     accounts.sign_in("kids");
-    assert_eq!(source.get("rhyme".into()).unwrap().title, "Rhyme");
+    assert_eq!(source.get("rhyme".into(), None).unwrap().title, "Rhyme");
 }
 
 #[test]
@@ -215,7 +227,7 @@ fn the_simulated_tree_has_the_folders_as_nodes_and_searches() {
     let mut source = SimulatedSource::new(catalogue());
     let tree = source.tree().expect("the simulated source offers a tree");
     let roots: Vec<String> = tree
-        .roots()
+        .roots(None)
         .unwrap()
         .into_iter()
         .map(|node| node.key)
@@ -226,13 +238,16 @@ fn the_simulated_tree_has_the_folders_as_nodes_and_searches() {
         cursor: None,
         limit: 10,
     };
-    let below: Vec<String> = (tree.child_nodes("stories".into(), page()).unwrap().nodes)
+    let below: Vec<String> = (tree
+        .child_nodes("stories".into(), page(), None)
+        .unwrap()
+        .nodes)
         .into_iter()
         .map(|node| node.key)
         .collect();
     assert_eq!(below, ["sam"], "an empty folder is no node");
     let found = tree
-        .entries_by_prefix("stories".into(), "KS".into(), page())
+        .entries_by_prefix("stories".into(), "KS".into(), page(), None)
         .unwrap();
     assert_eq!(found.items.len(), 1, "a word inside the title counts");
 }
@@ -820,4 +835,108 @@ fn a_simulated_account_is_signed_in_with_what_its_service_sends_back() {
             .is_ok()
     );
     source::check(&mut source, "no-such-item");
+}
+
+/// Each account of a simulated source has a library (contract 0.11): what is one account's is listed for it and is
+/// not there for another, what is nobody's is everyone's, and an account that is not signed in, or that the source
+/// does not have, is told that it needs a sign-in, whatever the others are. The suites hold for such a source.
+#[test]
+fn a_simulated_source_has_a_library_for_each_account() {
+    use jukelet_plugin_api::source::Source;
+    use jukelet_plugin_api::tree_provider::TreeProvider;
+    use jukelet_plugin_api::types::{Error, Page};
+
+    let library = || {
+        vec![
+            Node::folder(
+                "mixes",
+                "Mixes",
+                vec![
+                    Node::track("mixes/anthem", "Anthem", file("anthem.mp3")),
+                    Node::track("mixes/lullaby", "Lullaby", file("lullaby.mp3")).only_for("kids"),
+                ],
+            ),
+            Node::folder(
+                "news",
+                "News",
+                vec![Node::track("news/today", "Today", file("today.mp3"))],
+            )
+            .only_for("family"),
+        ]
+    };
+    let accounts = Accounts::signed_in(&["family", "kids"]);
+    let mut source = SimulatedSource::new(library()).with_accounts(accounts.clone());
+    source::check(&mut source, "no-such-item");
+    source::check_account_of_a_call(&mut source);
+    tree::check(&mut source, "no-such-node");
+    tree::check_account_of_a_call(&mut source);
+
+    let page = || Page {
+        cursor: None,
+        limit: 10,
+    };
+    let titles = |source: &mut SimulatedSource, id: &str, account: &str| {
+        (source.children(id.into(), page(), Some(account.into())))
+            .map(|listed| (listed.items.into_iter().map(|item| item.title)).collect::<Vec<_>>())
+    };
+    let roots = |source: &mut SimulatedSource, account: &str| {
+        Source::roots(source, Some(account.into()))
+            .map(|roots| (roots.into_iter().map(|item| item.title)).collect::<Vec<_>>())
+    };
+    assert_eq!(
+        roots(&mut source, "family"),
+        Ok(vec!["Mixes".into(), "News".into()])
+    );
+    assert_eq!(roots(&mut source, "kids"), Ok(vec!["Mixes".into()]));
+    assert_eq!(
+        titles(&mut source, "mixes", "family"),
+        Ok(vec!["Anthem".into()])
+    );
+    assert_eq!(
+        titles(&mut source, "mixes", "kids"),
+        Ok(vec!["Anthem".into(), "Lullaby".into()])
+    );
+    // What is another account's is not there, with what is inside it; the tree is the account's too.
+    let kids = || Some("kids".to_owned());
+    assert_eq!(source.get("news".into(), kids()), Err(Error::NotFound));
+    assert_eq!(
+        source.get("news/today".into(), kids()),
+        Err(Error::NotFound)
+    );
+    assert_eq!(
+        source.forms("news/today".into(), kids()),
+        Err(Error::NotFound)
+    );
+    assert_eq!(
+        TreeProvider::roots(&mut source, kids()).map(|roots| roots.len()),
+        Ok(1)
+    );
+    assert_eq!(
+        source.entries("news".into(), page(), kids()),
+        Err(Error::NotFound)
+    );
+    assert_eq!(
+        source
+            .get("news/today".into(), Some("family".into()))
+            .map(|item| item.title),
+        Ok("Today".into())
+    );
+
+    // One account's sign-in runs out: the other's library is as it was.
+    accounts.run_out("kids");
+    assert_eq!(roots(&mut source, "kids"), Err(Error::AuthorisationNeeded));
+    assert_eq!(
+        source.get("mixes/anthem".into(), kids()),
+        Err(Error::AuthorisationNeeded)
+    );
+    assert_eq!(
+        roots(&mut source, "guests"),
+        Err(Error::AuthorisationNeeded)
+    );
+    source::check_account_of_a_call(&mut source);
+    tree::check_account_of_a_call(&mut source);
+    assert_eq!(
+        roots(&mut source, "family"),
+        Ok(vec!["Mixes".into(), "News".into()])
+    );
 }

@@ -393,15 +393,27 @@ pub fn tree_of(source: &mut Spotify) -> &mut dyn TreeProvider {
 }
 
 impl Source for Spotify {
-    fn roots(&mut self) -> Result<Vec<Item>, Error> {
+    fn roots(
+        &mut self,
+        _account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<Vec<Item>, Error> {
         Ok(self.shelves().map(Shelf::item).collect())
     }
 
-    fn get(&mut self, id: ExternalId) -> Result<Item, Error> {
+    fn get(
+        &mut self,
+        id: ExternalId,
+        _account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<Item, Error> {
         self.item(id)
     }
 
-    fn children(&mut self, id: ExternalId, page: Page) -> Result<ItemPage, Error> {
+    fn children(
+        &mut self,
+        id: ExternalId,
+        page: Page,
+        _account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<ItemPage, Error> {
         if Shelf::of(&id).is_some() && self.shelf(&id).is_none() {
             return Err(Error::NotFound);
         }
@@ -420,7 +432,11 @@ impl Source for Spotify {
     }
 
     /// A track, an episode and a chapter are played by the service's URI for them, which is the identifier.
-    fn forms(&mut self, id: ExternalId) -> Result<Vec<PlayableForm>, Error> {
+    fn forms(
+        &mut self,
+        id: ExternalId,
+        _account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<Vec<PlayableForm>, Error> {
         let item = self.item(id)?;
         Ok(match item.playable {
             true => vec![PlayableForm::ServiceUri(ServiceUri {
@@ -432,7 +448,11 @@ impl Source for Spotify {
     }
 
     /// Every picture is at an address of the service, which the host fetches; the source hands none over.
-    fn artwork(&mut self, _id: ExternalId) -> Result<Picture, Error> {
+    fn artwork(
+        &mut self,
+        _id: ExternalId,
+        _account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<Picture, Error> {
         Err(Error::NotFound)
     }
 
@@ -442,7 +462,10 @@ impl Source for Spotify {
 }
 
 impl TreeProvider for Spotify {
-    fn roots(&mut self) -> Result<Vec<Node>, Error> {
+    fn roots(
+        &mut self,
+        _account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<Vec<Node>, Error> {
         Ok(self
             .shelves()
             .map(|shelf| Node {
@@ -455,7 +478,12 @@ impl TreeProvider for Spotify {
             .collect())
     }
 
-    fn child_nodes(&mut self, key: String, _page: Page) -> Result<NodePage, Error> {
+    fn child_nodes(
+        &mut self,
+        key: String,
+        _page: Page,
+        _account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<NodePage, Error> {
         self.shelf(&key).ok_or(Error::NotFound)?;
         Ok(NodePage {
             nodes: Vec::new(),
@@ -463,9 +491,14 @@ impl TreeProvider for Spotify {
         })
     }
 
-    fn entries(&mut self, key: String, page: Page) -> Result<ItemPage, Error> {
+    fn entries(
+        &mut self,
+        key: String,
+        page: Page,
+        _account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<ItemPage, Error> {
         self.shelf(&key).ok_or(Error::NotFound)?;
-        Source::children(self, key, page)
+        Source::children(self, key, page, None)
     }
 
     /// The source does not search its shelves: the core filters the entries it has listed.
@@ -474,6 +507,7 @@ impl TreeProvider for Spotify {
         key: String,
         _prefix: String,
         _page: Page,
+        _account: Option<jukelet_plugin_api::types::AccountId>,
     ) -> Result<ItemPage, Error> {
         self.shelf(&key).ok_or(Error::NotFound)?;
         Err(Error::NotSupported)

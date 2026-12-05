@@ -427,7 +427,7 @@ fn first(limit: u32) -> Page {
 }
 
 fn listed(source: &mut Spotify, id: &str) -> Vec<Item> {
-    let page = source.children(id.into(), first(50)).unwrap();
+    let page = source.children(id.into(), first(50), None).unwrap();
     assert_eq!(page.next, None, "{id}");
     page.items
 }
@@ -452,13 +452,13 @@ fn the_source_passes_the_source_suite_and_the_tree_suite() {
     jukelet_sdk::tree::check(&mut source, "library/else");
     // A well-formed identifier the service does not have is one the source does not have either.
     for id in ["spotify:track:madeUpNowhere", "spotify:album:madeUpNowhere"] {
-        assert_eq!(source.get(id.into()), Err(Error::NotFound), "{id}");
+        assert_eq!(source.get(id.into(), None), Err(Error::NotFound), "{id}");
         assert_eq!(
-            source.children(id.into(), first(10)),
+            source.children(id.into(), first(10), None),
             Err(Error::NotFound),
             "{id}"
         );
-        assert_eq!(source.forms(id.into()), Err(Error::NotFound), "{id}");
+        assert_eq!(source.forms(id.into(), None), Err(Error::NotFound), "{id}");
     }
     // Every request carried the account's token, and none went anywhere but to the Web API under /v1.
     for seen in world.api.seen() {
@@ -471,7 +471,7 @@ fn the_source_passes_the_source_suite_and_the_tree_suite() {
 fn the_roots_are_the_shelves_of_the_library() {
     let world = World::new();
     let mut source = world.source();
-    let roots = Source::roots(&mut source).unwrap();
+    let roots = Source::roots(&mut source, None).unwrap();
     assert_eq!(
         titles(&roots),
         [
@@ -491,21 +491,21 @@ fn the_roots_are_the_shelves_of_the_library() {
 
     // Audiobooks are shown only where the household says its account has them.
     let mut source = Spotify::answering_at_once(world.client());
-    let roots = Source::roots(&mut source).unwrap();
+    let roots = Source::roots(&mut source, None).unwrap();
     assert_eq!(roots.len(), 5);
     assert!(!titles(&roots).contains(&"Audiobooks"));
     assert_eq!(
-        source.get("library/audiobooks".into()),
+        source.get("library/audiobooks".into(), None),
         Err(Error::NotFound)
     );
     assert_eq!(
-        source.children("library/audiobooks".into(), first(10)),
+        source.children("library/audiobooks".into(), first(10), None),
         Err(Error::NotFound)
     );
     let tree = source.tree().expect("the library is a tree");
-    assert_eq!(tree.roots().unwrap().len(), 5);
+    assert_eq!(tree.roots(None).unwrap().len(), 5);
     assert_eq!(
-        tree.entries("library/audiobooks".into(), first(10)),
+        tree.entries("library/audiobooks".into(), first(10), None),
         Err(Error::NotFound)
     );
 }
@@ -573,25 +573,27 @@ fn an_album_and_its_tracks_are_described_with_what_plays_and_what_does_not() {
     );
     // What plays is played by the service's URI; what does not has no form.
     assert_eq!(
-        source.forms("spotify:track:madeUpTrack11".into()),
+        source.forms("spotify:track:madeUpTrack11".into(), None),
         Ok(vec![PlayableForm::ServiceUri(ServiceUri {
             service: "spotify".into(),
             uri: "spotify:track:madeUpTrack11".into(),
         })])
     );
     assert_eq!(
-        source.forms("spotify:track:madeUpTrack12".into()),
+        source.forms("spotify:track:madeUpTrack12".into(), None),
         Ok(vec![])
     );
     assert_eq!(
-        source.forms("spotify:album:madeUpAlbum1".into()),
+        source.forms("spotify:album:madeUpAlbum1".into(), None),
         Ok(vec![])
     );
 
     // A track is described the same when it is asked for by itself, from another shape of the service's answer.
     let mut alone = world.source();
     assert_eq!(
-        alone.get("spotify:track:madeUpTrack11".into()).as_ref(),
+        alone
+            .get("spotify:track:madeUpTrack11".into(), None)
+            .as_ref(),
         Ok(&tracks[0])
     );
     let mut liked = world.source();
@@ -642,7 +644,7 @@ fn a_playlist_opens_only_where_the_service_gives_its_entries() {
     );
     // The cursor counts the service's entries, so that the page after a short one starts where it must.
     let page = source
-        .children("spotify:playlist:madeUpList1".into(), first(4))
+        .children("spotify:playlist:madeUpList1".into(), first(4), None)
         .unwrap();
     assert_eq!(titles(&page.items), ["Made-up Track 11"]);
     assert_eq!(page.next.as_deref(), Some("4"));
@@ -654,10 +656,10 @@ fn a_playlist_opens_only_where_the_service_gives_its_entries() {
     };
     let id = || "spotify:playlist:madeUpList1".to_owned();
     assert_eq!(
-        titles(&source.children(id(), first(1)).unwrap().items),
+        titles(&source.children(id(), first(1), None).unwrap().items),
         ["Made-up Track 11"]
     );
-    let page = source.children(id(), later("1")).unwrap();
+    let page = source.children(id(), later("1"), None).unwrap();
     assert_eq!(
         titles(&page.items),
         ["Made-up Episode 1", "Made-up Track 21"]
@@ -668,7 +670,7 @@ fn a_playlist_opens_only_where_the_service_gives_its_entries() {
     // read again, so the track that is there a second time is not listed a second time.
     world.later(REMEMBERED);
     let asked = world.api.asked().len();
-    let page = source.children(id(), later("3")).unwrap();
+    let page = source.children(id(), later("3"), None).unwrap();
     assert_eq!(
         titles(&page.items),
         ["Made-up Episode 1", "Made-up Track 21"]
@@ -683,7 +685,7 @@ fn a_playlist_opens_only_where_the_service_gives_its_entries() {
 
     // A refusal of the entries is a playlist without a list, not a failure.
     assert_eq!(
-        source.children("spotify:playlist:madeUpList2".into(), first(50)),
+        source.children("spotify:playlist:madeUpList2".into(), first(50), None),
         Ok(ItemPage {
             items: Vec::new(),
             next: None
@@ -692,7 +694,9 @@ fn a_playlist_opens_only_where_the_service_gives_its_entries() {
     // The same playlist asked for by itself is described as the list described it.
     let mut alone = world.source();
     assert_eq!(
-        alone.get("spotify:playlist:madeUpList1".into()).as_ref(),
+        alone
+            .get("spotify:playlist:madeUpList1".into(), None)
+            .as_ref(),
         Ok(&playlists[0])
     );
     assert!(
@@ -733,7 +737,9 @@ fn episodes_and_chapters_are_inside_what_they_belong_to() {
     assert_eq!(episodes[2].artwork, cover("show1"));
     let mut alone = world.source();
     assert_eq!(
-        alone.get("spotify:episode:madeUpEpisode1".into()).as_ref(),
+        alone
+            .get("spotify:episode:madeUpEpisode1".into(), None)
+            .as_ref(),
         Ok(&episodes[0])
     );
 
@@ -766,7 +772,9 @@ fn episodes_and_chapters_are_inside_what_they_belong_to() {
     // Asked for by itself, a chapter is not among the service's episodes and is asked for as a chapter.
     let mut alone = world.source();
     assert_eq!(
-        alone.get("spotify:episode:madeUpChapter1".into()).as_ref(),
+        alone
+            .get("spotify:episode:madeUpChapter1".into(), None)
+            .as_ref(),
         Ok(&chapters[0])
     );
     let asked = world.api.asked();
@@ -801,7 +809,7 @@ fn lists_are_asked_in_pages_the_service_takes() {
 
     // More than the service gives at once is asked for as the most it gives, and the cursor is where to go on.
     let mut page = source
-        .children("library/albums".into(), first(500))
+        .children("library/albums".into(), first(500), None)
         .unwrap();
     assert_eq!(page.items.len(), 50);
     assert_eq!(page.next.as_deref(), Some("50"));
@@ -815,6 +823,7 @@ fn lists_are_asked_in_pages_the_service_takes() {
                     cursor: Some(cursor),
                     limit: 500,
                 },
+                None,
             )
             .unwrap();
         count += page.items.len();
@@ -827,7 +836,7 @@ fn lists_are_asked_in_pages_the_service_takes() {
 
     // An artist's albums come ten at a time.
     let page = source
-        .children("spotify:artist:madeUpArtist1".into(), first(50))
+        .children("spotify:artist:madeUpArtist1".into(), first(50), None)
         .unwrap();
     assert_eq!(page.items.len(), 10);
     assert_eq!(page.next.as_deref(), Some("10"));
@@ -837,7 +846,9 @@ fn lists_are_asked_in_pages_the_service_takes() {
     );
 
     // The artists the account follows are paged by the last artist of the page before.
-    let page = source.children("library/artists".into(), first(2)).unwrap();
+    let page = source
+        .children("library/artists".into(), first(2), None)
+        .unwrap();
     assert_eq!(
         titles(&page.items),
         ["Made-up Artist 1", "Made-up Artist 2"]
@@ -850,6 +861,7 @@ fn lists_are_asked_in_pages_the_service_takes() {
                 cursor: page.next,
                 limit: 2,
             },
+            None,
         )
         .unwrap();
     assert_eq!(titles(&page.items), ["Made-up Artist 3"]);
@@ -870,12 +882,12 @@ fn lists_are_asked_in_pages_the_service_takes() {
             cursor: Some(cursor.into()),
             limit: 10,
         };
-        assert_eq!(source.children(id.into(), page), Err(Error::NotFound));
+        assert_eq!(source.children(id.into(), page, None), Err(Error::NotFound));
     }
     assert_eq!(world.api.asked().len(), asked);
     // A page of nothing asks nothing.
     assert_eq!(
-        source.children("library/albums".into(), first(0)),
+        source.children("library/albums".into(), first(0), None),
         Ok(ItemPage {
             items: Vec::new(),
             next: None
@@ -899,8 +911,8 @@ fn what_the_service_said_is_remembered_for_a_while_and_then_asked_again() {
     );
     // The tracks that were listed, their forms and the same page again ask nothing.
     for track in &tracks {
-        assert_eq!(source.get(track.external.clone()).as_ref(), Ok(track));
-        source.forms(track.external.clone()).unwrap();
+        assert_eq!(source.get(track.external.clone(), None).as_ref(), Ok(track));
+        source.forms(track.external.clone(), None).unwrap();
     }
     assert_eq!(listed(&mut source, "spotify:album:madeUpAlbum1"), tracks);
     assert_eq!(world.api.asked().len(), 2);
@@ -922,7 +934,7 @@ fn what_the_service_said_is_remembered_for_a_while_and_then_asked_again() {
     assert_eq!(world.api.asked().len(), 4);
     assert_eq!(
         source
-            .get("spotify:track:madeUpTrack11".into())
+            .get("spotify:track:madeUpTrack11".into(), None)
             .unwrap()
             .title,
         "Made-up Track, renamed"
@@ -941,7 +953,7 @@ fn the_service_is_asked_on_a_thread_of_the_sources_own() {
     let mut answers = Vec::new();
     let began = std::time::Instant::now();
     let page = loop {
-        match source.children("library/albums".into(), first(50)) {
+        match source.children("library/albums".into(), first(50), None) {
             Ok(page) => break page,
             // Not come yet: the host asks again.
             Err(Error::Timeout) => {
@@ -965,16 +977,16 @@ fn a_refusal_of_the_service_is_said_as_the_contract_says_it() {
     world.store.clone().clear(ACCOUNT).unwrap();
     let mut source = world.source();
     assert_eq!(
-        source.children("library/albums".into(), first(50)),
+        source.children("library/albums".into(), first(50), None),
         Err(Error::AuthorisationNeeded)
     );
     assert_eq!(
-        source.get("spotify:album:madeUpAlbum1".into()),
+        source.get("spotify:album:madeUpAlbum1".into(), None),
         Err(Error::AuthorisationNeeded)
     );
     assert!(world.api.seen().is_empty());
     // The shelves are there all the same, so that a tile has something to say it on.
-    assert_eq!(Source::roots(&mut source).unwrap().len(), 6);
+    assert_eq!(Source::roots(&mut source, None).unwrap().len(), 6);
 
     // A failure is said once to who asks, and the question is then asked again. A wait the service asks for
     // holds for what is asked next.
@@ -982,24 +994,24 @@ fn a_refusal_of_the_service_is_said_as_the_contract_says_it() {
     world.api.at("/v1/me/albums", refusal(503));
     let mut source = world.source();
     assert_eq!(
-        source.children("library/albums".into(), first(50)),
+        source.children("library/albums".into(), first(50), None),
         Err(Error::Unreachable("the service answered 503".into()))
     );
     world.api.at("/v1/me/albums", refusal(429));
     assert_eq!(
-        source.children("library/albums".into(), first(50)),
+        source.children("library/albums".into(), first(50), None),
         Err(Error::RateLimited(60))
     );
     let asked = world.api.asked().len();
     assert_eq!(
-        source.children("library/shows".into(), first(50)),
+        source.children("library/shows".into(), first(50), None),
         Err(Error::RateLimited(60))
     );
     assert_eq!(world.api.asked().len(), asked, "nothing is asked in a wait");
     world.later(60);
     world.api.at("/v1/me/albums", refusal(403));
     assert_eq!(
-        source.children("library/albums".into(), first(50)),
+        source.children("library/albums".into(), first(50), None),
         Err(Error::Other(
             "the service refuses the account: made up: refused".into()
         ))
@@ -1023,7 +1035,7 @@ fn screens_do_not_take_the_requests_of_playback() {
     // The fourth is not, and says for how long.
     let window = u32::try_from(WINDOW).unwrap();
     assert_eq!(
-        source.children("library/shows".into(), first(50)),
+        source.children("library/shows".into(), first(50), None),
         Err(Error::RateLimited(window))
     );
     assert_eq!(world.api.asked().len(), 3);
@@ -1053,6 +1065,7 @@ fn a_deep_page_of_a_long_playlist_asked_alone_has_no_repeats() {
                 cursor: Some(cursor.into()),
                 limit: 50,
             },
+            None,
         )
     };
     // Nothing of the playlist is remembered. The entries before the page are read, a few requests a try, and
@@ -1120,13 +1133,13 @@ fn a_list_with_much_that_cannot_be_shown_is_not_cut_short() {
         let before = world.api.asked().len();
         // One try asks a few pages and says that the answer has not come; it does not say the list has ended.
         assert_eq!(
-            source.children(id.into(), first(50)),
+            source.children(id.into(), first(50), None),
             Err(Error::Timeout),
             "{id}"
         );
         assert_eq!(world.api.asked().len() - before, 5, "{id}");
         // The next try goes on where the first came to, and finds what is there.
-        let page = source.children(id.into(), first(50)).unwrap();
+        let page = source.children(id.into(), first(50), None).unwrap();
         assert_eq!(page.items.len(), 1, "{id}");
         assert_eq!(page.next, None);
         assert_eq!(world.api.asked().len() - before, 7, "{id}");
@@ -1152,11 +1165,11 @@ fn what_was_learnt_of_one_account_is_not_said_of_the_next() {
     // Signed out, the source gives nothing of what it knew.
     source.with_client(|client| client.forget()).unwrap();
     assert_eq!(
-        source.children("library/playlists".into(), first(50)),
+        source.children("library/playlists".into(), first(50), None),
         Err(Error::AuthorisationNeeded)
     );
     assert_eq!(
-        source.get("spotify:track:madeUpTrack11".into()),
+        source.get("spotify:track:madeUpTrack11".into(), None),
         Err(Error::AuthorisationNeeded)
     );
 
@@ -1225,7 +1238,7 @@ fn an_old_failure_is_not_said_in_place_of_an_answer() {
     let world = World::new();
     world.api.at("/v1/me/albums", refusal(503));
     let mut source = Spotify::new(world.client());
-    let albums = |source: &mut Spotify| source.children("library/albums".into(), first(50));
+    let albums = |source: &mut Spotify| source.children("library/albums".into(), first(50), None);
     assert_eq!(albums(&mut source), Err(Error::Timeout));
     until_answered(&source);
     // Nobody asked for a long while. The failure of then says nothing of now: the question is asked again.
@@ -1240,7 +1253,7 @@ fn an_old_failure_is_not_said_in_place_of_an_answer() {
 
     // A failure that is asked for soon is said, once.
     world.api.at("/v1/me/shows", refusal(503));
-    let shows = |source: &mut Spotify| source.children("library/shows".into(), first(50));
+    let shows = |source: &mut Spotify| source.children("library/shows".into(), first(50), None);
     assert_eq!(shows(&mut source), Err(Error::Timeout));
     until_answered(&source);
     assert_eq!(
@@ -1261,13 +1274,17 @@ fn a_request_under_way_holds_up_neither_a_sign_in_nor_more_than_one_request() {
     let held = world.api.hold();
     let mut source = Spotify::new(world.client());
     assert_eq!(
-        source.children("library/shows".into(), first(50)),
+        source.children("library/shows".into(), first(50), None),
         Err(Error::Timeout)
     );
     until_asked(&world.api, 1);
     // While that request is under way, more questions than may wait are asked.
     let asked = |source: &mut Spotify, number: usize| {
-        source.children(format!("spotify:album:madeUpNowhere{number}"), first(50))
+        source.children(
+            format!("spotify:album:madeUpNowhere{number}"),
+            first(50),
+            None,
+        )
     };
     for number in 0..2 * WAITING {
         assert_eq!(asked(&mut source, number), Err(Error::Timeout));
@@ -1302,7 +1319,7 @@ fn a_source_that_is_dropped_asks_nothing_more() {
     let mut source = Spotify::new(world.client());
     for shelf in ["library/shows", "library/albums", "library/playlists"] {
         assert_eq!(
-            source.children(shelf.into(), first(50)),
+            source.children(shelf.into(), first(50), None),
             Err(Error::Timeout)
         );
     }
@@ -1320,8 +1337,8 @@ fn a_panic_around_a_request_costs_that_question_only() {
     let world = World::new();
     let held = world.api.hold();
     let mut source = Spotify::new(world.client());
-    let albums = |source: &mut Spotify| source.children("library/albums".into(), first(50));
-    let shows = |source: &mut Spotify| source.children("library/shows".into(), first(50));
+    let albums = |source: &mut Spotify| source.children("library/albums".into(), first(50), None);
+    let shows = |source: &mut Spotify| source.children("library/shows".into(), first(50), None);
     assert_eq!(albums(&mut source), Err(Error::Timeout));
     assert_eq!(shows(&mut source), Err(Error::Timeout));
     until_asked(&world.api, 1);
@@ -1364,20 +1381,40 @@ impl Patient {
 }
 
 impl Source for Patient {
-    fn roots(&mut self) -> Result<Vec<Item>, Error> {
-        self.ask(Source::roots)
+    fn roots(
+        &mut self,
+        _account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<Vec<Item>, Error> {
+        self.ask(|source| source.roots(None))
     }
-    fn get(&mut self, id: String) -> Result<Item, Error> {
-        self.ask(|source| source.get(id.clone()))
+    fn get(
+        &mut self,
+        id: String,
+        _account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<Item, Error> {
+        self.ask(|source| source.get(id.clone(), None))
     }
-    fn children(&mut self, id: String, page: Page) -> Result<ItemPage, Error> {
-        self.ask(|source| source.children(id.clone(), page.clone()))
+    fn children(
+        &mut self,
+        id: String,
+        page: Page,
+        _account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<ItemPage, Error> {
+        self.ask(|source| source.children(id.clone(), page.clone(), None))
     }
-    fn forms(&mut self, id: String) -> Result<Vec<PlayableForm>, Error> {
-        self.ask(|source| source.forms(id.clone()))
+    fn forms(
+        &mut self,
+        id: String,
+        _account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<Vec<PlayableForm>, Error> {
+        self.ask(|source| source.forms(id.clone(), None))
     }
-    fn artwork(&mut self, id: String) -> Result<jukelet_plugin_api::types::Picture, Error> {
-        self.ask(|source| source.artwork(id.clone()))
+    fn artwork(
+        &mut self,
+        id: String,
+        _account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<jukelet_plugin_api::types::Picture, Error> {
+        self.ask(|source| source.artwork(id.clone(), None))
     }
     fn tree(&mut self) -> Option<&mut dyn jukelet_plugin_api::tree_provider::TreeProvider> {
         Some(self)
@@ -1385,27 +1422,37 @@ impl Source for Patient {
 }
 
 impl jukelet_plugin_api::tree_provider::TreeProvider for Patient {
-    fn roots(&mut self) -> Result<Vec<jukelet_plugin_api::tree_provider::Node>, Error> {
-        self.ask(|source| tree_of(source).roots())
+    fn roots(
+        &mut self,
+        _account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<Vec<jukelet_plugin_api::tree_provider::Node>, Error> {
+        self.ask(|source| tree_of(source).roots(None))
     }
     fn child_nodes(
         &mut self,
         key: String,
         page: Page,
+        _account: Option<jukelet_plugin_api::types::AccountId>,
     ) -> Result<jukelet_plugin_api::tree_provider::NodePage, Error> {
-        self.ask(|source| tree_of(source).child_nodes(key.clone(), page.clone()))
+        self.ask(|source| tree_of(source).child_nodes(key.clone(), page.clone(), None))
     }
-    fn entries(&mut self, key: String, page: Page) -> Result<ItemPage, Error> {
-        self.ask(|source| tree_of(source).entries(key.clone(), page.clone()))
+    fn entries(
+        &mut self,
+        key: String,
+        page: Page,
+        _account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<ItemPage, Error> {
+        self.ask(|source| tree_of(source).entries(key.clone(), page.clone(), None))
     }
     fn entries_by_prefix(
         &mut self,
         key: String,
         prefix: String,
         page: Page,
+        _account: Option<jukelet_plugin_api::types::AccountId>,
     ) -> Result<ItemPage, Error> {
         self.ask(|source| {
-            tree_of(source).entries_by_prefix(key.clone(), prefix.clone(), page.clone())
+            tree_of(source).entries_by_prefix(key.clone(), prefix.clone(), page.clone(), None)
         })
     }
 }
@@ -1437,7 +1484,7 @@ fn an_answer_that_comes_after_the_account_changed_is_dropped() {
     shows_are(Vec::new());
     let held = world.api.hold();
     let mut source = Spotify::new(world.client());
-    let shows = |source: &mut Spotify| source.children("library/shows".into(), first(50));
+    let shows = |source: &mut Spotify| source.children("library/shows".into(), first(50), None);
     assert_eq!(shows(&mut source), Err(Error::Timeout));
     until_asked(&world.api, 1);
     // While the request is under way the source is told that the account may be another, one with a show. The
@@ -1477,7 +1524,9 @@ fn a_source_of_several_accounts_says_which_are_signed_in_and_shows_the_default_o
     assert_eq!(source.accounts(), Ok(vec![family, state("kids", false)]));
     assert_eq!(world.api.asked(), [] as [&str; 0]);
     // The library is the default account's, asked with its token.
-    let albums = source.children("library/albums".into(), first(50)).unwrap();
+    let albums = source
+        .children("library/albums".into(), first(50), None)
+        .unwrap();
     assert_eq!(albums.items.len(), 2);
     assert_eq!(
         world.api.seen().last().unwrap().header("authorization"),
@@ -1492,7 +1541,7 @@ fn a_source_of_several_accounts_says_which_are_signed_in_and_shows_the_default_o
         Ok(vec![state(ACCOUNT, false), state("kids", false)])
     );
     assert_eq!(
-        source.children("library/shows".into(), first(50)),
+        source.children("library/shows".into(), first(50), None),
         Err(Error::AuthorisationNeeded)
     );
     assert!(source.client("someone").is_none());

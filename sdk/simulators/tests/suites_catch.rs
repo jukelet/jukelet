@@ -39,6 +39,8 @@ enum SourceFault {
     SignsInOverHttp,
     NeverAnswersASignIn,
     SaysADayItDoesNotKnow,
+    AnswersForAnyAccount,
+    RenamesForAnAccount,
 }
 
 /// An item inside something besides what it is inside, which the source does not have.
@@ -62,21 +64,61 @@ fn broken_source(fault: SourceFault) -> BrokenSource {
         media_type: "image/png".into(),
         bytes: vec![0x89, b'P', b'N', b'G'],
     };
-    BrokenSource {
-        inner: SimulatedSource::new(vec![
-            Node::folder("album", "Album", tracks).with_picture(cover),
-        ]),
-        fault,
+    let inner = SimulatedSource::new(vec![
+        Node::folder("album", "Album", tracks).with_picture(cover),
+    ]);
+    let inner = match fault {
+        SourceFault::RenamesForAnAccount => {
+            inner.with_accounts(jukelet_plugin_simulators::Accounts::signed_in(&[
+                "family", "kids",
+            ]))
+        }
+        _ => inner,
+    };
+    BrokenSource { inner, fault }
+}
+
+impl BrokenSource {
+    /// The account a call is taken to be for.
+    fn asked_for(&self, account: Option<String>) -> Option<String> {
+        match self.fault {
+            SourceFault::AnswersForAnyAccount => None,
+            _ => account,
+        }
+    }
+
+    /// An item as the source describes it for an account.
+    fn renamed(&self, item: Item, account: &Option<String>) -> Item {
+        match (self.fault, account.as_deref()) {
+            (SourceFault::RenamesForAnAccount, Some("kids")) => Item {
+                title: item.title.to_uppercase(),
+                ..item
+            },
+            _ => item,
+        }
     }
 }
 
 impl Source for BrokenSource {
-    fn roots(&mut self) -> Result<Vec<Item>, Error> {
-        Source::roots(&mut self.inner)
+    fn roots(
+        &mut self,
+        account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<Vec<Item>, Error> {
+        let account = self.asked_for(account);
+        let roots = Source::roots(&mut self.inner, account.clone())?;
+        Ok(roots
+            .into_iter()
+            .map(|item| self.renamed(item, &account))
+            .collect())
     }
 
-    fn get(&mut self, id: ExternalId) -> Result<Item, Error> {
-        match (self.fault, self.inner.get(id.clone())) {
+    fn get(
+        &mut self,
+        id: ExternalId,
+        account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<Item, Error> {
+        let account = self.asked_for(account);
+        match (self.fault, self.inner.get(id.clone(), account.clone())) {
             (SourceFault::PutsItemsInAnUnknownFolder, Ok(item)) => Ok(misplaced(item)),
             (SourceFault::RenamesOnGet, Ok(item)) => Ok(Item {
                 title: item.title.to_uppercase(),
@@ -96,11 +138,17 @@ impl Source for BrokenSource {
                 ancestors: Vec::new(),
                 policy: Default::default(),
             }),
-            (_, answer) => answer,
+            (_, answer) => answer.map(|item| self.renamed(item, &account)),
         }
     }
 
-    fn children(&mut self, id: ExternalId, page: Page) -> Result<ItemPage, Error> {
+    fn children(
+        &mut self,
+        id: ExternalId,
+        page: Page,
+        account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<ItemPage, Error> {
+        let account = self.asked_for(account);
         let page = match self.fault {
             SourceFault::IgnoresTheCursor => Page {
                 cursor: None,
@@ -108,17 +156,24 @@ impl Source for BrokenSource {
             },
             _ => page,
         };
-        let mut children = self.inner.children(id, page)?;
+        let mut children = self.inner.children(id, page, account.clone())?;
         if self.fault == SourceFault::PutsItemsInAnUnknownFolder {
             children.items = children.items.into_iter().map(misplaced).collect();
         }
         Ok(children)
     }
 
-    fn forms(&mut self, id: ExternalId) -> Result<Vec<PlayableForm>, Error> {
+    fn forms(
+        &mut self,
+        id: ExternalId,
+        account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<Vec<PlayableForm>, Error> {
+        let account = self.asked_for(account);
         match self.fault {
-            SourceFault::PlayableWithoutForms => self.inner.forms(id).map(|_| Vec::new()),
-            SourceFault::ShoutsItsCodec => self.inner.forms(id).map(|forms| {
+            SourceFault::PlayableWithoutForms => {
+                self.inner.forms(id, account.clone()).map(|_| Vec::new())
+            }
+            SourceFault::ShoutsItsCodec => self.inner.forms(id, account.clone()).map(|forms| {
                 let shout = |form| match form {
                     PlayableForm::LocalFile(file) => PlayableForm::LocalFile(LocalFile {
                         encoding: Encoding {
@@ -131,14 +186,19 @@ impl Source for BrokenSource {
                 };
                 forms.into_iter().map(shout).collect()
             }),
-            _ => self.inner.forms(id),
+            _ => self.inner.forms(id, account.clone()),
         }
     }
 
-    fn artwork(&mut self, id: ExternalId) -> Result<Picture, Error> {
+    fn artwork(
+        &mut self,
+        id: ExternalId,
+        account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<Picture, Error> {
+        let account = self.asked_for(account);
         match self.fault {
             SourceFault::LosesTheArtwork => Err(Error::NotFound),
-            _ => self.inner.artwork(id),
+            _ => self.inner.artwork(id, account.clone()),
         }
     }
 
@@ -159,7 +219,8 @@ impl Source for BrokenSource {
             }]),
             SourceFault::SignsInWithNothing
             | SourceFault::SignsInOverHttp
-            | SourceFault::NeverAnswersASignIn => Ok(vec![kids(false)]),
+            | SourceFault::NeverAnswersASignIn
+            | SourceFault::AnswersForAnyAccount => Ok(vec![kids(false)]),
             _ => self.inner.accounts(),
         }
     }
@@ -237,6 +298,18 @@ fn a_source_that_never_answers_a_sign_in() {
         &mut broken_source(SourceFault::NeverAnswersASignIn),
         "nothing",
     );
+}
+
+#[test]
+#[should_panic(expected = "an account the source does not name is not signed in")]
+fn a_source_that_answers_whatever_account_a_call_names() {
+    source::check_account_of_a_call(&mut broken_source(SourceFault::AnswersForAnyAccount));
+}
+
+#[test]
+#[should_panic(expected = "'album' is the same for 'kids' as for 'family'")]
+fn a_source_that_describes_an_item_by_the_account() {
+    source::check_account_of_a_call(&mut broken_source(SourceFault::RenamesForAnAccount));
 }
 
 #[test]
@@ -345,20 +418,40 @@ fn broken_tree(fault: TreeFault) -> BrokenTree {
 }
 
 impl Source for BrokenTree {
-    fn roots(&mut self) -> Result<Vec<Item>, Error> {
-        Source::roots(&mut self.inner)
+    fn roots(
+        &mut self,
+        account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<Vec<Item>, Error> {
+        Source::roots(&mut self.inner, account.clone())
     }
-    fn get(&mut self, id: ExternalId) -> Result<Item, Error> {
-        self.inner.get(id)
+    fn get(
+        &mut self,
+        id: ExternalId,
+        account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<Item, Error> {
+        self.inner.get(id, account.clone())
     }
-    fn children(&mut self, id: ExternalId, page: Page) -> Result<ItemPage, Error> {
-        self.inner.children(id, page)
+    fn children(
+        &mut self,
+        id: ExternalId,
+        page: Page,
+        account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<ItemPage, Error> {
+        self.inner.children(id, page, account.clone())
     }
-    fn forms(&mut self, id: ExternalId) -> Result<Vec<PlayableForm>, Error> {
-        self.inner.forms(id)
+    fn forms(
+        &mut self,
+        id: ExternalId,
+        account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<Vec<PlayableForm>, Error> {
+        self.inner.forms(id, account.clone())
     }
-    fn artwork(&mut self, id: ExternalId) -> Result<Picture, Error> {
-        self.inner.artwork(id)
+    fn artwork(
+        &mut self,
+        id: ExternalId,
+        account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<Picture, Error> {
+        self.inner.artwork(id, account.clone())
     }
     fn tree(&mut self) -> Option<&mut dyn TreeProvider> {
         Some(self)
@@ -366,10 +459,18 @@ impl Source for BrokenTree {
 }
 
 impl TreeProvider for BrokenTree {
-    fn roots(&mut self) -> Result<Vec<TreeNode>, Error> {
-        TreeProvider::roots(&mut self.inner)
+    fn roots(
+        &mut self,
+        account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<Vec<TreeNode>, Error> {
+        TreeProvider::roots(&mut self.inner, account.clone())
     }
-    fn child_nodes(&mut self, key: String, page: Page) -> Result<NodePage, Error> {
+    fn child_nodes(
+        &mut self,
+        key: String,
+        page: Page,
+        account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<NodePage, Error> {
         match self.fault {
             TreeFault::RepeatsItsNodes => self.inner.child_nodes(
                 key,
@@ -377,30 +478,42 @@ impl TreeProvider for BrokenTree {
                     cursor: None,
                     ..page
                 },
+                None,
             ),
             TreeFault::KnowsEveryKey
-                if self.inner.child_nodes(key.clone(), page.clone()).is_err() =>
+                if self
+                    .inner
+                    .child_nodes(key.clone(), page.clone(), account.clone())
+                    .is_err() =>
             {
                 Ok(NodePage {
                     nodes: Vec::new(),
                     next: None,
                 })
             }
-            _ => self.inner.child_nodes(key, page),
+            _ => self.inner.child_nodes(key, page, account.clone()),
         }
     }
-    fn entries(&mut self, key: String, page: Page) -> Result<ItemPage, Error> {
-        self.inner.entries(key, page)
+    fn entries(
+        &mut self,
+        key: String,
+        page: Page,
+        account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<ItemPage, Error> {
+        self.inner.entries(key, page, account.clone())
     }
     fn entries_by_prefix(
         &mut self,
         key: String,
         prefix: String,
         page: Page,
+        account: Option<jukelet_plugin_api::types::AccountId>,
     ) -> Result<ItemPage, Error> {
         match self.fault {
-            TreeFault::FindsEverything => self.inner.entries(key, page),
-            _ => self.inner.entries_by_prefix(key, prefix, page),
+            TreeFault::FindsEverything => self.inner.entries(key, page, account.clone()),
+            _ => self
+                .inner
+                .entries_by_prefix(key, prefix, page, account.clone()),
         }
     }
 }

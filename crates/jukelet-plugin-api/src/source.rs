@@ -5,9 +5,14 @@
 //! `playable` exactly if `forms` returns at least one form, and an item without children has an empty first
 //! page. The source suite of `jukelet-sdk` checks these rules.
 //!
-//! A source whose service asks for a sign-in has accounts (F-SRC-10). What its items are does not depend on the
-//! account so far: the calls name none, and one that no signed-in account can answer is answered with
-//! [`Error::AuthorisationNeeded`].
+//! A source whose service asks for a sign-in has accounts (F-SRC-10), and every call that may ask the service names
+//! the account it is made for (contract 0.11): the one the household's configuration gives whoever listens or looks.
+//! What there is depends on the account: `roots`, `children` and the tree list what the account has, and an item the
+//! account cannot read is [`Error::NotFound`] for it. What an item is does not: an account that can read it is told
+//! the same as every other, so that the host may keep one description of it. A call for an account that is not signed
+//! in, or that the source does not have, is answered with [`Error::AuthorisationNeeded`]. The account is none when
+//! the configuration gives the source no accounts: a source without accounts ignores it, and one that needs an
+//! account answers as it sees fit for nobody in particular.
 //!
 //! A sign-in is begun and finished through the source (contract 0.10): `begin_auth` gives the address a person opens
 //! in a browser and says what they bring back from there, and `continue_auth` takes what they brought. The source
@@ -79,14 +84,23 @@ pub enum AuthError {
 
 pub trait Source {
     /// The top of what the source offers.
-    fn roots(&mut self) -> Result<Vec<Item>, Error>;
-    fn get(&mut self, id: ExternalId) -> Result<Item, Error>;
-    fn children(&mut self, id: ExternalId, page: Page) -> Result<ItemPage, Error>;
+    fn roots(&mut self, account: Option<AccountId>) -> Result<Vec<Item>, Error>;
+    fn get(&mut self, id: ExternalId, account: Option<AccountId>) -> Result<Item, Error>;
+    fn children(
+        &mut self,
+        id: ExternalId,
+        page: Page,
+        account: Option<AccountId>,
+    ) -> Result<ItemPage, Error>;
     /// The forms the item can be played in, in the source's order of preference.
-    fn forms(&mut self, id: ExternalId) -> Result<Vec<PlayableForm>, Error>;
+    fn forms(
+        &mut self,
+        id: ExternalId,
+        account: Option<AccountId>,
+    ) -> Result<Vec<PlayableForm>, Error>;
     /// The picture of an item whose artwork is [`Artwork::FromSource`](crate::types::Artwork::FromSource);
     /// [`Error::NotFound`] for any other.
-    fn artwork(&mut self, id: ExternalId) -> Result<Picture, Error>;
+    fn artwork(&mut self, id: ExternalId, account: Option<AccountId>) -> Result<Picture, Error>;
     /// The accounts the source knows, each once, and whether each is signed in (contract 0.9): answered from what
     /// the plugin knows, without asking its service, as the host asks often. A source without accounts answers an
     /// empty list, as this does. An account of the configuration that the source does not name is taken for one

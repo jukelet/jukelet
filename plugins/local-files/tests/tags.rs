@@ -82,7 +82,7 @@ fn a_file_is_described_by_its_tags_and_hands_over_its_picture() {
     std::fs::write(root.join("bare.mp3"), mp3(&[])).unwrap();
     let mut source = LocalFiles::new(&root);
 
-    let item = source.get("01.mp3".into()).unwrap();
+    let item = source.get("01.mp3".into(), None).unwrap();
     assert_eq!(item.title, "Wielki pożar");
     assert_eq!(item.subtitle.as_deref(), Some("Strażak Sam"));
     assert_eq!(item.artwork, Some(Artwork::FromSource));
@@ -101,14 +101,14 @@ fn a_file_is_described_by_its_tags_and_hands_over_its_picture() {
         "{:?}",
         item.duration_ms
     );
-    let picture = source.artwork("01.mp3".into()).unwrap();
+    let picture = source.artwork("01.mp3".into(), None).unwrap();
     assert_eq!(
         (picture.media_type.as_str(), picture.bytes.as_slice()),
         ("image/png", PNG)
     );
 
     // A file without tags is named by its file name and has no picture.
-    let bare = source.get("bare.mp3".into()).unwrap();
+    let bare = source.get("bare.mp3".into(), None).unwrap();
     assert_eq!(
         (
             bare.title.as_str(),
@@ -118,10 +118,13 @@ fn a_file_is_described_by_its_tags_and_hands_over_its_picture() {
         ("bare", None, None)
     );
     assert_eq!(bare.number, None);
-    assert_eq!(source.artwork("bare.mp3".into()), Err(Error::NotFound));
+    assert_eq!(
+        source.artwork("bare.mp3".into(), None),
+        Err(Error::NotFound)
+    );
 
     // The listing describes the item as `get` does.
-    let roots = source.roots().unwrap();
+    let roots = source.roots(None).unwrap();
     assert_eq!(
         roots.iter().find(|item| item.external == "01.mp3"),
         Some(&item)
@@ -135,11 +138,11 @@ fn a_file_whose_tags_change_is_read_again() {
     std::fs::write(&path, tagged()).unwrap();
     let mut source = LocalFiles::new(&root);
     assert_eq!(
-        source.get("story.mp3".into()).unwrap().title,
+        source.get("story.mp3".into(), None).unwrap().title,
         "Wielki pożar"
     );
     std::fs::write(&path, mp3(&[text("TIT2", "Kot na drzewie")])).unwrap();
-    let item = source.get("story.mp3".into()).unwrap();
+    let item = source.get("story.mp3".into(), None).unwrap();
     assert_eq!(item.title, "Kot na drzewie");
     assert_eq!(item.artwork, None);
 }
@@ -152,12 +155,12 @@ fn a_retag_of_the_same_size_is_read_again() {
     std::fs::write(&path, mp3(&[text("TIT2", "Wielki pożar")])).unwrap();
     let mut source = LocalFiles::new(&root);
     assert_eq!(
-        source.get("story.mp3".into()).unwrap().title,
+        source.get("story.mp3".into(), None).unwrap().title,
         "Wielki pożar"
     );
     std::fs::write(&path, mp3(&[text("TIT2", "Wielki poża!")])).unwrap();
     assert_eq!(
-        source.get("story.mp3".into()).unwrap().title,
+        source.get("story.mp3".into(), None).unwrap().title,
         "Wielki poża!"
     );
 }
@@ -177,9 +180,9 @@ fn a_picture_too_large_is_not_offered() {
     )
     .unwrap();
     let mut source = LocalFiles::new(&root);
-    let item = source.get("big.mp3".into()).unwrap();
+    let item = source.get("big.mp3".into(), None).unwrap();
     assert_eq!((item.title.as_str(), item.artwork), ("Duży", None));
-    assert_eq!(source.artwork("big.mp3".into()), Err(Error::NotFound));
+    assert_eq!(source.artwork("big.mp3".into(), None), Err(Error::NotFound));
 }
 
 /// A link that leads out of the folder is not listed, and the file it leads to is not read.
@@ -191,7 +194,7 @@ fn a_link_out_of_the_folder_is_not_listed() {
     let root = library("linked");
     std::os::unix::fs::symlink(outside.join("private.mp3"), root.join("x.mp3")).unwrap();
     std::fs::write(root.join("own.mp3"), mp3(&[])).unwrap();
-    let roots = LocalFiles::new(&root).roots().unwrap();
+    let roots = LocalFiles::new(&root).roots(None).unwrap();
     let names: Vec<&str> = roots.iter().map(|item| item.external.as_str()).collect();
     assert_eq!(names, ["own.mp3"]);
 }
