@@ -982,19 +982,24 @@ profiles:
   forgets what it keeps, the entry leaves `identity.json`, a sign-in under way for the account is over, and its tiles
   say "authorisation needed". The service is not asked: the agreement the account gave the household's app stays
   until its owner takes it back in the account's settings at the service.
-- What is kept of an account that is taken out of the configuration, or of a source that is, stays in
-  `identity.json` and is not used: nothing removes it, and no notice names it. An account or a source written again
-  under the same key is signed in as the service account that was signed in before, without anyone signing in. To
-  remove an entry, sign the account out before taking it out of the configuration; afterwards, write it back, sign it
-  out and take it out again, or, with the node stopped, take the entry `<source>/<account>` out of `sign_ins` by
-  hand. What should happen by itself is the owner's to choose (D181 of `plan-0.4.md`).
+- What is kept of an account that is taken out of the configuration, or of a source that is taken out or given another
+  key, stays in `identity.json` and is not used; so does what is kept for an account whose source now runs with
+  another app (`client-id`). Nothing removes it by itself (D181 of `plan-0.4.md`, decided 2026-12-05): a slip in a
+  hand-written file must not cost a sign-in that needs a person at a browser, and an account or a source written again
+  under the same key is signed in as before. So that no kept sign-in stays unseen, `account.notices` and `jukelet
+  accounts notices` list each one that no account of the running configuration uses (`sign-in-kept-unused`), with why
+  and with the command that removes it. The notice names the keys of the source and the account only: no token, no day
+  and no name at the service, since what is kept is the plugin's and the node does not read it. `account.sign-out` and
+  `jukelet accounts sign-out <source> <account>` take such keys too: the node removes the entry itself where no source
+  runs for it, and an account the configuration names is signed out through its source, which also removes what
+  another app left under its key. A node without a state folder lists and removes what it keeps in memory likewise.
 - A change of a Spotify source in the configuration makes its instance again, as above. An account that stays, with
   the same app, stays signed in as it is: a sign-in under way is finished with the new instance, and tokens that could
   not be written yet are not lost. An account whose app (`client-id` or `redirect`) changed starts anew. The client
   ID is kept with an account's tokens: under another `client-id` they are not a sign-in, the account is not signed in
-  and the service is not asked with them, and they stay in `identity.json` until someone signs the account in or out;
-  with the first `client-id` written back, the account is signed in as it was. Whether they should stay is part of
-  D181. The accounts of a source that is taken out of the configuration, or given another key or plugin, are let go
+  and the service is not asked with them, and they stay in `identity.json` until someone signs the account in or out,
+  listed meanwhile as the bullet above says (D181); with the first `client-id` written back, the account is signed in
+  as it was. The accounts of a source that is taken out of the configuration, or given another key or plugin, are let go
   of by the running node at its next step; what is kept in the file is as the bullet above says.
 - The contract's calls name no account yet, so the Spotify source shows the library of its default account to
   everyone; the other accounts are signed in, kept and reported, and nothing of them is shown. The account's own
@@ -1016,7 +1021,8 @@ profiles:
   that is not signed in (`authorisation-needed`, S-19), a sign-in that runs out within 21 days as far as the source
   knows (`sign-in-ends-soon`, with the days left; for Spotify 180 days after the sign-in, D175), a sign-in that the
   source could not keep or that a node without a state folder keeps in memory (`sign-in-not-kept`), and a sign-in
-  whose day the source cannot say (`sign-in-end-unknown`). The second needs a synchronised clock now; a node whose
+  whose day the source cannot say (`sign-in-end-unknown`), and a kept sign-in that nothing uses
+  (`sign-in-kept-unused`). The second needs a synchronised clock now; a node whose
   clock is not gives the others only.
 - The day a Spotify sign-in runs out is counted from the time of the sign-in, read off the node's clock. If the clock
   was not synchronised then (ADR 0018), or the node runs with `--untrusted-clock`, that is kept with the sign-in: no
