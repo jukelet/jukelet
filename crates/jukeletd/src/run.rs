@@ -151,6 +151,8 @@ pub fn start(
         if let Some(folder) = speech {
             node.use_speech_folder(folder);
         }
+        // Sign-ins that nothing uses any more are listed and removed by the node itself (D181).
+        node.use_kept_sign_ins(Box::new(crate::plugins::SignInsKept(plugins.clone())));
         node.use_clock(Box::new(match untrusted_clock {
             true => SystemClock::untrusted(),
             false => SystemClock::new(),
