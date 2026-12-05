@@ -161,4 +161,7 @@ pub enum NoticeKind {
     SignInEndsSoon,
     /// The source could not keep the account's sign-in: it holds while the node runs and ends when it stops.
     SignInNotKept,
+    /// The account's sign-in runs out, and its source cannot say when: no `sign-in-ends-soon` will come before it
+    /// does. The message says why and what gives the day.
+    SignInEndUnknown,
 }

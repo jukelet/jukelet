@@ -29,6 +29,10 @@ pub struct AccountState {
     /// When the sign-in runs out, in seconds since 1970 in UTC, if the source knows (contract 0.10): the host tells
     /// the household beforehand. A sign-in may end sooner, and is then not `authorised`.
     pub expires_at: Option<u64>,
+    /// Why the source cannot say when the sign-in runs out, though it does run out, in words for the household
+    /// (contract 0.10): the host says that the day is not known, where it would say nothing of a sign-in that never
+    /// runs out. Given without `expires_at` only.
+    pub expires_unknown: Option<String>,
     /// Why the sign-in would not outlive the node, in words for the household, if it would not (contract 0.10): the
     /// source could not keep what the service gave it.
     pub not_kept: Option<String>,

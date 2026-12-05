@@ -480,9 +480,9 @@ impl SourceInstance {
     }
 }
 
-/// What a source said of an account beside whether it is signed in: when its sign-in runs out, and why it is not
-/// kept.
-type AccountSaid = (Option<u64>, Option<String>);
+/// What a source said of an account beside whether it is signed in: when its sign-in runs out, why it is not
+/// kept, and why the source cannot say when it runs out.
+type AccountSaid = (Option<u64>, Option<String>, Option<String>);
 
 /// How long before a sign-in runs out the node says so (S-19, D175 of `plan-0.4.md`).
 const SIGN_IN_ENDS_SOON: Duration = Duration::from_secs(21 * 24 * 60 * 60);
@@ -2811,8 +2811,12 @@ impl Node {
                     let state = states
                         .iter()
                         .find(|state| state.account == account.as_str())?;
-                    let said = (state.expires_at, state.not_kept.clone());
-                    (said != (None, None)).then(|| (account.clone(), said))
+                    let said = (
+                        state.expires_at,
+                        state.not_kept.clone(),
+                        state.expires_unknown.clone(),
+                    );
+                    (said != (None, None, None)).then(|| (account.clone(), said))
                 })
                 .collect();
             // That a sign-in would not outlive the node is said once when it begins and once when it is over.
@@ -2822,7 +2826,7 @@ impl Node {
             for account in written.accounts.keys() {
                 let not_kept = |said: Option<&BTreeMap<Slug, AccountSaid>>| {
                     said.and_then(|said| said.get(account))
-                        .and_then(|(_, not_kept)| not_kept.clone())
+                        .and_then(|(_, not_kept, _)| not_kept.clone())
                 };
                 let (was, now) = (not_kept(self.accounts_said.get(key)), not_kept(Some(&said)));
                 match (was, now) {

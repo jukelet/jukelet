@@ -357,6 +357,7 @@ impl World {
             refresh: "made-up-refresh".into(),
             signed_in: START,
             scope: "user-library-read".into(),
+            day_unsure: false,
         };
         (world.store.clone())
             .save(ACCOUNT, &kept.to_text())
@@ -1467,6 +1468,7 @@ fn a_source_of_several_accounts_says_which_are_signed_in_and_shows_the_default_o
         authorised,
         expires_at: None,
         not_kept: None,
+        expires_unknown: None,
     };
     // An account that is signed in is said with the day its sign-in is taken to end (D175).
     let mut family = state(ACCOUNT, true);

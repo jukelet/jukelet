@@ -29,6 +29,10 @@ pub struct Kept {
     /// What the listener allowed, as the service wrote it.
     #[serde(default)]
     pub scope: String,
+    /// Whether the clock was not to be trusted when `signed_in` was read off it: the day the sign-in ends is
+    /// then not known, and none is said.
+    #[serde(default, skip_serializing_if = "core::ops::Not::not")]
+    pub day_unsure: bool,
 }
 
 /// Tokens are not shown.
@@ -51,17 +55,25 @@ pub enum Standing {
     EndsSoon { days: u64 },
     /// The day it was taken to end has come. The service decides: the tokens are used until it refuses them.
     Due,
+    /// It holds, and the day it ends is not known: the clock was not to be trusted when the listener signed in.
+    DayUnknown,
 }
 
 impl Kept {
-    /// When the sign-in is taken to end, in seconds since 1970.
-    pub fn ends(&self) -> u64 {
-        self.signed_in.saturating_add(SIGN_IN_HOLDS)
+    /// When the sign-in is taken to end, in seconds since 1970; none when the time of the sign-in was read off a
+    /// clock that was not to be trusted. The six months count from the sign-in and a renewal does not say when
+    /// that was, so a later reading of a better clock does not give the day: a day counted from then would be
+    /// later than the service's.
+    pub fn ends(&self) -> Option<u64> {
+        (!self.day_unsure).then(|| self.signed_in.saturating_add(SIGN_IN_HOLDS))
     }
 
     /// How the sign-in stands at `now`, in seconds since 1970.
     pub fn standing(&self, now: u64) -> Standing {
-        match self.ends().checked_sub(now) {
+        let Some(ends) = self.ends() else {
+            return Standing::DayUnknown;
+        };
+        match ends.checked_sub(now) {
             None | Some(0) => Standing::Due,
             Some(left) if left <= SOON => Standing::EndsSoon { days: left / DAY },
             Some(left) => Standing::Holds { days: left / DAY },
@@ -133,7 +145,29 @@ mod tests {
             refresh: "made-up-refresh".into(),
             signed_in: 1_000_000,
             scope: "user-library-read".into(),
+            day_unsure: false,
         }
+    }
+
+    #[test]
+    fn a_sign_in_stamped_by_a_clock_that_was_not_trusted_has_no_day() {
+        let unsure = Kept {
+            day_unsure: true,
+            ..kept()
+        };
+        assert_eq!(unsure.ends(), None);
+        // However long ago the clock says it was: neither a day nor "due" is said of it.
+        for days in [0, 100, 179, 180, 400] {
+            assert_eq!(
+                unsure.standing(unsure.signed_in + days * DAY),
+                Standing::DayUnknown
+            );
+        }
+        assert_eq!(Kept::from_text(&unsure.to_text()), Ok(unsure));
+        // What was kept before this was recorded is taken for sure, and a sure sign-in is written as before.
+        assert!(!kept().to_text().contains("day_unsure"));
+        assert_eq!(Kept::from_text(&kept().to_text()), Ok(kept()));
+        assert_eq!(kept().ends(), Some(1_000_000 + SIGN_IN_HOLDS));
     }
 
     #[test]

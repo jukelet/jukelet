@@ -30,6 +30,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 /// The time, in seconds since 1970, as the host's time service has it.
 pub type Clock = Arc<dyn Fn() -> u64 + Send + Sync>;
 
+/// Whether the clock is to be trusted now: whether the system says it is synchronised.
+pub type Sure = Arc<dyn Fn() -> bool + Send + Sync>;
+
 /// How long before its end an access token is renewed, so that a request sent with it arrives while it holds.
 pub const RENEW_BEFORE: u64 = 60;
 
@@ -51,6 +54,9 @@ pub enum Why {
     /// The service refused the refresh token before that day: the listener took the app's access back, or the app
     /// changed.
     TakenBack,
+    /// The service refused the refresh token, and the day the sign-in was to end is not known: it ran out, or it
+    /// was taken back.
+    Ended,
     /// What is kept for it cannot be read as tokens: it was cut short, or written by a version that keeps them
     /// otherwise. It stays where it is until a sign-in replaces it.
     Unreadable,
@@ -229,6 +235,8 @@ pub struct Client {
     account: String,
     exchange: Exchange,
     clock: Clock,
+    /// Whether the clock is to be trusted now.
+    sure: Sure,
     /// What the clients of the app's accounts share.
     limits: Limits,
     state: Arc<Mutex<State>>,
@@ -264,6 +272,7 @@ impl Client {
             account: account.to_owned(),
             exchange,
             clock,
+            sure: Arc::new(|| true),
             limits,
             state: Arc::new(Mutex::new(State {
                 store,
@@ -380,10 +389,29 @@ impl Client {
         pending
     }
 
-    /// When the account's sign-in is taken to end, in seconds since 1970; none when it is not signed in or what is
-    /// kept cannot be read.
+    /// The client with a way to ask whether its clock is to be trusted. A sign-in made while it is not is kept
+    /// without a day it ends on ([`Kept::ends`]). Without this the clock is always trusted.
+    #[must_use]
+    pub fn sure_when(mut self, sure: Sure) -> Self {
+        self.sure = sure;
+        self
+    }
+
+    /// When the account's sign-in is taken to end, in seconds since 1970; none when it is not signed in, what is
+    /// kept cannot be read, or the day is not known.
     pub fn ends(&self) -> Option<u64> {
-        self.read().ok().flatten().map(|kept| kept.ends())
+        self.read().ok().flatten().and_then(|kept| kept.ends())
+    }
+
+    /// Why the day the account's sign-in ends is not known, if the account is signed in and it is not.
+    pub fn day_unsure(&self) -> Option<String> {
+        (self.read().ok().flatten())
+            .filter(|kept| kept.day_unsure)
+            .map(|_| {
+                "the node's clock was not synchronised when the account signed in; signing in again with a \
+                 synchronised clock gives the day"
+                    .into()
+            })
     }
 
     /// How the account's sign-in stands now; none when it is not signed in.
@@ -514,6 +542,7 @@ impl Client {
                 refresh,
                 signed_in: now,
                 scope: granted.scope.unwrap_or_default(),
+                day_unsure: !(self.sure)(),
             },
             Tokens::SignIn(pending.number),
         );
@@ -563,6 +592,7 @@ impl Client {
                     refresh: granted.refresh.unwrap_or_else(|| kept.refresh.clone()),
                     signed_in: kept.signed_in,
                     scope: granted.scope.unwrap_or_else(|| kept.scope.clone()),
+                    day_unsure: kept.day_unsure,
                 };
                 match self.keep(&renewed, Tokens::Renewed(generation)) {
                     true => Ok(renewed),
@@ -573,6 +603,7 @@ impl Client {
                 let why = match kept.standing(now) {
                     Standing::Due => Why::RanOut,
                     Standing::Holds { .. } | Standing::EndsSoon { .. } => Why::TakenBack,
+                    Standing::DayUnknown => Why::Ended,
                 };
                 // The sign-in ended whether or not the store can forget its tokens: the client takes them as
                 // gone and asks the store again later, so the dead refresh token is not sent a second time.

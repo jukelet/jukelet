@@ -58,6 +58,8 @@ pub struct Linked {
     /// The count of requests of each app of the household at Spotify, by its client ID: every source and every
     /// account of one app counts into one, as the service does.
     spotify_apps: RefCell<HashMap<String, Limits>>,
+    /// Whether the system's clock is never to be trusted (ADR 0018), as the node is told.
+    untrusted_clock: bool,
 }
 
 /// The sign-ins of the accounts of one source, as the Spotify plugin keeps the tokens of an account.
@@ -138,6 +140,14 @@ impl Linked {
         }
     }
 
+    /// The plugins with the system's clock never trusted, if `untrusted`: what a plugin reads off the clock and
+    /// keeps, as the time of a sign-in, is then kept as unsure.
+    #[must_use]
+    pub fn with_untrusted_clock(mut self, untrusted: bool) -> Self {
+        self.untrusted_clock = untrusted;
+        self
+    }
+
     /// The source `spotify`, with the settings `client-id`, the client ID of the app the household registered with
     /// the service, and, both optional, `redirect`, the redirect address registered for the app if it is not the
     /// project's, and `audiobooks`, whether the account's market has audiobooks (D177). It has the accounts the
@@ -185,6 +195,15 @@ impl Linked {
             .or_default()
             .clone();
         let exchange = spotify_exchange();
+        // The time of a sign-in is trusted when the system says its clock is synchronised, as the node's is.
+        let clock = match self.untrusted_clock {
+            true => jukelet_host::clock::SystemClock::untrusted(),
+            false => jukelet_host::clock::SystemClock::new(),
+        };
+        let sure: jukelet_plugin_spotify::client::Sure = Arc::new(move || {
+            use jukelet_host::clock::Clock as _;
+            clock.read().synchronised
+        });
         let clients: Vec<(String, Client)> = (instance.accounts.keys())
             .map(|account| {
                 let client = Client::new(
@@ -198,7 +217,8 @@ impl Linked {
                         source: key.to_string(),
                     }),
                     limits.clone(),
-                );
+                )
+                .sure_when(sure.clone());
                 (account.to_string(), client)
             })
             .collect();
@@ -893,6 +913,7 @@ mod tests {
             authorised,
             expires_at: None,
             not_kept: None,
+            expires_unknown: None,
         };
         assert_eq!(
             source.accounts(),
@@ -907,6 +928,7 @@ mod tests {
             refresh: "made-up-refresh".into(),
             signed_in,
             scope: String::new(),
+            day_unsure: false,
         };
         let kids = AccountState {
             expires_at: Some(signed_in + jukelet_plugin_spotify::tokens::SIGN_IN_HOLDS),
