@@ -151,10 +151,22 @@ impl Identity {
         self.change(|now| drop(now.sign_ins.insert(name, kept.to_owned())))
     }
 
-    /// Forgets the sign-in of the account of a source and writes the file; says whether one was kept.
+    /// Forgets the sign-in of the account of a source and writes the file; says whether one was kept. Where none
+    /// is kept under these keys nothing is written and nothing is made: whoever asks with keys of their own
+    /// making leaves the state folder as it was.
     pub fn clear_sign_in(&mut self, source: &str, account: &str) -> Result<bool, String> {
         let name = format!("{source}/{account}");
-        self.change(|now| now.sign_ins.remove(&name).is_some())
+        // What the file has now says so without holding it for a change, which would make the file to hold.
+        let now = Self::read(self.path.clone())?;
+        if !now.sign_ins.contains_key(&name) {
+            *self = now;
+            return Ok(false);
+        }
+        // Another program may have forgotten it meanwhile: that is decided on what the file has when it is held.
+        self.change_if(|now| {
+            let kept = now.sign_ins.remove(&name).is_some();
+            (kept, kept)
+        })
     }
 
     /// The name of the webhook whose token this is, if one is. Every token is compared whole, so that how long the
@@ -245,6 +257,12 @@ impl Identity {
     /// Programs wait for each other at a file beside the data, which the system locks for one of them at a time and
     /// which stays. Where the system cannot lock a file the change is made without waiting, as before.
     fn change<T>(&mut self, change: impl FnOnce(&mut Self) -> T) -> Result<T, String> {
+        self.change_if(|now| (change(now), true))
+    }
+
+    /// As [`change`](Self::change), for a change that says, beside its answer, whether it changed anything: the
+    /// file is written only if it did.
+    fn change_if<T>(&mut self, change: impl FnOnce(&mut Self) -> (T, bool)) -> Result<T, String> {
         let cannot = |error: std::io::Error| {
             format!(
                 "the identity data '{}' cannot be held for a change: {error}",
@@ -268,8 +286,10 @@ impl Identity {
             _ => {}
         }
         let mut now = Self::read(self.path.clone())?;
-        let out = change(&mut now);
-        now.write()?;
+        let (out, changed) = change(&mut now);
+        if changed {
+            now.write()?;
+        }
         *self = now;
         // The file is let go when `held` is dropped, here.
         Ok(out)
@@ -613,6 +633,41 @@ mod tests {
             assert_eq!(lock.permissions().mode() & 0o777, 0o600);
         }
         let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn forgetting_a_sign_in_that_is_not_kept_writes_nothing() {
+        // A state folder without identity data stays without: no file, no file to wait at, no folder.
+        let none = folder("forget-nothing");
+        let kept = SignIns::in_folder(&none);
+        assert_eq!(kept.forget("made-up", "nobody"), Ok(false));
+        assert!(!none.exists());
+
+        // Identity data that has other things is not written again: the file is the one it was.
+        let some = folder("forget-nothing-of-some");
+        let kept = SignIns::in_folder(&some);
+        kept.save("spotify", "family", "made-up-one").unwrap();
+        let file = some.join("identity.json");
+        let written = |file: &Path| {
+            let said = std::fs::metadata(file).unwrap();
+            #[cfg(unix)]
+            let which = std::os::unix::fs::MetadataExt::ino(&said);
+            #[cfg(not(unix))]
+            let which = 0;
+            (
+                which,
+                said.modified().unwrap(),
+                std::fs::read(file).unwrap(),
+            )
+        };
+        let before = written(&file);
+        assert_eq!(kept.forget("spotify", "nobody"), Ok(false));
+        assert_eq!(kept.forget("made-up", "family"), Ok(false));
+        assert_eq!(written(&file), before);
+        // One that is kept is forgotten, and the file written.
+        assert_eq!(kept.forget("spotify", "family"), Ok(true));
+        assert_ne!(written(&file).2, before.2);
+        let _ = std::fs::remove_dir_all(&some);
     }
 
     #[test]

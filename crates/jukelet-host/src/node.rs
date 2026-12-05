@@ -591,6 +591,8 @@ pub struct Node {
     identity: Option<Arc<Identity>>,
     /// What the program keeps of sign-ins, if it keeps any.
     kept_sign_ins: Option<Box<dyn KeptSignIns>>,
+    /// Why what is kept of sign-ins could not be read when the node last looked, if it could not: said once.
+    kept_unread: Option<String>,
     /// The answers of the PIN checks, which run one at a time on a thread of their own; whether one runs, and those
     /// that wait for it, in the order they were asked for: one for each station at most that the core still waits for.
     pins: (mpsc::Sender<Input>, mpsc::Receiver<Input>),
@@ -970,6 +972,7 @@ impl Node {
             store,
             identity: None,
             kept_sign_ins: None,
+            kept_unread: None,
             pins: mpsc::channel(),
             requests: mpsc::channel(),
             sending: Arc::default(),
@@ -2878,6 +2881,19 @@ impl Node {
         }
         self.accounts = now;
         self.accounts_said = said_now;
+        // The sign-ins the program keeps are read for the notices when they are asked for. That they cannot be
+        // read, so that no notice names one that nothing uses, is said once, and once when it is over.
+        let unread = (self.kept_sign_ins.as_ref()).and_then(|kept| kept.kept().err());
+        if unread != self.kept_unread {
+            self.log.push(match &unread {
+                Some(reason) => format!(
+                    "what is kept of sign-ins cannot be read, so the notices do not list a kept sign-in that \
+                     nothing uses: {reason}"
+                ),
+                None => "what is kept of sign-ins can be read again".into(),
+            });
+            self.kept_unread = unread;
+        }
         if back && !self.unreached.is_empty() {
             self.describe_unreached();
             // What the sources answered just now counts at once: a source that answers again does not refuse.
