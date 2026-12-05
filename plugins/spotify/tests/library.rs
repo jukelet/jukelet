@@ -7,12 +7,14 @@
 mod common;
 
 use common::{ACCOUNT, Host, Route, Shared, exchange, until};
+use jukelet_plugin_api::source::AccountState;
 use jukelet_plugin_api::source::Source;
 use jukelet_plugin_api::types::{
     Artwork, ContentPolicy, Error, Item, ItemKind, ItemNumber, ItemPage, Page, PlayableForm,
     ServiceUri,
 };
 use jukelet_plugin_spotify::Spotify;
+use jukelet_plugin_spotify::accounts::Accounts;
 use jukelet_plugin_spotify::client::Client;
 use jukelet_plugin_spotify::library::REMEMBERED;
 use jukelet_plugin_spotify::limits::{Budget, Limits, WINDOW};
@@ -374,6 +376,10 @@ impl World {
     }
 
     fn client(&self) -> Client {
+        self.client_of(ACCOUNT)
+    }
+
+    fn client_of(&self, account: &str) -> Client {
         let now = self.now.clone();
         let fails = self.clock_fails.clone();
         Client::new(
@@ -386,7 +392,7 @@ impl World {
                 accounts: self.api.url.clone(),
                 api: self.api.url.clone(),
             },
-            ACCOUNT,
+            account,
             exchange(),
             Arc::new(move || {
                 assert!(!fails.load(Ordering::SeqCst), "the made-up clock fails");
@@ -1436,4 +1442,53 @@ fn an_answer_that_comes_after_the_account_changed_is_dropped() {
     // It was not kept: what is said is the answer to the question asked after.
     assert_eq!(settled(|| shows(&mut source)).unwrap().items.len(), 1);
     assert_eq!(world.api.asked().len(), 2);
+}
+
+#[test]
+fn a_source_of_several_accounts_says_which_are_signed_in_and_shows_the_default_ones_library() {
+    let world = World::new();
+    let clients = || {
+        vec![
+            ("kids".to_owned(), world.client_of("kids")),
+            (ACCOUNT.to_owned(), world.client_of(ACCOUNT)),
+        ]
+    };
+    let mut source =
+        Accounts::with(clients(), ACCOUNT, Spotify::answering_at_once).expect("the source");
+    assert_eq!(source.keys().collect::<Vec<_>>(), [ACCOUNT, "kids"]);
+    // Who is signed in is read from the tokens that are kept: the service is not asked.
+    let state = |account: &str, authorised| AccountState {
+        account: account.into(),
+        authorised,
+    };
+    assert_eq!(
+        source.accounts(),
+        Ok(vec![state(ACCOUNT, true), state("kids", false)])
+    );
+    assert_eq!(world.api.asked(), [] as [&str; 0]);
+    // The library is the default account's, asked with its token.
+    let albums = source.children("library/albums".into(), first(50)).unwrap();
+    assert_eq!(albums.items.len(), 2);
+    assert_eq!(
+        world.api.seen().last().unwrap().header("authorization"),
+        Some("Bearer made-up-access")
+    );
+    assert!(source.tree().is_some());
+    // An account that signs out is said so at the next asking; kept tokens that cannot be read are no sign-in.
+    source.client(ACCOUNT).unwrap().forget().unwrap();
+    (world.store.clone()).save("kids", "not tokens").unwrap();
+    assert_eq!(
+        source.accounts(),
+        Ok(vec![state(ACCOUNT, false), state("kids", false)])
+    );
+    assert_eq!(
+        source.children("library/shows".into(), first(50)),
+        Err(Error::AuthorisationNeeded)
+    );
+    assert!(source.client("someone").is_none());
+
+    // The default account is one of the accounts, and an account is there once.
+    assert!(Accounts::new(clients(), "someone").is_err());
+    let twice = clients().into_iter().chain(clients()).collect();
+    assert!(Accounts::new(twice, ACCOUNT).is_err());
 }

@@ -24,6 +24,7 @@
 //! The source offers its library as a tree too (ADR 0032): a node for each shelf, whose entries are the shelf's
 //! items. It does not search yet.
 
+pub mod accounts;
 pub mod client;
 pub mod http;
 pub mod library;
