@@ -11,6 +11,7 @@ use jukelet_api::node::{
 use jukelet_core::{Event, Refusal};
 use jukelet_domain::playback::NotPlayable;
 use jukelet_domain::tile::Live;
+use jukelet_plugin_simulators::{Node as Entry, SimulatedSource};
 use serde_json::json;
 
 fn key(name: &str) -> jukelet_domain::id::ConfigKey {
@@ -74,7 +75,8 @@ fn an_item_of_a_service_plays_where_the_output_declares_the_service() {
     );
 }
 
-/// The matrix of the household: one source, of which the node knows three items with forms, and one output. Without
+/// The matrix of the household: one source, of which the node knows three items with forms and a fourth, placed,
+/// that the source does not have, and one output. Without
 /// the service the output plays the two streams and not the album, with the reason; with it, everything.
 #[test]
 fn the_matrix_is_made_of_what_sources_offer_and_outputs_declare() {
@@ -82,6 +84,7 @@ fn the_matrix_is_made_of_what_sources_offer_and_outputs_declare() {
     let offers = SourceOffers {
         source: key("catalogue"),
         items: 3,
+        undescribed: 1,
         forms: words(&[
             "http-stream/http",
             "http-stream/https",
@@ -107,6 +110,7 @@ fn the_matrix_is_made_of_what_sources_offer_and_outputs_declare() {
                 output: key("browser/tab"),
                 plays: Plays::Some,
                 playable: 2,
+                opened: 0,
                 through: Vec::new(),
                 unplayable: vec![Unplayable {
                     because: NotPlayableBecause::ServiceNotSupported,
@@ -129,6 +133,7 @@ fn the_matrix_is_made_of_what_sources_offer_and_outputs_declare() {
                 output: key("browser/tab"),
                 plays: Plays::All,
                 playable: 3,
+                opened: 0,
                 through: Vec::new(),
                 unplayable: Vec::new(),
             }],
@@ -161,6 +166,7 @@ fn the_matrix_names_transformers_and_encodings_and_what_it_cannot_say() {
         SourceOffers {
             source: key("empty"),
             items: 0,
+            undescribed: 0,
             forms: Vec::new(),
         }
     );
@@ -181,7 +187,7 @@ fn the_matrix_names_transformers_and_encodings_and_what_it_cannot_say() {
     assert_eq!(
         written,
         json!({
-            "source": "catalogue", "output": "browser/tab", "plays": "some", "playable": 2,
+            "source": "catalogue", "output": "browser/tab", "plays": "some", "playable": 2, "opened": 0,
             "through": ["stream-proxy"],
             "unplayable": [{
                 "because": "service-not-supported",
@@ -189,5 +195,130 @@ fn the_matrix_names_transformers_and_encodings_and_what_it_cannot_say() {
                 "items": 1,
             }],
         })
+    );
+}
+
+/// The catalogue with the album as a container: its source offers it whole at a service and lists its two tracks,
+/// which are plain streams.
+fn album_with_tracks() -> SimulatedSource {
+    let whole = jukelet_plugin_api::types::PlayableForm::ServiceUri(
+        jukelet_plugin_api::types::ServiceUri {
+            service: "spotify".into(),
+            uri: "spotify:album:1".into(),
+        },
+    );
+    SimulatedSource::new(vec![
+        Entry::track("sam/1", "Wielki pożar", stream("http://files/sam-1.mp3")),
+        Entry::track(
+            "trojka",
+            "Trójka",
+            stream("http://stream.example/trojka.mp3"),
+        ),
+        Entry::folder(
+            "album",
+            "Kind of Blue",
+            vec![
+                Entry::track("album/1", "So What", stream("http://files/album-1.mp3")),
+                Entry::track(
+                    "album/2",
+                    "Freddie Freeloader",
+                    stream("http://files/album-2.mp3"),
+                ),
+            ],
+        )
+        .offered_as(whole),
+    ])
+}
+
+/// A container that its source also offers whole, at a service the output has no client of, is not unavailable: a
+/// press on it plays its entries where `core.on-enter` says `play` (D74), and the matrix counts it as opened, neither
+/// played nor refused. On an output with the service it plays whole.
+#[test]
+fn a_container_the_output_does_not_play_whole_is_entered_and_not_unavailable() {
+    let playing = HOUSEHOLD.replace("screens:", "behaviours:\n  core.on-enter: play\nscreens:");
+    let start = |document: &str| {
+        let plugins = Simulators::default();
+        plugins.changed.set(Some(album_with_tracks));
+        household_with(document, plugins)
+    };
+    let mut home = start(&playing);
+    assert_eq!(home.key(0, 2), drawn(None, "Kind of Blue", Live::Idle));
+    let cell = |home: &Household| {
+        let cell = home.node.compatibility().cells.remove(0);
+        (
+            cell.plays,
+            cell.playable,
+            cell.opened,
+            cell.unplayable.len(),
+        )
+    };
+    assert_eq!(cell(&home), (Plays::All, 2, 1, 0));
+
+    home.node.take_events();
+    let pressed = home.press(0, 2);
+    assert!(
+        !pressed
+            .iter()
+            .any(|event| matches!(event, Event::PlayRefused { .. })),
+        "{pressed:?}"
+    );
+    let taken = home.output.borrow().taken("tab").cloned();
+    let form = taken.expect("the first track was handed over").form;
+    assert!(
+        matches!(&form, jukelet_plugin_api::types::PlayableForm::HttpStream(stream)
+            if stream.url == "http://files/album-1.mp3"),
+        "{form:?}"
+    );
+    // Its entries are known now and counted with the rest.
+    assert_eq!(cell(&home), (Plays::All, 4, 1, 0));
+
+    // With a client of the service the album plays whole, and nothing is opened in its place.
+    let with_client = playing.replace(
+        "browser: { plugin: simulated-output }",
+        "browser: { plugin: simulated-output, settings: { services: [spotify] } }",
+    );
+    let mut home = start(&with_client);
+    assert_eq!(cell(&home), (Plays::All, 3, 0, 0));
+    home.press(0, 2);
+    let taken = home.output.borrow().taken("tab").cloned();
+    assert!(matches!(
+        taken.expect("the album was handed over").form,
+        jukelet_plugin_api::types::PlayableForm::ServiceUri(_)
+    ));
+}
+
+/// A source of which items are placed that it does not have is told from one of which nothing is placed: both have a
+/// cell that says nothing, and the first says how many placed items stand behind it.
+#[test]
+fn a_source_whose_placed_items_are_not_described_is_told_from_one_with_nothing_placed() {
+    let document = HOUSEHOLD
+        .replace(
+            "  catalogue: { plugin: simulated-source }",
+            "  catalogue: { plugin: simulated-source }\n  empty: { plugin: simulated-source }\n  \
+             lost: { plugin: simulated-source }",
+        )
+        .replace(
+            "      gone:",
+            "      away: { order: 50, item: { source: lost, path: nowhere }, label: \"Away\" }\n      gone:",
+        );
+    let home = household(&document);
+    let matrix = home.node.compatibility();
+    let said: Vec<_> = (matrix.sources.iter())
+        .map(|source| (source.source.to_string(), source.items, source.undescribed))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            ("catalogue".to_owned(), 3, 1),
+            ("empty".to_owned(), 0, 0),
+            ("lost".to_owned(), 0, 1)
+        ]
+    );
+    assert!(
+        matrix.cells[1..]
+            .iter()
+            .all(|cell| cell.plays == Plays::Unknown),
+        "{:?}",
+        matrix.cells
     );
 }

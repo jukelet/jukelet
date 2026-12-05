@@ -163,6 +163,12 @@
         "additionalProperties": false,
         "description": "A source's items on an output.",
         "properties": {
+          "opened": {
+            "description": "How many of them are containers that the output does not play whole: a press on one plays or lists its\nentries, so it is neither played nor refused, and its entries are counted once the node knows them.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
           "output": {
             "type": "string"
           },
@@ -198,6 +204,7 @@
           "output",
           "plays",
           "playable",
+          "opened",
           "through",
           "unplayable"
         ],
@@ -222,7 +229,7 @@
       },
       "Compatibility": {
         "additionalProperties": false,
-        "description": "`node.compatibility`: which of its sources' items each attached output plays (F-OUT-5). The answer is made from\nwhat the plugins declare and from nothing else: the forms the sources offer their items in, the forms the outputs\nsay they accept, and the transformers the node runs (ADR 0015).",
+        "description": "`node.compatibility`: which of the items the node knows of its sources each attached output plays (F-OUT-5,\nADR 0015). An output's side is what it declared that it accepts, and the transformers are those the node runs. A\nsource declares nothing of its own: its side is the forms of the items the node knows of it now, those the\nconfiguration names and those the source listed for a screen that is still kept, so it is a sample that grows and\nshrinks as lists are shown and forgotten, and it says nothing of a source of which the node knows no item. Nothing\nin the answer depends on which connection is away.",
         "type": "object"
       },
       "Compatible": {
@@ -1156,11 +1163,6 @@
             "const": "no-accepted-form",
             "description": "The output accepts none of the item's forms, also not through a transformer.",
             "type": "string"
-          },
-          {
-            "const": "no-forms",
-            "description": "The source offers the item in no form.",
-            "type": "string"
           }
         ]
       },
@@ -1286,13 +1288,14 @@
         "description": "What an output declared that it accepts.",
         "properties": {
           "codecs": {
+            "description": "The codecs it plays. A stream or a file that names another is not accepted; one that names none is.",
             "items": {
               "type": "string"
             },
             "type": "array"
           },
           "containers": {
-            "description": "The containers and the codecs it plays. A stream or a file that names another is not accepted; one that names\nnone is.",
+            "description": "The containers it plays. A stream or a file that names another is not accepted; one that names none is.",
             "items": {
               "type": "string"
             },
@@ -1459,7 +1462,7 @@
         "oneOf": [
           {
             "const": "all",
-            "description": "Every item the node knows of the source.",
+            "description": "Every item the node knows of the source that a press plays or refuses. It says nothing of the items of the\nsource that the node does not know.",
             "type": "string"
           },
           {
@@ -1474,7 +1477,7 @@
           },
           {
             "const": "unknown",
-            "description": "The node knows no item of the source with a form, so nothing can be said.",
+            "description": "The node knows no item of the source that a press plays or refuses, so nothing can be said: nothing of it is\nplaced or listed, or what is placed could not be described (`undescribed` of the source).",
             "type": "string"
           }
         ]
@@ -2379,7 +2382,7 @@
       },
       "SourceOffers": {
         "additionalProperties": false,
-        "description": "What a source offers, as far as the node knows its items.",
+        "description": "What a source offers, as far as the node knows its items: a sample, not a declaration of the source.",
         "properties": {
           "forms": {
             "description": "The kinds of forms among them, each once, in the order of the words: `http-stream/http`,\n`http-stream/https`, `local-file`, and `service-uri/<service>` for each service.",
@@ -2396,11 +2399,18 @@
           },
           "source": {
             "type": "string"
+          },
+          "undescribed": {
+            "description": "How many items of it the configuration names that the node knows nothing of: the source does not have them,\nor could not describe them yet. With `items` at 0 it tells a source whose items could not be described from\none of which nothing is placed.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [
           "source",
           "items",
+          "undescribed",
           "forms"
         ],
         "type": "object"
@@ -2634,7 +2644,7 @@
             "type": "integer"
           },
           "reason": {
-            "description": "The reason in words, as the log says it when a press on such an item is refused.",
+            "description": "The reason in words, as the refusal of a press on such an item says it.",
             "type": "string"
           }
         },
@@ -3313,7 +3323,7 @@
             "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
           }
         },
-        "summary": "`node.compatibility`: which of its sources' items each attached output plays (F-OUT-5)"
+        "summary": "`node.compatibility`: which of the items the node knows of its sources each attached output plays (F-OUT-5, ADR 0015)"
       }
     },
     "/api/v1/queries/node.overview": {

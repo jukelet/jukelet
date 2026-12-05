@@ -669,10 +669,10 @@ impl Node {
         Ok(())
     }
 
-    /// `node.compatibility`: the matrix of sources and outputs (F-OUT-5), made by asking the core how each item the
-    /// node knows of a source would be played on each attached output (ADR 0015: "the same function, run without
-    /// playing"). Nothing in it is written by hand: a source's row is what its items' forms say, an output's column
-    /// what it declared.
+    /// `node.compatibility`: the matrix of sources and outputs (F-OUT-5), made by asking the core how each attached
+    /// output plays each item the node knows of a source (ADR 0015: "the same function, run without playing"). An
+    /// output's column is what it declared. A source's row is a sample: the forms of the items the node knows of it
+    /// now, which are those the configuration names and those listed for a screen that is still kept.
     pub fn compatibility(&self) -> Compatible {
         // An output that is not attached has declared nothing: it has neither a column nor cells.
         let outputs: Vec<ConfigKey> = (self.playing.keys())
@@ -696,6 +696,9 @@ impl Node {
             let listed = (self.entries_at.iter())
                 .filter(|(_, (at, _))| at == source)
                 .map(|(item, _)| *item);
+            let undescribed = (named.clone())
+                .filter(|item| self.core.forms(*item).is_none())
+                .count();
             let items: BTreeSet<_> = named
                 .chain(listed)
                 .filter(|item| {
@@ -723,10 +726,11 @@ impl Node {
             sources.push(SourceOffers {
                 source: source.clone(),
                 items: items.len() as u32,
+                undescribed: undescribed as u32,
                 forms: kinds.into_iter().collect(),
             });
             for output in &outputs {
-                let mut playable = 0;
+                let (mut playable, mut opened) = (0, 0);
                 let mut through = BTreeSet::new();
                 let mut unplayable: Vec<Unplayable> = Vec::new();
                 for item in &items {
@@ -735,6 +739,9 @@ impl Node {
                             playable += 1;
                             through.extend(plan.via.map(transformer));
                         }
+                        // A press on a container that the output does not play whole plays or lists its entries
+                        // (D74): it is not refused, and its own forms say nothing of them.
+                        Some(Err(_)) if self.core.opens(*item) => opened += 1,
                         Some(Err(reason)) => {
                             let because = match reason {
                                 NotPlayable::ServiceNotSupported { .. } => {
@@ -744,7 +751,8 @@ impl Node {
                                     NotPlayableBecause::EncodingNotSupported
                                 }
                                 NotPlayable::NoAcceptedForm => NotPlayableBecause::NoAcceptedForm,
-                                NotPlayable::NoForms => NotPlayableBecause::NoForms,
+                                // Only items with forms are asked about.
+                                NotPlayable::NoForms => continue,
                             };
                             let reason = reason.to_string();
                             match unplayable.iter_mut().find(|known| known.reason == reason) {
@@ -770,6 +778,7 @@ impl Node {
                         (_, false) => Plays::Some,
                     },
                     playable,
+                    opened,
                     through: through.into_iter().collect(),
                     unplayable,
                 });

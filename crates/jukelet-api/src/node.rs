@@ -84,9 +84,12 @@ pub struct AccountDetails {
     pub known: bool,
 }
 
-/// `node.compatibility`: which of its sources' items each attached output plays (F-OUT-5). The answer is made from
-/// what the plugins declare and from nothing else: the forms the sources offer their items in, the forms the outputs
-/// say they accept, and the transformers the node runs (ADR 0015).
+/// `node.compatibility`: which of the items the node knows of its sources each attached output plays (F-OUT-5,
+/// ADR 0015). An output's side is what it declared that it accepts, and the transformers are those the node runs. A
+/// source declares nothing of its own: its side is the forms of the items the node knows of it now, those the
+/// configuration names and those the source listed for a screen that is still kept, so it is a sample that grows and
+/// shrinks as lists are shown and forgotten, and it says nothing of a source of which the node knows no item. Nothing
+/// in the answer depends on which connection is away.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct Compatibility {}
@@ -112,7 +115,7 @@ pub struct Compatible {
     pub cells: Vec<Cell>,
 }
 
-/// What a source offers, as far as the node knows its items.
+/// What a source offers, as far as the node knows its items: a sample, not a declaration of the source.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct SourceOffers {
@@ -121,6 +124,10 @@ pub struct SourceOffers {
     /// How many of its items the node knows forms of: those the configuration names and those the source listed for
     /// a screen that is still kept. A container that is only entered has no forms and is not counted.
     pub items: u32,
+    /// How many items of it the configuration names that the node knows nothing of: the source does not have them,
+    /// or could not describe them yet. With `items` at 0 it tells a source whose items could not be described from
+    /// one of which nothing is placed.
+    pub undescribed: u32,
     /// The kinds of forms among them, each once, in the order of the words: `http-stream/http`,
     /// `http-stream/https`, `local-file`, and `service-uri/<service>` for each service.
     pub forms: Vec<String>,
@@ -138,9 +145,9 @@ pub struct OutputAccepts {
     pub schemes: Vec<String>,
     /// Whether it reads files of the node.
     pub local_files: bool,
-    /// The containers and the codecs it plays. A stream or a file that names another is not accepted; one that names
-    /// none is.
+    /// The containers it plays. A stream or a file that names another is not accepted; one that names none is.
     pub containers: Vec<String>,
+    /// The codecs it plays. A stream or a file that names another is not accepted; one that names none is.
     pub codecs: Vec<String>,
 }
 
@@ -155,6 +162,9 @@ pub struct Cell {
     pub plays: Plays,
     /// How many of the source's known items the output plays.
     pub playable: u32,
+    /// How many of them are containers that the output does not play whole: a press on one plays or lists its
+    /// entries, so it is neither played nor refused, and its entries are counted once the node knows them.
+    pub opened: u32,
     /// The transformers that some of those are played through, each once.
     pub through: Vec<String>,
     /// The items it does not play, by why not.
@@ -165,13 +175,15 @@ pub struct Cell {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum Plays {
-    /// Every item the node knows of the source.
+    /// Every item the node knows of the source that a press plays or refuses. It says nothing of the items of the
+    /// source that the node does not know.
     All,
     /// Some of them.
     Some,
     /// None of them.
     None,
-    /// The node knows no item of the source with a form, so nothing can be said.
+    /// The node knows no item of the source that a press plays or refuses, so nothing can be said: nothing of it is
+    /// placed or listed, or what is placed could not be described (`undescribed` of the source).
     Unknown,
 }
 
@@ -180,7 +192,7 @@ pub enum Plays {
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct Unplayable {
     pub because: NotPlayableBecause,
-    /// The reason in words, as the log says it when a press on such an item is refused.
+    /// The reason in words, as the refusal of a press on such an item says it.
     pub reason: String,
     pub items: u32,
 }
@@ -195,8 +207,6 @@ pub enum NotPlayableBecause {
     EncodingNotSupported,
     /// The output accepts none of the item's forms, also not through a transformer.
     NoAcceptedForm,
-    /// The source offers the item in no form.
-    NoForms,
 }
 
 /// A station of the node, as `node.overview` describes it.

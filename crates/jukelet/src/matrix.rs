@@ -1,5 +1,6 @@
-//! `jukelet matrix`: which of its sources' items each output of a running node plays (F-OUT-5), from the query
-//! `node.compatibility`. The node makes the answer from what its plugins declare (ADR 0015); this prints it.
+//! `jukelet matrix`: which of the items a running node knows of its sources each of its outputs plays (F-OUT-5),
+//! from the query `node.compatibility`. The node makes the answer from what its outputs declare and from the forms of
+//! the items it knows (ADR 0015); this prints it.
 
 use crate::Said;
 use crate::status::read;
@@ -39,30 +40,45 @@ fn listed(words: &[String], nothing: &str) -> String {
 fn cell(cell: &Cell) -> String {
     let all: u32 = cell.playable + cell.unplayable.iter().map(|not| not.items).sum::<u32>();
     match cell.plays {
-        Plays::All => "all".to_owned(),
+        Plays::All => format!("all {all}"),
         Plays::Some => format!("{} of {all}", cell.playable),
-        Plays::None => "none".to_owned(),
+        Plays::None => format!("none of {all}"),
         Plays::Unknown => "?".to_owned(),
     }
 }
 
 fn written(node: &str, matrix: &Compatible) -> String {
     let mut out = format!(
-        "What the outputs of the node at {node} play of its sources, as their plugins declare.\n\nSources:\n"
+        "What the outputs of the node at {node} play of the items it knows of its sources.\n\
+         An output's line is what its plugin declares. A source's line is what the node knows of it now:\n\
+         the items its screens name and those listed lately, not all the source has.\n\nSources:\n"
     );
     if matrix.sources.is_empty() {
         out.push_str("  the configuration has none\n");
     }
     for source in &matrix.sources {
-        let _ = match source.items {
-            0 => writeln!(
+        let _ = match (source.items, source.undescribed) {
+            (0, 0) => writeln!(
                 out,
-                "  {}: the node knows no item of it that can be played",
+                "  {}: nothing of it is placed or listed",
                 source.source
             ),
-            count => writeln!(
+            (0, placed) => writeln!(
                 out,
-                "  {}: {} as {}",
+                "  {}: {} placed, which the source has not described",
+                source.source,
+                items(placed)
+            ),
+            (count, 0) => writeln!(
+                out,
+                "  {}: {} known, as {}",
+                source.source,
+                items(count),
+                source.forms.join(", ")
+            ),
+            (count, placed) => writeln!(
+                out,
+                "  {}: {} known, as {}; {placed} more placed, which the source has not described",
                 source.source,
                 items(count),
                 source.forms.join(", ")
@@ -146,6 +162,15 @@ fn written(node: &str, matrix: &Compatible) -> String {
                 cell.through.join(", ")
             );
         }
+        if cell.opened > 0 {
+            let _ = writeln!(
+                notes,
+                "  {} on {}: {} opened and not played whole: a press plays or lists what is in it",
+                cell.source,
+                cell.output,
+                items(cell.opened)
+            );
+        }
         for not in &cell.unplayable {
             let _ = writeln!(
                 notes,
@@ -161,7 +186,9 @@ fn written(node: &str, matrix: &Compatible) -> String {
         let _ = write!(out, "\n{notes}");
     }
     if matrix.cells.iter().any(|cell| cell.plays == Plays::Unknown) {
-        out.push_str("\n?: the node knows no item of the source that can be played, so nothing can be said.\n");
+        out.push_str(
+            "\n?: the node knows no item of the source that a press plays or refuses, so nothing can be said.\n",
+        );
     }
     out
 }
