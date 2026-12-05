@@ -226,7 +226,8 @@ impl Output for Fickle {
 
 /// What a simulated source with `settings: { service: true }` offers: a streaming service that asks for a sign-in,
 /// with the accounts of [`Simulators::accounts`]. Its identifiers are none of the catalogue's. Two of its tracks only
-/// the account `kids` has, and its library holds a track for everyone, one of `kids` and one of `family`.
+/// the account `kids` has, and its library holds a track for everyone, one of `kids`, with a cover, and one of
+/// `family`. The third of its songs has a cover and may not be kept by a host.
 pub fn service() -> SimulatedSource {
     SimulatedSource::new(vec![
         Entry::folder(
@@ -243,6 +244,7 @@ pub fn service() -> SimulatedSource {
                     "Lullaby",
                     stream("https://service.example/lullaby"),
                 )
+                .with_picture(cover())
                 .only_for("kids"),
                 Entry::track(
                     "library/news",
@@ -262,12 +264,34 @@ pub fn service() -> SimulatedSource {
                     "Second song",
                     stream("https://service.example/2"),
                 ),
+                Entry::track("songs/3", "Third song", stream("https://service.example/3"))
+                    .with_picture(cover())
+                    .kept_for(0),
             ],
         ),
         Entry::track("tune", "Tune", stream("https://service.example/tune")),
         Entry::track("rhyme", "Rhyme", stream("https://service.example/rhyme")).only_for("kids"),
         Entry::track("verse", "Verse", stream("https://service.example/verse")).only_for("kids"),
     ])
+}
+
+/// A small picture that a source hands over as a cover: 2 × 2 pixels of one colour, as a PNG file.
+fn cover() -> jukelet_plugin_api::types::Picture {
+    let mut file = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut file, 2, 2);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().unwrap();
+        writer
+            .write_image_data(&[200, 40, 60, 255].repeat(4))
+            .unwrap();
+        writer.finish().unwrap();
+    }
+    jukelet_plugin_api::types::Picture {
+        media_type: "image/png".into(),
+        bytes: file,
+    }
 }
 
 /// The catalogue a source has from the next time it is asked, when the test set one.

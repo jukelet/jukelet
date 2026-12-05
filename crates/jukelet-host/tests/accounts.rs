@@ -164,6 +164,29 @@ fn accounts_that_a_change_of_the_configuration_adds_are_asked_for_at_once() {
     assert_eq!(said(&node, 0), "authorisation needed");
 }
 
+/// A change of the configuration that names a further account, which is signed in, describes the items with what the
+/// source says of its accounts now, not with what it said of those the configuration had before: the account that
+/// is signed in stands in at once for the household's, which is not.
+#[test]
+fn a_change_of_the_configuration_describes_with_the_accounts_it_names() {
+    let plugins = Simulators::default();
+    plugins.accounts.sign_in("guests");
+    let config = parse(SERVICE, "home.yaml").unwrap();
+    let mut node = Node::start(&config, &plugins, None).expect("the node starts");
+    assert_eq!(said(&node, 0), "authorisation needed");
+
+    let more = SERVICE.replace(
+        "    accounts: { home: {} }\n",
+        "    accounts: { home: {}, guests: {} }\n    default-account: home\n",
+    );
+    assert_ne!(more, SERVICE);
+    assert_eq!(
+        node.apply(&parse(&more, "home.yaml").unwrap(), &plugins),
+        Ok(true)
+    );
+    assert_eq!(said(&node, 0), "Tune, authorisation needed");
+}
+
 /// Whatever the source is asked, an answer that it needs a sign-in has its accounts asked for at the next tick, as
 /// the contract says: here a folder that a press opens, long before the sources are next asked by the clock.
 #[test]
@@ -440,7 +463,7 @@ fn after_a_restart_a_series_kept_from_a_service_waits_for_its_sign_in() {
     first.advance(Duration::from_millis(100));
     let listed = first.take_events();
     assert!(
-        (listed.iter()).any(|event| matches!(event, Event::SeriesRefreshed { entries: 2, .. })),
+        (listed.iter()).any(|event| matches!(event, Event::SeriesRefreshed { entries: 3, .. })),
         "{listed:?}"
     );
     first.shut_down();

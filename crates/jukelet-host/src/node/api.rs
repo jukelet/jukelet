@@ -964,6 +964,9 @@ impl Node {
         }
         match finished {
             Ok(signed_in) => {
+                // Who signed in may be another person at the service than before: what the account's tree listed
+                // is not theirs.
+                self.forget_listings_of(source, account);
                 (self.log).push(format!(
                     "the account '{account}' of the source '{source}' was signed in"
                 ));
@@ -1044,6 +1047,7 @@ impl Node {
             return Err(unavailable_for(source, "sign an account out", error));
         }
         self.accounts_now = true;
+        self.forget_listings_of(source, account);
         (self.log).push(format!(
             "the account '{account}' of the source '{source}' was signed out"
         ));
