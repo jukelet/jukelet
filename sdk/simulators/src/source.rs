@@ -227,6 +227,10 @@ impl Accounts {
 #[derive(Debug, Clone, Default)]
 pub struct Throttle {
     wait: Rc<Cell<u32>>,
+    /// The wait that the calls of the source's tree alone are answered with.
+    exploring: Rc<Cell<u32>>,
+    /// How many more calls are answered before `then` becomes the wait, if a wait is to begin later.
+    after: Rc<Cell<Option<(u64, u32)>>>,
     asked: Rc<Cell<u64>>,
 }
 
@@ -236,16 +240,40 @@ impl Throttle {
         self.wait.set(seconds);
     }
 
+    /// The source holds its exploration back for `seconds` from now on, to keep room for what plays, as a plugin
+    /// with a ceiling of its own does: the calls of its tree are answered `rate-limited`, and the others are
+    /// answered. 0 lifts it.
+    pub fn wait_to_explore(&self, seconds: u32) {
+        self.exploring.set(seconds);
+    }
+
+    /// The service answers `calls` more calls and asks to wait `seconds` from then on, as a limit that is met in
+    /// the middle of a listing.
+    pub fn wait_after(&self, calls: u64, seconds: u32) {
+        self.after.set(Some((calls, seconds)));
+    }
+
     /// How many calls reached the source that would ask its service, limited or not.
     pub fn asked(&self) -> u64 {
         self.asked.get()
     }
 
-    fn pass(&self) -> Result<(), Error> {
+    /// One call that would ask the service: of the source's tree if `exploring`.
+    fn pass(&self, exploring: bool) -> Result<(), Error> {
         self.asked.set(self.asked.get() + 1);
-        match self.wait.get() {
-            0 => Ok(()),
-            seconds => Err(Error::RateLimited(seconds)),
+        match self.after.get() {
+            Some((0, seconds)) => {
+                self.after.set(None);
+                self.wait.set(seconds);
+            }
+            Some((calls, seconds)) => self.after.set(Some((calls - 1, seconds))),
+            None => {}
+        }
+        match (self.wait.get(), self.exploring.get()) {
+            (0, 0) => Ok(()),
+            (0, seconds) if exploring => Err(Error::RateLimited(seconds)),
+            (0, _) => Ok(()),
+            (seconds, _) => Err(Error::RateLimited(seconds)),
         }
     }
 }
@@ -478,7 +506,16 @@ impl SimulatedSource {
     /// Nothing, or that the service asks to wait, or needs a sign-in to answer for `account`. Every call that would
     /// ask the service passes here once.
     fn signed_in(&self, account: Option<&str>) -> Result<(), Error> {
-        self.throttle.pass()?;
+        self.asked(account, false)
+    }
+
+    /// The same for a call of the source's tree, which is exploration.
+    fn exploring(&self, account: Option<&str>) -> Result<(), Error> {
+        self.asked(account, true)
+    }
+
+    fn asked(&self, account: Option<&str>, exploring: bool) -> Result<(), Error> {
+        self.throttle.pass(exploring)?;
         let signed_in = match account {
             // A source without accounts ignores whom it is asked for.
             Some(account) if self.accounts.has_some() => self.accounts.is_signed_in(account),
@@ -492,7 +529,7 @@ impl SimulatedSource {
 
     /// The entry a node of the tree stands for in the library of `account`, with the entries it is inside of.
     fn branch(&self, key: &str, account: Option<&str>) -> Result<(&Node, Vec<ExternalId>), Error> {
-        self.signed_in(account)?;
+        self.exploring(account)?;
         self.placed(key, account)
             .ok()
             .filter(|(node, _)| node.is_branch())
@@ -540,7 +577,7 @@ fn paged<T: Clone>(all: &[T], page: &Page) -> Result<(Vec<T>, Option<String>), E
 
 impl TreeProvider for SimulatedSource {
     fn roots(&mut self, account: Option<AccountId>) -> Result<Vec<TreeNode>, Error> {
-        self.signed_in(account.as_deref())?;
+        self.exploring(account.as_deref())?;
         Ok((self.roots.iter())
             .filter(|root| root.is_branch() && root.is_of(account.as_deref()))
             .map(Node::tree_node)
