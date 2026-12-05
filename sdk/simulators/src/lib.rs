@@ -6,8 +6,8 @@
 //! them, and demo mode runs on them.
 //!
 //! This is their first cut. The source has accounts whose sign-in runs out (F-SRC-9). The test strategy also asks for
-//! latency, errors and rate limits in the source, stalls and dropped events in the output, and dials, long presses and card readers
-//! on the surface; each is added with the scenario that needs it. A takeover of an output by someone else exists, as
+//! latency, errors and rate limits in the source, stalls and dropped events in the output, and dials, long presses
+//! and card readers on the surface; each is added with the scenario that needs it. A takeover of an output by someone else exists, as
 //! the output suite needs it.
 
 mod output;
