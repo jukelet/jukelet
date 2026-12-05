@@ -2,7 +2,9 @@
 //! (F-ACT-4, D45), which are not configuration (ADR 0005, ADR 0006, F-CFG-6). They are kept in the file [`IDENTITY`]
 //! of the node's state folder (ADR 0028), which is written whole and readable by the service's user only: the PINs as
 //! Argon2id hashes, set with `jukeletd pin`, the secrets as they are, since a request sends them, set with
-//! `jukeletd secret`, and the tokens of incoming webhooks, made with `jukeletd hook`.
+//! `jukeletd secret`, the tokens of incoming webhooks, made with `jukeletd hook`, and what a source keeps of the
+//! sign-in of an account at its service (F-CFG-10, D87 of `plan-0.4.md`), written by the node when someone signs in
+//! and when the service renews what it gave ([`SignIns`]).
 
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
 use serde::{Deserialize, Serialize};
@@ -30,6 +32,9 @@ struct Document {
     /// The token of each incoming webhook, by its name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     hooks: BTreeMap<String, String>,
+    /// What a source keeps of the sign-in of each account, by `<source>/<account>`: a text only its plugin reads.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    sign_ins: BTreeMap<String, String>,
 }
 
 /// The identity data of a node, as its file has them.
@@ -39,6 +44,7 @@ pub struct Identity {
     pins: BTreeMap<String, String>,
     secrets: BTreeMap<String, String>,
     hooks: BTreeMap<String, String>,
+    sign_ins: BTreeMap<String, String>,
 }
 
 /// How many random bytes a webhook's token has: 256 bits, written as 64 hexadecimal digits.
@@ -54,7 +60,7 @@ impl Identity {
                 path.display()
             )
         };
-        let (pins, secrets, hooks) = match std::fs::read(&path) {
+        let (pins, secrets, hooks, sign_ins) = match std::fs::read(&path) {
             Ok(bytes) => {
                 let document: Document =
                     serde_json::from_slice(&bytes).map_err(|error| cannot(error.to_string()))?;
@@ -90,7 +96,19 @@ impl Identity {
                         )));
                     }
                 }
-                (document.pins, document.secrets, document.hooks)
+                for (name, kept) in &document.sign_ins {
+                    if !valid_sign_in_name(name) || !valid_secret(kept) {
+                        return Err(cannot(format!(
+                            "the sign-in '{name}' is not one this program kept"
+                        )));
+                    }
+                }
+                (
+                    document.pins,
+                    document.secrets,
+                    document.hooks,
+                    document.sign_ins,
+                )
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Default::default(),
             Err(error) => return Err(cannot(error.to_string())),
@@ -100,7 +118,42 @@ impl Identity {
             pins,
             secrets,
             hooks,
+            sign_ins,
         })
+    }
+
+    /// What is kept of the sign-in of the account of a source, if anything.
+    pub fn sign_in(&self, source: &str, account: &str) -> Option<&str> {
+        (self.sign_ins.get(&format!("{source}/{account}"))).map(String::as_str)
+    }
+
+    /// Keeps this of the sign-in of the account of a source, one line that is not empty, and writes the file.
+    pub fn set_sign_in(&mut self, source: &str, account: &str, kept: &str) -> Result<(), String> {
+        let name = format!("{source}/{account}");
+        if !valid_sign_in_name(&name) {
+            return Err(format!(
+                "'{name}' cannot name a sign-in: a source and an account, each as the configuration names it"
+            ));
+        }
+        if !valid_secret(kept) {
+            return Err("what is kept of a sign-in is one line, and not empty".into());
+        }
+        let before = self.sign_ins.insert(name.clone(), kept.to_owned());
+        self.write().inspect_err(|_| match before {
+            Some(before) => drop(self.sign_ins.insert(name, before)),
+            None => drop(self.sign_ins.remove(&name)),
+        })
+    }
+
+    /// Forgets the sign-in of the account of a source and writes the file; says whether one was kept.
+    pub fn clear_sign_in(&mut self, source: &str, account: &str) -> Result<bool, String> {
+        let name = format!("{source}/{account}");
+        let Some(before) = self.sign_ins.remove(&name) else {
+            return Ok(false);
+        };
+        self.write()
+            .inspect_err(|_| drop(self.sign_ins.insert(name, before)))?;
+        Ok(true)
     }
 
     /// The name of the webhook whose token this is, if one is. Every token is compared whole, so that how long the
@@ -223,6 +276,7 @@ impl Identity {
             pins: self.pins.clone(),
             secrets: self.secrets.clone(),
             hooks: self.hooks.clone(),
+            sign_ins: self.sign_ins.clone(),
         };
         let text = serde_json::to_vec_pretty(&document).map_err(|error| error.to_string())?;
         if let Some(folder) = self.path.parent() {
@@ -251,6 +305,105 @@ impl Identity {
             let _ = std::fs::remove_file(&beside);
         }
         written.map_err(cannot)
+    }
+}
+
+/// Whether `name` can name a sign-in: `<source>/<account>`, each a key as the configuration writes one.
+fn valid_sign_in_name(name: &str) -> bool {
+    name.split_once('/').is_some_and(|(source, account)| {
+        source.parse::<jukelet_domain::id::ConfigKey>().is_ok()
+            && account.parse::<jukelet_domain::id::Slug>().is_ok()
+    })
+}
+
+/// Where the sign-ins of the accounts of sources are kept while a node runs: the identity data of its state folder,
+/// or, for a node without one, the node's memory, where they end with it.
+///
+/// The node reads its identity data once, at its start, and `jukeletd pin` and its like write the file while the
+/// node runs. A sign-in is therefore kept by reading the file, changing the one sign-in and writing the file, so
+/// that nothing else in it is put back to what it was. Two changes from one program wait for each other; a change
+/// by another program in the same moment could still be lost, as between two runs of `jukeletd pin`.
+#[derive(Debug, Clone)]
+pub struct SignIns(Kept);
+
+#[derive(Debug, Clone)]
+enum Kept {
+    File(PathBuf),
+    Memory(std::sync::Arc<std::sync::Mutex<BTreeMap<String, String>>>),
+}
+
+/// Held while a sign-in is changed in a file.
+static CHANGING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+impl SignIns {
+    /// In the identity data of the state folder `folder`.
+    pub fn in_folder(folder: &Path) -> Self {
+        Self(Kept::File(folder.to_owned()))
+    }
+
+    /// In the node's memory only.
+    pub fn in_memory() -> Self {
+        Self(Kept::Memory(std::sync::Arc::default()))
+    }
+
+    /// Whether what is kept outlives the node.
+    pub fn lasting(&self) -> bool {
+        matches!(self.0, Kept::File(_))
+    }
+
+    /// What is kept of the sign-in of the account of a source, if anything.
+    pub fn load(&self, source: &str, account: &str) -> Result<Option<String>, String> {
+        match &self.0 {
+            Kept::File(folder) => {
+                Ok((Identity::open(folder)?.sign_in(source, account)).map(str::to_owned))
+            }
+            Kept::Memory(kept) => {
+                let kept = kept
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                Ok(kept.get(&format!("{source}/{account}")).cloned())
+            }
+        }
+    }
+
+    /// Keeps this of the sign-in, in place of what was kept.
+    pub fn save(&self, source: &str, account: &str, text: &str) -> Result<(), String> {
+        match &self.0 {
+            Kept::File(folder) => {
+                let _changing = CHANGING
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                Identity::open(folder)?.set_sign_in(source, account, text)
+            }
+            Kept::Memory(kept) => {
+                let mut kept = kept
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                kept.insert(format!("{source}/{account}"), text.to_owned());
+                Ok(())
+            }
+        }
+    }
+
+    /// Forgets the sign-in; none kept is no failure.
+    pub fn clear(&self, source: &str, account: &str) -> Result<(), String> {
+        match &self.0 {
+            Kept::File(folder) => {
+                let _changing = CHANGING
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                Identity::open(folder)?
+                    .clear_sign_in(source, account)
+                    .map(drop)
+            }
+            Kept::Memory(kept) => {
+                let mut kept = kept
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                kept.remove(&format!("{source}/{account}"));
+                Ok(())
+            }
+        }
     }
 }
 
@@ -345,6 +498,80 @@ mod tests {
         assert_eq!(identity.clear_pin("leo"), Ok(true));
         assert_eq!(identity.clear_pin("leo"), Ok(false));
         assert!(!Identity::open(&folder).unwrap().has_pin("leo"));
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// What a place for sign-ins does, whichever it is.
+    fn keeps_sign_ins(kept: &SignIns) {
+        assert_eq!(kept.load("spotify", "family"), Ok(None));
+        assert_eq!(kept.clear("spotify", "family"), Ok(()));
+        kept.save("spotify", "family", "made-up-one").unwrap();
+        kept.save("spotify", "kids", "made-up-two").unwrap();
+        kept.save("other", "family", "made-up-three").unwrap();
+        // A copy is a hand on the same place, and each account of each source has its own.
+        let copy = kept.clone();
+        assert_eq!(
+            copy.load("spotify", "family"),
+            Ok(Some("made-up-one".into()))
+        );
+        assert_eq!(copy.load("spotify", "kids"), Ok(Some("made-up-two".into())));
+        assert_eq!(
+            copy.load("other", "family"),
+            Ok(Some("made-up-three".into()))
+        );
+        copy.save("spotify", "family", "made-up-four").unwrap();
+        assert_eq!(
+            kept.load("spotify", "family"),
+            Ok(Some("made-up-four".into()))
+        );
+        kept.clear("spotify", "family").unwrap();
+        assert_eq!(copy.load("spotify", "family"), Ok(None));
+        assert_eq!(copy.load("spotify", "kids"), Ok(Some("made-up-two".into())));
+    }
+
+    #[test]
+    fn sign_ins_are_kept_in_memory_and_in_the_identity_data_alike() {
+        let memory = SignIns::in_memory();
+        assert!(!memory.lasting());
+        keeps_sign_ins(&memory);
+
+        let folder = folder("sign-ins");
+        let file = SignIns::in_folder(&folder);
+        assert!(file.lasting());
+        keeps_sign_ins(&file);
+        // In the file they outlive the program, beside what else is there, and neither undoes the other: a PIN set
+        // by another run of the program after this one read the file is still there after a sign-in is kept.
+        let mut identity = Identity::open(&folder).unwrap();
+        assert_eq!(identity.sign_in("spotify", "kids"), Some("made-up-two"));
+        identity.set_pin("leo", "1234").unwrap();
+        file.save("spotify", "family", "made-up-five").unwrap();
+        let identity = Identity::open(&folder).unwrap();
+        assert!(identity.has_pin("leo"));
+        assert_eq!(identity.sign_in("spotify", "family"), Some("made-up-five"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(folder.join(IDENTITY)).unwrap();
+            assert_eq!(mode.permissions().mode() & 0o777, 0o600);
+        }
+
+        // What cannot be kept is refused and changes nothing; a file with a sign-in nobody could have kept is not
+        // read.
+        assert!(file.save("spotify", "family", "two\nlines").is_err());
+        assert!(file.save("spotify", "family", "").is_err());
+        assert!(file.save("Spotify", "family", "made-up").is_err());
+        assert!(file.save("spotify", "a/b", "made-up").is_err());
+        assert_eq!(
+            file.load("spotify", "family"),
+            Ok(Some("made-up-five".into()))
+        );
+        std::fs::write(
+            folder.join(IDENTITY),
+            r#"{"schema":1,"sign_ins":{"no source":"made-up"}}"#,
+        )
+        .unwrap();
+        assert!(file.load("spotify", "family").is_err());
+        assert!(file.save("spotify", "family", "made-up").is_err());
         let _ = std::fs::remove_dir_all(&folder);
     }
 
