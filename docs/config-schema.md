@@ -947,9 +947,35 @@ profiles:
 - The API's `node.overview` lists every source with accounts, and each account with its label, whether it is the
   default, whether it is signed in and whether the source knows it (`known`), and for each source whether it refuses for
   want of a sign-in (`refuses`); a source without accounts is listed while it refuses.
-- Not built yet: the sign-in itself and the notice of a sign-in that ran out (row B2, D87), a plugin being told
-  which account a call or a play is for (rows C1 and D1), and the refusal of a second stream on a busy account
-  (row D5).
+- The source `spotify` (row B2 of `plan-0.4.md`, 2026-12-05) is the first with accounts at a service. Its settings
+  are `client-id`, the client ID of the app the household registered with the service; `redirect`, the redirect
+  address registered for that app, `http://127.0.0.1:8721/jukelet` without it (D173); and `audiobooks`, `true` where
+  the account's market has audiobooks, `false` without it (D177). Any other setting is refused, a client secret among
+  them: the sign-in needs none. The source needs at least one account. Its instance is made again when its plugin,
+  its settings, the keys of its accounts or its default account change, not when a label does.
+
+  ```yaml
+  sources:
+    spotify:
+      plugin: spotify
+      settings: { client-id: 0123456789abcdef0123456789abcdef }
+      accounts: { family: { label: Family }, kids: {} }
+      default-account: family
+  ```
+
+- What the source keeps of an account's sign-in is in `identity.json` of the node's state folder, beside the PINs,
+  under `sign_ins`, by `<source>/<account>` (F-CFG-10, D87): never in a configuration document, an export or a log. A
+  source's instance that is given another key starts without sign-ins. The node writes the file when someone signs in
+  and when the service renews what it gave, by reading the file, changing that one entry and writing it whole, so that
+  a PIN set meanwhile with `jukeletd pin` stays. A program older than this row does not read a file with `sign_ins`. A
+  node without a state folder, as the demo, keeps sign-ins in memory, and they end with it. When the file cannot be
+  written the sign-in holds in memory, and the node's log says so once, and once more when it is kept again.
+- The contract's calls name no account yet, so the Spotify source shows the library of its default account to
+  everyone; the other accounts are signed in, kept and reported, and nothing of them is shown. The account's own
+  library for each listener comes with the account of a call (row C1).
+- Not built yet: starting a sign-in and the notice of a sign-in that ran out, through the CLI and the API (the rest
+  of row B2, D87), a plugin being told which account a call or a play is for (rows C1 and D1), and the refusal of a
+  second stream on a busy account (row D5).
 
 ### Progress as built
 
