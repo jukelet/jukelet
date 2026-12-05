@@ -967,10 +967,31 @@ profiles:
   under `sign_ins`, by `<source>/<account>` (F-CFG-10, D87): never in a configuration document, an export or a log. A
   source's instance that is given another key starts without sign-ins. The node writes the file when someone signs in
   and when the service renews what it gave, by reading the file, changing that one entry and writing it whole, so that
-  a PIN set meanwhile with `jukeletd pin` stays. A program older than this row does not read a file with `sign_ins`. A
-  node without a state folder, as the demo, keeps sign-ins in memory, and they end with it. When the file cannot be
-  written the sign-in holds in memory; the node's log says so once, and once more when it is kept again, and a notice
-  says so while it lasts.
+  a PIN set meanwhile with `jukeletd pin` stays. Every program that changes the file, the node and `jukeletd pin`,
+  `secret` and `hook` alike, does so while it holds a lock on `identity.json.lock` beside it, and changes what the
+  file says at that moment: a PIN set while the node renews a token undoes nothing, and the other way round. The lock
+  file is empty, stays, and is readable by the service's user only. On a file system without locks the programs go
+  on without one, as before. A node without a state folder, as the demo, keeps sign-ins in memory, and they end with
+  it; when the file cannot be written the sign-in holds in memory likewise. In both cases the node's log says so
+  once, and once more when it is kept again, and a notice says so while it lasts.
+- Going back to a program older than this row needs a hand: such a program refuses an `identity.json` with a
+  `sign_ins` block and does not start. Before starting the older program, stop the node, take the `sign_ins` block
+  out of the file (it is JSON; the PINs, secrets and webhooks beside it stay) and keep the file's mode. The accounts
+  are signed in again after coming forward.
+- `account.sign-out`, and `jukelet accounts sign-out <source> <account>`, sign an account out on the node: the source
+  forgets what it keeps, the entry leaves `identity.json`, a sign-in under way for the account is over, and its tiles
+  say "authorisation needed". The service is not asked: the agreement the account gave the household's app stays
+  until its owner takes it back in the account's settings at the service.
+- What is kept of an account that is taken out of the configuration, or of a source that is, stays in
+  `identity.json` and is not used: nothing removes it, and no notice names it. An account or a source written again
+  under the same key is signed in as the service account that was signed in before, without anyone signing in. To
+  remove an entry, sign the account out before taking it out of the configuration; afterwards, write it back, sign it
+  out and take it out again, or, with the node stopped, take the entry `<source>/<account>` out of `sign_ins` by
+  hand. What should happen by itself is the owner's to choose (D181 of `plan-0.4.md`).
+- A change of a Spotify source in the configuration makes its instance again, as above. An account that stays, with
+  the same app, stays signed in as it is: a sign-in under way is finished with the new instance, and tokens that could
+  not be written yet are not lost. An account whose app (`client-id` or `redirect`) changed starts anew, and what is
+  kept of it is the old app's: the service refuses it at the first renewal, and the account then needs a sign-in.
 - The contract's calls name no account yet, so the Spotify source shows the library of its default account to
   everyone; the other accounts are signed in, kept and reported, and nothing of them is shown. The account's own
   library for each listener comes with the account of a call (row C1).
@@ -981,15 +1002,29 @@ profiles:
   `unreachable`). The node keeps nothing of a sign-in and writes nothing that was brought back to its log. `jukelet
   accounts sign-in <source> <account>` does both steps and reads the pasted address from the terminal, not from the
   command line, so that it stays out of the shell's history.
+- Beginning a sign-in ends the one begun before for the account: what was brought back for the earlier one is refused
+  from then on, even if the service was being asked about it, and its tokens are not kept. Once an account is signed
+  in, `account.sign-in.finish` answers `signed-in` for it whatever is sent, until a sign-in is begun again, so a
+  client whose answer was lost asks again and is told. When the service cannot be asked, `jukelet accounts sign-in`
+  sends the same again after ten seconds, six times at most, and does not begin again; where it gives up it says that
+  the next run gives a new address.
 - `account.notices`, and `jukelet accounts notices`, list what a household should know about its accounts: an account
   that is not signed in (`authorisation-needed`, S-19), a sign-in that runs out within 21 days as far as the source
-  knows (`sign-in-ends-soon`, with the days left; for Spotify 180 days after the sign-in, D175), and a sign-in that the
-  source could not keep (`sign-in-not-kept`). The second needs a synchronised clock; a node whose clock is not gives
-  the other two only.
+  knows (`sign-in-ends-soon`, with the days left; for Spotify 180 days after the sign-in, D175), a sign-in that the
+  source could not keep or that a node without a state folder keeps in memory (`sign-in-not-kept`), and a sign-in
+  whose day the source cannot say (`sign-in-end-unknown`). The second needs a synchronised clock now; a node whose
+  clock is not gives the others only.
+- The day a Spotify sign-in runs out is counted from the time of the sign-in, read off the node's clock. If the clock
+  was not synchronised then (ADR 0018), or the node runs with `--untrusted-clock`, that is kept with the sign-in: no
+  day is given for it and no `sign-in-ends-soon`, and `sign-in-end-unknown` says so until someone signs the account
+  in again with a synchronised clock. The time is not read again at a later renewal: the six months count from the
+  sign-in, and a day counted from a renewal would be later than the service's (D175).
 - `jukelet accounts spotify-app` walks through the registration of the household's app: the values for the service's
   dashboard (the redirect address `http://127.0.0.1:8721/jukelet` among them), the client ID, which it checks as it is
-  typed, the list of the app's users, the lines for the configuration, and then a check that the node runs the source
-  with that client ID and redirect address. It ends with the command that signs each account in.
+  typed, the list of the app's users and the lines for the configuration. It then offers to sign in the first account
+  that is not signed in. Only when the person agrees does it begin that sign-in, check on its address that the node
+  runs the source with that client ID and redirect address, and carry the sign-in through; it begins none otherwise,
+  since beginning ends a sign-in that is under way. It ends with the commands that sign the other accounts in.
 - Not built yet: a plugin being told which account a call or a play is for (rows C1 and D1), and the refusal of a second
   stream on a busy account (row D5).
 
