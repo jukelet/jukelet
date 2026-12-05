@@ -1022,7 +1022,7 @@ export interface components {
             message: string;
             source: string;
         };
-        NoticeKind: "authorisation-needed" | "sign-in-ends-soon" | "sign-in-not-kept" | "sign-in-end-unknown";
+        NoticeKind: "authorisation-needed" | "sign-in-ends-soon" | "sign-in-not-kept" | "sign-in-end-unknown" | "sign-in-kept-unused";
         /** @description The notices about accounts, in the order of their sources and accounts. */
         Noticed: {
             notices: components["schemas"]["Notice"][];
@@ -1420,9 +1420,11 @@ export interface components {
         /**
          * @description `account.sign-out`: signs an account out on the node. Its source forgets what it keeps of the sign-in, a sign-in
          *     under way for the account is over, and its tiles say "authorisation needed" until someone signs in again. An
-         *     account that is not signed in is no failure. The service is not asked: what the person agreed to there stays
-         *     until they take it back there. Refused as `account.sign-in.begin` is; `unavailable` with `not-forgotten` says
-         *     that the account is signed out and that what was kept of it could not be taken away yet.
+         *     account that is not signed in is no failure. It also takes a source and an account that the configuration no
+         *     longer names, when the node still keeps a sign-in under them (`sign-in-kept-unused` of `account.notices`): what
+         *     is kept is then removed. The service is not asked: what the person agreed to there stays until they take it back
+         *     there. Refused as `account.sign-in.begin` is; `unavailable` with `not-forgotten` says that the account is signed
+         *     out and that what was kept of it could not be taken away yet.
          */
         SignOut: {
             /** @description The account's key in the configuration. */
