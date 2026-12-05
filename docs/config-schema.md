@@ -943,11 +943,14 @@ profiles:
   account is not signed in, with another account of the source that is, so that the profiles whose account is signed
   in have their tiles (D182). A series is listed with the account of its container for nobody in particular. An item
   that no account could be asked for yet has no title of its source's until one is signed in; a node with a cache
-  shows what it kept.
+  shows what it kept. The picture of an entry that a listing showed is asked for with the account it was listed
+  for. What the cache kept of an account's tree is not shown while the account needs a sign-in, and is forgotten when
+  the account is signed out and when a sign-in for it finishes.
 - An item that its source refuses to describe for want of a sign-in, while the listener's account is signed in or the
   source has none, has the badge for everyone, and the source's other items do not. A source of which more than one call
   was refused and none answered, while none of its accounts in the configuration is signed out or it has none there, has
-  the badge on all its items for everyone, until it answers a call again; the log says both once.
+  the badge on all its items for everyone, until it answers a call again; the log says both once. A call that named
+  an account which is not signed in does not count: the contract has it refused, and it says nothing of the source.
 - A session that was paused does not go on while its owner's account is signed out: the key of play and pause is refused
   as a press on the tile is, and goes on with it once the account is signed in again. A refused press is answered on its
   key and not written to the log; a queue that ended and a rule's action that did not play are.
