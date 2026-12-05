@@ -255,7 +255,7 @@ pub fn exchange() -> Exchange {
 /// A store whose contents the test can read while the client holds it, and which the test can make refuse what
 /// it is given.
 #[derive(Clone, Default)]
-pub struct Shared(Arc<Mutex<InMemory>>, Arc<AtomicBool>);
+pub struct Shared(Arc<Mutex<InMemory>>, Arc<AtomicBool>, Arc<AtomicBool>);
 
 impl TokenStore for Shared {
     fn load(&self, account: &str) -> Result<Option<String>, String> {
@@ -268,11 +268,19 @@ impl TokenStore for Shared {
         self.0.lock().unwrap().save(account, text)
     }
     fn clear(&mut self, account: &str) -> Result<(), String> {
+        if self.2.load(Ordering::SeqCst) {
+            return Err("the made-up store forgets nothing".into());
+        }
         self.0.lock().unwrap().clear(account)
     }
 }
 
 impl Shared {
+    /// Makes the store fail to forget, or forget again.
+    pub fn forgets_nothing(&self, nothing: bool) {
+        self.2.store(nothing, Ordering::SeqCst);
+    }
+
     pub fn refuses(&self, refuses: bool) {
         self.1.store(refuses, Ordering::SeqCst);
     }

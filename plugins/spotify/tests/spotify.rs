@@ -18,6 +18,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 const CLIENT_ID: &str = "0123456789abcdef0123456789abcdef";
 const DAY: u64 = 24 * 60 * 60;
+const WAIT_UNSAID_SECONDS: u64 = WAIT_UNSAID as u64;
 /// The time the tests start at.
 const START: u64 = 1_800_000_000;
 
@@ -360,6 +361,19 @@ fn a_token_the_api_does_not_take_is_renewed_once() {
         world.client.standing(),
         Ok(Some(Standing::Holds { days: 180 }))
     );
+    // Asked again at once, the Web API is left alone: each try would cost a renewal at the token endpoint.
+    world.later(WAIT_UNSAID_SECONDS - 1);
+    assert_eq!(
+        world.client.me(),
+        Err(Failure::Unexpected {
+            status: 401,
+            said: "made up".into(),
+        })
+    );
+    assert_eq!(world.api.seen().len(), 5);
+    assert_eq!(world.accounts.seen().len(), 3);
+    // A minute later it is asked, with the token that was kept.
+    world.later(1);
     world.api.will_say(me());
     assert_eq!(world.client.me(), Ok(made_up()));
     assert_eq!(
@@ -367,6 +381,88 @@ fn a_token_the_api_does_not_take_is_renewed_once() {
         "Bearer made-up-access-3"
     );
     assert_eq!(world.accounts.seen().len(), 3);
+}
+
+#[test]
+fn a_sign_in_that_ended_is_ended_also_when_the_store_cannot_forget_it() {
+    let mut world = world().signed_in();
+    world.later(30 * DAY);
+    world.store.forgets_nothing(true);
+    world.accounts.will_say(invalid_grant());
+    assert_eq!(
+        world.client.me(),
+        Err(Failure::SignInNeeded(Why::TakenBack))
+    );
+    // The store still has the dead tokens; the client does not send them again.
+    assert!(world.store.kept().is_some());
+    let asked = world.accounts.seen().len();
+    assert_eq!(
+        world.client.me(),
+        Err(Failure::SignInNeeded(Why::NeverSignedIn))
+    );
+    assert_eq!(world.client.standing(), Ok(None));
+    assert_eq!(world.accounts.seen().len(), asked);
+    // Signing out says that the store failed, and the account is signed out all the same.
+    assert_eq!(
+        world.client.forget(),
+        Err(Failure::Store("the made-up store forgets nothing".into()))
+    );
+    // Once the store forgets again, it is made to, with the next thing the client is asked.
+    world.store.forgets_nothing(false);
+    assert_eq!(
+        world.client.me(),
+        Err(Failure::SignInNeeded(Why::NeverSignedIn))
+    );
+    assert_eq!(world.store.kept(), None);
+}
+
+#[test]
+fn two_handles_of_a_client_are_one_client() {
+    let mut world = world().signed_in();
+    let mut other = world.client.clone();
+    let generation = world.client.generation();
+    // Tokens one handle renewed are the other's too, and the token endpoint's requests are counted with the
+    // app's.
+    world.later(ACCESS_HOLDS);
+    world.accounts.will_say(granted(2, true));
+    world.api.will_say(me());
+    world.api.will_say(me());
+    assert!(world.client.me().is_ok());
+    assert!(other.me().is_ok());
+    assert_eq!(world.accounts.seen().len(), 2);
+    assert_eq!(
+        bearer(world.api.seen().last().unwrap()),
+        "Bearer made-up-access-2"
+    );
+    assert_eq!(other.generation(), generation);
+    // Signing out with one signs the other out, and both know the account may be another from now on.
+    other.forget().unwrap();
+    assert_eq!(
+        world.client.me(),
+        Err(Failure::SignInNeeded(Why::NeverSignedIn))
+    );
+    assert_ne!(world.client.generation(), generation);
+    let signed_out = other.generation();
+    let world = world.signed_in();
+    assert_ne!(world.client.generation(), signed_out);
+    assert_eq!(world.client.generation(), other.generation());
+
+    // A request to the token endpoint takes its place in the app's count.
+    let limits = Limits::with(Budget {
+        all: 2,
+        exploration: 2,
+    });
+    let mut client = world.client_of(ACCOUNT, limits);
+    world.later(ACCESS_HOLDS);
+    world.accounts.will_say(granted(5, true));
+    world.api.will_say(me());
+    assert!(client.get(Urgency::Exploration, "/me").is_ok());
+    let asked = world.api.seen().len();
+    assert!(matches!(
+        client.get(Urgency::Exploration, "/me"),
+        Err(Failure::RateLimited { .. })
+    ));
+    assert_eq!(world.api.seen().len(), asked);
 }
 
 #[test]
@@ -661,7 +757,10 @@ fn renewed_tokens_outlive_a_store_that_fails() {
     world.api.will_say(me());
     // The request is answered with the new token, and the client says the tokens are not kept.
     assert_eq!(world.client.me(), Ok(made_up()));
-    assert_eq!(world.client.not_kept(), Some("the made-up store is full"));
+    assert_eq!(
+        world.client.not_kept().as_deref(),
+        Some("the made-up store is full")
+    );
     assert_eq!(world.store.kept().unwrap().refresh, "made-up-refresh-1");
 
     // The next renewal sends the refresh token the service gave last, not the one the store still has.
