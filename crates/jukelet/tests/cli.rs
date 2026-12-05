@@ -821,9 +821,13 @@ fn accounts_are_signed_in_through_a_running_node() {
     let refusal = format!("{}\n", jukelet_plugin_simulators::Accounts::REFUSAL);
     let (code, _, problems) = jukelet_typing(&kids, &refusal);
     assert_eq!(code, Some(1));
+    // Wherever a sign-in is given up, the person is told that the next one has a new address.
     assert_eq!(
         problems,
-        "jukelet: the node refused account.sign-in.finish: the sign-in was refused: the sign-in was not agreed to\n"
+        "jukelet: the node refused account.sign-in.finish: the sign-in was refused: the sign-in was not agreed to. \
+         `jukelet accounts notices` says whether the account is signed in. To try again: jukelet accounts sign-in \
+         streaming kids. It gives a new address to open: the one above, and what was pasted for it, no longer \
+         count then\n"
     );
     let unknown = [
         "accounts",
@@ -841,8 +845,10 @@ fn accounts_are_signed_in_through_a_running_node() {
          configuration\n"
     );
 
-    // The walk through the registration of a Spotify app checks the client ID as it is typed, and then that the
-    // node runs the source with that app: this source is not one of Spotify.
+    // The walk through the registration of a Spotify app checks the client ID as it is typed. It begins no
+    // sign-in unless the person asks for one: beginning would take the place of one that is under way.
+    // Asked, it begins that of the first account that is not signed in, and checks on its address that the node
+    // runs the source with that app: this source is not one of Spotify.
     let walk = [
         "accounts",
         "spotify-app",
@@ -851,8 +857,22 @@ fn accounts_are_signed_in_through_a_running_node() {
         "--node",
         &node,
     ];
-    let (code, out, problems) =
-        jukelet_typing(&walk, "not an id!\n0123456789abcdef0123456789abcdef\n\n");
+    let typed = "not an id!\n0123456789abcdef0123456789abcdef\n\n";
+    let (code, out, problems) = jukelet_typing(&walk, &format!("{typed}later\n"));
+    assert_eq!((code, problems.as_str()), (Some(0), ""), "{out}");
+    assert!(
+        out.contains("The account 'family' is not signed in. Press Enter to sign it in now"),
+        "{out}"
+    );
+    assert!(
+        out.ends_with(
+            "No sign-in was begun. To sign the accounts in:\n\n  \
+             jukelet accounts sign-in streaming family    (not signed in)\n  \
+             jukelet accounts sign-in streaming kids    (not signed in)\n"
+        ),
+        "{out}"
+    );
+    let (code, out, problems) = jukelet_typing(&walk, &format!("{typed}\n"));
     assert_eq!(code, Some(1), "{out}");
     assert!(
         out.contains("Redirect URI      http://127.0.0.1:8721/jukelet\n"),

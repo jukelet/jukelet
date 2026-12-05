@@ -17,12 +17,16 @@ use jukelet_api::node::Described;
 use serde_json::json;
 use std::fmt::Write as _;
 use std::io::{BufRead, Write};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-/// How long a source is given to ask its service once the answer of a sign-in is handed over, and how often the
-/// node is asked meanwhile.
-const FINISHING: Duration = Duration::from_secs(90);
+/// How long is waited before the node is asked again while its source asks the service, and how many times it is
+/// asked again: a minute and a half in all.
 const ASK_AGAIN: Duration = Duration::from_millis(500);
+const PENDING_ASKS: u32 = 180;
+/// How long is waited before what was brought back is sent again after the service could not be asked, and how
+/// many times it is sent at most: a minute in all, so that a service that is down for longer ends the command.
+const SEND_AGAIN: Duration = Duration::from_secs(10);
+const SENDS: u32 = 7;
 
 /// How many times an answer that is not the sign-in's may be given again.
 const TRIES: usize = 5;
@@ -60,8 +64,8 @@ pub fn notices(node: &str) -> Said {
     }
 }
 
-/// `jukelet accounts sign-in`: signs an account of a source in. What the person is to do is written to `screen` as
-/// it comes; what they bring back is read from `typed`.
+/// `jukelet accounts sign-in`: begins a sign-in at the node, shows where to sign in, and hands what the person
+/// brings back to the node.
 pub fn sign_in(
     node: &str,
     source: &str,
@@ -69,14 +73,30 @@ pub fn sign_in(
     typed: &mut dyn BufRead,
     screen: &mut dyn Write,
 ) -> Said {
+    match begin(node, source, account) {
+        Ok(begun) => bring_back(node, (source, account), &begun, typed, screen),
+        Err(said) => said,
+    }
+}
+
+/// Begins a sign-in of the account at the node, in place of one begun before for it.
+fn begin(node: &str, source: &str, account: &str) -> Result<SignInBegun, Said> {
     let named = json!({ "source": source, "account": account });
-    let begun = match command_or_reason(node, "account.sign-in.begin", &named) {
-        Ok(begun) => serde_json::from_value::<SignInBegun>(begun),
-        Err(refused) => return problem(refused.said),
-    };
-    let Ok(begun) = begun else {
-        return problem("the node's answer to account.sign-in.begin is not understood");
-    };
+    let begun = command_or_reason(node, "account.sign-in.begin", &named)
+        .map_err(|refused| problem(refused.said))?;
+    serde_json::from_value::<SignInBegun>(begun)
+        .map_err(|_| problem("the node's answer to account.sign-in.begin is not understood"))
+}
+
+/// Shows where to sign in, takes what the person brings back and hands it to the node, until the account is
+/// signed in or the sign-in is over.
+fn bring_back(
+    node: &str,
+    (source, account): (&str, &str),
+    begun: &SignInBegun,
+    typed: &mut dyn BufRead,
+    screen: &mut dyn Write,
+) -> Said {
     // The one thing to bring back so far is the address the browser ends at.
     let jukelet_api::account::BringBack::RedirectedAddress = begun.bring_back;
     let _ = write!(
@@ -89,17 +109,29 @@ pub fn sign_in(
          3. Paste it here and press Enter. An empty line gives up.\n\n",
         begun.open
     );
+    // Running the command again begins another sign-in, and what was brought back for this one is then refused:
+    // said wherever this one is given up.
+    let again = format!(
+        "To try again: jukelet accounts sign-in {source} {account}. It gives a new address to open: the one above, \
+         and what was pasted for it, no longer count then"
+    );
     for _ in 0..TRIES {
         let _ = write!(screen, "The address: ");
         let _ = screen.flush();
         let mut answer = String::new();
         if typed.read_line(&mut answer).is_err() || answer.trim().is_empty() {
             return problem(format!(
-                "the sign-in was not finished; the account is as it was. To try again: jukelet accounts sign-in \
-                 {source} {account}"
+                "the sign-in was not finished; the account is as it was. {again}"
             ));
         }
-        match finish(node, source, account, answer.trim()) {
+        let body = json!({ "source": source, "account": account, "answer": answer.trim() });
+        let finished = finish(
+            &mut |body| command_or_reason(node, "account.sign-in.finish", body),
+            &mut std::thread::sleep,
+            screen,
+            &body,
+        );
+        match finished {
             Ok(Some(who)) => {
                 return Said {
                     out: format!(
@@ -122,19 +154,18 @@ pub fn sign_in(
                 let said = refused.message.unwrap_or(refused.said);
                 let _ = writeln!(screen, "{said}");
             }
+            // The sign-in is over at the node, or still waits there and was given up here: either way the next
+            // one has a new address.
             Err(refused) => {
-                let again = match refused.reason.as_deref() {
-                    Some("unreachable" | "rate-limited") => {
-                        " The sign-in still waits: run the command again later and paste the same address."
-                    }
-                    _ => "",
-                };
-                return problem(format!("{}{again}", refused.said));
+                return problem(format!(
+                    "{}. `jukelet accounts notices` says whether the account is signed in. {again}",
+                    refused.said.trim_end_matches('.')
+                ));
             }
         }
     }
     problem(format!(
-        "the sign-in was not finished after {TRIES} tries; the account is as it was"
+        "the sign-in was not finished after {TRIES} tries; the account is as it was. {again}"
     ))
 }
 
@@ -155,18 +186,47 @@ pub fn sign_out(node: &str, source: &str, account: &str) -> Said {
     }
 }
 
-/// Hands the answer of a sign-in to the node until the source has asked its service; who signed in, if the
-/// service said.
+/// Whether what the node answered to a finish says that the same may be sent again and may then be taken: the
+/// service could not be asked, or the node's answer did not come, as when the source took longer than a request
+/// may. The sign-in waits at the node meanwhile, and an account that was signed in after all is said to be.
+fn worth_sending_again(refused: &Problem) -> bool {
+    match refused.reason.as_deref() {
+        Some("unreachable" | "rate-limited") => true,
+        // No answer of the API at all.
+        None => refused.message.is_none(),
+        Some(_) => false,
+    }
+}
+
+/// Hands what the person brought back to the node, with `ask`, until the node says that the account is signed in or
+/// that the sign-in is over. While the source asks its service the node answers `pending`, and the same is sent
+/// again a moment later; when the service could not be asked, it is sent again after [`SEND_AGAIN`], [`SENDS`]
+/// times at most, with a line on the screen each time: beginning again would make what was brought back worthless.
 fn finish(
-    node: &str,
-    source: &str,
-    account: &str,
-    answer: &str,
+    ask: &mut dyn FnMut(&serde_json::Value) -> Result<serde_json::Value, Problem>,
+    wait: &mut dyn FnMut(Duration),
+    screen: &mut dyn Write,
+    body: &serde_json::Value,
 ) -> Result<Option<String>, Problem> {
-    let body = json!({ "source": source, "account": account, "answer": answer });
-    let until = Instant::now() + FINISHING;
+    let (mut pending, mut sent) = (0, 1);
     loop {
-        let finished = command_or_reason(node, "account.sign-in.finish", &body)?;
+        let finished = match ask(body) {
+            Ok(finished) => finished,
+            Err(refused) if worth_sending_again(&refused) && sent < SENDS => {
+                let _ = writeln!(
+                    screen,
+                    "{}. The sign-in still waits: the same is sent again in {} s ({sent} of {} times).",
+                    refused.said.trim_end_matches('.'),
+                    SEND_AGAIN.as_secs(),
+                    SENDS - 1
+                );
+                let _ = screen.flush();
+                sent += 1;
+                wait(SEND_AGAIN);
+                continue;
+            }
+            Err(refused) => return Err(refused),
+        };
         let finished: SignInFinished = serde_json::from_value(finished).map_err(|_| {
             Problem::from(
                 "the node's answer to account.sign-in.finish is not understood".to_owned(),
@@ -174,11 +234,14 @@ fn finish(
         })?;
         match finished.state {
             SignInState::SignedIn => return Ok(finished.who),
-            SignInState::Pending if Instant::now() < until => std::thread::sleep(ASK_AGAIN),
+            SignInState::Pending if pending < PENDING_ASKS => {
+                pending += 1;
+                wait(ASK_AGAIN);
+            }
             SignInState::Pending => {
                 return Err(Problem::from(format!(
-                    "the source did not hear from its service within {FINISHING:?}; `jukelet accounts notices` \
-                     says whether the account is signed in"
+                    "the source did not hear from its service within {:?}",
+                    ASK_AGAIN * PENDING_ASKS
                 )));
             }
         }
@@ -281,53 +344,178 @@ pub fn spotify_app(
              configuration is valid, and the node's log why a source did not start"
         ));
     };
-    // A sign-in begun at the node names the app and the redirect address the node runs with: they are compared
-    // with what was registered. It is not finished here, and one begun later takes its place.
-    let Some(first) = found.accounts.first() else {
+    if found.accounts.is_empty() {
         return problem(format!("the source '{source}' has no accounts"));
+    }
+    let listed = |out: &mut String, but: Option<&str>| {
+        for account in
+            (found.accounts.iter()).filter(|account| Some(account.account.as_str()) != but)
+        {
+            let state = match account.signed_in {
+                true => "signed in",
+                false => "not signed in",
+            };
+            let _ = writeln!(
+                out,
+                "  jukelet accounts sign-in {source} {}    ({state})",
+                account.account
+            );
+        }
     };
-    let named = json!({ "source": source, "account": first.account });
-    let begun = match command_or_reason(node, "account.sign-in.begin", &named) {
-        Ok(begun) => serde_json::from_value::<SignInBegun>(begun).ok(),
-        Err(refused) => return problem(refused.said),
+    // Whether the node runs the source with this app is read off the address of a sign-in. One is begun only
+    // for an account that is to be signed in now, and only when the person says so: beginning takes the place of
+    // a sign-in that someone may be half-way through.
+    let Some(next) = found.accounts.iter().find(|account| !account.signed_in) else {
+        let mut out = format!(
+            "Every account of the source '{source}' is signed in already: the node runs it with an app that \
+             works.\nTo sign one in again, with the browser signed in to Spotify as that account:\n\n"
+        );
+        listed(&mut out, None);
+        return Said {
+            out,
+            ..Said::default()
+        };
     };
-    let open = begun.map(|begun| begun.open).unwrap_or_default();
-    if field(&open, "client_id").as_deref() != Some(client_id.as_str()) {
+    let account = next.account.as_str();
+    let _ = write!(
+        screen,
+        "\nStep 5. Sign each account in, with the browser signed in to Spotify as that account.\n\
+         The account '{account}' is not signed in. Press Enter to sign it in now: that begins its sign-in\n\
+         again if one is under way. Type `later` and press Enter to stop here.\n"
+    );
+    let _ = screen.flush();
+    let mut line = String::new();
+    if typed.read_line(&mut line).is_err() || !line.trim().is_empty() {
+        let mut out = "No sign-in was begun. To sign the accounts in:\n\n".to_owned();
+        listed(&mut out, None);
+        return Said {
+            out,
+            ..Said::default()
+        };
+    }
+    let begun = match begin(node, source, account) {
+        Ok(begun) => begun,
+        Err(said) => return said,
+    };
+    // The address names the app and the redirect address the node runs with: they are compared with what was
+    // registered before anyone is sent there.
+    if field(&begun.open, "client_id").as_deref() != Some(client_id.as_str()) {
         return problem(format!(
             "the source '{source}' of the node does not run with the client ID given here: its `client-id` is \
              another app's, or the source is not a Spotify source"
         ));
     }
-    if field(&open, "redirect_uri").as_deref() != Some(REDIRECT) {
+    if field(&begun.open, "redirect_uri").as_deref() != Some(REDIRECT) {
         return problem(format!(
             "the source '{source}' has a `redirect` of its own in the configuration: that address, and not \
              {REDIRECT}, is what the app's Redirect URIs must have"
         ));
     }
-    let mut out = format!(
-        "The node runs the source '{source}' with this app and the redirect address registered for it.\n\n\
-         Step 5. Sign each account in, with the browser signed in to Spotify as that account:\n\n"
+    let _ = writeln!(
+        screen,
+        "The node runs the source '{source}' with this app and the redirect address registered for it.\n"
     );
-    for account in &found.accounts {
-        let state = match account.signed_in {
-            true => "signed in",
-            false => "not signed in",
-        };
-        let _ = writeln!(
-            out,
-            "  jukelet accounts sign-in {source} {}    ({state})",
-            account.account
-        );
+    let mut said = bring_back(node, (source, account), &begun, typed, screen);
+    if found.accounts.len() > 1 {
+        said.out.push_str("\nThe other accounts:\n\n");
+        listed(&mut said.out, Some(account));
     }
-    Said {
-        out,
-        ..Said::default()
-    }
+    said
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Finishes against a node that gives these answers one after another; what was said on the screen, how long
+    /// was waited in all, and how many times the node was asked.
+    fn finished(
+        answers: Vec<Result<serde_json::Value, Problem>>,
+    ) -> (Result<Option<String>, Problem>, String, Duration, usize) {
+        let mut answers = answers.into_iter();
+        let (mut asked, mut waited) = (0, Duration::ZERO);
+        let mut screen = Vec::new();
+        let body = json!({ "source": "music", "account": "kids", "answer": "made-up" });
+        let finished = finish(
+            &mut |sent| {
+                assert_eq!(sent, &body, "the same is sent every time");
+                asked += 1;
+                answers
+                    .next()
+                    .expect("the node is asked no more than it has answers")
+            },
+            &mut |wait| waited += wait,
+            &mut screen,
+            &body,
+        );
+        (finished, String::from_utf8(screen).unwrap(), waited, asked)
+    }
+
+    fn refusal(reason: &str) -> Problem {
+        Problem {
+            reason: Some(reason.into()),
+            said: format!("the node refused account.sign-in.finish: made up ({reason})"),
+            message: Some(format!("made up ({reason})")),
+        }
+    }
+
+    #[test]
+    fn what_was_brought_back_is_sent_again_while_the_service_cannot_be_asked() {
+        let pending = || Ok(json!({ "state": "pending" }));
+        let signed_in = || Ok(json!({ "state": "signed-in", "who": "Made Up" }));
+        // A service that cannot be reached, one that asks to wait, and an answer of the node that did not come: the
+        // same is sent again each time, and the sign-in is finished without beginning again.
+        let (who, said, waited, asked) = finished(vec![
+            pending(),
+            Err(refusal("unreachable")),
+            Err(refusal("rate-limited")),
+            Err(Problem::from(
+                "the node at 127.0.0.1:1 did not answer".to_owned(),
+            )),
+            pending(),
+            signed_in(),
+        ]);
+        assert_eq!(who.ok(), Some(Some("Made Up".to_owned())));
+        assert_eq!(asked, 6);
+        assert_eq!(waited, SEND_AGAIN * 3 + ASK_AGAIN * 2);
+        assert_eq!(said.lines().count(), 3, "{said}");
+        assert!(
+            said.starts_with(
+                "the node refused account.sign-in.finish: made up (unreachable). The sign-in still waits: the \
+                 same is sent again in 10 s (1 of 6 times).\n"
+            ),
+            "{said}"
+        );
+
+        // It is not sent for ever: after a minute the refusal is the answer.
+        let down = (0..SENDS).map(|_| Err(refusal("unreachable"))).collect();
+        let (refused, said, waited, asked) = finished(down);
+        assert_eq!(refused.unwrap_err().reason.as_deref(), Some("unreachable"));
+        assert_eq!((asked, said.lines().count()), (7, 6));
+        assert_eq!(waited, Duration::from_secs(60));
+
+        // What ends the sign-in, or is not its answer, is said at once.
+        for reason in [
+            "not-the-answer",
+            "not-begun",
+            "refused-by-service",
+            "failed",
+        ] {
+            let (refused, said, waited, asked) = finished(vec![Err(refusal(reason))]);
+            assert_eq!(refused.unwrap_err().reason.as_deref(), Some(reason));
+            assert_eq!((asked, said.as_str(), waited), (1, "", Duration::ZERO));
+        }
+
+        // A source that never hears from its service is not asked for ever either.
+        let (refused, _, waited, _) = finished((0..=PENDING_ASKS).map(|_| pending()).collect());
+        assert!(
+            refused
+                .unwrap_err()
+                .said
+                .contains("did not hear from its service within 90s")
+        );
+        assert_eq!(waited, Duration::from_secs(90));
+    }
 
     #[test]
     fn the_redirect_address_of_the_walk_is_the_plugins() {
