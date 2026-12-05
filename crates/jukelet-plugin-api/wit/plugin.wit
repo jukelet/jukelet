@@ -4,14 +4,15 @@
 /// implement the Rust traits of the crate `jukelet-plugin-api`, which a test keeps in step with this file
 /// (ADR 0027).
 ///
-/// Version 0.10 holds what milestones 0.3 and 0.4 use so far: a source that lists and offers items with their type,
+/// Version 0.11 holds what milestones 0.3 and 0.4 use so far: a source that lists and offers items with their type,
 /// artwork, content policy and the containers it keeps them in, may offer a category tree of them (ADR 0032), says
-/// which of its accounts are signed in (F-SRC-9) and signs one in; an output
+/// which of its accounts are signed in (F-SRC-9), signs one in, and is asked for the account of whoever listens or
+/// looks (F-SRC-10); an output
 /// that plays one item, pauses and goes on, reports its position, what it plays and its volume, and declares how it
 /// makes an announcement heard (ADR 0021); a control surface with a key grid; and the events a plugin reports to the
 /// host. It is a subset of the draft in
 /// `docs/plugin-api.md` and grows towards it; section 14 there says what each version changed.
-package jukelet:plugin@0.10.0;
+package jukelet:plugin@0.11.0;
 
 interface types {
     /// Identifier at the provider, opaque to the core.
@@ -162,9 +163,14 @@ interface types {
 /// it appears. An identifier the source does not have is answered with `not-found`. An item is `playable`
 /// exactly if `forms` returns at least one form, and an item without children has an empty first page.
 ///
-/// A source whose service asks for a sign-in has accounts (F-SRC-10). What its items are does not depend on the
-/// account so far: the calls name none, and one that no signed-in account can answer is answered with
-/// `authorisation-needed`.
+/// A source whose service asks for a sign-in has accounts (F-SRC-10), and every call that may ask the service names
+/// the account it is made for (0.11): the one the household's configuration gives whoever listens or looks. What
+/// there is depends on the account: `roots`, `children` and the tree list what the account has, and an item the
+/// account cannot read is `not-found` for it. What an item is does not: an account that can read it is told the same
+/// as every other, so that the host may keep one description of it. A call for an account that is not signed in, or
+/// that the source does not have, is answered with `authorisation-needed`. The account is none when the configuration
+/// gives the source no accounts: a source without accounts ignores it, and one that needs an account answers as it
+/// sees fit for nobody in particular.
 ///
 /// A sign-in is begun and finished through the source (0.10): `begin-auth` gives the address a person opens in a
 /// browser and says what they bring back from there, `continue-auth` takes what they brought, and `end-auth` signs
@@ -230,13 +236,14 @@ interface source {
     }
 
     /// The top of what the source offers.
-    roots: func() -> result<list<item>, error>;
-    get: func(id: external-id) -> result<item, error>;
-    children: func(id: external-id, page: page) -> result<item-page, error>;
+    roots: func(account: option<account-id>) -> result<list<item>, error>;
+    get: func(id: external-id, account: option<account-id>) -> result<item, error>;
+    children: func(id: external-id, page: page, account: option<account-id>)
+        -> result<item-page, error>;
     /// The forms the item can be played in, in the source's order of preference.
-    forms: func(id: external-id) -> result<list<playable-form>, error>;
+    forms: func(id: external-id, account: option<account-id>) -> result<list<playable-form>, error>;
     /// The picture of an item whose artwork is `from-source`; `not-found` for any other.
-    artwork: func(id: external-id) -> result<picture, error>;
+    artwork: func(id: external-id, account: option<account-id>) -> result<picture, error>;
     /// The accounts the source knows, each once, and whether each is signed in (0.9): answered from what the plugin
     /// knows, without asking its service, as the host asks often. A source without accounts answers an empty list.
     /// An account of the configuration that the source does not name is taken for one that is not signed in.
@@ -267,8 +274,11 @@ interface source {
 /// stable across calls, whatever the source's own identifiers, so that what refers to it keeps referring to it. A key
 /// the provider does not have is answered with `not-found`. An entry is an item of the source, described as
 /// `source.get` describes it, so that `source.forms` and `source.children` take its identifier.
+///
+/// Every call names the account it is made for, as the calls of `source` do (0.11): the tree of a source with
+/// accounts is the tree of that account, with the nodes and the entries it has.
 interface tree-provider {
-    use types.{item-page, page, artwork, error};
+    use types.{item-page, page, artwork, account-id, error};
 
     /// Whether a node holds further nodes or entries of its own; a hint for how to show it. Either kind may have
     /// both.
@@ -295,15 +305,17 @@ interface tree-provider {
     }
 
     /// The nodes at the top of the tree.
-    roots: func() -> result<list<node>, error>;
+    roots: func(account: option<account-id>) -> result<list<node>, error>;
     /// The nodes directly below a node, in the provider's order.
-    child-nodes: func(key: string, page: page) -> result<node-page, error>;
+    child-nodes: func(key: string, page: page, account: option<account-id>)
+        -> result<node-page, error>;
     /// The entries of a node, in the provider's order.
-    entries: func(key: string, page: page) -> result<item-page, error>;
+    entries: func(key: string, page: page, account: option<account-id>) -> result<item-page, error>;
     /// The entries of a node with a word of their name starting with `prefix`, ignoring case; `not-supported` when the
     /// provider cannot search, and the core then filters the entries it has. A word that starts with a letter whose
     /// canonical decomposition starts with `prefix` is found too (`Émile` for `E`), as the core finds it.
-    entries-by-prefix: func(key: string, prefix: string, page: page) -> result<item-page, error>;
+    entries-by-prefix: func(key: string, prefix: string, page: page, account: option<account-id>)
+        -> result<item-page, error>;
 }
 
 /// An output: something that plays sound.

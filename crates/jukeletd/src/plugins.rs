@@ -1069,8 +1069,8 @@ mod tests {
             .unwrap();
         assert_eq!(requests.made(), 0, "nothing is asked before the source is");
         for _ in 0..500 {
-            let _ = source.roots();
-            let _ = source.get("feed/stories".into());
+            let _ = source.roots(None);
+            let _ = source.get("feed/stories".into(), None);
             if requests.made() > 0 {
                 break;
             }

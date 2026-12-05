@@ -126,6 +126,7 @@ fn all(source: &mut Podcasts, id: &str) -> Vec<Item> {
                 cursor: None,
                 limit: 100,
             },
+            None,
         )
         .unwrap()
         .items
@@ -145,7 +146,7 @@ fn the_podcast_source_passes_the_source_suite() {
 #[test]
 fn a_feed_is_named_as_configured_or_as_it_names_itself() {
     let feeds = Feeds::with(&[(STORIES, STORIES_FEED), (NEWS, NEWS_FEED)]);
-    let roots = source(&feeds, HOUR).roots().unwrap();
+    let roots = source(&feeds, HOUR).roots(None).unwrap();
     let described: Vec<_> = (roots.iter())
         .map(|item| {
             (
@@ -241,7 +242,7 @@ fn episodes_come_newest_first_with_their_day_length_picture_and_file() {
         Some(Artwork::Url("https://feeds.test/stories.jpg".into()))
     );
 
-    let form = |source: &mut Podcasts, id: &str| source.forms(id.into()).unwrap();
+    let form = |source: &mut Podcasts, id: &str| source.forms(id.into(), None).unwrap();
     let stream = |url: &str, container: Option<&str>, codec: Option<&str>| {
         vec![PlayableForm::HttpStream(HttpStream {
             url: url.into(),
@@ -270,7 +271,7 @@ fn episodes_come_newest_first_with_their_day_length_picture_and_file() {
     );
     assert_eq!(form(&mut source, "feed/stories"), []);
     assert_eq!(
-        source.get("episode/stories/note".into()),
+        source.get("episode/stories/note".into(), None),
         Err(Error::NotFound)
     );
 }
@@ -283,7 +284,7 @@ fn episodes_come_in_pages() {
     let mut cursor = None;
     loop {
         let page = source
-            .children("feed/stories".into(), Page { cursor, limit: 3 })
+            .children("feed/stories".into(), Page { cursor, limit: 3 }, None)
             .unwrap();
         ids.extend(page.items.into_iter().map(|item| item.external));
         match page.next {
@@ -303,7 +304,7 @@ fn a_feed_is_read_again_only_after_its_interval_and_a_failure_keeps_what_was_rea
     let mut once = source(&feeds, HOUR);
     all(&mut once, "feed/stories");
     all(&mut once, "feed/stories");
-    once.get("episode/stories/story-3".into()).unwrap();
+    once.get("episode/stories/story-3".into(), None).unwrap();
     assert_eq!(feeds.asked(), [STORIES]);
 
     let feeds = Feeds::with(&[(STORIES, STORIES_FEED)]);
@@ -343,18 +344,18 @@ fn a_feed_that_cannot_be_read_says_why() {
     };
     let reason = unreachable(
         source
-            .children("feed/stories".into(), page.clone())
+            .children("feed/stories".into(), page.clone(), None)
             .map(|page| page.items),
     );
     assert!(reason.contains("not XML"), "{reason}");
     let reason = unreachable(
         source
-            .children("feed/news".into(), page.clone())
+            .children("feed/news".into(), page.clone(), None)
             .map(|page| page.items),
     );
     assert!(reason.contains("not RSS"), "{reason}");
     // Its root is still listed, under its key or its name.
-    let titles: Vec<String> = (source.roots().unwrap().into_iter())
+    let titles: Vec<String> = (source.roots(None).unwrap().into_iter())
         .map(|item| item.title)
         .collect();
     assert_eq!(titles, ["stories", "News"]);
@@ -366,7 +367,7 @@ fn a_feed_that_cannot_be_read_says_why() {
     )]);
     let reason = unreachable(
         Podcasts::answering_at_once(configured(), feeds.fetch(), HOUR)
-            .children("feed/stories".into(), page)
+            .children("feed/stories".into(), page, None)
             .map(|page| page.items),
     );
     assert!(reason.contains("not XML"), "{reason}");
@@ -381,12 +382,12 @@ fn a_feed_is_read_on_a_thread_of_its_own() {
         limit: 10,
     };
     // Asked now, answered later: the host asks again in a moment.
-    let first = source.children("feed/stories".into(), page.clone());
+    let first = source.children("feed/stories".into(), page.clone(), None);
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut answer = first;
     while answer == Err(Error::Timeout) && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(10));
-        answer = source.children("feed/stories".into(), page.clone());
+        answer = source.children("feed/stories".into(), page.clone(), None);
     }
     assert_eq!(answer.unwrap().items.len(), 4);
 }
@@ -412,13 +413,13 @@ fn a_feed_that_fails_is_not_asked_on_every_question_and_says_why() {
     let feeds = Feeds::default();
     let mut failing = source(&feeds, HOUR);
     for _ in 0..5 {
-        let roots = failing.roots().unwrap();
+        let roots = failing.roots(None).unwrap();
         assert_eq!(
             roots[0].subtitle.as_deref(),
             Some("Not read: https://feeds.test/stories.xml: 404")
         );
         assert_eq!(
-            failing.get("episode/stories/story-3".into()),
+            failing.get("episode/stories/story-3".into(), None),
             Err(Error::Unreachable(
                 "https://feeds.test/stories.xml: 404".into()
             ))
@@ -433,10 +434,10 @@ fn a_feed_that_fails_is_not_asked_on_every_question_and_says_why() {
     all(&mut source, "feed/stories");
     feeds.answer(STORIES, Err("timed out"));
     assert_eq!(all(&mut source, "feed/stories").len(), 4);
-    let roots = source.roots().unwrap();
+    let roots = source.roots(None).unwrap();
     assert_eq!(roots[0].subtitle.as_deref(), Some("Not read: timed out"));
     feeds.answer(STORIES, Ok(STORIES_FEED));
-    assert_eq!(source.roots().unwrap()[0].subtitle, None);
+    assert_eq!(source.roots(None).unwrap()[0].subtitle, None);
 }
 
 #[test]
@@ -450,6 +451,7 @@ fn a_feed_read_again_between_two_pages_continues_where_the_first_ended() {
                 cursor: None,
                 limit: 2,
             },
+            None,
         )
         .unwrap();
     // A new episode comes out at the top of the feed.
@@ -466,6 +468,7 @@ fn a_feed_read_again_between_two_pages_continues_where_the_first_ended() {
                 cursor: first.next,
                 limit: 2,
             },
+            None,
         )
         .unwrap();
     let ids: Vec<String> = (first.items.into_iter().chain(second.items))
@@ -492,11 +495,11 @@ fn a_feed_in_another_encoding_is_read_and_a_space_in_a_file_name_is_kept() {
     body.shrink_to_fit();
     let fetch: Fetch = Arc::new(move |_: &str| Ok(body.clone()));
     let mut source = Podcasts::answering_at_once(vec![feed("bajki", STORIES, None)], fetch, HOUR);
-    assert_eq!(source.roots().unwrap()[0].title, "Bajki z Łodzi");
+    assert_eq!(source.roots(None).unwrap()[0].title, "Bajki z Łodzi");
     let episodes = all(&mut source, "feed/bajki");
     assert_eq!(episodes[0].title, "Mały miecz");
     assert_eq!(
-        source.forms("episode/bajki/1".into()).unwrap(),
+        source.forms("episode/bajki/1".into(), None).unwrap(),
         [PlayableForm::HttpStream(HttpStream {
             url: "https://media.test/Ma%20ly%20miecz.mp3".into(),
             encoding: Encoding {
@@ -534,6 +537,7 @@ fn a_page_whose_last_episode_left_the_feed_continues_from_where_it_was() {
                 cursor: None,
                 limit: 2,
             },
+            None,
         )
         .unwrap();
     // A new episode comes out, and c, the last of the first page, leaves the feed.
@@ -545,6 +549,7 @@ fn a_page_whose_last_episode_left_the_feed_continues_from_where_it_was() {
                 cursor: first.next,
                 limit: 2,
             },
+            None,
         )
         .unwrap();
     let ids: Vec<String> = (first.items.into_iter().chain(second.items))
@@ -570,6 +575,7 @@ fn a_page_whose_last_episode_left_the_feed_continues_from_where_it_was() {
                 cursor: None,
                 limit: 2,
             },
+            None,
         )
         .unwrap();
     feeds.answer(STORIES, Ok(&feed(&["d", "b", "a"])));
@@ -580,6 +586,7 @@ fn a_page_whose_last_episode_left_the_feed_continues_from_where_it_was() {
                 cursor: first.next,
                 limit: 2,
             },
+            None,
         )
         .unwrap();
     let ids: Vec<String> = second.items.into_iter().map(|item| item.external).collect();
@@ -606,7 +613,7 @@ fn a_feed_is_a_node_of_the_tree_with_its_episodes() {
         .collect();
     let tree = source.tree().expect("the podcasts offer a tree");
     let roots: Vec<(String, String)> =
-        (jukelet_plugin_api::tree_provider::TreeProvider::roots(tree).unwrap())
+        (jukelet_plugin_api::tree_provider::TreeProvider::roots(tree, None).unwrap())
             .into_iter()
             .map(|node| (node.key, node.name))
             .collect();
@@ -621,19 +628,22 @@ fn a_feed_is_a_node_of_the_tree_with_its_episodes() {
         cursor: None,
         limit: 100,
     };
-    let entries: Vec<String> = (tree.entries("feed/stories".into(), page()).unwrap().items)
+    let entries: Vec<String> = (tree
+        .entries("feed/stories".into(), page(), None)
+        .unwrap()
+        .items)
         .into_iter()
         .map(|item| item.external)
         .collect();
     assert_eq!(entries, episodes);
     assert!(
-        tree.child_nodes("feed/stories".into(), page())
+        tree.child_nodes("feed/stories".into(), page(), None)
             .unwrap()
             .nodes
             .is_empty()
     );
     assert_eq!(
-        tree.entries(episodes[0].clone(), page()).unwrap_err(),
+        tree.entries(episodes[0].clone(), page(), None).unwrap_err(),
         Error::NotFound,
         "an episode is no node"
     );

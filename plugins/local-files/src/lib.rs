@@ -254,18 +254,30 @@ impl LocalFiles {
 }
 
 impl Source for LocalFiles {
-    fn roots(&mut self) -> Result<Vec<Item>, Error> {
+    fn roots(
+        &mut self,
+        _account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<Vec<Item>, Error> {
         let root = self.root()?;
         self.list(&root, None)
     }
 
-    fn get(&mut self, id: ExternalId) -> Result<Item, Error> {
+    fn get(
+        &mut self,
+        id: ExternalId,
+        _account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<Item, Error> {
         let path = self.locate(&id)?;
         Ok(self.describe(identifier(&id), &path))
     }
 
     /// The cursor is the index of the first item of the page.
-    fn children(&mut self, id: ExternalId, page: Page) -> Result<ItemPage, Error> {
+    fn children(
+        &mut self,
+        id: ExternalId,
+        page: Page,
+        _account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<ItemPage, Error> {
         let path = self.locate(&id)?;
         // Only the page asked for is described, so that a large folder's tags are not all read for one page.
         let children = if path.is_dir() {
@@ -280,7 +292,11 @@ impl Source for LocalFiles {
         })
     }
 
-    fn forms(&mut self, id: ExternalId) -> Result<Vec<PlayableForm>, Error> {
+    fn forms(
+        &mut self,
+        id: ExternalId,
+        _account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<Vec<PlayableForm>, Error> {
         let path = self.locate(&id)?;
         if path.is_dir() {
             return Ok(Vec::new());
@@ -296,7 +312,11 @@ impl Source for LocalFiles {
     }
 
     /// The picture a file carries in its tags; a folder, or a file without one, has none.
-    fn artwork(&mut self, id: ExternalId) -> Result<Picture, Error> {
+    fn artwork(
+        &mut self,
+        id: ExternalId,
+        _account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<Picture, Error> {
         let path = self.locate(&id)?;
         if path.is_dir() || !self.tags_of(&path).is_some_and(|tags| tags.picture) {
             return Err(Error::NotFound);

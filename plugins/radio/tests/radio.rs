@@ -158,7 +158,7 @@ fn first_page(source: &mut Radio, id: &str) -> Vec<String> {
         cursor: None,
         limit: 10,
     };
-    let page = source.children(id.into(), page).unwrap();
+    let page = source.children(id.into(), page, None).unwrap();
     page.items.into_iter().map(|item| item.external).collect()
 }
 
@@ -180,7 +180,7 @@ fn the_radio_source_passes_the_source_suite() {
 #[test]
 fn configured_stations_come_first_and_the_directory_after_them() {
     let (mut source, asked) = radio();
-    let roots = source.roots().unwrap();
+    let roots = source.roots(None).unwrap();
     let ids: Vec<&str> = roots.iter().map(|item| item.external.as_str()).collect();
     assert_eq!(ids, ["station/trojka", "directory"]);
     assert_eq!(roots[0].title, "Trójka");
@@ -189,7 +189,7 @@ fn configured_stations_come_first_and_the_directory_after_them() {
         "the roots are given without the directory"
     );
     assert_eq!(
-        source.forms("station/trojka".into()),
+        source.forms("station/trojka".into(), None),
         Ok(vec![PlayableForm::HttpStream(HttpStream {
             url: "https://stream.test/trojka.aac".into(),
             encoding: Encoding::default(),
@@ -213,7 +213,7 @@ fn the_directory_lists_countries_with_stations_and_their_stations() {
             "radio-browser/0003-cc"
         ]
     );
-    let dwa = source.get("radio-browser/0002-bb".into()).unwrap();
+    let dwa = source.get("radio-browser/0002-bb".into(), None).unwrap();
     assert_eq!(dwa.title, "Radio Dwa");
     assert_eq!(dwa.subtitle.as_deref(), Some("PL"));
     assert_eq!(
@@ -226,7 +226,8 @@ fn the_directory_lists_countries_with_stations_and_their_stations() {
 #[test]
 fn a_station_is_offered_in_the_encoding_the_directory_found() {
     let (mut source, _) = radio();
-    let encoding = |source: &mut Radio, id: &str| match &source.forms(id.into()).unwrap()[..] {
+    let encoding = |source: &mut Radio, id: &str| match &source.forms(id.into(), None).unwrap()[..]
+    {
         [PlayableForm::HttpStream(stream)] => {
             assert!(stream.live);
             (
@@ -260,9 +261,9 @@ fn a_station_is_offered_in_the_encoding_the_directory_found() {
 #[test]
 fn a_station_once_described_is_not_fetched_again() {
     let (mut source, asked) = radio();
-    source.get("radio-browser/0004-dd".into()).unwrap();
-    source.forms("radio-browser/0004-dd".into()).unwrap();
-    source.get("radio-browser/0004-dd".into()).unwrap();
+    source.get("radio-browser/0004-dd".into(), None).unwrap();
+    source.forms("radio-browser/0004-dd".into(), None).unwrap();
+    source.get("radio-browser/0004-dd".into(), None).unwrap();
     let byuuid = (asked.lock().unwrap().iter())
         .filter(|url| url.contains("/json/stations/byuuid?uuids=0004-dd"))
         .count();
@@ -279,7 +280,7 @@ fn identifiers_that_would_change_the_url_are_not_asked_for() {
         "country/POL",
         "station/",
     ] {
-        assert_eq!(source.get(id.into()), Err(Error::NotFound), "{id}");
+        assert_eq!(source.get(id.into(), None), Err(Error::NotFound), "{id}");
     }
     assert!(
         asked
@@ -297,16 +298,16 @@ fn a_directory_that_cannot_be_reached_says_so() {
     let fetch: Fetch = Arc::new(|_| Err("no route to host".into()));
     let mut source = Radio::answering_at_once(configured(), Some((BASE.into(), fetch)));
     assert_eq!(
-        source.get("radio-browser/0001-aa".into()),
+        source.get("radio-browser/0001-aa".into(), None),
         Err(Error::Unreachable("no route to host".into()))
     );
     // The stations of the configuration need no directory.
-    assert!(source.get("station/trojka".into()).is_ok());
+    assert!(source.get("station/trojka".into(), None).is_ok());
     // An answer that is not understood, as a captive portal's page, is asked for again later.
     let portal: Fetch = Arc::new(|_| Ok(b"<html>Sign in to the Wi-Fi</html>".to_vec()));
     let mut source = Radio::answering_at_once(Vec::new(), Some((BASE.into(), portal)));
     assert!(matches!(
-        source.get("radio-browser/0001-aa".into()),
+        source.get("radio-browser/0001-aa".into(), None),
         Err(Error::Unreachable(_))
     ));
 }
@@ -323,15 +324,15 @@ fn the_directory_is_asked_on_a_thread_of_its_own() {
     let mut source = Radio::new(Vec::new(), Some((BASE.into(), fetch)));
     let started = std::time::Instant::now();
     assert!(matches!(
-        source.get("radio-browser/0001-aa".into()),
+        source.get("radio-browser/0001-aa".into(), None),
         Err(Error::Timeout)
     ));
     assert!(started.elapsed() < std::time::Duration::from_millis(50));
     // Asked once, however often the node asks meanwhile.
-    let _ = source.get("radio-browser/0001-aa".into());
+    let _ = source.get("radio-browser/0001-aa".into(), None);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     let item = loop {
-        match source.get("radio-browser/0001-aa".into()) {
+        match source.get("radio-browser/0001-aa".into(), None) {
             Ok(item) => break item,
             Err(_) if std::time::Instant::now() < deadline => {
                 std::thread::sleep(std::time::Duration::from_millis(20))
@@ -387,9 +388,12 @@ fn a_station_of_the_directory_at_this_machine_is_not_offered() {
     )]);
     let fetch: Fetch = Arc::new(move |_| Ok(near.to_string().into_bytes()));
     let mut source = Radio::answering_at_once(Vec::new(), Some((BASE.into(), fetch)));
-    let item = source.get("radio-browser/0009-ff".into()).unwrap();
+    let item = source.get("radio-browser/0009-ff".into(), None).unwrap();
     assert!(!item.playable);
-    assert_eq!(source.forms("radio-browser/0009-ff".into()), Ok(vec![]));
+    assert_eq!(
+        source.forms("radio-browser/0009-ff".into(), None),
+        Ok(vec![])
+    );
 }
 
 #[test]
@@ -444,7 +448,7 @@ fn an_entry_left_out_does_not_upset_the_pages() {
         let mut cursor = None;
         loop {
             let page = source
-                .children("country/PL".into(), Page { cursor, limit })
+                .children("country/PL".into(), Page { cursor, limit }, None)
                 .unwrap();
             seen.extend(page.items.into_iter().map(|item| item.title));
             match page.next {
@@ -462,6 +466,7 @@ fn an_entry_left_out_does_not_upset_the_pages() {
                 cursor: None,
                 limit: 0,
             },
+            None,
         )
         .unwrap();
     assert_eq!(page.items.len(), 1);
@@ -491,7 +496,10 @@ fn nodes(source: &mut Radio, key: &str) -> Vec<(String, String)> {
         cursor: None,
         limit: 50,
     };
-    let nodes = tree_of(source).child_nodes(key.into(), page).unwrap().nodes;
+    let nodes = tree_of(source)
+        .child_nodes(key.into(), page, None)
+        .unwrap()
+        .nodes;
     nodes
         .into_iter()
         .map(|node| (node.key, node.name))
@@ -503,14 +511,17 @@ fn entries(source: &mut Radio, key: &str) -> Vec<String> {
         cursor: None,
         limit: 50,
     };
-    let items = tree_of(source).entries(key.into(), page).unwrap().items;
+    let items = tree_of(source)
+        .entries(key.into(), page, None)
+        .unwrap()
+        .items;
     items.into_iter().map(|item| item.title).collect()
 }
 
 #[test]
 fn the_tree_has_the_configured_stations_and_the_directory_by_country_language_and_tag() {
     let (mut source, asked) = radio();
-    let roots: Vec<(String, NodeKind)> = (tree_of(&mut source).roots().unwrap().into_iter())
+    let roots: Vec<(String, NodeKind)> = (tree_of(&mut source).roots(None).unwrap().into_iter())
         .map(|node| (node.key, node.kind))
         .collect();
     assert_eq!(
@@ -570,6 +581,7 @@ fn the_tree_has_the_configured_stations_and_the_directory_by_country_language_an
             cursor: None,
             limit: 5,
         },
+        None,
     );
     assert_eq!(unknown.unwrap_err(), Error::NotFound);
 }
@@ -583,11 +595,11 @@ fn an_hls_station_of_the_tree_says_it_is_hls() {
         limit: 50,
     };
     let trzy = (tree_of(&mut source)
-        .entries("language/english".into(), page)
+        .entries("language/english".into(), page, None)
         .unwrap()
         .items)
         .remove(0);
-    let forms = source.forms(trzy.external).unwrap();
+    let forms = source.forms(trzy.external, None).unwrap();
     let [PlayableForm::HttpStream(HttpStream { encoding, .. })] = &forms[..] else {
         panic!("{forms:?}");
     };
@@ -597,7 +609,7 @@ fn an_hls_station_of_the_tree_says_it_is_hls() {
 #[test]
 fn a_tree_without_a_directory_has_only_the_configured_stations() {
     let mut source = Radio::answering_at_once(configured(), None);
-    let roots: Vec<String> = (tree_of(&mut source).roots().unwrap().into_iter())
+    let roots: Vec<String> = (tree_of(&mut source).roots(None).unwrap().into_iter())
         .map(|node| node.key)
         .collect();
     assert_eq!(roots, ["stations"]);
@@ -607,7 +619,7 @@ fn a_tree_without_a_directory_has_only_the_configured_stations() {
     };
     assert_eq!(
         tree_of(&mut source)
-            .child_nodes("countries".into(), page)
+            .child_nodes("countries".into(), page, None)
             .unwrap_err(),
         Error::NotFound
     );

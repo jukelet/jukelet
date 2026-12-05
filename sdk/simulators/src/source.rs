@@ -1,7 +1,7 @@
 use jukelet_plugin_api::source::{AccountState, AuthBegun, AuthError, BringBack, SignedIn, Source};
 use jukelet_plugin_api::tree_provider::{Node as TreeNode, NodeKind, NodePage, TreeProvider};
 use jukelet_plugin_api::types::{
-    Artwork, ContentPolicy, Error, ExternalId, Item, ItemKind, ItemPage, Page, Picture,
+    AccountId, Artwork, ContentPolicy, Error, ExternalId, Item, ItemKind, ItemPage, Page, Picture,
     PlayableForm,
 };
 use std::cell::{Cell, RefCell};
@@ -209,6 +209,10 @@ impl Accounts {
         self.states.borrow().get(account) == Some(&true)
     }
 
+    fn has_some(&self) -> bool {
+        !self.states.borrow().is_empty()
+    }
+
     /// Whether the source can ask its service: it has no accounts, or one of them is signed in.
     fn any_signed_in(&self) -> bool {
         let accounts = self.states.borrow();
@@ -293,9 +297,11 @@ impl Node {
         }
     }
 
-    /// The same entry as one that only `account` can read, as a playlist that is private to one account of a service:
-    /// asked for it while that account is not signed in, the source answers [`Error::AuthorisationNeeded`], whatever
-    /// it answers for its other entries. A list that the entry is in names it all the same.
+    /// The same entry, with what is inside it, as one that only `account` has, as a playlist that is private to one
+    /// account of a service: the library of an account is every entry that is not another's. Asked for another
+    /// account, the source does not have the entry and lists nothing of it. Asked for nobody in particular, it
+    /// answers [`Error::AuthorisationNeeded`] for the entry while that account is not signed in, whatever it answers
+    /// for its other entries, and a list that the entry is in names it all the same.
     pub fn only_for(self, account: &str) -> Self {
         Self {
             only: Some(account.to_owned()),
@@ -351,25 +357,41 @@ impl Node {
         }
     }
 
-    /// The entry `id` inside this one, with the entries it is inside of, the nearest first, up to this one.
-    fn find(&self, id: &str) -> Option<(&Node, Vec<ExternalId>)> {
-        if self.id == id {
-            return Some((self, Vec::new()));
-        }
-        let (found, mut ancestors) = self.children.iter().find_map(|child| child.find(id))?;
-        ancestors.push(self.id.clone());
-        Some((found, ancestors))
-    }
-
-    /// The entries inside this one, which is inside `ancestors`, as items.
+    /// The entries inside this one, which is inside `ancestors`, that `account` has, as items.
     fn child_items<'a>(
         &'a self,
         ancestors: &[ExternalId],
+        account: Option<&'a str>,
     ) -> impl Iterator<Item = (&'a Node, Item)> + 'a {
         let within: Vec<ExternalId> = core::iter::once(self.id.clone())
             .chain(ancestors.iter().cloned())
             .collect();
-        (self.children.iter()).map(move |child| (child, child.item(within.clone())))
+        (self.children.iter())
+            .filter(move |child| child.is_of(account))
+            .map(move |child| (child, child.item(within.clone())))
+    }
+
+    /// Whether the entry is in the library of `account`: it is not another's. Everything is, for nobody in particular.
+    fn is_of(&self, account: Option<&str>) -> bool {
+        match (&self.only, account) {
+            (Some(only), Some(account)) => only == account,
+            _ => true,
+        }
+    }
+
+    /// The entry `id` inside this one in the library of `account`, with the entries it is inside of, the nearest
+    /// first, up to this one.
+    fn find_of(&self, id: &str, account: Option<&str>) -> Option<(&Node, Vec<ExternalId>)> {
+        if !self.is_of(account) {
+            return None;
+        }
+        if self.id == id {
+            return Some((self, Vec::new()));
+        }
+        let (found, mut ancestors) =
+            (self.children.iter()).find_map(|child| child.find_of(id, account))?;
+        ancestors.push(self.id.clone());
+        Some((found, ancestors))
     }
 }
 
@@ -377,9 +399,11 @@ impl Node {
 /// keyed by its identifier, with such entries inside it as its child nodes and the others as its entries.
 ///
 /// It has no accounts unless it is given some ([`with_accounts`](Self::with_accounts)). With accounts, it is a
-/// service that asks for a sign-in: while none of them is signed in, it answers every question about its catalogue
-/// with [`Error::AuthorisationNeeded`]; while one is, it answers as without accounts, whichever the listener's is,
-/// but for an entry that only one account can read ([`Node::only_for`]).
+/// service that asks for a sign-in, and each account has a library: the catalogue without what is another account's
+/// ([`Node::only_for`]). A call for an account is answered from its library while it is signed in, and with
+/// [`Error::AuthorisationNeeded`] while it is not, or when the source has no such account. A call for nobody in
+/// particular is answered from the whole catalogue while any account is signed in, but for an entry whose one account
+/// is not, and with [`Error::AuthorisationNeeded`] while none is.
 #[derive(Debug, Clone)]
 pub struct SimulatedSource {
     roots: Vec<Node>,
@@ -408,43 +432,46 @@ impl SimulatedSource {
         Self { throttle, ..self }
     }
 
-    fn find(&self, id: &str) -> Result<&Node, Error> {
-        self.locate(id).map(|(node, _)| node)
+    fn find(&self, id: &str, account: Option<&str>) -> Result<&Node, Error> {
+        self.locate(id, account).map(|(node, _)| node)
     }
 
-    /// The entry `id` with the entries it is inside of, the nearest first.
-    fn locate(&self, id: &str) -> Result<(&Node, Vec<ExternalId>), Error> {
-        self.signed_in()?;
-        self.placed(id)
+    /// The entry `id` in the library of `account`, with the entries it is inside of, the nearest first.
+    fn locate(&self, id: &str, account: Option<&str>) -> Result<(&Node, Vec<ExternalId>), Error> {
+        self.signed_in(account)?;
+        self.placed(id, account)
     }
 
     /// As [`Self::locate`], for a call that has passed the service's limit and its sign-in.
-    fn placed(&self, id: &str) -> Result<(&Node, Vec<ExternalId>), Error> {
+    fn placed(&self, id: &str, account: Option<&str>) -> Result<(&Node, Vec<ExternalId>), Error> {
         let found = (self.roots.iter())
-            .find_map(|root| root.find(id))
+            .find_map(|root| root.find_of(id, account))
             .ok_or(Error::NotFound)?;
         match &found.0.only {
-            Some(account) if !self.accounts.is_signed_in(account) => {
-                Err(Error::AuthorisationNeeded)
-            }
+            Some(only) if !self.accounts.is_signed_in(only) => Err(Error::AuthorisationNeeded),
             _ => Ok(found),
         }
     }
 
-    /// Nothing, or that the service asks to wait, or needs a sign-in to answer. Every call that would ask the service
-    /// passes here once.
-    fn signed_in(&self) -> Result<(), Error> {
+    /// Nothing, or that the service asks to wait, or needs a sign-in to answer for `account`. Every call that would
+    /// ask the service passes here once.
+    fn signed_in(&self, account: Option<&str>) -> Result<(), Error> {
         self.throttle.pass()?;
-        match self.accounts.any_signed_in() {
+        let signed_in = match account {
+            // A source without accounts ignores whom it is asked for.
+            Some(account) if self.accounts.has_some() => self.accounts.is_signed_in(account),
+            _ => self.accounts.any_signed_in(),
+        };
+        match signed_in {
             true => Ok(()),
             false => Err(Error::AuthorisationNeeded),
         }
     }
 
-    /// The entry a node of the tree stands for, with the entries it is inside of.
-    fn branch(&self, key: &str) -> Result<(&Node, Vec<ExternalId>), Error> {
-        self.signed_in()?;
-        self.placed(key)
+    /// The entry a node of the tree stands for in the library of `account`, with the entries it is inside of.
+    fn branch(&self, key: &str, account: Option<&str>) -> Result<(&Node, Vec<ExternalId>), Error> {
+        self.signed_in(account)?;
+        self.placed(key, account)
             .ok()
             .filter(|(node, _)| node.is_branch())
             .ok_or(Error::NotFound)
@@ -490,26 +517,38 @@ fn paged<T: Clone>(all: &[T], page: &Page) -> Result<(Vec<T>, Option<String>), E
 }
 
 impl TreeProvider for SimulatedSource {
-    fn roots(&mut self) -> Result<Vec<TreeNode>, Error> {
-        self.signed_in()?;
+    fn roots(&mut self, account: Option<AccountId>) -> Result<Vec<TreeNode>, Error> {
+        self.signed_in(account.as_deref())?;
         Ok((self.roots.iter())
-            .filter(|root| root.is_branch())
+            .filter(|root| root.is_branch() && root.is_of(account.as_deref()))
             .map(Node::tree_node)
             .collect())
     }
 
-    fn child_nodes(&mut self, key: String, page: Page) -> Result<NodePage, Error> {
-        let nodes: Vec<TreeNode> = (self.branch(&key)?.0.children.iter())
-            .filter(|child| child.is_branch())
+    fn child_nodes(
+        &mut self,
+        key: String,
+        page: Page,
+        account: Option<AccountId>,
+    ) -> Result<NodePage, Error> {
+        let account = account.as_deref();
+        let nodes: Vec<TreeNode> = (self.branch(&key, account)?.0.children.iter())
+            .filter(|child| child.is_branch() && child.is_of(account))
             .map(Node::tree_node)
             .collect();
         let (nodes, next) = paged(&nodes, &page)?;
         Ok(NodePage { nodes, next })
     }
 
-    fn entries(&mut self, key: String, page: Page) -> Result<ItemPage, Error> {
-        let (branch, ancestors) = self.branch(&key)?;
-        let entries: Vec<Item> = (branch.child_items(&ancestors))
+    fn entries(
+        &mut self,
+        key: String,
+        page: Page,
+        account: Option<AccountId>,
+    ) -> Result<ItemPage, Error> {
+        let account = account.as_deref();
+        let (branch, ancestors) = self.branch(&key, account)?;
+        let entries: Vec<Item> = (branch.child_items(&ancestors, account))
             .filter(|(child, _)| !child.is_branch())
             .map(|(_, item)| item)
             .collect();
@@ -523,10 +562,12 @@ impl TreeProvider for SimulatedSource {
         key: String,
         prefix: String,
         page: Page,
+        account: Option<AccountId>,
     ) -> Result<ItemPage, Error> {
+        let account = account.as_deref();
         let prefix = prefix.to_lowercase();
-        let (branch, ancestors) = self.branch(&key)?;
-        let entries: Vec<Item> = (branch.child_items(&ancestors))
+        let (branch, ancestors) = self.branch(&key, account)?;
+        let entries: Vec<Item> = (branch.child_items(&ancestors, account))
             .filter(|(child, _)| !child.is_branch())
             .filter(|(child, _)| {
                 (child
@@ -542,25 +583,30 @@ impl TreeProvider for SimulatedSource {
 }
 
 impl Source for SimulatedSource {
-    fn roots(&mut self) -> Result<Vec<Item>, Error> {
-        self.signed_in()?;
-        Ok(self
-            .roots
-            .iter()
+    fn roots(&mut self, account: Option<AccountId>) -> Result<Vec<Item>, Error> {
+        self.signed_in(account.as_deref())?;
+        Ok((self.roots.iter())
+            .filter(|root| root.is_of(account.as_deref()))
             .map(|root| root.item(Vec::new()))
             .collect())
     }
 
-    fn get(&mut self, id: ExternalId) -> Result<Item, Error> {
-        self.locate(&id)
+    fn get(&mut self, id: ExternalId, account: Option<AccountId>) -> Result<Item, Error> {
+        self.locate(&id, account.as_deref())
             .map(|(node, ancestors)| node.item(ancestors))
     }
 
     /// The cursor is the index of the first child of the page.
-    fn children(&mut self, id: ExternalId, page: Page) -> Result<ItemPage, Error> {
-        let (parent, ancestors) = self.locate(&id)?;
+    fn children(
+        &mut self,
+        id: ExternalId,
+        page: Page,
+        account: Option<AccountId>,
+    ) -> Result<ItemPage, Error> {
+        let account = account.as_deref();
+        let (parent, ancestors) = self.locate(&id, account)?;
         let children: Vec<Item> = parent
-            .child_items(&ancestors)
+            .child_items(&ancestors, account)
             .map(|(_, item)| item)
             .collect();
         let start = match page.cursor {
@@ -582,12 +628,17 @@ impl Source for SimulatedSource {
         })
     }
 
-    fn forms(&mut self, id: ExternalId) -> Result<Vec<PlayableForm>, Error> {
-        self.find(&id).map(|node| node.forms.clone())
+    fn forms(
+        &mut self,
+        id: ExternalId,
+        account: Option<AccountId>,
+    ) -> Result<Vec<PlayableForm>, Error> {
+        self.find(&id, account.as_deref())
+            .map(|node| node.forms.clone())
     }
 
-    fn artwork(&mut self, id: ExternalId) -> Result<Picture, Error> {
-        self.find(&id)?.picture.clone().ok_or(Error::NotFound)
+    fn artwork(&mut self, id: ExternalId, account: Option<AccountId>) -> Result<Picture, Error> {
+        (self.find(&id, account.as_deref())?.picture.clone()).ok_or(Error::NotFound)
     }
 
     fn accounts(&mut self) -> Result<Vec<AccountState>, Error> {

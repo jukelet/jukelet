@@ -3062,6 +3062,16 @@ impl Core {
                     if self.collections.contains_key(&item) {
                         return self.enter_collection(s, surface, key, item, origin, then);
                     }
+                    // A source lists a container for the account the listener hears it with (F-SRC-10): while that
+                    // account is not signed in there is nothing to ask for, and the press is refused as one that
+                    // plays is (F-SRC-9).
+                    let output = self.stations[s].output.clone();
+                    let active = self.stations[s].active.clone();
+                    if let Some(refused) = self.unauthorised(&output, Some(surface), item, &active)
+                    {
+                        self.stations[s].navigation.refuse(surface, key);
+                        return refused;
+                    }
                     let at = self.stations[s].navigation.at(surface);
                     let from = origin;
                     self.entering.insert(

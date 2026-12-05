@@ -125,8 +125,9 @@ fn an_account_the_source_does_not_name_is_not_signed_in() {
     let config = parse(SERVICE, "home.yaml").unwrap();
     let mut node = Node::start(&config, &plugins, None).expect("the node starts");
     assert!(!signed_in(&node));
-    // The service answers, as one of its accounts is signed in; the household's is not.
-    assert_eq!(said(&node, 0), "Tune, authorisation needed");
+    // The service would answer for the account it has. The household's is not signed in, and the node asks for no
+    // other (contract 0.11): the tile has no title of the service's until someone signs in.
+    assert_eq!(said(&node, 0), "authorisation needed");
     let tune = press(&mut node, &plugins, 0);
     assert!(!played(&tune), "{tune:?}");
 }
@@ -159,7 +160,8 @@ fn accounts_that_a_change_of_the_configuration_adds_are_asked_for_at_once() {
     let with = parse(SERVICE, "home.yaml").unwrap();
     assert_eq!(node.apply(&with, &plugins), Ok(true));
     assert!(!signed_in(&node));
-    assert_eq!(said(&node, 0), "Tune, authorisation needed");
+    // The item is asked for again, for the household's account, which is not signed in.
+    assert_eq!(said(&node, 0), "authorisation needed");
 }
 
 /// Whatever the source is asked, an answer that it needs a sign-in has its accounts asked for at the next tick, as
@@ -496,15 +498,22 @@ screens:
       song: { order: 30, item: { source: streaming, path: songs/1 } }
 "#;
 
+/// The household of [`TWO_ACCOUNTS`], which hears the item that only `kids` has with that account, whoever listens.
+fn two_accounts() -> String {
+    let rhyme = jukelet_domain::id::ItemId::derive(&"simulated-source".parse().unwrap(), "rhyme");
+    format!("{TWO_ACCOUNTS}items:\n  {rhyme}: {{ core.account.streaming: kids }}\n")
+}
+
 /// An item that the source refuses for itself does not keep the items after it from being asked for: with `family`
 /// signed in and `kids` not, a node that starts without a cache describes the family's tiles at once, round after
-/// round, and the refused item alone waits.
+/// round, and the item of `kids` alone waits. The family's account stands in for the one that is not signed in, and
+/// does not have the item: that is no reason to call it unavailable.
 #[test]
 fn an_item_refused_for_itself_does_not_starve_the_items_after_it() {
     let plugins = Simulators::default();
     plugins.accounts.sign_in("family");
     plugins.accounts.run_out("kids");
-    let config = parse(TWO_ACCOUNTS, "home.yaml").unwrap();
+    let config = parse(&two_accounts(), "home.yaml").unwrap();
     let mut node = Node::start(&config, &plugins, None).expect("the node starts");
     assert_eq!(said(&node, 0), "Rhyme, authorisation needed");
     assert_eq!(said(&node, 1), "Tune");

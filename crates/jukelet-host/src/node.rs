@@ -408,42 +408,55 @@ impl Watched {
 }
 
 impl Source for Watched {
-    fn roots(&mut self) -> Result<Vec<jukelet_plugin_api::types::Item>, PluginError> {
+    fn roots(
+        &mut self,
+        account: Option<String>,
+    ) -> Result<Vec<jukelet_plugin_api::types::Item>, PluginError> {
         self.waiting()?;
-        let answer = self.inner.roots();
-        self.note("roots".into(), answer)
+        let answer = self.inner.roots(account.clone());
+        self.note(call_of(&account, "roots"), answer)
     }
 
-    fn get(&mut self, id: String) -> Result<jukelet_plugin_api::types::Item, PluginError> {
+    fn get(
+        &mut self,
+        id: String,
+        account: Option<String>,
+    ) -> Result<jukelet_plugin_api::types::Item, PluginError> {
         self.waiting()?;
-        let answer = self.inner.get(id.clone());
-        self.note(format!("item {id}"), answer)
+        let answer = self.inner.get(id.clone(), account.clone());
+        self.note(call_of(&account, &format!("item {id}")), answer)
     }
 
     fn children(
         &mut self,
         id: String,
         page: jukelet_plugin_api::types::Page,
+        account: Option<String>,
     ) -> Result<jukelet_plugin_api::types::ItemPage, PluginError> {
         self.waiting()?;
-        let answer = self.inner.children(id.clone(), page);
-        self.note(format!("children {id}"), answer)
+        let answer = self.inner.children(id.clone(), page, account.clone());
+        self.note(call_of(&account, &format!("children {id}")), answer)
     }
 
     fn forms(
         &mut self,
         id: String,
+        account: Option<String>,
     ) -> Result<Vec<jukelet_plugin_api::types::PlayableForm>, PluginError> {
         self.waiting()?;
         // An item's forms are asked with the item: one call, as far as a sign-in goes.
-        let answer = self.inner.forms(id.clone());
-        self.note(format!("item {id}"), answer)
+        let answer = self.inner.forms(id.clone(), account.clone());
+        self.note(call_of(&account, &format!("item {id}")), answer)
     }
 
-    fn artwork(&mut self, id: String) -> Result<jukelet_plugin_api::types::Picture, PluginError> {
+    fn artwork(
+        &mut self,
+        id: String,
+        account: Option<String>,
+    ) -> Result<jukelet_plugin_api::types::Picture, PluginError> {
         self.waiting()?;
-        let answer = self.inner.artwork(id.clone());
-        self.note(format!("artwork {id}"), answer)
+        let answer = self.inner.artwork(id.clone(), account.clone());
+        self.note(call_of(&account, &format!("artwork {id}")), answer)
     }
 
     /// Answered from what the plugin knows, without its service: it says nothing of whether the service answers.
@@ -480,22 +493,27 @@ impl Source for Watched {
 }
 
 impl jukelet_plugin_api::tree_provider::TreeProvider for Watched {
-    fn roots(&mut self) -> Result<Vec<jukelet_plugin_api::tree_provider::Node>, PluginError> {
+    fn roots(
+        &mut self,
+        account: Option<String>,
+    ) -> Result<Vec<jukelet_plugin_api::tree_provider::Node>, PluginError> {
         self.waiting()?;
-        let answer =
-            (self.inner.tree()).map_or(Err(PluginError::NotSupported), |tree| tree.roots());
-        self.note("tree".into(), answer)
+        let answer = (self.inner.tree()).map_or(Err(PluginError::NotSupported), |tree| {
+            tree.roots(account.clone())
+        });
+        self.note(call_of(&account, "tree"), answer)
     }
 
     fn child_nodes(
         &mut self,
         key: String,
         page: jukelet_plugin_api::types::Page,
+        account: Option<String>,
     ) -> Result<jukelet_plugin_api::tree_provider::NodePage, PluginError> {
         self.waiting()?;
-        let call = format!("nodes {key}");
+        let call = call_of(&account, &format!("nodes {key}"));
         let answer = (self.inner.tree()).map_or(Err(PluginError::NotSupported), |tree| {
-            tree.child_nodes(key, page)
+            tree.child_nodes(key, page, account)
         });
         self.note(call, answer)
     }
@@ -504,11 +522,12 @@ impl jukelet_plugin_api::tree_provider::TreeProvider for Watched {
         &mut self,
         key: String,
         page: jukelet_plugin_api::types::Page,
+        account: Option<String>,
     ) -> Result<jukelet_plugin_api::types::ItemPage, PluginError> {
         self.waiting()?;
-        let call = format!("entries {key}");
+        let call = call_of(&account, &format!("entries {key}"));
         let answer = (self.inner.tree()).map_or(Err(PluginError::NotSupported), |tree| {
-            tree.entries(key, page)
+            tree.entries(key, page, account)
         });
         self.note(call, answer)
     }
@@ -518,13 +537,22 @@ impl jukelet_plugin_api::tree_provider::TreeProvider for Watched {
         key: String,
         prefix: String,
         page: jukelet_plugin_api::types::Page,
+        account: Option<String>,
     ) -> Result<jukelet_plugin_api::types::ItemPage, PluginError> {
         self.waiting()?;
-        let call = format!("entries {key}");
+        let call = call_of(&account, &format!("entries {key}"));
         let answer = (self.inner.tree()).map_or(Err(PluginError::NotSupported), |tree| {
-            tree.entries_by_prefix(key, prefix, page)
+            tree.entries_by_prefix(key, prefix, page, account)
         });
         self.note(call, answer)
+    }
+}
+
+/// A call as [`Watched::note`] tells calls apart: what is asked, and for which account, as a refusal is of both.
+fn call_of(account: &Option<String>, what: &str) -> String {
+    match account {
+        Some(account) => format!("{what} for {account}"),
+        None => what.to_owned(),
     }
 }
 
@@ -980,6 +1008,7 @@ impl Node {
         };
 
         let mut said = Vec::new();
+        let signed_in = signed_in_now(&mut sources, config);
         let Described {
             items,
             unreached,
@@ -994,7 +1023,10 @@ impl Node {
             config,
             &BTreeMap::new(),
             None,
-            &BTreeSet::new(),
+            SignIns {
+                refusing: &BTreeSet::new(),
+                signed_in: &signed_in,
+            },
             &mut said,
             cache.as_ref(),
         );
@@ -1845,7 +1877,8 @@ impl Node {
         for (pending, _) in self.searching_nodes.values_mut() {
             if (pending.from.iter()).any(|at| new_sources.contains_key(&at.source)) {
                 let (node, from) = (pending.node.clone(), pending.from.clone());
-                *pending = PendingSearch::new(node, from, pending.prefixes.clone());
+                let accounts = pending.accounts.clone();
+                *pending = PendingSearch::new(node, from, accounts, pending.prefixes.clone());
             }
         }
         self.renewing
@@ -1870,7 +1903,10 @@ impl Node {
             config,
             &known,
             None,
-            &self.refusing,
+            SignIns {
+                refusing: &self.refusing,
+                signed_in: &self.accounts,
+            },
             &mut said,
             self.cache.as_ref(),
         );
@@ -2298,7 +2334,10 @@ impl Node {
             &config,
             &known,
             Some(&only),
-            &self.refusing,
+            SignIns {
+                refusing: &self.refusing,
+                signed_in: &self.accounts,
+            },
             &mut said,
             self.cache.as_ref(),
         );
@@ -2392,7 +2431,10 @@ impl Node {
             &config,
             &BTreeMap::new(),
             Some(batch),
-            &self.refusing,
+            SignIns {
+                refusing: &self.refusing,
+                signed_in: &self.accounts,
+            },
             &mut said,
             self.cache.as_ref(),
         );
@@ -3571,7 +3613,8 @@ impl Node {
                     node,
                     from,
                 }) => {
-                    let pending = PendingNode::new(node, from);
+                    let accounts = self.accounts_for(surface, &from);
+                    let pending = PendingNode::new(node, from, accounts);
                     self.list_node(surface, pending, Duration::ZERO);
                 }
                 CoreOutput::Effect(Effect::SearchNode {
@@ -3580,7 +3623,8 @@ impl Node {
                     from,
                     prefixes,
                 }) => {
-                    let pending = PendingSearch::new(node, from, prefixes);
+                    let accounts = self.accounts_for(surface, &from);
+                    let pending = PendingSearch::new(node, from, accounts, prefixes);
                     self.search_node(surface, pending, Duration::ZERO);
                 }
                 CoreOutput::Effect(Effect::ListSeries { series }) => {
@@ -3661,8 +3705,10 @@ impl Node {
         let mut said = Vec::new();
         // A list to show is exploration; the entries of what plays are asked without waiting for the budget.
         let counted = self.core.awaits_entries_to_show(surface, item);
+        // The library is that of who pressed (contract 0.11).
+        let account = self.account_for(&source, Some(surface), Some(item));
         let listed = match self.sources.get_mut(&source) {
-            Some(instance) => children(instance, &external, &mut said, counted),
+            Some(instance) => children(instance, &external, account.as_deref(), &mut said, counted),
             None => Err(Listing::Failed(format!(
                 "there is no source '{source}' any more"
             ))),
@@ -3749,6 +3795,7 @@ impl Node {
         // log again while another is waited for, and one that answered `timeout` goes on from the page it left off.
         for index in 0..pending.from.len() {
             let asked = pending.from[index].clone();
+            let account = pending.accounts.get(&pending.from[index].source).cloned();
             let progress = &mut pending.progress[index];
             if progress.ready() {
                 continue;
@@ -3757,7 +3804,13 @@ impl Node {
             let mut grew = false;
             while !progress.ready() {
                 let paged = match self.sources.get_mut(&asked.source) {
-                    Some(instance) => page(instance, asked.node.as_deref(), progress, &mut said),
+                    Some(instance) => page(
+                        instance,
+                        asked.node.as_deref(),
+                        account.as_deref(),
+                        progress,
+                        &mut said,
+                    ),
                     None => Err(Listing::Failed(format!(
                         "there is no source '{}' any more",
                         asked.source
@@ -3775,13 +3828,13 @@ impl Node {
             );
             if grew {
                 let progress = &pending.progress[index];
-                self.keep_node(&asked, progress, now);
+                self.keep_node(&asked, account.as_deref(), progress, now);
             }
             // A node not listed whole yet is shown as the cache kept it, beyond what its tree listed: radio
             // directories and feeds answer their child nodes at once and their entries over the network.
             if !pending.progress[index].whole() && !pending.consulted[index] {
                 pending.consulted[index] = true;
-                pending.kept[index] = self.kept_node(&asked, now);
+                pending.kept[index] = self.kept_node(&asked, account.as_deref(), now);
             }
         }
         let ready = pending.progress.iter().all(Progress::ready);
@@ -3815,6 +3868,7 @@ impl Node {
         let mut fresh = false;
         for index in 0..pending.from.len() {
             let asked = &pending.from[index];
+            let account = pending.accounts.get(&pending.from[index].source).cloned();
             let progress = &mut pending.progress[index];
             fresh |= progress.answered;
             let reason = match (&progress.failed, progress.ready()) {
@@ -3834,7 +3888,7 @@ impl Node {
             // A source out of reach, or one that did not answer in time, is shown as the cache kept it (NF-OFF-3).
             if !pending.consulted[index] {
                 pending.consulted[index] = true;
-                pending.kept[index] = self.kept_node(asked, now);
+                pending.kept[index] = self.kept_node(asked, account.as_deref(), now);
             }
             let shown_as = match (progress.answered, &pending.kept[index]) {
                 (false, Some(_)) => "; it is shown as the cache kept it",
@@ -3916,13 +3970,20 @@ impl Node {
         let (mut grew, mut waiting) = (false, false);
         for index in 0..pending.from.len() {
             let asked = pending.from[index].clone();
+            let account = pending.accounts.get(&pending.from[index].source).cloned();
             let progress = &mut pending.progress[index];
             if !progress.more() {
                 continue;
             }
             let mut said = Vec::new();
             let paged = match self.sources.get_mut(&asked.source) {
-                Some(instance) => page(instance, asked.node.as_deref(), progress, &mut said),
+                Some(instance) => page(
+                    instance,
+                    asked.node.as_deref(),
+                    account.as_deref(),
+                    progress,
+                    &mut said,
+                ),
                 None => Err(Listing::Failed(format!(
                     "there is no source '{}' any more",
                     asked.source
@@ -3936,7 +3997,7 @@ impl Node {
                 Ok(()) => {
                     grew = true;
                     let progress = &pending.progress[index];
-                    self.keep_node(&asked, progress, now);
+                    self.keep_node(&asked, account.as_deref(), progress, now);
                 }
                 Err(Listing::Wait) => waiting = true,
                 Err(Listing::Failed(reason)) => {
@@ -3981,12 +4042,14 @@ impl Node {
         let now = SystemTime::now();
         for index in 0..pending.from.len() {
             let asked = pending.from[index].clone();
+            let account = pending.accounts.get(&pending.from[index].source).cloned();
             let mut said = Vec::new();
             if let Some(found) = &mut pending.found[index] {
                 let searched = match self.sources.get_mut(&asked.source) {
                     Some(instance) => prefixed(
                         instance,
                         asked.node.as_deref(),
+                        account.as_deref(),
                         &pending.prefixes,
                         found,
                         &mut said,
@@ -4017,9 +4080,13 @@ impl Node {
                 let mut grew = false;
                 while progress.more() {
                     let paged = match self.sources.get_mut(&asked.source) {
-                        Some(instance) => {
-                            page(instance, asked.node.as_deref(), progress, &mut said)
-                        }
+                        Some(instance) => page(
+                            instance,
+                            asked.node.as_deref(),
+                            account.as_deref(),
+                            progress,
+                            &mut said,
+                        ),
                         None => Err(Listing::Failed(format!(
                             "there is no source '{}' any more",
                             asked.source
@@ -4033,7 +4100,7 @@ impl Node {
                 }
                 if grew {
                     let progress = &pending.listings[index];
-                    self.keep_node(&asked, progress, now);
+                    self.keep_node(&asked, account.as_deref(), progress, now);
                 }
             }
             (self.log).extend(
@@ -4053,6 +4120,7 @@ impl Node {
         let mut parts = Vec::new();
         for index in 0..pending.from.len() {
             let asked = &pending.from[index];
+            let account = pending.accounts.get(&pending.from[index].source).cloned();
             let progress = &pending.listings[index];
             let part = match &pending.found[index] {
                 Some(found) => {
@@ -4093,7 +4161,7 @@ impl Node {
                         None => "the roots".to_owned(),
                     };
                     // What the cache kept stands for what the tree did not list, where it holds more.
-                    let kept = self.kept_node(asked, now);
+                    let kept = self.kept_node(asked, account.as_deref(), now);
                     let listed = progress.nodes.len() + progress.entries.len();
                     let (part, shown_as) = match kept {
                         Some((nodes, entries)) if nodes.len() + entries.len() > listed => (
@@ -4156,15 +4224,49 @@ impl Node {
         (nodes, entries, released)
     }
 
-    /// What the cache kept of what a node of a source's tree listed, if the node has a cache and it holds it.
-    fn kept_node(&self, node: &NodeAt, now: SystemTime) -> Option<Below> {
-        (self.cache.as_ref())?.node(&node.source, node.node.as_deref(), now)
+    /// The account a source is asked for (contract 0.11, F-SRC-10): the one that `core.account.<source>` names for the
+    /// profile that is active where `surface` is, when the call is made for what that surface shows, and otherwise for
+    /// nobody in particular; for `item`, when the call is about one. None for a source that the configuration gives
+    /// no accounts.
+    fn account_for(
+        &self,
+        source: &ConfigKey,
+        surface: Option<SurfaceId>,
+        item: Option<ItemId>,
+    ) -> Option<String> {
+        let written = self.config.sources.get(source)?;
+        if written.accounts.is_empty() {
+            return None;
+        }
+        (self.core.account(source, surface, item)).map(|account| account.to_string())
     }
 
-    /// Keeps what a node of a source's tree listed so far in the node's cache, if it has one, followed while it has more
+    /// The account each source of the nodes `from` is asked for, for what `surface` shows; of those with accounts.
+    fn accounts_for(&self, surface: SurfaceId, from: &[NodeAt]) -> BTreeMap<ConfigKey, String> {
+        (from.iter())
+            .filter_map(|at| {
+                let account = self.account_for(&at.source, Some(surface), None)?;
+                Some((at.source.clone(), account))
+            })
+            .collect()
+    }
+
+    /// What the cache kept of what a node of a source's tree listed for `account`, if the node has a cache and it
+    /// holds it.
+    fn kept_node(&self, node: &NodeAt, account: Option<&str>, now: SystemTime) -> Option<Below> {
+        (self.cache.as_ref())?.node(&node.source, node.node.as_deref(), account, now)
+    }
+
+    /// Keeps what a node of a source's tree listed for `account` so far in the node's cache, if it has one, followed while it has more
     /// to list by what the cache held beyond it; never what a failure cut short. A failure to write is said once, as
     /// for an item.
-    fn keep_node(&mut self, node: &NodeAt, progress: &Progress, now: SystemTime) {
+    fn keep_node(
+        &mut self,
+        node: &NodeAt,
+        account: Option<&str>,
+        progress: &Progress,
+        now: SystemTime,
+    ) {
         let Some(cache) = &self.cache else {
             return;
         };
@@ -4177,7 +4279,7 @@ impl Node {
         // What is not listed yet keeps what the cache held beyond what was, so that a first page takes the place of
         // the head of a longer listing and not of all of it.
         if progress.more()
-            && let Some((kept_nodes, kept_entries)) = cache.node(source, key, now)
+            && let Some((kept_nodes, kept_entries)) = cache.node(source, key, account, now)
         {
             let known: BTreeSet<String> = nodes.iter().map(|node| node.key.clone()).collect();
             nodes.extend(
@@ -4192,7 +4294,7 @@ impl Node {
                     .filter(|entry| !known.contains(&entry.item.id)),
             );
         }
-        if let Err(error) = cache.keep_node(source, key, &nodes, &entries, now)
+        if let Err(error) = cache.keep_node(source, key, account, &nodes, &entries, now)
             && cache.first_failure()
         {
             self.log.push(error);
@@ -4216,8 +4318,10 @@ impl Node {
         let from = &setup.from;
         let mut said = Vec::new();
         let source = from.source.clone();
+        // A series is the household's: its container is listed as the configuration says for nobody in particular.
+        let account = self.account_for(&source, None, Some(from.id));
         let listed = match self.sources.get_mut(&from.source) {
-            Some(instance) => seasons(instance, from, &setup.name, &mut said),
+            Some(instance) => seasons(instance, from, account.as_deref(), &setup.name, &mut said),
             None => Err(Listing::Failed(format!(
                 "there is no source '{}' any more",
                 from.source
@@ -4890,8 +4994,11 @@ impl Node {
                     .map(|known| (known.source.clone(), known.external.clone()))
                     .or_else(|| self.entries_at.get(&item).cloned());
                 let handed = at.and_then(|(source, external)| {
+                    // A picture is the same whoever asks, as what an item is: asked as the item is described.
+                    let (account, _) =
+                        account_to_describe(&self.config, &self.accounts, &source, item);
                     let instance = self.sources.get_mut(&source)?;
-                    match instance.plugin.artwork(external.clone()) {
+                    match instance.plugin.artwork(external.clone(), account) {
                         Ok(picture) => {
                             self.artwork_refused.remove(&item);
                             Some(picture.bytes)
@@ -5637,6 +5744,80 @@ pub const DESCRIBE_AT_ONCE: usize = 8;
 /// The words of the log for a source out of reach, which are not said again at each retry.
 const OUT_OF_REACH: &str = "could not be reached for";
 
+/// Which accounts of each source are signed in, as its plugin says.
+type SignedIn = BTreeMap<ConfigKey, BTreeMap<Slug, bool>>;
+
+/// What the node knows of the sign-ins of its sources when it asks them for items.
+struct SignIns<'a> {
+    /// The sources that ask for a sign-in as a whole.
+    refusing: &'a BTreeSet<ConfigKey>,
+    signed_in: &'a SignedIn,
+}
+
+/// Which accounts of the sources that the configuration gives accounts are signed in, as the plugins say now: for a
+/// node that is being made, which has not asked yet. A plugin answers from what it knows, without its service.
+fn signed_in_now(sources: &mut BTreeMap<ConfigKey, SourceInstance>, config: &Config) -> SignedIn {
+    (config.sources.iter())
+        .filter(|(_, written)| !written.accounts.is_empty())
+        .filter_map(|(key, written)| {
+            let states = sources.get_mut(key)?.plugin.accounts().ok()?;
+            // Only the accounts the configuration gives the source: the node asks with no other.
+            let signed_in = (states.iter())
+                .filter_map(|state| Some((state.account.parse().ok()?, state.authorised)))
+                .filter(|(account, _)| written.accounts.contains_key(account))
+                .collect();
+            Some((key.clone(), signed_in))
+        })
+        .collect()
+}
+
+/// The account that a source is asked with for what an item of the configuration is (contract 0.11), and whether it
+/// stands in for the item's own; no account for a source that the configuration gives none.
+///
+/// An item of the configuration is described once, for every screen that shows it, and what an item is does not
+/// depend on the account. Its own account is the one that `core.account.<source>` names for it and for nobody in
+/// particular: the source's default account, or what the configuration sets for the household or for the item (a
+/// value for the item's type does not count, as the type is what is being asked). While that account is not signed
+/// in and another of the source is, the other is asked instead, so that the profiles that listen with an account
+/// that is signed in have their tiles (F-SRC-9); a tile of a profile whose account is not signed in says so all the
+/// same, as the core decides that by the profile's account.
+fn account_to_describe(
+    config: &Config,
+    signed_in: &SignedIn,
+    source: &ConfigKey,
+    item: ItemId,
+) -> (Option<String>, bool) {
+    if (config.sources.get(source)).is_none_or(|written| written.accounts.is_empty()) {
+        return (None, false);
+    }
+    let context = jukelet_core::behaviour::Context {
+        item: Some(item),
+        ..Default::default()
+    };
+    let key = jukelet_core::behaviour::account_key(source.name());
+    let Some(jukelet_core::behaviour::Value::Text(own)) = config.behaviours.value(&key, &context)
+    else {
+        return (None, false);
+    };
+    let signed_in = signed_in.get(source);
+    let is_signed_in = |account: &str| {
+        signed_in.is_some_and(|accounts| {
+            (accounts.iter()).any(|(known, signed_in)| *signed_in && known.as_str() == account)
+        })
+    };
+    if is_signed_in(own) {
+        return (Some(own.clone()), false);
+    }
+    let other = signed_in
+        .and_then(|accounts| accounts.iter().find(|(_, signed_in)| **signed_in))
+        .map(|(account, _)| account.to_string());
+    match other {
+        Some(other) => (Some(other), true),
+        // None is signed in, or the node does not know: the source says what it needs.
+        None => (Some(own.clone()), false),
+    }
+}
+
 /// The items the screens of a configuration show. One that is `known` is taken as it is; the others are asked
 /// of their sources, as the sources describe them now. An item that a source does not have is left out and
 /// what is said is said of the item it is about; whether some were left out because their source could not be
@@ -5647,7 +5828,10 @@ fn describe(
     config: &Config,
     known: &BTreeMap<ItemId, Item>,
     only: Option<&BTreeSet<ItemId>>,
-    refusing: &BTreeSet<ConfigKey>,
+    SignIns {
+        refusing,
+        signed_in,
+    }: SignIns,
     log: &mut Vec<(ItemId, String)>,
     cache: Option<&Cache>,
 ) -> Described {
@@ -5679,12 +5863,19 @@ fn describe(
         let kind = instance.instance.plugin.clone();
         let source = &mut instance.plugin;
         asked.insert(item.id);
+        let (account, stands_in) = account_to_describe(config, signed_in, &item.source, item.id);
         let described = match refused.contains(&item.source) {
             true => Err(PluginError::AuthorisationNeeded),
-            false => source.get(item.external.clone()).and_then(|described| {
-                let forms = source.forms(item.external.clone())?;
+            false => (source.get(item.external.clone(), account.clone())).and_then(|described| {
+                let forms = source.forms(item.external.clone(), account.clone())?;
                 Ok((described, forms))
             }),
+        };
+        // An account that stands in for the item's own cannot say that the item is not there: only its own can, once
+        // it is signed in.
+        let described = match described {
+            Err(PluginError::NotFound) if stands_in => Err(PluginError::AuthorisationNeeded),
+            other => other,
         };
         match described {
             Ok((described, forms)) => {
@@ -6034,6 +6225,8 @@ fn unknown_languages(config: &Config) -> Vec<String> {
 struct PendingSearch {
     node: NodeAt,
     from: Vec<NodeAt>,
+    /// The account each source of `from` is asked for, of those that have accounts: the one of who pressed.
+    accounts: BTreeMap<ConfigKey, String>,
     prefixes: Vec<String>,
     /// How far each node `from` has been listed: for a search without prefixes, and for a tree that does not search.
     listings: Vec<Progress>,
@@ -6042,7 +6235,12 @@ struct PendingSearch {
 }
 
 impl PendingSearch {
-    fn new(node: NodeAt, from: Vec<NodeAt>, prefixes: Vec<String>) -> Self {
+    fn new(
+        node: NodeAt,
+        from: Vec<NodeAt>,
+        accounts: BTreeMap<ConfigKey, String>,
+        prefixes: Vec<String>,
+    ) -> Self {
         let found = (from.iter())
             .map(|_| {
                 (!prefixes.is_empty())
@@ -6054,6 +6252,7 @@ impl PendingSearch {
             found,
             node,
             from,
+            accounts,
             prefixes,
         }
     }
@@ -6073,6 +6272,9 @@ struct Prefixed {
 struct PendingNode {
     node: NodeAt,
     from: Vec<NodeAt>,
+    /// The account each source of `from` is asked for, of those that have accounts: the one of who pressed, so that
+    /// a listing that takes several steps is of one account.
+    accounts: BTreeMap<ConfigKey, String>,
     progress: Vec<Progress>,
     /// What the cache kept of each node `from` that its tree has not listed whole (D117), and whether the cache was
     /// read for it, so that it is read once.
@@ -6083,13 +6285,14 @@ struct PendingNode {
 }
 
 impl PendingNode {
-    fn new(node: NodeAt, from: Vec<NodeAt>) -> Self {
+    fn new(node: NodeAt, from: Vec<NodeAt>, accounts: BTreeMap<ConfigKey, String>) -> Self {
         Self {
             progress: from.iter().map(|_| Progress::default()).collect(),
             kept: from.iter().map(|_| None).collect(),
             consulted: from.iter().map(|_| false).collect(),
             node,
             from,
+            accounts,
             shown: false,
         }
     }
@@ -6216,6 +6419,7 @@ const ENTRIES_AT_ONCE: u32 = 100;
 fn entries(
     instance: &mut SourceInstance,
     what: &str,
+    account: Option<&str>,
     said: &mut Vec<String>,
     counted: bool,
     mut pages: impl FnMut(&mut dyn Source, Page) -> Result<ItemPage, PluginError>,
@@ -6253,7 +6457,7 @@ fn entries(
     }
     found.truncate(ENTRIES);
     let listed = (found.into_iter())
-        .map(|entry| listed_entry(kind, source, entry, said))
+        .map(|entry| listed_entry(kind, source, entry, account, said))
         .collect();
     Ok(listed)
 }
@@ -6263,15 +6467,18 @@ fn listed_entry(
     kind: &Slug,
     source: &mut dyn Source,
     entry: jukelet_plugin_api::types::Item,
+    account: Option<&str>,
     said: &mut Vec<String>,
 ) -> Listed {
     let forms = match entry.playable {
         // One that answers `timeout` for an entry it has just listed is said and listed as one without forms, so
         // that the list is shown rather than asked for again from its first page.
-        true => (source.forms(entry.external.clone())).unwrap_or_else(|error| {
-            said.push(format!("entry '{}': {error:?}", entry.external));
-            Vec::new()
-        }),
+        true => (source.forms(entry.external.clone(), account.map(str::to_owned))).unwrap_or_else(
+            |error| {
+                said.push(format!("entry '{}': {error:?}", entry.external));
+                Vec::new()
+            },
+        ),
         false => Vec::new(),
     };
     let forms = (forms.iter()).filter_map(|form| match domain_form(form) {
@@ -6311,6 +6518,7 @@ fn listed_entry(
 fn children(
     instance: &mut SourceInstance,
     external: &str,
+    account: Option<&str>,
     said: &mut Vec<String>,
     counted: bool,
 ) -> Result<Vec<Listed>, Listing> {
@@ -6318,8 +6526,8 @@ fn children(
         return Err(Listing::Wait);
     }
     let what = format!("container '{external}'");
-    entries(instance, &what, said, counted, |source, page| {
-        source.children(external.to_owned(), page)
+    entries(instance, &what, account, said, counted, |source, page| {
+        source.children(external.to_owned(), page, account.map(str::to_owned))
     })
 }
 
@@ -6344,6 +6552,7 @@ fn failed(error: PluginError) -> Listing {
 fn prefixed(
     instance: &mut SourceInstance,
     node: Option<&str>,
+    account: Option<&str>,
     prefixes: &[String],
     found: &mut [Prefixed],
     said: &mut Vec<String>,
@@ -6368,7 +6577,12 @@ fn prefixed(
                 cursor: found.cursor.clone(),
                 limit: ENTRIES_AT_ONCE,
             };
-            let listed = match tree.entries_by_prefix(key.to_owned(), prefix.clone(), page) {
+            let listed = match tree.entries_by_prefix(
+                key.to_owned(),
+                prefix.clone(),
+                page,
+                account.map(str::to_owned),
+            ) {
                 Ok(listed) => listed,
                 Err(PluginError::NotSupported) => return Ok(false),
                 Err(error) => return Err(failed(error)),
@@ -6380,7 +6594,9 @@ fn prefixed(
                     left = true;
                     break;
                 }
-                found.entries.push(listed_entry(&kind, source, entry, said));
+                found
+                    .entries
+                    .push(listed_entry(&kind, source, entry, account, said));
             }
             match listed.next {
                 Some(next) if !empty && found.entries.len() < ENTRIES => found.cursor = Some(next),
@@ -6405,6 +6621,7 @@ fn prefixed(
 fn page(
     instance: &mut SourceInstance,
     node: Option<&str>,
+    account: Option<&str>,
     progress: &mut Progress,
     said: &mut Vec<String>,
 ) -> Result<(), Listing> {
@@ -6429,7 +6646,7 @@ fn page(
     // A page that is asked costs a request, whatever it answers.
     budget.spend();
     let Some(key) = node else {
-        let mut roots = tree.roots().map_err(failed)?;
+        let mut roots = tree.roots(account.map(str::to_owned)).map_err(failed)?;
         if roots.len() > ENTRIES {
             said.push(format!("the roots: only the first {ENTRIES} are listed"));
             roots.truncate(ENTRIES);
@@ -6450,7 +6667,9 @@ fn page(
                 cursor,
                 limit: ENTRIES_AT_ONCE,
             };
-            let listed = tree.child_nodes(key.to_owned(), page).map_err(failed)?;
+            let listed = tree
+                .child_nodes(key.to_owned(), page, account.map(str::to_owned))
+                .map_err(failed)?;
             let empty = listed.nodes.is_empty();
             progress.nodes.extend(listed.nodes.into_iter().map(named));
             let left = progress.nodes.len() > ENTRIES;
@@ -6474,7 +6693,9 @@ fn page(
                 cursor,
                 limit: ENTRIES_AT_ONCE,
             };
-            let listed = tree.entries(key.to_owned(), page).map_err(failed)?;
+            let listed = tree
+                .entries(key.to_owned(), page, account.map(str::to_owned))
+                .map_err(failed)?;
             let empty = listed.items.is_empty();
             let mut left = false;
             for entry in listed.items {
@@ -6482,7 +6703,7 @@ fn page(
                     left = true;
                     break;
                 }
-                let entry = listed_entry(&kind, source, entry, said);
+                let entry = listed_entry(&kind, source, entry, account, said);
                 progress.entries.push(entry);
             }
             progress.next = match listed.next {
@@ -6517,10 +6738,11 @@ type At = (ItemId, String);
 fn seasons(
     instance: &mut SourceInstance,
     from: &ItemAtSource,
+    account: Option<&str>,
     name: &str,
     said: &mut Vec<String>,
 ) -> Result<(Vec<ListedSeason>, Vec<At>), Listing> {
-    let top = children(instance, &from.external, said, false)?;
+    let top = children(instance, &from.external, account, said, false)?;
     let mut at = Vec::new();
     let mut seasons = Vec::new();
     let season =
@@ -6548,7 +6770,7 @@ fn seasons(
     }
     for container in containers {
         let (inner, deeper): (Vec<Listed>, Vec<Listed>) =
-            (children(instance, &container.external, said, false)?)
+            (children(instance, &container.external, account, said, false)?)
                 .into_iter()
                 .partition(|entry| !entry.item.has_children);
         // A container in a season, such as the folder of one disc, is not an episode: it is left out, and said.

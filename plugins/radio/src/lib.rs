@@ -427,7 +427,10 @@ impl Directory {
 
 impl Source for Radio {
     /// The stations of the configuration, in its order, and the directory if it is used.
-    fn roots(&mut self) -> Result<Vec<Item>, Error> {
+    fn roots(
+        &mut self,
+        _account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<Vec<Item>, Error> {
         let mut roots: Vec<Item> = self.stations.iter().map(configured).collect();
         if self.directory.is_some() {
             roots.push(directory());
@@ -435,7 +438,11 @@ impl Source for Radio {
         Ok(roots)
     }
 
-    fn get(&mut self, id: ExternalId) -> Result<Item, Error> {
+    fn get(
+        &mut self,
+        id: ExternalId,
+        _account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<Item, Error> {
         match parse(&id) {
             Some(Id::Station(key)) => (self.stations.iter())
                 .find(|station| station.key == key)
@@ -449,7 +456,12 @@ impl Source for Radio {
     }
 
     /// The cursor is the index of the first item of the page.
-    fn children(&mut self, id: ExternalId, page: Page) -> Result<ItemPage, Error> {
+    fn children(
+        &mut self,
+        id: ExternalId,
+        page: Page,
+        _account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<ItemPage, Error> {
         let start = match &page.cursor {
             None => 0,
             Some(cursor) => cursor
@@ -460,7 +472,7 @@ impl Source for Radio {
         let limit = (page.limit as usize).max(1);
         let (items, next) = match parse(&id) {
             Some(Id::Station(_) | Id::Listed(_)) => {
-                self.get(id)?;
+                self.get(id, None)?;
                 (Vec::new(), None)
             }
             Some(Id::Directory) => {
@@ -488,7 +500,11 @@ impl Source for Radio {
         })
     }
 
-    fn forms(&mut self, id: ExternalId) -> Result<Vec<PlayableForm>, Error> {
+    fn forms(
+        &mut self,
+        id: ExternalId,
+        _account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<Vec<PlayableForm>, Error> {
         match parse(&id) {
             Some(Id::Station(key)) => {
                 let station = (self.stations.iter())
@@ -504,7 +520,7 @@ impl Source for Radio {
                 })
             }
             Some(Id::Directory | Id::Country(_)) => {
-                self.get(id)?;
+                self.get(id, None)?;
                 Ok(Vec::new())
             }
             None => Err(Error::NotFound),
@@ -513,8 +529,12 @@ impl Source for Radio {
 
     /// A station's picture is at its own address, given as its artwork; none is handed over. The host does not fetch
     /// pictures at addresses yet (D12), so a station shows none for now.
-    fn artwork(&mut self, id: ExternalId) -> Result<Picture, Error> {
-        match self.get(id) {
+    fn artwork(
+        &mut self,
+        id: ExternalId,
+        _account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<Picture, Error> {
+        match self.get(id, None) {
             Ok(_) | Err(Error::NotFound) => Err(Error::NotFound),
             Err(error) => Err(error),
         }
@@ -526,7 +546,10 @@ impl Source for Radio {
 }
 
 impl TreeProvider for Radio {
-    fn roots(&mut self) -> Result<Vec<Node>, Error> {
+    fn roots(
+        &mut self,
+        _account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<Vec<Node>, Error> {
         let mut roots = Vec::new();
         if !self.stations.is_empty() {
             roots.push(top("stations", "Stations", NodeKind::Listing));
@@ -539,7 +562,12 @@ impl TreeProvider for Radio {
         Ok(roots)
     }
 
-    fn child_nodes(&mut self, key: String, page: Page) -> Result<NodePage, Error> {
+    fn child_nodes(
+        &mut self,
+        key: String,
+        page: Page,
+        _account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<NodePage, Error> {
         let (start, limit) = window(&page)?;
         let nodes = match self.node(&key)? {
             Key::All(by) => self.directory()?.nodes(by)?,
@@ -552,7 +580,12 @@ impl TreeProvider for Radio {
         })
     }
 
-    fn entries(&mut self, key: String, page: Page) -> Result<ItemPage, Error> {
+    fn entries(
+        &mut self,
+        key: String,
+        page: Page,
+        _account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<ItemPage, Error> {
         let (start, limit) = window(&page)?;
         let (items, next) = match self.node(&key)? {
             Key::Stations => {
@@ -583,6 +616,7 @@ impl TreeProvider for Radio {
         key: String,
         _prefix: String,
         _page: Page,
+        _account: Option<jukelet_plugin_api::types::AccountId>,
     ) -> Result<ItemPage, Error> {
         self.node(&key)?;
         Err(Error::NotSupported)

@@ -241,31 +241,40 @@ impl Cache {
         self.picture(id).is_file()
     }
 
-    /// The file of what a node of a source's tree listed, `None` for the tree's roots: named by a digest of the source
-    /// and the node, as a node's key may be any text. A source's key has no `/`, so the roots and a node differ.
-    fn node_file(&self, source: &ConfigKey, node: Option<&str>) -> PathBuf {
+    /// The file of what a node of a source's tree listed for an account, `None` for the tree's roots and for a source
+    /// without accounts: named by a digest of the source, the account and the node, as a node's key may be any text.
+    /// Neither a source's key nor an account's has `/` or `@`, so the roots and a node differ, and so do the listings
+    /// of two accounts.
+    fn node_file(&self, source: &ConfigKey, node: Option<&str>, account: Option<&str>) -> PathBuf {
         let kind: Slug = "tree-node".parse().expect("a valid slug");
-        let at = match node {
-            Some(key) => format!("{source}/{key}"),
+        let of = match account {
+            Some(account) => format!("{source}@{account}"),
             None => source.to_string(),
+        };
+        let at = match node {
+            Some(key) => format!("{of}/{key}"),
+            None => of,
         };
         self.items
             .join(format!("node-{}.json", ItemId::derive(&kind, &at)))
     }
 
-    /// What the cache holds of what a node of a source's tree listed at `now` (D117), if it holds it and its life is
-    /// not over; a file that cannot be read, or whose life is over, is removed, as an item's is.
+    /// What the cache holds of what a node of a source's tree listed for `account` at `now` (D117), if it holds it and
+    /// its life is not over; a file that cannot be read, or whose life is over, is removed, as an item's is. What one
+    /// account listed is not what another has (contract 0.11): each account of a source has its own files.
     pub fn node(
         &self,
         source: &ConfigKey,
         node: Option<&str>,
+        account: Option<&str>,
         now: SystemTime,
     ) -> Option<(Vec<Node>, Vec<Entry>)> {
-        let path = self.node_file(source, node);
+        let path = self.node_file(source, node, account);
         let kept = (fs::read(&path).ok())
             .and_then(|text| serde_json::from_slice::<KeptNode>(&text).ok())
             // A file of another node, renamed by hand, is not this one's.
             .filter(|kept| kept.source == source.to_string() && kept.node.as_deref() == node)
+            .filter(|kept| kept.account.as_deref() == account)
             .filter(|kept| !over(kept.kept_s, now));
         let listing = kept.and_then(|kept| kept.listing.read());
         match listing {
@@ -275,17 +284,18 @@ impl Cache {
         listing
     }
 
-    /// Keeps what a node of a source's tree listed at `now`, unless the cache holds the same and half its life is not
-    /// over, as an item's description is kept.
+    /// Keeps what a node of a source's tree listed for `account` at `now`, unless the cache holds the same and half its
+    /// life is not over, as an item's description is kept.
     pub fn keep_node(
         &self,
         source: &ConfigKey,
         node: Option<&str>,
+        account: Option<&str>,
         nodes: &[Node],
         entries: &[Entry],
         now: SystemTime,
     ) -> Result<(), String> {
-        let path = self.node_file(source, node);
+        let path = self.node_file(source, node, account);
         let listing = KeptListing::of(nodes, entries);
         if let Some(kept) =
             (fs::read(&path).ok()).and_then(|text| serde_json::from_slice::<KeptNode>(&text).ok())
@@ -300,6 +310,7 @@ impl Cache {
             kept_s: seconds(now),
             source: source.to_string(),
             node: node.map(str::to_owned),
+            account: account.map(str::to_owned),
             listing,
         };
         let text = serde_json::to_vec(&kept).map_err(|error| error.to_string())?;
@@ -418,6 +429,9 @@ struct KeptNode {
     kept_s: i64,
     source: String,
     node: Option<String>,
+    /// The account the source listed it for, of a source with accounts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    account: Option<String>,
     listing: KeptListing,
 }
 
@@ -713,29 +727,49 @@ mod tests {
             number: Some((None, 3)),
             released: Some(1_796_000_000),
         }];
-        assert_eq!(cache.node(&source, Some("tags"), now), None);
+        assert_eq!(cache.node(&source, Some("tags"), None, now), None);
         cache
-            .keep_node(&source, Some("tags"), &nodes, &entries, now)
+            .keep_node(&source, Some("tags"), None, &nodes, &entries, now)
             .unwrap();
         assert_eq!(
-            cache.node(&source, Some("tags"), now + 29 * DAY),
+            cache.node(&source, Some("tags"), None, now + 29 * DAY),
             Some((nodes.clone(), entries.clone()))
         );
         // The roots and another node of the source, and the node of another source, are not that node.
-        assert_eq!(cache.node(&source, None, now), None);
-        assert_eq!(cache.node(&source, Some("tag"), now), None);
+        assert_eq!(cache.node(&source, None, None, now), None);
+        assert_eq!(cache.node(&source, Some("tag"), None, now), None);
         assert_eq!(
-            cache.node(&"files".parse().unwrap(), Some("tags"), now),
+            cache.node(&"files".parse().unwrap(), Some("tags"), None, now),
             None
         );
-        cache.keep_node(&source, None, &nodes, &[], now).unwrap();
+        cache
+            .keep_node(&source, None, None, &nodes, &[], now)
+            .unwrap();
         assert_eq!(
-            cache.node(&source, None, now),
+            cache.node(&source, None, None, now),
             Some((nodes.clone(), Vec::new()))
         );
-        assert_eq!(cache.node(&source, Some("tags"), now + 31 * DAY), None);
+        // What one account listed is not what another has, nor what was listed for nobody in particular.
+        assert_eq!(cache.node(&source, Some("tags"), Some("kids"), now), None);
+        cache
+            .keep_node(&source, Some("tags"), Some("kids"), &[], &entries, now)
+            .unwrap();
+        assert_eq!(
+            cache.node(&source, Some("tags"), Some("kids"), now),
+            Some((Vec::new(), entries.clone()))
+        );
+        assert_eq!(cache.node(&source, Some("tags"), Some("family"), now), None);
+        assert_eq!(
+            cache.node(&source, Some("tags"), None, now),
+            Some((nodes.clone(), entries.clone()))
+        );
+        assert_eq!(cache.node(&source, None, Some("kids"), now), None);
+        assert_eq!(
+            cache.node(&source, Some("tags"), None, now + 31 * DAY),
+            None
+        );
         assert!(
-            !cache.node_file(&source, Some("tags")).exists(),
+            !cache.node_file(&source, Some("tags"), None).exists(),
             "a file whose life is over is removed"
         );
     }

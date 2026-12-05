@@ -6,8 +6,11 @@
 //! the provider does not have is answered with [`Error::NotFound`]. An entry is an item of the source, described as
 //! [`Source::get`](crate::source::Source::get) describes it, so that the source's `forms` and `children` take its
 //! identifier. A linked source offers its tree through [`Source::tree`](crate::source::Source::tree).
+//!
+//! Every call names the account it is made for, as the calls of a source do (contract 0.11): the tree of a source
+//! with accounts is the tree of that account, with the nodes and the entries it has.
 
-use crate::types::{Artwork, Error, ItemPage, Page};
+use crate::types::{AccountId, Artwork, Error, ItemPage, Page};
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -42,11 +45,21 @@ pub struct NodePage {
 
 pub trait TreeProvider {
     /// The nodes at the top of the tree.
-    fn roots(&mut self) -> Result<Vec<Node>, Error>;
+    fn roots(&mut self, account: Option<AccountId>) -> Result<Vec<Node>, Error>;
     /// The nodes directly below a node, in the provider's order.
-    fn child_nodes(&mut self, key: String, page: Page) -> Result<NodePage, Error>;
+    fn child_nodes(
+        &mut self,
+        key: String,
+        page: Page,
+        account: Option<AccountId>,
+    ) -> Result<NodePage, Error>;
     /// The entries of a node, in the provider's order.
-    fn entries(&mut self, key: String, page: Page) -> Result<ItemPage, Error>;
+    fn entries(
+        &mut self,
+        key: String,
+        page: Page,
+        account: Option<AccountId>,
+    ) -> Result<ItemPage, Error>;
     /// The entries of a node with a word of their name starting with `prefix`, ignoring case;
     /// [`Error::NotSupported`] when the provider cannot search, and the core then filters the entries it has. The host
     /// asks for one letter at a time, a letter and each of its variants (`L`, then `Ł`); a provider finds a word that
@@ -57,5 +70,6 @@ pub trait TreeProvider {
         key: String,
         prefix: String,
         page: Page,
+        account: Option<AccountId>,
     ) -> Result<ItemPage, Error>;
 }

@@ -342,13 +342,20 @@ impl Podcasts {
 
 impl Source for Podcasts {
     /// The feeds of the configuration, in its order. Listing them starts reading those not read yet.
-    fn roots(&mut self) -> Result<Vec<Item>, Error> {
+    fn roots(
+        &mut self,
+        _account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<Vec<Item>, Error> {
         Ok((0..self.feeds.len())
             .map(|index| self.feed_item(index))
             .collect())
     }
 
-    fn get(&mut self, id: ExternalId) -> Result<Item, Error> {
+    fn get(
+        &mut self,
+        id: ExternalId,
+        _account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<Item, Error> {
         match parse(&id) {
             Some(Id::Feed(key)) => {
                 let index = self.index(key)?;
@@ -359,7 +366,12 @@ impl Source for Podcasts {
         }
     }
 
-    fn children(&mut self, id: ExternalId, page: Page) -> Result<ItemPage, Error> {
+    fn children(
+        &mut self,
+        id: ExternalId,
+        page: Page,
+        _account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<ItemPage, Error> {
         // A page of none would never move on.
         let limit = (page.limit as usize).max(1);
         match parse(&id) {
@@ -411,7 +423,7 @@ impl Source for Podcasts {
                 })
             }
             Some(Id::Episode(..)) => {
-                self.get(id)?;
+                self.get(id, None)?;
                 Ok(ItemPage {
                     items: Vec::new(),
                     next: None,
@@ -421,7 +433,11 @@ impl Source for Podcasts {
         }
     }
 
-    fn forms(&mut self, id: ExternalId) -> Result<Vec<PlayableForm>, Error> {
+    fn forms(
+        &mut self,
+        id: ExternalId,
+        _account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<Vec<PlayableForm>, Error> {
         match parse(&id) {
             Some(Id::Episode(key, guid)) => {
                 let episode = self.episode(key, guid)?;
@@ -432,7 +448,7 @@ impl Source for Podcasts {
                 })])
             }
             Some(Id::Feed(_)) => {
-                self.get(id)?;
+                self.get(id, None)?;
                 Ok(Vec::new())
             }
             None => Err(Error::NotFound),
@@ -440,8 +456,12 @@ impl Source for Podcasts {
     }
 
     /// A feed's or an episode's picture is at its own address, given as its artwork; none is handed over.
-    fn artwork(&mut self, id: ExternalId) -> Result<Picture, Error> {
-        match self.get(id) {
+    fn artwork(
+        &mut self,
+        id: ExternalId,
+        _account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<Picture, Error> {
+        match self.get(id, None) {
             Ok(_) | Err(Error::NotFound) => Err(Error::NotFound),
             Err(error) => Err(error),
         }
@@ -455,7 +475,10 @@ impl Source for Podcasts {
 impl TreeProvider for Podcasts {
     /// The feeds, in the configuration's order. Listing them starts reading those not read yet, as the roots of the
     /// source do.
-    fn roots(&mut self) -> Result<Vec<Node>, Error> {
+    fn roots(
+        &mut self,
+        _account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<Vec<Node>, Error> {
         Ok((0..self.feeds.len())
             .map(|index| {
                 let item = self.feed_item(index);
@@ -470,7 +493,12 @@ impl TreeProvider for Podcasts {
             .collect())
     }
 
-    fn child_nodes(&mut self, key: String, _page: Page) -> Result<NodePage, Error> {
+    fn child_nodes(
+        &mut self,
+        key: String,
+        _page: Page,
+        _account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<NodePage, Error> {
         self.feed_of(&key)?;
         Ok(NodePage {
             nodes: Vec::new(),
@@ -479,9 +507,14 @@ impl TreeProvider for Podcasts {
     }
 
     /// The episodes, as the feed's children are given, with the same cursors.
-    fn entries(&mut self, key: String, page: Page) -> Result<ItemPage, Error> {
+    fn entries(
+        &mut self,
+        key: String,
+        page: Page,
+        _account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<ItemPage, Error> {
         self.feed_of(&key)?;
-        self.children(key, page)
+        self.children(key, page, None)
     }
 
     fn entries_by_prefix(
@@ -489,6 +522,7 @@ impl TreeProvider for Podcasts {
         key: String,
         _prefix: String,
         _page: Page,
+        _account: Option<jukelet_plugin_api::types::AccountId>,
     ) -> Result<ItemPage, Error> {
         self.feed_of(&key)?;
         Err(Error::NotSupported)

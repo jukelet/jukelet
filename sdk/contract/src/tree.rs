@@ -22,10 +22,13 @@ const VISIT_LIMIT: usize = 200;
 /// - Give, when it searches, only entries of the node with a word of their title starting with the prefix, ignoring
 ///   case, and every such entry; or answer `not-supported`.
 /// - Answer `not-found` for a key it does not have.
+/// - Without accounts, answer the same whatever account a call names (contract 0.11). This suite asks the tree of a
+///   source with accounts for nobody in particular; what such a tree does with the account of a call is
+///   [`check_account_of_a_call`], which the tests of a source with accounts run beside this.
 pub fn check(source: &mut dyn Source, unknown: &str) {
-    let roots = tree(source).roots().expect("roots succeeds");
+    let roots = tree(source).roots(None).expect("roots succeeds");
     assert_eq!(
-        tree(source).roots().expect("roots succeeds twice"),
+        tree(source).roots(None).expect("roots succeeds twice"),
         roots,
         "roots is stable"
     );
@@ -82,7 +85,7 @@ pub fn check(source: &mut dyn Source, unknown: &str) {
         for entry in &entries {
             let id = &entry.external;
             assert_eq!(
-                source.get(id.clone()).as_ref(),
+                source.get(id.clone(), None).as_ref(),
                 Ok(entry),
                 "`get` describes '{id}' as the entries of '{key}' did"
             );
@@ -96,20 +99,66 @@ pub fn check(source: &mut dyn Source, unknown: &str) {
         limit: 10,
     };
     assert_eq!(
-        tree(source).child_nodes(unknown.into(), page()),
+        tree(source).child_nodes(unknown.into(), page(), None),
         Err(Error::NotFound),
         "`child-nodes` of an unknown key"
     );
     assert_eq!(
-        tree(source).entries(unknown.into(), page()),
+        tree(source).entries(unknown.into(), page(), None),
         Err(Error::NotFound),
         "`entries` of an unknown key"
     );
-    let searched = tree(source).entries_by_prefix(unknown.into(), "a".into(), page());
+    let searched = tree(source).entries_by_prefix(unknown.into(), "a".into(), page(), None);
     assert!(
         matches!(searched, Err(Error::NotFound | Error::NotSupported)),
         "`entries-by-prefix` of an unknown key: {searched:?}"
     );
+    if source.accounts().expect("accounts succeeds").is_empty() {
+        check_account_of_a_call(source);
+    }
+}
+
+/// Takes the tree of a source through what the contract says of the account of a call (contract 0.11): without
+/// accounts it answers the same whatever account a call names; with accounts it answers `authorisation-needed` to a
+/// call for an account that is not signed in or that the source does not name, and lists the roots of the tree of one
+/// that is, the same twice.
+pub fn check_account_of_a_call(source: &mut dyn Source) {
+    let accounts = source.accounts().expect("accounts succeeds");
+    let stranger = (0..)
+        .map(|n| format!("stranger{n}"))
+        .find(|stranger| accounts.iter().all(|state| state.account != *stranger))
+        .expect("some name is not an account's");
+    if accounts.is_empty() {
+        assert_eq!(
+            tree(source).roots(Some(stranger)),
+            tree(source).roots(None),
+            "the tree of a source without accounts ignores the account of a call"
+        );
+        return;
+    }
+    assert_eq!(
+        tree(source).roots(Some(stranger)),
+        Err(Error::AuthorisationNeeded),
+        "an account the source does not name is not signed in: its tree needs a sign-in"
+    );
+    for state in accounts {
+        let account = &state.account;
+        let roots = tree(source).roots(Some(account.clone()));
+        match state.authorised {
+            false => assert_eq!(
+                roots,
+                Err(Error::AuthorisationNeeded),
+                "the account '{account}' is not signed in: its tree needs a sign-in"
+            ),
+            true => assert_eq!(
+                tree(source).roots(Some(account.clone())).as_ref(),
+                Ok(&roots.unwrap_or_else(|error| {
+                    panic!("the account '{account}' is signed in: the roots of its tree are listed, not {error:?}")
+                })),
+                "the roots of the tree of '{account}' are stable"
+            ),
+        }
+    }
 }
 
 fn tree(source: &mut dyn Source) -> &mut dyn TreeProvider {
@@ -131,11 +180,13 @@ fn check_search(source: &mut dyn Source, key: &str, entries: &[Item]) {
                 cursor: cursor.clone(),
                 limit: 50,
             };
-            let answer = match tree(source).entries_by_prefix(key.into(), prefix.clone(), page) {
-                Err(Error::NotSupported) => return,
-                answer => answer
-                    .unwrap_or_else(|error| panic!("entries of '{key}' by '{prefix}': {error:?}")),
-            };
+            let answer =
+                match tree(source).entries_by_prefix(key.into(), prefix.clone(), page, None) {
+                    Err(Error::NotSupported) => return,
+                    answer => answer.unwrap_or_else(|error| {
+                        panic!("entries of '{key}' by '{prefix}': {error:?}")
+                    }),
+                };
             let next = checked_page(answer, key, 50, &cursor, &mut found);
             match next {
                 Some(next) => cursor = Some(next),
@@ -167,7 +218,7 @@ fn all_nodes(source: &mut dyn Source, key: &str, limit: u32) -> Vec<Node> {
             cursor: cursor.clone(),
             limit,
         };
-        let answer = (tree(source).child_nodes(key.into(), page))
+        let answer = (tree(source).child_nodes(key.into(), page, None))
             .unwrap_or_else(|error| panic!("child nodes of '{key}' at {cursor:?}: {error:?}"));
         assert!(
             answer.nodes.len() <= limit as usize,
@@ -205,7 +256,7 @@ fn all_entries(source: &mut dyn Source, key: &str, limit: u32) -> Vec<Item> {
             cursor: cursor.clone(),
             limit,
         };
-        let answer = (tree(source).entries(key.into(), page))
+        let answer = (tree(source).entries(key.into(), page, None))
             .unwrap_or_else(|error| panic!("entries of '{key}' at {cursor:?}: {error:?}"));
         match checked_page(answer, key, limit, &cursor, &mut entries) {
             Some(next) => cursor = Some(next),

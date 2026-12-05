@@ -52,7 +52,10 @@ impl LocalFiles {
 }
 
 impl TreeProvider for LocalFiles {
-    fn roots(&mut self) -> Result<Vec<Node>, Error> {
+    fn roots(
+        &mut self,
+        _account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<Vec<Node>, Error> {
         let root = self.root()?;
         let folders = self.names_of(&root, true)?;
         let mut roots: Vec<Node> = (folders.into_iter())
@@ -75,7 +78,12 @@ impl TreeProvider for LocalFiles {
     }
 
     /// The cursor is the index of the first node of the page.
-    fn child_nodes(&mut self, key: String, page: Page) -> Result<NodePage, Error> {
+    fn child_nodes(
+        &mut self,
+        key: String,
+        page: Page,
+        _account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<NodePage, Error> {
         let (folder, id) = self.folder_of(&key)?;
         let folders = match id {
             Some(_) => self.names_of(&folder, true)?,
@@ -96,7 +104,12 @@ impl TreeProvider for LocalFiles {
     }
 
     /// The cursor is the index of the first entry of the page.
-    fn entries(&mut self, key: String, page: Page) -> Result<ItemPage, Error> {
+    fn entries(
+        &mut self,
+        key: String,
+        page: Page,
+        _account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<ItemPage, Error> {
         let (folder, id) = self.folder_of(&key)?;
         // Only the page asked for is described, so that a large folder's tags are not all read for one page.
         let files = self.names_of(&folder, false)?;
@@ -108,7 +121,13 @@ impl TreeProvider for LocalFiles {
     }
 
     /// The source does not search: the core filters the entries it has (ADR 0016).
-    fn entries_by_prefix(&mut self, key: String, _: String, _: Page) -> Result<ItemPage, Error> {
+    fn entries_by_prefix(
+        &mut self,
+        key: String,
+        _: String,
+        _: Page,
+        _account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<ItemPage, Error> {
         self.folder_of(&key)?;
         Err(Error::NotSupported)
     }
