@@ -9,6 +9,7 @@ use jukelet_core::message::{
     HOUSEHOLD_WORDS, LISTENING, Language, Message, TIME_ABOUT, TIME_NOW, TIME_UNKNOWN,
     Value as MessageValue,
 };
+use jukelet_core::rules::ModeEnd;
 use jukelet_core::time::Reading;
 use jukelet_core::{
     ANSWER_PRIORITY, Core, Effect, Event, Input, LEFT_KIND, LISTENING_KIND, Output, Setup,
@@ -37,6 +38,10 @@ const BEDTIME_KEY: usize = 7;
 const POLISH_KEY: usize = 8;
 /// A list of steps: the time, then what is left in Polish.
 const STEPS_KEY: usize = 9;
+/// `say.left` of a mode's rule, which compares the household's counter.
+const SCHOOL_KEY: usize = 10;
+/// `say.left` of a rule of another station.
+const KITCHEN_KEY: usize = 11;
 
 /// 2026-12-03 in Warsaw (UTC+1), 12:00.
 const NOON: u64 = 1_796_295_600_000;
@@ -92,11 +97,14 @@ fn document() -> Json {
     json!({
         "schema": 1,
         "outputs": { "speaker": { "plugin": "simulated-output" } },
-        "stations": { "hall": {
-            "output": "speaker/one",
-            "default-profile": "mia",
-            "selectable-profiles": ["mia", "dad"]
-        } },
+        "stations": {
+            "hall": {
+                "output": "speaker/one",
+                "default-profile": "mia",
+                "selectable-profiles": ["mia", "dad"]
+            },
+            "kitchen": { "output": "speaker/two", "default-profile": "dad" }
+        },
         "profiles": {
             "mia": { "name": "Mia", "home": "home", "language": "pl" },
             "dad": { "name": "Tata", "home": "home", "language": "en" }
@@ -132,6 +140,16 @@ fn document() -> Json {
                             { "do": "say.left", "with": { "rule": "stories", "say": { "pl": words()["pl"] } } }
                         ] }
                     },
+                    "school": {
+                        "order": 11,
+                        "action": "say.left",
+                        "with": { "rule": "school-stories", "say": words() }
+                    },
+                    "kitchen": {
+                        "order": 12,
+                        "action": "say.left",
+                        "with": { "rule": "kitchen-stories", "say": words() }
+                    },
                     "polish": {
                         "order": 9,
                         "action": "say.left",
@@ -140,12 +158,22 @@ fn document() -> Json {
                 }
             }
         },
+        "modes": { "school": { "name": "School", "rules": { "school-stories": {
+            "scope": "household",
+            "if": { "counter": "stories", "at-least": 2 },
+            "then": [ { "restrict": { "play": "deny", "items": [WOLF, BEAR] } } ]
+        } } } },
         "rules": {
             "stories": {
                 "scope": "household",
                 "counter": { "name": "stories", "window": "day", "counts": { "items": [WOLF, BEAR] } },
                 "if": { "counter": "stories", "at-least": 5 },
                 "then": [ { "restrict": { "play": "deny", "items": [WOLF, BEAR] } } ]
+            },
+            "kitchen-stories": {
+                "scope": { "station": "kitchen" },
+                "if": { "counter": "stories", "at-least": 4 },
+                "then": [ { "restrict": { "play": "deny", "items": [WOLF] } } ]
             },
             "bedtime": {
                 "scope": { "profile": "mia" },
@@ -195,7 +223,7 @@ fn start(config: &Config) -> Core {
         series: Vec::new(),
         collections: Vec::new(),
         trees: Vec::new(),
-        modes: Vec::new(),
+        modes: config.modes.clone(),
         rules: config.rules.clone(),
     });
     core.step(Input::OutputAttached {
@@ -509,11 +537,11 @@ fn how_many_are_left_names_a_rule_that_counts_to_a_limit() {
             "order": 5, "action": "say.left", "with": { "rule": "nowhere", "say": words() }
         }))),
         [(
-            AT.into(),
+            format!("{AT}.with.rule"),
             "`say.left` names the rule 'nowhere', which there is not".into()
         )]
     );
-    // A rule of the time of day alone keeps no count.
+    // A rule of the time of day alone compares no count, and one under `not` is a count still to reach.
     let mut document = with_left(json!({
         "order": 5, "action": "say.left", "with": { "rule": "evening", "say": words() }
     }));
@@ -522,14 +550,34 @@ fn how_many_are_left_names_a_rule_that_counts_to_a_limit() {
         "if": { "time-between": ["19:00", "07:00"] },
         "then": [ { "restrict": { "play": "deny", "items": [WOLF] } } ]
     });
+    document["rules"]["cartoons"] = json!({
+        "scope": "household",
+        "if": { "not": { "counter": "stories", "at-least": 3 } },
+        "then": [ { "restrict": { "play": "deny", "items": [WOLF] } } ]
+    });
+    document["screens"]["home"]["placements"]["bedtime"]["gestures"]["press"]["with"]["rule"] =
+        json!("cartoons");
+    let none = |rule: &str| {
+        format!(
+            "`say.left` counts down a counter to the count a rule's condition compares it with (`at-least`, not under `not`); the rule '{rule}' compares none"
+        )
+    };
     assert_eq!(
         problems(document),
-        [(
-            AT.into(),
-            "`say.left` counts down a rule's counter to the count its condition compares it with (`at-least`); the rule 'evening' has none"
-                .into()
-        )]
+        [
+            (
+                "screens.home.placements.bedtime.gestures.press.with.rule".into(),
+                none("cartoons")
+            ),
+            (format!("{AT}.with.rule"), none("evening"))
+        ]
     );
+    // A rule left out for a problem of its own has that problem only.
+    let mut broken = self::document();
+    broken["rules"]["stories"]["if"]["at-least"] = json!(-1);
+    let found = problems(broken);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].0.starts_with("rules.stories"), "{found:?}");
 }
 
 #[test]
@@ -584,4 +632,35 @@ fn a_list_of_steps_says_the_answers_in_order_or_none_of_them() {
             step: 1
         })
     )));
+}
+
+/// A mode's rule compares the household's counter (D157): it counts down where the mode is active, and refuses where it
+/// is not; a rule of another station refuses too.
+#[test]
+fn how_many_are_left_of_a_rule_counts_down_only_where_it_binds() {
+    let mut core = start(&config(document()));
+    clock(&mut core, NOON, true);
+    hear(&mut core, WOLF_KEY);
+    assert!(refused(&press(&mut core, SCHOOL_KEY)));
+    core.step(Input::StartMode {
+        station: key("hall"),
+        mode: key("school"),
+        end: ModeEnd::Never,
+    });
+    assert_eq!(
+        said(&press(&mut core, SCHOOL_KEY)),
+        left("Została jeszcze jedna bajka.", Language::Pl)
+    );
+    let outputs = press(&mut core, KITCHEN_KEY);
+    assert!(said(&outputs).is_empty());
+    assert!(refused(&outputs));
+}
+
+/// Before the node read a clock it does not know today's count, which items heard meanwhile join once it does.
+#[test]
+fn how_many_are_left_is_refused_before_a_clock_is_read() {
+    let mut core = start(&config(document()));
+    let outputs = press(&mut core, LEFT_KEY);
+    assert!(said(&outputs).is_empty());
+    assert!(refused(&outputs));
 }

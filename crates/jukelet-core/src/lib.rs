@@ -2139,18 +2139,20 @@ impl Core {
 
     /// "How many are left today?" on the key `key` of a surface of the station `s` (F-ACT-10, D110, D111): how far the
     /// count of the rule's counter for the station's active profile is from the least count its condition compares it
-    /// with, none below nothing, in the household's words for the profile's language: `zero` for nothing left if they
-    /// give it, else the form of the number's plural category, else `other`, with `{left}` the number. A rule that does
-    /// not bind the profile, or words not given in its language, say nothing, and the key is marked as refused.
+    /// with ([`rules::Rule::threshold`]), none below nothing, in the household's words for the profile's language:
+    /// `zero` for nothing left if they give it, else the form of the number's plural category, else `other`, with
+    /// `{left}` for the number. A rule that does not bind the profile on this station (its scope, or a mode not active
+    /// here), words not given in its language, and a node that has not read a clock, whose count of today is not known
+    /// yet, say nothing, and the key is marked as refused.
     fn say_left(&mut self, s: usize, surface: SurfaceId, key: usize, left: &Left) -> Vec<Output> {
         let profile = self.stations[s].active.clone();
         let language = message::Language::of(self.stations[s].active_profile().language.as_deref());
-        let today = self.counters.today(self.clock.now().map(|now| now.date));
-        let rule =
-            (self.rules.iter()).find(|rule| rule.key == left.rule && rule.may_bind(&profile));
-        let words = rule.and_then(|rule| {
+        let date = self.clock.now().map(|now| now.date);
+        let facts = self.facts(s, &profile);
+        let rule = (self.rules.iter()).find(|rule| rule.key == left.rule && rule.binds(&facts));
+        let words = rule.filter(|_| date.is_some()).and_then(|rule| {
             let (counter, least) = rule.threshold()?;
-            let n = least.saturating_sub(today.count(&profile, counter));
+            let n = least.saturating_sub(facts.counts.count(&profile, counter));
             let forms = left.say.get(language.tag())?;
             let zero = forms.zero.as_ref().filter(|_| n == 0);
             let form = match message::plural(language, n) {
@@ -3194,8 +3196,9 @@ impl Core {
             }
             Pressed::Next => self.skip(s, surface, key, 1),
             Pressed::Previous => self.skip(s, surface, key, -1),
-            // What a rule does too, for no rule: a timer that cannot start before the node read a clock marks the key.
+            // "How many are left?", which no rule does.
             Pressed::Command(Command::SayLeft(left)) => self.say_left(s, surface, key, &left),
+            // What a rule does too, for no rule: a timer that cannot start before the node read a clock marks the key.
             Pressed::Command(command) => {
                 let outputs = self.command(s, None, &command);
                 if outputs.iter().any(refuses) {
