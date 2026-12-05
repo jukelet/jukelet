@@ -19,7 +19,9 @@
 //! an account, and the worker ends with the source, after the request that is under way. A sign-in does not wait for the worker: it has a handle of the
 //! client of its own ([`Spotify::with_client`]). What the service said of an item is remembered in memory for
 //! [`library::REMEMBERED`] seconds, so that a list and the items in it are asked for once and described alike, and
-//! is dropped when the account may have changed: at a sign-in, and when tokens are forgotten.
+//! is dropped when the account may have changed: at a sign-in, and when tokens are forgotten. A [`Spotify`] is the
+//! library of one account and ignores the account a call names; [`accounts::Accounts`] has one for each account of
+//! a household and answers a call from the library of the account it names (contract 0.11).
 //!
 //! The source offers its library as a tree too (ADR 0032): a node for each shelf, whose entries are the shelf's
 //! items. It does not search yet.

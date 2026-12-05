@@ -410,6 +410,18 @@ impl World {
         )
     }
 
+    /// The client of an account whose library is at another stand-in of the Web API.
+    fn client_over(&self, account: &str, api: &Host) -> Client {
+        let over = World {
+            api: api.clone(),
+            now: self.now.clone(),
+            limits: self.limits.clone(),
+            store: self.store.clone(),
+            clock_fails: self.clock_fails.clone(),
+        };
+        over.client_of(account)
+    }
+
     fn source(&self) -> Spotify {
         Spotify::answering_at_once(self.client()).with_audiobooks(true)
     }
@@ -1509,7 +1521,7 @@ fn an_answer_that_comes_after_the_account_changed_is_dropped() {
 }
 
 #[test]
-fn a_source_of_several_accounts_says_which_are_signed_in_and_shows_the_default_ones_library() {
+fn a_source_of_several_accounts_says_which_are_signed_in_and_answers_for_the_default_one_unnamed() {
     let world = World::new();
     let clients = || {
         vec![
@@ -1533,7 +1545,7 @@ fn a_source_of_several_accounts_says_which_are_signed_in_and_shows_the_default_o
     family.expires_at = Some(START + 180 * 24 * 60 * 60);
     assert_eq!(source.accounts(), Ok(vec![family, state("kids", false)]));
     assert_eq!(world.api.asked(), [] as [&str; 0]);
-    // The library is the default account's, asked with its token.
+    // A call that names no account is answered from the default account's library, asked with its token.
     let albums = source
         .children("library/albums".into(), first(50), None)
         .unwrap();
@@ -1865,26 +1877,159 @@ fn a_sign_in_begun_again_takes_the_place_of_one_that_is_being_checked() {
     assert!(!source.accounts().unwrap()[0].authorised);
 }
 
-/// What stands until the source heeds the account of a call (contract 0.11): it takes the parameter and answers for
-/// its default account, whatever account is named. This test fails with the change that makes it heed the account,
-/// and is to be replaced by `jukelet_sdk::source::check_account_of_a_call` and
-/// `jukelet_sdk::tree::check_account_of_a_call` for this source, with `BY_ACCOUNT` of the host's cache raised in the
-/// same change, so that listings of the default account that were kept under each account's name are not read as
-/// that account's own.
-#[test]
-fn the_account_of_a_call_is_not_heeded_yet() {
-    let world = World::new();
+/// A stand-in for the service as another account sees it: one saved album, which the first account's service has
+/// too, and nothing else.
+fn service_of_the_kids() -> Host {
+    let api = Host::start();
+    api.at(
+        "/v1/me",
+        Route::One(object!({"id": "madeupkid", "account_id": "madeUpAccount3"})),
+    );
+    api.at(
+        "/v1/me/albums",
+        paged(vec![
+            object!({"added_at": "2026-11-02T10:00:00Z", "album": album(3)}),
+        ]),
+    );
+    api.at(
+        "/v1/albums/madeUpAlbum3",
+        Route::One(with(
+            album(3),
+            "tracks",
+            object!({"items": [], "next": null}),
+        )),
+    );
+    api
+}
+
+/// The source of three accounts: the family's and the kids', signed in at stand-ins of their own, and a guest's,
+/// which is not signed in.
+fn of_three(world: &World, kids: &Host) -> Accounts {
+    let kept = Kept {
+        access: "made-up-access-kids".into(),
+        access_until: START + 100 * REMEMBERED,
+        refresh: "made-up-refresh-kids".into(),
+        signed_in: START,
+        scope: "user-library-read".into(),
+        day_unsure: false,
+        app: None,
+    };
+    (world.store.clone()).save("kids", &kept.to_text()).unwrap();
     let clients = vec![
-        ("kids".to_owned(), world.client_of("kids")),
+        ("kids".to_owned(), world.client_over("kids", kids)),
         (ACCOUNT.to_owned(), world.client_of(ACCOUNT)),
+        ("guest".to_owned(), world.client_of("guest")),
     ];
-    let mut source =
-        Accounts::with(clients, ACCOUNT, random(), Spotify::answering_at_once).expect("the source");
-    let for_nobody = Source::roots(&mut source, None);
-    assert!(for_nobody.is_ok(), "{for_nobody:?}");
+    Accounts::with(clients, ACCOUNT, random(), Spotify::answering_at_once).expect("the source")
+}
+
+#[test]
+fn the_source_of_several_accounts_passes_the_suites_of_the_account_of_a_call() {
+    let world = World::new();
+    let kids = service_of_the_kids();
+    let mut source = of_three(&world, &kids);
+    jukelet_sdk::source::check_account_of_a_call(&mut source);
+    jukelet_sdk::tree::check_account_of_a_call(&mut source);
+    // The roots are the plugin's own shelves: what the suites ask is answered without the service, so an account
+    // that is not signed in is refused before anything is asked.
+    assert_eq!(world.api.asked(), [] as [&str; 0]);
+    assert_eq!(kids.asked(), [] as [&str; 0]);
+}
+
+#[test]
+fn a_call_is_answered_from_the_library_of_the_account_it_names() {
+    let world = World::new();
+    let kids = service_of_the_kids();
+    let mut source = of_three(&world, &kids);
+    let whom = |account: &str| Some(account.to_owned());
+    let albums = |source: &mut Accounts, account: Option<String>| {
+        source
+            .children("library/albums".into(), first(50), account)
+            .map(|page| {
+                (page.items.iter())
+                    .map(|item| item.external.clone())
+                    .collect::<Vec<_>>()
+            })
+    };
+
+    // The shelf of saved albums holds what the account saved, asked with the account's token.
     assert_eq!(
-        Source::roots(&mut source, Some("an-account-it-does-not-have".into())),
-        for_nobody,
-        "the source heeds the account of a call now: run the suites of the account of a call in place of this test"
+        albums(&mut source, whom("kids")),
+        Ok(vec!["spotify:album:madeUpAlbum3".to_owned()])
+    );
+    assert_eq!(world.api.asked(), [] as [&str; 0]);
+    assert_eq!(
+        kids.seen().last().unwrap().header("authorization"),
+        Some("Bearer made-up-access-kids")
+    );
+    let family = albums(&mut source, whom(ACCOUNT)).unwrap();
+    assert_eq!(
+        family,
+        ["spotify:album:madeUpAlbum1", "spotify:album:madeUpAlbum2"]
+    );
+    // A call that names nobody is answered for the default account.
+    assert_eq!(albums(&mut source, None), Ok(family));
+    // The tree is the account's too.
+    let entries = (source.tree().unwrap())
+        .entries("library/albums".into(), first(50), whom("kids"))
+        .unwrap();
+    assert_eq!(titles(&entries.items), ["Made-up Album 3"]);
+
+    // An item that both accounts can read is described alike, each asking its own service; one that an account
+    // cannot read is not found for it, though the other was told of it a moment ago.
+    let third = "spotify:album:madeUpAlbum3";
+    let for_the_kids = source.get(third.into(), whom("kids")).unwrap();
+    assert_eq!(source.get(third.into(), whom(ACCOUNT)), Ok(for_the_kids));
+    assert!(
+        (world.api.asked().iter()).any(|path| path.starts_with("/v1/albums/madeUpAlbum3")),
+        "what the kids' account learnt is not said to the family's: {:?}",
+        world.api.asked()
+    );
+    let first_album = "spotify:album:madeUpAlbum1";
+    assert!(source.get(first_album.into(), whom(ACCOUNT)).is_ok());
+    assert_eq!(
+        source.get(first_album.into(), whom("kids")),
+        Err(Error::NotFound)
+    );
+    assert_eq!(
+        source.forms("spotify:track:madeUpTrack11".into(), whom("kids")),
+        Err(Error::NotFound)
+    );
+
+    // An account that is not signed in, or that the source does not have, needs a sign-in, and the service is
+    // not asked for it.
+    let (before, before_kids) = (world.api.asked().len(), kids.asked().len());
+    for account in ["guest", "nobody"] {
+        assert_eq!(
+            albums(&mut source, whom(account)),
+            Err(Error::AuthorisationNeeded),
+            "{account}"
+        );
+        assert_eq!(
+            source.roots(whom(account)),
+            Err(Error::AuthorisationNeeded),
+            "{account}"
+        );
+        assert_eq!(
+            source.tree().unwrap().roots(whom(account)),
+            Err(Error::AuthorisationNeeded),
+            "{account}"
+        );
+    }
+    assert_eq!(
+        (world.api.asked().len(), kids.asked().len()),
+        (before, before_kids)
+    );
+
+    // An account that signs out needs a sign-in from then on; the other goes on.
+    source.client(ACCOUNT).unwrap().forget().unwrap();
+    assert_eq!(
+        albums(&mut source, whom(ACCOUNT)),
+        Err(Error::AuthorisationNeeded)
+    );
+    assert_eq!(albums(&mut source, None), Err(Error::AuthorisationNeeded));
+    assert_eq!(
+        albums(&mut source, whom("kids")),
+        Ok(vec![third.to_owned()])
     );
 }
