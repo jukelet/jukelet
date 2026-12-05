@@ -335,6 +335,12 @@ enum Kept {
 /// Held while a sign-in is changed in a file.
 static CHANGING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+impl Default for SignIns {
+    fn default() -> Self {
+        Self::in_memory()
+    }
+}
+
 impl SignIns {
     /// In the identity data of the state folder `folder`.
     pub fn in_folder(folder: &Path) -> Self {
