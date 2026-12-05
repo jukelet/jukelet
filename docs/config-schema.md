@@ -969,13 +969,29 @@ profiles:
   and when the service renews what it gave, by reading the file, changing that one entry and writing it whole, so that
   a PIN set meanwhile with `jukeletd pin` stays. A program older than this row does not read a file with `sign_ins`. A
   node without a state folder, as the demo, keeps sign-ins in memory, and they end with it. When the file cannot be
-  written the sign-in holds in memory, and the node's log says so once, and once more when it is kept again.
+  written the sign-in holds in memory; the node's log says so once, and once more when it is kept again, and a notice
+  says so while it lasts.
 - The contract's calls name no account yet, so the Spotify source shows the library of its default account to
   everyone; the other accounts are signed in, kept and reported, and nothing of them is shown. The account's own
   library for each listener comes with the account of a call (row C1).
-- Not built yet: starting a sign-in and the notice of a sign-in that ran out, through the CLI and the API (the rest
-  of row B2, D87), a plugin being told which account a call or a play is for (rows C1 and D1), and the refusal of a
-  second stream on a busy account (row D5).
+- The sign-in of an account goes through the source's plugin (contract 0.10) and is started through the API or the CLI
+  (D87, D180): `account.sign-in.begin` names a source and an account and gives the address to open in a browser and what
+  to bring back from there; `account.sign-in.finish` takes what was brought back, answers `pending` while the source
+  asks its service, and then who signed in or a typed refusal (`not-the-answer`, `not-begun`, `refused-by-service`,
+  `unreachable`). The node keeps nothing of a sign-in and writes nothing that was brought back to its log. `jukelet
+  accounts sign-in <source> <account>` does both steps and reads the pasted address from the terminal, not from the
+  command line, so that it stays out of the shell's history.
+- `account.notices`, and `jukelet accounts notices`, list what a household should know about its accounts: an account
+  that is not signed in (`authorisation-needed`, S-19), a sign-in that runs out within 21 days as far as the source
+  knows (`sign-in-ends-soon`, with the days left; for Spotify 180 days after the sign-in, D175), and a sign-in that the
+  source could not keep (`sign-in-not-kept`). The second needs a synchronised clock; a node whose clock is not gives
+  the other two only.
+- `jukelet accounts spotify-app` walks through the registration of the household's app: the values for the service's
+  dashboard (the redirect address `http://127.0.0.1:8721/jukelet` among them), the client ID, which it checks as it is
+  typed, the list of the app's users, the lines for the configuration, and then a check that the node runs the source
+  with that client ID and redirect address. It ends with the command that signs each account in.
+- Not built yet: a plugin being told which account a call or a play is for (rows C1 and D1), and the refusal of a second
+  stream on a busy account (row D5).
 
 ### Progress as built
 
