@@ -10,6 +10,7 @@ use jukelet_domain::layout::Grid;
 use jukelet_domain::playback::{Accepts, Encoding, Form, NotPlayable, Plan, Scheme, Transformer};
 use jukelet_domain::screen::{Placement, Screen, Target};
 use jukelet_domain::tile::Live;
+use jukelet_domain::tile::{Badge, BadgeKind, Corner};
 use std::collections::BTreeMap;
 
 const DECK: SurfaceId = SurfaceId(1);
@@ -190,6 +191,18 @@ fn lives(outputs: &[Output]) -> Option<[Live; 4]> {
 
 const IDLE: [Live; 4] = [Live::Idle; 4];
 
+/// The badges of each tile the deck was shown.
+fn badges(outputs: &[Output]) -> Option<Vec<Vec<Badge>>> {
+    outputs.iter().find_map(|output| match output {
+        Output::Effect(Effect::ShowTiles {
+            surface: DECK,
+            tiles,
+            ..
+        }) => Some(tiles.iter().map(|tile| tile.badges.clone()).collect()),
+        _ => None,
+    })
+}
+
 fn only(key: usize, live: Live) -> Option<[Live; 4]> {
     let mut lives = IDLE;
     lives[key] = live;
@@ -275,6 +288,32 @@ fn a_local_file_goes_to_a_network_speaker_through_the_file_server() {
 #[test]
 fn what_cannot_be_played_is_refused_with_the_reason_and_marked_on_the_tile() {
     let mut core = with_deck_and_speaker();
+    // The speaker has no client of the album's service: the tile says before a press that the album is unavailable
+    // here (F-OUT-5), as the tile of an item that its source does not have does. A speaker that declares the service
+    // takes the mark away, and one that no longer does brings it back.
+    let unavailable = |outputs: &[Output]| {
+        let badges = badges(outputs).expect("the tiles are shown again");
+        let marked = |key: usize| {
+            badges[key]
+                .iter()
+                .any(|badge| badge.kind == BadgeKind::Unavailable)
+        };
+        (marked(1), marked(2))
+    };
+    let with_service = Accepts {
+        services: vec!["spotify".parse().unwrap()],
+        ..speaker()
+    };
+    let declared = core.step(Input::OutputDeclared {
+        output: living_room(),
+        accepts: with_service,
+    });
+    assert_eq!(unavailable(&declared), (false, false));
+    let again = core.step(Input::OutputDeclared {
+        output: living_room(),
+        accepts: speaker(),
+    });
+    assert_eq!(unavailable(&again), (false, true));
     let not_playable = NotPlayable::ServiceNotSupported {
         service: "spotify".parse().unwrap(),
     };
@@ -534,12 +573,25 @@ fn an_output_that_declares_anew_keeps_what_it_plays() {
     core.step(press(1));
     core.step(report(1, Transport::Playing));
     let nothing = Accepts::default();
+    let declared = core.step(Input::OutputDeclared {
+        output: living_room(),
+        accepts: nothing,
+    });
+    // Nothing is asked of the output; the tiles say that it plays none of the items now (F-OUT-5), and the one that
+    // plays goes on showing that.
+    assert_eq!(events(&declared), []);
+    assert_eq!(declared.len(), 1, "{declared:?}");
     assert_eq!(
-        core.step(Input::OutputDeclared {
-            output: living_room(),
-            accepts: nothing,
-        }),
-        []
+        lives(&declared),
+        Some([Live::Idle, Live::Playing, Live::Idle, Live::Idle])
+    );
+    let unavailable = vec![Badge {
+        kind: BadgeKind::Unavailable,
+        corner: Corner::TopRight,
+    }];
+    assert_eq!(
+        badges(&declared).map(|badges| badges[..3].to_vec()),
+        Some(vec![unavailable; 3])
     );
     assert_eq!(
         core.step(Input::StopRequested {
@@ -647,13 +699,13 @@ fn what_needs_a_connection_that_is_away_is_offline_and_refused_at_once() {
         unreached: vec![missing()],
     });
     // The radio station that needs the internet, and the item whose source is out of reach; the file plays on, and the
-    // album is one the speaker cannot play in any case.
+    // album is one the speaker cannot play in any case, which its tile says with or without the internet.
     assert_eq!(
         badges(&away),
         Some(vec![
             vec![],
             badge(BadgeKind::Offline),
-            vec![],
+            badge(BadgeKind::Unavailable),
             badge(BadgeKind::Offline),
             vec![],
             vec![]

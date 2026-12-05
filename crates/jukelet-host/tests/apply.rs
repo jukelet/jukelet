@@ -204,7 +204,7 @@ fn an_item_that_joins_a_screen_is_asked_of_its_source() {
     assert_eq!(home.apply(&with), Ok(true));
     assert_eq!(
         surface.borrow().image("deck", 0, 0).cloned(),
-        drawn(None, "Kind of Blue", Live::Idle),
+        unavailable("Kind of Blue", Live::Idle),
         "named after its item, as the source names it"
     );
     // As at the start, what a source does not have is no reason to refuse the change.
@@ -445,7 +445,7 @@ fn a_source_that_is_out_of_reach_keeps_the_items_it_described() {
     );
     assert_eq!(
         surface.borrow().image("deck", 0, 2).cloned(),
-        drawn(None, "Kind of Blue", Live::Idle)
+        unavailable("Kind of Blue", Live::Idle)
     );
 }
 
@@ -504,7 +504,7 @@ fn an_item_whose_source_was_out_of_reach_is_asked_for_again() {
     home.node.advance(std::time::Duration::from_secs(1));
     assert_eq!(
         surface.borrow().image("deck", 0, 2).cloned(),
-        drawn(None, "Kind of Blue", Live::Idle)
+        unavailable("Kind of Blue", Live::Idle)
     );
     // An item the source does not have, which it could not say while it was away, is said once (found by the review
     // of C4). It is asked for again only with every item each minute (D20), which says nothing of what did not
@@ -565,7 +565,7 @@ fn items_that_changed_at_their_source_are_seen_within_a_minute() {
     };
     let before = [
         drawn(None, "Radio", Live::Idle),
-        drawn(None, "Kind of Blue", Live::Idle),
+        unavailable("Kind of Blue", Live::Idle),
         unavailable("Missing", Live::Idle),
     ];
     assert_eq!(shown(&surface), before);
@@ -652,7 +652,7 @@ fn an_item_out_of_reach_that_the_minute_finds_missing_is_said_once() {
     );
     assert_eq!(
         home.surface().borrow().image("deck", 0, 2).cloned(),
-        drawn(None, "Kind of Blue", Live::Idle)
+        unavailable("Kind of Blue", Live::Idle)
     );
     home.node.advance(DESCRIBE_AGAIN);
     assert_eq!(home.node.take_log(), Vec::<String>::new());

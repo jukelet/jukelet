@@ -228,7 +228,7 @@ fn s_16_evening_without_internet() {
     assert_eq!(stories_today(&node), 1);
     assert_eq!(
         key(&plugins, ALBUM),
-        drawn(None, "Kind of Blue", Live::Idle)
+        unavailable("Kind of Blue", Live::Idle)
     );
     node.shut_down();
     drop(node);
