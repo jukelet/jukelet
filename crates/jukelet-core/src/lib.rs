@@ -2129,10 +2129,11 @@ impl Core {
         station.navigation.screen(screen).map(Screen::name)
     }
 
-    /// How `item` would be played on `output`, without playing it (ADR 0015): the plan a press would make now, or why
-    /// the output plays none of the forms the item is offered in. The source × output matrix of F-OUT-5 is made of
-    /// these answers. Nothing for an item the core does not know and for an output that is not attached, which has
-    /// declared nothing.
+    /// How `output` plays `item`, of what the two declare alone (ADR 0015): the first of the item's forms that the
+    /// output takes, directly or through a transformer, or why it takes none. The source × output matrix of F-OUT-5 is
+    /// made of these answers. Connections are left out, so the answer changes only when a declaration does: a press
+    /// is refused first while what the item needs is away. Nothing for an item the core does not know and for an
+    /// output that is not attached, which has declared nothing.
     pub fn plan(&self, output: &ConfigKey, item: ItemId) -> Option<Result<Plan, NotPlayable>> {
         self.playback.plan(output, item)
     }
@@ -2141,6 +2142,12 @@ impl Core {
     /// know. A container that is entered and not played has none.
     pub fn forms(&self, item: ItemId) -> Option<&[Form]> {
         self.playback.item(item).map(|known| &known.forms[..])
+    }
+
+    /// Whether a press on `item` opens it: it has entries. The output that does not play such an item whole plays or
+    /// lists its entries instead (D74), so its own forms do not say whether a press on it plays.
+    pub fn opens(&self, item: ItemId) -> bool {
+        (self.playback.item(item)).is_some_and(|known| known.has_children)
     }
 
     /// What an attached output declared that it plays.

@@ -76,6 +76,11 @@ fn missing() -> ItemId {
 
 /// A node with four tiles in a row: a file, a radio station, an album and a deleted file.
 fn node() -> Core {
+    node_of(vec![bookworm(), radio(), album()])
+}
+
+/// The same node, knowing `items`.
+fn node_of(items: Vec<Item>) -> Core {
     let placements = [bookworm().id, radio().id, album().id, missing()]
         .into_iter()
         .enumerate()
@@ -103,7 +108,7 @@ fn node() -> Core {
             "home".parse().unwrap(),
             Screen::new("home".parse().unwrap(), "Start", placements).unwrap(),
         )]),
-        items: vec![bookworm(), radio(), album()],
+        items,
         transformers: vec![Transformer::FileServer, Transformer::StreamProxy],
         behaviours: Default::default(),
         household_slots: Vec::new(),
@@ -125,7 +130,11 @@ fn speaker() -> Accepts {
 }
 
 fn with_deck_and_speaker() -> Core {
-    let mut core = node();
+    attached(node())
+}
+
+/// `core` with the deck and the speaker attached.
+fn attached(mut core: Core) -> Core {
     core.step(Input::SurfaceAttached {
         surface: DECK,
         grid: Grid::new(2, 3).unwrap(),
@@ -339,6 +348,99 @@ fn what_cannot_be_played_is_refused_with_the_reason_and_marked_on_the_tile() {
     let cleared = core.step(press(5));
     assert_eq!(events(&cleared), []);
     assert_eq!(lives(&cleared), Some(IDLE));
+}
+
+/// An album that its source also offers whole, at a service the speaker has no client of, is not judged by that form:
+/// a press on it leads to its entries (D74), so its tile has no mark and the press is not refused. As a track, the
+/// same form is unavailable.
+#[test]
+fn a_container_the_output_does_not_play_whole_is_not_marked_unavailable() {
+    let whole = Item {
+        has_children: true,
+        ..album()
+    };
+    let mut core = node_of(vec![bookworm(), radio(), whole]);
+    core.step(Input::OutputAttached {
+        output: living_room(),
+        accepts: speaker(),
+    });
+    let shown = core.step(Input::SurfaceAttached {
+        surface: DECK,
+        grid: Grid::new(2, 3).unwrap(),
+        name: format!("{:?}", DECK),
+        station: "home".parse().unwrap(),
+    });
+    let badges = badges(&shown).expect("the tiles are shown");
+    assert_eq!(badges[2], [], "the album is entered, not refused");
+    assert_eq!(
+        badges[3].len(),
+        1,
+        "what the source does not have is marked"
+    );
+    assert!(
+        matches!(core.plan(&living_room(), album().id), Some(Err(_))),
+        "the output does not play it whole"
+    );
+    assert!(core.opens(album().id) && !core.opens(radio().id));
+    let pressed = core.step(press(2));
+    assert!(
+        !events(&pressed)
+            .iter()
+            .any(|event| matches!(event, Event::PlayRefused { .. })),
+        "{pressed:?}"
+    );
+    assert_ne!(lives(&pressed), only(2, Live::Refused));
+}
+
+/// What an output plays of an item is said of the two declarations alone: a connection that is away changes what a
+/// press does and the tile's mark, and not the plan, so the matrix made of plans reads the same online and offline.
+#[test]
+fn the_plan_of_an_item_does_not_change_with_the_connections() {
+    // An episode at a service on the internet that the node also keeps as a file: a press takes the file while the
+    // internet is away, and the plan names the form the source prefers all the same.
+    let episode = item(
+        "podcasts",
+        "episode",
+        "Episode",
+        vec![
+            Form::HttpStream {
+                scheme: Scheme::Https,
+                url: "//podcasts.example/episode.mp3".into(),
+                encoding: Encoding::default(),
+                live: false,
+            },
+            Form::LocalFile {
+                path: "kept/episode.mp3".into(),
+                encoding: Encoding::default(),
+            },
+        ],
+    );
+    let mut core = attached(node_of(vec![bookworm(), radio(), album(), episode.clone()]));
+    let plans = |core: &Core| {
+        [bookworm().id, radio().id, album().id, episode.id, missing()]
+            .map(|item| core.plan(&living_room(), item))
+    };
+    let online = plans(&core);
+    assert!(matches!(
+        &online,
+        [
+            Some(Ok(_)),
+            Some(Ok(_)),
+            Some(Err(_)),
+            Some(Ok(Plan {
+                via: Some(Transformer::StreamProxy),
+                ..
+            })),
+            None
+        ]
+    ));
+    core.step(Input::Connectivity {
+        network: true,
+        internet: false,
+        unreached: vec![bookworm().id],
+    });
+    assert_eq!(plans(&core), online);
+    assert_eq!(core.plan(&"elsewhere".parse().unwrap(), radio().id), None);
 }
 
 #[test]
