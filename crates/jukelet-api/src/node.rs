@@ -44,13 +44,14 @@ pub struct Described {
     /// `config.change` and `config.overrides` are refused, and a client need not offer or ask them.
     #[serde(default)]
     pub keeps_changes: bool,
-    /// The sources that the configuration gives accounts, in the order of their names, each with its accounts and
-    /// whether they are signed in (F-SRC-9, F-SRC-10), so that a client says which sign-in is missing.
+    /// The sources whose services ask for a sign-in, in the order of their names: those that the configuration gives
+    /// accounts, each with its accounts and whether they are signed in (F-SRC-9, F-SRC-10), and those that refuse
+    /// for want of a sign-in without any, so that a client says which sign-in is missing.
     #[serde(default)]
     pub sources: Vec<SourceDetails>,
 }
 
-/// A source with accounts, as `node.overview` describes it.
+/// A source whose service asks for a sign-in, as `node.overview` describes it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct SourceDetails {
@@ -58,6 +59,10 @@ pub struct SourceDetails {
     pub source: ConfigKey,
     /// Its accounts, in the order of their keys.
     pub accounts: Vec<AccountDetails>,
+    /// Whether the source last answered a call that it needs a sign-in. While it does and none of `accounts` is
+    /// signed out, the tiles of all its items show "authorisation needed", whoever listens: the source has no
+    /// accounts in the configuration, or reports as signed in an account that its service refuses.
+    pub refuses: bool,
 }
 
 /// An account at a source's service, as `node.overview` describes it.
@@ -74,6 +79,9 @@ pub struct AccountDetails {
     /// "authorisation needed" for the profiles that listen with it, and a press on one plays nothing. An account whose
     /// source has not said yet counts as signed in.
     pub signed_in: bool,
+    /// Whether the source names the account. One it does not name is not signed in and no sign-in mends it: the
+    /// configuration names an account the source does not have, or a source that has no accounts at all.
+    pub known: bool,
 }
 
 /// A station of the node, as `node.overview` describes it.

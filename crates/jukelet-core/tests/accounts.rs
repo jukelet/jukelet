@@ -6,8 +6,10 @@
 use jukelet_core::behaviour::{BehaviourKey, Context, Place, Value};
 use jukelet_core::config::{Config, validate};
 use jukelet_core::rule_log::Reason;
+use jukelet_core::storage::{Record, Write};
 use jukelet_core::{
-    Core, Effect, Event, Input, NeedsSignIn, Output, Refusal, Setup, StationSetup, SurfaceId,
+    Core, Effect, Event, Input, Output, PlayId, Refusal, Setup, SourceSignIns, StationSetup,
+    SurfaceId, Transport,
 };
 use jukelet_domain::id::{ConfigKey, ItemId, Slug};
 use jukelet_domain::item::{Item, ItemType};
@@ -21,6 +23,9 @@ const LULLABY: &str = "itm_0000000000000000000000001a";
 const JAZZ: &str = "itm_0000000000000000000000001b";
 const STORY: &str = "itm_0000000000000000000000000c";
 const GONE: &str = "itm_0000000000000000000000000d";
+const FOLDER: &str = "itm_0000000000000000000000000e";
+const ONE: &str = "itm_0000000000000000000000001e";
+const TWO: &str = "itm_0000000000000000000000002e";
 const LULLABY_KEY: usize = 0;
 const JAZZ_KEY: usize = 1;
 const STORY_KEY: usize = 2;
@@ -113,10 +118,8 @@ fn output() -> ConfigKey {
     key("speaker/one")
 }
 
-/// A node with its speaker and its deck attached; the lullaby and the album of jazz are the service's, the story a
-/// file, and the fourth key names an item of the service that the node was not given.
-fn start(config: &Config) -> Core {
-    let mut core = Core::new(Setup {
+fn setup(config: &Config) -> Setup {
+    Setup {
         stations: vec![StationSetup {
             key: config.stations[0].key.clone(),
             profiles: config.stations[0].profiles.clone(),
@@ -137,9 +140,20 @@ fn start(config: &Config) -> Core {
         series: Vec::new(),
         collections: Vec::new(),
         trees: Vec::new(),
-        modes: Vec::new(),
+        modes: config.modes.clone(),
         rules: config.rules.clone(),
-    });
+    }
+}
+
+/// A node with its speaker and its deck attached; the lullaby and the album of jazz are the service's, the story a
+/// file, and the fourth key names an item of the service that the node was not given.
+fn start(config: &Config) -> Core {
+    start_on(setup(config), 1).0
+}
+
+/// The node of `setup` with its speaker and a deck of `rows` rows of five keys, and what the deck is shown first.
+fn start_on(setup: Setup, rows: u8) -> (Core, Vec<Output>) {
+    let mut core = Core::new(setup);
     core.step(Input::OutputAttached {
         output: output(),
         accepts: Accepts {
@@ -147,26 +161,31 @@ fn start(config: &Config) -> Core {
             ..Accepts::default()
         },
     });
-    core.step(Input::SurfaceAttached {
+    let home = core.step(Input::SurfaceAttached {
         surface: DECK,
-        grid: Grid::new(1, 5).unwrap(),
+        grid: Grid::new(rows, 5).unwrap(),
         name: "deck".into(),
         station: key("hall"),
     });
-    core
+    (core, home)
 }
 
-/// The host says that these accounts of the service are not signed in.
+/// The host says that these accounts of the service are not signed in, and names the items it knows of it.
 fn signed_out(accounts: &[&str]) -> Input {
     Input::Authorisation {
-        needed: match accounts {
-            [] => Vec::new(),
-            accounts => vec![NeedsSignIn {
-                source: key("service"),
-                accounts: accounts.iter().map(|account| slug(account)).collect(),
-                items: vec![id(LULLABY), id(JAZZ), id(GONE)],
-            }],
-        },
+        sources: vec![SourceSignIns {
+            source: key("service"),
+            unsigned: accounts.iter().map(|account| slug(account)).collect(),
+            refuses: false,
+            items: vec![
+                id(LULLABY),
+                id(JAZZ),
+                id(GONE),
+                id(FOLDER),
+                id(ONE),
+                id(TWO),
+            ],
+        }],
     }
 }
 
@@ -381,7 +400,7 @@ fn the_tiles_of_an_account_that_is_not_signed_in_show_the_badge_and_refuse_a_pre
             refused(&outputs),
             Some(&Refusal::AuthorisationNeeded {
                 source: key("service"),
-                account: slug("kids"),
+                account: Some(slug("kids")),
             }),
             "{outputs:?}"
         );
@@ -426,7 +445,7 @@ fn the_tiles_of_an_account_that_is_not_signed_in_show_the_badge_and_refuse_a_pre
     assert!(
         matches!(
             refused(&lullaby),
-            Some(Refusal::AuthorisationNeeded { account, .. }) if *account == slug("family")
+            Some(Refusal::AuthorisationNeeded { account, .. }) if *account == Some(slug("family"))
         ),
         "{lullaby:?}"
     );
@@ -468,9 +487,10 @@ fn a_source_without_accounts_in_the_configuration_waits_for_no_sign_in() {
     let config = config(document());
     let mut core = start(&config);
     let said = core.step(Input::Authorisation {
-        needed: vec![NeedsSignIn {
+        sources: vec![SourceSignIns {
             source: key("files"),
-            accounts: vec![slug("kids")],
+            unsigned: vec![slug("kids")],
+            refuses: false,
             items: vec![id(STORY)],
         }],
     });
@@ -488,5 +508,398 @@ fn the_rule_log_names_the_reason() {
     assert_eq!(
         serde_json::to_value(Reason::AuthorisationNeeded).unwrap(),
         json!("authorisation-needed")
+    );
+}
+
+/// What a step asked the speaker to play.
+fn asked(outputs: &[Output]) -> Option<(PlayId, ItemId)> {
+    outputs.iter().find_map(|output| match output {
+        Output::Effect(Effect::Play { play, item, .. }) => Some((*play, *item)),
+        _ => None,
+    })
+}
+
+fn report(core: &mut Core, play: PlayId, state: Transport) -> Vec<Output> {
+    core.step(Input::TransportChanged {
+        output: output(),
+        play,
+        state,
+    })
+}
+
+/// The item of `play` comes to its end by itself; what came of it.
+fn ends(core: &mut Core, play: PlayId) -> Vec<Output> {
+    core.step(Input::PositionChanged {
+        output: output(),
+        play,
+        elapsed_ms: 59_000,
+        duration_ms: Some(60_000),
+    });
+    report(core, play, Transport::Stopped)
+}
+
+fn switch(core: &mut Core, profile: &str) -> Vec<Output> {
+    core.step(Input::SwitchProfile {
+        station: key("hall"),
+        profile: key(profile),
+    })
+}
+
+fn key_of(outputs: &[Output], label: &str) -> usize {
+    (tiles(outputs).iter())
+        .position(|tile| match (&tile.icon, tile.label.as_str()) {
+            (Some(jukelet_domain::tile::Icon::Emoji(icon)), "") => icon == label,
+            (_, shown) => shown == label,
+        })
+        .unwrap_or_else(|| panic!("no key shows {label}"))
+}
+
+/// The household with a folder of the service on its sixth key, and keys of play and pause, next and "oops" on every
+/// screen.
+fn with_folder() -> Json {
+    let mut document = document();
+    document["screens"]["home"]["placements"]["folder"] = json!({ "order": 6, "item": FOLDER });
+    document["templates"] = json!({ "player": { "slots": {
+        "toggle": { "anchor": "row -1, column 1", "action": "playback.play-pause" },
+        "oops": { "anchor": "row -1, column 2", "action": "playback.oops" },
+        "next": { "anchor": "bottom-right", "action": "playback.next" }
+    } } });
+    document["household"] = json!({ "layout-template": "player" });
+    document
+}
+
+/// The node of [`with_folder`], or of `document`, on a deck of three rows, and the tiles of its home screen.
+fn start_with_folder(document: Json) -> (Core, Vec<Output>) {
+    let config = config(document);
+    let mut setup = setup(&config);
+    let mut folder = track(FOLDER, "Songs", ItemType::Folder);
+    (folder.forms, folder.has_children) = (Vec::new(), true);
+    setup.items.push(folder);
+    start_on(setup, 3)
+}
+
+/// Opens the folder of the service and plays its entry `label`, which the speaker makes audible.
+fn play_entry(core: &mut Core, home: &[Output], label: &str) -> (PlayId, Vec<Output>) {
+    core.step(Input::KeyPressed {
+        surface: DECK,
+        key: key_of(home, "Songs"),
+    });
+    let list = core.step(Input::EntriesListed {
+        surface: DECK,
+        item: id(FOLDER),
+        entries: vec![
+            track(ONE, "One", ItemType::Track),
+            track(TWO, "Two", ItemType::Track),
+        ],
+        released: Default::default(),
+    });
+    let pressed = press(core, key_of(&list, label));
+    let (play, _) = asked(&pressed).expect("the entry is asked to play");
+    report(core, play, Transport::Playing);
+    (play, list)
+}
+
+fn needs(account: &str) -> Refusal {
+    Refusal::AuthorisationNeeded {
+        source: key("service"),
+        account: Some(slug(account)),
+    }
+}
+
+/// The key of play and pause plays nothing that waits for a sign-in: neither the item last asked for, played again
+/// (D19), nor a paused session that goes on. The account is that of whoever the session is, or would be.
+#[test]
+fn play_and_pause_plays_nothing_that_waits_for_a_sign_in() {
+    let (mut core, home) = start_with_folder(with_folder());
+    // The key of play and pause is the first of the last of the three rows, as its slot says.
+    let toggle = 10;
+    // Mia plays the lullaby, and it is stopped: the key would play it again.
+    let (play, _) = asked(&press(&mut core, key_of(&home, "Lullaby"))).unwrap();
+    report(&mut core, play, Transport::Playing);
+    core.step(Input::StopRequested { output: output() });
+    report(&mut core, play, Transport::Stopped);
+
+    core.step(signed_out(&["kids"]));
+    let again = press(&mut core, toggle);
+    assert_eq!(refused(&again), Some(&needs("kids")), "{again:?}");
+    assert!(!played(&again), "{again:?}");
+    // Dad's account is signed in: for him the key plays it again.
+    switch(&mut core, "dad");
+    let again = press(&mut core, toggle);
+    let (play, item) = asked(&again).expect("the lullaby plays again for Dad");
+    assert_eq!(item, id(LULLABY));
+    report(&mut core, play, Transport::Playing);
+
+    // Paused, his session does not go on once his account is signed out, whoever presses the key.
+    press(&mut core, toggle);
+    report(&mut core, play, Transport::Paused);
+    core.step(signed_out(&["family"]));
+    switch(&mut core, "mia");
+    let on = press(&mut core, toggle);
+    assert_eq!(refused(&on), Some(&needs("family")), "{on:?}");
+    assert!(
+        (on.iter()).all(|output| !matches!(
+            output,
+            Output::Effect(Effect::Play { .. } | Effect::Resume { .. })
+        )),
+        "{on:?}"
+    );
+    // Signed in again, it goes on.
+    core.step(signed_out(&[]));
+    let on = press(&mut core, toggle);
+    assert!(
+        (on.iter()).any(|output| matches!(output, Output::Effect(Effect::Resume { .. }))),
+        "{on:?}"
+    );
+}
+
+/// A queue that goes on by itself acts for the session's owner: the next entry does not start while the owner's
+/// account is not signed in, and the queue ends there, as it does at an entry that is offline.
+#[test]
+fn a_queue_does_not_go_on_to_an_entry_that_waits_for_a_sign_in() {
+    let (mut core, home) = start_with_folder(with_folder());
+    let (one, _) = play_entry(&mut core, &home, "One");
+    // Dad is at the deck when Mia's entry ends; it is her account that the next entry needs.
+    switch(&mut core, "dad");
+    core.step(signed_out(&["kids"]));
+    let ended = ends(&mut core, one);
+    assert_eq!(refused(&ended), Some(&needs("kids")), "{ended:?}");
+    assert!(!played(&ended), "{ended:?}");
+    assert!(core.session(&output()).is_none(), "the queue ended");
+
+    // An entry that is offline ends a queue the same way.
+    let (mut core, home) = start_with_folder(with_folder());
+    let (one, _) = play_entry(&mut core, &home, "One");
+    core.step(Input::Connectivity {
+        network: true,
+        internet: true,
+        unreached: vec![id(TWO)],
+    });
+    let ended = ends(&mut core, one);
+    assert_eq!(refused(&ended), Some(&Refusal::Offline), "{ended:?}");
+    assert!(!played(&ended), "{ended:?}");
+}
+
+/// A queue goes on for its owner also on an output that no station plays on any more, and waits for the same sign-in
+/// there.
+#[test]
+fn a_queue_on_an_output_without_a_station_waits_for_the_sign_in_too() {
+    let (mut core, home) = start_with_folder(with_folder());
+    let (one, _) = play_entry(&mut core, &home, "One");
+    // The station moves to another output; what plays on the first goes on there.
+    let config = config(with_folder());
+    let mut moved = setup(&config);
+    moved.stations[0].output = key("speaker/two");
+    let mut folder = track(FOLDER, "Songs", ItemType::Folder);
+    (folder.forms, folder.has_children) = (Vec::new(), true);
+    moved.items.push(folder);
+    core.step(Input::SetupChanged {
+        setup: Box::new(moved),
+    });
+    assert!(core.session(&output()).is_some(), "the session stays");
+    core.step(signed_out(&["kids"]));
+    let ended = ends(&mut core, one);
+    assert_eq!(refused(&ended), Some(&needs("kids")), "{ended:?}");
+    assert!(!played(&ended), "{ended:?}");
+
+    // Signed in, it goes on there.
+    let (mut core, home) = start_with_folder(with_folder());
+    let (one, _) = play_entry(&mut core, &home, "One");
+    let mut moved = setup(&config);
+    moved.stations[0].output = key("speaker/two");
+    core.step(Input::SetupChanged {
+        setup: Box::new(moved),
+    });
+    let ended = ends(&mut core, one);
+    assert_eq!(
+        asked(&ended).map(|(_, item)| item),
+        Some(id(TWO)),
+        "{ended:?}"
+    );
+}
+
+/// The account is the session owner's, whoever pressed: "next" moves the owner's queue on, and "oops" gives the
+/// session that a press replaced back to its owner.
+#[test]
+fn next_and_oops_ask_for_the_account_of_the_session_s_owner() {
+    // Mia's queue plays; Dad, whose account is signed in, presses next while hers is not.
+    let (mut core, home) = start_with_folder(with_folder());
+    play_entry(&mut core, &home, "One");
+    let dad = switch(&mut core, "dad");
+    core.step(signed_out(&["kids"]));
+    let next = press(&mut core, key_of(&dad, "⏭"));
+    assert_eq!(refused(&next), Some(&needs("kids")), "{next:?}");
+    assert!(!played(&next), "{next:?}");
+    // The other way round, his account does not matter to her queue.
+    core.step(signed_out(&["family"]));
+    let next = press(&mut core, key_of(&dad, "⏭"));
+    assert_eq!(
+        asked(&next).map(|(_, item)| item),
+        Some(id(TWO)),
+        "{next:?}"
+    );
+
+    // Dad's press replaces what Mia plays; "oops" would give it back to her, and needs her account.
+    let (mut core, home) = start_with_folder(with_folder());
+    play_entry(&mut core, &home, "One");
+    let dad = switch(&mut core, "dad");
+    let (jazz, _) = asked(&press(&mut core, key_of(&dad, "Jazz"))).expect("Dad plays the album");
+    report(&mut core, jazz, Transport::Playing);
+    core.step(signed_out(&["kids"]));
+    let oops = press(&mut core, key_of(&dad, "⏪"));
+    assert_eq!(refused(&oops), Some(&needs("kids")), "{oops:?}");
+    assert!(!played(&oops), "{oops:?}");
+    core.step(signed_out(&["family"]));
+    let oops = press(&mut core, key_of(&dad, "⏪"));
+    assert_eq!(
+        asked(&oops).map(|(_, item)| item),
+        Some(id(ONE)),
+        "{oops:?}"
+    );
+}
+
+/// The favourite records of a step.
+fn favourites_kept(outputs: &[Output]) -> Vec<Record> {
+    (outputs.iter())
+        .filter_map(|output| match output {
+            Output::Effect(Effect::Store { batch }) => Some(batch),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|write| match write {
+            Write::Put {
+                collection,
+                key,
+                value,
+            } if collection == "favourites" => Some(Record {
+                key: key.clone(),
+                value: value.clone(),
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
+/// After a restart the host does not know where a favourite came from until its source lists it again; the favourite's
+/// record says it, so that the item waits for the sign-in all the same. A record written before records named
+/// sources names none, and waits for none.
+#[test]
+fn a_favourite_keeps_its_source_across_a_restart() {
+    let (mut core, home) = start_with_folder(with_folder());
+    core.step(signed_out(&[]));
+    play_entry(&mut core, &home, "One");
+    let marked = core.step(Input::SetFavourite {
+        profile: key("mia"),
+        item: id(ONE),
+        favourite: true,
+    });
+    let records = favourites_kept(&marked);
+    assert_eq!(records.len(), 1, "{marked:?}");
+    let kept: Json = serde_json::from_slice(&records[0].value).unwrap();
+    assert_eq!(kept["source"], json!("service"));
+    // The story is of a source that asks for no sign-in: its record names none.
+    let story = core.step(Input::SetFavourite {
+        profile: key("mia"),
+        item: id(STORY),
+        favourite: true,
+    });
+    let kept: Json = serde_json::from_slice(&favourites_kept(&story)[0].value).unwrap();
+    assert_eq!(kept.get("source"), None);
+
+    // Restarted, with the entry on a key and a host that names none of the service's items.
+    let mut document = with_folder();
+    document["screens"]["home"]["placements"]["one"] =
+        json!({ "order": 7, "item": ONE, "label": "One" });
+    let (mut core, _) = start_with_folder(document);
+    core.step(Input::Restored {
+        collection: "favourites".into(),
+        records,
+    });
+    let said = core.step(Input::Authorisation {
+        sources: vec![SourceSignIns {
+            source: key("service"),
+            unsigned: vec![slug("kids")],
+            refuses: false,
+            items: Vec::new(),
+        }],
+    });
+    let one = key_of(&said, "One");
+    assert_eq!(
+        badges(&said)[one],
+        Some(BadgeKind::AuthorisationNeeded),
+        "the favourite's record names its source"
+    );
+    let pressed = press(&mut core, one);
+    assert_eq!(refused(&pressed), Some(&needs("kids")), "{pressed:?}");
+    assert!(!played(&pressed), "{pressed:?}");
+}
+
+/// A source that refuses whatever account is asked for makes all its items wait, for everyone: it has no accounts in
+/// the configuration, or reports as signed in an account that its service refuses.
+#[test]
+fn a_source_that_refuses_without_naming_an_account_makes_all_its_items_wait() {
+    let config = config(document());
+    let mut core = start(&config);
+    let refusing = |source: &str, items: Vec<ItemId>| Input::Authorisation {
+        sources: vec![SourceSignIns {
+            source: key(source),
+            unsigned: Vec::new(),
+            refuses: true,
+            items,
+        }],
+    };
+    // The files have no accounts at all.
+    let said = core.step(refusing("files", vec![id(STORY)]));
+    assert_eq!(
+        badges(&said)[STORY_KEY],
+        Some(BadgeKind::AuthorisationNeeded)
+    );
+    let story = press(&mut core, STORY_KEY);
+    assert_eq!(
+        refused(&story),
+        Some(&Refusal::AuthorisationNeeded {
+            source: key("files"),
+            account: None,
+        }),
+        "{story:?}"
+    );
+    assert!(!played(&story), "{story:?}");
+    // The service says that its accounts are signed in, and refuses: Mia and Dad both wait.
+    let said = core.step(refusing("service", vec![id(LULLABY), id(JAZZ)]));
+    assert_eq!(
+        badges(&said)[LULLABY_KEY],
+        Some(BadgeKind::AuthorisationNeeded)
+    );
+    assert_eq!(badges(&said)[STORY_KEY], None, "the files answer again");
+    let dad = press(&mut core, DAD_KEY);
+    assert_eq!(badges(&dad)[JAZZ_KEY], Some(BadgeKind::AuthorisationNeeded));
+}
+
+/// The account is chosen in the station's active mode: a mode's values are above the household's and the profile's
+/// (rung 10 of ADR 0010), for the tile and for the press alike.
+#[test]
+fn a_mode_can_name_the_account() {
+    let mut document = document();
+    document["modes"] = json!({ "evening": {
+        "name": "Evening",
+        "behaviours": { "core.account.service": "family" }
+    } });
+    let config = config(document);
+    let mut core = start(&config);
+    let out = core.step(signed_out(&["kids"]));
+    assert_eq!(
+        badges(&out)[LULLABY_KEY],
+        Some(BadgeKind::AuthorisationNeeded)
+    );
+    let evening = core.step(Input::StartMode {
+        station: key("hall"),
+        mode: key("evening"),
+        end: jukelet_core::rules::ModeEnd::Never,
+    });
+    assert_eq!(badges(&evening)[LULLABY_KEY], None, "{evening:?}");
+    let lullaby = press(&mut core, LULLABY_KEY);
+    assert!(
+        played(&lullaby) && refused(&lullaby).is_none(),
+        "{lullaby:?}"
     );
 }

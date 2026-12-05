@@ -59,7 +59,10 @@ rules:
   stories-a-day:
     scope: { profile: family }
     template: daily-count-limit
-    with: { limit: 2, grace: 0s, items: [ { source: catalogue, path: sam } ] }
+    with:
+      limit: 2
+      grace: 0s
+      items: [ { source: catalogue, path: sam }, { source: streaming, path: songs/1 } ]
 "#;
 
 /// A clock that stands at 2026-12-03 12:00 UTC, synchronised, so that the limit counts its day.
@@ -139,7 +142,12 @@ fn refused_for(events: &[Event], account: &str) -> bool {
                     account: named,
                 },
             ..
-        } => source.to_string() == "streaming" && named.as_str() == account,
+        } => {
+            source.to_string() == "streaming"
+                && named
+                    .as_ref()
+                    .is_some_and(|named| named.as_str() == account)
+        }
         _ => false,
     })
 }
@@ -189,7 +197,11 @@ fn s_19_authorisation_expired() {
     // Signed in, the service plays as anything does, and the API says so.
     assert_eq!(key(&plugins, TUNE), drawn(None, "Tune", Live::Idle));
     assert!(played(&press(&mut node, &plugins, TUNE)));
-    let account = |account: &str, label: &str, default: bool, signed_in: bool| json!({ "account": account, "label": label, "default": default, "signed-in": signed_in });
+    let account = |account: &str, label: &str, default: bool, signed_in: bool| {
+        json!({
+            "account": account, "label": label, "default": default, "signed-in": signed_in, "known": true,
+        })
+    };
     let streaming = |family: bool, kids: bool| {
         json!([{
             "source": "streaming",
@@ -197,6 +209,7 @@ fn s_19_authorisation_expired() {
                 account("family", "The family's plan", true, family),
                 account("kids", "kids", false, kids),
             ],
+            "refuses": false,
         }])
     };
     assert_eq!(accounts(&node), streaming(true, true));
@@ -240,6 +253,9 @@ fn s_19_authorisation_expired() {
         said(&node, SONG),
         "First song, cannot be played, authorisation needed"
     );
+
+    // The limit counts the service's song with the stories, and the press that played nothing did not count.
+    assert_eq!(stories_today(&node), 0);
 
     // Files, radio, rules and limits work as before: two stories are heard and counted, the third is the limit's to
     // refuse, and the radio plays.
@@ -289,7 +305,24 @@ fn s_19_authorisation_expired() {
         ["the account 'family' of the source 'streaming' is signed in again: its tiles play again"]
     );
     assert_eq!(accounts(&node), streaming(true, true));
-    assert_eq!(key(&plugins, SONG), drawn(None, "First song", Live::Idle));
     assert_eq!(key(&plugins, SONGS), drawn(None, "Songs", Live::Idle));
-    assert!(played(&press(&mut node, &plugins, SONG)));
+    assert!(!said(&node, SONG).contains("authorisation needed"));
+    // The song is under the day's limit, which the stories used up: it is the limit's to refuse now, and the count is
+    // what the stories made it.
+    let song = press(&mut node, &plugins, SONG);
+    assert!(
+        (song.iter()).any(|event| matches!(
+            event,
+            Event::PlayRefused {
+                reason: Refusal::Restricted { .. },
+                ..
+            }
+        )) && !played(&song),
+        "{song:?}"
+    );
+    assert_eq!(stories_today(&node), 2);
+    // What the limit does not hold plays.
+    press(&mut node, &plugins, SONGS);
+    assert_eq!(said(&node, (0, 2)), "Second song");
+    assert!(played(&press(&mut node, &plugins, (0, 2))));
 }

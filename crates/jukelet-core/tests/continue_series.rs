@@ -578,6 +578,48 @@ fn after_a_restart_the_series_plays_from_the_list_kept_before_its_source_answers
     assert_eq!((item, from), (episode(2), 0));
 }
 
+/// The entries of a list that is kept are of the source the series' recipe names: after a restart, before the host
+/// has listed anything, an entry waits for the sign-in of its source as any item of it does (F-SRC-9).
+#[test]
+fn after_a_restart_a_kept_entry_waits_for_the_sign_in_of_the_series_source() {
+    let (_, series) = start_with(json!({}), (1..=3).map(entry).collect(), &[]);
+    let with_accounts = json!({ "sources": { "files": { "accounts": { "home": {} } } } });
+    let mut core = Core::new(setup(&config_with(with_accounts)));
+    core.step(Input::Restored {
+        collection: SERIES.into(),
+        records: series,
+    });
+    attach(&mut core);
+    // The host names no item of the source: it has listed none in this run.
+    let signed_out = |unsigned: Vec<Slug>| Input::Authorisation {
+        sources: vec![jukelet_core::SourceSignIns {
+            source: key("files"),
+            unsigned,
+            refuses: false,
+            items: Vec::new(),
+        }],
+    };
+    core.step(signed_out(vec!["home".parse().unwrap()]));
+    let pressed = press(&mut core);
+    assert_eq!(asked(&pressed), None, "{pressed:?}");
+    assert!(
+        pressed.iter().any(|output| matches!(
+            output,
+            Output::Event(Event::PlayRefused {
+                item,
+                reason: jukelet_core::Refusal::AuthorisationNeeded { source, account },
+                ..
+            }) if *item == episode(1) && *source == key("files")
+                && account.as_ref().is_some_and(|account| account.as_str() == "home")
+        )),
+        "{pressed:?}"
+    );
+    // Signed in again, the kept episode plays.
+    core.step(signed_out(Vec::new()));
+    let (_, item, _) = asked(&press(&mut core)).expect("the kept episode plays");
+    assert_eq!(item, episode(1));
+}
+
 #[test]
 fn an_entry_the_output_cannot_play_or_the_profile_does_not_see_is_passed_over() {
     // Episode 2 is over HTTPS only, which the speaker does not play; episode 3 is hidden from Mia.

@@ -13,6 +13,10 @@
             "description": "Whether it is the account of those for whom nothing names another.",
             "type": "boolean"
           },
+          "known": {
+            "description": "Whether the source names the account. One it does not name is not signed in and no sign-in mends it: the\nconfiguration names an account the source does not have, or a source that has no accounts at all.",
+            "type": "boolean"
+          },
           "label": {
             "description": "What people call it: the configuration's label, or its key.",
             "type": "string"
@@ -26,7 +30,8 @@
           "account",
           "label",
           "default",
-          "signed-in"
+          "signed-in",
+          "known"
         ],
         "type": "object"
       },
@@ -265,7 +270,7 @@
           },
           "sources": {
             "default": [],
-            "description": "The sources that the configuration gives accounts, in the order of their names, each with its accounts and\nwhether they are signed in (F-SRC-9, F-SRC-10), so that a client says which sign-in is missing.",
+            "description": "The sources whose services ask for a sign-in, in the order of their names: those that the configuration gives\naccounts, each with its accounts and whether they are signed in (F-SRC-9, F-SRC-10), and those that refuse\nfor want of a sign-in without any, so that a client says which sign-in is missing.",
             "items": {
               "$ref": "#/components/schemas/SourceDetails"
             },
@@ -2159,7 +2164,7 @@
       },
       "SourceDetails": {
         "additionalProperties": false,
-        "description": "A source with accounts, as `node.overview` describes it.",
+        "description": "A source whose service asks for a sign-in, as `node.overview` describes it.",
         "properties": {
           "accounts": {
             "description": "Its accounts, in the order of their keys.",
@@ -2168,13 +2173,18 @@
             },
             "type": "array"
           },
+          "refuses": {
+            "description": "Whether the source last answered a call that it needs a sign-in. While it does and none of `accounts` is\nsigned out, the tiles of all its items show \"authorisation needed\", whoever listens: the source has no\naccounts in the configuration, or reports as signed in an account that its service refuses.",
+            "type": "boolean"
+          },
           "source": {
             "type": "string"
           }
         },
         "required": [
           "source",
-          "accounts"
+          "accounts",
+          "refuses"
         ],
         "type": "object"
       },
