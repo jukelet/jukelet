@@ -23,7 +23,7 @@ use jukelet_plugin_podcasts::{Feed, Podcasts};
 use jukelet_plugin_radio::{RADIO_BROWSER, Radio, Station};
 use jukelet_plugin_simulators::{SimulatedOutput, VirtualSurface};
 use jukelet_plugin_sonos::Sonos;
-use jukelet_plugin_spotify::accounts::Accounts;
+use jukelet_plugin_spotify::accounts::{Account as SpotifyAccount, Accounts};
 use jukelet_plugin_spotify::client::Client;
 use jukelet_plugin_spotify::limits::Limits;
 use jukelet_plugin_spotify::sign_in::{App, Hosts, REDIRECT};
@@ -60,6 +60,12 @@ pub struct Linked {
     spotify_apps: RefCell<HashMap<String, Limits>>,
     /// Whether the system's clock is never to be trusted (ADR 0018), as the node is told.
     untrusted_clock: bool,
+    /// The accounts of the Spotify sources, by the key of the source and of the account, each with the app it
+    /// was made for. A source is made again whenever its part of the configuration changes, while the one before
+    /// may still be answering: an account that stays is given to the new source as it is, with its one client,
+    /// the tokens its store did not take and a sign-in under way. Two clients of one account would each renew
+    /// with the refresh token the other had just spent.
+    spotify_accounts: RefCell<HashMap<(String, String), (App, SpotifyAccount)>>,
 }
 
 /// The sign-ins of the accounts of one source, as the Spotify plugin keeps the tokens of an account.
@@ -204,8 +210,21 @@ impl Linked {
             use jukelet_host::clock::Clock as _;
             clock.read().synchronised
         });
-        let clients: Vec<(String, Client)> = (instance.accounts.keys())
+        let mut known = self.spotify_accounts.borrow_mut();
+        // An account the configuration no longer names for the source is not kept here: named again later, it
+        // is a new one. What the store keeps of its sign-in is not touched.
+        let of_source = key.to_string();
+        known.retain(|(source, account), _| {
+            *source != of_source
+                || (instance.accounts.keys()).any(|named| named.as_str() == account)
+        });
+        let accounts: Vec<(String, SpotifyAccount)> = (instance.accounts.keys())
             .map(|account| {
+                let named = (key.to_string(), account.to_string());
+                // The account as it is, unless it was made for another app: tokens are an app's.
+                if let Some((_, account)) = known.get(&named).filter(|(of, _)| *of == app) {
+                    return (named.1, account.clone());
+                }
                 let client = Client::new(
                     app.clone(),
                     Hosts::default(),
@@ -219,13 +238,15 @@ impl Linked {
                     limits.clone(),
                 )
                 .sure_when(sure.clone());
-                (account.to_string(), client)
+                let account = SpotifyAccount::new(client);
+                known.insert(named.clone(), (app.clone(), account.clone()));
+                (named.1, account)
             })
             .collect();
         // The random bytes of a sign-in's proof key and state are the system's.
         let random: jukelet_plugin_spotify::accounts::Random =
             Arc::new(|bytes: &mut [u8]| jukelet_host::identity::random(bytes));
-        let source = Accounts::new(clients, default.as_str(), random)?.with_audiobooks(audiobooks);
+        let source = Accounts::new(accounts, default.as_str(), random)?.with_audiobooks(audiobooks);
         Ok(Box::new(source))
     }
 
@@ -344,12 +365,8 @@ fn changed(
 }
 
 impl Plugins for Linked {
-    /// `local-files` with `settings: { roots: [<folder>] }`. One folder for now. `radio`, with the optional settings
-    /// `stations: [{ key, name, url }]` and `directory`: `true` (without it), `false`, or the address of a
-    /// radio-browser server; the directory is read with the node's HTTPS client (ADR 0031). `podcasts`, with the
-    /// settings `feeds: [{ key, url, name }]`, `name` optional, and the optional `every`, how often a feed is read
-    /// again, as `30m` or `2h` (`1h` without it); the feeds are read with the node's HTTPS client too, with the larger
-    /// limits of a feed.
+    /// The source of an instance: `spotify`, which has the accounts of its instance and keeps their sign-ins
+    /// under its key ([`Linked::spotify`]), or one of the sources that are made of their settings alone.
     fn source_of(
         &self,
         key: &ConfigKey,
@@ -361,6 +378,12 @@ impl Plugins for Linked {
         }
     }
 
+    /// `local-files` with `settings: { roots: [<folder>] }`. One folder for now. `radio`, with the optional settings
+    /// `stations: [{ key, name, url }]` and `directory`: `true` (without it), `false`, or the address of a
+    /// radio-browser server; the directory is read with the node's HTTPS client (ADR 0031). `podcasts`, with the
+    /// settings `feeds: [{ key, url, name }]`, `name` optional, and the optional `every`, how often a feed is read
+    /// again, as `30m` or `2h` (`1h` without it); the feeds are read with the node's HTTPS client too, with the larger
+    /// limits of a feed.
     fn source(&self, plugin: &Slug, settings: &Settings) -> Result<Box<dyn Source>, String> {
         match plugin.as_str() {
             "spotify" => Err("the source 'spotify' is made with its accounts".into()),
@@ -896,7 +919,7 @@ mod tests {
 
     #[test]
     fn the_spotify_source_has_the_accounts_of_the_configuration_and_their_kept_sign_ins() {
-        use jukelet_plugin_api::source::AccountState;
+        use jukelet_plugin_api::source::{AccountState, AuthError};
         let folder = std::env::temp_dir().join(format!("jukelet-spotify-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         let plugins = Linked::keeping(Some(&folder));
@@ -953,6 +976,46 @@ mod tests {
                 .starts_with("https://accounts.spotify.com/authorize?")
         );
         assert_ne!(again.begin_auth("family".into()).unwrap().open, begun.open);
+        let _ = std::fs::remove_dir_all(&folder);
+
+        // The source is made again when its accounts change in the configuration. An account that stays is the
+        // same account to both: a sign-in begun with the earlier source is finished with the later one, and one
+        // begun with the later takes the place of it for the earlier, which may still be answering.
+        let plugins = Linked::keeping(Some(&folder));
+        let mut before = plugins.source_of(&key, &instance(written.clone())).unwrap();
+        let begun = before.begin_auth("family".into()).unwrap();
+        let mut more = written.clone();
+        more["accounts"]["guests"] = serde_json::json!({});
+        let mut after = plugins.source_of(&key, &instance(more)).unwrap();
+        assert_eq!(after.accounts().unwrap().len(), 3);
+        let nonce = (begun.open.split_once("state=").unwrap().1)
+            .split('&')
+            .next()
+            .unwrap();
+        let other_state = format!("{REDIRECT}?code=made-up&state=x{nonce}");
+        assert!(matches!(
+            after.continue_auth("family".into(), other_state.clone()),
+            Err(AuthError::NotTheAnswer(_))
+        ));
+        after.begin_auth("family".into()).unwrap();
+        let denied = format!("{REDIRECT}?error=access_denied&state={nonce}");
+        assert!(matches!(
+            before.continue_auth("family".into(), denied),
+            Err(AuthError::NotTheAnswer(_))
+        ));
+        // Signed out with one, the account is signed out for the other; an account the configuration no longer
+        // names, or one of another app, is not the account it was.
+        (SignIns::in_folder(&folder).save("music", "kids", &kept.to_text())).unwrap();
+        assert!(before.accounts().unwrap()[1].authorised);
+        assert_eq!(after.end_auth("kids".into()), Ok(()));
+        assert!(!before.accounts().unwrap()[1].authorised);
+        let mut other_app = written.clone();
+        other_app["settings"]["client-id"] = "fedcba9876543210fedcba9876543210".into();
+        let mut other = plugins.source_of(&key, &instance(other_app)).unwrap();
+        assert_eq!(
+            other.continue_auth("family".into(), other_state),
+            Err(AuthError::NotBegun)
+        );
         let _ = std::fs::remove_dir_all(&folder);
 
         // A node without a state folder keeps a sign-in in its memory, and says of every account that is signed
