@@ -34,6 +34,11 @@ pub trait Network: Send + Sync + 'static {
     fn search(&self) -> Result<BTreeSet<String>, String>;
     fn describe(&self, host: &str) -> Result<Description, Failed>;
     fn play_uri(&self, host: &str, uri: &str, metadata: &str) -> Result<(), Failed>;
+    /// Empties the queue of the speaker at `host`, whose UDN is `udn`, puts an item of a service into it and plays
+    /// the queue.
+    fn play_queue(&self, host: &str, udn: &str, uri: &str, metadata: &str) -> Result<(), Failed>;
+    /// The type the speaker has for the Spotify service; none when it offers no such service.
+    fn spotify_type(&self, host: &str) -> Result<Option<u32>, Failed>;
     fn stop(&self, host: &str) -> Result<(), Failed>;
     fn pause(&self, host: &str) -> Result<(), Failed>;
     fn resume(&self, host: &str) -> Result<(), Failed>;
@@ -70,6 +75,12 @@ impl Network for Lan {
     }
     fn play_uri(&self, host: &str, uri: &str, metadata: &str) -> Result<(), Failed> {
         speaker::play_uri(host, uri, metadata)
+    }
+    fn play_queue(&self, host: &str, udn: &str, uri: &str, metadata: &str) -> Result<(), Failed> {
+        speaker::play_queue(host, udn, uri, metadata)
+    }
+    fn spotify_type(&self, host: &str) -> Result<Option<u32>, Failed> {
+        speaker::spotify_type(host)
     }
     fn stop(&self, host: &str) -> Result<(), Failed> {
         speaker::stop(host)
@@ -257,14 +268,23 @@ impl Searcher {
     }
 }
 
+/// What a speaker is handed to play.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Handed {
+    /// A stream at a URI the speaker fetches, with its DIDL-Lite metadata.
+    Stream { uri: String, metadata: String },
+    /// An item of the Spotify service, by the service's own URI. The speaker plays it with its own client of the
+    /// service and the account it holds there: it is put into the speaker's queue and the queue is played.
+    Spotify { uri: String },
+}
+
 /// What the plugin is asked to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     Play {
         device: String,
         play: u64,
-        uri: String,
-        metadata: String,
+        handed: Handed,
         /// The item's title, which the speaker says back until a station names what it plays.
         title: String,
         /// Where to start, in milliseconds; 0 from the beginning.
@@ -315,8 +335,16 @@ pub enum Report {
 /// A request a speaker was given.
 struct Active {
     play: u64,
-    /// The URI the speaker was handed; a speaker that plays another has been given something else.
+    /// The URI the speaker's transport was handed: a stream's, or that of the speaker's queue. A speaker that
+    /// plays another has been given something else.
     uri: String,
+    /// What the URI of the track the speaker plays contains, for one item of a service in its queue: a queue that
+    /// plays another track was filled by someone else.
+    track: Option<String>,
+    /// What was handed over, to hand it over once more.
+    handed: Handed,
+    /// Whether the request was handed over a second time already.
+    again: bool,
     reported: Option<Transport>,
     /// When the speaker was handed the request.
     since: Instant,
@@ -380,6 +408,8 @@ pub struct Worker {
     refused: BTreeMap<String, (Instant, u32)>,
     /// Whether the groups changed since the last search.
     regrouped: bool,
+    /// The type each speaker has for the Spotify service, by its host, once it said.
+    spotify_types: BTreeMap<String, u32>,
 }
 
 impl Worker {
@@ -396,6 +426,7 @@ impl Worker {
             subscriptions: BTreeMap::new(),
             refused: BTreeMap::new(),
             regrouped: false,
+            spotify_types: BTreeMap::new(),
         }
     }
 
@@ -463,8 +494,7 @@ impl Worker {
             Command::Play {
                 device,
                 play,
-                uri,
-                metadata,
+                handed,
                 title,
                 start_ms,
             } => {
@@ -479,11 +509,22 @@ impl Worker {
                 let Some(host) = self.host(&device) else {
                     return self.ended(device, play, "the speaker is gone".into());
                 };
-                match self.network.play_uri(&host, &uri, &metadata) {
-                    Ok(()) => {
+                // An item of a service that the speaker did not take is handed over once more, at once: a speaker
+                // that has just refused something may refuse what comes next.
+                let service = matches!(handed, Handed::Spotify { .. });
+                let mut taken = self.hand(&device, &host, &handed, &title);
+                let again = service && taken.is_err();
+                if again {
+                    taken = self.hand(&device, &host, &handed, &title);
+                }
+                match taken {
+                    Ok((uri, track)) => {
                         let active = Active {
                             play,
                             uri,
+                            track,
+                            handed,
+                            again,
                             reported: None,
                             since: now,
                             moved: false,
@@ -765,6 +806,59 @@ impl Worker {
         }
     }
 
+    /// Hands a speaker what it is to play and starts it. Returns the URI its transport then has, and what the URI
+    /// of the track it plays contains when that is known.
+    fn hand(
+        &mut self,
+        device: &str,
+        host: &str,
+        handed: &Handed,
+        title: &str,
+    ) -> Result<(String, Option<String>), Failed> {
+        match handed {
+            Handed::Stream { uri, metadata } => {
+                self.network.play_uri(host, uri, metadata)?;
+                Ok((uri.clone(), None))
+            }
+            Handed::Spotify { uri } => {
+                // The queue is that of the speaker that takes the transport's commands.
+                let udn = (self.speakers.values())
+                    .find(|found| found.host == host)
+                    .map(|found| found.description.udn.clone())
+                    .ok_or_else(|| {
+                        Failed(format!(
+                            "the coordinator of the group of '{device}' is not among the speakers found"
+                        ))
+                    })?;
+                let service_type = self.spotify_type(host)?;
+                let queued = speaker::spotify_item(uri, service_type, title).ok_or_else(|| {
+                    Failed(format!("'{uri}' is nothing a speaker plays of the service"))
+                })?;
+                self.network
+                    .play_queue(host, &udn, &queued.uri, &queued.metadata)?;
+                Ok((speaker::queue_uri(&udn), queued.track))
+            }
+        }
+    }
+
+    /// The type the speaker at `host` has for the Spotify service: what it says, kept once it said; the type of
+    /// most regions while it does not answer. A speaker that offers no such service plays nothing of it.
+    fn spotify_type(&mut self, host: &str) -> Result<u32, Failed> {
+        if let Some(known) = self.spotify_types.get(host) {
+            return Ok(*known);
+        }
+        match self.network.spotify_type(host) {
+            Ok(Some(said)) => {
+                self.spotify_types.insert(host.to_owned(), said);
+                Ok(said)
+            }
+            Ok(None) => Err(Failed(format!(
+                "{host}: the speaker offers no Spotify service"
+            ))),
+            Err(_) => Ok(speaker::SPOTIFY_TYPE),
+        }
+    }
+
     /// Asks the speakers that play Jukelet's requests how they are doing, each once in [`ASK`].
     pub fn ask(&mut self, now: Instant) {
         let due: Vec<String> = (self.active.iter())
@@ -803,7 +897,10 @@ impl Worker {
             let play = active.play;
             // A speaker that was handed something else was given it by someone else: Jukelet's request is over. The
             // first answer may still be about what the speaker did before.
-            let own = uri == active.uri;
+            let other_track = matches!(state.as_str(), "PLAYING" | "PAUSED_PLAYBACK")
+                && (active.track.as_deref().zip(position.track_uri.as_deref()))
+                    .is_some_and(|(track, plays)| !speaker::is_track(plays, track));
+            let own = uri == active.uri && !other_track;
             if own
                 && matches!(
                     state.as_str(),
@@ -815,6 +912,37 @@ impl Worker {
             // A speaker that says it stopped before it ever moved may only not have begun: it stopped for good once
             // it moved, or when it has not moved for longer than a stream takes to open.
             let settled = active.moved || now.saturating_duration_since(active.since) >= OPENING;
+            // An item of a service that the speaker took and did not begin within that time is handed over once
+            // more: a speaker may take the commands of a start and stay stopped, and start at the next try. One that
+            // does not begin then either has ended.
+            if settled
+                && !active.moved
+                && !active.again
+                && own
+                && matches!(active.handed, Handed::Spotify { .. })
+                && matches!(state.as_str(), "STOPPED" | "NO_MEDIA_PRESENT")
+            {
+                let (handed, title) = (active.handed.clone(), active.title.clone());
+                let taken = self.hand(&device, &host, &handed, &title);
+                self.reports.push(Report::Log(format!(
+                    "the speaker '{device}' did not begin within {} s and was handed the request once more",
+                    OPENING.as_secs()
+                )));
+                match (taken, self.active.get_mut(&device)) {
+                    (Ok((uri, track)), Some(active)) => {
+                        active.again = true;
+                        active.since = now;
+                        active.uri = uri;
+                        active.track = track;
+                    }
+                    (Err(Failed(reason)), _) => {
+                        self.active.remove(&device);
+                        self.ended(device, play, reason);
+                    }
+                    (Ok(_), None) => {}
+                }
+                continue;
+            }
             // A station Jukelet paused is stopped, and one it went on with may still say it is stopped at first.
             // Among the first answers after the change, one of the old state was said before it. Once the speaker
             // plays the station again, the station is no longer held; nor when it plays later on after a pause, as

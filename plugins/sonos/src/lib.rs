@@ -6,7 +6,11 @@
 //! [`Sonos::poll`] regularly on the node's thread, and that is when what the speakers did reaches the host.
 //!
 //! A speaker is named by its room, as a word (see [`device_id`]). It plays HTTP streams with the scheme `http`: a
-//! live one as a radio station, any other as a track.
+//! live one as a radio station, any other as a track. It plays an item of the Spotify service with its own client
+//! of the service: the item is put into the speaker's queue in the speaker's form and the queue is played, which
+//! replaces what the queue held. The account is the one the speaker holds at the service, whoever listens; the
+//! plugin asks the service nothing. A speaker whose household has not added the service refuses the item, and the
+//! request ends.
 
 pub mod events;
 pub mod http;
@@ -27,7 +31,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
-use worker::{Command, Found, Network, Report, Searcher, Worker};
+use worker::{Command, Found, Handed, Network, Report, Searcher, Worker};
 
 /// How often the plugin looks for speakers that came or went.
 pub const SEARCH: Duration = Duration::from_secs(60);
@@ -110,11 +114,12 @@ pub fn check_host(text: &str) -> Result<(), String> {
     }
 }
 
-/// What every speaker accepts.
+/// What every speaker accepts. A speaker does not say whether its household has added the Spotify service to it,
+/// so every speaker is taken to play the service's items; one that cannot refuses the item when it is handed over.
 fn accepted() -> AcceptedForms {
     let words = |list: &[&str]| list.iter().map(|word| String::from(*word)).collect();
     AcceptedForms {
-        services: Vec::new(),
+        services: vec![speaker::SPOTIFY.into()],
         http_schemes: vec!["http".into()],
         local_files: false,
         containers: words(&CONTAINERS),
@@ -503,20 +508,35 @@ impl Output for Sonos {
 
     fn play(&mut self, device: String, request: PlayRequest) -> Result<(), Error> {
         self.known(&device)?;
-        let PlayableForm::HttpStream(stream) = &request.form else {
-            return Err(Error::NotSupported);
+        let (handed, start_ms) = match &request.form {
+            PlayableForm::HttpStream(stream)
+                if stream.url.starts_with("http://") && plays(&stream.encoding) =>
+            {
+                let handed = Handed::Stream {
+                    uri: speaker::uri_for(&stream.url, stream.live),
+                    metadata: speaker::didl(&request.title, stream.live),
+                };
+                // A live stream has no point to move to.
+                (handed, if stream.live { 0 } else { request.start_ms })
+            }
+            // What the speaker takes of the service is decided here, whatever its type of the service is.
+            PlayableForm::ServiceUri(item)
+                if item.service == speaker::SPOTIFY
+                    && speaker::spotify_item(&item.uri, speaker::SPOTIFY_TYPE, "").is_some() =>
+            {
+                let handed = Handed::Spotify {
+                    uri: item.uri.clone(),
+                };
+                (handed, request.start_ms)
+            }
+            _ => return Err(Error::NotSupported),
         };
-        if !stream.url.starts_with("http://") || !plays(&stream.encoding) {
-            return Err(Error::NotSupported);
-        }
         let command = Command::Play {
             device,
             play: request.play,
-            uri: speaker::uri_for(&stream.url, stream.live),
-            metadata: speaker::didl(&request.title, stream.live),
+            handed,
             title: request.title,
-            // A live stream has no point to move to.
-            start_ms: if stream.live { 0 } else { request.start_ms },
+            start_ms,
         };
         self.runner.send(Message::Command(command), Instant::now());
         Ok(())

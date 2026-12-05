@@ -441,3 +441,121 @@ fn a_real_speaker_plays_one_recording_after_another() {
         .unwrap();
     restored.expect("the volume is put back");
 }
+
+/// An item of the Spotify service on a real speaker, through the speaker's own client of the service (row D2 of
+/// 0.4): it is started at a position, paused, gone on with and stopped, at 3 % volume, and the times are printed.
+/// It makes sound for about ten seconds and replaces the speaker's queue, so it runs only by hand, and not on a
+/// speaker that plays: it gives up when the speaker plays something.
+///
+/// ```text
+/// JUKELET_SONOS_HOST=192.0.2.38 JUKELET_SONOS_ROOM=salon JUKELET_SONOS_SPOTIFY_ITEM=spotify:track:… \
+///     cargo test -p jukelet-plugin-sonos --test speaker a_real_speaker_plays_an_item -- --ignored --nocapture
+/// ```
+///
+/// `JUKELET_SONOS_SPOTIFY_START_S` is where to start, 30 seconds in unless said. The speaker's household must have
+/// added the service. The volume is put back afterwards, and the speaker is left stopped with an empty queue.
+#[test]
+#[ignore = "makes sound on a real speaker and replaces its queue; run by hand as its comment says"]
+fn a_real_speaker_plays_an_item_of_the_spotify_service() {
+    let address =
+        std::env::var("JUKELET_SONOS_HOST").expect("JUKELET_SONOS_HOST is the speaker's address");
+    let room = std::env::var("JUKELET_SONOS_ROOM").expect("JUKELET_SONOS_ROOM names the room");
+    let item = std::env::var("JUKELET_SONOS_SPOTIFY_ITEM")
+        .expect("JUKELET_SONOS_SPOTIFY_ITEM is a URI of the service");
+    let start_ms = std::env::var("JUKELET_SONOS_SPOTIFY_START_S")
+        .map_or(30, |seconds| seconds.parse::<u64>().expect("seconds"))
+        * 1000;
+    let state = speaker::transport_state(&address).expect("the speaker says its state");
+    assert_ne!(
+        state, "PLAYING",
+        "the speaker plays something: it is left alone"
+    );
+    let before = speaker::volume(&address).expect("the speaker says its volume");
+    speaker::set_volume(&address, 3).expect("the speaker takes a volume");
+    let host = Recorder::new();
+    let mut plugin = Sonos::new(vec![address.clone()], Box::new(host.clone()));
+    // Polls until a report says `state`, and returns the positions said meanwhile.
+    let until = |plugin: &mut Sonos, state: Transport| -> Vec<u64> {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let mut positions = Vec::new();
+        while Instant::now() < deadline {
+            plugin.poll();
+            for line in plugin.take_log() {
+                println!("log: {line}");
+            }
+            for report in host.take() {
+                match report {
+                    Reported::PositionChanged { position, .. } => {
+                        positions.push(position.elapsed_ms)
+                    }
+                    Reported::TransportChanged { state: now, .. } if now == state => {
+                        return positions;
+                    }
+                    _ => {}
+                }
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        panic!("the speaker did not say {state:?}");
+    };
+    let found = Instant::now();
+    while Instant::now() < found + Duration::from_secs(4) {
+        plugin.poll();
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    host.take();
+    let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let request = jukelet_plugin_api::output::PlayRequest {
+            play: 1,
+            form: PlayableForm::ServiceUri(jukelet_plugin_api::types::ServiceUri {
+                service: "spotify".into(),
+                uri: item.clone(),
+            }),
+            title: "An item of the service".into(),
+            start_ms,
+        };
+        let asked = Instant::now();
+        plugin.play(room.clone(), request).unwrap();
+        until(&mut plugin, Transport::Playing);
+        println!("said to play {:?} after the request", asked.elapsed());
+        let listened = Instant::now();
+        let mut positions = Vec::new();
+        while Instant::now() < listened + Duration::from_secs(5) {
+            plugin.poll();
+            for report in host.take() {
+                if let Reported::PositionChanged { position, .. } = report {
+                    positions.push(position.elapsed_ms);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        println!("positions said over 5 s, starting at {start_ms} ms: {positions:?}");
+        assert!(
+            positions.first().is_some_and(|first| *first >= start_ms),
+            "the first position said is where the item was to start"
+        );
+        let asked = Instant::now();
+        plugin.pause(room.clone()).unwrap();
+        until(&mut plugin, Transport::Paused);
+        println!("said paused {:?} after the request", asked.elapsed());
+        std::thread::sleep(Duration::from_secs(2));
+        plugin.poll();
+        host.take();
+        let asked = Instant::now();
+        plugin.resume(room.clone()).unwrap();
+        until(&mut plugin, Transport::Playing);
+        println!("said to play again {:?} after the request", asked.elapsed());
+        std::thread::sleep(Duration::from_secs(2));
+        plugin.stop(room.clone()).unwrap();
+        until(&mut plugin, Transport::Stopped);
+    }));
+    let stopped = speaker::stop(&address);
+    let emptied = speaker::empty_queue(&address);
+    let restored = speaker::set_volume(&address, before);
+    if let Err(failure) = checked {
+        std::panic::resume_unwind(failure);
+    }
+    stopped.expect("the speaker stops");
+    emptied.expect("the queue is emptied");
+    restored.expect("the volume is put back");
+}
