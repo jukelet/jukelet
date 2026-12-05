@@ -40,8 +40,8 @@ pub struct Policy {
     pub no_alarm: bool,
     /// What plays must be named where it is shown, with its title and whose it is. Carried; nothing reads it yet.
     pub metadata_required: bool,
-    /// Its picture is shown as the source gives it: whole, not cut to a shape and with nothing drawn over it. Carried
-    /// for the tile that draws it so; nothing reads it yet.
+    /// Its picture is shown as the source gives it: whole, not cut to a shape and with nothing drawn over it. A tile
+    /// that shows the picture is drawn so ([`crate::tile::Icon::Picture`]).
     pub artwork_as_given: bool,
 }
 

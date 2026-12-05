@@ -84,6 +84,7 @@ fn covered(badges: Vec<Badge>) -> Option<Image> {
         icon: Some(Icon::Picture {
             image: ImageRef::File("cover".into()),
             instead: None,
+            as_given: false,
         }),
         label: "Kind of Blue".into(),
         badges,
@@ -196,5 +197,78 @@ fn artwork_that_could_not_be_had_is_shown_once_its_source_is_back() {
     assert_eq!(
         surface.borrow().image("deck", 0, 2).cloned(),
         covered(Vec::new())
+    );
+}
+
+/// The catalogue of the tests, with a cover on the album that its source lets be shown only as given.
+fn with_cover_as_given() -> SimulatedSource {
+    use jukelet_plugin_api::types::ContentPolicy;
+    let handed = Handed {
+        media_type: "image/png".into(),
+        bytes: png_of(&cover()),
+    };
+    SimulatedSource::new(vec![
+        Entry::track(
+            "trojka",
+            "Trójka",
+            stream("https://stream.example/trojka.aac"),
+        )
+        .with_picture(handed.clone()),
+        Entry::track("album", "Kind of Blue", stream("http://files/album.flac"))
+            .with_picture(handed)
+            .with_policy(ContentPolicy {
+                artwork_as_given: true,
+                ..ContentPolicy::default()
+            }),
+    ])
+}
+
+/// An item whose source says that its picture is shown as given (contract 0.11, D169) has a tile that says so, to
+/// the renderer and to a client that shows the tile; the other items of the source do not.
+#[test]
+fn the_tile_of_an_item_says_that_its_artwork_is_shown_as_given() {
+    let folder = folder("as-given");
+    let plugins = Simulators::default();
+    plugins.changed.set(Some(with_cover_as_given));
+    let mut node = cached(&folder, &plugins);
+    node.wait_for_pictures(PATIENCE);
+    let surface = "deck".parse().unwrap();
+    let shown = node
+        .screen(&jukelet_api::surface::Screen { surface })
+        .unwrap();
+    let given: Vec<(&str, bool)> = (shown.keys.iter())
+        .filter(|key| !key.label.is_empty())
+        .map(|key| (key.label.as_str(), key.artwork_as_given))
+        .collect();
+    assert!(given.contains(&("Kind of Blue", true)), "{given:?}");
+    assert_eq!(
+        given.iter().filter(|(_, given)| *given).count(),
+        1,
+        "{given:?}"
+    );
+
+    // The image is the renderer's for a picture as given.
+    let tile = Tile {
+        icon: Some(Icon::Picture {
+            image: ImageRef::File("cover".into()),
+            instead: None,
+            as_given: true,
+        }),
+        label: "Kind of Blue".into(),
+        ..Tile::default()
+    };
+    let picture = cover().fit_within(jukelet_host::pictures::kept_side());
+    let image = render(
+        &tile,
+        Some(&picture),
+        &Profile::new(72),
+        &Theme::default(),
+        &FontSet::bundled(),
+    )
+    .unwrap();
+    let deck = plugins.surface.borrow().clone().unwrap();
+    assert_eq!(
+        deck.borrow().image("deck", 0, 2).map(|image| &image.rgb),
+        Some(&image.as_rgb().to_vec())
     );
 }

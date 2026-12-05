@@ -169,7 +169,8 @@ fn an_item_is_named_and_shown_as_its_overrides_say_where_its_placement_says_noth
                 "Intro",
                 Some(Icon::Picture {
                     image: ImageRef::File("tiles/intro.png".into()),
-                    instead: None
+                    instead: None,
+                    as_given: false,
                 })
             ),
         ]
@@ -190,6 +191,7 @@ fn an_items_artwork_is_its_icon_only_where_nothing_else_gives_one() {
         Some(Icon::Picture {
             image: ImageRef::Artwork(id.parse().unwrap()),
             instead: None,
+            as_given: false,
         })
     };
     assert_eq!(

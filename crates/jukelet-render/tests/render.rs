@@ -233,6 +233,7 @@ fn picture_tile(instead: Option<&str>, label: &str) -> Tile {
         icon: Some(Icon::Picture {
             image: ImageRef::File("tiles/a.png".into()),
             instead: instead.map(Into::into),
+            as_given: false,
         }),
         label: label.into(),
         ..Tile::default()
@@ -666,4 +667,91 @@ fn an_image_is_made_from_exactly_its_bytes() {
         Image::from_rgb(0, 0, Vec::new()).map(|image| image.as_rgb().len()),
         Some(0)
     );
+}
+
+/// A picture that is shown as given is whole and nothing is drawn over it: whatever marks, live state and label the
+/// tile has, its pixels are a rectangle of the picture's proportions in the picture's own colour, clear of the margin.
+#[test]
+fn a_picture_as_given_is_whole_beside_the_marks_and_under_nothing() {
+    // A colour nothing else on a tile has.
+    const OWN: Rgb = Rgb(1, 254, 3);
+    let badge = |kind, corner| Badge { kind, corner };
+    let marks = [
+        vec![],
+        vec![badge(BadgeKind::Favourite, Corner::TopRight)],
+        vec![badge(BadgeKind::Unavailable, Corner::TopLeft)],
+        vec![
+            badge(BadgeKind::InProgress, Corner::TopLeft),
+            badge(BadgeKind::Favourite, Corner::TopRight),
+        ],
+        vec![badge(
+            BadgeKind::Count {
+                done: 12,
+                total: 120,
+            },
+            Corner::TopRight,
+        )],
+        vec![badge(BadgeKind::Max, Corner::TopLeft)],
+    ];
+    let lives = [
+        Live::Idle,
+        Live::Starting,
+        Live::Playing,
+        Live::Refused,
+        Live::Failed,
+        Live::Pressed,
+    ];
+    for size in SIZES {
+        for (width, height) in [(40, 40), (90, 30), (30, 90)] {
+            let pixels = usize::from(width) * usize::from(height);
+            let picture = Picture::new(width, height, [1, 254, 3, 255].repeat(pixels)).unwrap();
+            for badges in &marks {
+                for live in lives {
+                    for label in ["", "Kind of Blue"] {
+                        let tile = Tile {
+                            icon: Some(Icon::Picture {
+                                image: ImageRef::File("tiles/a.png".into()),
+                                instead: None,
+                                as_given: true,
+                            }),
+                            label: label.into(),
+                            live,
+                            badges: badges.clone(),
+                            ..Tile::default()
+                        };
+                        let image = with_picture(&tile, &picture, size);
+                        let own: Vec<(u16, u16)> = (0..size)
+                            .flat_map(|y| (0..size).map(move |x| (x, y)))
+                            .filter(|&(x, y)| image.pixel(x, y) == Some(OWN))
+                            .collect();
+                        let said =
+                            format!("{size} px, {width}×{height}, {badges:?}, {live:?}, '{label}'");
+                        assert!(!own.is_empty(), "the picture is drawn: {said}");
+                        let left = own.iter().map(|at| at.0).min().unwrap();
+                        let right = own.iter().map(|at| at.0).max().unwrap();
+                        let top = own.iter().map(|at| at.1).min().unwrap();
+                        let bottom = own.iter().map(|at| at.1).max().unwrap();
+                        let (across, down) = (right - left + 1, bottom - top + 1);
+                        assert_eq!(
+                            own.len(),
+                            usize::from(across) * usize::from(down),
+                            "nothing is drawn over the picture: {said}"
+                        );
+                        // The proportions, within a pixel of rounding.
+                        let expected = u32::from(across.max(down)) * u32::from(width.min(height))
+                            / u32::from(width.max(height));
+                        assert!(
+                            u32::from(across.min(down)).abs_diff(expected) <= 1,
+                            "the picture keeps its proportions: {across}×{down}, {said}"
+                        );
+                        let margin = size * 6 / 100;
+                        assert!(
+                            left >= margin && top >= margin && right < size - margin,
+                            "the picture keeps clear of the margin and its frame: {said}"
+                        );
+                    }
+                }
+            }
+        }
+    }
 }

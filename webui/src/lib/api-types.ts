@@ -938,6 +938,12 @@ export interface components {
         /** @description What one key shows. */
         Key: {
             /**
+             * @description The tile shows a picture that its source lets be shown only as given (the policy `artwork-as-given` of the
+             *     item): the image has it whole with nothing over it, and a client that shows the image lays nothing over it
+             *     either, no shade and no mark.
+             */
+            "artwork-as-given"?: boolean;
+            /**
              * @description The key does something of its own for a double press (F-ACT-7). A client sends a single click on such a key as
              *     a press only once the window of a double press has passed without a second one, and two as a double press.
              */

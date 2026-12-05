@@ -1684,6 +1684,7 @@ fn icon(
             Some(Icon::Picture {
                 image: ImageRef::File(file),
                 instead: emoji.clone(),
+                as_given: false,
             })
         }
         IconDocument {

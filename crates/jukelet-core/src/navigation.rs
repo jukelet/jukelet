@@ -1370,6 +1370,7 @@ fn tile(
             Some(Icon::Picture {
                 image: ImageRef::Artwork(*item),
                 instead: None,
+                as_given: playback.artwork_as_given(*item),
             })
         }
         _ => icon
