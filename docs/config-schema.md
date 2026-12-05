@@ -1953,8 +1953,8 @@ speech:
     not there or compares no count, and a slot of a template, which has no rule of its own, are refused when the
     configuration is read, at the `rule` or the form. A rule that does not bind the active profile on the station (its
     scope, or a mode not active there), words not given in its language, and a node that has not read a clock, whose
-    count of today is not known yet, say nothing, and the key is marked as refused. Its words are made when they are
-    said.
+    count of today is not known yet, say nothing, and the key is marked as refused; a list of steps it is in is refused
+    as a whole, as for "what's this song?". Its words are made when they are said.
 
     ```yaml
     left:

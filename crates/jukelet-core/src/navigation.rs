@@ -1334,9 +1334,10 @@ fn tile(
             }
             _ => (None, Some("🤍")),
         },
+        // "How many are left?", which a placement binds as its own action (D111).
+        Some(Target::Command(Command::SayLeft(_))) => (None, Some("⏳")),
         // Composed by `shows`; a widget's own label and icon are what it shows while it has nothing to show.
         // Only a gesture binds a list of steps; the key shows what it stands for.
-        Some(Target::Command(Command::SayLeft(_))) => (None, Some("⏳")),
         Some(Target::Widget(_) | Target::Steps(_) | Target::Command(_)) | None => (None, None),
     };
     let live = match target {
