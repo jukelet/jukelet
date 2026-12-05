@@ -2248,6 +2248,36 @@ impl Core {
         (self.playback.item(item)).is_some_and(|known| known.has_children)
     }
 
+    /// The account at `source` that the behaviour `core.account.<source>` names (F-SRC-10): for the profile that is
+    /// active at the station of `surface`, in the station's active mode, when the host asks the source for what that
+    /// surface shows; without a surface, for nobody in particular, which is what the configuration says for the
+    /// household. Either for `item`, if the question is about one: a value set for the item or its type counts, the
+    /// type only once its source has described it. Nothing for a source that the configuration gives no accounts, and
+    /// for a surface of no station.
+    pub fn account(
+        &self,
+        source: &ConfigKey,
+        surface: Option<SurfaceId>,
+        item: Option<ItemId>,
+    ) -> Option<Slug> {
+        let station = match surface {
+            Some(surface) => Some(&self.stations[self.station_of(surface)?]),
+            None => None,
+        };
+        let context = Context {
+            profile: station.map(|station| &station.active),
+            mode: station.and_then(|station| self.modes.active(&station.key)),
+            item_type: item.and_then(|item| self.playback.item(item)?.item_type),
+            item,
+            ..Context::default()
+        };
+        let key = behaviour::account_key(source.name());
+        match self.behaviours.value(&key, &context) {
+            Some(Value::Text(account)) => account.parse().ok(),
+            _ => None,
+        }
+    }
+
     /// What an attached output declared that it plays.
     pub fn accepts(&self, output: &ConfigKey) -> Option<&Accepts> {
         self.playback.accepts(output)

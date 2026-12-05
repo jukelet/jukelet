@@ -971,3 +971,39 @@ fn an_item_the_source_refuses_for_itself_waits_alone() {
         [Some(BadgeKind::AuthorisationNeeded), None]
     );
 }
+
+/// The host asks a source for the account of whoever the call is made for (plugin contract 0.11): the active
+/// profile of the surface's station, in its active mode, or nobody in particular; and for the item, when the
+/// configuration names an account for one.
+#[test]
+fn the_core_says_the_account_a_source_is_asked_for() {
+    let mut document = with_folder();
+    document["items"] = json!({ JAZZ: { "core.account.service": "kids" } });
+    let (mut core, _) = start_with_folder(document);
+    let service = key("service");
+
+    // Mia is at the station: her account. Nobody in particular: the default account.
+    assert_eq!(core.account(&service, Some(DECK), None), Some(slug("kids")));
+    assert_eq!(core.account(&service, None, None), Some(slug("family")));
+    assert_eq!(
+        core.account(&service, None, Some(id(LULLABY))),
+        Some(slug("family"))
+    );
+    // The album is heard with the account `kids`, whoever listens.
+    assert_eq!(
+        core.account(&service, None, Some(id(JAZZ))),
+        Some(slug("kids"))
+    );
+    switch(&mut core, "dad");
+    assert_eq!(
+        core.account(&service, Some(DECK), None),
+        Some(slug("family"))
+    );
+    assert_eq!(
+        core.account(&service, Some(DECK), Some(id(JAZZ))),
+        Some(slug("kids"))
+    );
+    // A source without accounts has none to ask for, and neither has a surface the core does not know.
+    assert_eq!(core.account(&key("files"), Some(DECK), None), None);
+    assert_eq!(core.account(&service, Some(SurfaceId(9)), None), None);
+}
