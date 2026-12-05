@@ -119,6 +119,7 @@ fn a_simulated_source_with_accounts_needs_one_of_them_signed_in() {
         authorised,
         expires_at: None,
         not_kept: None,
+        expires_unknown: None,
     };
     let accounts = Accounts::signed_in(&["family", "kids"]);
     let mut source = SimulatedSource::new(catalogue()).with_accounts(accounts.clone());
@@ -732,14 +733,26 @@ fn a_simulated_account_is_signed_in_with_what_its_service_sends_back() {
         authorised: true,
         expires_at: Some(1_800_000_000),
         not_kept: Some("made up".into()),
+        expires_unknown: None,
     };
     let kids_are = |authorised| AccountState {
         account: "kids".into(),
         authorised,
         expires_at: None,
         not_kept: None,
+        expires_unknown: None,
     };
     assert_eq!(source.accounts(), Ok(vec![family.clone(), kids_are(false)]));
+    // A source that cannot say the day says why in place of the day.
+    accounts.runs_out_unknown("family", Some("made up too"));
+    let unknown = AccountState {
+        expires_at: None,
+        expires_unknown: Some("made up too".into()),
+        ..family.clone()
+    };
+    assert_eq!(source.accounts(), Ok(vec![unknown, kids_are(false)]));
+    accounts.runs_out_unknown("family", None);
+    accounts.runs_out_at("family", Some(1_800_000_000));
 
     let kids = || "kids".to_owned();
     assert_eq!(

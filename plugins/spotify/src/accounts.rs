@@ -213,6 +213,7 @@ impl Source for Accounts {
                     account: account.clone(),
                     authorised,
                     expires_at: client.ends().filter(|_| authorised),
+                    expires_unknown: (client.day_unsure().filter(|_| authorised)),
                     not_kept: client.not_kept().filter(|_| authorised),
                 }
             })

@@ -8,8 +8,8 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-/// When an account's sign-in runs out, and why it is not kept.
-type Said = (Option<u64>, Option<String>);
+/// When an account's sign-in runs out, why it is not kept, and why the source cannot say when it runs out.
+type Said = (Option<u64>, Option<String>, Option<String>);
 
 /// The accounts of a simulated source and whether each is signed in (F-SRC-9, F-SRC-10). A copy is a hand on the
 /// same accounts: a test keeps one, and lets a sign-in run out or signs in again while the source is in use.
@@ -61,6 +61,17 @@ impl Accounts {
             .entry(account.to_owned())
             .or_default()
             .0 = at;
+    }
+
+    /// The source says from now on that it cannot say when the sign-in of `account` runs out, for this reason, in
+    /// place of a time; or, with none, that it has nothing to say of that.
+    pub fn runs_out_unknown(&self, account: &str, reason: Option<&str>) {
+        let mut said = self.said.borrow_mut();
+        let said = said.entry(account.to_owned()).or_default();
+        said.2 = reason.map(str::to_owned);
+        if reason.is_some() {
+            said.0 = None;
+        }
     }
 
     /// The source says from now on that it could not keep the sign-in of `account`, for this reason, or that it
@@ -177,13 +188,14 @@ impl Accounts {
         }
         Ok((self.states.borrow().iter())
             .map(|(account, authorised)| {
-                let (expires_at, not_kept) =
+                let (expires_at, not_kept, expires_unknown) =
                     (self.said.borrow().get(account).cloned()).unwrap_or_default();
                 AccountState {
                     account: account.clone(),
                     authorised: *authorised,
                     expires_at,
                     not_kept,
+                    expires_unknown,
                 }
             })
             .collect())

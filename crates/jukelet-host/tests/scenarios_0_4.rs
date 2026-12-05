@@ -521,6 +521,27 @@ fn a_sign_in_that_is_not_kept_or_is_due_is_given_notice_of() {
         "the sign-in of the account 'kids' of the source 'streaming' is not kept and ends when the node stops: the \
          state folder cannot be written"
     );
+    // A source that cannot say the day says so: no day is given, and nobody is told "within a day".
+    plugins.accounts.not_kept("kids", None);
+    plugins.accounts.runs_out_unknown(
+        "kids",
+        Some("the clock was not synchronised at the sign-in"),
+    );
+    node.advance(ACCOUNTS_EVERY);
+    let noticed = node.account_notices().notices;
+    assert_eq!(
+        kinds(&node),
+        [("kids".to_owned(), "sign-in-end-unknown".to_owned())]
+    );
+    assert_eq!(noticed[0].days, None);
+    assert_eq!(
+        noticed[0].message,
+        "the sign-in of the account 'kids' of the source 'streaming' runs out on a day that is not known, and no \
+         notice can be given before it: the clock was not synchronised at the sign-in"
+    );
+    plugins.accounts.runs_out_unknown("kids", None);
+    plugins.accounts.not_kept("kids", Some(why));
+    node.take_log();
     plugins.accounts.run_out("kids");
     node.advance(ACCOUNTS_EVERY);
     assert_eq!(

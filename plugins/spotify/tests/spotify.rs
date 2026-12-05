@@ -205,6 +205,7 @@ fn a_pasted_address_signs_the_account_in() {
             refresh: "made-up-refresh-1".into(),
             signed_in: START,
             scope: "user-library-read user-read-playback-state".into(),
+            day_unsure: false,
         })
     );
     let asked = world.api.seen();
@@ -1019,4 +1020,45 @@ fn a_renewal_under_way_undoes_neither_a_sign_in_nor_a_sign_out() {
             "nothing was asked with its tokens"
         );
     }
+}
+
+#[test]
+fn a_sign_in_made_while_the_clock_is_not_trusted_has_no_day_it_ends_on() {
+    let mut world = world();
+    let sure = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let asked = sure.clone();
+    world.client = (world.client_of(ACCOUNT, world.limits.clone()))
+        .sure_when(Arc::new(move || asked.load(Ordering::SeqCst)));
+    let mut world = world.signed_in();
+    assert!(world.store.kept().unwrap().day_unsure);
+    assert_eq!(world.client.standing(), Ok(Some(Standing::DayUnknown)));
+    assert_eq!(world.client.ends(), None);
+    let why = world.client.day_unsure().expect("why the day is not known");
+    assert!(why.contains("clock was not synchronised"), "{why}");
+
+    // However far the clock is from the day it would have counted, the sign-in is neither ending soon nor due.
+    world.later(179 * DAY);
+    assert_eq!(world.client.standing(), Ok(Some(Standing::DayUnknown)));
+    // A renewal while the clock is trusted does not make the day known: the six months count from the sign-in,
+    // and nothing says when that was.
+    sure.store(true, Ordering::SeqCst);
+    world.accounts.will_say(granted(2, true));
+    world.api.will_say(me());
+    assert!(world.client.me().is_ok());
+    assert!(world.store.kept().unwrap().day_unsure);
+    assert_eq!(world.client.ends(), None);
+
+    // When the service refuses the refresh token, the sign-in ended; whether it ran out is not said.
+    world.later(ACCESS_HOLDS);
+    world.accounts.will_say(invalid_grant());
+    assert_eq!(world.client.me(), Err(Failure::SignInNeeded(Why::Ended)));
+
+    // Signing in again with a clock that is trusted gives the day.
+    let world = world.signed_in();
+    assert!(!world.store.kept().unwrap().day_unsure);
+    assert_eq!(world.client.day_unsure(), None);
+    assert!(matches!(
+        world.client.standing(),
+        Ok(Some(Standing::Holds { days: 180 }))
+    ));
 }

@@ -38,6 +38,7 @@ enum SourceFault {
     SignsInWithNothing,
     SignsInOverHttp,
     NeverAnswersASignIn,
+    SaysADayItDoesNotKnow,
 }
 
 /// An item inside something besides what it is inside, which the source does not have.
@@ -147,9 +148,15 @@ impl Source for BrokenSource {
             authorised,
             expires_at: None,
             not_kept: None,
+            expires_unknown: None,
         };
         match self.fault {
             SourceFault::NamesAnAccountTwice => Ok(vec![kids(true), kids(false)]),
+            SourceFault::SaysADayItDoesNotKnow => Ok(vec![AccountState {
+                expires_at: Some(1_800_000_000),
+                expires_unknown: Some("made up".into()),
+                ..kids(true)
+            }]),
             SourceFault::SignsInWithNothing
             | SourceFault::SignsInOverHttp
             | SourceFault::NeverAnswersASignIn => Ok(vec![kids(false)]),
@@ -210,6 +217,17 @@ fn a_source_that_signs_in_with_nothing() {
 #[should_panic(expected = "is begun at an absolute `https` address, not 'http://sign-in.example/'")]
 fn a_source_that_signs_in_over_http() {
     source::check(&mut broken_source(SourceFault::SignsInOverHttp), "nothing");
+}
+
+#[test]
+#[should_panic(
+    expected = "says when the sign-in of 'kids' runs out or why it cannot say, not both"
+)]
+fn a_source_that_says_a_day_it_does_not_know() {
+    source::check(
+        &mut broken_source(SourceFault::SaysADayItDoesNotKnow),
+        "nothing",
+    );
 }
 
 #[test]

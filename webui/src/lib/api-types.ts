@@ -1022,7 +1022,7 @@ export interface components {
             message: string;
             source: string;
         };
-        NoticeKind: "authorisation-needed" | "sign-in-ends-soon" | "sign-in-not-kept";
+        NoticeKind: "authorisation-needed" | "sign-in-ends-soon" | "sign-in-not-kept" | "sign-in-end-unknown";
         /** @description The notices about accounts, in the order of their sources and accounts. */
         Noticed: {
             notices: components["schemas"]["Notice"][];

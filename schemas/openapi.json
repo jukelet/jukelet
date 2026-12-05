@@ -1273,6 +1273,11 @@
             "const": "sign-in-not-kept",
             "description": "The source could not keep the account's sign-in: it holds while the node runs and ends when it stops.",
             "type": "string"
+          },
+          {
+            "const": "sign-in-end-unknown",
+            "description": "The account's sign-in runs out, and its source cannot say when: no `sign-in-ends-soon` will come before it\ndoes. The message says why and what gives the day.",
+            "type": "string"
           }
         ]
       },

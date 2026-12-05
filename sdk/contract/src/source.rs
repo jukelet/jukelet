@@ -143,6 +143,10 @@ fn check_accounts(source: &mut dyn Source) {
             named.insert(account),
             "the account '{account}' is named once"
         );
+        assert!(
+            state.expires_at.is_none() || state.expires_unknown.is_none(),
+            "the source says when the sign-in of '{account}' runs out or why it cannot say, not both"
+        );
     }
     check_sign_in(source, &accounts);
 }

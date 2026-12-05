@@ -1063,10 +1063,22 @@ impl Node {
                     continue;
                 }
                 let said = (self.accounts_said.get(source)).and_then(|said| said.get(account));
-                let Some((ends, not_kept)) = said else {
+                let Some((ends, not_kept, ends_unknown)) = said else {
                     continue;
                 };
-                if let (Some(ends), Some(now)) = (*ends, now) {
+                // A source that cannot say the day is not taken to have said one: no day is given, and nobody is
+                // told "within a day" of a sign-in whose day nobody knows.
+                if let Some(why) = ends_unknown {
+                    notice(
+                        NoticeKind::SignInEndUnknown,
+                        None,
+                        format!(
+                            "the sign-in of the account '{account}' of the source '{source}' runs out on a day \
+                             that is not known, and no notice can be given before it: {why}"
+                        ),
+                    );
+                }
+                if let (Some(ends), Some(now), None) = (*ends, now, ends_unknown) {
                     let left = ends.saturating_sub(now);
                     if left <= super::SIGN_IN_ENDS_SOON.as_secs() {
                         let days = u32::try_from(left / (24 * 60 * 60)).unwrap_or(u32::MAX);
