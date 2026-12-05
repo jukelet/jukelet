@@ -992,7 +992,12 @@ profiles:
   and no name at the service, since what is kept is the plugin's and the node does not read it. `account.sign-out` and
   `jukelet accounts sign-out <source> <account>` take such keys too: the node removes the entry itself where no source
   runs for it, and an account the configuration names is signed out through its source, which also removes what
-  another app left under its key. A node without a state folder lists and removes what it keeps in memory likewise.
+  another app left under its key. A node without a state folder lists and removes what it keeps in memory likewise. A
+  sign-out of keys nothing is kept under is refused and leaves the state folder as it was: nothing is written, and no
+  file is made. While the identity data cannot be read no such notice is given; the node's log says so once, and once
+  when it can be read again. Two things are not listed: tokens kept before the app was recorded with them, under a
+  changed `client-id`, until the service refuses them; and an entry under keys that an account of another plugin's
+  source now has.
 - A change of a Spotify source in the configuration makes its instance again, as above. An account that stays, with
   the same app, stays signed in as it is: a sign-in under way is finished with the new instance, and tokens that could
   not be written yet are not lost. An account whose app (`client-id` or `redirect`) changed starts anew. The client
