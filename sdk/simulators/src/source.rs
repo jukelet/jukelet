@@ -4,45 +4,61 @@ use jukelet_plugin_api::types::{
     Artwork, ContentPolicy, Error, ExternalId, Item, ItemKind, ItemPage, Page, Picture,
     PlayableForm,
 };
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
 /// The accounts of a simulated source and whether each is signed in (F-SRC-9, F-SRC-10). A copy is a hand on the
 /// same accounts: a test keeps one, and lets a sign-in run out or signs in again while the source is in use.
 #[derive(Debug, Clone, Default)]
-pub struct Accounts(Rc<RefCell<BTreeMap<String, bool>>>);
+pub struct Accounts {
+    states: Rc<RefCell<BTreeMap<String, bool>>>,
+    /// Whether the source cannot say its accounts now.
+    unsaid: Rc<Cell<bool>>,
+}
 
 impl Accounts {
     /// These accounts, all signed in.
     pub fn signed_in(accounts: &[&str]) -> Self {
         let accounts = accounts.iter().map(|account| ((*account).to_owned(), true));
-        Self(Rc::new(RefCell::new(accounts.collect())))
+        Self {
+            states: Rc::new(RefCell::new(accounts.collect())),
+            unsaid: Rc::default(),
+        }
     }
 
     /// The sign-in of `account` runs out: the source says so from now on. An account the source did not have is one
     /// it has now, not signed in.
     pub fn run_out(&self, account: &str) {
-        self.0.borrow_mut().insert(account.to_owned(), false);
+        self.states.borrow_mut().insert(account.to_owned(), false);
     }
 
     /// `account` is signed in, again or for the first time.
     pub fn sign_in(&self, account: &str) {
-        self.0.borrow_mut().insert(account.to_owned(), true);
+        self.states.borrow_mut().insert(account.to_owned(), true);
     }
 
-    fn states(&self) -> Vec<AccountState> {
-        (self.0.borrow().iter())
+    /// Whether the source fails to say its accounts from now on, as a plugin whose own store cannot be read: it
+    /// answers [`Error::Other`] to the question while `unsaid`, and everything else as before.
+    pub fn fail_to_say(&self, unsaid: bool) {
+        self.unsaid.set(unsaid);
+    }
+
+    fn states(&self) -> Result<Vec<AccountState>, Error> {
+        if self.unsaid.get() {
+            return Err(Error::Other("the accounts cannot be read".into()));
+        }
+        Ok((self.states.borrow().iter())
             .map(|(account, authorised)| AccountState {
                 account: account.clone(),
                 authorised: *authorised,
             })
-            .collect()
+            .collect())
     }
 
     /// Whether the source can ask its service: it has no accounts, or one of them is signed in.
     fn any_signed_in(&self) -> bool {
-        let accounts = self.0.borrow();
+        let accounts = self.states.borrow();
         accounts.is_empty() || accounts.values().any(|authorised| *authorised)
     }
 }
@@ -350,7 +366,7 @@ impl Source for SimulatedSource {
     }
 
     fn accounts(&mut self) -> Result<Vec<AccountState>, Error> {
-        Ok(self.accounts.states())
+        self.accounts.states()
     }
 
     fn tree(&mut self) -> Option<&mut dyn TreeProvider> {
