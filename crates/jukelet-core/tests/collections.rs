@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use jukelet_core::collection::{self, Rule, Whose};
 use jukelet_core::config::{Config, validate};
 use jukelet_core::storage::Record;
-use jukelet_core::{Core, Effect, Event, Input, Output, Setup, StationSetup, SurfaceId};
+use jukelet_core::{Core, Effect, Event, Input, Output, Setup, StationSetup, SurfaceId, Transport};
 use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::item::{Item, ItemType};
 use jukelet_domain::layout::Grid;
@@ -327,6 +327,51 @@ fn random_entries_are_drawn_at_each_press_from_those_that_are_no_containers() {
             .all(|label| ["One", "Two", "Three"].contains(&label.as_str()))
     );
     assert_ne!(labels[0], labels[1]);
+}
+
+/// "Random story" of F-ACT-10 (row D4 of the plan for 0.3) is a key of a random collection of one set to play: a press
+/// plays one entry drawn from the container, and nothing follows it when it comes to its end.
+#[test]
+fn a_random_story_is_a_random_collection_of_one_that_plays() {
+    let story = json!({ "collections": { "story": {
+        "name": "Random story",
+        "smart": { "random-of": PODCAST, "limit": 1 },
+        "behaviours": { "core.on-enter": "play" }
+    } } });
+    let mut core = start(&config("story", story));
+    core.step(press(0));
+    let listed = core.step(Input::EntriesListed {
+        surface: DECK,
+        item: id(PODCAST),
+        entries: podcast(),
+        released: BTreeMap::new(),
+    });
+    let (play, item) = (listed.iter())
+        .find_map(|output| match output {
+            Output::Effect(Effect::Play { play, item, .. }) => Some((*play, *item)),
+            _ => None,
+        })
+        .expect("a story plays");
+    assert!([id(ONE), id(TWO), id(THREE)].contains(&item), "{item}");
+    for (elapsed_ms, state) in [
+        (None, Transport::Playing),
+        (Some(59_000), Transport::Stopped),
+    ] {
+        if let Some(elapsed_ms) = elapsed_ms {
+            core.step(Input::PositionChanged {
+                output: key("speaker"),
+                play,
+                elapsed_ms,
+                duration_ms: Some(60_000),
+            });
+        }
+        let outputs = core.step(Input::TransportChanged {
+            output: key("speaker"),
+            play,
+            state,
+        });
+        assert_eq!(played(&outputs), None, "nothing follows the story");
+    }
 }
 
 #[test]
