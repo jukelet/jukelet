@@ -120,8 +120,8 @@ pub fn check(source: &mut dyn Source, unknown: &str) {
 
 /// Takes the tree of a source through what the contract says of the account of a call (contract 0.11): without
 /// accounts it answers the same whatever account a call names; with accounts it answers `authorisation-needed` to a
-/// call for an account that is not signed in or that the source does not name, and lists the roots of the tree of one
-/// that is, the same twice.
+/// call for an account that is not signed in or that the source does not name, whichever of `roots`, `child-nodes`,
+/// `entries` and `entries-by-prefix` it is, and lists the roots of the tree of one that is, the same twice.
 pub fn check_account_of_a_call(source: &mut dyn Source) {
     let accounts = source.accounts().expect("accounts succeeds");
     let stranger = (0..)
@@ -137,10 +137,60 @@ pub fn check_account_of_a_call(source: &mut dyn Source) {
         return;
     }
     assert_eq!(
-        tree(source).roots(Some(stranger)),
+        tree(source).roots(Some(stranger.clone())),
         Err(Error::AuthorisationNeeded),
         "an account the source does not name is not signed in: its tree needs a sign-in"
     );
+    // A node that an account that is signed in has, to ask the others about.
+    let node = (accounts.iter())
+        .filter(|state| state.authorised)
+        .find_map(|state| {
+            let roots = tree(source).roots(Some(state.account.clone())).ok()?;
+            roots.into_iter().next()
+        });
+    if let Some(node) = node {
+        let out = (accounts.iter())
+            .filter(|state| !state.authorised)
+            .map(|state| state.account.clone())
+            .chain([stranger]);
+        for account in out {
+            let key = || node.key.clone();
+            let whom = || Some(account.clone());
+            let first = || Page {
+                cursor: None,
+                limit: 1,
+            };
+            let refused = [
+                (
+                    "child-nodes",
+                    tree(source).child_nodes(key(), first(), whom()).err(),
+                ),
+                (
+                    "entries",
+                    tree(source).entries(key(), first(), whom()).err(),
+                ),
+                (
+                    "entries-by-prefix",
+                    tree(source)
+                        .entries_by_prefix(key(), "a".into(), first(), whom())
+                        .err()
+                        // A tree that does not search says so for anyone.
+                        .map(|error| match error {
+                            Error::NotSupported => Error::AuthorisationNeeded,
+                            error => error,
+                        }),
+                ),
+            ];
+            for (call, answer) in refused {
+                assert_eq!(
+                    answer,
+                    Some(Error::AuthorisationNeeded),
+                    "`{call}` of the node '{}' for '{account}', which is not signed in, needs a sign-in",
+                    node.key
+                );
+            }
+        }
+    }
     for state in accounts {
         let account = &state.account;
         let roots = tree(source).roots(Some(account.clone()));

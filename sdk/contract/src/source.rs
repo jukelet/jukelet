@@ -163,7 +163,8 @@ fn check_accounts(source: &mut dyn Source) {
 ///
 /// - Without accounts, answer the same whatever account a call names.
 /// - With accounts, answer `authorisation-needed` to a call for an account that is not signed in or that it does not
-///   name, and list its roots for one that is, the same twice.
+///   name, whichever of `roots`, `get`, `children`, `forms` and `artwork` it is, and list its roots for one that is,
+///   the same twice.
 /// - Describe an item the same way for every account that can read it: with `get` as the account's roots listed it,
 ///   and for another account that is signed in as that item or as `not-found`.
 pub fn check_account_of_a_call(source: &mut dyn Source) {
@@ -181,7 +182,7 @@ pub fn check_account_of_a_call(source: &mut dyn Source) {
         return;
     }
     assert_eq!(
-        source.roots(Some(stranger)),
+        source.roots(Some(stranger.clone())),
         Err(Error::AuthorisationNeeded),
         "an account the source does not name is not signed in"
     );
@@ -219,6 +220,36 @@ pub fn check_account_of_a_call(source: &mut dyn Source) {
                     "'{id}' is the same for '{account}' as for '{other}'"
                 ),
                 None => seen.push((account.clone(), item)),
+            }
+        }
+    }
+    // Every call that may ask the service is refused for an account that is not signed in or not named, not the
+    // roots alone: asked about an item that an account that is signed in has.
+    if let Some((_, item)) = seen.first() {
+        let out = (accounts.iter())
+            .filter(|state| !state.authorised)
+            .map(|state| state.account.clone())
+            .chain([stranger.clone()]);
+        for account in out {
+            let id = || item.external.clone();
+            let whom = || Some(account.clone());
+            let first = Page {
+                cursor: None,
+                limit: 1,
+            };
+            let refused = [
+                ("get", source.get(id(), whom()).err()),
+                ("children", source.children(id(), first, whom()).err()),
+                ("forms", source.forms(id(), whom()).err()),
+                ("artwork", source.artwork(id(), whom()).err()),
+            ];
+            for (call, answer) in refused {
+                assert_eq!(
+                    answer,
+                    Some(Error::AuthorisationNeeded),
+                    "`{call}` of '{}' for '{account}', which is not signed in, needs a sign-in",
+                    item.external
+                );
             }
         }
     }
