@@ -41,19 +41,32 @@ interface types {
         /// When the item was released, in seconds since 1970 in UTC, as an episode's feed says: a series orders by
         /// it (F-PRG-8).
         released: option<s64>,
-        /// What the source asks of how the item is played (0.7).
+        /// What the source asks of how the item is played and shown (0.7, 0.11).
         policy: content-policy,
+        /// How long the host may keep what the source said of the item, and its picture, where they outlive the
+        /// program, in seconds (0.11): none for as long as the host keeps anything, and zero for not at all. A service
+        /// whose terms allow temporary caching only says how long that is. The host may keep it for less.
+        cache-for: option<u32>,
         /// The containers the source keeps the item in, the nearest first, as the folders above a file are: the same
         /// wherever the item is listed, and empty for an item that is in none, as a radio station that many
         /// categories list is (0.8).
         ancestors: list<external-id>,
     }
 
-    /// What a source asks of how its content is played, as its service's terms require (ADR 0021, Q-01).
+    /// What a source asks of how its content is played and shown, as its service's terms require (ADR 0021, Q-01).
+    /// A source that asks for nothing leaves every one false.
     record content-policy {
         /// No other sound may be heard over the content, as the Spotify Developer Policy asks: an announcement over
         /// it ends it, plays alone, and plays it again from where it was, never mixed with it or over it lowered.
         no-overlap: bool,
+        /// The content may not be used as an alarm: nothing plays it by itself at a set time (0.11).
+        no-alarm: bool,
+        /// What plays must be named where it is shown, with what the source says of it: its title and whose it is
+        /// (0.11).
+        metadata-required: bool,
+        /// The item's picture is shown as the source gives it: whole, not cut to a shape and with nothing drawn over
+        /// it, so that marks of state go beside it (0.11).
+        artwork-as-given: bool,
     }
 
     /// The disc and the track of an item in its album. An item without a disc is on the first: one whose album has

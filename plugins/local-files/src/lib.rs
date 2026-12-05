@@ -216,6 +216,7 @@ impl LocalFiles {
             number,
             released: None,
             policy: Default::default(),
+            cache_for: None,
             ancestors,
         }
     }

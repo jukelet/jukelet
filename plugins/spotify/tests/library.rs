@@ -442,7 +442,12 @@ fn cover(name: &str) -> Option<Artwork> {
     )))
 }
 
-const NO_OVERLAP: ContentPolicy = ContentPolicy { no_overlap: true };
+const NO_OVERLAP: ContentPolicy = ContentPolicy {
+    no_overlap: true,
+    no_alarm: false,
+    metadata_required: false,
+    artwork_as_given: false,
+};
 
 #[test]
 fn the_source_passes_the_source_suite_and_the_tree_suite() {
@@ -531,6 +536,7 @@ fn an_album_and_its_tracks_are_described_with_what_plays_and_what_does_not() {
             number: None,
             released: Some(1_558_051_200),
             policy: NO_OVERLAP,
+            cache_for: None,
             ancestors: Vec::new(),
         }
     );
@@ -554,6 +560,7 @@ fn an_album_and_its_tracks_are_described_with_what_plays_and_what_does_not() {
             }),
             released: None,
             policy: NO_OVERLAP,
+            cache_for: None,
             ancestors: vec!["spotify:album:madeUpAlbum1".into()],
         }
     );
@@ -619,6 +626,7 @@ fn a_playlist_opens_only_where_the_service_gives_its_entries() {
             number: None,
             released: None,
             policy: NO_OVERLAP,
+            cache_for: None,
             ancestors: Vec::new(),
         }
     );
@@ -729,6 +737,7 @@ fn episodes_and_chapters_are_inside_what_they_belong_to() {
             // 2026-11-01.
             released: Some(1_793_491_200),
             policy: NO_OVERLAP,
+            cache_for: None,
             ancestors: vec!["spotify:show:madeUpShow1".into()],
         }
     );
@@ -766,6 +775,7 @@ fn episodes_and_chapters_are_inside_what_they_belong_to() {
             // 2021-01-01.
             released: Some(1_609_459_200),
             policy: NO_OVERLAP,
+            cache_for: None,
             ancestors: vec!["spotify:audiobook:madeUpBook1".into()],
         }
     );

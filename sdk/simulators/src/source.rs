@@ -264,6 +264,8 @@ pub struct Node {
     pub kind: Option<ItemKind>,
     /// What the source asks of how it is played: nothing unless changed.
     pub policy: ContentPolicy,
+    /// For how many seconds the source lets a host keep the entry: as long as the host keeps anything unless changed.
+    pub cache_for: Option<u32>,
     /// The account that alone can read the entry, if only one can ([`Node::only_for`]).
     pub only: Option<String>,
 }
@@ -279,6 +281,7 @@ impl Node {
             picture: None,
             kind: Some(ItemKind::Folder),
             policy: ContentPolicy::default(),
+            cache_for: None,
             only: None,
         }
     }
@@ -293,6 +296,7 @@ impl Node {
             picture: None,
             kind: Some(ItemKind::Track),
             policy: ContentPolicy::default(),
+            cache_for: None,
             only: None,
         }
     }
@@ -326,7 +330,24 @@ impl Node {
     /// track's are.
     pub fn without_overlap(self) -> Self {
         Self {
-            policy: ContentPolicy { no_overlap: true },
+            policy: ContentPolicy {
+                no_overlap: true,
+                ..self.policy
+            },
+            ..self
+        }
+    }
+
+    /// The same entry, with all that a service's terms ask of how it is played and shown.
+    pub fn with_policy(self, policy: ContentPolicy) -> Self {
+        Self { policy, ..self }
+    }
+
+    /// The same entry, as one a host may keep for `seconds` only where it outlives the program (`cache-for`), as a
+    /// service's terms that allow temporary caching ask; for no time, not at all.
+    pub fn kept_for(self, seconds: u32) -> Self {
+        Self {
+            cache_for: Some(seconds),
             ..self
         }
     }
@@ -353,6 +374,7 @@ impl Node {
             number: None,
             released: None,
             policy: self.policy,
+            cache_for: self.cache_for,
             ancestors,
         }
     }

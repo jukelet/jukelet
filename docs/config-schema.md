@@ -1349,7 +1349,10 @@ screens:
   - A node opens once its source has listed a page of it, 100 child nodes or entries; the next page is asked when a
     surface is a page short of the end of what was listed, and a node lists at most 500 of each. A source that answers
     `timeout` to a page is asked again for that page, not from the first.
-  - What a node of a source's tree listed is kept in the cache of A3 for 30 days from its last use (D117). A node whose
+  - What a node of a source's tree listed is kept in the cache of A3 for 30 days from its last use (D117), or for as
+    long as its source lets the entry in it that is kept the shortest be kept, if that is less; a listing with an
+    entry that its source does not let be kept is not kept (`cache-for` of contract 0.11, D185 of
+    `plan-0.4.md`). A node whose
     source answers `timeout` opens at once as the cache kept it, and is made again when the source answers; one whose
     source is out of reach, or does not answer within 10 s, is shown as kept and said in the log. A first page does not
     replace a longer listing in the cache, and is shown with what the cache kept beyond it.

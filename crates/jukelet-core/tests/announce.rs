@@ -53,7 +53,15 @@ fn story() -> Item {
 
 /// A song of a service whose terms say that nothing is heard over it.
 fn song() -> Item {
-    item("song", "The Song", false, Policy { no_overlap: true })
+    item(
+        "song",
+        "The Song",
+        false,
+        Policy {
+            no_overlap: true,
+            ..Policy::default()
+        },
+    )
 }
 
 fn radio() -> Item {

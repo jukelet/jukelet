@@ -93,6 +93,7 @@ fn folders_open_and_audio_files_play() {
             number: None,
             released: None,
             policy: Default::default(),
+            cache_for: None,
             ancestors: Vec::new(),
         }
     );
@@ -110,6 +111,7 @@ fn folders_open_and_audio_files_play() {
             number: None,
             released: None,
             policy: Default::default(),
+            cache_for: None,
             ancestors: Vec::new(),
         }
     );
