@@ -16,3 +16,9 @@ jukelet-api = { workspace = true }
 jukelet-host = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+
+[dev-dependencies]
+jukelet-domain = { workspace = true }
+jukelet-plugin-api = { workspace = true }
+jukelet-plugin-simulators = { workspace = true }
+jukelet-plugin-spotify = { workspace = true }

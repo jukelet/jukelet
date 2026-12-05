@@ -5,8 +5,10 @@
 //! lists what the managed layer overrides (ADR 0005). `jukelet status` asks a running node what it has,
 //! `jukelet matrix` which of the items it knows of its sources each of its outputs plays (F-OUT-5),
 //! `jukelet counters reset` sets a count of a limit to 0 there (D108), and `jukelet rules log` prints what its rules
-//! did (D104).
+//! did (D104). `jukelet accounts` lists what the node has to say about the accounts of its sources, signs one in,
+//! and walks through the registration of a household's Spotify app (D87 of `plan-0.4.md`).
 
+mod accounts;
 mod config;
 mod counters;
 mod matrix;
@@ -25,6 +27,9 @@ Usage: jukelet config check <configuration> [--managed <file>]
        jukelet matrix [--node <host:port>]
        jukelet counters reset <counter> --profile <profile> [--node <host:port>]
        jukelet rules log [--station <station>] [--rule <rule>] [--node <host:port>]
+       jukelet accounts notices [--node <host:port>]
+       jukelet accounts sign-in <source> <account> [--node <host:port>]
+       jukelet accounts spotify-app [--source <source>] [--node <host:port>]
        jukelet --version
 
   config check   Read a configuration and say whether a node would apply it, or what is wrong with it,
@@ -40,6 +45,16 @@ Usage: jukelet config check <configuration> [--managed <file>]
                  gives one more story.
   rules log      Print what the rules of a running node did, oldest first: what fired, what each action came
                  to, the schedules skipped and the presses a rule restricted, of one station or rule if asked.
+  accounts notices
+                 List what a running node has to say about the accounts of its sources: which are not signed
+                 in, which sign-ins run out soon, which are not kept.
+  accounts sign-in
+                 Sign an account of a source in: prints the address to open in a browser and asks for the
+                 address the browser is sent back to, which is read from the terminal and not from the
+                 command line.
+  accounts spotify-app
+                 Walk through the registration of the household's app at Spotify, with the values to paste,
+                 and check that the node runs the source (default key: spotify) with it.
 
   <configuration>   A file, or a folder with every *.yaml and *.yml file in and below it.
   --managed <file>  The file with what was changed through the program; it need not exist.
@@ -77,6 +92,18 @@ enum Command {
     ResetCounter {
         counter: String,
         profile: String,
+        node: String,
+    },
+    Notices {
+        node: String,
+    },
+    SignIn {
+        source: String,
+        account: String,
+        node: String,
+    },
+    SpotifyApp {
+        source: String,
         node: String,
     },
     Version,
@@ -153,6 +180,58 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
                 counter: counter.ok_or("counters reset needs the name of a counter")?,
                 profile: profile.ok_or("counters reset needs --profile: whose count it is")?,
                 node,
+            })
+        }
+        Some("accounts") => {
+            let action = arguments
+                .next()
+                .ok_or("accounts needs one of: notices, sign-in, spotify-app")?;
+            if !["notices", "sign-in", "spotify-app"].contains(&action) {
+                return Err(format!("there is no command 'accounts {action}'"));
+            }
+            let (mut names, mut source, mut node) =
+                (Vec::new(), None, "127.0.0.1:7878".to_string());
+            while let Some(argument) = arguments.next() {
+                match argument {
+                    "--node" => node = arguments.next().ok_or("--node needs a value")?.into(),
+                    "--source" if action == "spotify-app" => {
+                        source = Some(
+                            arguments
+                                .next()
+                                .ok_or("--source needs a value")?
+                                .to_string(),
+                        );
+                    }
+                    option if option.starts_with('-') => {
+                        return Err(format!("accounts {action} has no option '{option}'"));
+                    }
+                    name => names.push(name.to_string()),
+                }
+            }
+            let takes = match action {
+                "sign-in" => 2,
+                _ => 0,
+            };
+            if names.len() != takes {
+                return Err(match action {
+                    "sign-in" => "accounts sign-in takes a source and an account, as: jukelet accounts sign-in \
+                                  spotify family"
+                        .into(),
+                    _ => format!("accounts {action} has no argument '{}'", names[0]),
+                });
+            }
+            let mut names = names.into_iter();
+            Ok(match (action, names.next(), names.next()) {
+                ("sign-in", Some(source), Some(account)) => Command::SignIn {
+                    source,
+                    account,
+                    node,
+                },
+                ("spotify-app", ..) => Command::SpotifyApp {
+                    source: source.unwrap_or_else(|| "spotify".into()),
+                    node,
+                },
+                _ => Command::Notices { node },
             })
         }
         Some("rules") => {
@@ -266,6 +345,24 @@ fn main() -> ExitCode {
             rule,
             node,
         }) => rules::log(&node, station.as_deref(), rule.as_deref()),
+        Ok(Command::Notices { node }) => accounts::notices(&node),
+        Ok(Command::SignIn {
+            source,
+            account,
+            node,
+        }) => accounts::sign_in(
+            &node,
+            &source,
+            &account,
+            &mut std::io::stdin().lock(),
+            &mut std::io::stdout(),
+        ),
+        Ok(Command::SpotifyApp { source, node }) => accounts::spotify_app(
+            &node,
+            &source,
+            &mut std::io::stdin().lock(),
+            &mut std::io::stdout(),
+        ),
         Err(problem) => {
             let _ = write!(std::io::stderr(), "jukelet: {problem}\n\n{USAGE}");
             return ExitCode::from(2);
@@ -299,6 +396,34 @@ mod tests {
     fn the_command_line() {
         assert_eq!(command(""), Ok(Command::Help));
         assert_eq!(command("--version"), Ok(Command::Version));
+        assert_eq!(
+            command("accounts notices --node box.lan:7878"),
+            Ok(Command::Notices {
+                node: "box.lan:7878".into()
+            })
+        );
+        assert_eq!(
+            command("accounts sign-in spotify family"),
+            Ok(Command::SignIn {
+                source: "spotify".into(),
+                account: "family".into(),
+                node: "127.0.0.1:7878".into()
+            })
+        );
+        assert_eq!(
+            command("accounts spotify-app --source music"),
+            Ok(Command::SpotifyApp {
+                source: "music".into(),
+                node: "127.0.0.1:7878".into()
+            })
+        );
+        assert!(command("accounts sign-in spotify").is_err());
+        assert!(command("accounts notices spotify").is_err());
+        assert!(command("accounts sign-in spotify family --source x").is_err());
+        assert_eq!(
+            command("accounts sign-out"),
+            Err("there is no command 'accounts sign-out'".into())
+        );
         assert_eq!(
             command("config check home.d"),
             Ok(Command::Check {
