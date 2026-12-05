@@ -2,183 +2,24 @@
 //! node's own client (ADR 0031). Every client ID, code, token and account here is made up, and no test reaches the
 //! service.
 
-use jukelet_plugin_spotify::Spotify;
+mod common;
+
+use common::{ACCOUNT, Host, Reply, Seen, Shared, exchange, json};
 use jukelet_plugin_spotify::client::{
     ACCESS_HOLDS, ACCESS_HOLDS_AT_LEAST, Client, Clock, Failure, Me, RENEW_BEFORE, SignedIn, Why,
 };
-use jukelet_plugin_spotify::http::{Exchange, Method, Request, Response, fields};
 use jukelet_plugin_spotify::limits::{Budget, Limits, Urgency, WAIT_LONGEST, WAIT_UNSAID, WINDOW};
 use jukelet_plugin_spotify::pkce;
 use jukelet_plugin_spotify::sign_in::{App, Hosts, NotACode, Pending, REDIRECT, begin};
-use jukelet_plugin_spotify::tokens::{InMemory, Kept, Standing, TokenStore};
-use std::io::{BufRead, BufReader, Read, Write};
+use jukelet_plugin_spotify::tokens::{Kept, Standing, TokenStore};
 use std::net::TcpListener;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 const CLIENT_ID: &str = "0123456789abcdef0123456789abcdef";
-const ACCOUNT: &str = "family";
 const DAY: u64 = 24 * 60 * 60;
 /// The time the tests start at.
 const START: u64 = 1_800_000_000;
-
-/// A request as a stand-in host received it.
-#[derive(Debug, Clone)]
-struct Seen {
-    line: String,
-    headers: Vec<(String, String)>,
-    body: String,
-}
-
-impl Seen {
-    fn header(&self, name: &str) -> Option<&str> {
-        (self.headers.iter())
-            .find(|(header, _)| header == name)
-            .map(|(_, value)| value.as_str())
-    }
-
-    fn field(&self, name: &str) -> Option<String> {
-        (fields(&self.body).into_iter())
-            .find(|(field, _)| field == name)
-            .map(|(_, value)| value)
-    }
-}
-
-/// An answer of a stand-in host: the status, further header lines, the body.
-type Reply = (u16, Vec<&'static str>, String);
-
-fn json(status: u16, body: &str) -> Reply {
-    (status, Vec::new(), body.to_owned())
-}
-
-/// A stand-in for one host of the service: it gives the answers it was told to, in their order, and remembers what
-/// it was asked.
-#[derive(Clone)]
-struct Host {
-    url: String,
-    seen: Arc<Mutex<Vec<Seen>>>,
-    replies: Arc<Mutex<Vec<Reply>>>,
-}
-
-impl Host {
-    fn start() -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let host = Host {
-            url: format!("http://{}", listener.local_addr().unwrap()),
-            seen: Arc::default(),
-            replies: Arc::default(),
-        };
-        let (seen, replies) = (host.seen.clone(), host.replies.clone());
-        std::thread::spawn(move || {
-            for stream in listener.incoming() {
-                let Ok(stream) = stream else { return };
-                let mut reader = BufReader::new(stream);
-                let mut line = String::new();
-                reader.read_line(&mut line).unwrap();
-                let mut headers = Vec::new();
-                loop {
-                    let mut header = String::new();
-                    reader.read_line(&mut header).unwrap();
-                    let Some((name, value)) = header.trim_end().split_once(':') else {
-                        break;
-                    };
-                    headers.push((name.to_ascii_lowercase(), value.trim().to_owned()));
-                }
-                let length = (headers.iter())
-                    .find(|(name, _)| name == "content-length")
-                    .map_or(0, |(_, value)| value.parse().unwrap());
-                let mut body = vec![0; length];
-                reader.read_exact(&mut body).unwrap();
-                seen.lock().unwrap().push(Seen {
-                    line: line.trim_end().to_owned(),
-                    headers,
-                    body: String::from_utf8(body).unwrap(),
-                });
-                let mut replies = replies.lock().unwrap();
-                let (status, lines, body) = match replies.is_empty() {
-                    true => json(500, "{\"error\":\"the test told the host no answer\"}"),
-                    false => replies.remove(0),
-                };
-                let mut answer = format!(
-                    "HTTP/1.1 {status} Said\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n",
-                    body.len()
-                );
-                for line in lines {
-                    answer.push_str(line);
-                    answer.push_str("\r\n");
-                }
-                answer.push_str("\r\n");
-                answer.push_str(&body);
-                let _ = reader.get_mut().write_all(answer.as_bytes());
-            }
-        });
-        host
-    }
-
-    fn will_say(&self, reply: Reply) -> &Self {
-        self.replies.lock().unwrap().push(reply);
-        self
-    }
-
-    fn seen(&self) -> Vec<Seen> {
-        self.seen.lock().unwrap().clone()
-    }
-}
-
-/// The node's client, as the host will hand it to the plugin.
-fn exchange() -> Exchange {
-    jukelet_host::http::reach_this_machine();
-    Arc::new(|request: &Request| {
-        use jukelet_core::request::Method as Sent;
-        let answer = jukelet_host::http::exchange(&jukelet_host::http::Outgoing {
-            method: match request.method {
-                Method::Get => Sent::Get,
-                Method::Post => Sent::Post,
-                Method::Put => Sent::Put,
-                Method::Delete => Sent::Delete,
-            },
-            url: request.url.clone(),
-            headers: request.headers.clone(),
-            body: request.body.clone(),
-        })
-        .map_err(|failed| failed.kind)?;
-        Ok(Response {
-            status: answer.status,
-            headers: answer.headers,
-            body: answer.body,
-        })
-    })
-}
-
-/// A store whose contents the test can read while the client holds it, and which the test can make refuse what
-/// it is given.
-#[derive(Clone, Default)]
-struct Shared(Arc<Mutex<InMemory>>, Arc<AtomicBool>);
-
-impl TokenStore for Shared {
-    fn load(&self, account: &str) -> Result<Option<String>, String> {
-        self.0.lock().unwrap().load(account)
-    }
-    fn save(&mut self, account: &str, text: &str) -> Result<(), String> {
-        if self.1.load(Ordering::SeqCst) {
-            return Err("the made-up store is full".into());
-        }
-        self.0.lock().unwrap().save(account, text)
-    }
-    fn clear(&mut self, account: &str) -> Result<(), String> {
-        self.0.lock().unwrap().clear(account)
-    }
-}
-
-impl Shared {
-    fn refuses(&self, refuses: bool) {
-        self.1.store(refuses, Ordering::SeqCst);
-    }
-
-    fn kept(&self) -> Option<Kept> {
-        (self.load(ACCOUNT).unwrap()).map(|text| Kept::from_text(&text).unwrap())
-    }
-}
 
 /// The two hosts, a clock the test moves, a store, and the client of one account over them.
 struct World {
@@ -310,11 +151,6 @@ fn invalid_grant() -> Reply {
 
 fn bearer(seen: &Seen) -> &str {
     seen.header("authorization").expect("a bearer token")
-}
-
-#[test]
-fn the_source_passes_the_source_suite() {
-    jukelet_sdk::source::check(&mut Spotify, "spotify:track:made-up");
 }
 
 #[test]
