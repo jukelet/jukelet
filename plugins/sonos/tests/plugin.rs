@@ -59,6 +59,8 @@ struct Speaker {
     spotify: Option<u32>,
     /// Whether it says which services it offers.
     lists_services: bool,
+    /// Whether it answers the question which services it offers at all.
+    answers_services: bool,
     /// How many items of a service it still refuses to take into its queue.
     refuses_items: u8,
     /// How many starts of its queue it still takes and stays stopped after.
@@ -133,6 +135,7 @@ impl Speakers {
             track_uri: None,
             spotify: Some(9),
             lists_services: true,
+            answers_services: true,
             refuses_items: 0,
             stays_stopped: 0,
             answers_late: 0,
@@ -283,6 +286,9 @@ impl Network for Speakers {
     fn spotify_type(&self, host: &str) -> Result<Option<u32>, Failed> {
         let speaker = self.answering(host)?;
         self.with(host, |speaker| speaker.asked_services += 1);
+        if !speaker.answers_services {
+            return Err(Failed::new(format!("{host}:1400: timed out")));
+        }
         match speaker.lists_services {
             true => Ok(speaker.spotify.map(|id| id * 256 + 7)),
             false => Err(Failed::refusal(format!(
@@ -1986,13 +1992,37 @@ fn an_item_the_speaker_refuses_is_handed_over_once_more_and_then_ends() {
         assert_eq!(speaker.asked_services, 2, "it is asked again");
     });
     let said: Vec<String> = (room.plugin.take_log().into_iter())
-        .filter(|line| line.contains("does not say which services it offers"))
+        .filter(|line| line.contains("which services it offers"))
         .collect();
     assert_eq!(
         said,
         [
-            "the speaker 'pokoj-mii' does not say which services it offers, and is handed the item with the \
+            "the speaker 'pokoj-mii' refuses to say which services it offers, and is handed the item with the \
              service's type 2311: 192.168.1.40: ListAvailableServices failed with status 500"
+        ]
+    );
+    // One whose answer does not come is said to have given none.
+    let mut silent = crate::room(&[]);
+    silent
+        .speakers
+        .with("192.168.1.38", |speaker| speaker.answers_services = false);
+    silent.plugin.take_log();
+    silent
+        .plugin
+        .play(
+            "salon".into(),
+            request(1, spotify("spotify:track:madeUpTrack1")),
+        )
+        .unwrap();
+    silent.tick();
+    let said: Vec<String> = (silent.plugin.take_log().into_iter())
+        .filter(|line| line.contains("which services it offers"))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            "the speaker 'salon' gave no answer that says which services it offers, and is handed the item with \
+             the service's type 2311: 192.168.1.38:1400: timed out"
         ]
     );
 

@@ -930,11 +930,15 @@ impl Worker {
                     self.spotify_unsaid.remove(host);
                     said
                 }
-                Err(Failed { reason, .. }) => {
+                Err(Failed { reason, refused }) => {
                     if self.spotify_unsaid.insert(host.to_owned()) {
+                        let how = match refused {
+                            true => "refuses to say",
+                            false => "gave no answer that says",
+                        };
                         self.reports.push(Report::Log(format!(
-                            "the speaker '{device}' does not say which services it offers, and is handed the item \
-                             with the service's type {}: {reason}",
+                            "the speaker '{device}' {how} which services it offers, and is handed the item with the \
+                             service's type {}: {reason}",
                             speaker::SPOTIFY_TYPE
                         )));
                     }
