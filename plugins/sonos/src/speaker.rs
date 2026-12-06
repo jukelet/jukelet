@@ -129,13 +129,20 @@ pub fn track_of(didl: &str) -> NowPlaying {
     }
 }
 
-/// Whether a speaker's field names an address rather than what plays: a URL, or a URI of the speaker's own schemes
-/// (`x-rincon-mp3radio:`, `x-sonosapi-stream:`), either without a space.
+/// Whether a speaker's field names an address rather than what plays: a URL, a URI of the speaker's own schemes
+/// (`x-rincon-mp3radio:`, `x-sonosapi-stream:`), or a host name and a path without a scheme
+/// (`radio.example/stream.mp3`), each without a space.
 fn is_address(text: &str) -> bool {
     let text = text.trim();
+    let host_and_path = (text.split_once('/')).is_some_and(|(host, _)| {
+        (host.rsplit_once('.')).is_some_and(|(name, top)| {
+            !name.is_empty() && top.len() >= 2 && top.chars().all(|c| c.is_ascii_alphabetic())
+        })
+    });
     !text.contains(char::is_whitespace)
         && (text.contains("://")
-            || (text.split_once(':')).is_some_and(|(scheme, _)| scheme.starts_with("x-")))
+            || (text.split_once(':')).is_some_and(|(scheme, _)| scheme.starts_with("x-"))
+            || host_and_path)
 }
 
 /// Hands the speaker a URI with its DIDL-Lite metadata and starts it. A speaker that cannot open the stream
@@ -657,13 +664,16 @@ mod tests {
             "x-rincon-mp3radio://radio.example/stream.mp3",
             "http://radio.example/stream.mp3",
             "x-sonosapi-stream:s1234?sid=254&amp;flags=8224",
+            "radio.example/stream.mp3",
         ] {
             let station =
                 format!("<DIDL-Lite><item><dc:title>{address}</dc:title></item></DIDL-Lite>");
             assert_eq!(track_of(&station), NowPlaying::default(), "{address}");
         }
-        let named = "<DIDL-Lite><item><dc:title>x-ray: a song</dc:title></item></DIDL-Lite>";
-        assert_eq!(track_of(named).title.as_deref(), Some("x-ray: a song"));
+        for title in ["x-ray: a song", "AC/DC", "1.5/10", "Live/Dead"] {
+            let named = format!("<DIDL-Lite><item><dc:title>{title}</dc:title></item></DIDL-Lite>");
+            assert_eq!(track_of(&named).title.as_deref(), Some(title));
+        }
     }
 
     #[test]
