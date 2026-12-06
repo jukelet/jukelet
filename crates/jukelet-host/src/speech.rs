@@ -364,6 +364,10 @@ fn private_folder() -> Result<PathBuf, String> {
     getrandom::fill(&mut bytes)
         .map_err(|error| format!("no random name for the folder of the sounds: {error}"))?;
     let name: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    // A web browser has no file system, where the standard library's temporary folder panics.
+    if cfg!(all(target_arch = "wasm32", target_os = "unknown")) {
+        return Err("a web browser has no folder for the sounds".into());
+    }
     let folder = std::env::temp_dir().join(format!("jukelet-speech-{name}"));
     // Only Unix sets who may enter it.
     #[cfg_attr(not(unix), allow(unused_mut))]

@@ -87,13 +87,11 @@ fn kind(word: &str) -> Option<ItemKind> {
 }
 
 impl CatalogueEntry {
-    fn entry(&self, base: &str) -> Entry {
+    fn entry(&self, base: &str) -> Result<Entry, String> {
         let made = match &self.file {
             Some(file) => {
-                let url = match file.starts_with("https://") || file.starts_with("http://") {
-                    true => file.clone(),
-                    false => format!("{base}{file}"),
-                };
+                let url = address(base, file)
+                    .ok_or_else(|| format!("{}: '{file}' is not an address of the web", self.id))?;
                 let form = PlayableForm::HttpStream(HttpStream {
                     url,
                     encoding: Encoding::default(),
@@ -102,14 +100,22 @@ impl CatalogueEntry {
                 Entry::track(&self.id, &self.title, form)
             }
             None => {
-                let entries = self.entries.iter().map(|entry| entry.entry(base)).collect();
+                let entries = (self.entries.iter())
+                    .map(|entry| entry.entry(base))
+                    .collect::<Result<_, _>>()?;
                 Entry::folder(&self.id, &self.title, entries)
             }
         };
-        match self.kind.as_deref().and_then(kind) {
+        Ok(match self.kind.as_deref().and_then(kind) {
             Some(kind) => made.with_kind(Some(kind)),
             None => made,
-        }
+        })
+    }
+
+    /// The identifiers of this entry and of those inside it.
+    fn ids<'a>(&'a self, ids: &mut Vec<&'a str>) {
+        ids.push(&self.id);
+        self.entries.iter().for_each(|entry| entry.ids(ids));
     }
 
     /// The icons of this entry and of those inside it, by the identifier the node gives them.
@@ -119,6 +125,31 @@ impl CatalogueEntry {
         }
         self.entries.iter().for_each(|entry| entry.icons(icons));
     }
+}
+
+/// A file's address as the page's player takes it: an address of the web as it is, one from the root of the page's
+/// site (`/…`) or without a scheme (`//…`) completed from `base`, and anything else below `base`. `None` for an
+/// address with a scheme that is not the web's (`data:`, `blob:`, `file:`), which the node's player cannot open.
+fn address(base: &str, file: &str) -> Option<String> {
+    if file.starts_with("https://") || file.starts_with("http://") {
+        return Some(file.to_owned());
+    }
+    let (scheme, rest) = base.split_once("://")?;
+    if let Some(elsewhere) = file.strip_prefix("//") {
+        return Some(format!("{scheme}://{elsewhere}"));
+    }
+    if let Some(path) = file.strip_prefix('/') {
+        let host = rest.split('/').next().unwrap_or(rest);
+        return Some(format!("{scheme}://{host}/{path}"));
+    }
+    let has_scheme = file.split_once(':').is_some_and(|(scheme, _)| {
+        !scheme.is_empty()
+            && !scheme.contains('/')
+            && scheme
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
+    });
+    (!has_scheme).then(|| format!("{base}{file}"))
 }
 
 fn library_kind() -> Slug {
@@ -168,8 +199,11 @@ impl Plugins for Browser {
     fn source(&self, plugin: &Slug, _: &Settings) -> Result<Box<dyn Source>, String> {
         match plugin.as_str() {
             LIBRARY => {
-                let roots = (self.catalogue.library.iter()).map(|entry| entry.entry(&self.base));
-                Ok(Box::new(SimulatedSource::new(roots.collect())))
+                let roots = (self.catalogue.library.iter())
+                    .map(|entry| entry.entry(&self.base))
+                    .collect::<Result<_, _>>()
+                    .map_err(|said| format!("the catalogue: {said}"))?;
+                Ok(Box::new(SimulatedSource::new(roots)))
             }
             "radio" => {
                 let stations = (self.catalogue.stations.iter())
@@ -227,11 +261,18 @@ impl Plugins for Browser {
     ) -> Result<Box<dyn Surface>, String> {
         match plugin.as_str() {
             "virtual-surface" => {
-                let number = |name: &str| settings.get(name).and_then(|value| value.as_u64());
-                let size = number("size").unwrap_or(96).min(u64::from(LARGEST_KEY)) as u16;
+                // As `jukeletd` takes them, but with the panel of the website's demo where one is left out.
+                let number = |name: &str, most: u64, otherwise: u64| match settings.get(name) {
+                    None => Ok(otherwise),
+                    Some(value) => match value.as_u64() {
+                        Some(value) if (1..=most).contains(&value) => Ok(value),
+                        _ => Err(format!("'{name}' is between 1 and {most}; found {value}")),
+                    },
+                };
+                let size = number("size", u64::from(LARGEST_KEY), 96)? as u16;
                 let keys = KeyGrid {
-                    rows: number("rows").unwrap_or(3) as u8,
-                    columns: number("columns").unwrap_or(5) as u8,
+                    rows: number("rows", 16, 3)? as u8,
+                    columns: number("columns", 16, 5)? as u8,
                     image_width: size,
                     image_height: size,
                 };
@@ -293,7 +334,7 @@ fn answer<T: Serialize>(result: Result<T, Error>) -> String {
     let answer = match result {
         Ok(value) => Answer {
             status: 200,
-            body: serde_json::to_value(value).unwrap_or_default(),
+            body: serde_json::to_value(value).expect("an answer is plain data"),
         },
         Err(error) => Answer {
             status: match error.kind {
@@ -304,7 +345,7 @@ fn answer<T: Serialize>(result: Result<T, Error>) -> String {
                 ErrorKind::ConfirmationPending => 202,
                 ErrorKind::Unavailable => 503,
             },
-            body: serde_json::to_value(error).unwrap_or_default(),
+            body: serde_json::to_value(error).expect("an error is plain data"),
         },
     };
     serde_json::to_string(&answer).expect("an answer is plain data")
@@ -359,6 +400,16 @@ impl WebNode {
     fn output(&self) -> Option<Rc<RefCell<SimulatedOutput>>> {
         (self.plugins.simulated.borrow().iter()).find_map(Weak::upgrade)
     }
+
+    /// The output, if the browser's device plays `play` now. The page gives the number it had from `device`, as a
+    /// JavaScript number.
+    fn playing(&self, play: f64) -> Option<Rc<RefCell<SimulatedOutput>>> {
+        let output = self.output()?;
+        let now = output.borrow().current(DEVICE)?.0;
+        #[allow(clippy::cast_precision_loss)]
+        let same = now as f64 == play;
+        same.then_some(output)
+    }
 }
 
 #[wasm_bindgen]
@@ -369,6 +420,23 @@ impl WebNode {
     pub fn new(base: &str, configuration: &str, catalogue: &str) -> Result<WebNode, String> {
         let catalogue: Catalogue =
             serde_json::from_str(catalogue).map_err(|error| format!("the catalogue: {error}"))?;
+        // The node keeps the catalogue's icons as the configuration's items, so the page's household has none,
+        // and an entry's identifier names one item.
+        if configuration.lines().any(|line| line.starts_with("items:")) {
+            return Err("the household has `items`: the browser's node makes them from the catalogue's icons".into());
+        }
+        let mut ids = Vec::new();
+        catalogue
+            .library
+            .iter()
+            .for_each(|entry| entry.ids(&mut ids));
+        ids.sort_unstable();
+        if let Some(twice) = ids.windows(2).find(|pair| pair[0] == pair[1]) {
+            return Err(format!(
+                "the catalogue: the identifier '{}' is used twice",
+                twice[0]
+            ));
+        }
         let text = configured(configuration, &catalogue);
         let config = parse(&text, "the demo configuration").map_err(|problems| {
             (problems.iter())
@@ -381,6 +449,9 @@ impl WebNode {
         } else {
             format!("{base}/")
         };
+        if !(base.starts_with("https://") || base.starts_with("http://")) {
+            return Err(format!("the page's address is not one of the web: {base}"));
+        }
         let plugins = Rc::new(Browser {
             base,
             catalogue,
@@ -426,7 +497,7 @@ impl WebNode {
     /// Lets `elapsed` milliseconds pass and gives the stream's messages since the last call, as JSON.
     pub fn tick(&mut self, elapsed: f64) -> String {
         self.node
-            .advance(Duration::from_secs_f64(elapsed.max(0.0) / 1000.0));
+            .advance(Duration::try_from_secs_f64(elapsed / 1000.0).unwrap_or_default());
         let mut simulated = self.plugins.simulated.borrow_mut();
         simulated.retain(|output| output.strong_count() > 0);
         for output in simulated.iter().filter_map(Weak::upgrade) {
@@ -469,23 +540,29 @@ impl WebNode {
         serde_json::to_string(&handed).expect("what was handed is plain data")
     }
 
-    /// The page's player says how far the item it plays has played, and how long it is, in milliseconds.
-    pub fn played(&mut self, elapsed_ms: f64, duration_ms: Option<f64>) {
-        if let Some(output) = self.output() {
-            let duration = duration_ms.filter(|ms| ms.is_finite()).map(|ms| ms as u64);
-            output
-                .borrow_mut()
-                .report_position(DEVICE, elapsed_ms.max(0.0) as u64, duration);
-        }
+    /// The page's player says how far `play` (as [`WebNode::device`] named it) has played, and how long it is, in
+    /// milliseconds. Whether it was the item the device plays now: a report of one played before is passed over.
+    pub fn played(&mut self, play: f64, elapsed_ms: f64, duration_ms: Option<f64>) -> bool {
+        let Some(output) = self.playing(play) else {
+            return false;
+        };
+        let duration = duration_ms.filter(|ms| ms.is_finite()).map(|ms| ms as u64);
+        output
+            .borrow_mut()
+            .report_position(DEVICE, elapsed_ms.max(0.0) as u64, duration);
         self.node.pump();
+        true
     }
 
-    /// The page's player came to the end of the item it played.
-    pub fn ended(&mut self) {
-        if let Some(output) = self.output() {
-            let _ = output.borrow_mut().finish(DEVICE);
-        }
+    /// The page's player came to the end of `play`. Whether that ended what the device plays now: the end of an
+    /// item played before is passed over, and so is an end the device could not take.
+    pub fn ended(&mut self, play: f64) -> bool {
+        let Some(output) = self.playing(play) else {
+            return false;
+        };
+        let taken = output.borrow_mut().finish(DEVICE).is_ok();
         self.node.pump();
+        taken
     }
 
     /// What the node wrote to its log since the last call, a line each.
