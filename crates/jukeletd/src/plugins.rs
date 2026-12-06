@@ -520,9 +520,10 @@ impl Plugins for Linked {
     /// its position moves while it plays, that many times as fast as real time, for tests of the program that need
     /// progress (row B2 of `plan-0.2.md`); without it the position stays where it started. `sonos`, with the
     /// optional setting `hosts: [<address>, …]` for speakers that a search on this network does not find: every
-    /// Sonos speaker, each named by its room as a word (ADR 0029). `local-output`, with the optional setting `volume`
-    /// (0 to 100 per cent, 30 without it): one device, `speaker`, the machine's default sound device, playing local
-    /// files and plain HTTP streams (ADR 0030).
+    /// Sonos speaker, each named by its room as a word (ADR 0029); its optional setting `spotify: false` says that
+    /// the household's speakers have no Spotify service, so that none of them says it plays the service's items.
+    /// `local-output`, with the optional setting `volume` (0 to 100 per cent, 30 without it): one device, `speaker`,
+    /// the machine's default sound device, playing local files and plain HTTP streams (ADR 0030).
     fn output(
         &self,
         plugin: &Slug,
@@ -557,7 +558,15 @@ impl Plugins for Linked {
                     jukelet_plugin_sonos::check_host(host)
                         .map_err(|reason| format!("'hosts': {reason}"))?;
                 }
-                let speakers = Rc::new(RefCell::new(Sonos::new(hosts, host)));
+                let spotify = match settings.get("spotify") {
+                    None => true,
+                    Some(spotify) => (spotify.as_bool()).ok_or("'spotify' is true or false")?,
+                };
+                let mut speakers = Sonos::new(hosts, host);
+                if !spotify {
+                    speakers = speakers.without_spotify();
+                }
+                let speakers = Rc::new(RefCell::new(speakers));
                 self.speakers.borrow_mut().push(Rc::downgrade(&speakers));
                 Ok(Box::new(Speakers(speakers)))
             }
