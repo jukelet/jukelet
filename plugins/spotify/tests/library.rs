@@ -716,12 +716,15 @@ fn every_playlist_can_be_opened_and_a_refusal_of_its_entries_is_the_answer_of_th
     );
 
     // The service gives the entries only to an account that owns the playlist or collaborates on it: its refusal
-    // is the answer when the playlist is opened, and is not kept for the next asking.
+    // is the answer when the playlist is opened, with its words and the likely cause, and is not kept for the next
+    // asking.
     world
         .api
         .at("/v1/playlists/madeUpList2/items", refusal(403));
     let refused = Err(Error::Other(
-        "the service gives the entries of a playlist only to an account that owns it or collaborates on it".into(),
+        "the service refuses the account the entries of the playlist, likely because it neither owns the \
+         playlist nor collaborates on it: made up: refused"
+            .into(),
     ));
     let list = || "spotify:playlist:madeUpList2".to_owned();
     assert_eq!(source.children(list(), first(50), None), refused);
