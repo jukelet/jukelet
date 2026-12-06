@@ -1079,7 +1079,10 @@ impl Worker {
         }
     }
 
-    /// A speaker that joined another group is watched with that group from now on, keeping what the host was told.
+    /// A speaker that joined another group is watched with that group from now on, keeping what the host was told. A
+    /// group that is watched nowhere yet takes over what was known of the group the speaker left, as when another
+    /// speaker of the same group became its coordinator: what Jukelet asked of it holds, so that a station it paused,
+    /// which the speaker stops, stays paused.
     fn regroup_watched(&mut self, now: Instant) {
         let moved: Vec<(String, String)> = (self.watched.iter())
             .flat_map(|(host, watched)| {
@@ -1093,12 +1096,20 @@ impl Worker {
                 continue;
             };
             let told = watched.told.remove(&device).flatten();
+            let known = Watched {
+                told: BTreeMap::new(),
+                reported: watched.reported.clone(),
+                uri: watched.uri.clone(),
+                track_uri: watched.track_uri.clone(),
+                asked: watched.asked,
+                ..Watched::new(now)
+            };
             if watched.told.is_empty() {
                 self.watched.remove(&host);
             }
             match self.host(&device) {
                 Some(to) => {
-                    let watched = (self.watched.entry(to)).or_insert_with(|| Watched::new(now));
+                    let watched = (self.watched.entry(to)).or_insert(known);
                     watched.told.insert(device, told);
                     watched.next = Some(now);
                 }
