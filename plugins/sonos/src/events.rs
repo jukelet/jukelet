@@ -76,14 +76,14 @@ pub fn subscribe(
         body: &[],
     })?;
     if reply.status != 200 {
-        return Err(Failed(format!(
+        return Err(Failed::new(format!(
             "{host}: SUBSCRIBE {} answered {}",
             service.path(),
             reply.status
         )));
     }
     let sid = (reply.header("SID")).map(str::to_owned).ok_or_else(|| {
-        Failed(format!(
+        Failed::new(format!(
             "{host}: SUBSCRIBE was granted without an identifier"
         ))
     })?;

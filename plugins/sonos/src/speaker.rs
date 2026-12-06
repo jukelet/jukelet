@@ -49,7 +49,7 @@ pub fn describe(host: &str) -> Result<Description, Failed> {
     let udn = field("UDN")
         .map(|udn| udn.trim_start_matches("uuid:").to_owned())
         .filter(|udn| !udn.is_empty())
-        .ok_or_else(|| Failed(format!("{host}: the description names no UDN")))?;
+        .ok_or_else(|| Failed::new(format!("{host}: the description names no UDN")))?;
     Ok(Description {
         udn,
         room: field("roomName").unwrap_or_else(|| host.to_owned()),
@@ -63,7 +63,7 @@ pub fn transport_state(host: &str) -> Result<String, Failed> {
     let reply = action(host, &AV_TRANSPORT, "GetTransportInfo", &[])?;
     xml::find(&reply, "CurrentTransportState")
         .map(|element| element.text())
-        .ok_or_else(|| Failed(format!("{host}: GetTransportInfo names no state")))
+        .ok_or_else(|| Failed::new(format!("{host}: GetTransportInfo names no state")))
 }
 
 /// How far the speaker has played, and the track's length, in milliseconds; a live stream has no length.
@@ -241,13 +241,7 @@ pub fn play_mode(host: &str) -> Result<String, Failed> {
     let reply = action(host, &AV_TRANSPORT, "GetTransportSettings", &[])?;
     xml::find(&reply, "PlayMode")
         .map(|element| element.text())
-        .ok_or_else(|| Failed(format!("{host}: GetTransportSettings names no play mode")))
-}
-
-/// Whether a failure is the speaker's answer that it will not do what it was asked, as opposed to no answer: only
-/// then is it known that the speaker did not do it.
-pub fn refused(failed: &Failed) -> bool {
-    failed.0.contains(" failed with UPnP error ") || failed.0.contains(" failed with status ")
+        .ok_or_else(|| Failed::new(format!("{host}: GetTransportSettings names no play mode")))
 }
 
 /// The type the speaker has for the Spotify service, from the services it lists; none when it lists no such
@@ -256,7 +250,7 @@ pub fn spotify_type(host: &str) -> Result<Option<u32>, Failed> {
     let reply = action(host, &MUSIC_SERVICES, "ListAvailableServices", &[])?;
     let listed = xml::find(&reply, "AvailableServiceDescriptorList")
         .map(|element| element.text())
-        .ok_or_else(|| Failed(format!("{host}: ListAvailableServices lists no services")))?;
+        .ok_or_else(|| Failed::new(format!("{host}: ListAvailableServices lists no services")))?;
     Ok(spotify_type_of(&listed))
 }
 
@@ -282,7 +276,7 @@ pub fn zone_group_state(host: &str) -> Result<String, Failed> {
     let reply = action(host, &ZONE_GROUP_TOPOLOGY, "GetZoneGroupState", &[])?;
     (xml::find(&reply, "ZoneGroupState"))
         .map(|element| element.text())
-        .ok_or_else(|| Failed(format!("{host}: GetZoneGroupState names no groups")))
+        .ok_or_else(|| Failed::new(format!("{host}: GetZoneGroupState names no groups")))
 }
 
 pub fn stop(host: &str) -> Result<(), Failed> {
@@ -329,7 +323,7 @@ pub fn volume(host: &str) -> Result<u8, Failed> {
     (xml::find(&reply, "CurrentVolume"))
         .and_then(|element| element.text().parse::<u8>().ok())
         .filter(|volume| *volume <= 100)
-        .ok_or_else(|| Failed(format!("{host}: GetVolume names no volume")))
+        .ok_or_else(|| Failed::new(format!("{host}: GetVolume names no volume")))
 }
 
 pub fn set_volume(host: &str, percent: u8) -> Result<(), Failed> {
@@ -390,11 +384,11 @@ fn get(host: &str, path: &str) -> Result<Reply, Failed> {
     })?;
     match reply.status {
         200 => Ok(reply),
-        status => Err(Failed(format!("{host}{path}: status {status}"))),
+        status => Err(Failed::new(format!("{host}{path}: status {status}"))),
     }
 }
 
-/// Calls an action of a service and returns the reply's text. A fault is an error with the UPnP error code.
+/// Calls an action of a service and returns the reply's text, as [`answered`] reads it.
 fn action(
     host: &str,
     service: &Service,
@@ -429,12 +423,18 @@ fn action(
         ],
         body: envelope.as_bytes(),
     })?;
-    let text = reply.text();
-    match reply.status {
+    answered(host, name, reply.status, reply.text())
+}
+
+/// What the speaker at `host` answered to the action `name`: the reply's text, or a refusal with the UPnP error
+/// code of its fault, or with the status when it names none. A request without an answer fails before this, and is
+/// no refusal.
+fn answered(host: &str, name: &str, status: u16, text: String) -> Result<String, Failed> {
+    match status {
         200 => Ok(text),
         status => {
             let code = xml::find(&text, "errorCode").map(|element| element.text());
-            Err(Failed(match code {
+            Err(Failed::refusal(match code {
                 Some(code) => format!("{host}: {name} failed with UPnP error {code}"),
                 None => format!("{host}: {name} failed with status {status}"),
             }))
@@ -561,6 +561,27 @@ mod tests {
             None
         );
         assert_eq!(spotify_type_of(""), None);
+    }
+
+    /// A fault of the speaker's service is a refusal, after which the worker hands an item over once more.
+    #[test]
+    fn a_fault_of_the_speaker_is_a_refusal() {
+        let fault = "<s:Envelope><s:Body><s:Fault><detail><UPnPError><errorCode>800</errorCode></UPnPError>\
+                     </detail></s:Fault></s:Body></s:Envelope>";
+        let refused = answered("192.0.2.38", "AddURIToQueue", 500, fault.into()).unwrap_err();
+        assert_eq!(
+            refused,
+            Failed::refusal("192.0.2.38: AddURIToQueue failed with UPnP error 800")
+        );
+        let bare = answered("192.0.2.38", "Play", 503, String::new()).unwrap_err();
+        assert_eq!(
+            bare,
+            Failed::refusal("192.0.2.38: Play failed with status 503")
+        );
+        assert_eq!(
+            answered("192.0.2.38", "Play", 200, "<ok/>".into()),
+            Ok("<ok/>".into())
+        );
     }
 
     #[test]

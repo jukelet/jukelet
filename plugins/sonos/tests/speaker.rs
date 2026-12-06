@@ -129,7 +129,7 @@ impl output::Harness for OneRoom {
         };
         let uri = speaker::uri_for(&stream, true);
         speaker::play_uri(&address, &uri, &speaker::didl("Someone else", true)).unwrap_or_else(
-            |Failed(reason)| panic!("someone else cannot play on the speaker: {reason}"),
+            |Failed { reason, .. }| panic!("someone else cannot play on the speaker: {reason}"),
         );
         println!("someone else plays {uri}");
         self.0.taken_over = true;
@@ -173,20 +173,21 @@ fn a_real_speaker_passes_the_output_suite() {
         _ => Ok(()),
     };
     if let Err(failure) = checked {
-        if let Err(Failed(reason)) = stopped {
+        if let Err(Failed { reason, .. }) = stopped {
             eprintln!("the speaker does not stop: {reason}");
         }
         std::panic::resume_unwind(failure);
     }
-    if let Err(Failed(reason)) = stopped {
+    if let Err(Failed { reason, .. }) = stopped {
         panic!("the speaker does not stop: {reason}");
     }
 }
 
 /// The address of the coordinator of the room's group, read from the household of the speaker at `address`.
 fn coordinator(address: &str, room: &str) -> String {
-    let members = jukelet_plugin_sonos::topology::read(address)
-        .unwrap_or_else(|Failed(reason)| panic!("the household's groups cannot be read: {reason}"));
+    let members = jukelet_plugin_sonos::topology::read(address).unwrap_or_else(
+        |Failed { reason, .. }| panic!("the household's groups cannot be read: {reason}"),
+    );
     let id = |member: &jukelet_plugin_sonos::topology::Member| {
         jukelet_plugin_sonos::device_id(&speaker::Description {
             udn: member.udn.clone(),
@@ -331,10 +332,10 @@ fn a_real_speaker_starts_a_request_later_on() {
         std::panic::resume_unwind(failure);
     }
     stopped
-        .or_else(|Failed(reason)| match reason.contains("701") {
+        .or_else(|failed| match failed.reason.contains("701") {
             // A speaker that stopped already answers that the transition is not available.
             true => Ok(()),
-            false => Err(Failed(reason)),
+            false => Err(failed),
         })
         .unwrap();
     restored.expect("the volume is put back");
@@ -434,9 +435,9 @@ fn a_real_speaker_plays_one_recording_after_another() {
         std::panic::resume_unwind(failure);
     }
     stopped
-        .or_else(|Failed(reason)| match reason.contains("701") {
+        .or_else(|failed| match failed.reason.contains("701") {
             true => Ok(()),
-            false => Err(Failed(reason)),
+            false => Err(failed),
         })
         .unwrap();
     restored.expect("the volume is put back");

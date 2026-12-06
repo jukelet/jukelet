@@ -198,7 +198,7 @@ impl Searcher {
                 }
                 // A speaker named in the settings that does not answer is worth a line; one that was found before
                 // and is gone now is said by its leaving.
-                Err(Failed(reason)) if self.hosts.contains(&host) => {
+                Err(Failed { reason, .. }) if self.hosts.contains(&host) => {
                     log.push(format!("no Sonos speaker answers at {reason}"));
                 }
                 Err(_) => {}
@@ -542,7 +542,7 @@ impl Worker {
                 // beside the first would leave its queue with both.
                 let service = matches!(handed, Handed::Spotify { .. });
                 let mut taken = self.hand(&device, &host, &handed, &title);
-                let again = service && taken.as_ref().is_err_and(speaker::refused);
+                let again = service && taken.as_ref().is_err_and(|failed| failed.refused);
                 if again {
                     taken = self.hand(&device, &host, &handed, &title);
                 }
@@ -566,7 +566,7 @@ impl Worker {
                         };
                         self.active.insert(device, active);
                     }
-                    Err(Failed(reason)) => {
+                    Err(Failed { reason, .. }) => {
                         // The host was told that what Jukelet played before is over, and a queue that was
                         // emptied plays nothing more: the speaker is told to stop, so that what it does is what
                         // the host knows.
@@ -585,7 +585,7 @@ impl Worker {
                 };
                 match self.network.stop(&host) {
                     Ok(()) => self.end(&device, Transport::Stopped),
-                    Err(Failed(reason)) => {
+                    Err(Failed { reason, .. }) => {
                         self.reports.push(Report::Log(format!(
                             "the speaker '{device}' did not stop: {reason}"
                         )));
@@ -607,7 +607,7 @@ impl Worker {
                     .and_then(|()| self.network.volume(&host));
                 match took {
                     Ok(took) => self.heard_volume(&device, took, true, now),
-                    Err(Failed(reason)) => self.reports.push(Report::Log(format!(
+                    Err(Failed { reason, .. }) => self.reports.push(Report::Log(format!(
                         "the speaker '{device}' did not take the volume: {reason}"
                     ))),
                 }
@@ -707,7 +707,7 @@ impl Worker {
                         self.subscriptions.insert(granted.sid, subscription);
                     }
                     // The speaker's other services are tried with it, later.
-                    Err(Failed(reason)) => {
+                    Err(Failed { reason, .. }) => {
                         self.refuse(&device, now, reason);
                         break;
                     }
@@ -861,10 +861,10 @@ impl Worker {
                 // The queue is that of the speaker that takes the transport's commands.
                 let udn = (self.speakers.get(device))
                     .map(|found| found.coordinator_udn.clone())
-                    .ok_or_else(|| Failed(format!("the speaker '{device}' is gone")))?;
+                    .ok_or_else(|| Failed::new(format!("the speaker '{device}' is gone")))?;
                 let service_type = self.spotify_type(device, host)?;
                 let queued = speaker::spotify_item(uri, service_type, title).ok_or_else(|| {
-                    Failed(format!("'{uri}' is nothing a speaker plays of the service"))
+                    Failed::new(format!("'{uri}' is nothing a speaker plays of the service"))
                 })?;
                 self.network.empty_queue(host)?;
                 self.network.enqueue(host, &queued.uri, &queued.metadata)?;
@@ -890,7 +890,7 @@ impl Worker {
                     self.spotify_unsaid.remove(host);
                     said
                 }
-                Err(Failed(reason)) => {
+                Err(Failed { reason, .. }) => {
                     if self.spotify_unsaid.insert(host.to_owned()) {
                         self.reports.push(Report::Log(format!(
                             "the speaker '{device}' does not say which services it offers, and is handed the item \
@@ -902,7 +902,7 @@ impl Worker {
                 }
             },
         };
-        said.ok_or_else(|| Failed(format!("{host}: the speaker offers no Spotify service")))
+        said.ok_or_else(|| Failed::new(format!("{host}: the speaker offers no Spotify service")))
     }
 
     /// Asks the speakers that play Jukelet's requests how they are doing, each once in [`ASK`].
@@ -929,7 +929,7 @@ impl Worker {
                     active.next = now + ASK;
                     answer
                 }
-                Err(Failed(reason)) => {
+                Err(Failed { reason, .. }) => {
                     active.unanswered += 1;
                     active.next = now + ASK * 2u32.pow(active.unanswered.min(5));
                     if active.unanswered == 1 {
@@ -981,7 +981,7 @@ impl Worker {
                         active.uri = uri;
                         active.track = track;
                     }
-                    (Err(Failed(reason)), _) => {
+                    (Err(Failed { reason, .. }), _) => {
                         self.active.remove(&device);
                         let _ = self.network.stop(&host);
                         self.ended(device, play, reason);
@@ -1042,14 +1042,14 @@ impl Worker {
             {
                 match self.network.seek(&host, to) {
                     Ok(()) => active.seek = None,
-                    Err(Failed(reason)) if refused + 1 >= SEEKS => {
+                    Err(Failed { reason, .. }) if refused + 1 >= SEEKS => {
                         active.seek = None;
                         self.reports.push(Report::Log(format!(
                             "the speaker '{device}' did not move to {} s and plays from the beginning: {reason}",
                             to / 1000
                         )));
                     }
-                    Err(Failed(_)) => active.seek = Some((to, refused + 1)),
+                    Err(Failed { .. }) => active.seek = Some((to, refused + 1)),
                 }
                 continue;
             }
@@ -1120,7 +1120,7 @@ impl Worker {
                 });
             }
             // What it still does is said again: the host learns that the press changed nothing.
-            Err(Failed(reason)) => {
+            Err(Failed { reason, .. }) => {
                 self.reports.push(Report::Log(format!(
                     "the speaker '{device}' did not {verb}: {reason}"
                 )));
