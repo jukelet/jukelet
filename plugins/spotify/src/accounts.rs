@@ -202,7 +202,7 @@ impl Accounts {
             .ok_or(Error::AuthorisationNeeded)?;
         match self.accounts[at].1.client.standing() {
             Ok(Some(_)) => Ok(&mut self.libraries[at]),
-            Err(Failure::Store(said)) => Err(not_read(account, &said)),
+            Err(Failure::Store(_)) => Err(not_read(account)),
             Ok(None) | Err(_) => Err(Error::AuthorisationNeeded),
         }
     }
@@ -248,7 +248,7 @@ impl Source for Accounts {
                 let client = &known.client;
                 let authorised = match client.standing() {
                     Ok(standing) => standing.is_some(),
-                    Err(Failure::Store(said)) => return Err(not_read(account, &said)),
+                    Err(Failure::Store(_)) => return Err(not_read(account)),
                     Err(_) => false,
                 };
                 Ok(AccountState {
@@ -414,10 +414,11 @@ impl TreeProvider for Accounts {
     }
 }
 
-/// That the tokens of an account could not be asked for where they are kept, in the store's words.
-fn not_read(account: &str, said: &str) -> Error {
+/// That the tokens of an account could not be asked for where they are kept. The store's own words stay behind:
+/// they may name where on the node it keeps things, and an error of a call is shown to whoever asked.
+fn not_read(account: &str) -> Error {
     Error::Other(format!(
-        "what is kept of the sign-in of the account '{account}' could not be read: {said}"
+        "what is kept of the sign-in of the account '{account}' could not be read"
     ))
 }
 
