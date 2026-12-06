@@ -619,7 +619,7 @@ fn a_sign_in_that_is_not_kept_or_is_due_is_given_notice_of() {
 #[derive(Clone, Default)]
 struct Keeping(
     std::rc::Rc<std::cell::RefCell<Vec<jukelet_host::node::KeptSignIn>>>,
-    /// Why what is kept cannot be read, while it cannot.
+    /// Why what is kept cannot be read or changed, while it cannot.
     std::rc::Rc<std::cell::RefCell<Option<String>>>,
 );
 
@@ -648,6 +648,9 @@ impl jukelet_host::node::KeptSignIns for Keeping {
     }
 
     fn forget(&self, source: &str, account: &str) -> Result<bool, String> {
+        if let Some(reason) = self.1.borrow().clone() {
+            return Err(reason);
+        }
         let mut kept = self.0.borrow_mut();
         let before = kept.len();
         kept.retain(|kept| kept.source != source || kept.account != account);
@@ -743,6 +746,31 @@ fn a_kept_sign_in_that_nothing_uses_is_listed_and_removed_on_request() {
         source: source.parse().unwrap(),
         account: account.into(),
     };
+    // What cannot be removed is refused without the store's words, which may name where on the node it keeps
+    // things; the node's log has them.
+    *keeping.1.borrow_mut() = Some("'/made-up/state/identity.json' cannot be written".into());
+    let refused = node.sign_out(&out("streaming", "guests")).unwrap_err();
+    assert_eq!(
+        (
+            refused.kind,
+            refused.reason.as_deref(),
+            refused.message.as_str()
+        ),
+        (
+            ErrorKind::Unavailable,
+            Some("not-forgotten"),
+            "what is kept of the sign-in of the account 'guests' of the source 'streaming' could not be removed; \
+             the node's log says why"
+        )
+    );
+    assert_eq!(
+        node.take_log(),
+        [
+            "what is kept of the sign-in of the account 'guests' of the source 'streaming' could not be removed: \
+             '/made-up/state/identity.json' cannot be written"
+        ]
+    );
+    *keeping.1.borrow_mut() = None;
     assert_eq!(node.sign_out(&out("streaming", "guests")), Ok(()));
     assert_eq!(node.sign_out(&out("music", "family")), Ok(()));
     assert_eq!(keeping.names(), ["streaming/family", "streaming/kids"]);

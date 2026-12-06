@@ -1030,13 +1030,17 @@ impl Node {
                 }
                 // Nothing is kept under these keys: the refusal says what the configuration lacks.
                 Ok(false) => {}
+                // Why is the node's log's: the store's words may name where on the node it keeps things, and
+                // the refusal is shown to whoever asked.
                 Err(reason) => {
+                    let what = format!(
+                        "what is kept of the sign-in of the account '{account}' of the source '{source}' could \
+                         not be removed"
+                    );
+                    self.log.push(format!("{what}: {reason}"));
                     return Err(Error {
                         kind: ErrorKind::Unavailable,
-                        message: format!(
-                            "what is kept of the sign-in of the account '{account}' of the source '{source}' \
-                             could not be removed: {reason}"
-                        ),
+                        message: format!("{what}; the node's log says why"),
                         reason: Some("not-forgotten".into()),
                     });
                 }
