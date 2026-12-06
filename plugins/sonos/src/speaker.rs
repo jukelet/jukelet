@@ -130,19 +130,40 @@ pub fn track_of(didl: &str) -> NowPlaying {
 }
 
 /// Whether a speaker's field names an address rather than what plays: a URL, a URI of the speaker's own schemes
-/// (`x-rincon-mp3radio:`, `x-sonosapi-stream:`), or a host name and a path without a scheme
-/// (`radio.example/stream.mp3`), each without a space.
+/// (`x-rincon-mp3radio:`, `x-sonosapi-stream:`), or without a scheme a host with a path, a port or both
+/// (`radio.example/stream.mp3`, `192.0.2.10:8000`), each without a space. The host is an IPv4 address or a name in
+/// lower case, as addresses are written, so that a title such as `Dr.Dre/Eminem` is kept; a bare name with a dot
+/// (`radio.example`) is kept too, as it may be a title.
 fn is_address(text: &str) -> bool {
     let text = text.trim();
-    let host_and_path = (text.split_once('/')).is_some_and(|(host, _)| {
-        (host.rsplit_once('.')).is_some_and(|(name, top)| {
-            !name.is_empty() && top.len() >= 2 && top.chars().all(|c| c.is_ascii_alphabetic())
+    if text.is_empty() || text.contains(char::is_whitespace) {
+        return false;
+    }
+    if text.contains("://")
+        || (text.split_once(':')).is_some_and(|(scheme, _)| scheme.starts_with("x-"))
+    {
+        return true;
+    }
+    let (authority, path) = match text.split_once('/') {
+        Some((authority, _)) => (authority, true),
+        None => (text, false),
+    };
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((host, port)) if !port.is_empty() && port.chars().all(|c| c.is_ascii_digit()) => {
+            (host, true)
+        }
+        Some(_) => return false,
+        None => (authority, false),
+    };
+    let labels: Vec<&str> = host.split('.').collect();
+    let named = labels.len() >= 2
+        && (labels.iter()).all(|label| {
+            !label.is_empty()
+                && (label.chars()).all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
         })
-    });
-    !text.contains(char::is_whitespace)
-        && (text.contains("://")
-            || (text.split_once(':')).is_some_and(|(scheme, _)| scheme.starts_with("x-"))
-            || host_and_path)
+        && (labels.last())
+            .is_some_and(|top| top.len() >= 2 && top.chars().all(|c| c.is_ascii_lowercase()));
+    (path || port) && (named || host.parse::<std::net::Ipv4Addr>().is_ok())
 }
 
 /// Hands the speaker a URI with its DIDL-Lite metadata and starts it. A speaker that cannot open the stream
@@ -659,18 +680,33 @@ mod tests {
             (Some("Kult".into()), Some("Arahja".into()))
         );
         assert_eq!(track_of("NOT_IMPLEMENTED"), NowPlaying::default());
-        // A station whose stream says nothing is not named by its address (found by the review of row D4).
+        // A station whose stream says nothing is not named by its address, also one with a port or an IPv4 host,
+        // and a title with a dot and a slash is kept (found by the review and the third reading of row D4).
         for address in [
             "x-rincon-mp3radio://radio.example/stream.mp3",
             "http://radio.example/stream.mp3",
             "x-sonosapi-stream:s1234?sid=254&amp;flags=8224",
             "radio.example/stream.mp3",
+            "radio.example:8000/stream.mp3",
+            "192.0.2.10/stream.mp3",
+            "192.0.2.10:8000",
         ] {
             let station =
                 format!("<DIDL-Lite><item><dc:title>{address}</dc:title></item></DIDL-Lite>");
             assert_eq!(track_of(&station), NowPlaying::default(), "{address}");
         }
-        for title in ["x-ray: a song", "AC/DC", "1.5/10", "Live/Dead"] {
+        for title in [
+            "x-ray: a song",
+            "AC/DC",
+            "1.5/10",
+            "Live/Dead",
+            "Dr.Dre/Eminem",
+            "Vol.II/Remix",
+            "Mr.Brightside/Live",
+            "radio.example",
+            "Track 1:30",
+            "10:30/Live",
+        ] {
             let named = format!("<DIDL-Lite><item><dc:title>{title}</dc:title></item></DIDL-Lite>");
             assert_eq!(track_of(&named).title.as_deref(), Some(title));
         }
