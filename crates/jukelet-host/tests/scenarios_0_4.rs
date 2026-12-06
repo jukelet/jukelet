@@ -171,6 +171,11 @@ fn refused_for(events: &[Event], account: &str) -> bool {
 }
 
 fn stories_today(node: &Node) -> u32 {
+    counted(node, "stories-a-day")
+}
+
+/// What the counter of a rule counts today: items, or the whole minutes heard.
+fn counted(node: &Node, rule: &str) -> u32 {
     let explain = Explain {
         station: None,
         profile: None,
@@ -178,9 +183,21 @@ fn stories_today(node: &Node) -> u32 {
     };
     let counters: Vec<CounterCount> = node.explain_rules(&explain).unwrap().counters;
     (counters.iter())
-        .find(|count| count.rule.to_string() == "stories-a-day")
+        .find(|count| count.rule.to_string() == rule)
         .expect("the limit's counter is explained")
         .count
+}
+
+/// What the store in the folder keeps of where items are, of the counters of limits and of the time heard.
+fn kept(folder: &std::path::Path) -> Vec<(&'static str, String, Vec<u8>)> {
+    use jukelet_core::storage::Store;
+    let store = jukelet_host::storage::SqliteStore::open(folder.join("state.db")).unwrap();
+    (["progress", "counter", "time", "series"].into_iter())
+        .flat_map(|collection| {
+            (store.scan(collection, "", 1000).unwrap().into_iter())
+                .map(move |record| (collection, record.key, record.value))
+        })
+        .collect()
 }
 
 fn switch_to(node: &mut Node, profile: &str) {
@@ -1737,6 +1754,10 @@ rules:
       limit: 2
       grace: 0s
       items: [ { source: catalogue, path: sam } ]
+  listening-time:
+    scope: { profile: family }
+    template: daily-time-limit
+    with: { minutes: 45 }
   mia-sleeps:
     scope: { profile: mia }
     then:
@@ -1753,14 +1774,21 @@ const LOUD: (u8, u8) = (1, 1);
 /// of Jukelet's plays there (ADR 0014, F-SES-8, D196, D197). The now-playing tile shows the track without the badge
 /// of an owner, though the station has two profiles to choose; the key of play and pause pauses it and goes on with
 /// it through the speaker, and the volume keys work within the family's ceiling; the API's stop, which is of
-/// Jukelet's own requests, leaves it alone; and nothing of it counts towards a limit or is said as Jukelet's playback.
-/// Once it is over, the key plays the story again (D19). The scenario's last point, a session of Jukelet's resumed by
-/// its owner, waits for 0.5 (D91).
+/// Jukelet's own requests, leaves it alone; and nothing of it counts towards a limit, the family's time heard among
+/// them, is kept in the store or is said as Jukelet's playback, while it plays for minutes, is paused and goes on.
+/// Once it is over, the key plays the story again (D19), whose time counts. The scenario's last point, a session of
+/// Jukelet's resumed by its owner, waits for 0.5 (D91); history waits for it too.
 #[test]
 fn s_22_playback_started_elsewhere() {
+    let folder = std::env::temp_dir().join(format!("jukelet-s-22-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
     let plugins = Simulators::default();
     let config = parse(LIVING_ROOM, "home.yaml").unwrap();
-    let mut node = Node::start(&config, &plugins, None).expect("the node starts");
+    let store =
+        Box::new(jukelet_host::storage::SqliteStore::open(folder.join("state.db")).unwrap());
+    let mut node =
+        Node::start_keeping(&folder, store, &config, &plugins, None).expect("the node starts");
     node.use_clock(Box::new(Noon));
     let speaker = plugins.output.borrow().clone().unwrap();
     speaker.borrow_mut().set_volume("tab".into(), 20).unwrap();
@@ -1784,6 +1812,15 @@ fn s_22_playback_started_elsewhere() {
         drawn(None, "Blue in Green", Live::Playing)
     );
     assert_eq!(said(&node, NOW), "now playing, Blue in Green, playing");
+    let before = kept(&folder);
+    let minute = |node: &mut Node| {
+        for _ in 0..60 {
+            node.advance(Duration::from_secs(1));
+        }
+    };
+    for _ in 0..5 {
+        minute(&mut node);
+    }
 
     // The key pauses it through the speaker, and goes on with it.
     let foreign = || speaker.borrow().foreign("tab").map(|foreign| foreign.state);
@@ -1796,6 +1833,7 @@ fn s_22_playback_started_elsewhere() {
         key(&plugins, NOW),
         drawn(None, "Blue in Green", Live::Paused)
     );
+    minute(&mut node);
     let events = press(&mut node, &plugins, TOGGLE);
     assert_eq!(
         foreign(),
@@ -1828,7 +1866,16 @@ fn s_22_playback_started_elsewhere() {
         .report_position("tab", 60_000, Some(337_000));
     node.pump();
     node.advance(READ_CLOCK_EVERY);
+    for _ in 0..5 {
+        minute(&mut node);
+    }
     assert_eq!(stories_today(&node), 1);
+    assert_eq!(
+        counted(&node, "listening-time"),
+        0,
+        "no minute of it is heard"
+    );
+    assert_eq!(kept(&folder), before, "nothing of it is kept");
     let events = node.take_events();
     assert!(
         !(events.iter()).any(|event| matches!(
@@ -1850,6 +1897,13 @@ fn s_22_playback_started_elsewhere() {
     assert_eq!(key(&plugins, NOW), drawn(None, "", Live::Idle));
     assert!(played(&press(&mut node, &plugins, TOGGLE)));
     assert!(speaker.borrow().current("tab").is_some());
+    // The story's time counts, as the same minutes of the other's did not.
+    for _ in 0..2 {
+        minute(&mut node);
+    }
+    assert!(counted(&node, "listening-time") >= 1);
+    assert_ne!(kept(&folder), before);
+    let _ = std::fs::remove_dir_all(&folder);
 }
 
 /// Going on with what someone else plays is a command of the profile that presses, which its rules may deny as they
