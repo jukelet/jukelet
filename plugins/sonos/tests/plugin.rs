@@ -1237,6 +1237,65 @@ fn the_speakers_of_a_group_are_watched_once_at_its_coordinator() {
     );
 }
 
+/// A request the speaker refuses before it changed anything there leaves what someone else plays as it was: the
+/// host, which took that for over when it asked for the request, is told of it again after the request's end, and
+/// it can be paused (the review of row D4 found it lost). One the speaker took takes the speaker over.
+#[test]
+fn what_someone_else_plays_is_said_again_after_a_request_the_speaker_refused() {
+    let mut room = room(&[]);
+    room.host.take();
+    someone_plays_and_says_so(&mut room, "PLAYING");
+    room.tick();
+    room.host.take();
+    room.speakers
+        .with("192.168.1.38", |speaker| speaker.refuses = true);
+    room.plugin
+        .play(
+            "salon".into(),
+            request(1, stream("http://stream.example/trojka.mp3", true)),
+        )
+        .unwrap();
+    room.plugin.poll_at(room.now);
+    let reported = room.host.take();
+    assert_eq!(
+        reported.first(),
+        Some(&Reported::TransportChanged {
+            device: "salon".into(),
+            play: 1,
+            state: Transport::Stopped
+        }),
+        "{reported:?}"
+    );
+    assert_eq!(
+        elsewhere(reported[1..].to_vec()),
+        [Some((Transport::Playing, Some("Blue in Green".into())))]
+    );
+    room.plugin.pause("salon".into()).unwrap();
+    room.tick();
+    assert!(
+        room.speakers
+            .with("192.168.1.38", |speaker| speaker.state == "PAUSED_PLAYBACK")
+    );
+
+    room.speakers
+        .with("192.168.1.38", |speaker| speaker.refuses = false);
+    room.host.take();
+    room.plugin
+        .play(
+            "salon".into(),
+            request(2, stream("http://stream.example/trojka.mp3", true)),
+        )
+        .unwrap();
+    for _ in 0..3 {
+        room.tick();
+    }
+    let reported = room.host.take();
+    assert!(
+        !(reported.iter()).any(|reported| matches!(reported, Reported::ForeignChanged { .. })),
+        "{reported:?}"
+    );
+}
+
 #[test]
 fn a_request_the_speaker_refuses_stops_and_the_log_says_why() {
     let mut room = room(&[]);
