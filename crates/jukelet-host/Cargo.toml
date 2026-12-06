@@ -15,39 +15,50 @@ unsafe_code = "deny"
 
 [dependencies]
 argon2 = { workspace = true }
-axum = { workspace = true }
+axum = { workspace = true, optional = true }
 jukelet-api = { workspace = true }
 jukelet-core = { workspace = true }
 jukelet-domain = { workspace = true }
 jukelet-plugin-api = { workspace = true }
 jukelet-render = { workspace = true, features = ["bundled-fonts", "decode"] }
 png = { workspace = true }
-rusqlite = { workspace = true }
+rusqlite = { workspace = true, optional = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
 getrandom = { workspace = true }
 fluent-bundle = { workspace = true }
 fluent-syntax = { workspace = true }
 jiff = { workspace = true }
-ureq = { workspace = true }
-rustls = { workspace = true }
-futures-core = { workspace = true }
-rustls-native-certs = { workspace = true }
-tokio = { workspace = true }
-tokio-util = { workspace = true }
+ureq = { workspace = true, optional = true }
+rustls = { workspace = true, optional = true }
+futures-core = { workspace = true, optional = true }
+rustls-native-certs = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true }
+tokio-util = { workspace = true, optional = true }
 serde = { workspace = true }
 serde-saphyr = { workspace = true }
 serde_path_to_error = { workspace = true }
+web-time = { workspace = true }
 
 # Opens picture files folder by folder without following a link or waiting on a pipe, and lists the machine's
 # addresses for the listener of media.
 [target.'cfg(unix)'.dependencies]
 nix = { workspace = true }
 
+# In a browser: randomness from Web Crypto and the time from JavaScript's clock.
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+getrandom = { workspace = true, features = ["wasm_js"] }
+jiff = { workspace = true, features = ["js"] }
+# The version that `argon2` uses, with the same backend.
+getrandom-argon2 = { package = "getrandom", version = "0.4.3", features = ["wasm_js"] }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = { workspace = true }
 
 [features]
+default = ["native"]
+# The parts that need an operating system: the HTTP server, SQLite, the HTTPS client and the stream proxy.
+native = ["dep:axum", "dep:rusqlite", "dep:ureq", "dep:rustls", "dep:futures-core", "dep:rustls-native-certs", "dep:tokio", "dep:tokio-util"]
 # What tests and benchmarks need and a program must not call, such as `Node::wait_for_pictures`, which blocks the
 # node's thread. This crate's own tests and benchmarks have it through the dev-dependency on the crate below.
 test-support = []

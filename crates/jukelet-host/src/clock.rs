@@ -11,7 +11,7 @@
 //! A program can say that the clock is never to be trusted ([`SystemClock::untrusted`]), to see what a node does
 //! without a time it can rely on.
 
-use std::time::{SystemTime, UNIX_EPOCH};
+use web_time::{SystemTime, UNIX_EPOCH};
 
 /// What the system's clock says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

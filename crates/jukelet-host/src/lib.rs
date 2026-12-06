@@ -18,10 +18,13 @@ pub mod identity;
 pub mod messages;
 pub mod node;
 pub mod pictures;
+#[cfg(feature = "native")]
 mod proxy;
 
 #[cfg(feature = "test-support")]
 pub use http::reach_a_test_server;
+#[cfg(feature = "native")]
 pub mod server;
 pub mod speech;
+#[cfg(feature = "native")]
 pub mod storage;

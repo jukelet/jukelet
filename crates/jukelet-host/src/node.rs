@@ -27,7 +27,7 @@ struct Said {
     within_ms: u64,
     surface: Option<SurfaceId>,
     /// When it was asked for.
-    asked: std::time::Instant,
+    asked: web_time::Instant,
     /// Its number among the sounds asked for.
     number: u64,
 }
@@ -1782,9 +1782,9 @@ impl Node {
     /// answers. For tests only, with the feature `test-support`: it blocks the node's thread.
     #[cfg(any(test, feature = "test-support"))]
     pub fn wait_for_requests(&mut self, timeout: Duration) {
-        let until = std::time::Instant::now() + timeout;
+        let until = web_time::Instant::now() + timeout;
         while self.unanswered > 0 {
-            let left = until.saturating_duration_since(std::time::Instant::now());
+            let left = until.saturating_duration_since(web_time::Instant::now());
             match self.requests.1.recv_timeout(left) {
                 Ok(answer) => {
                     self.unanswered -= 1;
@@ -1824,9 +1824,9 @@ impl Node {
     /// tests only, with the feature `test-support`: it blocks the node's thread.
     #[cfg(any(test, feature = "test-support"))]
     pub fn wait_for_pins(&mut self, timeout: Duration) {
-        let until = std::time::Instant::now() + timeout;
+        let until = web_time::Instant::now() + timeout;
         while self.checking {
-            let left = until.saturating_duration_since(std::time::Instant::now());
+            let left = until.saturating_duration_since(web_time::Instant::now());
             match self.pins.1.recv_timeout(left) {
                 Ok(answer) => self.pin_checked(answer),
                 Err(_) => return,
@@ -2844,6 +2844,7 @@ impl Node {
     }
 
     /// Adds a line to the log, for what the server saw go wrong.
+    #[cfg(feature = "native")]
     pub(crate) fn note(&mut self, line: String) {
         self.log.push(line);
     }
@@ -3848,7 +3849,7 @@ impl Node {
                         priority,
                         within_ms,
                         surface,
-                        asked: std::time::Instant::now(),
+                        asked: web_time::Instant::now(),
                         number: 0,
                     };
                     if let Some(answer) = self.speak(said, &message, language, voice.as_ref()) {
@@ -4052,7 +4053,7 @@ impl Node {
         self.renewing.remove(&(surface, pending.node.clone()));
         self.further.remove(&(surface, pending.node.clone()));
         self.forget_entries();
-        let now = SystemTime::now();
+        let now = wall();
         // Each node `from` is listed until it has a page to show; one that answered is neither asked nor said in the
         // log again while another is waited for, and one that answered `timeout` goes on from the page it left off.
         for index in 0..pending.from.len() {
@@ -4238,7 +4239,7 @@ impl Node {
         if !self.core.keeps_node(surface, &key.1) {
             return;
         }
-        let now = SystemTime::now();
+        let now = wall();
         let pending = &mut further.pending;
         let (mut grew, mut waiting) = (false, false);
         for index in 0..pending.from.len() {
@@ -4313,7 +4314,7 @@ impl Node {
     fn search_node(&mut self, surface: SurfaceId, mut pending: PendingSearch, waited: Duration) {
         self.searching_nodes.remove(&surface);
         self.forget_entries();
-        let now = SystemTime::now();
+        let now = wall();
         for index in 0..pending.from.len() {
             let asked = pending.from[index].clone();
             let account = pending.accounts.get(&pending.from[index].source).cloned();
@@ -4635,8 +4636,8 @@ impl Node {
                     self.entries_at.insert(item, (source.clone(), external));
                     self.note_listed_for(item, account.as_deref());
                 }
-                let at = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
+                let at = web_time::SystemTime::now()
+                    .duration_since(web_time::UNIX_EPOCH)
                     .map_or(0, |since| since.as_secs() as i64);
                 self.step(Input::SeriesListed {
                     series,
@@ -4741,8 +4742,8 @@ impl Node {
         match self.core.now() {
             Some(now) => (now.unix_ms, Some(now.confidence)),
             None => {
-                let at = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
+                let at = web_time::SystemTime::now()
+                    .duration_since(web_time::UNIX_EPOCH)
                     .map_or(0, |since| since.as_millis() as u64);
                 (at, None)
             }
@@ -6196,7 +6197,7 @@ fn describe(
     let mut refused: BTreeSet<ConfigKey> = BTreeSet::new();
     let mut asked = BTreeSet::new();
     let mut unsigned_items = BTreeSet::new();
-    let now = SystemTime::now();
+    let now = wall();
     for item in &config.items {
         if let Some(known) = known.get(&item.id) {
             items.push(known.clone());
@@ -7229,4 +7230,13 @@ fn policy(policy: jukelet_plugin_api::types::ContentPolicy) -> jukelet_domain::i
         metadata_required: policy.metadata_required,
         artwork_as_given: policy.artwork_as_given,
     }
+}
+
+/// The time of day by the machine's clock, as the standard library says it. In a browser the standard library has
+/// no clock, so it is read through `web_time`, which on other systems is the standard library's own.
+fn wall() -> SystemTime {
+    let since = web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
+        .unwrap_or_default();
+    SystemTime::UNIX_EPOCH + since
 }
