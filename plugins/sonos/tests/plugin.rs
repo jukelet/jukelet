@@ -63,6 +63,14 @@ struct Speaker {
     refuses_items: u8,
     /// How many starts of its queue it still takes and stays stopped after.
     stays_stopped: u8,
+    /// How many items it still takes into its queue without its answer coming.
+    answers_late: u8,
+    /// How it goes through its queue.
+    play_mode: String,
+    /// How often it was asked which services it offers.
+    asked_services: u32,
+    /// The address its household names it by, when the test knows it by a name.
+    address: Option<String>,
 }
 
 impl Speaker {
@@ -127,16 +135,32 @@ impl Speakers {
             lists_services: true,
             refuses_items: 0,
             stays_stopped: 0,
+            answers_late: 0,
+            play_mode: "NORMAL".into(),
+            asked_services: 0,
+            address: None,
         };
         self.0.lock().unwrap().insert(host.into(), speaker);
     }
 
+    /// The speaker at a host: by the name the test gave it, or by the address its household names it by.
+    fn key(&self, host: &str) -> Option<String> {
+        let speakers = self.0.lock().unwrap();
+        if speakers.contains_key(host) {
+            return Some(host.to_owned());
+        }
+        (speakers.iter())
+            .find(|(_, speaker)| speaker.address.as_deref() == Some(host))
+            .map(|(key, _)| key.clone())
+    }
+
     fn with<T>(&self, host: &str, change: impl FnOnce(&mut Speaker) -> T) -> T {
+        let key = self.key(host).expect("the test made the speaker");
         change(
             self.0
                 .lock()
                 .unwrap()
-                .get_mut(host)
+                .get_mut(&key)
                 .expect("the test made the speaker"),
         )
     }
@@ -158,8 +182,9 @@ impl Speakers {
     }
 
     fn answering(&self, host: &str) -> Result<Speaker, Failed> {
+        let key = self.key(host).unwrap_or_default();
         let speakers = self.0.lock().unwrap();
-        match speakers.get(host) {
+        match speakers.get(&key) {
             Some(speaker) if speaker.answers => Ok(speaker.clone()),
             _ => Err(Failed(format!("{host}:1400: connection refused"))),
         }
@@ -201,17 +226,23 @@ impl Network for Speakers {
         Ok(())
     }
 
-    /// The queue is emptied first, whatever comes of the item; an item of a container plays as its first track,
-    /// which the speaker names itself.
-    fn play_queue(&self, host: &str, udn: &str, uri: &str, metadata: &str) -> Result<(), Failed> {
+    /// A speaker that plays its queue stops when the queue is emptied.
+    fn empty_queue(&self, host: &str) -> Result<(), Failed> {
         self.answering(host)?;
         self.with(host, |speaker| {
-            assert_eq!(
-                udn, speaker.description.udn,
-                "the queue is the speaker's own"
-            );
             speaker.queue.clear();
             speaker.emptied += 1;
+            if speaker.uri.starts_with("x-rincon-queue:") {
+                speaker.state = "STOPPED".into();
+                speaker.track_uri = None;
+            }
+        });
+        Ok(())
+    }
+
+    fn enqueue(&self, host: &str, uri: &str, metadata: &str) -> Result<(), Failed> {
+        self.answering(host)?;
+        self.with(host, |speaker| {
             if speaker.refuses_items > 0 {
                 speaker.refuses_items -= 1;
                 return Err(Failed(format!(
@@ -219,28 +250,39 @@ impl Network for Speakers {
                 )));
             }
             speaker.queue.push((uri.into(), metadata.into()));
-            speaker.uri = speaker::queue_uri(udn);
-            speaker.metadata = String::new();
-            speaker.elapsed_ms = 0;
-            if speaker.stays_stopped > 0 {
-                speaker.stays_stopped -= 1;
-                speaker.state = "STOPPED".into();
-                return Ok(());
+            // One that takes the item and whose answer does not come.
+            if speaker.answers_late > 0 {
+                speaker.answers_late -= 1;
+                return Err(Failed(format!("{host}: timed out")));
             }
-            speaker.track_uri = Some(match uri.strip_prefix("x-rincon-cpcontainer:") {
-                Some(_) => {
-                    "x-sonos-spotify:spotify%3atrack%3amadeUpFirstOfMany?sid=9&flags=8232&sn=1"
-                        .into()
-                }
-                None => format!("x-sonos-spotify:{uri}?sid=9&flags=8232&sn=1"),
-            });
-            speaker.state = "TRANSITIONING".into();
             Ok(())
         })
     }
 
+    fn point_at_queue(&self, host: &str, udn: &str) -> Result<(), Failed> {
+        self.answering(host)?;
+        self.with(host, |speaker| {
+            assert_eq!(
+                udn, speaker.description.udn,
+                "the queue is the speaker's own"
+            );
+            speaker.uri = speaker::queue_uri(udn);
+            speaker.metadata = String::new();
+            speaker.elapsed_ms = 0;
+            speaker.state = "STOPPED".into();
+        });
+        Ok(())
+    }
+
+    fn set_play_mode(&self, host: &str, mode: &str) -> Result<(), Failed> {
+        self.answering(host)?;
+        self.with(host, |speaker| speaker.play_mode = mode.into());
+        Ok(())
+    }
+
     fn spotify_type(&self, host: &str) -> Result<Option<u32>, Failed> {
         let speaker = self.answering(host)?;
+        self.with(host, |speaker| speaker.asked_services += 1);
         match speaker.lists_services {
             true => Ok(speaker.spotify.map(|id| id * 256 + 7)),
             false => Err(Failed(format!(
@@ -288,10 +330,29 @@ impl Network for Speakers {
         })
     }
 
-    /// A paused track plays on; a radio station opens its stream again.
+    /// A paused track plays on; a radio station opens its stream again; a queue that is stopped starts at its first
+    /// entry, whose track the speaker names itself when the entry is a container.
     fn resume(&self, host: &str) -> Result<(), Failed> {
         self.answering(host)?;
         self.with(host, |speaker| {
+            if speaker.uri.starts_with("x-rincon-queue:") && speaker.state == "STOPPED" {
+                if speaker.stays_stopped > 0 {
+                    speaker.stays_stopped -= 1;
+                    return;
+                }
+                let Some((uri, _)) = speaker.queue.first() else {
+                    return;
+                };
+                speaker.track_uri = Some(match uri.strip_prefix("x-rincon-cpcontainer:") {
+                    Some(_) => {
+                        "x-sonos-spotify:spotify%3atrack%3amadeUpFirstOfMany?sid=9&flags=8232&sn=1"
+                            .into()
+                    }
+                    None => format!("x-sonos-spotify:{uri}?sid=9&flags=8232&sn=1"),
+                });
+                speaker.state = "TRANSITIONING".into();
+                return;
+            }
             let state = match speaker.state.as_str() {
                 "STOPPED" => "TRANSITIONING",
                 _ => "PLAYING",
@@ -332,7 +393,7 @@ impl Network for Speakers {
             .map(|(host, speaker)| Member {
                 udn: speaker.description.udn.clone(),
                 coordinator: udn_of(speaker.coordinator.as_deref().unwrap_or(host)),
-                host: Some(host.clone()),
+                host: Some(speaker.address.clone().unwrap_or_else(|| host.clone())),
                 room: speaker.description.room.clone(),
                 invisible: speaker.invisible,
             })
@@ -1854,8 +1915,8 @@ fn a_start_of_an_item_of_the_service_that_does_not_begin_is_tried_once_more() {
 
 /// A speaker that refuses the item is handed it once more at once; one that refuses it again does not play the
 /// service, as one whose household has not added it, and the log says why. A speaker that offers no such service
-/// is not handed anything, and one that does not say what it offers is handed the item with the type of most
-/// regions.
+/// is not handed anything, and is not asked again; one that does not say what it offers is handed the item with
+/// the type of the service's usual identifier, the log says so once, and it is asked again at the next item.
 #[test]
 fn an_item_the_speaker_refuses_is_handed_over_once_more_and_then_ends() {
     let mut room = room(&[]);
@@ -1901,39 +1962,224 @@ fn an_item_the_speaker_refuses_is_handed_over_once_more_and_then_ends() {
     );
 
     room.speakers
-        .with("192.168.1.40", |speaker| speaker.spotify = None);
-    room.plugin
-        .play(
-            "pokoj-mii".into(),
-            request(9, spotify("spotify:track:madeUpTrack1")),
-        )
-        .unwrap();
-    room.tick();
-    assert_eq!(transports(&room.host.take()), [Transport::Stopped]);
-    assert_eq!(
-        room.plugin.take_log(),
-        [
-            "the speaker 'pokoj-mii' did not take the request: 192.168.1.40: the speaker offers no Spotify service"
-        ]
-    );
-    room.speakers
-        .with("192.168.1.40", |speaker| assert_eq!(speaker.emptied, 0));
-
-    room.speakers
         .with("192.168.1.40", |speaker| speaker.lists_services = false);
-    room.plugin
-        .play(
-            "pokoj-mii".into(),
-            request(10, spotify("spotify:track:madeUpTrack1")),
-        )
-        .unwrap();
-    room.tick();
+    for play in [9, 10] {
+        room.plugin
+            .play(
+                "pokoj-mii".into(),
+                request(play, spotify("spotify:track:madeUpTrack1")),
+            )
+            .unwrap();
+        room.tick();
+    }
     room.speakers.with("192.168.1.40", |speaker| {
         assert!(
             speaker.queue[0]
                 .1
                 .contains(">SA_RINCON2311_X_#Svc2311-0-Token<")
         );
+        assert_eq!(speaker.asked_services, 2, "it is asked again");
+    });
+    let said: Vec<String> = (room.plugin.take_log().into_iter())
+        .filter(|line| line.contains("does not say which services it offers"))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            "the speaker 'pokoj-mii' does not say which services it offers, and is handed the item with the \
+             service's type 2311: 192.168.1.40: ListAvailableServices failed with status 500"
+        ]
+    );
+
+    room.speakers.with("192.168.1.40", |speaker| {
+        speaker.lists_services = true;
+        speaker.spotify = None;
+    });
+    room.host.take();
+    let emptied = room
+        .speakers
+        .with("192.168.1.40", |speaker| speaker.emptied);
+    for play in [11, 12] {
+        room.plugin
+            .play(
+                "pokoj-mii".into(),
+                request(play, spotify("spotify:track:madeUpTrack1")),
+            )
+            .unwrap();
+        room.tick();
+        assert_eq!(
+            room.plugin.take_log(),
+            [
+                "the speaker 'pokoj-mii' did not take the request: 192.168.1.40: the speaker offers no Spotify \
+                 service"
+            ]
+        );
+    }
+    room.speakers.with("192.168.1.40", |speaker| {
+        assert_eq!(speaker.emptied, emptied, "its queue is left alone");
+        assert_eq!(speaker.asked_services, 3, "what it said is kept");
+    });
+}
+
+/// The queue is that of the speaker the commands go to. A speaker the settings name by a host name is known to its
+/// household by an address, and one in a group plays through its coordinator: in both the queue is found.
+#[test]
+fn an_item_of_the_service_plays_on_a_speaker_named_by_a_host_name_and_on_one_in_a_group() {
+    let speakers = Arc::new(Speakers::default());
+    speakers.add("salon.example", "Salon");
+    speakers.with("salon.example", |speaker| {
+        speaker.searchable = false;
+        speaker.address = Some("192.168.1.38".into());
+    });
+    let host = Recorder::new();
+    let mut plugin = Sonos::on(
+        speakers.clone(),
+        vec!["salon.example".into()],
+        None,
+        Box::new(host.clone()),
+    );
+    let mut now = Instant::now();
+    plugin.poll_at(now);
+    plugin
+        .play(
+            "salon".into(),
+            request(1, spotify("spotify:track:madeUpTrack1")),
+        )
+        .unwrap();
+    for _ in 0..3 {
+        now += ASK;
+        plugin.poll_at(now);
+    }
+    assert_eq!(
+        transports(&host.take()),
+        [Transport::Transitioning, Transport::Playing],
+        "{:?}",
+        plugin.take_log()
+    );
+    speakers.with("salon.example", |speaker| {
+        assert_eq!(speaker.queue.len(), 1);
+        assert_eq!(speaker.uri, "x-rincon-queue:RINCON_salonexample#0");
+    });
+
+    let mut room = room(&[]);
+    room.speakers.with("192.168.1.40", |speaker| {
+        speaker.coordinator = Some("192.168.1.38".into())
+    });
+    // The groups are read at the next search.
+    for _ in 0..60 {
+        room.tick();
+    }
+    room.host.take();
+    room.plugin
+        .play(
+            "pokoj-mii".into(),
+            request(2, spotify("spotify:track:madeUpTrack1")),
+        )
+        .unwrap();
+    for _ in 0..3 {
+        room.tick();
+    }
+    let reported = room.host.take();
+    assert!(
+        transports(&reported).contains(&Transport::Playing),
+        "{reported:?} {:?}",
+        room.plugin.take_log()
+    );
+    room.speakers.with("192.168.1.38", |speaker| {
+        assert_eq!(speaker.queue.len(), 1);
+        assert_eq!(speaker.uri, "x-rincon-queue:RINCON_192168138#0");
+    });
+    room.speakers
+        .with("192.168.1.40", |speaker| assert!(speaker.queue.is_empty()));
+}
+
+/// A queue is played once and in its order, whatever mode the household left the speaker in: in a mode that
+/// repeats, a queue of one entry would never end.
+#[test]
+fn the_queue_of_an_item_of_the_service_is_played_once_in_its_order() {
+    let mut room = room(&[]);
+    room.speakers.with("192.168.1.38", |speaker| {
+        speaker.play_mode = "SHUFFLE_REPEAT_ONE".into()
+    });
+    room.plugin
+        .play(
+            "salon".into(),
+            request(1, spotify("spotify:track:madeUpTrack1")),
+        )
+        .unwrap();
+    room.tick();
+    room.speakers.with("192.168.1.38", |speaker| {
+        assert_eq!(speaker.play_mode, "NORMAL");
+        assert_ne!(speaker.state, "STOPPED", "and then it was started");
+    });
+}
+
+/// The host is told that what played before is over when another request comes. When the speaker does not take the
+/// new item, it must not go on with the old one: it is told to stop.
+#[test]
+fn a_speaker_that_does_not_take_an_item_of_the_service_does_not_go_on_with_what_it_played() {
+    let mut room = room(&[]);
+    room.plugin
+        .play(
+            "salon".into(),
+            request(1, stream("http://stream.example/trojka.mp3", true)),
+        )
+        .unwrap();
+    for _ in 0..3 {
+        room.tick();
+    }
+    room.speakers.with("192.168.1.38", |speaker| {
+        assert_eq!(speaker.state, "PLAYING")
+    });
+    room.host.take();
+    room.speakers
+        .with("192.168.1.38", |speaker| speaker.refuses_items = 2);
+    room.plugin
+        .play(
+            "salon".into(),
+            request(2, spotify("spotify:track:madeUpTrack1")),
+        )
+        .unwrap();
+    room.tick();
+    assert_eq!(
+        transports(&room.host.take()),
+        [Transport::Stopped, Transport::Stopped],
+        "the request before is over, and so is this one"
+    );
+    room.speakers.with("192.168.1.38", |speaker| {
+        assert_eq!(speaker.state, "STOPPED")
+    });
+    for _ in 0..3 {
+        room.tick();
+    }
+    assert_eq!(room.host.take(), [], "and nothing more is said of either");
+}
+
+/// A speaker whose answer about the item does not come may have taken it. It is not handed the item again beside
+/// the first: the request ends, and the speaker is told to stop.
+#[test]
+fn an_item_the_speaker_does_not_answer_about_is_not_handed_over_again() {
+    let mut room = room(&[]);
+    room.host.take();
+    room.plugin.take_log();
+    room.speakers
+        .with("192.168.1.38", |speaker| speaker.answers_late = 1);
+    room.plugin
+        .play(
+            "salon".into(),
+            request(1, spotify("spotify:track:madeUpTrack1")),
+        )
+        .unwrap();
+    room.tick();
+    assert_eq!(transports(&room.host.take()), [Transport::Stopped]);
+    assert_eq!(
+        room.plugin.take_log(),
+        ["the speaker 'salon' did not take the request: 192.168.1.38: timed out"]
+    );
+    room.speakers.with("192.168.1.38", |speaker| {
+        assert_eq!(speaker.emptied, 1, "handed over once");
+        assert_eq!(speaker.queue.len(), 1);
+        assert_eq!(speaker.state, "STOPPED");
     });
 }
 
