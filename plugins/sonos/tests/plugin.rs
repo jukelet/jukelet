@@ -1671,6 +1671,68 @@ fn the_same_station_started_by_someone_a_while_after_a_request_ended_is_theirs()
     assert_eq!(reported_and_stopped(&mut room), (true, stops));
 }
 
+/// A pause or going on that reaches the worker after what someone else played there ended, of which the host may not
+/// have heard yet, is answered that nothing plays there (found by the second reading of row D4).
+#[test]
+fn a_pause_after_someone_else_s_playback_ended_is_answered_with_its_end() {
+    use jukelet_plugin_sonos::worker::{Command, Found, Handed, Report, Worker};
+    let speakers = Arc::new(Speakers::default());
+    speakers.add("192.168.1.38", "Salon");
+    let mut worker = Worker::new(speakers.clone(), None);
+    let description = speakers.with("192.168.1.38", |speaker| speaker.description.clone());
+    worker.found(vec![Found {
+        host: "192.168.1.38".into(),
+        coordinator: "192.168.1.38".into(),
+        coordinator_udn: description.udn.clone(),
+        description,
+    }]);
+    let mut now = Instant::now();
+    let named = Command::Name {
+        device: "salon".into(),
+    };
+    worker.handle(named, now);
+    let command = Command::Play {
+        device: "salon".into(),
+        play: 1,
+        handed: Handed::Stream {
+            uri: "x-rincon-mp3radio://stream.example/trojka.mp3".into(),
+            metadata: String::new(),
+        },
+        title: "Trójka".into(),
+        start_ms: 0,
+    };
+    worker.handle(command, now);
+    for _ in 0..3 {
+        now += ASK;
+        worker.ask(now);
+    }
+    // Someone takes the speaker, and later stops it.
+    speakers.with("192.168.1.38", |speaker| {
+        speaker.uri = "x-sonos-spotify:track".into();
+        speaker.state = "PLAYING".into();
+    });
+    now += ASK;
+    worker.ask(now);
+    speakers.with("192.168.1.38", |speaker| speaker.state = "STOPPED".into());
+    now += ASK;
+    worker.ask(now);
+    worker.take_reports();
+    worker.handle(
+        Command::Pause {
+            device: "salon".into(),
+        },
+        now,
+    );
+    let reports = worker.take_reports();
+    assert!(
+        reports.contains(&Report::Foreign {
+            device: "salon".into(),
+            playing: None
+        }),
+        "{reports:?}"
+    );
+}
+
 #[test]
 fn a_room_with_a_stereo_pair_is_one_speaker() {
     let speakers = Arc::new(Speakers::default());

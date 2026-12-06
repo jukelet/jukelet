@@ -376,7 +376,7 @@ pub struct Sonos {
     /// The speakers told to play, pause or go on whose worker has not yet taken the command. What it says meanwhile
     /// of what someone else plays there was learnt before the command, and is passed over: once a request starts it
     /// would show the other's playback again after the request's end, and after a pause it would not answer it
-    /// (contract 0.12).
+    /// (contract 0.12). That it is over is said all the same.
     waiting: BTreeSet<String>,
     /// The speakers the host called for: its outputs, of which alone what someone else plays is watched.
     named: BTreeSet<String>,
@@ -498,7 +498,12 @@ impl Sonos {
                     self.host.volume_changed(device, percent);
                 }
                 // What someone else plays may be paused and go on as a request of Jukelet's (D196).
-                Report::Foreign { device, .. } if self.waiting.contains(&device) => {}
+                // Its end is news whenever it was learnt: kept back, a pause in flight would find nothing to pause,
+                // and the host would show it for good.
+                Report::Foreign {
+                    device,
+                    playing: Some(_),
+                } if self.waiting.contains(&device) => {}
                 Report::Foreign { device, playing } => {
                     match playing.as_ref().map(|foreign| foreign.state) {
                         Some(state @ (Transport::Playing | Transport::Paused)) => {
@@ -821,5 +826,44 @@ mod tests {
             "{reported:?}"
         );
         assert_eq!(*sent.borrow(), ["salon", "salon"]);
+    }
+
+    /// The end of what someone else plays, learnt before the worker took a pause, is said: kept back, the host would
+    /// show it for good, as the worker then has nothing to pause (found by the second reading of row D4).
+    #[test]
+    fn the_end_of_someone_else_s_playback_learnt_before_a_pause_is_said() {
+        let runner = Scripted::default();
+        let said = runner.said.clone();
+        let host = jukelet_sdk::Recorder::new();
+        let mut plugin = Sonos::with(Box::new(runner), Box::new(host.clone()));
+        let speaker = Found {
+            host: "192.0.2.38".into(),
+            description: named("Salon"),
+            coordinator: "192.0.2.38".into(),
+            coordinator_udn: "RINCON_000E58A0B1C201400".into(),
+        };
+        said.borrow_mut().push(Report::Speakers(vec![speaker]));
+        said.borrow_mut()
+            .push(playing_elsewhere(Transport::Playing));
+        plugin.poll_at(Instant::now());
+        host.take();
+        plugin.pause("salon".into()).unwrap();
+        said.borrow_mut().extend([
+            Report::Foreign {
+                device: "salon".into(),
+                playing: None,
+            },
+            Report::Took {
+                device: "salon".into(),
+            },
+        ]);
+        plugin.poll_at(Instant::now());
+        assert_eq!(
+            host.take(),
+            [jukelet_sdk::Reported::ForeignChanged {
+                device: "salon".into(),
+                playing: None
+            }]
+        );
     }
 }
