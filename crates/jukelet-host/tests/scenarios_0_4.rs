@@ -10,6 +10,7 @@ use jukelet_api::error::ErrorKind;
 use jukelet_api::rules::{CounterCount, Explain};
 use jukelet_api::station::SwitchProfile;
 use jukelet_api::surface::Screen;
+use jukelet_core::announce::Strategy;
 use jukelet_core::{Event, Refusal};
 use jukelet_domain::tile::{Badge, BadgeKind, Corner, Icon, Live, Tile};
 use jukelet_host::clock::{Clock, WallClock};
@@ -1508,5 +1509,154 @@ fn s_06_find_an_artist_without_a_phone() {
         node.take_log(),
         ["the item 'album/monk-2' of the source 'streaming' was pinned to the screen 'jazz'"]
     );
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+/// The household of S-29: Mia's keys of a song of a streaming service, whose terms say that no other sound is heard
+/// over it, of a story from the node's own files, and of "what's this song?", in the voice `fake`, whose engine
+/// writes a WAV header and the text it was given. The speaker can lower what it plays under a clip, and pause it.
+const ANNOUNCING: &str = r#"
+schema: 1
+sources:
+  shelf: { plugin: simulated-source }
+outputs:
+  browser:
+    plugin: simulated-output
+    settings:
+      plays: [mp3, wav, pcm]
+      local-files: true
+      services: [spotify]
+      announce: [duck, pause-resume]
+stations:
+  demo:
+    surfaces:
+      - { plugin: virtual-surface, settings: { rows: 2, columns: 3, size: 72 } }
+    output: browser/tab
+    default-profile: mia
+profiles:
+  mia: { name: Mia, home: home, language: en, voice: fake }
+screens:
+  home:
+    name: Home
+    placements:
+      song: { order: 10, item: { source: shelf, path: song }, label: Song }
+      story: { order: 20, item: { source: shelf, path: story }, label: Story }
+      what: { order: 30, action: say.now-playing }
+speech:
+  voices:
+    fake: { command: [sh, -c, '{ printf ''RIFF\0\0\0\0WAVE''; cat; } > "$1"', engine, '{output}'] }
+"#;
+
+/// The song, flagged `no-overlap` as the Spotify plugin flags its tracks, and the story, a file of the node's own.
+fn shelf() -> jukelet_plugin_simulators::SimulatedSource {
+    use jukelet_plugin_api::types::{Encoding, LocalFile, PlayableForm, ServiceUri};
+    use jukelet_plugin_simulators::{Node as Entry, SimulatedSource};
+    let song = PlayableForm::ServiceUri(ServiceUri {
+        service: "spotify".into(),
+        uri: "spotify:track:madeup".into(),
+    });
+    let story = PlayableForm::LocalFile(LocalFile {
+        path: "/media/stories/fire.mp3".into(),
+        encoding: Encoding {
+            container: Some("mp3".into()),
+            codec: Some("mp3".into()),
+        },
+    });
+    SimulatedSource::new(vec![
+        Entry::track("song", "Blue in Green", song).without_overlap(),
+        Entry::track("story", "The big fire", story),
+    ])
+}
+
+/// Presses "what's this song?" once its words are made; the strategy the node chose, and whether the clip plays in
+/// the place of what played or over it.
+fn whats_this(node: &mut Node, plugins: &Simulators) -> (Strategy, Option<String>, Option<String>) {
+    let surface = plugins.surface.borrow().clone().unwrap();
+    let output = plugins.output.borrow().clone().unwrap();
+    surface.borrow_mut().press("deck", 0, 2).unwrap();
+    node.pump();
+    node.wait_for_speech(Duration::from_secs(10));
+    node.pump();
+    let events = node.take_events();
+    let strategy = (events.iter())
+        .find_map(|event| match event {
+            Event::Announcing { strategy, .. } => Some(*strategy),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("an announcement starts: {events:?}"));
+    let output = output.borrow();
+    let over = output.clip("tab").map(|clip| clip.title.clone());
+    let instead = (output.taken("tab"))
+        .map(|taken| taken.title.clone())
+        .filter(|title| title.starts_with("Now playing"));
+    (strategy, over, instead)
+}
+
+/// S-29, "Announcement over service content": "what's this song?" over a song whose terms say that nothing is heard
+/// over it pauses the song, says its words in its place and plays it again from where it was, though the speaker can
+/// lower it under the clip (ADR 0015, ADR 0021, F-OUT-7, F-OUT-8). Over a story from the node's own files on the
+/// same speaker the clip is heard over it, which is lowered and goes on. The scenario's third point, an alarm rule
+/// over an item flagged "no alarm use", waits for row D6's second half.
+#[test]
+fn s_29_announcement_over_service_content() {
+    let folder = std::env::temp_dir().join(format!("jukelet-0-4-s-29-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let config = parse(ANNOUNCING, "home.yaml").unwrap();
+    let plugins = Simulators::default();
+    plugins.changed.set(Some(shelf));
+    let mut node = Node::start_in(&folder, &config, &plugins, None).expect("the node starts");
+    node.use_speech_folder(folder.join("speech"));
+    let speaker = plugins.output.borrow().clone().unwrap();
+
+    // The song: paused, the words in its place, and the song again from where it was.
+    press(&mut node, &plugins, (0, 0));
+    let (song, plays) = speaker.borrow().current("tab").expect("the song plays");
+    assert!(plays);
+    speaker
+        .borrow_mut()
+        .report_position("tab", 30_000, Some(300_000));
+    node.pump();
+    let (strategy, over, instead) = whats_this(&mut node, &plugins);
+    assert_eq!(strategy, Strategy::PauseResume);
+    assert_eq!(over, None, "nothing is heard over the song");
+    assert_eq!(instead.as_deref(), Some("Now playing: Blue in Green."));
+    for _ in 0..2 {
+        speaker.borrow_mut().tick();
+        node.pump();
+    }
+    speaker.borrow_mut().finish("tab").unwrap();
+    node.pump();
+    for _ in 0..2 {
+        speaker.borrow_mut().tick();
+        node.pump();
+    }
+    let again = speaker.borrow().taken("tab").cloned().unwrap();
+    assert_eq!(
+        (again.title.as_str(), again.start_ms),
+        ("Blue in Green", 30_000)
+    );
+    assert_ne!(again.play, song, "played again as a new request");
+    assert!(
+        (node.take_events().iter()).any(|event| matches!(event, Event::SessionRestored { .. }))
+    );
+
+    // The story: the clip over it, lowered, and it goes on under its own number.
+    press(&mut node, &plugins, (0, 1));
+    let (story, plays) = speaker.borrow().current("tab").expect("the story plays");
+    assert!(plays);
+    let (strategy, over, instead) = whats_this(&mut node, &plugins);
+    assert_eq!(strategy, Strategy::Duck);
+    assert_eq!(over.as_deref(), Some("Now playing: The big fire."));
+    assert_eq!(instead, None, "the story is not replaced");
+    assert_eq!(speaker.borrow().current("tab"), Some((story, true)));
+    for _ in 0..2 {
+        speaker.borrow_mut().tick();
+        node.pump();
+    }
+    speaker.borrow_mut().finish_clip("tab").unwrap();
+    node.pump();
+    assert!((node.take_events().iter()).any(|event| matches!(event, Event::Announced { .. })));
+    assert_eq!(speaker.borrow().current("tab"), Some((story, true)));
     let _ = std::fs::remove_dir_all(&folder);
 }
