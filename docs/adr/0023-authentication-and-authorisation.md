@@ -61,7 +61,7 @@ creates the first administrator. Until then the API accepts nothing else.
   permissions, reading or setting secrets, overriding standing restrictions, deleting history, activating a
   private profile for another user – are outside the default scopes. Even with the scope, a call made with a token
   returns "confirmation pending"; a signed-in person approves it in the WebUI or, where configured, with a PIN or
-  a user's card on a station (F-MCP-7). Confirmation by the caller itself does not count.
+  the card of a member or an administrator on a station (F-MCP-7). Confirmation by the caller itself does not count.
 - **Surface credentials**: a virtual surface that may open without sign-in (Q-06) holds a credential that grants
   exactly that surface's stream and input, nothing else, and can be revoked in the panel. The QR code on a control
   surface (F-WEB-6) opens the sign-in page, never a session.

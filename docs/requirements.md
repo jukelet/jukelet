@@ -250,7 +250,8 @@ The model MUST separate: *what* (item), *how it looks* (tile), *what it does* (a
   - *unlock* – only episodes up to the first unfinished one are visible and playable (no skipping ahead, no
     spoilers); optionally an unlock pace (e.g. at most 1 new episode per day).
 - **F-PRG-4** Configurable definition of "finished" (e.g. 90 % listened, or all but the last N seconds) **[1.0]**.
-- **F-PRG-5** A user sees and edits progress (mark as finished, step back, restart a series) **[1.0]**.
+- **F-PRG-5** A member or an administrator sees and edits progress (mark as finished, step back, restart a series)
+  **[1.0]**.
 - **F-PRG-6** Progress covers only playback started by Jukelet. When another client takes over (e.g. someone changes
   the track in the Spotify app), Jukelet stops tracking progress for that item and stores the last known position
   **[1.0]**.
@@ -340,7 +341,7 @@ The model MUST separate: *what* (item), *how it looks* (tile), *what it does* (a
   with no limits whenever a user forgets to switch back **[1.0]**.
 - **F-PRF-9** For every surface, the public profiles selectable on it are configured **[1.0]**.
 - **F-PRF-10** PIN on the device: a digit screen adapted to the number of keys, lockout after several failed attempts;
-  a user's RFID card can replace the PIN **[1.0]**.
+  the RFID card of a member or an administrator can replace the PIN **[1.0]**.
 - **F-PRF-11** Jukelet knows the surface's profile, not the person. On a shared device a listener identifies themselves
   with an "it's me" card or a profile tile; otherwise they listen in the surface's profile (e.g. "Family"), and
   limits and progress count towards it **[1.0]**.
@@ -583,7 +584,7 @@ requirements check the model only, not the scope of version 1.0.
 2. Mia taps a dinosaur card; her favourite song plays; removing the card pauses it.
 3. During radio Mia presses "what's this song?"; the speaker says the artist and title and returns to the radio.
 4. At 8 pm the volume drops (a one-off action), the device's profile switches to "Evening" with lullabies only,
-   20 minutes after the last press the music fades out; a user in the WebUI can still turn it up.
+   20 minutes after the last press the music fades out; a member in the WebUI can still turn it up.
 5. A user tells an AI assistant on their phone "add the Beatles to music" and soon sees a new tile.
 6. A music explorer on a Stream Deck goes Music → Jazz → Bebop, picks the letter "M", finds Thelonious Monk, listens to
    an album and pins it to a screen – without a phone.

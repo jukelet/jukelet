@@ -22,11 +22,11 @@
 |---|---|---|
 | Listener without an account | Physical access to surfaces and cards; perhaps a tablet on the LAN | Presses everything, pulls plugs, borrows cards, guesses PINs |
 | Guest on the LAN | A device on the home Wi-Fi | Can reach the node's ports; can observe unencrypted traffic on a shared network |
-| Malicious website | A page open in a household member's browser | Can make the browser send requests to LAN addresses |
+| Malicious website | A page open in a browser in the household | Can make the browser send requests to LAN addresses |
 | Malicious or buggy plugin | Code running in the node | Whatever its sandbox and permissions allow |
 | Malicious pack | Data imported by an administrator | Whatever the configuration schema can express |
 | Malicious subscribed configuration | Controls a URL the node fetches ([arch]) | Can serve any document at any time |
-| Curious household member | A legitimate account with a lower role | Uses the panel and API within their role |
+| Curious user with a lower role | A legitimate account below administrator | Uses the panel and API within their role |
 | AI agent | A legitimate token | Follows instructions that may come from untrusted text (item titles, pack descriptions) |
 | Internet attacker | No LAN access | Reaches the node only if the user exposed it (tunnel, port forward), which is unsupported |
 
@@ -68,9 +68,9 @@ no permissive cross-origin headers. Browsers' local network access prompts add a
 - Pulling the plug to reset a daily limit → counters are durable and the household date never goes back
   (ADR 0018).
 - Using a card or search to reach locked content → restrictions follow the item on every path (invariant 8).
-- Using another station or a user's remote → profile limits follow the profile; the remote of a signed-in
-  user is by design unrestricted, so the phone's own lock is the control. A listener's tablet is a virtual
-  surface bound to the listener's profile.
+- Using another station or a member's remote → profile limits follow the profile; the remote of a signed-in
+  member or administrator is by design unrestricted, so the phone's own lock is the control. A listener's tablet
+  is a virtual surface bound to the listener's profile.
 - Borrowing someone else's card → a card is possession only; profiles that matter can require the PIN as
   well (C-05).
 - Guessing a PIN → lockout with growing delay, attempts recorded and shown to users.
