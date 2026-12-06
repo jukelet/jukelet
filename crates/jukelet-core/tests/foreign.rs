@@ -281,25 +281,37 @@ fn the_key_pauses_what_someone_else_plays_and_goes_on_with_it() {
     assert!(asked_to_play(&core.step(press(1))));
 }
 
-/// A press over what someone else plays waits for the output's answer: a report of where it is, in the state it had,
-/// is none, and with no answer at all the key is marked as refused after a while.
+/// The output's next report after a press over what someone else plays answers it (contract 0.12): the state it had
+/// is a refusal, which marks the key at once, before [`TOGGLE_ANSWER`] has passed, as a speaker that did not pause
+/// says; with no answer at all the key is marked as refused after a while; and its end answers a press too.
 #[test]
 fn a_pause_of_what_someone_else_plays_that_does_not_come_marks_the_key() {
     let mut core = start(vec![family()]);
     core.step(plays_elsewhere());
     core.step(press(1));
-    core.step(plays_elsewhere());
-    let refused = core.step(press(1));
+    let refused = core.step(plays_elsewhere());
     assert!(refused.contains(&Output::Event(Event::PlayPauseRefused {
         surface: DECK,
         output: key("speaker"),
     })));
+
+    // A press that nothing answers.
+    core.step(press(1));
+    assert!(
+        core.step(press(1))
+            .contains(&Output::Event(Event::PlayPauseRefused {
+                surface: DECK,
+                output: key("speaker"),
+            })),
+        "a second press waits for the first's answer"
+    );
     let outputs = core.step(Input::TimePassed {
         millis: TOGGLE_ANSWER.as_millis() as u32,
     });
     assert!(outputs.contains(&Output::Event(Event::PlayPauseUnanswered {
         output: key("speaker"),
     })));
+
     // Its end answers a press too: the next press, over what someone plays then, is not refused.
     core.step(press(1));
     core.step(elsewhere(None, None, None));
@@ -331,26 +343,53 @@ fn a_request_of_jukelet_s_takes_the_output_from_someone_else_for_good() {
     })));
 }
 
-/// Nothing of what someone else plays is Jukelet's: no session, no event of an item's playback, which history,
-/// progress and the counters of limits follow.
+/// Nothing of what someone else plays is Jukelet's: no session, no event of an item's playback, and nothing kept in
+/// the store, where history, progress and the counters of limits go, while it plays for an hour, is paused and goes
+/// on.
 #[test]
 fn nothing_of_what_someone_else_plays_is_recorded() {
     let mut core = start(vec![family()]);
     let mut outputs = core.step(plays_elsewhere());
+    for _ in 0..60 {
+        outputs.extend(core.step(Input::TimePassed { millis: 60_000 }));
+    }
+    outputs.extend(core.step(press(1)));
     outputs.extend(core.step(elsewhere(
         Some(Transport::Paused),
         Some("Blue in Green"),
         None,
     )));
+    outputs.extend(core.step(Input::TimePassed { millis: 60_000 }));
+    outputs.extend(core.step(press(1)));
+    outputs.extend(core.step(plays_elsewhere()));
+    outputs.extend(core.step(Input::TimePassed { millis: 60_000 }));
     outputs.extend(core.step(elsewhere(None, None, None)));
     assert!(
         !(outputs.iter()).any(|output| matches!(
             output,
             Output::Event(Event::PlaybackChanged { .. } | Event::PlayRequested { .. })
+                | Output::Effect(Effect::Store { .. })
         )),
         "{outputs:?}"
     );
     assert_eq!(session(&core), None);
+
+    // The same steps over a story of Jukelet's keep where it is.
+    let story = play(&mut core);
+    let mut outputs = core.step(report(story, Transport::Playing));
+    outputs.extend(core.step(Input::PositionChanged {
+        output: key("speaker"),
+        play: story,
+        elapsed_ms: 60_000,
+        duration_ms: Some(600_000),
+    }));
+    for _ in 0..60 {
+        outputs.extend(core.step(Input::TimePassed { millis: 60_000 }));
+    }
+    assert!(
+        (outputs.iter()).any(|output| matches!(output, Output::Effect(Effect::Store { .. }))),
+        "{outputs:?}"
+    );
 }
 
 /// A report of what someone else played that the output sent before a request of Jukelet's took it, and that comes

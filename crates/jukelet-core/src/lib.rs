@@ -675,11 +675,12 @@ pub enum Event {
         output: ConfigKey,
         percent: u8,
     },
-    /// A press on play and pause asked the output to pause what it plays of Jukelet's.
+    /// A press on play and pause asked the output to pause what it plays: a session of Jukelet's, or what someone else
+    /// plays on it (D197).
     PauseAsked {
         output: ConfigKey,
     },
-    /// A press on play and pause asked the output to go on with what it paused.
+    /// A press on play and pause asked the output to go on with what it paused, Jukelet's or someone else's.
     ResumeAsked {
         output: ConfigKey,
     },
@@ -6080,27 +6081,31 @@ impl Core {
                 let Some(playing) = self.playback.foreign_changed(&output, playing) else {
                     return Vec::new();
                 };
-                // What came of a press on play and pause over it: the state asked for, or its end. Another report, as
-                // one of where it is, does not answer the press, which waits for its answer or for the time to pass.
+                // What came of a press on play and pause over it: the output's next report answers it (contract 0.12).
+                // The state asked for, or its end, is done; the state it had is a refusal, which the output can only say
+                // this way, as for a request of Jukelet's. Going on may take a while, as a station that is opened
+                // again does: under way, it is done as well, and while it pauses the press waits.
+                let mut outputs = Vec::new();
                 for s in self.stations_on(&output) {
                     let station = &mut self.stations[s];
-                    if let Some(toggled) = &station.toggled
-                        && toggled.play.is_none()
-                    {
-                        let answered = match &playing {
-                            None => true,
-                            Some(foreign) => {
-                                foreign.state == toggled.wanted
-                                    || (foreign.state == Transport::Transitioning
-                                        && toggled.wanted == Transport::Playing)
-                            }
-                        };
-                        if answered {
-                            station.toggled = None;
+                    let Some(toggled) = station
+                        .toggled
+                        .clone()
+                        .filter(|toggled| toggled.play.is_none())
+                    else {
+                        continue;
+                    };
+                    match playing.as_ref().map(|foreign| foreign.state) {
+                        None => station.toggled = None,
+                        Some(Transport::Transitioning) if toggled.wanted == Transport::Playing => {
+                            station.toggled = None
                         }
+                        Some(Transport::Transitioning) => {}
+                        Some(state) if state == toggled.wanted => station.toggled = None,
+                        Some(_) => outputs.extend(self.not_toggled(s, output.clone())),
                     }
                 }
-                Vec::new()
+                outputs
             }
             // A counter the household does not have changes nothing, not even a count kept under its name.
             Input::ResetCounter { counter, .. } if !self.counters.has(&counter) => Vec::new(),
