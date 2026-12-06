@@ -911,6 +911,74 @@ fn a_speaker_that_someone_else_gives_another_stream_ends_jukelet_s_request() {
     assert_eq!(room.host.take(), [], "and nothing more is said of it");
 }
 
+/// A speaker that someone else gives another stream before its first answer about Jukelet's request ends the request
+/// at its second answer, and is not stopped (found by the third reading of row D4).
+#[test]
+fn a_request_someone_else_takes_before_its_first_answer_ends_at_the_second() {
+    let mut room = room(&[]);
+    room.plugin
+        .play(
+            "salon".into(),
+            request(1, stream("http://stream.example/trojka.mp3", true)),
+        )
+        .unwrap();
+    someone_plays(&room, "PLAYING");
+    room.tick();
+    room.host.take();
+    room.tick();
+    let reported = room.host.take();
+    assert_eq!(
+        reported.first(),
+        Some(&Reported::TransportChanged {
+            device: "salon".into(),
+            play: 1,
+            state: Transport::Stopped
+        }),
+        "{reported:?}"
+    );
+    assert_eq!(
+        room.speakers.with("192.168.1.38", |speaker| speaker.stops),
+        0
+    );
+}
+
+/// A stop of a request whose speaker last said it plays someone else's ends the request and leaves the speaker
+/// playing (found by the third reading of row D4).
+#[test]
+fn a_stop_after_an_answer_of_someone_else_s_leaves_the_speaker_alone() {
+    let mut room = room(&[]);
+    room.plugin
+        .play(
+            "salon".into(),
+            request(1, stream("http://stream.example/trojka.mp3", true)),
+        )
+        .unwrap();
+    someone_plays(&room, "PLAYING");
+    room.tick();
+    room.host.take();
+    room.plugin.stop("salon".into()).unwrap();
+    room.tick();
+    let reported = room.host.take();
+    assert_eq!(
+        reported.first(),
+        Some(&Reported::TransportChanged {
+            device: "salon".into(),
+            play: 1,
+            state: Transport::Stopped
+        }),
+        "{reported:?}"
+    );
+    assert_eq!(
+        room.speakers.with("192.168.1.38", |speaker| speaker.stops),
+        0
+    );
+    assert_eq!(
+        room.speakers
+            .with("192.168.1.38", |speaker| speaker.state.clone()),
+        "PLAYING"
+    );
+}
+
 /// What someone else plays is paused and goes on as a request of Jukelet's (D196), and a stop, which is Jukelet's of
 /// its own requests, leaves it alone.
 #[test]
